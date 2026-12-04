@@ -544,8 +544,11 @@ test("the first row of a far jump's window rests at the content's top, and stays
     later: promptIndexOf(chat(102, 20, now)),
     canLoadNewer: true,
   });
-  // The thread's padding (16 px) is all that lies over it: the landing's 35 px is out of reach.
-  expect(view.scroller.scrollTop).toBe(0);
+  // The thread's padding (16 px) is all that lies over it: the landing's 35 px is out of reach. The view
+  // rests at the loaded rows' top, under the room held for the twelve prompts before them (listOlderRoom.ts).
+  const room = Number(view.scroller.querySelector<HTMLElement>(".acpmux-spacer")!.dataset.olderRoom);
+  expect(room).toBeGreaterThan(0);
+  expect(view.scroller.scrollTop).toBe(room);
   expect(view.screenY("user-13")).toBe(16);
   release();
   await settle(8);

@@ -487,6 +487,137 @@ for (const list of LISTS) {
     });
   });
 
+  describe(`a press on the rows on the ${list} list`, () => {
+    const withTurns = (count: number) => turnView(turnsOf(count), new Set());
+
+    test("holds a followed view still while the reply streams on, and a wheel down follows through it", async () => {
+      const chat = await mount(list);
+      const end = scrollerEnd(chat.scroller);
+      expect(chat.scroller.scrollTop).toBe(end);
+      const text = chat.inView().at(-1)!;
+      const y = screenY(text) + 5;
+      await chat.byTheEngine(async () => {
+        await act(async () => {
+          pointer("pointerdown", text, 300, y);
+        });
+        await chat.render({ rows: withTurns(TURNS + 1) });
+        await settle();
+      });
+      // The text under the pointer is where the press found it, and the view still follows.
+      expect(chat.scroller.scrollTop).toBe(end);
+      expect(screenY(text)).toBe(y - 5);
+      expect(chat.following.at(-1)).not.toBe(false);
+      expect(scrollerEnd(chat.scroller)).toBeGreaterThan(end);
+      // The release holds as long as an input does.
+      await chat.byTheEngine(async () => {
+        await act(async () => {
+          pointer("pointerup", doc.body, 300, y, 0);
+        });
+        await chat.render({ rows: withTurns(TURNS + 2) });
+        await settle();
+      });
+      expect(chat.scroller.scrollTop).toBe(end);
+      // A wheel down is a move to the latest row: the next chunk is followed, inside the hold.
+      await chat.byTheEngine(async () => {
+        await chat.wheelOver(chat.scroller.querySelector(".acpmux-row")!, { deltaY: 40 });
+        await chat.render({ rows: withTurns(TURNS + 3) });
+        await settle();
+      });
+      expect(chat.scroller.scrollTop).toBe(scrollerEnd(chat.scroller));
+      expect(chat.following.at(-1)).not.toBe(false);
+    });
+  });
+
+  describe(`a drag up on the rows on the ${list} list`, () => {
+    test("leaves the latest row at its first move, and the view stays the reader's with no scroll", async () => {
+      const chat = await mount(list);
+      const end = scrollerEnd(chat.scroller);
+      expect(chat.scroller.scrollTop).toBe(end);
+      const text = chat.inView().at(-1)!;
+      const y = screenY(text) + 5;
+      // A selection of text drawn 3 px up: the browser scrolls nothing and sends no scroll event.
+      await chat.byTheEngine(async () => {
+        await act(async () => {
+          pointer("pointerdown", text, 300, y);
+          pointer("pointermove", doc.body, 300, y - 3);
+        });
+        await settle(6);
+      });
+      expect(chat.following.at(-1)).toBe(false);
+      // A row that arrives pulls nothing, during the drag or after its release.
+      await chat.byTheEngine(async () => {
+        await chat.render({ rows: turnView(turnsOf(TURNS + 1), new Set()) });
+        await settle();
+        await act(async () => {
+          pointer("pointerup", doc.body, 300, y - 3, 0);
+        });
+        await settle(6);
+        await chat.render({ rows: turnView(turnsOf(TURNS + 2), new Set()) });
+        await settle();
+      });
+      expect(chat.following.at(-1)).toBe(false);
+      expect(chat.scroller.scrollTop).toBe(end);
+    });
+  });
+
+  // test/transcript-parked-stream.test.ts in a browser: a reader a few px over the end is parked there.
+  describe(`a reader parked just over the latest row on the ${list} list`, () => {
+    for (const distance of [3, 10, 20, 40, 80])
+      test(`${distance} px up, they stay there while the reply streams on, and their own trip back follows again`, async () => {
+        const chat = await mount(list);
+        const end = scrollerEnd(chat.scroller);
+        await chat.wheel(-distance);
+        expect(chat.scroller.scrollTop).toBe(end - distance);
+        expect(chat.following.at(-1)).toBe(false);
+        // Past the time an input holds: nothing takes the reader back to the end, and no chunk does.
+        now += 1_100;
+        await settle();
+        const reports = chat.following.filter((next) => next).length;
+        await chat.byTheEngine(async () => {
+          for (let chunk = 1; chunk <= 3; chunk += 1) {
+            await chat.render({ rows: turnView(turnsOf(TURNS + chunk), new Set()) });
+            await settle();
+          }
+        });
+        expect(chat.scroller.scrollTop).toBe(end - distance);
+        expect(chat.following.filter((next) => next).length).toBe(reports);
+        expect(scrollerEnd(chat.scroller)).toBeGreaterThan(end);
+        // The reader's own trip to the end: the view follows the next chunk.
+        await chat.wheel(10_000);
+        expect(chat.scroller.scrollTop).toBe(scrollerEnd(chat.scroller));
+        expect(chat.following.at(-1)).toBe(true);
+        await chat.byTheEngine(async () => {
+          await chat.render({ rows: turnView(turnsOf(TURNS + 4), new Set()) });
+          await settle();
+        });
+        expect(chat.scroller.scrollTop).toBe(scrollerEnd(chat.scroller));
+        expect(chat.following.at(-1)).toBe(true);
+      });
+  });
+
+  describe(`a scroll of one px on the ${list} list`, () => {
+    test("is the reader's place: older rows that land above keep the row where it is drawn", async () => {
+      const chat = await mount(list);
+      await chat.wheel(-300);
+      const row = chat.inView()[0]!;
+      const y = screenY(row);
+      // A wheel's eased scroll ends on steps of one px (a slow trackpad makes them too).
+      for (const step of [-1, -1, -1]) await chat.wheel(step);
+      expect(screenY(row)).toBe(y + 3);
+      expect(chat.following.at(-1)).toBe(false);
+      // Three turns land above: the list writes the offset, from where the reader's last px left the view.
+      const before = chat.scroller.scrollTop;
+      await chat.byTheEngine(async () => {
+        await chat.render({ rows: turnView([...[-3, -2, -1].flatMap(turn), ...turnsOf(TURNS)], new Set()) });
+        await settle();
+      });
+      expect(row.isConnected).toBe(true);
+      expect(chat.scroller.scrollTop).toBeGreaterThan(before);
+      // Under a px from where it was drawn: the shipped list places a row to a part of a px here.
+      expect(Math.abs(screenY(row) - (y + 3))).toBeLessThan(1);
+    });
+  });
+
   describe(`a margin drag's selection on the ${list} list`, () => {
     /// jsdom finds no caret at a point: the caret is in the first text of the row drawn at that height,
     /// one character in per 50 px across.

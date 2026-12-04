@@ -343,15 +343,19 @@ test.each(["shipped", "anchored"] as const)(FIND_WAKE, async (list) => {
   }
 });
 
-test("quiet expiry places a final streamed chunk without another token", async () => {
-  // The shipped list's input hold: its follow waits a second after the reader's last input, and the hold's
-  // expiry places what streamed meanwhile. The anchored list's follow is a mode with no hold: the chunk is placed
-  // in the commit that brings it (list/listEngine.test.ts "a row that arrives is followed").
-  dom.window.localStorage.setItem(LIST_FLAG, "0");
+// On both lists, each by its name: a press holds a followed view still for the press and a second after the
+// reader's last input, and the hold's expiry places what streamed meanwhile (the shipped list's input hold,
+// the anchored list's list/listPress.ts).
+// `streams` on the anchored list's case: until that list is the default, it draws only a live chat's transcript.
+const QUIET_EXPIRY = "quiet expiry places a final streamed chunk without another token (%s list)";
+test.each(["shipped", "anchored"] as const)(QUIET_EXPIRY, async (list) => {
+  dom.window.localStorage.setItem(LIST_FLAG, list === "anchored" ? "1" : "0");
   jest.useFakeTimers();
   const root = createRoot(dom.window.document.getElementById("root")!);
   const render = (shown: AcpmuxRow[]) =>
-    root.render(<VirtualTranscript rows={shown} onToggleActivity={noop} expanded={new Set()} />);
+    root.render(
+      <VirtualTranscript streams={list === "anchored"} rows={shown} onToggleActivity={noop} expanded={new Set()} />,
+    );
   try {
     await act(async () => render(turnView(turns, new Set())));
     const node = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;

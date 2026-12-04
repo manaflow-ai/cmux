@@ -207,6 +207,8 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   );
   const openHold = useListOpenHold(scroller, sessionId);
   const restsAtFoot = openHold.restsAtFoot(unloaded);
+  // What the room above the rows for older history is estimated from (listOlderRoom.ts).
+  const earlierCount = earlier?.length;
   const frame = useMemo(
     () =>
       engine.plan({
@@ -225,6 +227,8 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         queued,
         queueWithdrawn,
         loadsOlder: canLoadOlder,
+        earlier: earlierCount,
+        promptCount,
         restsAtFoot,
         loadsNewer: canLoadNewer,
         heldFrom: historyFrom,
@@ -251,6 +255,8 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
       queued,
       queueWithdrawn,
       canLoadOlder,
+      earlierCount,
+      promptCount,
       restsAtFoot,
       canLoadNewer,
       historyFrom,
@@ -552,7 +558,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         earlier={earlier}
         canLoadNewer={canLoadNewer}
         canLoadOlder={canLoadOlder}
-        footRoom={frame.origin}
+        footRoom={Math.max(0, frame.foot - frame.older.room)}
         openHeld={openHold.held}
         loading={loading}
         later={later}

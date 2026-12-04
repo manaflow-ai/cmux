@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import { estimateOf, makeRig, makeRows } from "./listTestRig";
 
 // The rig's page: a view 400 px high, rows estimated at 50 px with 8 px between them, 16 px over the
@@ -1732,6 +1732,19 @@ describe("the reader's row goes from the rows with every row near it", () => {
     expect(rig.engine.following).toBe(false);
   });
 
+  test("a last step of one px is part of the reader's place: the row comes back where it was drawn", () => {
+    const { rig, at } = scrolledUp();
+    // A wheel's eased scroll ends on steps of one px.
+    rig.scroll(-1);
+    expect(rig.screenY("row-20")).toBeCloseTo(at + 1, 3);
+    rig.update({ rows: makeRows(20, 80) });
+    rig.update({ rows: makeRows(100) });
+    expect(rig.screenY("row-20")).toBeCloseTo(at + 1, 3);
+    rig.update({ rows: [] });
+    rig.update({ rows: makeRows(100) });
+    expect(rig.screenY("row-20")).toBeCloseTo(at + 1, 3);
+  });
+
   test("the reader's own scroll in the tail is their place: the row that is back takes nothing", () => {
     const { rig } = scrolledUp();
     rig.update({ rows: makeRows(20, 80) });
@@ -1759,6 +1772,62 @@ describe("the reader's row goes from the rows with every row near it", () => {
     rig.update({ rows: makeRows(100) });
     expect(rig.engine.following).toBe(true);
     expect(rig.scroller.scrollTop).toBe(END);
+  });
+});
+
+describe("a scroll of one px", () => {
+  test("is the reader's step while their input holds: a page that lands above keeps the row where it is drawn", () => {
+    const rig = makeRig({ rows: makeRows(100, 100), loadsOlder: true });
+    rig.render();
+    rig.scroll(-2000);
+    const row = rig.mountedIds().find((id) => (rig.screenY(id) ?? -1) >= 0)!;
+    const y = rig.screenY(row)!;
+    for (const step of [-1, -1, -1, 1, -1]) rig.scroll(step);
+    expect(rig.screenY(row)).toBe(y + 3);
+    // Fifty rows land above: the engine writes the offset, from the place the reader's last px left.
+    const writes = rig.scroller.writes;
+    rig.update({ rows: makeRows(150, 50) });
+    expect(rig.scroller.writes).toBe(writes + 1);
+    expect(rig.screenY(row)).toBe(y + 3);
+  });
+
+  test("with no input of the reader's it is the engine's own write, as the scroller keeps it", () => {
+    const rig = makeRig({ rows: makeRows(100, 100), loadsOlder: true });
+    rig.render();
+    rig.scroll(-2000, false);
+    const row = rig.mountedIds().find((id) => (rig.screenY(id) ?? -1) >= 0)!;
+    const y = rig.screenY(row)!;
+    // The offset reads a px off with no wheel, key or press behind it: the reader's place is as it was.
+    rig.scroll(-1, false);
+    rig.update({ rows: makeRows(150, 50) });
+    expect(rig.screenY(row)).toBe(y);
+  });
+
+  test("a px short of the write at the scroller's end is the browser's clamp, not a step", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    expect(rig.scroller.scrollTop).toBe(END);
+    // The reader's input holds (a wheel down at the end), and the scroller ends a px short of the write.
+    rig.scroller.dispatch("wheel", { deltaY: 40, deltaX: 0 });
+    rig.scroller.spacer.style.height = `${END + 400 - 1}px`;
+    expect(rig.scroller.scrollTop).toBe(END - 1);
+    const writes = rig.scroller.writes;
+    const renders = rig.renders;
+    rig.engine.scrolled();
+    expect(rig.scroller.writes).toBe(writes);
+    expect(rig.renders).toBe(renders);
+    expect(rig.engine.following).toBe(true);
+  });
+
+  test("up from the end it is the reader's nudge: the view rests there, and goes back once their hand is still", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    rig.scroll(-1);
+    expect(rig.engine.following).toBe(true);
+    expect(rig.scroller.scrollTop).toBe(END - 1);
+    rig.advance(1100);
+    expect(rig.scroller.scrollTop).toBe(END);
+    expect(rig.engine.following).toBe(true);
   });
 });
 
@@ -1804,11 +1873,13 @@ describe("a pressed drag at the end", () => {
       pointerType: "mouse",
     });
     expect(rig.engine.following).toBe(true);
+    // The press holds the followed view still (listPress.ts): the row that arrives moves nothing.
     rig.update({ rows: makeRows(101) });
-    expect(rig.scroller.scrollTop).toBe(END + 58);
+    expect(rig.engine.following).toBe(true);
+    expect(rig.scroller.scrollTop).toBe(END);
   });
 
-  test("a drag up that scrolls nothing (a selection of text) follows again", () => {
+  test("a drag up that scrolls nothing (a selection of text) leaves the end for good", () => {
     const rig = makeRig({ rows: makeRows(100) });
     rig.render();
     rig.scroller.dispatch("pointerdown", press);
@@ -1819,9 +1890,381 @@ describe("a pressed drag at the end", () => {
       pointerType: "mouse",
     });
     expect(rig.engine.following).toBe(false);
+    // No scroll comes: the view does not follow again, during the drag or after its release.
+    for (let frame = 0; frame < 3; frame += 1) rig.advance(16);
+    expect(rig.engine.following).toBe(false);
+    const y = rig.screenY("row-99");
+    rig.update({ rows: makeRows(101) });
+    rig.scroller.ownerDocument.dispatch("pointerup", { target: rig.scroller });
+    for (let frame = 0; frame < 3; frame += 1) rig.advance(16);
+    expect(rig.engine.following).toBe(false);
+    expect(rig.scroller.scrollTop).toBe(END);
+    expect(rig.screenY("row-99")).toBe(y);
+    expect(rig.frame.behind).toBe(false);
+    // The reader's own scroll down to the end follows again.
+    rig.scroll(58);
+    expect(rig.engine.following).toBe(true);
+    expect(rig.scroller.scrollTop).toBe(END + 58);
+  });
+
+  test("a wheel up that scrolls nothing still follows again", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    rig.scroller.dispatch("wheel", { deltaY: -40, deltaX: 0 });
+    expect(rig.engine.following).toBe(false);
     for (let frame = 0; frame < 3; frame += 1) rig.advance(16);
     expect(rig.engine.following).toBe(true);
+  });
+});
+
+describe("room above the loaded rows for older history", () => {
+  // Rows 100 to 199 of a chat of 200 prompts: 100 x 58 - 8 = 5792 px of rows, 57.92 px a prompt, so the
+  // 100 prompts not loaded are estimated at round(100 x 57.92 x 1.02) = 5908 px (olderReserve.ts).
+  const ROOM = 5908;
+  const TOTAL = 16 + ROOM + 5792 + 7;
+  const loaded = () => {
+    const rig = makeRig({ rows: makeRows(100, 100), loadsOlder: true, promptCount: 200 });
+    rig.render();
+    return rig;
+  };
+
+  test("is as high as the history not loaded is estimated, and a page that lands takes its height out of it", () => {
+    const rig = loaded();
+    expect(rig.frame.older.room).toBe(ROOM);
+    expect(rig.scroller.scrollHeight).toBe(TOTAL);
+    expect(rig.scroller.scrollTop).toBe(TOTAL - 400);
+    expect(rig.engine.following).toBe(true);
+    rig.scroll(-2000);
+    const top = rig.scroller.scrollTop;
+    const row = rig.mountedIds()[3]!;
+    const y = rig.screenY(row);
+    const writes = rig.scroller.writes;
+    // Fifty rows land above: 2900 px, taken from the room. The content, the offset and the rows stay.
+    rig.update({ rows: makeRows(150, 50) });
+    expect(rig.frame.older.room).toBe(ROOM - 2900);
+    expect(rig.scroller.scrollHeight).toBe(TOTAL);
+    expect(rig.scroller.scrollTop).toBe(top);
+    expect(rig.scroller.writes).toBe(writes);
+    expect(rig.screenY(row)).toBe(y);
+    // The last page: no history is left, and no room.
+    rig.update({ rows: makeRows(200), loadsOlder: false });
+    expect(rig.frame.older.room).toBe(0);
+    expect(rig.screenY(row)).toBe(y);
+  });
+
+  test("a chat with no count of its prompts holds none", () => {
+    const rig = makeRig({ rows: makeRows(100, 100), loadsOlder: true });
+    rig.render();
+    expect(rig.frame.older.room).toBe(0);
     expect(rig.scroller.scrollTop).toBe(END);
+  });
+
+  test("the reader's scroll stops at the first loaded row, and stays there when the page lands", () => {
+    const rig = loaded();
+    rig.scroll(-20_000);
+    expect(rig.scroller.scrollTop).toBe(ROOM);
+    expect(rig.screenY("row-100")).toBe(16);
+    expect(rig.events.nearTop.length).toBeGreaterThan(0);
+    // The step into the room is given back for good: the page does not replay it.
+    rig.update({ rows: makeRows(150, 50) });
+    expect(rig.scroller.scrollTop).toBe(ROOM);
+    expect(rig.screenY("row-100")).toBe(16);
+    expect(rig.scroller.scrollHeight).toBe(TOTAL);
+  });
+
+  test("the scrollbar's thumb in the reader's hand keeps its range, and the engine writes no offset", () => {
+    const rig = loaded();
+    Object.assign(rig.scroller, { offsetWidth: 612, clientWidth: 600, clientLeft: 0 });
+    rig.scroller.getBoundingClientRect = () => ({ height: 400, top: 0, bottom: 400, left: 0, width: 612 });
+    rig.scroller.dispatch("pointerdown", { clientX: 606, clientY: 300, pointerType: "mouse" });
+    // The thumb is the reader's: the view follows no more.
+    expect(rig.engine.following).toBe(false);
+    // Dragged into the room, 20 px over the first loaded row: the offset is the thumb's.
+    rig.scroller.readerScroll(ROOM - 20 - rig.scroller.scrollTop);
+    rig.engine.scrolled();
+    expect(rig.scroller.scrollTop).toBe(ROOM - 20);
+    const writes = rig.scroller.writes;
+    rig.update({ rows: makeRows(150, 50) });
+    expect(rig.scroller.scrollTop).toBe(ROOM - 20);
+    expect(rig.scroller.scrollHeight).toBe(TOTAL);
+    expect(rig.screenY("row-100")).toBe(36);
+    // Pages past the room: the content keeps the height the drag began on, and the offset stays the thumb's.
+    rig.update({ rows: makeRows(400, -200), promptCount: 400 });
+    expect(rig.scroller.scrollHeight).toBe(TOTAL);
+    expect(rig.scroller.scrollTop).toBe(ROOM - 20);
+    expect(rig.scroller.writes).toBe(writes);
+    // Let go: the content is as high as its rows, and the view keeps the row it shows.
+    const shown = rig.mountedIds().find((id) => (rig.screenY(id) ?? -1) >= 0)!;
+    const y = rig.screenY(shown);
+    rig.scroller.ownerDocument.dispatch("pointerup", { target: rig.scroller });
+    expect(rig.scroller.scrollHeight).toBeGreaterThan(TOTAL);
+    expect(rig.screenY(shown)).toBe(y);
+  });
+
+  test("short rows give the room up once the view is within a view of their top, until a page lands", () => {
+    // Ten rows, 595 px with their room: under three views, and the end is 195 px under their top.
+    const rig = makeRig({ rows: makeRows(10, 190), loadsOlder: true, promptCount: 200 });
+    rig.render();
+    expect(rig.frame.older.room).toBe(0);
+    expect(rig.scroller.scrollHeight).toBe(595);
+    expect(rig.scroller.scrollTop).toBe(195);
+    // A page lands: the rows are over three views now, and the room is estimated from them.
+    rig.update({ rows: makeRows(60, 140) });
+    expect(rig.frame.older.room).toBeGreaterThan(0);
+    expect(rig.engine.following).toBe(true);
+    expect(rig.scroller.scrollTop).toBe(rig.scroller.scrollHeight - 400);
+  });
+
+  test("short rows keep the room while the view is far under their top, and give it up as the reader nears it", () => {
+    // Twenty rows, 1175 px with their room: the end is 775 px under their top.
+    const rig = makeRig({ rows: makeRows(20, 180), loadsOlder: true, promptCount: 200 });
+    rig.render();
+    const room = rig.frame.older.room;
+    expect(room).toBeGreaterThan(0);
+    expect(rig.scroller.scrollHeight).toBe(1175 + room);
+    rig.scroll(-500);
+    const row = rig.mountedIds().find((id) => (rig.screenY(id) ?? -1) >= 0)!;
+    expect(rig.scroller.scrollHeight).toBe(1175);
+    expect(rig.scroller.scrollTop).toBe(275);
+    expect(rig.screenY(row)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("room a page showed short is added as the reader scrolls up, once their input is quiet", () => {
+    jest.useFakeTimers();
+    try {
+      const rig = loaded();
+      rig.scroll(-3000);
+      // The page's rows draw at 80 px, not 50: the 50 prompts still not loaded are estimated higher
+      // than the room left for them.
+      const rows = makeRows(150, 50);
+      const estimate = estimateOf(rows);
+      estimate.heights.fill(80, 0, 50);
+      for (let index = 50; index < 100; index += 1) rig.setHeight(`row-${index}`, 80);
+      rig.update({ rows, estimate });
+      const room = rig.frame.older.room;
+      expect(room).toBe(ROOM - 50 * 88);
+      const height = rig.scroller.scrollHeight;
+      rig.scroll(-200);
+      const row = rig.mountedIds().find((id) => (rig.screenY(id) ?? -1) >= 0)!;
+      const y = rig.screenY(row);
+      expect(rig.scroller.scrollHeight).toBe(height);
+      jest.advanceTimersByTime(1000);
+      // Three quarters of the 200 px risen: the content grows above the rows, which stay in the view.
+      expect(rig.scroller.scrollHeight).toBe(height + 150);
+      expect(rig.screenY(row)).toBe(y);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("each step into the room is given back, also one that mounts no other row", () => {
+    const rig = loaded();
+    rig.scroll(-20_000);
+    expect(rig.scroller.scrollTop).toBe(ROOM);
+    // The first loaded rows are mounted already: a step from there draws nothing new.
+    const renders = rig.renders;
+    rig.scroll(-100);
+    expect(rig.renders).toBe(renders);
+    expect(rig.scroller.scrollTop).toBe(ROOM);
+    expect(rig.screenY("row-100")).toBe(16);
+    // A drag's step (no wheel) and a far one are given back the same.
+    rig.scroll(-300, false);
+    expect(rig.scroller.scrollTop).toBe(ROOM);
+    rig.scroll(-3000);
+    expect(rig.scroller.scrollTop).toBe(ROOM);
+    expect(rig.screenY("row-100")).toBe(16);
+  });
+
+  test("a step into the room that a frame callback made is given back before that frame paints", () => {
+    const rig = loaded();
+    // A scroll with no input the list hears (the rig's own): only the frame guard reads between events.
+    rig.scroll(-20_000, false);
+    expect(rig.scroller.scrollTop).toBe(ROOM);
+    // The rows at the loaded top are mounted to their margins: no other frame is asked for.
+    for (let frame = 0; frame < 8; frame += 1) rig.advance(16);
+    expect(rig.pendingFrames).toBe(1);
+    for (const step of [-3000, -2400, -100]) {
+      // The step moves the offset, and its scroll event is a frame away.
+      rig.scroller.readerScroll(step);
+      expect(rig.scroller.scrollTop).toBe(ROOM + step);
+      rig.advance(16);
+      expect(rig.scroller.scrollTop).toBe(ROOM);
+      expect(rig.screenY("row-100")).toBe(16);
+    }
+  });
+});
+
+describe("the offset read before each frame paints (the frame guard)", () => {
+  /// Whether rows are drawn over the whole 400 px view.
+  const covered = (rig: ReturnType<typeof makeRig>) => {
+    const tops = rig
+      .mountedIds()
+      .map((id) => rig.screenY(id)!)
+      .filter((y) => y + 50 > 0 && y < 400);
+    return tops.length > 0 && Math.min(...tops) <= 16 && Math.max(...tops) + 58 >= 400;
+  };
+
+  /// A chat of 400 rows whose reader scrolled up with no input the list hears (the rig's own scroll),
+  /// with the mounted rows grown to their margins: from here only the frame guard asks for a frame.
+  const scrolledUp = () => {
+    const rig = makeRig({ rows: makeRows(400) });
+    rig.render();
+    for (let frame = 0; frame < 4; frame += 1) rig.advance(16);
+    rig.scroll(-200, false);
+    for (let frame = 0; frame < 8; frame += 1) rig.advance(16);
+    expect(rig.pendingFrames).toBe(1);
+    expect(covered(rig)).toBe(true);
+    return rig;
+  };
+
+  test("a step a frame callback made is drawn in that frame, before its scroll event", () => {
+    const rig = scrolledUp();
+    // A fling's or a drag's steps: each moves the offset, and its scroll event is a frame away.
+    for (const step of [-2400, -4800, -3600, 3000]) {
+      rig.scroller.readerScroll(step);
+      expect(covered(rig)).toBe(false);
+      rig.advance(16);
+      expect(covered(rig)).toBe(true);
+    }
+    // The scroll event of a step read already places nothing again.
+    const renders = rig.renders;
+    const writes = rig.scroller.writes;
+    rig.engine.scrolled();
+    expect(rig.renders).toBe(renders);
+    expect(rig.scroller.writes).toBe(writes);
+    expect(rig.engine.following).toBe(false);
+  });
+
+  test("the reader's input starts it before any scroll event", () => {
+    const rig = makeRig({ rows: makeRows(400) });
+    rig.render();
+    for (let frame = 0; frame < 4; frame += 1) rig.advance(16);
+    expect(rig.pendingFrames).toBe(0);
+    // A press on the scrollbar, then the thumb's first step in a frame callback.
+    rig.scroller.dispatch("pointerdown", { clientX: 10, clientY: 300, pointerType: "mouse" });
+    expect(rig.pendingFrames).toBe(1);
+    rig.scroller.readerScroll(-2400);
+    rig.advance(16);
+    expect(covered(rig)).toBe(true);
+  });
+
+  test("it ends once the offset has stood still, and the next scroll event starts it again", () => {
+    const rig = scrolledUp();
+    // Still for longer than the guard reads: no frame is asked for, and a step is left to its event.
+    for (let frame = 0; frame < 40; frame += 1) rig.advance(16);
+    expect(rig.pendingFrames).toBe(0);
+    rig.scroller.readerScroll(-2400);
+    rig.advance(16);
+    expect(covered(rig)).toBe(false);
+    rig.engine.scrolled();
+    expect(rig.pendingFrames).toBeGreaterThan(0);
+  });
+
+  test("a hidden scroller is not read", () => {
+    // A wheel up at the end waits two frames for its scroll (`heard`); the guard would read for 250 ms.
+    const framesAfterWheel = (shown: boolean) => {
+      const rig = makeRig({ rows: makeRows(400) });
+      rig.render();
+      for (let frame = 0; frame < 4; frame += 1) rig.advance(16);
+      if (!shown) rig.show(false);
+      for (let frame = 0; frame < 4; frame += 1) rig.advance(16);
+      expect(rig.pendingFrames).toBe(0);
+      rig.scroller.dispatch("wheel", { deltaY: -40, deltaX: 0 });
+      rig.engine.scrolled();
+      for (let frame = 0; frame < 4; frame += 1) rig.advance(16);
+      return rig.pendingFrames;
+    };
+    expect(framesAfterWheel(true)).toBe(1);
+    expect(framesAfterWheel(false)).toBe(0);
+  });
+});
+
+describe("a press on a followed view", () => {
+  const press = { clientX: 10, clientY: 300, target: { closest: () => null } };
+  const pressed = () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    rig.scroller.dispatch("pointerdown", press);
+    return rig;
+  };
+
+  test("holds the view where it is while rows arrive and grow, and the view still follows", () => {
+    const rig = pressed();
+    const y = rig.screenY("row-99");
+    rig.update({ rows: makeRows(101) });
+    expect(rig.scroller.scrollTop).toBe(END);
+    expect(rig.screenY("row-99")).toBe(y);
+    rig.resize("row-100", 250);
+    expect(rig.scroller.scrollTop).toBe(END);
+    expect(rig.engine.following).toBe(true);
+    expect(rig.frame.behind).toBe(false);
+    // The release holds as long as an input does: the view is still where the press found it.
+    rig.scroller.ownerDocument.dispatch("pointerup", { target: rig.scroller });
+    rig.update({ rows: makeRows(102) });
+    expect(rig.scroller.scrollTop).toBe(END);
+  });
+
+  test("ends once the reader's input has been quiet for as long as an input holds: the view goes to the end", () => {
+    jest.useFakeTimers();
+    try {
+      const rig = pressed();
+      rig.update({ rows: makeRows(102) });
+      rig.scroller.ownerDocument.dispatch("pointerup", { target: rig.scroller });
+      jest.advanceTimersByTime(999);
+      expect(rig.scroller.scrollTop).toBe(END);
+      jest.advanceTimersByTime(1);
+      expect(rig.scroller.scrollTop).toBe(END + 2 * 58);
+      expect(rig.engine.following).toBe(true);
+      // No hold is left: the next row is followed in its commit.
+      rig.update({ rows: makeRows(103) });
+      expect(rig.scroller.scrollTop).toBe(END + 3 * 58);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("a wheel down and Jump to latest follow through it", () => {
+    const rig = pressed();
+    rig.update({ rows: makeRows(101) });
+    rig.scroller.ownerDocument.dispatch("pointerup", { target: rig.scroller });
+    expect(rig.scroller.scrollTop).toBe(END);
+    // The wheel down scrolls nothing a browser would report: it alone takes the view to the end.
+    rig.scroller.dispatch("wheel", { deltaY: 40, deltaX: 0 });
+    expect(rig.scroller.scrollTop).toBe(END + 58);
+    rig.update({ rows: makeRows(102) });
+    expect(rig.scroller.scrollTop).toBe(END + 2 * 58);
+    // A press after it holds again, and Jump to latest goes through that one.
+    rig.scroller.dispatch("pointerdown", press);
+    rig.update({ rows: makeRows(103) });
+    expect(rig.scroller.scrollTop).toBe(END + 2 * 58);
+    rig.engine.pin();
+    expect(rig.scroller.scrollTop).toBe(END + 3 * 58);
+    rig.update({ rows: makeRows(104) });
+    expect(rig.scroller.scrollTop).toBe(END + 4 * 58);
+  });
+
+  test("a move down in the held view is no leave, and a move up leaves", () => {
+    const rig = pressed();
+    rig.update({ rows: makeRows(103) });
+    expect(rig.scroller.scrollTop).toBe(END);
+    // A selection drawn past the view's foot scrolls the view down, short of the end.
+    rig.scroll(20, false);
+    expect(rig.engine.following).toBe(true);
+    expect(rig.scroller.scrollTop).toBe(END + 20);
+    rig.update({ rows: makeRows(104) });
+    expect(rig.scroller.scrollTop).toBe(END + 20);
+    // Up from there, away from the end: the view is the reader's.
+    rig.scroll(-10, false);
+    expect(rig.engine.following).toBe(false);
+    expect(rig.scroller.scrollTop).toBe(END + 10);
+  });
+
+  test("a press on a control is a click and holds nothing", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    rig.scroller.dispatch("pointerdown", { ...press, target: { closest: () => ({}) } });
+    rig.update({ rows: makeRows(101) });
+    expect(rig.scroller.scrollTop).toBe(END + 58);
   });
 });
 

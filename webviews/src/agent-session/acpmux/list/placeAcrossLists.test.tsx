@@ -145,6 +145,7 @@ const { VirtualTranscript } = await import("../App");
 const { releaseReaderScroll } = await import("../summary/heldWhileScrolling");
 const { forgetOpenHolds } = await import("../transcript/openHold");
 const { railFrame } = await import("../../../../test/support/railFrame");
+const { TRANSCRIPT_ROW } = await import("../transcriptSelectors");
 
 // Each case waits for a list to tell its place, 400 ms after the view rests, once or twice: a loaded
 // machine takes a few seconds for one.
@@ -248,7 +249,7 @@ function mount(list: List, props: Partial<VirtualTranscriptProps> = {}) {
     },
     /// The row drawn across the view's top edge, or the first one under it, and where it is drawn.
     top: () => {
-      const rows = [...host.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")]
+      const rows = [...host.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW)]
         .map((each) => ({ id: each.dataset.rowId!, y: drawnTop(each), height: drawnHeight(each.dataset.rowId) }))
         .filter((each) => each.y + each.height > 0)
         .sort((a, b) => a.y - b.y);
@@ -318,7 +319,7 @@ async function bring(view: Mounted, rows: readonly AcpmuxRow[], id: string, with
       continue;
     }
     // Not mounted: toward it by the rows that are, in strides that halve each time they pass it.
-    const drawn = [...view.host.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")].map((each) =>
+    const drawn = [...view.host.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW)].map((each) =>
       rows.findIndex((one) => one.id === each.dataset.rowId),
     );
     const way = Math.min(...drawn) > index ? -1 : 1;
