@@ -74,6 +74,10 @@ public final class MockTerminalSession: TerminalSession {
         self.macResize = macResize
     }
 
+    #if DEBUG
+    private static let keyboardP0Probe = ProcessInfo.processInfo.arguments.contains("-cmux-kbd-p0-probe")
+    #endif
+
     public var remoteRows: Int? { macGrid?.rows }
     public var remoteColumns: Int? { macGrid?.columns }
 
@@ -109,6 +113,12 @@ public final class MockTerminalSession: TerminalSession {
     }
 
     private func deliver(_ bytes: Data) {
+        #if DEBUG
+        // Keyboard P0 probe (TerminalKeyboardP0UITests, `-cmux-kbd-p0-probe`): what typing reached this shell.
+        if Self.keyboardP0Probe, let text = String(data: bytes, encoding: .utf8) {
+            NotificationCenter.default.post(name: Notification.Name("cmux.kbdP0.typed"), object: nil, userInfo: ["text": text])
+        }
+        #endif
         for byte in bytes { receive(byte) }
         // A lone ESC at the end of a write is the Escape key, not a sequence start.
         if escapeBuffer == [0x1B] {

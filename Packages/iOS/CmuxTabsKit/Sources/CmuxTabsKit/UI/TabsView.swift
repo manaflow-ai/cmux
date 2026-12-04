@@ -334,6 +334,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .gesture(ZoomPinchGesture { handlePinch($0) })
         .overlay(alignment: .topLeading) { StripProbeLabel() }
         .overlay(alignment: .topLeading) { FrameProbeLabel() }
+        #if DEBUG
+        // Keyboard P0 (TerminalKeyboardP0UITests, `-cmux-kbd-p0-probe`): the flags that decide a page's input.
+        .overlay(alignment: .topLeading) { KeyboardP0ProbeLabel() }
+        .onChange(of: keyboardP0Flags, initial: true) { _, flags in KeyboardP0Probe.shared?.set(flags: flags) }
+        #endif
         .onReceive(NotificationCenter.default.publisher(for: TabsKitStripProbe.pickNotification)) { note in
             guard StripProbe.shared != nil, let id = note.userInfo?["option"] as? String,
                   let option = source.newTabOptions.first(where: { $0.id == id }) else { return }
@@ -486,6 +491,18 @@ struct TabsScreen<Source: TabsDataSource>: View {
             .allowsHitTesting(overviewVisible)
             .accessibilityHidden(!zoomState.gridInteractive)
     }
+
+    #if DEBUG
+    /// Keyboard P0 probe (`KeyboardP0Probe`): the strip's flags that take every page's input, and
+    /// each live page's `isInteractive` as handed to it. Empty without `-cmux-kbd-p0-probe`.
+    private var keyboardP0Flags: String {
+        guard KeyboardP0Probe.shared != nil else { return "" }
+        let pages = livePageTabs.map { "\($0.id):\(contentContext(for: $0.id).isInteractive ? 1 : 0)" }.joined(separator: ",")
+        return "swiping=\(chrome.swiping ? 1 : 0) menuOpen=\(chrome.menuOpen ? 1 : 0) editing=\(chrome.editing ? 1 : 0)"
+            + " pageInteractive=\(zoomState.pageInteractive ? 1 : 0) phase=\(zoomState.phase) quick=\(quickSlide.phase)"
+            + " active=\(activeID ?? "-") pages=[\(pages)]"
+    }
+    #endif
 
     // MARK: Page
 
