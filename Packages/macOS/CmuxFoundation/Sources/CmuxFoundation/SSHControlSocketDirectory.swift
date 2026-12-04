@@ -42,11 +42,15 @@ enum SSHControlSocketDirectory {
         for directory in directories {
             if mkdir(directory, 0o700) != 0, errno != EEXIST { return nil }
         }
-        guard let resolvedPointer = realpath(socketDirectory, nil) else { return nil }
-        let resolved = String(cString: resolvedPointer)
-        free(resolvedPointer)
-        guard isUsable(resolved), isPrivate(resolved, userID: userID) else { return nil }
+        guard let resolved = resolvedPath(socketDirectory),
+              isUsable(resolved), isPrivate(resolved, userID: userID) else { return nil }
         return resolved
+    }
+
+    static func resolvedPath(_ path: String) -> String? {
+        guard let resolvedPointer = realpath(path, nil) else { return nil }
+        defer { free(resolvedPointer) }
+        return String(cString: resolvedPointer)
     }
 
     /// Whether `path` can go into a `ControlPath` and a shell pattern

@@ -96,8 +96,9 @@ public struct SSHConnectionSharingOptions: Sendable {
         )
         if build.namespace != nil, home.hasPrefix("/") {
             let releaseDirectory = (home as NSString).appendingPathComponent(".cmux/ssh")
+            // Socket creation uses realpath, which retains macOS's /private prefix.
             self.legacyGeneratedReleaseControlSocketDirectory =
-                (releaseDirectory as NSString).resolvingSymlinksInPath
+                SSHControlSocketDirectory.resolvedPath(releaseDirectory) ?? releaseDirectory
         } else {
             self.legacyGeneratedReleaseControlSocketDirectory = nil
         }
