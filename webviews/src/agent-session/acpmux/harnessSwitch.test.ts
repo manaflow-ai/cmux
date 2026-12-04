@@ -283,6 +283,32 @@ test("a start's direct options go to the opened chat though it lists none of the
   expect(asked).toContain("cloud_folder");
 });
 
+test("a start's mode takes its gesture ticket before the start goes out", async () => {
+  // The relay grants tickets on the Enter's gesture, and `session/new` spends it: a mode ticket asked for after
+  // the start was refused ("Couldn't switch to auto: Click the choice again to apply it").
+  const order: string[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({
+    gesture: async (intent) => {
+      order.push(`ticket ${intent.method}`);
+      return "t";
+    },
+  });
+  const calls: string[] = [];
+  harnessSwitch.connect({
+    ...openedPort(calls),
+    create: async () => {
+      order.push("create");
+      return "s1";
+    },
+    setMode: async (mode, ticket) => void calls.push(`mode ${mode} ${ticket}`),
+  });
+  await harnessSwitch.switchTo("claude", "/work", { mode: "auto" });
+  expect(order.indexOf("ticket session/set_mode")).toBeLessThan(order.indexOf("create"));
+  expect(order).toContain("create");
+  expect(calls).toContain("mode auto t");
+});
+
 test("a start with no folder and noProject opens its chat in no project, never the workspace's folder", async () => {
   const created: unknown[][] = [];
   for (const folder of [null, "/work"]) {

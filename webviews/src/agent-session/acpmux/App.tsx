@@ -5054,8 +5054,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           // No folder picked: the chat works in no project. A start with no folder is otherwise given the
           // workspace's folder, which the bridge would bring to the machine as the chat's own.
           noProject: folder === null,
+          ...(picks.mode ? { mode: picks.mode } : {}),
         });
-        if (picks.mode) harnessSwitch.pickMode(picks.mode);
         // The switch holds the prompt and sends it to the chat it opens, after the picks: a send through the
         // client went to whichever chat the pane drew then, and the start's own chat never got it.
         const sent = harnessSwitch.send(prompt.text, prompt.attachments, undefined, undefined, true);

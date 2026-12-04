@@ -426,6 +426,9 @@ export class HarnessSwitch {
       direct?: Readonly<Record<string, string>>;
       /// With no folder: the chat works in no project, not in the workspace's folder (`SwitchPort.create`).
       noProject?: boolean;
+      /// The new chat's mode, held like `pickMode`'s but with its gesture ticket taken before the start goes out:
+      /// a ticket asked for after `session/new` found the gesture already spent, and the mode was refused.
+      mode?: string;
     } = {},
   ): Promise<string | undefined> {
     const previous = this.intent;
@@ -445,6 +448,7 @@ export class HarnessSwitch {
       if (options.model) void this.pickModel(options.model);
       for (const [configId, value] of held) this.pickConfig(configId, value);
       if (options.direct) this.holdDirect(previous, Object.entries(options.direct));
+      if (options.mode) this.pickMode(options.mode);
       return previous.done.promise;
     }
     // While the shown session's turn streams (or the pane holds a page), the pick applies next turn.
@@ -495,6 +499,10 @@ export class HarnessSwitch {
     if (options.noProject && cwd === undefined) intent.noProject = true;
     // The restored mode takes its gesture ticket now, in the pick's handler.
     if (back) intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: back } }));
+    if (options.mode) {
+      intent.config = { ...intent.config, mode: options.mode };
+      intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: options.mode } }));
+    }
     if (previous) this.retire(previous, false);
     this.modelPick = undefined;
     this.configPick = undefined;
