@@ -409,12 +409,18 @@ struct PagedTabStrip: View {
                     .map { ($0, shown[$0].id == activeID) }
             }
             .onEnded { v in
-                let held = v.time.timeIntervalSince(tapStart ?? v.time)
+                let began = tapStart ?? v.time
+                let held = v.time.timeIntervalSince(began)
                 let down = tapDown
                 tapStart = nil
                 tapDown = nil
                 stripTouchAt = Date()
                 guard hypot(v.translation.width, v.translation.height) < Self.tapSlop else { return }
+                // A chip's button took this very touch before this gesture saw it begin (a busy main
+                // thread can hand the touch to the button first) and paged the row: the chip under the
+                // finger now is the next one over, and a tap on the neighbor paged two tabs (r12,
+                // iPhone 16e and 17 Pro, 2026-12-04: "tap 2 from 0" for a tap on chip 1).
+                guard lastChipTap < began else { return }
                 guard held < (holdOpens ? Self.holdOpensAfter : Self.tapLongest) else {
                     trace = "tap ignored: held \(String(format: "%.2f", held)) s"
                     return
