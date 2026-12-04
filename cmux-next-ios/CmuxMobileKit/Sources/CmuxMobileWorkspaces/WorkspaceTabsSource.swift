@@ -104,6 +104,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored let streamed: StreamedBrowserDirectory
     /// Browser tabs this iPhone shows itself instead of the Mac's page (Open on iPhone).
     @ObservationIgnored let native: NativeBrowserTabs
+    /// Neighbour pages' web views built so far (WorkspaceTabsSource+NeighbourWebView.swift):
+    /// observed, so a waiting page and its card follow its web view.
+    var neighbourWebViewsBuilt = 0
+    /// When the last neighbour's web view was built, to space them apart.
+    @ObservationIgnored var lastNeighbourWebView: ContinuousClock.Instant?
     /// The chrome insets the pages were last laid out with, for cards.
     @ObservationIgnored private var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
     /// The page size (`rememberPageSize`): observed, so the cards follow a rotation.
@@ -573,6 +578,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 features: [.web, .accessoryHistory],
                 // The page's own top color runs up under the horizontal tabs' bar.
                 pageColor: (model as? BrowserTabModel)?.topColor.map { Color(uiColor: $0) }
+                    // A streamed page's, sampled from its frames.
+                    ?? (model as? StreamedBrowserModel)?.topColor.map { Color(cgColor: $0) }
             )
         case .simulator:
             // A Mac phone tab: no address or page history; Back leaves the workspace.
@@ -1438,7 +1445,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// as Safari keeps a tab's last frame while it loads: opening it shows that
     /// frame growing, not a black "Loading browser session…".
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool {
-        guard let tab = workspaceTab(id), tab.kind == .browser, let model = streamModel(tab) else { return true }
+        guard let tab = workspaceTab(id), tab.kind == .browser else { return true }
+        // A neighbour waiting for its web view shows its card (+NeighbourWebView).
+        if defersWebView(tab) { return false }
+        guard let model = streamModel(tab) else { return true }
         return !model.coversWithSnapshot
     }
 
@@ -1446,6 +1456,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Mac attach now (`TerminalTabContent.attachAhead`), so its page shows the Mac's screen
     /// in its first frames. A tab that shows its chat face needs no terminal attach.
     public func warmAhead(_ id: TabsKitTab.ID) {
+        // A browser neighbour still waiting for its web view builds it now, ahead of the landing.
+        if workspaceTab(id)?.kind == .browser { return buildNeighbourWebView(id) }
         guard let workspace, let tab = workspaceTab(id), tab.kind == .terminal,
               !showsChatFace(tab, in: workspace) else { return }
         terminal.attachAhead(for: tab, in: workspace)
@@ -1810,6 +1822,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// The Mac's wording (`terminal.restart.button`, `action.tab.restart`).
     public static let restartShellTitle = "Restart Shell Here"
+
+    /// Whether the page shows `tab` as a shell that ended ("Process exited" by the composer, with
+    /// Restart Shell Here, as on the Mac): its Mac's live list says so. Last-known rows (a cold
+    /// launch, a link still coming up) may name a shell the Mac has started again since: until
+    /// the Mac answers, the page shows the terminal opening (its last frame).
+    public func showsEndedShell(_ tab: WorkspaceTab) -> Bool {
+        tab.hasEndedShell && !awaitsMacList
+    }
 
     /// Restart Shell Here: the Mac starts the tab's shell again; the tab turns live when
     /// the Mac's tree says so.
