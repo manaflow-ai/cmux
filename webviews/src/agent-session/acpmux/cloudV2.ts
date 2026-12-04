@@ -42,15 +42,15 @@ export type CloudV2Port = {
   on(): boolean;
   /// The harness family of a catalog entry (`claude-sr` is `claude`), if known.
   family(harness: string): string | undefined;
-  /// Starts a new chat on `harness` and shows it (HarnessSwitch `switchTo`, then `pickMode`): the chat's session
+  /// Starts a new chat on `harness`, shows it and sends `prompt` there (HarnessSwitch `switchTo`, `pickMode`, then
+  /// `send`: the switch holds the prompt and sends it to the chat it opened, after the picks). The chat's session
   /// once open, else why not, in the switch's words.
   open(
     harness: string,
     folder: string | null,
     picks: { model?: string; mode?: string; options: Record<string, string> },
+    prompt: { text: string; attachments: ComposerAttachment[] },
   ): Promise<{ sessionId: string } | { error?: string }>;
-  /// Sends the first prompt to the chat just opened.
-  send(text: string, attachments: ComposerAttachment[]): void;
 };
 
 type StartCloud = (start: CloudStart, key?: string) => Promise<CloudStartAnswer> | undefined;
@@ -100,6 +100,7 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
       // the machine's own folder.
       folder,
       { ...(model ? { model } : {}), ...(mode ? { mode } : {}), options },
+      { text: request.task, attachments: request.attachments ?? [] },
     );
     if (!("sessionId" in opened))
       return {
@@ -108,7 +109,6 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
         ...(opened.error ? { message: opened.error } : {}),
         retryable: true,
       };
-    port.send(request.task, request.attachments ?? []);
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;

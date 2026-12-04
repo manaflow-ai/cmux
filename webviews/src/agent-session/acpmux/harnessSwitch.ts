@@ -204,6 +204,9 @@ type Intent = {
   cause?: string;
   queued: Queued[];
   config: { model?: string; mode?: string; options: Record<string, string> };
+  /// Options of the harness itself the chat never lists (Cloud v2's start options, cloudV2Moves.ts
+  /// `START_OPTIONS`): sent to the opened chat as given, before the first prompt.
+  direct?: [string, string][];
   /// Each held mode or config pick's gesture ticket (`mode`, `config:<id>`), the newest pick's.
   tickets: Map<string, Promise<string | undefined>>;
   /// The port a run is in flight on; a reconnect runs again on the new one.
@@ -412,7 +415,13 @@ export class HarnessSwitch {
   switchTo(
     harness: string,
     folder?: string | null,
-    options: { deferred?: boolean; model?: string; options?: Readonly<Record<string, string>> } = {},
+    options: {
+      deferred?: boolean;
+      model?: string;
+      options?: Readonly<Record<string, string>>;
+      /// Sent to the opened chat whether or not it lists them (`Intent.direct`).
+      direct?: Readonly<Record<string, string>>;
+    } = {},
   ): Promise<string | undefined> {
     const previous = this.intent;
     const port = this.port;
@@ -430,6 +439,7 @@ export class HarnessSwitch {
     if (previous && previous.harness === harness && previous.phase !== "failed" && previous.cwd === cwd) {
       if (options.model) void this.pickModel(options.model);
       for (const [configId, value] of held) this.pickConfig(configId, value);
+      if (options.direct) previous.direct = Object.entries(options.direct);
       return previous.done.promise;
     }
     // While the shown session's turn streams (or the pane holds a page), the pick applies next turn.
@@ -470,6 +480,13 @@ export class HarnessSwitch {
       tickets: previous?.harness === harness ? previous.tickets : new Map(),
       done,
     };
+    // A start again (Retry, another folder) on the same harness keeps them.
+    const direct = options.direct
+      ? Object.entries(options.direct)
+      : previous?.harness === harness
+        ? previous.direct
+        : undefined;
+    if (direct?.length) intent.direct = direct;
     // The restored mode takes its gesture ticket now, in the pick's handler.
     if (back) intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: back } }));
     if (previous) this.retire(previous, false);
@@ -978,6 +995,8 @@ export class HarnessSwitch {
           }, pickRefused),
       );
     }
+    for (const [configId, value] of intent.direct ?? [])
+      applied.push(port.setConfig(configId, value).catch(pickRefused));
     // Prompts go after the picks, so the first turn runs on what the user chose.
     await Promise.all(applied);
     if (this.intent !== intent) return;

@@ -251,6 +251,22 @@ test("a new chat's held model goes before its effort, which goes even when the o
   expect(calls[3]).toBe("send fix the tests");
 });
 
+test("a start's direct options go to the opened chat though it lists none of them, before the first prompt", async () => {
+  // Cloud v2's start options (no folder, a repository) are the bridge's own: the chat lists none, so as held
+  // picks they were never sent, and sent through the client they went to whichever chat the pane drew.
+  const calls: string[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.connect(openedPort(calls));
+  const started = harnessSwitch.switchTo("claude", "/work", {
+    options: { unlisted: "x" },
+    direct: { cloud_folder: "none" },
+  });
+  const sent = harnessSwitch.send("fix the tests", [], undefined, undefined, true);
+  expect(await started).toBe("s1");
+  await sent;
+  expect(calls).toEqual(["config cloud_folder=none", "send fix the tests"]);
+});
+
 test("the chips keep a new chat's held picks until its session reports them", async () => {
   // The switch ends (its prompt goes) once the agent answered each pick, before the session's own
   // report of them: the chips went from the pick back to the start value, then to the pick again.

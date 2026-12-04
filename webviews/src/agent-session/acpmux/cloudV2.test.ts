@@ -17,8 +17,17 @@ function port(over: Partial<CloudV2Port> & { catalog?: string[] } = {}) {
       opened.push(args);
       return { sessionId: "s1" };
     },
-    send: (text, attachments) => void sent.push({ text, chips: attachments.length }),
     ...over,
+  };
+  // The prompt goes with the open (the switch holds it and sends it to the chat it opened).
+  const open = value.open;
+  value.open = (harness, folder, picks, prompt) => {
+    const answer = open(harness, folder, picks, prompt);
+    void answer.then(
+      (result) => "sessionId" in result && sent.push({ text: prompt.text, chips: prompt.attachments.length }),
+      () => undefined,
+    );
+    return answer;
   };
   return { value, opened, sent };
 }
@@ -74,6 +83,7 @@ test("on: a Cloud send opens a chat on the bridge harness with the picks, then s
       CLOUD_V2_HARNESS,
       "/Users/me/paint",
       { model: "codex/gpt-x", mode: "plan", options: { effort: "high", cloud_machine_size: "lg" } },
+      { text: "fix it", attachments: [] },
     ],
   ]);
   expect(v2.sent).toEqual([{ text: "fix it", chips: 0 }]);

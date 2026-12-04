@@ -5043,17 +5043,23 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // was never on in the app.
       on: () => cloudV2On(catalogRef.current),
       family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
-      open: async (harness, folder, picks) => {
-        // The bridge's own start options (environment, snapshot, variables, repository) are set on the opened chat.
+      open: async (harness, folder, picks, prompt) => {
+        // The bridge's own start options (environment, snapshot, variables, repository, no folder) go to the
+        // opened chat as given: it lists none of them.
         const { held, direct } = splitCloudV2Options(picks.options);
         const opening = harnessSwitch.switchTo(harness, folder, {
           ...(picks.model ? { model: picks.model } : {}),
           options: held,
+          direct: Object.fromEntries(direct),
         });
         if (picks.mode) harnessSwitch.pickMode(picks.mode);
+        // The switch holds the prompt and sends it to the chat it opens, after the picks: a send through the
+        // client went to whichever chat the pane drew then, and the start's own chat never got it.
+        const sent = harnessSwitch.send(prompt.text, prompt.attachments, undefined, undefined, true);
+        sent?.catch(() => undefined);
         const sessionId = await opening;
         if (sessionId) {
-          for (const [configId, value] of direct) await directClient.current?.setCloudV2Option(configId, value);
+          if (!sent) void directClient.current?.send(prompt.text, prompt.attachments).catch(() => undefined);
           return { sessionId };
         }
         // The switch's failed card would repeat the Cloud start's: its words go to that card, and it goes.
@@ -5061,7 +5067,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         harnessSwitch.cancel();
         return error ? { error } : {};
       },
-      send: (text, attachments) => void directClient.current?.send(text, attachments).catch(() => undefined),
     }),
   );
   const [cloudStartKeys] = useState(() => makeCloudStartKeys());
