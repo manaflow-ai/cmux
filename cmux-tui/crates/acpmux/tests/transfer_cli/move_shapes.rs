@@ -160,7 +160,7 @@ if hook and n <= 6:
 sys.exit(done)
 "#,
         orig = json!(from.home.join("bin").join("ssh")),
-        hook = json!(after.map(|p| p.display().to_string())),
+        hook = json!(after.map(|p| p.display().to_string()).unwrap_or_default()),
         log = json!(scratch.join(format!("calls-{tag}")).display().to_string()),
         home = json!(to.home),
         // `file://`: the clone goes through git's pack transport, as one from a remote does (a
