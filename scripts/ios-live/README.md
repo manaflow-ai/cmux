@@ -112,6 +112,16 @@ cache's warm cargo targets, so a checkout's own `cmux-next-ios/rust/target` (abo
 `test-src`) is removed. Before this, every slot build said `ios-ffi cache: off (no CMUX_CI_CACHE_DIR)` and built the
 FFI cold: 1982-4259 s on aws-m4pro-1 (2026-12-04).
 
+A slot keeps its DerivedData (`live/dd`, `dd`, `phone/dd`) across bases, and Xcode reuses a precompiled module (.pcm)
+after a binary target's header changed under it (a GhosttyNextKit or FFI pin change). An app build of `up`, `swap` or
+`phone build` that fails on such a module (`has been modified since the module file`, `is not a valid module file`,
+`Failed to query serialized dependencies`) sets aside that DerivedData's `ModuleCache.noindex`,
+`ExplicitPrecompiledModules`, `SwiftExplicitPrecompiledModules` and `XCBuildData`, says so in one line
+(`ios-live: stale precompiled modules (...): set aside ... building once more`) and builds once more; the first
+try's log is kept beside the second's as `*.first.log`. cmux11s-mac-mini slot 2, 2026-12-04: every `ios-live up` failed for
+12 h on `ghostty.h has been modified since the module file ... GhosttyNextKit-*.pcm was built` after the
+GhosttyNextKit pin moved.
+
 ## Data floor
 
 A slot holds a checkout, a test checkout and a test DerivedData of 10-35 GiB each, on the Data volume the host's
@@ -125,6 +135,10 @@ for an hour). With less than `IOS_LIVE_MIN_FREE_GIB` (default 40; 0 turns it off
 - starts no test run: `test-start` exits 3 and `ios-live test` exits 3 with the same line (`cmux ios verify` then
   sends the shard to the fleet);
 - starts no warm build (the line goes to `~/ios-live/logs/supervise.log`, at most once per `IOS_LIVE_WARM_EVERY`).
+
+`video` starts no recording with less than 2 GiB free there, and an empty recording says when the disk is full (a full
+volume left a silent 0 B video on cmux12s-mac-mini, 2026-12-04). A test run whose step log has `No space left on
+device` adds `- ios-live: disk full (No space left on device) ...` to its SUMMARY.md, which said only `exit status: 1`.
 
 The client sends its floor (40 when unset) with every host command, so one caller's floor never decides another's;
 host.sh keeps the last `lease take`'s in `host.conf` for the supervisor, which keeps 40 at least whatever `host.conf`
