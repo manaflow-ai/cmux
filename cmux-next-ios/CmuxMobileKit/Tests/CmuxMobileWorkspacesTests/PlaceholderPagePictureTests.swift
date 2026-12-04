@@ -17,7 +17,10 @@ import UIKit
 
     static func picture(dark: Bool, retry: Bool) throws -> UIImage {
         let tab = WorkspaceTab(id: "s7", kind: .terminal, title: "zsh")
-        let view = PlaceholderTerminalPage(tab: tab, insets: insets, retry: retry ? {} : nil)
+        // Set in an if: Xcode 27.2 reads `retry ? {} : nil` as a non-Sendable closure and refuses it.
+        var action: (@MainActor () async -> Void)?
+        if retry { action = {} }
+        let view = PlaceholderTerminalPage(tab: tab, insets: insets, retry: action)
             .frame(width: page.width, height: page.height)
             .environment(\.colorScheme, dark ? .dark : .light)
         let renderer = ImageRenderer(content: view)
