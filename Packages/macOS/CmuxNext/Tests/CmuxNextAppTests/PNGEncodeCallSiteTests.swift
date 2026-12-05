@@ -19,7 +19,6 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextOnboarding/Page/OnboardingPageImages.swift": "@concurrent nonisolated draw",
         "CmuxNextAgentPane/AgentPaneReplyBrowsers.swift": "32 px browser icon, encoded once and cached",
         "CmuxNextAgentPane/AttachmentSourceIcons.swift": "small source icon, encoded once and cached",
-        "CmuxNextAgentPane/AgentPaneImageCopies+Menu.swift": "lazy pasteboard provider: AppKit asks for the PNG synchronously, only when an app pastes it",
         "CmuxNextAgentPane/AgentPaneReplyLinks.swift": "favicon, cached per NSImage by AgentPaneFaviconPNGs (sync reply build)",
         "CmuxNextAgentPane/HarnessSymbolImages.swift": "SF Symbol, encoded once and cached",
         "CmuxNextMobileHost/PairingQRCode.swift": "one QR code when pairing opens",

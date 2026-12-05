@@ -47,7 +47,8 @@ import Testing
                 continue
             }
             let shown = Set(Self.actionIDs(in: menu))
-            for id in ids where !shown.contains(id.rawValue) {
+            // Not missing: an action the pinned catalog does not place here yet (awaiting-repin/fields: /mainMenu; the crate's main_menu_bar test checks it).
+            for id in ids where !shown.contains(id.rawValue) && registry.descriptor(for: id).map({ $0.mainMenu == placement }) != false {
                 missing.append("\(id) not in the \(placement) menu")
             }
         }
