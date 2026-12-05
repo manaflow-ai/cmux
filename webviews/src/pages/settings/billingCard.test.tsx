@@ -114,8 +114,8 @@ test("a plan with AI models included shows their month's use of its amount, last
   const models = element.querySelector<HTMLElement>('[data-billing-meter="ai_models"]')!;
   expect(models.textContent).toContain("AI models included");
   expect(models.dataset.billingState).toBe("near");
-  expect(models.querySelector("[data-billing-figure]")!.textContent).toBe("$12.00 of $15.00");
-  expect(models.querySelector("[data-billing-note]")!.textContent).toBe("$3.00 left");
+  expect(models.querySelector("[data-billing-figure]")!.textContent).toBe("1,200 credits of 1,500 credits");
+  expect(models.querySelector("[data-billing-note]")!.textContent).toBe("300 credits left");
   page.unmount();
 });
 

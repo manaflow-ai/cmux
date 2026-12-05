@@ -275,11 +275,16 @@ pub(super) const INCLUDED_PATH: &str = "/v1/inference/included";
 const INCLUDED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The `ai_models` meter of the router's `/v1/inference/included` answer: this month's use of the
-/// models the plan includes, in USD, against the plan's monthly amount. None when the answer
-/// includes nothing (`state` `off` or `none`) or is not that answer's shape.
+/// models the plan includes against the plan's monthly amount, in plan credits (`*_credits`) when
+/// the router answers them, else in USD (a router from before credits). None when the answer includes nothing (`state`
+/// `off` or `none`) or is not that answer's shape.
 pub(super) fn included_meter(included: &Value) -> Option<Meter> {
     if included.get("state").and_then(Value::as_str) != Some("included") {
         return None;
+    }
+    if let Some(limit) = number(included.get("monthly_credits")).filter(|limit| *limit > 0.0) {
+        let used = number(included.get("used_credits")).unwrap_or(0.0);
+        return Some(meter("ai_models", "credits", used, Some(limit)));
     }
     let limit = number(included.get("monthly_usd")).filter(|limit| *limit >= 0.0)?;
     let used = number(included.get("used_usd")).unwrap_or(0.0);
@@ -349,6 +354,7 @@ fn quantity(unit: &str, value: f64) -> String {
         "usd" => format!("${value:.2}"),
         "hours" => format!("{} h", shown(value)),
         "gib" => format!("{} GiB", shown(value)),
+        "credits" => format!("{} credits", shown(value)),
         _ => shown(value),
     }
 }

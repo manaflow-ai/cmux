@@ -181,6 +181,38 @@ fn included_answer(used: f64) -> Value {
     })
 }
 
+/// The same answer from the router with plan credits (a fixture amount: the router decides it).
+fn included_credits(used: f64) -> Value {
+    let mut answer = included_answer(used / 110.0);
+    let fields = answer.as_object_mut().expect("an object");
+    fields.insert("monthly_credits".into(), json!(1_500));
+    fields.insert("daily_credits".into(), json!(300));
+    fields.insert("used_credits".into(), json!(used));
+    fields.insert("used_today_credits".into(), json!(40));
+    answer
+}
+
+#[test]
+fn the_plans_included_models_read_in_plan_credits_when_the_router_answers_them() {
+    let summary =
+        with_included(summarize(&plan_answer(), None, None), Some(&included_credits(1_200.0)));
+    let models = find(&summary, "ai_models");
+    assert_eq!(
+        (models.unit, models.used, models.limit, models.left),
+        ("credits", 1_200.0, Some(1_500.0), Some(300.0))
+    );
+    assert_eq!(models.state, MeterState::Near);
+    assert!(
+        render(&summary)
+            .contains("AI models         1200 credits of 1500 credits (300 credits left)"),
+        "{}",
+        render(&summary)
+    );
+    // Credits used up: over, nothing left.
+    let over = included_meter(&included_credits(1_520.0)).expect("a meter");
+    assert_eq!((over.left, over.state), (Some(0.0), MeterState::Over));
+}
+
 #[test]
 fn the_plans_included_models_read_as_one_usd_meter() {
     let summary =

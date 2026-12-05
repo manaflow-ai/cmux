@@ -7,6 +7,7 @@ import { MODEL_CREDENTIAL_NAMES, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/pro
 export type Credential =
   | { family: "anthropic"; kind: "key"; secret: string } // x-api-key
   | { family: "anthropic"; kind: "login"; secret: string } // a Claude login token: Authorization: Bearer
+  | { family: "anthropic"; kind: "included"; secret: string } // the cmux account's token, at the cmux model router
   | { family: "openai"; kind: "key"; secret: string }
   | { family: "openai"; kind: "plan"; secret: string; accountId?: string }; // a ChatGPT plan login
 
@@ -45,8 +46,25 @@ export function ownCredentials(env: unknown): Partial<Record<ModelFamily, Creden
 
 const trim = (u: string) => u.replace(/\/+$/, "");
 
+/**
+ * The cmux platform's model router (`<platform>/v1/inference`, a Messages API at `<base>/v1/messages`) that serves a
+ * cmux plan's included models, or null where this control plane has none (`CLOUD_TS_INCLUDED_UPSTREAM`; `off` or
+ * unset is none).
+ */
+export function includedUpstream(env: Env): string | null {
+  const v = env.CLOUD_TS_INCLUDED_UPSTREAM?.trim();
+  if (!v || v === "off") return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" || u.protocol === "http:" ? trim(u.toString()) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Upstream base for a credential. `path` is the API path after `/v1` (e.g. `/messages`). */
 export function upstreamUrl(env: Env, cred: Credential, path: string, search: string): string {
+  if (cred.kind === "included") return `${includedUpstream(env) ?? ""}/v1${path}${search}`;
   if (cred.family === "anthropic") return `${trim(env.CLOUD_TS_ANTHROPIC_UPSTREAM ?? "https://api.anthropic.com")}/v1${path}${search}`;
   if (cred.kind === "plan") return `${trim(env.CLOUD_TS_CHATGPT_UPSTREAM ?? "https://chatgpt.com/backend-api/codex")}${path}${search}`;
   return `${trim(env.CLOUD_TS_OPENAI_UPSTREAM ?? "https://api.openai.com/v1")}${path}${search}`;
@@ -106,6 +124,48 @@ export function downstreamHeaders(from: Headers): Headers {
     if (!DROP_RESPONSE.has(k)) h.set(k, v);
   });
   return h;
+}
+
+/**
+ * The router's catalog id for the model a Claude harness asks for (cmux-platform inference/Catalog.ts names models
+ * `vendor/model` and knows no Claude Code alias): a catalog id is kept; an Opus name is Claude Opus; a Haiku name (Claude
+ * Code's quick background calls) is the fast model; any other is the default model.
+ */
+export function includedModel(env: Env, model: string): string {
+  if (model.includes("/")) return model;
+  const m = model.toLowerCase();
+  if (m.includes("opus")) return env.CLOUD_TS_INCLUDED_OPUS_MODEL ?? "anthropic/claude-opus-5.5";
+  if (m.includes("haiku")) return env.CLOUD_TS_INCLUDED_FAST_MODEL ?? "deepseek/deepseek-v4-flash";
+  return env.CLOUD_TS_INCLUDED_MODEL ?? "deepseek/deepseek-v4-pro";
+}
+
+/** A Messages body with its `model` named the router's way (`includedModel`); any other body is left as it is. */
+export function includedBody(env: Env, body: ArrayBuffer | undefined): ArrayBuffer | undefined {
+  if (!body?.byteLength) return body;
+  let json: unknown;
+  try {
+    json = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    return body;
+  }
+  if (!json || typeof json !== "object" || Array.isArray(json)) return body;
+  const o = json as Record<string, unknown>;
+  if (typeof o.model !== "string") return body;
+  const model = includedModel(env, o.model);
+  if (model === o.model) return body;
+  return new TextEncoder().encode(JSON.stringify({ ...o, model })).buffer as ArrayBuffer;
+}
+
+/** The `exp` of a JWT in ms since the epoch, read without checking its signature (the router checks it), or null. */
+export function jwtExpiry(token: string): number | null {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts.every((p) => /^[\w-]+$/.test(p))) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as { exp?: unknown };
+    return typeof claims.exp === "number" && Number.isFinite(claims.exp) ? claims.exp * 1000 : null;
+  } catch {
+    return null;
+  }
 }
 
 /** An error in the shape the family's SDK expects, so the harness shows the message. */

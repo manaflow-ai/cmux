@@ -48,7 +48,7 @@ export default componentEntry<Props>({
       props: { state: "midUsage" },
     },
     "included-models": {
-      note: "NEXT Pro with AI models included: this month's model use, in USD, of the plan's monthly amount.",
+      note: "NEXT Pro with AI models included: this month's model use, in plan credits, of the plan's monthly amount.",
       props: { state: "includedModels" },
     },
     "zero-usage": { note: "NEXT Plus new period: every meter at zero of its limit.", props: { state: "zeroUsage" } },

@@ -135,6 +135,8 @@ needs. Its test through a real agent daemon:
 | `CLOUD_TS_IDLE_PAUSE_MS` | Pause a machine idle this long; `0`: never. |
 | `CLOUD_TS_MAX_MACHINES`, `CLOUD_TS_MAX_RUNNING` | Default caps per team; unset: no limit. |
 | `CLOUD_TS_MODEL_ROUTE`, `CLOUD_TS_MODEL_ROUTE_TTL_MS` | The model route (`on`, `off`) and how long a machine's token lives. |
+| `CLOUD_TS_INCLUDED_UPSTREAM` | The cmux platform's model router (`https://<platform>/v1/inference`): a Claude chat with no login of its own runs on the models the person's cmux plan includes. Unset or `off`: none. |
+| `CLOUD_TS_INCLUDED_MODEL`, `CLOUD_TS_INCLUDED_OPUS_MODEL`, `CLOUD_TS_INCLUDED_FAST_MODEL` | Router model ids for Claude's default, Opus and Haiku slots (`deepseek/deepseek-v4-pro`, `anthropic/claude-opus-5.5`, `deepseek/deepseek-v4-flash`). |
 | `CLOUD_TS_GITHUB_APP_ID`, `CLOUD_TS_GITHUB_APP_PRIVATE_KEY` | The GitHub App that Integrations connects. |
 | `CLOUD_TS_<NAME>_ACP` | The command that starts an agent's ACP adapter on a machine. |
 

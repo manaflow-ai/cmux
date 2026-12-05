@@ -37,6 +37,41 @@ export type CredentialsUpdate = ModelCredentials & { threadId: string };
 /** control -> client, type "credentials.update.result" (same id). */
 export type CredentialsUpdateResult = { ok: true; families: ModelFamily[] } | { error: string };
 
+/**
+ * client -> control, type "account.token": the signed-in cmux account's short-lived access token (`cmux --json auth
+ * token`), sent by the cmux bridge when it starts and each time it mints a fresh one. With it the control plane runs a
+ * Claude chat with no credential of its own on the models the person's cmux plan includes: the cmux platform's model
+ * router (`CLOUD_TS_INCLUDED_UPSTREAM`, its `/v1/inference`), which admits a NEXT Plus, Pro or Max team and counts the
+ * plan's credits. Kept in memory only, per person, until it expires; never sent to a machine.
+ */
+export const MODEL_ROUTE_ACCOUNT_TOKEN = "account.token";
+export type AccountTokenUpdate = { token: string };
+/** control -> client, type "account.token.result" (same id): when the token stops being good (ms since the epoch). */
+export type AccountTokenResult = { ok: true; expiresAt: number } | { error: string };
+
+/**
+ * `GET /v1/model-route/included`: what the caller's cmux plan includes, as the cmux platform answers it
+ * (`GET /v1/inference/included`), or `unavailable` when this control plane has no included upstream or no fresh
+ * account token for the caller.
+ */
+export type IncludedModels =
+  | {
+      state: "off" | "none" | "included";
+      plan: string | null;
+      plan_label: string | null;
+      models: { id: string; name: string }[];
+      monthly_usd: number;
+      daily_usd: number;
+      used_usd: number;
+      used_today_usd: number;
+      monthly_credits: number;
+      daily_credits: number;
+      used_credits: number;
+      used_today_credits: number;
+      resets_at: number | null;
+    }
+  | { state: "unavailable"; reason: "not_configured" | "signed_out" | "upstream" };
+
 /** control -> machine, type "env": new values for future harness starts (after a token rotation). */
 export type MachineEnvUpdate = { set: Record<string, string> };
 
@@ -59,7 +94,8 @@ export type ModelUsageRow = {
   family: ModelFamily;
   api: string; // "messages", "responses", "chat.completions"
   model: string | null;
-  credential: "platform" | "own";
+  /** Whose credential paid: the platform's key, the person's own login, or their cmux plan's included models. */
+  credential: "platform" | "own" | "included";
   status: number; // upstream HTTP status; 0 when the upstream could not be reached
   outcome: "ok" | "error" | "cancelled";
   inputTokens: number;

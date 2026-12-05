@@ -107,6 +107,9 @@ const METER_TITLE: Record<BillingMeter["id"], string> = {
 function amount(unit: BillingMeter["unit"], value: number): string {
   const language = locale();
   if (unit === "usd") return intl.NumberFormat(language, { style: "currency", currency: "USD" }).format(value);
+  // Plan credits (the AI models a plan includes): whole numbers, worded by the catalog.
+  if (unit === "credits")
+    return t("settingsPage.billing.credits", intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(value));
   // Hours and gigabytes are worded by Intl in the page's language: no catalog string to keep.
   const style = unit === "hours" ? { unit: "hour" } : unit === "gib" ? { unit: "gigabyte" } : null;
   return intl
