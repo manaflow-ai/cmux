@@ -223,8 +223,8 @@ final class PaneCommitMotion {
         taken = nil
         if isRoundTrip(armed, batchHolds: batchHolds, on: screen) { return .roundTrip }
         guard let act = armed.act, moves(on: screen) else {
-            // Only an act gets a note: a change of no act is not a move that did not come, and a record has few places.
-            if let act = armed.act { MotionTrace.note("layout.commit: \(act) in one frame (the panes move at a commit: false)") }
+            // An act gets a note, and so does a motion in flight that a change of no act ends (`PaneCommitMotion+Probe`).
+            noteOneFrame(armed.act)
             finish()
             return .none
         }
@@ -265,7 +265,7 @@ final class PaneCommitMotion {
             return .none
         }
         let endTime = max(remaining, time)
-        MotionTrace.note("layout.commit: \(act) moves \(changes.count) panes for \(time) s")
+        if MotionTrace.isEnabled { noteMoves(act, changes, time: time, stayed: stayed.count, on: screen) }
         serial += 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -337,7 +337,7 @@ final class PaneCommitMotion {
         guard remaining > 0 else { return }
         // A probe's count while `debug.motion` records: one sample for each frame tick with a move in flight (the
         // layout's springs give none in a move: no pane is on one), its value the animations on the layers.
-        if MotionTrace.isEnabled { MotionTrace.sample("layout.commit", Double(moved.count)) }
+        if MotionTrace.isEnabled { traceStep() }
         if armed != nil, remaining - dt <= PaneZoomDim.spent, overtime <= ScreenContentView.commitBound {
             overtime += 1
             return

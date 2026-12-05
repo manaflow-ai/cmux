@@ -1,8 +1,8 @@
 import AppKit
 import CmuxNextDesign
 
-/// Where a pane that a split brings starts its move when its neighbours gave it their room, and which panes of a
-/// close stay at their place.
+/// Where a pane that a split brings starts its move when its neighbours gave it their room, which panes of a close
+/// stay at their place, and what a probe reads of a camera in the pass that shows an act (``cameraMoves(on:)``).
 extension PaneCommitMotion {
     /// Where a pane that comes into `rect` starts when a neighbour gave it room (one of them got smaller on an axis):
     /// at the old seam between its two neighbours on that axis, or at the old far edge of its one neighbour there. Each
@@ -84,5 +84,11 @@ extension PaneCommitMotion {
             }
         }
         return growers.map { Change(host: $0.host, old: $0.new, new: $0.new) }
+    }
+
+    /// A camera of `screen` moves in this pass: the strip's (a new column revealed past the screen's edge) or a row
+    /// column's (a new row revealed under rows that overflow). A user's scroll gesture owns the strip's camera.
+    static func cameraMoves(on screen: ScreenContentView) -> Bool {
+        (!screen.isUserScrolling && screen.scroll.value != screen.scroll.target) || screen.rowsMoving
     }
 }
