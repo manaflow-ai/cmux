@@ -3,7 +3,8 @@
 import type { AnswerBlock } from "../subagents/restart";
 import type { RefObject } from "react";
 import type { AccessOffer } from "../accessOffer";
-import { agentName } from "../agents";
+import { agentName, chatAgentName } from "../agents";
+import { CLOUD_V2_HARNESS, isCloudV2Chat } from "../cloudV2";
 import { callNative } from "../callNative";
 import type { HarnessCatalog } from "../catalog";
 import type { HunkReview } from "../changes/hunkReview";
@@ -669,7 +670,11 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     review: hunkReview,
     route: {
       harness: snapshot.summary?.harness,
-      name: catalog.find((entry) => entry.id === (snapshot.summary?.harness ?? ""))?.name,
+      // A Cloud v2 chat's failures name the agent it runs, never the bridge profile ("Cloud V2 ran into a problem").
+      name:
+        snapshot.summary && isCloudV2Chat(snapshot.summary)
+          ? chatAgentName({ harness: CLOUD_V2_HARNESS, model: snapshot.summary.model })
+          : catalog.find((entry) => entry.id === (snapshot.summary?.harness ?? ""))?.name,
       hostKind: cloudRouteHostKind,
       ...(cloudMachineID && cloudTeamMachine && { teamMachine: true }),
       ...(terminalLogin.onCloud && { terminalSignIn: true }),
