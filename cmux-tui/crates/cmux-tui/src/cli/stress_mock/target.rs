@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use cmux_agent_pane_policy::build_identity::{BuildIdentity, BuildKind, tag_slug};
 
-use super::plan::{CODEX_NAMES, PROFILE};
+use super::plan::{LEGACY_CODEX_NAMES, PROFILE};
 
 /// acpmux's limit for a socket path under its home (`acpmux::config::socket_path`).
 const SOCKET_PATH_MAX: usize = 96;
@@ -84,7 +84,8 @@ impl Target {
         self.projects().join(slug)
     }
 
-    /// The harness profile file: the build's own harness folder (`config::profiles::build_harness_dir`).
+    /// The mock's harness profile file, in the build's own harness folder
+    /// (`config::profiles::build_harness_dir`).
     pub fn profile_file(&self) -> PathBuf {
         self.profile_file_for(PROFILE)
     }
@@ -94,58 +95,59 @@ impl Target {
         self.acpmux_home.join("harnesses").join(format!("{id}.toml"))
     }
 
-    /// Where a `codex` profile the build already had waits while the mock takes its place (not
-    /// a `.toml`, so acpmux does not load it).
-    #[cfg(test)]
-    pub fn set_aside_file(&self) -> PathBuf {
-        self.set_aside_file_for(PROFILE)
-    }
-
-    fn set_aside_file_for(&self, id: &str) -> PathBuf {
+    /// Where an older seed set a Codex profile of the build's own aside while the mock took its
+    /// id (not a `.toml`, so acpmux does not load it).
+    pub fn set_aside_file_for(&self, id: &str) -> PathBuf {
         self.profile_file_for(id).with_extension("toml.before-stress-mock")
     }
 
-    /// Writes the mock's profile under every name of Codex ([`CODEX_NAMES`]), first setting aside
-    /// one the build had; the `codex` one's path.
+    /// Writes the mock's own profile ([`PROFILE`]); never a file of Codex's ids, so the build's
+    /// Codex stays its own. Whether the file changed: an unchanged one needs no config reload.
     pub fn write_profile(
         &self,
         mock: &Path,
         speed: f64,
         approval_timeout: u64,
-    ) -> Result<PathBuf, String> {
-        for id in CODEX_NAMES {
-            let path = self.profile_file_for(id);
-            let text = profile_toml_as(id, mock, speed, approval_timeout, &self.projects());
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    ) -> Result<(PathBuf, bool), String> {
+        let path = self.profile_file();
+        let text = profile_toml(mock, speed, approval_timeout, &self.projects());
+        match std::fs::read_to_string(&path) {
+            Ok(old) if old == text => return Ok((path, false)),
+            // A profile of that id the person wrote: never written over.
+            Ok(old) if !is_ours(&old) => {
+                return Err(format!(
+                    "{} is a harness profile this tool did not write; move it, then seed again",
+                    path.display()
+                ));
             }
-            let aside = self.set_aside_file_for(id);
-            if let Ok(old) = std::fs::read_to_string(&path)
-                && !is_ours(&old)
-            {
-                // A profile of the build's own beside one already set aside (one added after a
-                // seed): writing over either would lose it, so stop and let the person choose.
-                if aside.exists() {
-                    return Err(format!(
-                        "{} and {} are both the build's own Codex profiles; keep one, then seed \
-                         again",
-                        path.display(),
-                        aside.display()
-                    ));
-                }
-                std::fs::rename(&path, &aside).map_err(|e| format!("{}: {e}", path.display()))?;
-            }
-            std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+            _ => {}
         }
-        Ok(self.profile_file())
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok((path, true))
     }
 
-    /// Removes the mock's profiles and puts back the ones set aside: the build's Codex is its own
-    /// again.
+    /// Whether an older seed's mock still stands in one of Codex's own ids
+    /// ([`LEGACY_CODEX_NAMES`]).
+    pub fn codex_taken_by_mock(&self) -> bool {
+        LEGACY_CODEX_NAMES
+            .iter()
+            .any(|id| std::fs::read_to_string(self.profile_file_for(id)).is_ok_and(|t| is_ours(&t)))
+    }
+
+    /// Removes the mock's profile, and the ones an older seed wrote under Codex's ids, and puts
+    /// back the Codex profiles that seed set aside: the build's Codex is its own again.
     pub fn restore_profile(&self) -> Result<(), String> {
-        for id in CODEX_NAMES {
+        let ours = |path: &Path| std::fs::read_to_string(path).is_ok_and(|t| is_ours(&t));
+        let mock = self.profile_file();
+        if ours(&mock) {
+            std::fs::remove_file(&mock).map_err(|e| format!("{}: {e}", mock.display()))?;
+        }
+        for id in LEGACY_CODEX_NAMES {
             let path = self.profile_file_for(id);
-            if std::fs::read_to_string(&path).is_ok_and(|t| is_ours(&t)) {
+            if ours(&path) {
                 std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             }
             let aside = self.set_aside_file_for(id);
@@ -182,37 +184,29 @@ fn quoted(text: &str) -> String {
     out
 }
 
-/// [`profile_toml_as`] for `codex`.
-#[cfg(test)]
+/// The mock's profile: `cmux-mock-codex` under its own id ([`PROFILE`]), run as acpmux runs
+/// Codex (`app-server`, the Codex family), with its knobs in its environment.
+///
+/// `CODEX_PATH` names the mock too. acpmux picks the Codex it runs for a chat's own work (its
+/// title, the prompt coach and other `codex exec` completions, the live model list, login and
+/// usage reads) from the chat's harness profile: `CODEX_PATH`, else a program named exactly
+/// `codex`, else the `codex` on PATH. Without it a title for every seeded chat ran the person's
+/// real Codex (incident 2026-12-04 02:11Z). `no_model`: its chats call no model, so acpmux meters
+/// them as zero tokens and reads no Codex transcript for their usage.
 pub(super) fn profile_toml(
     mock: &Path,
     speed: f64,
     approval_timeout: u64,
     scratch: &Path,
 ) -> String {
-    profile_toml_as(PROFILE, mock, speed, approval_timeout, scratch)
-}
-
-/// The profile of the harness `id` (one of [`CODEX_NAMES`]): the mock as the build's Codex, as
-/// acpmux finds Codex (`codex app-server`, the found Codex's description), with its knobs in its
-/// environment.
-///
-/// `CODEX_PATH` names the mock too. acpmux picks the Codex it runs for its own work (chat titles,
-/// the prompt coach and other `codex exec` completions, the live model list, login and usage
-/// reads) from `CODEX_PATH`, else from a program named exactly `codex`, else the `codex` on PATH:
-/// without it a title for every seeded chat ran the person's real Codex (incident 2026-12-04 02:11Z).
-pub(super) fn profile_toml_as(
-    id: &str,
-    mock: &Path,
-    speed: f64,
-    approval_timeout: u64,
-    scratch: &Path,
-) -> String {
     format!(
-        "{MARKER}: cmux-mock-codex in place of Codex (no model, no network, no account); \
+        "{MARKER}: cmux-mock-codex beside Codex (no model, no network, no account); \
          `cmux dev stress-mock clear` removes it.\n\
          id = {}\n\
-         description = \"Codex through codex app-server, in process\"\n\
+         name = \"Codex stress mock\"\n\
+         family = \"codex\"\n\
+         description = \"cmux-mock-codex for cmux dev stress-mock: no model, no network, no account\"\n\
+         no_model = true\n\
          command = {}\n\
          args = [\"app-server\"]\n\
          \n\
@@ -221,10 +215,21 @@ pub(super) fn profile_toml_as(
          CMUX_MOCK_CODEX_SPEED = \"{speed}\"\n\
          CMUX_MOCK_CODEX_APPROVAL_TIMEOUT_S = \"{approval_timeout}\"\n\
          CMUX_MOCK_CODEX_SCRATCH = {}\n",
-        quoted(id),
+        quoted(PROFILE),
         quoted(&mock.to_string_lossy()),
         quoted(&mock.to_string_lossy()),
         quoted(&scratch.to_string_lossy()),
+    )
+}
+
+/// What an older seed wrote under Codex's id `id`: the mock in Codex's place. Only tests write
+/// it, to check that `clear` and the next seed take it back off.
+#[cfg(test)]
+pub(super) fn legacy_profile_toml(id: &str, mock: &Path) -> String {
+    format!(
+        "{MARKER}: cmux-mock-codex in place of Codex\nid = {}\ncommand = {}\nargs = [\"app-server\"]\n",
+        quoted(id),
+        quoted(&mock.to_string_lossy())
     )
 }
 
