@@ -7,9 +7,10 @@ import Testing
 /// smaller (the default split sizing gives each pane of the row an equal share). At each moment of the move the new
 /// pane and each neighbour draw side by side: not at one place, and with no ground between them that the move opens.
 extension PaneCommitMotionTests {
-    /// The ground inside the panes' bounding rect that no pane draws at `moment`.
+    /// The ground inside the panes' bounding rect that no pane draws at `moment`. A pane that the motion hides then draws
+    /// nothing, and one with less than no room is a fault of its own (``picture(on:at:)``).
     static func bare(on screen: ScreenContentView, at moment: [String: Double]) -> CGFloat {
-        let rects = hosts(of: screen).values.map { drawn($0, at: moment).rect }.filter { !$0.isNull }
+        let rects = picture(on: screen, at: moment).drawing.values.map(\.rect)
         let around = rects.reduce(CGRect.null) { $0.union($1) }
         let columns = Set(rects.flatMap { [$0.minX, $0.maxX] }).sorted(), rows = Set(rects.flatMap { [$0.minY, $0.maxY] }).sorted()
         var area: CGFloat = 0
@@ -69,6 +70,8 @@ extension PaneCommitMotionTests {
             let double = Self.doubled(on: screen, at: moment), ground = Self.bare(on: screen, at: moment)
             #expect(double.area <= slack && ground <= rest + slack,
                     "at \(Int(((moment[act] ?? 0) * 1000).rounded())) ms: \(Int(double.area)) pt2 of two pictures (\(double.panes.map(\.rawValue).sorted())), \(Int(ground)) pt2 of ground (at rest \(Int(rest)))")
+            let roomless = Self.picture(on: screen, at: moment).roomless
+            #expect(roomless.isEmpty, "at \(Int(((moment[act] ?? 0) * 1000).rounded())) ms a pane shows with less than no room: \(roomless)")
         }
     }
 }

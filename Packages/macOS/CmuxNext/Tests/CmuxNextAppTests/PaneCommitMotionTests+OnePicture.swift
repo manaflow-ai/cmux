@@ -16,7 +16,8 @@ import Testing
 /// place that its own spring (mass, stiffness, damping) gives it at its act's time, and an act that came before the
 /// newest one that much further on its way. So a hole on another spring than its pane, or a hole that starts at
 /// another time, shows as a fault. At each moment each shown pane draws its host's rect less the holes of the masks on
-/// its clip; every point that two panes draw is a fault.
+/// its clip; every point that two panes draw is a fault. A pane that a gate of the motion hides then draws nothing, and
+/// a pane that shows with less than no room is a fault (`PaneCommitMotionTests+OnePictureRoom`).
 extension PaneCommitMotionTests {
     // An animation's act (`pane.commit.N.position`: `pane.commit.N`) is `act(of:)`, in PaneCommitMotionTests+ArriveMask.
 
@@ -76,10 +77,12 @@ extension PaneCommitMotionTests {
         return (masks, origin)
     }
 
-    /// Where `host` draws at `mix`: its host's rect, and the hole of each mask on its clip, in the screen's coordinates
-    /// (the screen, the host and the clip are flipped, as their layers are).
-    static func drawn(_ host: PaneHostView, at mix: [String: Double]) -> (rect: CGRect, holes: [CGRect]) {
-        guard let layer = host.layer, let clip = host.clipView.layer else { return (.null, []) }
+    /// Where `host` draws at `mix`: its host's rect as its layer's numbers give it (a size below zero stays below zero),
+    /// and the hole of each mask on its clip, in the screen's coordinates (the screen, the host and the clip are
+    /// flipped, as their layers are). `shows`: no opacity step of the motion on its layer hides it then (a gate that
+    /// holds it back until it has room); a hidden pane draws nothing (``opacity(of:at:)``).
+    static func drawn(_ host: PaneHostView, at mix: [String: Double]) -> (rect: CGRect, holes: [CGRect], shows: Bool) {
+        guard let layer = host.layer, let clip = host.clipView.layer else { return (.null, [], false) }
         let rect = frame(of: layer, at: mix), place = frame(of: clip, at: mix)
         let (masks, origin) = holeMasks(of: clip)
         let base = CGPoint(x: rect.minX + place.minX + origin.x, y: rect.minY + place.minY + origin.y)
@@ -89,12 +92,13 @@ extension PaneCommitMotionTests {
             let hole = CGRect(x: edge[2].maxX, y: edge[0].maxY, width: edge[3].minX - edge[2].maxX, height: edge[1].minY - edge[0].maxY)
             return hole.offsetBy(dx: base.x, dy: base.y)
         }
-        return (rect, holes)
+        return (rect, holes, opacity(of: layer, at: mix) > 0)
     }
 
-    /// The area of the screen that two or more panes draw at `mix`, and the panes that draw there.
+    /// The area of the screen that two or more panes draw at `mix`, and the panes that draw there. A pane that the motion
+    /// hides then draws nothing, and one with less than no room is a fault of its own (``picture(on:at:)``).
     static func doubled(on screen: ScreenContentView, at mix: [String: Double]) -> (area: CGFloat, panes: Set<PaneID>) {
-        let shown = hosts(of: screen).mapValues { drawn($0, at: mix) }.filter { !$0.value.rect.isNull }
+        let shown = picture(on: screen, at: mix).drawing
         let edges = shown.values.flatMap { [$0.rect] + $0.holes }
         let columns = Set(edges.flatMap { [$0.minX, $0.maxX] }).sorted(), rows = Set(edges.flatMap { [$0.minY, $0.maxY] }).sorted()
         var area: CGFloat = 0, panes = Set<PaneID>()
@@ -128,15 +132,18 @@ extension PaneCommitMotionTests {
     }
 
     /// Expects one picture at each point at every moment of the acts in flight (``moments(on:ahead:)``): the area that two
-    /// panes draw is no more than a hairline along the screen's edges (rounding to the pixel grid). Returns how many acts
-    /// were in flight. It also expects the oracle to see two pictures with the holes taken away, where a pane is under
-    /// another: else it could not see a fault.
+    /// panes draw is no more than a hairline along the screen's edges (rounding to the pixel grid), and no pane shows
+    /// with less than no room. Returns how many acts were in flight. It also expects the oracle to see two pictures with
+    /// the holes taken away, where a pane is under another: else it could not see a fault.
     @discardableResult
     static func expectOnePicture(on screen: ScreenContentView, _ name: String, ahead: [Double] = [], sourceLocation: SourceLocation = #_sourceLocation) -> Int {
         let slack = screen.bounds.width + screen.bounds.height, moments = moments(on: screen, ahead: ahead)
         for moment in moments {
             let double = doubled(on: screen, at: moment)
             let at = moment.sorted { $0.key < $1.key }.map { "\($0.key) at \(Int(($0.value * 1000).rounded())) ms" }
+            for (pane, rect) in picture(on: screen, at: moment).roomless.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+                Issue.record("\(name): at \(at) a pane shows with less than no room: \(pane.rawValue) at \(rect)", sourceLocation: sourceLocation)
+            }
             guard double.area > slack else { continue }
             let rects = double.panes.sorted { $0.rawValue < $1.rawValue }.compactMap { pane in hosts(of: screen)[pane].map { "\(pane.rawValue) \(drawn($0, at: moment).rect)" } }
             Issue.record("\(name): at \(at) \(rects) draw at one place, \(Int(double.area)) pt2 (screen origin \(screen.bounds.origin))",
@@ -331,6 +338,9 @@ extension PaneCommitMotionTests {
             try #require(Self.inFlight(screen) && screen.hasMotion, "SETUP: the new column shows in one frame, or no camera moves")
             #expect(gone.allSatisfy { $0.isHidden }, "three frames into a split that moves the camera, the pane that the close took out still shows: its holes lag the camera")
             Self.expectOnePicture(on: screen, acts, ahead: [2 * Self.dt])
+            // The new column starts on the drawn edge of the column that still slides from the close: with less than no
+            // room, which its gate hides.
+            Self.expectNoRoomWithoutTheGate(of: "p4", on: screen, acts, ahead: [2 * Self.dt])
             Self.expectNoHoleAtTheEnd(harness, screen, gone)
             return
         }
