@@ -798,9 +798,10 @@ pub trait Store: Send + Sync {
     fn forget_reference(&self, _fork: &str) {}
     /// Before `id`'s folder is replaced whole (a chat moved back here) or removed: every fork that
     /// references its history holds that history itself first, and no new fork references it
-    /// until [`Store::end_release`] (review of #37020). Use [`fence_history`].
-    fn release_history(&self, _id: &str) -> Result<()> {
-        Ok(())
+    /// until [`Store::end_release`] (review of #37020). Returns timings when the store tracks
+    /// them. Use [`fence_history`].
+    fn release_history(&self, _id: &str) -> Result<Option<serde_json::Value>> {
+        Ok(None)
     }
     /// Ends one [`Store::release_history`].
     fn end_release(&self, _id: &str) {}
