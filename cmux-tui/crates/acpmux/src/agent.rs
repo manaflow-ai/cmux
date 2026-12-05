@@ -36,8 +36,8 @@ pub(crate) use command::CopilotKeychainLocked;
 #[cfg(test)]
 pub(crate) use command::harness_command;
 pub(crate) use command::{
-    CopilotReconnect, REMOTE_ENV_POLICY_ID, REMOTE_ENV_POLICY_KEY, command_env,
-    command_env_cleared, explicit_env, harness_command_ready, host_environment,
+    CopilotReconnect, REMOTE_ENV_CLEARED_KEY, REMOTE_ENV_POLICY_ID, REMOTE_ENV_POLICY_KEY,
+    command_env, command_env_cleared, explicit_env, harness_command_ready, host_environment,
     pinned_preview_format, preview_format, resolved_profile_env,
 };
 pub(crate) use process_end::spawn_error;
