@@ -168,7 +168,7 @@ if [[ ! -d "$rbh_src" ]]; then
   [[ "$(git -C "$rbh_src.git" rev-parse FETCH_HEAD)" == "$rbh_rev" ]] || { echo "error: fetched commit is not $rbh_rev" >&2; exit 1; }
   [[ "$(git -C "$rbh_src.git" rev-parse "FETCH_HEAD:$rbh_crate")" == "$rbh_tree" ]] ||
     { echo "error: $rbh_crate at $rbh_rev is not the pin's crate_tree $rbh_tree" >&2; exit 1; }
-  git -C "$rbh_src.git" archive FETCH_HEAD cmux-tui/Cargo.toml cmux-tui/crates | tar -x -C "$rbh_src.partial"
+  rbh_extract "$rbh_src.git" "$rbh_src.partial"
   rm -rf "$rbh_src.git"
   mv "$rbh_src.partial" "$rbh_src"
 fi

@@ -156,7 +156,12 @@ cache_put() { # REV [corrupt]
   local url dest
   url="$(CMUX_SOURCE_CACHE_URL="file://$cache" rbh_cache_url "$1")" || fail "cache url"
   dest="${url#file://}"; mkdir -p "$(dirname "$dest")"
-  git -C "$r/remote" rev-list --objects --no-object-names --no-walk "$1" | git -C "$r/remote" pack-objects --stdout --quiet > "$dest"
+  # Only the named paths' objects, as the cache's writer packs them (the commit, its root tree, each tree on the way
+  # down, and everything below a tree path): no sibling trees, so a reader that walks all of REV fails here.
+  {
+    git -C "$r/remote" rev-parse "$1^{commit}" "$1^{tree}" "$1:cmux-tui" "$1:cmux-tui/Cargo.toml" "$1:cmux-tui/crates"
+    git -C "$r/remote" ls-tree -r -t "$1:cmux-tui/crates" | awk '$2 != "commit" { print $3 }'
+  } | git -C "$r/remote" pack-objects --stdout --quiet > "$dest"
   if [[ ${2:-} == corrupt ]]; then printf 'garbage' | dd of="$dest" bs=1 seek=40 conv=notrunc 2>/dev/null; fi
 }
 digest=$(printf '%s\n' cmux-tui/Cargo.toml cmux-tui/crates | LC_ALL=C sort -u | { command -v sha256sum >/dev/null && sha256sum || shasum -a 256; } | cut -c1-16)
@@ -168,7 +173,8 @@ if CMUX_SOURCE_CACHE_URL="file://$cache" rbh_cache_has "$new"; then fail "cache 
 out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/shallow" "$r/e.git" "$third" "file://$r/gone" 2>&1) || fail "cache hit with a dead remote: $out"
 grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "cache hit: $out"
 [[ $(git -C "$r/e.git" rev-parse FETCH_HEAD) == "$third" ]] || fail "cache hit: FETCH_HEAD"
-git -C "$r/e.git" archive FETCH_HEAD cmux-tui/Cargo.toml cmux-tui/crates | tar -t | grep -q crates/host/lib.rs || fail "cache hit: archive"
+mkdir -p "$r/e.out" && rbh_extract "$r/e.git" "$r/e.out" || fail "cache hit: extract"
+[[ -f "$r/e.out/cmux-tui/crates/host/lib.rs" && -f "$r/e.out/cmux-tui/Cargo.toml" ]] || fail "cache hit: extracted paths"
 cache_put "$third" corrupt
 out=$(CMUX_SOURCE_CACHE_URL="file://$cache" rbh_fetch_source "$r/shallow" "$r/f.git" "$third" "file://$r/remote" 2>&1) || fail "damaged pack falls through: $out"
 grep -q "does not read as git objects" < <(printf '%s\n' "$out") || fail "damaged pack named: $out"

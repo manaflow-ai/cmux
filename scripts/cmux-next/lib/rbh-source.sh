@@ -60,6 +60,20 @@ rbh_cache_get() {
   printf '%s\n' "$rev" >"$(git -C "$dir" rev-parse --path-format=absolute --git-path FETCH_HEAD)"
 }
 
+# rbh_extract GITDIR DEST: REV's RBH_CACHE_PATHS out of GITDIR (FETCH_HEAD) into DEST, one path at a time from its own
+# tree. Never `git archive REV PATH...`: git 2.55+ reads every tree of REV for a pathspec archive, and a cache pack
+# holds only the named paths' objects, so that archive fails on a hit ("fatal: unable to read tree").
+rbh_extract() {
+  local dir="$1" dest="$2" p
+  for p in "${RBH_CACHE_PATHS[@]}"; do
+    if [[ "$(git -C "$dir" cat-file -t "FETCH_HEAD:$p")" == tree ]]; then
+      git -C "$dir" archive --prefix="$p/" "FETCH_HEAD:$p" | tar -x -C "$dest" || return 1
+    else
+      mkdir -p "$dest/$(dirname "$p")" && git -C "$dir" cat-file blob "FETCH_HEAD:$p" >"$dest/$p" || return 1
+    fi
+  done
+}
+
 rbh_fetch_source() {
   local root="$1" dir="$2" rev="$3" remote="$4"
   rm -rf "$dir" && git init --quiet "$dir"
