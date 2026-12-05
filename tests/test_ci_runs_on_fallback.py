@@ -59,12 +59,10 @@ PICKER_CONTEXTS = ("needs", "inputs", "steps", "matrix", "env", "jobs", "strateg
 LARGE_MAC_LAST_RESORT: dict[str, str] = {}
 # Jobs that must run on one machine, and why. Each needs a declared outcome when that machine is away
 # (nightly_terminal_labels in .github/single-host-fallbacks.json); one no job needs any more fails the test.
-ONE_MACHINE_BY_DESIGN: dict[str, str] = {
-    # The macOS VM matrix (Lawrence, 2026-12-03: "the gate runs on cmux-lawrence-2 as its own fleet job"): the one
-    # host whose disk and virtualization take the VM images. runner-preflight skips the job when the census says the
-    # host is offline, and the build is then not published (a gate, not a build: no other host may stand in).
-    "nightly.yml macos-matrix-nightly": "the macOS VM matrix host",
-}
+# None today: the macOS VM matrix left cmux-lawrence-2 for a pool of VM hosts with a fallback per major (2026-12-04,
+# docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md; Leo: "A host problem why dont we move them to more
+# macs too?").
+ONE_MACHINE_BY_DESIGN: dict[str, str] = {}
 
 # One machine: a per-runner glaeda label, or a mini or perf host's name.
 SINGLE_HOST = re.compile(
