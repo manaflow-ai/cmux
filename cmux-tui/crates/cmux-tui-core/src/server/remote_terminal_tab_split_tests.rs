@@ -46,7 +46,7 @@ const PANE_ID: &str = "pane_0123456789abcdef0123456789abcdef";
 const SPLIT_ID: &str = "split_0123456789abcdef0123456789abcdef";
 
 #[test]
-fn remote_terminal_tab_split_capability_is_advertised() {
+fn cmux_next_remote_terminal_tab_split_capability_is_advertised() {
     assert!(advertised_capabilities(false).contains(&"remote-terminal-tab-split-v1"));
 }
 
@@ -54,7 +54,7 @@ fn remote_terminal_tab_split_capability_is_advertised() {
 /// delta under the caller-minted ids, and that pane is the screen's active
 /// pane; the source pane never lists the tab.
 #[test]
-fn new_remote_terminal_tab_split_is_one_pane_added_delta() {
+fn cmux_next_new_remote_terminal_tab_split_is_one_pane_added_delta() {
     let mux = Mux::new_for_test("remote-terminal-split", crate::SurfaceOptions::default());
     let terminal = mux.new_workspace(None, None).unwrap().id;
     let source = mux.with_state(|state| state.pane_of(terminal)).unwrap();
@@ -97,7 +97,7 @@ fn new_remote_terminal_tab_split_is_one_pane_added_delta() {
 
 /// `left` and `up` put the new pane before the source (Split Left, Split Up).
 #[test]
-fn new_remote_terminal_tab_split_left_and_up_put_the_pane_first() {
+fn cmux_next_new_remote_terminal_tab_split_left_and_up_put_the_pane_first() {
     for direction in ["left", "up"] {
         let mux =
             Mux::new_for_test("remote-terminal-split-before", crate::SurfaceOptions::default());
@@ -124,7 +124,7 @@ fn new_remote_terminal_tab_split_left_and_up_put_the_pane_first() {
 /// A split without `pane`, or with a bad direction, is a bad request that
 /// makes nothing and leaves no stored reference.
 #[test]
-fn new_remote_terminal_tab_split_refuses_bad_input() {
+fn cmux_next_new_remote_terminal_tab_split_refuses_bad_input() {
     let mux = Mux::new_for_test("remote-terminal-split-bad", crate::SurfaceOptions::default());
     let terminal = mux.new_workspace(None, None).unwrap().id;
     let source = mux.with_state(|state| state.pane_of(terminal)).unwrap();
@@ -141,7 +141,7 @@ fn new_remote_terminal_tab_split_refuses_bad_input() {
 
 /// Without `split` the tab still lands in `pane`'s strip, as before.
 #[test]
-fn new_remote_terminal_tab_without_split_stays_in_pane() {
+fn cmux_next_new_remote_terminal_tab_without_split_stays_in_pane() {
     let mux = Mux::new_for_test("remote-terminal-no-split", crate::SurfaceOptions::default());
     let terminal = mux.new_workspace(None, None).unwrap().id;
     let source = mux.with_state(|state| state.pane_of(terminal)).unwrap();
