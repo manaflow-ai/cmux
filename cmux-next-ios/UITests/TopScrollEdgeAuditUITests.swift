@@ -99,16 +99,18 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         save(app, "\(name)-0-open")
         let sign: CGFloat = towardTop ? 1 : -1
         var pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)] = []
+        var reports: [String] = []
         for k in 1...3 {
             drag(app, by: sign * (k == 1 ? app.frame.height * 0.4 : 40))
             pause(1.2)
-            let shown = save(app, "\(name)-\(k)-mid")
+            let (shown, report) = save(app, "\(name)-\(k)-mid")
+            reports.append(report)
             let probe = app.descendants(matching: .any)["edge.probe"]
             guard probe.exists else { continue }
             _ = probe.value
             probe.tap()
             pause(0.8)
-            let hidden = save(app, "\(name)-\(k)-hidden", probe: false)
+            let (hidden, _) = save(app, "\(name)-\(k)-hidden", probe: false)
             probe.tap()
             pause(0.8)
             pairs.append((shown, hidden))
@@ -122,6 +124,22 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         text.name = "profile-\(name).txt"
         text.lifetime = .keepAlways
         add(text)
+
+        // The system's edge covers the top bar: UIKit's edge effect view on screen reaches past the
+        // bar's bottom (on TabsKit's pages it ended above the bar's row: 102 pt on a 17 Pro Max under a
+        // bar ending at 112), and under the bar's row at most half of the content still shows.
+        guard let bar else {
+            XCTFail("\(name): no top bar found\n\(app.debugDescription)")
+            return
+        }
+        let reach = reports.map { EdgeProfile.topEffectBottom(report: $0, width: app.frame.width, barTop: bar.minY) }
+        XCTAssertTrue(reach.contains { ($0 ?? 0) >= bar.maxY + 4 },
+                      "\(name): the top edge effect reaches \(reach.map { $0.map { String(format: "%.0f", $0) } ?? "none" }) pt, above the bar's bottom at \(Int(bar.maxY)) pt")
+        if let under = profile.mean(from: 48, to: max(52, bar.maxY)) {
+            XCTAssertLessThanOrEqual(under, 0.5, "\(name): \(String(format: "%.2f", under)) of the content still shows under the top bar (\(line))")
+        } else {
+            XCTFail("\(name): no content moved under the top bar to measure (\(line))")
+        }
     }
 
     /// The top bar's frame: the navigation bar, or the row of TabsKit's top bar (its Tabs button).
@@ -170,13 +188,13 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
     }
 
     @MainActor @discardableResult
-    private func save(_ app: XCUIApplication, _ name: String, probe readProbe: Bool = true) -> XCUIScreenshot {
+    private func save(_ app: XCUIApplication, _ name: String, probe readProbe: Bool = true) -> (XCUIScreenshot, String) {
         let screenshot = app.screenshot()
         let image = XCTAttachment(data: screenshot.pngRepresentation, uniformTypeIdentifier: "public.png")
         image.name = "audit-\(name).png"
         image.lifetime = .keepAlways
         add(image)
-        guard readProbe else { return screenshot }
+        guard readProbe else { return (screenshot, "") }
         let probe = app.descendants(matching: .any)["edge.probe"]
         let report = probe.exists ? (probe.value as? String ?? "") : "probe not reachable"
         let tabs = tabsButton(app)
@@ -191,7 +209,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         text.lifetime = .keepAlways
         add(text)
         print("CMUX_EDGE_AUDIT \(name) \(frames.replacingOccurrences(of: "\n", with: " "))")
-        return screenshot
+        return (screenshot, report)
     }
 
     private func rect(_ r: CGRect) -> String {
@@ -290,6 +308,23 @@ struct EdgeProfile {
             let enough = denominator > Double(rows.count * first.width / 2) * 4
             bands.append((CGFloat(top), enough ? numerator / denominator : nil))
         }
+    }
+
+    /// The bottom of the top edge effect view showing over the bar, from the edge probe's report
+    /// (`effect;UIKit.ScrollEdgeEffectView;X,Y,W,H;alpha=A;...`): on screen (starting near x 0, not
+    /// a page beside it), most of the screen wide, starting at or above the bar's top, alpha over 0.5.
+    static func topEffectBottom(report: String, width: CGFloat, barTop: CGFloat) -> CGFloat? {
+        var bottom: CGFloat?
+        for line in report.split(separator: "\n") where line.hasPrefix("effect;UIKit.ScrollEdgeEffectView;") {
+            let fields = line.split(separator: ";")
+            guard fields.count >= 4 else { continue }
+            let frame = fields[2].split(separator: ",").compactMap { Double($0) }
+            let alpha = fields[3].hasPrefix("alpha=") ? Double(fields[3].dropFirst(6)) ?? 0 : 0
+            guard frame.count == 4, frame[0] > -1, frame[0] < Double(width) * 0.1, frame[2] > Double(width) * 0.5,
+                  frame[1] <= Double(barTop) + 1, alpha > 0.5 else { continue }
+            bottom = max(bottom ?? 0, CGFloat(frame[1] + frame[3]))
+        }
+        return bottom
     }
 
     /// Mean shown over [from, to) in points, over the bands that had content.
