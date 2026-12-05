@@ -95,7 +95,7 @@ jobs:
         if: steps.due.outputs.due == 'true'
         continue-on-error: true
         timeout-minutes: 10
-        run: cd webviews && bun install --frozen-lockfile
+        run: cd webviews && bash "$GITHUB_WORKSPACE/scripts/ci/bun-install.sh" --frozen-lockfile
 
       - name: Run every area's benches (3 repeats)
         if: steps.due.outputs.due == 'true'

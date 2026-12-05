@@ -114,6 +114,26 @@ jobs:
         with:
           engines: chromium
 
+      - name: Cache Bun package cache
+        timeout-minutes: 3
+        continue-on-error: true
+        if: ${{ steps.plan.outputs.count != '0' && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-gallery-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('webviews/bun.lock', 'scripts/gallery-matrix/bun.lock') }}
+          restore-keys: |
+            bun-gallery-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache Bun package cache (restore only off base branches)
+        timeout-minutes: 3
+        continue-on-error: true
+        if: ${{ steps.plan.outputs.count != '0' && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-gallery-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('webviews/bun.lock', 'scripts/gallery-matrix/bun.lock') }}
+          restore-keys: |
+            bun-gallery-${{ runner.os }}-${{ runner.arch }}-
       - name: Set up pinned Rust for desktop input keys
         if: ${{ steps.plan.outputs.count != '0' }}
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -151,7 +171,7 @@ jobs:
           }
           write_input_keys "$GITHUB_SHA" "$out/input-keys.json"
           cd webviews
-          bun install --frozen-lockfile
+          bash "$GITHUB_WORKSPACE/scripts/ci/bun-install.sh" --frozen-lockfile
           # No ENTRIES: a state is still to be picked, from every entry's cases. --skip-broken: a gallery file
           # that fails to load is left out, named in the log, so it costs only its own pictures. On 2026-11-27
           # one duplicate `const` in ClaudeConnectRow.gallery.tsx failed 10 runs from 05:14Z to 08:18Z, and four
@@ -170,7 +190,7 @@ jobs:
           # file left out above and fail the build. None to render: nothing is built or rendered.
           built=$(jq -r '[.[].params.entry] | unique | join(",")' "$RUNNER_TEMP/manifest.json")
           [ -n "$built" ] && CMUX_GALLERY_ENTRIES="$built" CMUX_GALLERY_OUT_DIR="$RUNNER_TEMP/gallery" bun run gallery:build
-          (cd ../scripts/gallery-matrix && bun install --frozen-lockfile)
+          (cd ../scripts/gallery-matrix && bash "$GITHUB_WORKSPACE/scripts/ci/bun-install.sh" --frozen-lockfile)
           "$GITHUB_WORKSPACE/scripts/ci/ensure-system-chrome.sh"
           render() {
             local key_file="${3:-$out/input-keys.json}"
@@ -225,7 +245,7 @@ jobs:
               entries_at=$(jq -r --arg parent "$parent" '[.[] | select(.parent == $parent) | .entry] | unique | join(",")' "$out/plan.json") &&
               # --skip-broken only where that commit's manifest.ts knows it: a parent from before #62376 stops at
               # "Unknown option '--skip-broken'", which on 2026-11-27 (run 46048895481) cost all 4 parents their befores.
-              (cd "$at/webviews" && bun install --frozen-lockfile &&
+              (cd "$at/webviews" && bash "$GITHUB_WORKSPACE/scripts/ci/bun-install.sh" --frozen-lockfile &&
                 skip=$(grep -q -- "--skip-broken" scripts/gallery/manifest.ts && echo --skip-broken || true) &&
                 bun scripts/gallery/manifest.ts --entries "$entries_at" $skip --themes pair --widths normal --frame component \
                   --out "$RUNNER_TEMP/cases-$parent.json") &&
