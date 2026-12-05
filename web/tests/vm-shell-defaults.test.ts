@@ -151,11 +151,8 @@ describe("lazy nvm (nvm-lazy.sh)", () => {
     const emptyBin = path.join(work, "empty-bin");
     mkdirSync(emptyBin, { recursive: true });
     const bashBin = (await runChild("bash", ["-c", "command -v bash"])).stdout.trim() || "/bin/bash";
-    const r = await sh(`. ${JSON.stringify(profile)}; printf '%s|%s|' "$(node)" "\${NVM_LOADED:-0}"; nvm ls; printf '|%s' "\${NVM_LOADED:-0}"`, { NVM_DIR: nvmDir, PATH: emptyBin }, bashBin);
-    if (r.out !== "v24.1.0|0|real nvm ls\n|1") {
-      const diag = await sh(`echo "BEFORE_PATH=$PATH"; echo "BEFORE_NODE=$(command -v node 2>&1 || echo NONE)"; . ${JSON.stringify(profile)}; echo "AFTER_PATH=$PATH"; echo "AFTER_NODE=$(command -v node 2>&1 || echo NONE)"; ls -la ${JSON.stringify(path.join(nvmDir, "versions/node/v24.1.0/bin"))} 2>&1`, { NVM_DIR: nvmDir, PATH: emptyBin }, bashBin);
-      throw new Error(`nvm-lazy got ${JSON.stringify(r.out)}\nbashBin=${JSON.stringify(bashBin)}\ndiag:\n${diag.out}`);
-    }
+    // Reset PATH inside the shell too in case a host bash startup prepends /usr/local/bin (where node may live).
+    const r = await sh(`export PATH=${JSON.stringify(emptyBin)}; . ${JSON.stringify(profile)}; printf '%s|%s|' "$(node)" "\${NVM_LOADED:-0}"; nvm ls; printf '|%s' "\${NVM_LOADED:-0}"`, { NVM_DIR: nvmDir, PATH: emptyBin }, bashBin);
     expect(r.out).toBe("v24.1.0|0|real nvm ls\n|1");
   });
 });

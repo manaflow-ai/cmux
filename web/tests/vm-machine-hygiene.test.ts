@@ -267,7 +267,7 @@ describe("cmux-machine-hygiene", () => {
     const git = (args: string[]) =>
       runChild("git", args, {
         cwd: repo,
-        env: { ...process.env, ...QUIET_GIT, HOME: m.home },
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...QUIET_GIT, HOME: m.home },
       });
     mkdirSync(repo, { recursive: true });
     await git(["init", "-q", "-b", "main"]);
@@ -329,7 +329,7 @@ describe("cmux-machine-hygiene", () => {
     const git = (args: string[]) =>
       runChild("git", args, {
         cwd: repo,
-        env: { ...process.env, ...QUIET_GIT, HOME: m.home },
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...QUIET_GIT, HOME: m.home },
       });
     await git(["init", "-q", "-b", "main"]);
     await git(["add", "-f", "package.json", "node_modules/patched/index.js"]);
