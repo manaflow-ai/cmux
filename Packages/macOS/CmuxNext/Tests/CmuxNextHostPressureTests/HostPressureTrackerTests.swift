@@ -205,6 +205,29 @@ struct HostBudgetFormulaTests {
         #expect(HostPressureTracker.level(for: verdict, holding: .normal) == .normal)
     }
 
+    /// acpmux's verdict when launchd holds half the Mach ports at which macOS panics (2026-12-05: 206k at
+    /// 02:20 PT, the panic at 03:13). Rust decides the line (`launchd_ports_critical`, cmux-host-budget
+    /// `launchd_ports::is_critical`); the app reads its answer and keeps no copy of the number.
+    private func launchdVerdict(ports: Int, critical: Bool) -> HostBudgetVerdict? {
+        let flag = critical ? #","launchd_ports_critical":true"# : ""
+        let status = #"{"host_pressure":{"host":"gray","cores":12,"load1":2,"load_limit":12,"pressure":"normal","#
+            + #""swap_mb_per_min":0,"launchd_ports":\#(ports)\#(flag),"#
+            + #""over":["launchd Mach ports \#(ports) >= 50000 (macOS panics at 305834)"],"ok":false}}"#
+        return HostBudgetVerdict.fromDaemonStatus(Data(status.utf8))
+    }
+
+    @Test func aLaunchdNearItsPortCapIsCritical() throws {
+        let leaking = try #require(launchdVerdict(ports: 86000, critical: false))
+        #expect(HostPressureTracker.level(for: leaking, holding: .normal) == .warning)
+        let nearCap = try #require(launchdVerdict(ports: 206_000, critical: true))
+        #expect(HostPressureTracker.level(for: nearCap, holding: .normal) == .critical)
+        var tracker = HostPressureTracker()
+        #expect(tracker.feed(leaking) == .warning)
+        #expect(tracker.feed(nearCap) == .critical)
+        // A newer memory pressure keeps acpmux's launchd answer.
+        #expect(HostPressureTracker.level(for: nearCap.with(pressure: .normal), holding: .normal) == .critical)
+    }
+
     @Test func theVerdictComesFromDaemonStatus() {
         let status = #"{"build":"x","host_pressure":{"host":"gray","cores":12,"load1":3,"load_limit":12,"pressure":"normal","#
             + #""swap_mb_per_min":0,"over":[],"ok":true}}"#

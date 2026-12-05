@@ -296,3 +296,14 @@ fn a_given_sample_carries_launchd_ports() {
         serde_json::from_str(r#"{"logical_cpus": 8, "launchd_ports": 302795}"#).unwrap();
     assert_eq!(sample.launchd_ports, Some(302_795));
 }
+
+#[test]
+fn the_verdict_says_when_launchd_is_critical_so_the_app_keeps_no_copy_of_the_line() {
+    let json = |ports| {
+        let sample = Sample { launchd_ports: Some(ports), ..calm() };
+        serde_json::to_value(evaluate("h", &sample, None, &Budget::default())).unwrap()
+    };
+    assert_eq!(json(launchd_ports::CRITICAL)["launchd_ports_critical"], true);
+    assert!(json(launchd_ports::CRITICAL - 1).get("launchd_ports_critical").is_none());
+    assert!(json(5_891).get("launchd_ports_critical").is_none());
+}
