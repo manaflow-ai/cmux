@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47535201474",
+  "recorded_at": "2026-12-05T15:28:30Z",
+  "reason": "cmux-tui cfecd4a54b7a changes the image's cmux-tui (pinned c5a149a7b5d5)",
+  "dry_run": false,
+  "cmux_tui": "cfecd4a54b7a9a48e8f21bbdaf15afae701a8be5",
+  "fixes": [
+    {
+      "sha": "9accf7b192c163b474eda0acfbc4544dd583325e",
+      "mergedAt": "2026-12-05T04:29:26-08:00",
+      "subject": "Mac: a dimensions chip and Connected Devices for a terminal another device resizes (#74739)"
+    },
+    {
+      "sha": "218120daa5a2d8b2b901a083bd1da82d260a4bb1",
+      "mergedAt": "2026-12-05T04:28:32-08:00",
+      "subject": "action catalog: Connected Devices… on a terminal tab's menu and the palette (step A) (#74738)"
+    },
+    {
+      "sha": "be2cc5eb47439f8f3573108643f9f92d5942b473",
+      "mergedAt": "2026-12-05T03:51:02-08:00",
+      "subject": "annotate page is one browser tool: dock, region comments, omnibar button (#75073)"
+    },
+    {
+      "sha": "fd78cd093719577bf7c7185caded4074a02d0275",
+      "mergedAt": "2026-12-05T03:24:23-08:00",
+      "subject": "cmux next: switch a conversation between its chat and a terminal, in one tab (#74497)"
+    },
+    {
+      "sha": "e61205a5ce1686c4a4a009ade916ee6ed1fb1c33",
+      "mergedAt": "2026-12-05T02:59:03-08:00",
+      "subject": "fix(browser-host): agents reach the app's browser host and app after a relaunch (CMUX-1250) (#74406)"
+    },
+    {
+      "sha": "6e3ceed9ea33fff69939a396996d8f451c9e307e",
+      "mergedAt": "2026-12-05T02:41:23-08:00",
+      "subject": "ci(next): refuse profanity in lines, commits and pushes; reword existing hits (#74461)"
+    },
+    {
+      "sha": "3e1ee48027f54841f48df249281e4eb5c2e257a7",
+      "mergedAt": "2026-12-05T02:34:51-08:00",
+      "subject": "NEXT: Send Feedback opens cmux Classic's composer (email, message, images to cmux.com's feedback route) (#74825)"
+    },
+    {
+      "sha": "9f0d89d5fc20df9a9ffaa8ebcc51537c1130f759",
+      "mergedAt": "2026-12-05T02:33:41-08:00",
+      "subject": "Cloud v2 is the Cloud of cmux NEXT: default on, accounts, environments, folders, CLI and MCP (#75040)"
+    },
+    {
+      "sha": "4ced16ccf89651d614982c80ffffe6e16384dfbf",
+      "mergedAt": "2026-12-05T02:28:27-08:00",
+      "subject": "iOS browser: pages open on the iPhone and bring the Mac's sign-in, with consent per Mac (#74718)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T15:28:30Z",
+    "snapshot_id": "sh-ba5d6459fc3742feafbd8844fffe7e2e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47535201474): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "bea0e8c33ab5fbf70430a6959ac43a937997884e",
+    "image": "cloud-native-auto-cfecd4a5-47535201474-1",
+    "revision": "ci-47535201474-1",
+    "at": "2026-12-05T15:28:30Z"
+  },
+  "rolled_back": false
+}
