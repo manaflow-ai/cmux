@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxHomeCore
 import Foundation
+import ImageIO
 import Testing
 @testable import MessagesLabHome
 
@@ -168,6 +169,55 @@ import Testing
         }
         let (bottom, id) = try #require(newest)
         #expect(bottom <= demo.fieldTop + 0.5, "the newest bubble (\(id)) ends at \(bottom), under the message box (top \(demo.fieldTop))")
+    }
+
+    /// The pane as drawn, the transcript and then the open thread, into `.build/long-thread-root-shots/` (the
+    /// before and after pictures of CMUX-2276: a fleet or GUI-host step returns them with `--artifact`).
+    @Test func theTranscriptAndTheOpenThreadRenderToTheShots() async throws {
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let out = package.appendingPathComponent(".build/long-thread-root-shots", isDirectory: true)
+        try? FileManager.default.removeItem(at: out)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        RowCell.synchronousBitmaps = true
+        defer { RowCell.synchronousBitmaps = false }
+        let (r, root) = try await rig(more: false)
+        defer { r.stop() }
+        try await settle(r)
+        try write(render(r.view), to: out.appendingPathComponent("1-transcript.png"))
+        _ = try openThread(r, root: root)
+        try await settle(r)
+        try write(render(r.view), to: out.appendingPathComponent("2-thread.png"))
+    }
+
+    /// Frames until the tile queue has drawn the transcript's visible tiles (an offscreen window has no display link).
+    private func settle(_ r: HomeChatRig) async throws {
+        for _ in 0..<12 {
+            r.frame()
+            // Justification: the tile queue draws off main; a bounded wait lets its tiles land (shots only).
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private func render(_ view: NSView) throws -> CGImage {
+        let layer = try #require(view.layer)
+        let scale: CGFloat = 2, size = view.bounds.size
+        let ctx = try #require(CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8,
+                                         bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(Fixture.background.cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: 0, y: size.height)
+        ctx.scaleBy(x: 1, y: -1)
+        view.displayIfNeeded()
+        layer.render(in: ctx)
+        return try #require(ctx.makeImage())
+    }
+
+    private func write(_ image: CGImage, to url: URL) throws {
+        let dest = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, image, nil)
+        #expect(CGImageDestinationFinalize(dest))
     }
 
     private func layoutOf(_ spec: RowSpec) -> LongTextLayout {
