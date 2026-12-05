@@ -4,8 +4,8 @@ import AppKit
 import CmuxNextTestSupport
 import Testing
 
-/// Leo 2026-10-23, on his sidebar's group line: "THE FUCKING THHIN PURPLE LIINE IS THE GROUP!!!! THE POINT IS WHY
-/// DID IT GET SO OVFF FUCKING CENTER ... PLUS THE SHAPING ON IT... WTF HAPPENED TO IT BEING PUSHED TO THE LEFT!?"
+/// Leo 2026-10-23, on his sidebar's group line: "The thhin purple liine is the group!!!! The point is why
+/// did it get so ovff center ... Plus the shaping on it... What happened to it being pushed to the left!?"
 /// The header's rail reach (Lawrence's ab905adeadd0) puts the line at the header bar's left edge; on it, Leo's
 /// 2026-10-19 Chrome reference: one color for bar and line, a small cut (about 6 pt) under the header, a 2 pt line,
 /// flat ends, and an option that joins the line to the header as one L. Every `sidebar.groupLineLayout` is pinned here.

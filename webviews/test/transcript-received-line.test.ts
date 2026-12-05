@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures.
 // Another machine's lane's message under a reply's footer, then the turn it started folded to "Ran 2
 // commands, received a message" (gallery agent-pane.transcript-spacing-table, variant peer-lines).
-// Leo, 2026-11-02, on that capture: "wtf these tool call spacing things are still weird". The
+// Leo, 2026-11-02, on that capture: "these tool call spacing things are still weird". The
 // received line is a one-line row like any tool row (leo-workspace design/chat-transcript.md, "One-line
 // row pitch"; design/transcript-spacing.md): the same 22px line and text size, its mark on the shared
 // icon column, the sender named once ("merge-timeout · lane-vm-01", never "lane-vm-01/merge-timeout

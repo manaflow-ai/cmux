@@ -3,7 +3,7 @@ import AppKit
 @testable import CmuxNextSidebar
 import Testing
 
-/// Leo 2026-11-01, on a sidebar row's small red warning: "and every icon is still f***ing small".
+/// Leo 2026-11-01, on a sidebar row's small red warning: "and every icon is still small".
 /// The red warning grew to a 14 pt box (cmux#30236); the spinner and the needs-you marks beside it
 /// stayed at 10 pt. Every non-dot mark now draws in one 14 pt box on the cell's center, so a row's
 /// mark reads at one size on one column whatever its state; the blue unread dot keeps its token.
