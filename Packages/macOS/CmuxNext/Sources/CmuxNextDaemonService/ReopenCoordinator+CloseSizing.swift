@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import Foundation
 
 extension ReopenCoordinator {
@@ -57,8 +58,7 @@ extension ReopenCoordinator {
                     }
                 }
             } onCancel: {
-                // task-owner: ReopenCoordinator.waitForPendingCloseSizing (one-shot waiter cleanup on cancellation)
-                Task { @MainActor [weak self] in
+                MainDelivery().run { [weak self] in
                     self?.cancelCloseSizingWaiter(machineID: machineID, id: waiterID)
                 }
             }

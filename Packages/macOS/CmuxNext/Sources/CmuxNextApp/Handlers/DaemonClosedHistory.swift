@@ -155,7 +155,7 @@ enum DaemonClosedHistory {
             return ActionWorkFailure(refusal: .unavailable, reason: reason)
         }
         if item.kind == .tab, let tab = reopened.tabIDs.first, let pane, let controller = services.paneController(for: pane) {
-            controller.selectWhenReported(tab: tab.rawValue)
+            controller.selectWhenReported(tab: tab.rawValue); await daemon.appliedThroughReply(on: connection, after: "reopen closed")
             return nil
         }
         await daemon.appliedThroughReply(on: connection, after: "reopen closed")
