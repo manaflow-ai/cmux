@@ -169,8 +169,8 @@ Worker was deployed before its database migration; the message names it), `membe
 | Method + path | Body / result |
 | --- | --- |
 | `POST /v1/devices` | `{deviceId, kind, name, teamId, wgPublicKey?, machineId?, siblingDeviceIds?}` → `{device:{deviceId,ownerUserId,teamId,kind,name,wgPublicKey,machineId?,createdAt,updatedAt,lastSeenAt}}` (upsert; caller must be a team member; a deviceId owned by another user is `403 not_owner`). `machineId` (added 2026-10-21, "Machine id" above; every Mac list, `hello` and `presence` carries it, and omits the key for a Mac that has none) is a Mac's only: 32 lowercase hex digits, else `400`; omitted keeps the stored one. `siblingDeviceIds` (with `machineId`, at most 16 UUIDs) are the device ids of other cmux builds found on the same Mac (their `device-id` files): each that is a Mac of the caller with no machine id yet gets this one, so a deleted build's record is listed as that computer's; another owner's device, a phone or a Mac that reported its own machine id is never changed |
-| `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
-| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
+| `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
+| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
 | `GET /v1/teams/:teamId/prefs` | → `{color, emoji, transparent}` for the caller (per user per team; `transparent` added in 0.12.0, always `false` without an icon) |
 | `PUT /v1/teams/:teamId/prefs` | `{color?: "#RRGGBB", emoji?: string\|null, transparent?: boolean}`. `emoji` is the avatar glyph: `null` = automatic (team initial), `""` = none (color only), otherwise exactly one grapheme (letter, digit, symbol or emoji; not whitespace). `transparent` (0.12.0) draws that grapheme with no background; `true` needs one (`400` otherwise; `false` is always accepted), `color` stays stored as the fallback for clients that predate it, an `emoji` change to `null` or `""` turns it off, and a PUT that sets `color` without `transparent` (any older build) turns it off. Answers the stored `{color, emoji, transparent}` |
 | `POST /v1/teams` | `{name}` (1 to 64 characters, trimmed, no control characters; 3 a minute per user) → `{team:{id,name}}`: creates a Stack team with the caller as creator and first member, using the project's server key (Stack refuses client-side team creation), then grants the caller `team_admin` so the web team settings treat them as its admin. If that grant fails, the team is deleted again and the route answers `502 team_create_failed`. `503 team_creation_unavailable` when the Worker has no server key for the caller's project; `403`/`502 team_create_failed` when Stack refuses. New clients list, create, rename and delete teams through the web team API (`/api/teams`, docs/team-settings-and-invites.md); this route stays for older builds. |
@@ -265,7 +265,7 @@ not heard past `GONE_MS` with 4005 `silent` (reconnect: it is not a removal;
 hubs before 2026-11-29 sent 4002 `silent`, which hostd reads as a lost
 connection too).
 
-- server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below)
+- server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?,offlineReason?,offlineAt?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below; `offlineReason`, `offlineAt`: "Why a Mac is offline" below)
 - server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
 - client → server → peer: `{"type":"signal","to":deviceId,"from":deviceId,"sessionId":uuid,"payload":P}`.
   A `from` other than the socket's own deviceId is refused with `bad_request`.
@@ -482,6 +482,48 @@ without waking, so this costs nothing per ping.
   age at send time; it says nothing about later silence. The phone reads a
   fresh listing (the next `hello` or Mac route) to learn it again.
 - The hub's `online` and its rules for closing sockets do not change.
+
+### Why a Mac is offline (`going_offline`; added 2026-12-04, backward compatible)
+
+Before the Mac app lets hostd go for a reason it knows, hostd says why on its
+signaling socket, so a phone says "cmux isn't open on Studio", "Studio is
+asleep", "iPhone connections are off on Studio" or "Studio is signed out of
+cmux" instead of only that the Mac is offline.
+
+- Mac → server: `{"type":"going_offline","reason":R}`, `R` one of `quit`
+  (cmux quits), `sleep` (the Mac goes to sleep; its socket stays half open),
+  `connections_off` (Settings > Mobile > Allow iPhone Connections turned off),
+  `signed_out` (the account left this Mac: a sign-out, or another account
+  signed in). Sent only by the Mac's own socket; a phone's gets
+  `bad_request "only a Mac goes offline"`.
+- server → that Mac: `{"type":"offline_noted","reason":R|null}` once the hub
+  has kept it (`null`: a word it does not know, kept as nothing). hostd waits
+  for this at most 250 ms (`host.rs` `OFFLINE_WAIT`; the app waits at most
+  300 ms, `MobileHostSupervisor.offlineWait`), then lets go. A Worker that
+  predates the frame answers `bad_request "unknown frame type"`, which ends
+  the wait at once and fails no dial.
+- After `sleep` the socket sends no application `ping`, so the hub never
+  hears that Mac awake again on it ("Mac freshness"). A wake
+  (`network_changed`) opens a new socket. The other reasons keep the ping
+  until the socket closes (a quit can wait on the person).
+- `sleep` is best effort: the Mac app sends it on `NSWorkspace.willSleep`
+  and the Mac may sleep before the frame leaves. Then the Mac lists only
+  `online` and `quietMs`, as before.
+- Every Mac listing (`hello.macs`, `presence`, `GET /v1/teams/:teamId/macs`,
+  `GET /v1/me/macs`, `POST /v1/me/bootstrap`, and a Mac row of
+  `GET /v1/me/devices`) carries `offlineReason: R` and `offlineAt` (ISO time
+  it said so) for an offline Mac that said why before its socket went, and
+  for an online Mac that said `sleep` (its half-open socket: `online` stays
+  true until the hub retires it, then `offlineReason` stays `sleep`). Absent
+  otherwise: a Mac that went without saying (a crash, a lost network, a power
+  cut) lists only `online:false` and `lastSeenAt`, as before.
+- `sleep` is sent to the Mac's team at once as a `presence` frame; the other
+  reasons reach phones with the `presence` of the socket's close.
+- The Mac's next socket clears both fields everywhere (its connect `presence`
+  carries neither).
+- The hub keeps the word and its time in its own `macs` row (one per Mac, the
+  user's own hub): only that user's phones see it. Clients that do not know
+  the fields ignore them.
 
 ### Link stats (`link_stat`; added 2026-11-21, backward compatible)
 
