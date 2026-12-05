@@ -335,19 +335,26 @@ extension CEFTab {
         // The fork anchors the popup at the top edge of the browser area
         // between x and x + width (DIPs, browser view coordinates), so it
         // hangs below the toolbar button.
+        let wasOpen = openExtensionPopup == id
         let ran = shim.extActionRun(browserID, id, anchor.minX.clampedInt32, max(anchor.width, 1).clampedInt32) == 1
-        if ran, extensionActions.first(where: { $0.id == id })?.hasPopup == true { openExtensionPopup = id }
+        let closedDuringRun = wasOpen && openExtensionPopup == nil
+        if ran, !closedDuringRun, extensionActions.first(where: { $0.id == id })?.hasPopup == true {
+            openExtensionPopup = id; runtime.extensionPopupDismissal.opened(self)
+        } else if !ran, wasOpen { openExtensionPopup = nil; runtime.extensionPopupDismissal.closed(self) }
     }
 
     public func hideExtensionPopups() {
-        guard let browserID, let shim = runtime.shim, let open = openExtensionPopup else { return }
-        shim.extActionHidePopup(browserID, open)
+        guard let open = openExtensionPopup else { return }
+        // A tab whose browser is gone has no popup on screen: its state still ends, or the press monitor stays.
+        if let browserID, let shim = runtime.shim { shim.extActionHidePopup(browserID, open) }
         openExtensionPopup = nil
+        runtime.extensionPopupDismissal.closed(self)
     }
 
     /// The fork reported that this window's action popup closed.
     func extensionPopupClosed() {
         openExtensionPopup = nil
+        runtime.extensionPopupDismissal.closed(self)
         refreshExtensionActions()
     }
 
