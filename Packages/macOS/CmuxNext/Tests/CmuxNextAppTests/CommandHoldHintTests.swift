@@ -7,9 +7,9 @@ import Testing
 
 /// Holding Command shows the Control keys too (Lawrence 2026-12-04: "holding cmd should show ctrl
 /// hints"): the tab strip's Select Tab 1…9 chips (Ctrl-1…9) show beside the sidebar's Cmd-1…9, so
-/// one hold shows every number. And Go Back / Go Forward have no Ctrl-- / Ctrl-Shift-- keys ("global
-/// focus history back and forth should not have ctrl +/- shortcuts"), so no hold shows one on the
-/// titlebar arrows. Every chip reads the window's real, resolved binding table.
+/// one hold shows every number. A key under the held modifier wins, so the titlebar's Back / Forward
+/// keep ⌥⌘, / ⌥⌘. (Lawrence: "global focus history back and forth should not have ctrl +/- shortcuts").
+/// Every chip reads the window's real, resolved binding table.
 @MainActor @Suite(.serialized)
 struct CommandHoldHintTests {
     private static func tree() -> DaemonTree {
@@ -64,14 +64,15 @@ struct CommandHoldHintTests {
                 "holding ⌘ still shows the sidebar's own ⌘1: \(workspaces)")
     }
 
-    @Test func noHoldShowsAControlMinusHistoryKey() async throws {
+    /// The Control keys a Command hold adds never put a Ctrl-- chip on the titlebar's Back / Forward:
+    /// those arrows keep their own ⌥⌘, / ⌥⌘., which a Command hold already shows. (Ctrl-- / Ctrl-Shift--
+    /// left the catalog, cmux-action-catalog tests/history_keys.rs; this holds on either app FFI pin.)
+    @Test func commandHoldShowsNoControlMinusOnTheHistoryArrows() async throws {
         let controller = try await Self.window()
         defer { controller.window?.close() }
         let hints = try #require(controller.shortcutHints)
         let minus = [Shortcut("-", modifiers: [.control]), Shortcut("-", modifiers: [.control, .shift])].map(\.displayString)
-        for held: NSEvent.ModifierFlags in [[.control], [.control, .shift], [.command]] {
-            let texts = hints.hints(held: held).map(\.text)
-            #expect(!texts.contains(where: minus.contains), "holding \(held.rawValue) shows a Ctrl-minus history key: \(texts)")
-        }
+        let texts = hints.hints(held: [.command]).map(\.text)
+        #expect(!texts.contains(where: minus.contains), "holding ⌘ shows a Ctrl-minus history key: \(texts)")
     }
 }
