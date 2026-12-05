@@ -393,6 +393,13 @@ pub enum Inbound {
     FolderAccess {
         enabled: bool,
     },
+    /// Whether the person is at this Mac, and the person's `mobile.phoneAlerts` (`presence.rs`); away
+    /// until this line, so every ask rings as before.
+    Presence {
+        away: bool,
+        #[serde(default)]
+        phone_alerts: crate::presence::PhoneAlerts,
+    },
     /// What the app read from a tab's store for `need_site_data` `request`. Never logged.
     SiteData {
         request: u64,
@@ -689,6 +696,9 @@ pub fn spawn_stdin_reader() -> Supplied {
                 Some(Inbound::GoingOffline { reason }) => going_offline(reason),
                 Some(Inbound::SiteDataHandoff { enabled }) => crate::site_data::set_enabled(enabled),
                 Some(Inbound::FolderAccess { enabled }) => crate::folders::set_enabled(enabled),
+                Some(Inbound::Presence { away, phone_alerts }) => {
+                    crate::presence::set(crate::presence::Presence { away, phone_alerts });
+                }
                 Some(Inbound::SiteData { request, data }) => crate::site_data::answer(request, Ok(*data)),
                 Some(Inbound::SiteDataFailed { request, reason }) => {
                     crate::site_data::answer(request, Err(reason));

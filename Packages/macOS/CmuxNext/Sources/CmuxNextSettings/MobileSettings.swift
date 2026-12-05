@@ -20,6 +20,9 @@ public nonisolated struct MobileSettings: Sendable, Equatable {
     public var siteDataHandoff = MobileSettings.siteDataHandoffDefault
     /// iPhones may browse this Mac's folders (hostd's `folders` service, `folder_access` on its stdin).
     public var phoneFolderAccess = MobileSettings.phoneFolderAccessDefault
+    /// When an agent's ask rings the phone: only while the person is away from this Mac (the default), or always
+    /// (hostd's `presence` line, CMUX-2252).
+    public var phoneAlerts = MobileSettings.phoneAlertsDefault
     /// A new phone of the signed-in account pairs without the "Allow … to connect?" prompt.
     public var autoApprovePhones = MobileSettings.autoApprovePhonesDefault
     /// How a terminal shown on several devices is sized (`MobileTerminalSizing`).
@@ -36,6 +39,7 @@ public nonisolated struct MobileSettings: Sendable, Equatable {
         if let value = reader.bool("siteDataHandoff") { settings.siteDataHandoff = value }
         if let value = reader.bool("phoneFolderAccess") { settings.phoneFolderAccess = value }
         if let value = reader.bool("autoApprovePhones") { settings.autoApprovePhones = value }
+        if let value = reader.choice("phoneAlerts", MobilePhoneAlerts.self) { settings.phoneAlerts = value }
         if let value = reader.choice("terminalSizing", MobileTerminalSizing.self) { settings.terminalSizing = value }
         diagnostics = reader.diagnostics
         if case .array(let items) = root.value(at: terminalSizingOrderPath) {

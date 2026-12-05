@@ -85,8 +85,8 @@ public actor MobileHostSupervisor {
     var daemonSerial: UInt64 = 0
     /// The person's site-data switch and the reads in flight; never their cookies or storage.
     var siteDataReads = MobileHostSiteDataReads()
-    /// The person's `mobile.phoneFolderAccess` switch (on by default), replayed to each hostd launch.
-    var phoneFolderAccess = true
+    /// The person's `mobile.phoneFolderAccess` switch and where the person is (`presence`), replayed to each hostd launch.
+    var switches = MobileHostSwitches()
     /// The account the running hostd serves (its launch's user), nil with none running.
     private var processUser: String?
     let clock: any Clock<Duration>
@@ -498,7 +498,7 @@ public actor MobileHostSupervisor {
         // First: hostd registers only once it has a token below, so no phone's channel opens before it knows.
         if let daemonLine { child.send(daemonLine) }
         sendSiteDataHandoff(to: child, inputs: inputs)
-        sendPhoneFolderAccess(to: child)
+        sendSwitches(to: child)
         if let identity = inputs.macIdentity { child.send(MobileHostLaunch.macIdentityLine(identity)) }
         if let devicesLine = devicesForNextHostd() { child.send(devicesLine) }
         if let phoneCredentialsLine { child.send(phoneCredentialsLine) }

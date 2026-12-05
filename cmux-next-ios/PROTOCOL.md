@@ -2771,6 +2771,30 @@ though Claude Code fires two hooks for it in either order (PermissionRequest
 carries no `tool_use_id`). The phone answers a notification only while that
 very question is pending on its tab; any other push is answered from the Feed card.
 
+## Quiet asks while the person is at the Mac (API 0.21.0, CMUX-2252)
+
+With many agents at work, the phone rang for every question and permission even while the person sat at the
+Mac, where the same ask already showed. The Mac now says how each ask's push shows.
+
+**App → hostd (stdin).** `{"type":"presence","away":bool,"phone_alerts":"when_away"|"always"}`: whether the person
+is at this Mac (away: the screen is locked, the displays or the Mac sleep, or no input came for 2 minutes; the app's
+`AskPresence`, from events only) and the person's `mobile.phoneAlerts` setting. Until the first line, hostd treats
+the person as away: every ask rings, as before.
+
+**Mac → Worker: `alert` on `POST /v1/devices/:macId/notify`.** Only on `question` and `permission`:
+
+| `alert` | When | The push |
+| --- | --- | --- |
+| `quiet` | the person is at the Mac and `phone_alerts` is `when_away` | `interruption-level: passive`, no sound, `apns-priority: 5`: the ask waits in Notification Center and the Needs-you list |
+| `ring` | the person is away, or `phone_alerts` is `always` | `interruption-level: time-sensitive` with sound, as before |
+| absent | a host before 0.21.0 | as `ring` |
+
+When the person leaves the Mac (or turns `always` on), hostd sends each ask that went out `quiet` and is still open
+(its session still waits on the person) once more, as `ring`, with the event id `<id>:ring` (cut to 64 characters).
+The Worker gives it the quiet push's collapse id, so the ring replaces the quiet banner instead of adding a second
+one. An answer anywhere ends the session's wait, so that ask is not rung. A Worker before 0.21.0 ignores `alert`
+and rings every ask.
+
 ## Sealed pushes and the reply mailbox (API 0.14.0, `feat-cmux-next-ios-push-fallback`)
 
 Held for the #13742 decision (`verify/notifications-trust.md`). Every

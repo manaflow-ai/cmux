@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.mobile.phoneAlerts.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "While you use this Mac, an agent's question or permission request reaches your iPhone without a sound. When you lock this Mac, it sleeps, or you leave it for 2 minutes, your iPhone rings for each one still open."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "أثناء استخدامك لهذا الـ Mac، يصل سؤال الوكيل أو طلب الإذن إلى iPhone دون صوت. عندما تقفل هذا الـ Mac أو ينام أو تتركه لمدة دقيقتين، يرنّ iPhone لكل طلب لا يزال مفتوحًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dok koristite ovaj Mac, pitanje ili zahtjev za dozvolu agenta stiže na vaš iPhone bez zvuka. Kada zaključate ovaj Mac, on uđe u stanje mirovanja ili ga ostavite 2 minute, iPhone zvoni za svaki koji je još otvoren."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mens du bruger denne Mac, når en agents spørgsmål eller tilladelsesanmodning din iPhone uden lyd. Når du låser denne Mac, den går i dvale, eller du forlader den i 2 minutter, ringer din iPhone for hver, der stadig er åben."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Während du diesen Mac benutzt, erreicht eine Frage oder Berechtigungsanfrage eines Agenten dein iPhone ohne Ton. Wenn du diesen Mac sperrst, er in den Ruhezustand geht oder du ihn 2 Minuten verlässt, klingelt dein iPhone für jede noch offene."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mientras usas este Mac, la pregunta o solicitud de permiso de un agente llega a tu iPhone sin sonido. Cuando bloqueas este Mac, entra en reposo o lo dejas 2 minutos, tu iPhone suena por cada una que siga abierta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Pendant que vous utilisez ce Mac, la question ou la demande d’autorisation d’un agent arrive sur votre iPhone sans son. Quand vous verrouillez ce Mac, qu’il se met en veille ou que vous le quittez 2 minutes, votre iPhone sonne pour chacune encore ouverte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mentre usi questo Mac, la domanda o la richiesta di autorizzazione di un agente arriva sull’iPhone senza suono. Quando blocchi questo Mac, va in stop o lo lasci per 2 minuti, l’iPhone squilla per ognuna ancora aperta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "この Mac を使っている間、エージェントの質問や許可のリクエストは音を鳴らさずに iPhone に届きます。この Mac をロックしたとき、スリープしたとき、または 2 分間離れたときは、まだ開いているものごとに iPhone が鳴ります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ពេលអ្នកប្រើ Mac នេះ សំណួរ ឬសំណើសុំការអនុញ្ញាតរបស់ភ្នាក់ងារមកដល់ iPhone ដោយគ្មានសំឡេង។ ពេលអ្នកចាក់សោ Mac នេះ វាដេក ឬអ្នកចាកចេញពីវា 2 នាទី iPhone នឹងរោទ៍សម្រាប់សំណើនីមួយៗដែលនៅបើក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 Mac을 사용하는 동안에는 에이전트의 질문이나 권한 요청이 소리 없이 iPhone에 도착합니다. 이 Mac을 잠그거나, 잠자기 상태가 되거나, 2분 동안 자리를 비우면 아직 열려 있는 요청마다 iPhone이 울립니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mens du bruker denne Macen, når en agents spørsmål eller tillatelsesforespørsel iPhonen din uten lyd. Når du låser denne Macen, den går i dvale, eller du forlater den i 2 minutter, ringer iPhonen for hver som fortsatt er åpen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gdy używasz tego Maca, pytanie lub prośba agenta o pozwolenie trafia na iPhone’a bez dźwięku. Gdy zablokujesz tego Maca, przejdzie on w stan uśpienia lub zostawisz go na 2 minuty, iPhone zadzwoni dla każdej wciąż otwartej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Enquanto você usa este Mac, a pergunta ou o pedido de permissão de um agente chega ao seu iPhone sem som. Quando você bloqueia este Mac, ele entra em repouso ou você o deixa por 2 minutos, o iPhone toca para cada um que ainda estiver aberto."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Пока вы работаете за этим Mac, вопрос или запрос разрешения от агента приходит на iPhone без звука. Когда вы блокируете этот Mac, он засыпает или вы отходите от него на 2 минуты, iPhone звонит по каждому ещё открытому."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ขณะที่คุณใช้ Mac เครื่องนี้ คำถามหรือคำขออนุญาตของเอเจนต์จะส่งถึง iPhone โดยไม่มีเสียง เมื่อคุณล็อก Mac เครื่องนี้ เครื่องเข้าสู่โหมดพัก หรือคุณไม่ได้ใช้งาน 2 นาที iPhone จะดังสำหรับแต่ละรายการที่ยังเปิดอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu Mac’i kullanırken bir ajanın sorusu veya izin isteği iPhone’unuza sessizce ulaşır. Bu Mac’i kilitlediğinizde, uyku moduna geçtiğinde veya 2 dakika başından ayrıldığınızda iPhone’unuz hâlâ açık olan her biri için çalar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Поки ви користуєтеся цим Mac, питання або запит дозволу від агента надходить на iPhone без звуку. Коли ви блокуєте цей Mac, він засинає або ви відходите на 2 хвилини, iPhone дзвонить для кожного ще відкритого."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Khi bạn dùng máy Mac này, câu hỏi hoặc yêu cầu cấp quyền của tác tử đến iPhone mà không phát âm thanh. Khi bạn khóa máy Mac này, máy ngủ, hoặc bạn rời máy 2 phút, iPhone sẽ đổ chuông cho từng yêu cầu vẫn đang mở."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "你使用这台 Mac 时，代理的问题或权限请求会静音送达你的 iPhone。当你锁定这台 Mac、它进入睡眠，或你离开 2 分钟后，iPhone 会为每个仍未处理的请求响铃。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "你使用這台 Mac 時，代理的問題或權限請求會靜音送達你的 iPhone。當你鎖定這台 Mac、它進入睡眠，或你離開 2 分鐘後，iPhone 會為每個仍未處理的請求響鈴。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
