@@ -362,15 +362,11 @@ fn layer_of(socket: &Path, name: &str, prune: bool) -> anyhow::Result<(Listing, 
     let bytes =
         field(&answer, "/data/bytes").as_u64().context("the machine sent no listing size")?;
     let mark = field(&answer, "/data/mark").as_str().map(str::to_owned);
-    let mut raw = Vec::new();
-    (&mut reader).take(bytes).read_to_end(&mut raw)?;
-    anyhow::ensure!(raw.len() as u64 == bytes, "the machine's listing ended early");
+    let raw = body(&mut reader, bytes, "listing")?;
     let layer = Layer::decode(&raw)?;
     let mut kept = KeptOnMachine::default();
     if let Some(more) = field(&answer, "/data/pruned_bytes").as_u64() {
-        let mut raw = Vec::new();
-        (&mut reader).take(more).read_to_end(&mut raw)?;
-        anyhow::ensure!(raw.len() as u64 == more, "the machine's pruned list ended early");
+        let raw = body(&mut reader, more, "pruned list")?;
         kept.pruned = Layer::decode_pruned(&raw)?;
         kept.totals = field(&answer, "/data/kept_on_machine").clone();
     }
@@ -478,7 +474,8 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
         let line =
             json!({"cmd": "projection.files", "name": found.name, "paths_bytes": list.len()});
         let (_, mut reader) = dial(socket, &line, &list)?;
-        let arrived = layer::receive_files(&mut reader, batch, &received, MAX_FILE)?;
+        let arrived = layer::receive_files(&mut reader, batch, &received, MAX_FILE)
+            .map_err(|error| broke_off(error, "files"))?;
         for (path, came) in batch.iter().zip(&arrived) {
             if !came {
                 bail!("{path} went away on the machine during Bring Back; nothing changed here");
@@ -1114,8 +1111,9 @@ fn dial(
     socket: &Path,
     line: &Value,
     body: &[u8],
-) -> anyhow::Result<(Value, BufReader<UnixStream>)> {
+) -> anyhow::Result<(Value, Steady<BufReader<UnixStream>>)> {
     let (answer, reader) = dial_raw(socket, line, body, ANSWER_WAIT, &BRING_BACK_READ)?;
+    let reader = Steady { inner: reader, wait: ANSWER_WAIT };
     if field(&answer, "/ok").as_bool() != Some(true) {
         let code = answer.get("error_code");
         if code.is_none_or(|code| code.as_str() == Some("projection.unavailable")) {
@@ -1262,6 +1260,64 @@ fn ask_once(
     let answer: Value = serde_json::from_str(answer.trim())
         .with_context(|| format!("the machine answered {answer:?}"))?;
     Ok(Ok((answer, reader)))
+}
+
+/// The stream after a machine's answer line, read to its end: a read that would block (a spurious
+/// `EAGAIN`, or `EINTR`) is read again, and only a whole wait of silence fails, named as that,
+/// never as "Resource temporarily unavailable (os error 35)".
+struct Steady<R> {
+    inner: R,
+    wait: Duration,
+}
+
+impl<R: std::io::Read> std::io::Read for Steady<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+        let silent_since = Instant::now();
+        loop {
+            match self.inner.read(buf) {
+                Err(error) if matches!(error.kind(), Interrupted | WouldBlock | TimedOut) => {
+                    if silent_since.elapsed() >= self.wait {
+                        return Err(std::io::Error::new(
+                            TimedOut,
+                            format!(
+                                "the machine went silent for {:?} in the middle of its answer",
+                                self.wait
+                            ),
+                        ));
+                    }
+                    if error.kind() != Interrupted {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }
+                read => return read,
+            }
+        }
+    }
+}
+
+/// Exactly `bytes` of the machine's `what` from `reader`, however many reads it takes; an end
+/// before them is named as the copy breaking off, never taken as a shorter `what`.
+fn body(reader: &mut impl std::io::Read, bytes: u64, what: &str) -> anyhow::Result<Vec<u8>> {
+    let mut raw = Vec::new();
+    reader.take(bytes).read_to_end(&mut raw).map_err(|error| broke_off(error.into(), what))?;
+    anyhow::ensure!(
+        raw.len() as u64 == bytes,
+        "the machine's {what} ended early ({} of {bytes} bytes); nothing changed here",
+        raw.len()
+    );
+    Ok(raw)
+}
+
+/// A stream read that failed part way, in words: Bring Back changed nothing yet.
+fn broke_off(error: anyhow::Error, what: &str) -> anyhow::Error {
+    let ended = error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|io| io.kind() == std::io::ErrorKind::UnexpectedEof);
+    if ended {
+        return anyhow::anyhow!("the machine's {what} ended early; nothing changed here");
+    }
+    error.context(format!("the machine's {what} broke off; nothing changed here"))
 }
 
 #[cfg(test)]

@@ -257,3 +257,94 @@ fn a_link_not_up_is_asked_again_then_named() {
     assert!(text.contains("link at") && text.contains("is not up"), "{text}");
     assert!(text.contains("asked 3 times"), "{text}");
 }
+
+/// A stream that hands out `turns` in order: bytes (at most what the read asks), an error, or
+/// (when spent) the end.
+struct Scripted(std::collections::VecDeque<Result<Vec<u8>, std::io::ErrorKind>>);
+
+impl std::io::Read for Scripted {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.pop_front() {
+            None => Ok(0),
+            Some(Err(kind)) => Err(kind.into()),
+            Some(Ok(mut bytes)) => {
+                let n = bytes.len().min(buf.len());
+                if n < bytes.len() {
+                    self.0.push_front(Ok(bytes.split_off(n)));
+                }
+                buf[..n].copy_from_slice(&bytes);
+                Ok(n)
+            }
+        }
+    }
+}
+
+fn steady(turns: Vec<Result<Vec<u8>, std::io::ErrorKind>>, wait: Duration) -> Steady<Scripted> {
+    Steady { inner: Scripted(turns.into()), wait }
+}
+
+#[test]
+fn a_listing_that_comes_in_pieces_is_read_whole() {
+    use std::io::ErrorKind::Interrupted;
+    let mut reader = steady(
+        vec![Ok(b"ab".to_vec()), Err(Interrupted), Ok(b"c".to_vec()), Ok(b"defgh".to_vec())],
+        Duration::from_secs(5),
+    );
+    assert_eq!(body(&mut reader, 6, "listing").unwrap(), b"abcdef");
+    assert_eq!(body(&mut reader, 2, "pruned list").unwrap(), b"gh", "the rest stays readable");
+}
+
+#[test]
+fn a_read_that_would_block_is_read_again_and_only_a_whole_silent_wait_fails_in_words() {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    let mut reader = steady(
+        vec![Ok(b"ab".to_vec()), Err(WouldBlock), Err(WouldBlock), Ok(b"cd".to_vec())],
+        Duration::from_secs(5),
+    );
+    assert_eq!(body(&mut reader, 4, "listing").unwrap(), b"abcd");
+
+    let silent = vec![Ok(b"ab".to_vec())]
+        .into_iter()
+        .chain(std::iter::repeat_n(Err(WouldBlock), 1000))
+        .collect();
+    let mut reader = steady(silent, Duration::from_millis(60));
+    let error = format!("{:#}", body(&mut reader, 4, "listing").unwrap_err());
+    assert!(error.contains("went silent for 60ms in the middle of its answer"), "{error}");
+    assert!(!error.contains("os error"), "{error}");
+    let mut reader = steady(vec![Err(TimedOut); 1000], Duration::from_millis(60));
+    let files = tempfile::tempdir().unwrap();
+    let error = layer::receive_files(&mut reader, &["a".to_owned()], files.path(), 64)
+        .map_err(|error| broke_off(error, "files"))
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("the machine's files broke off"), "{error:#}");
+}
+
+#[test]
+fn a_stream_that_ends_early_is_named_never_taken_as_a_shorter_copy() {
+    let mut reader = steady(vec![Ok(b"abc".to_vec())], Duration::from_secs(5));
+    let error = body(&mut reader, 6, "listing").unwrap_err().to_string();
+    assert!(error.contains("listing ended early (3 of 6 bytes)"), "{error}");
+
+    // One whole file, then the stream ends inside the second file's length.
+    let mut stream = 2u64.to_le_bytes().to_vec();
+    stream.extend_from_slice(b"hi");
+    stream.extend_from_slice(&[5, 0, 0]);
+    let mut reader = steady(vec![Ok(stream)], Duration::from_secs(5));
+    let files = tempfile::tempdir().unwrap();
+    let paths = ["a".to_owned(), "b".to_owned()];
+    let error = layer::receive_files(&mut reader, &paths, files.path(), 64)
+        .map_err(|error| broke_off(error, "files"))
+        .unwrap_err()
+        .to_string();
+    assert_eq!(error, "the machine's files ended early; nothing changed here");
+
+    // The stream ends inside a file's bytes.
+    let mut stream = 4u64.to_le_bytes().to_vec();
+    stream.extend_from_slice(b"hi");
+    let mut reader = steady(vec![Ok(stream)], Duration::from_secs(5));
+    let files = tempfile::tempdir().unwrap();
+    let error = layer::receive_files(&mut reader, &paths[..1], files.path(), 64)
+        .map_err(|error| broke_off(error, "files"))
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("the stream ended inside a"), "{error:#}");
+}
