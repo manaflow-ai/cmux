@@ -195,7 +195,8 @@ final class BrowserSignInConsentUITests: XCTestCase {
             XCTAssertTrue(removeAll.waitForExistence(timeout: 20), "a Mac keeps sign-ins here\n\(app.debugDescription)")
             attach(app, "settings-stored-\(look)")
             removeAll.tap()
-            let confirmAll = app.buttons["settings.browser.signIns.removeAll.confirm"]
+            // SwiftUI puts a dialog button's identifier on two nested elements: take the first.
+            let confirmAll = app.buttons["settings.browser.signIns.removeAll.confirm"].firstMatch
             XCTAssertTrue(confirmAll.waitForExistence(timeout: 5), "Remove All asks first")
             pause(0.8)
             attach(app, "remove-all-confirm-\(look)")
@@ -210,7 +211,7 @@ final class BrowserSignInConsentUITests: XCTestCase {
             XCTAssertTrue(remove.isEnabled, "the Mac's pages keep sign-ins here")
             attach(app, "mac-page-stored-\(look)")
             remove.tap()
-            let confirm = app.buttons["settings.browser.signIns.remove.confirm"]
+            let confirm = app.buttons["settings.browser.signIns.remove.confirm"].firstMatch
             XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Remove Sign-ins asks first")
             pause(0.8)
             attach(app, "remove-confirm-\(look)")
