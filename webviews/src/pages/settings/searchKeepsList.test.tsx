@@ -4,6 +4,8 @@
 // icon again with the delete that empties the field made that delete the slowest key in the real
 // app: 47% of them took 8 ms or more (cmux-lawrence-2, 2026-12-05).
 import { afterAll, afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
 
@@ -35,4 +37,9 @@ test("a search hides the category list and shows the same list again when the fi
   expect(results()).toBeNull();
   expect(list()).toBe(before);
   expect(before!.hidden).toBe(false);
+});
+
+test("the folder tab's surface rule looks only at a shown category list", () => {
+  const css = readFileSync(join(import.meta.dir, "look.css"), "utf8");
+  expect(css).toContain(".sidebar-scroll-viewport:not(:has(.section-list:not([hidden]) .section-link[data-section-link][aria-current]))");
 });

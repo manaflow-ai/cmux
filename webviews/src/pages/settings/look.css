@@ -121,8 +121,9 @@
       mask-image: none;
     }
 
-    /* Nested links sit inside the expanding group. The folder cutout belongs to top-level tabs. */
-    :root[data-settings-look="refined"]:not([data-settings-folder-tab="pill"]) .settings .sidebar-scroll-viewport:not(:has(.section-link[data-section-link][aria-current])) {
+    /* Nested links sit inside the expanding group. The folder cutout belongs to top-level tabs. The
+       category list hidden while a search shows (SettingsApp) cuts out nothing. */
+    :root[data-settings-look="refined"]:not([data-settings-folder-tab="pill"]) .settings .sidebar-scroll-viewport:not(:has(.section-list:not([hidden]) .section-link[data-section-link][aria-current])) {
       background: var(--cmux-sidebar-surface, transparent);
     }
 

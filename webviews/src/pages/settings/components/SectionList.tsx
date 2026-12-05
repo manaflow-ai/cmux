@@ -93,11 +93,14 @@ export const SectionList = memo(function SectionList({
       stopEdges?.();
     };
   }, []);
+  // Also as the list shows again after a search: a result may have opened another category while
+  // the list was hidden, where the strip has no size to scroll in.
   useEffect(() => {
+    if (hidden) return;
     const node = strip.current;
     const link = node?.querySelector<HTMLElement>(".section-link[aria-current]");
     if (node && link) revealInStrip(node, link);
-  }, [current]);
+  }, [current, hidden]);
   const link = (category: Category) => {
     const mark = badge(state, category.id);
     return (
@@ -128,6 +131,7 @@ export const SectionList = memo(function SectionList({
             key={section.id}
             section={section}
             holdsCurrent={categories.some((category) => category.id === current)}
+            listHidden={hidden}
           >
             {categories.map(link)}
           </CollapsedSection>
@@ -207,15 +211,24 @@ const SectionEntry = memo(function SectionEntry({
 function CollapsedSection({
   section,
   holdsCurrent,
+  listHidden,
   children,
 }: {
   section: SidebarSection;
   holdsCurrent: boolean;
+  /** The list is hidden while a search shows; as it shows again the section opens as it would on a
+   * fresh list: open only while it holds the shown category. */
+  listHidden: boolean;
   children: ReactNode;
 }) {
   const id = useId();
   const [open, setOpen] = useState(holdsCurrent);
   const [held, setHeld] = useState(holdsCurrent);
+  const [wasHidden, setWasHidden] = useState(listHidden);
+  if (wasHidden !== listHidden) {
+    setWasHidden(listHidden);
+    if (!listHidden && open !== holdsCurrent) setOpen(holdsCurrent);
+  }
   if (held !== holdsCurrent) {
     setHeld(holdsCurrent);
     if (holdsCurrent && !open) setOpen(true);
