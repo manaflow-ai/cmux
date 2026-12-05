@@ -104,3 +104,71 @@ fn tempfile_dir(name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
+
+/// A folder holding every pattern: each is left out by [`stays`], the rule a seed, a seed's
+/// export and a carry of uncommitted work all ask, in a git checkout or outside one.
+#[test]
+fn every_pattern_in_a_folder_stays_whether_git_or_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path();
+    let mut secrets: Vec<String> = Vec::new();
+    for folder in CREDENTIAL_FOLDERS {
+        secrets.push(format!("{folder}/token"));
+        secrets.push(format!("deep/er/{folder}/sub/token"));
+        secrets.push(format!("{}/token", folder.to_uppercase()));
+    }
+    for name in CREDENTIAL_NAMES {
+        secrets.push((*name).to_owned());
+        secrets.push(format!("pkg/{name}"));
+    }
+    for file in CREDENTIAL_FILES {
+        secrets.push((*file).to_owned());
+        secrets.push(format!("home/{file}"));
+    }
+    for name in [".env", ".env.local", "app/.envrc", "id_rsa", "keys/id_ed25519", "cert.pem"] {
+        secrets.push(name.to_owned());
+    }
+    secrets.extend(["server.key", "bundle.p12", "store.pfx"].map(str::to_owned));
+    let plain = [
+        "README.md",
+        "src/aws.rs",
+        "ssh/config",
+        "config/hub.rs",
+        ".config/hubs",
+        "docs/.cargo-notes/x",
+        "id_rsa.pub",
+        "npmrc",
+    ];
+    for path in secrets.iter().map(String::as_str).chain(plain) {
+        let file = top.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "x\n").unwrap();
+    }
+    for git in [false, true] {
+        if git {
+            let init = std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(top)
+                .status()
+                .unwrap();
+            assert!(init.success());
+        }
+        for path in &secrets {
+            assert!(stays(top, path.as_bytes()).is_some(), "{path} (git: {git})");
+        }
+        for path in plain {
+            assert_eq!(stays(top, path.as_bytes()), None, "{path} (git: {git})");
+        }
+    }
+}
+
+#[test]
+fn a_credential_folder_is_named_as_a_folder_and_a_file_as_a_file() {
+    assert_eq!(credential(".aws", true), Some(Credential::Folder));
+    assert_eq!(credential("a/.config/gh", true), Some(Credential::Folder));
+    assert_eq!(credential("a/.config/gh/hosts.yml", false), Some(Credential::Folder));
+    assert_eq!(credential(".git-credentials", false), Some(Credential::File));
+    assert_eq!(credential(".config/hub", false), Some(Credential::File));
+    assert_eq!(credential(".git-credentials", true), None, "a folder by a file's name goes");
+    assert_eq!(credential("src", true), None);
+}
