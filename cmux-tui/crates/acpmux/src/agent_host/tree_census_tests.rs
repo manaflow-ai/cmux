@@ -198,6 +198,36 @@ fn cwd_is_the_folder_a_live_process_runs_in() {
 }
 
 #[test]
+fn a_binary_moved_away_is_judged_by_the_path_it_was_started_as() {
+    use super::census_exe;
+    use std::path::{Path, PathBuf};
+    let p = PathBuf::from;
+    // An install moved `sr2` to `sr2.prev` and put a new `sr2` in its place: proc_pidpath names
+    // `sr2.prev`, the exec path `sr2`, which now holds another file.
+    let same = |x: &Path| Some(x.to_path_buf());
+    let got = census_exe(p("/u/bin/sr2.prev"), Some(p("/u/bin/sr2")), same);
+    assert_eq!(got, p("/u/bin/sr2"));
+    // The stale name's file is gone too (`sr2.prev` replaced since).
+    let only_exec = |x: &Path| (x == Path::new("/u/bin/sr2")).then(|| x.to_path_buf());
+    let got = census_exe(p("/u/bin/sr2.prev"), Some(p("/u/bin/sr2")), only_exec);
+    assert_eq!(got, p("/u/bin/sr2"));
+    // A symlinked install that still points at the running version: the running file.
+    let at = |version: &'static str| {
+        move |x: &Path| {
+            Some(if x == Path::new("/u/.local/bin/claude") { p(version) } else { x.to_path_buf() })
+        }
+    };
+    let got = census_exe(p("/u/v/2.1.334"), Some(p("/u/.local/bin/claude")), at("/u/v/2.1.334"));
+    assert_eq!(got, p("/u/v/2.1.334"));
+    // The symlink moved on to a newer version: the path it was started as.
+    let got = census_exe(p("/u/v/2.1.334"), Some(p("/u/.local/bin/claude")), at("/u/v/2.1.335"));
+    assert_eq!(got, p("/u/.local/bin/claude"));
+    // Nothing at the exec path, or no exec path: the running file.
+    assert_eq!(census_exe(p("/u/bin/x"), Some(p("/u/bin/y")), |_: &Path| None), p("/u/bin/x"));
+    assert_eq!(census_exe(p("/u/bin/x"), None, same), p("/u/bin/x"));
+}
+
+#[test]
 fn the_daemons_own_group_is_never_the_harnesss() {
     let pids: Vec<u32> = under_in(TABLE, 100, 100).unwrap().iter().map(|u| u.pid).collect();
     assert_eq!(pids, vec![101, 102, 105]);
