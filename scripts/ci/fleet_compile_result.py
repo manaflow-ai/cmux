@@ -70,7 +70,9 @@ CONFIGURATION = "release-onone"
 # rd-host-macos: cmux-rd-host's macOS fmt, clippy and tests (cmux-tui-rust-check.sh rd-host on a fleet Mac) for a
 # feat-cmux-next push or same-repository pull request head; the read submits it (fleet-rd-host-macos.yml).
 PHASES = {"": CONFIGURATION, "app-debug": "debug", "test-compile": "test-compile", "scheme-debug": "scheme-debug",
-          "rd-host-macos": "rd-host-macos"}
+          "rd-host-macos": "rd-host-macos", "fast-static-checks": "fast-static-checks",
+          "fast-compile-rust": "fast-compile-rust", "fast-clippy-changed": "fast-clippy-changed"}
+BASE_REQUIRED_PHASES = {"fast-static-checks", "fast-compile-rust", "fast-clippy-changed"}
 
 
 def judge(record, sha, repo, configuration=CONFIGURATION):
@@ -141,7 +143,7 @@ def fetch(url, timeout):
 
 def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetch, now=time.monotonic,
          sleep=time.sleep, gap=30, down_after=DOWN_AFTER, phase="", packages="", seen=None, tier=False,
-         handoff=False):
+         handoff=False, base_sha=""):
     """Wait up to `wait` s for this head's verdict; (word, reason). `seen`, a dict, gets the last record's job_id."""
     start = now()
     deadline = start + wait
@@ -152,6 +154,8 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
         q["phase"] = phase
     if packages:
         q["packages"] = packages
+    if base_sha:
+        q["base"] = base_sha
     if tier:
         q["tier"] = "1"  # the controller may answer awaiting_land for an unlabeled head (cmux_next_tip_land_tier.go)
     if handoff:
@@ -238,6 +242,7 @@ def main(argv=None):
     p.add_argument("--no-record", type=int, default=600)
     p.add_argument("--phase", default="", choices=sorted(PHASES))
     p.add_argument("--packages", default="", help="comma or space separated; phase test-compile only")
+    p.add_argument("--base", default="", help="40-hex base commit sha; required for fast-static-checks, fast-compile-rust, and fast-clippy-changed")
     p.add_argument("--tier", action="store_true",
                    help="accept awaiting_land: an unlabeled pull request head is compiled at land, not now")
     p.add_argument("--handoff", action="store_true",
@@ -253,10 +258,16 @@ def main(argv=None):
         print("fleet compile result: --phase test-compile needs --packages", file=sys.stderr)
         print("none")
         return 0
+    base_sha = a.base.strip().lower()
+    if a.phase in BASE_REQUIRED_PHASES and (len(base_sha) != 40 or any(c not in "0123456789abcdef" for c in base_sha)):
+        print(f"fleet compile result: --phase {a.phase} needs a 40-hex --base sha", file=sys.stderr)
+        print("none")
+        return 0
     seen = {}
     word, why = read(a.sha, a.repo, a.pr if a.pr.isdigit() else "", a.wait, a.no_record, phase=a.phase,
                      packages=packages if a.phase == "test-compile" else "", seen=seen, tier=a.tier,
-                     handoff=a.handoff and a.phase == "test-compile" and a.pr.isdigit())
+                     handoff=a.handoff and a.phase == "test-compile" and a.pr.isdigit(),
+                     base_sha=base_sha if a.phase in BASE_REQUIRED_PHASES else "")
     if a.job_out:
         with open(a.job_out, "w") as f:
             f.write(seen.get("job_id", "") + "\n")
