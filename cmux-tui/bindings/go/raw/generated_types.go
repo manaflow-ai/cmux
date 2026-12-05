@@ -19248,6 +19248,7 @@ type Tree struct {
 	LinesWrittenBeforeRead *uint64     `json:"lines_written_before_read,omitempty"`
 	Next                   *uint64     `json:"next,omitempty"`
 	Order                  *[]ID       `json:"order,omitempty"`
+	PageTreeRevision       *string     `json:"page_tree_revision,omitempty"`
 	PaneRevision           *uint64     `json:"pane_revision,omitempty"`
 	RegistryID             *string     `json:"registry_id,omitempty"`
 	Removed                *[]ID       `json:"removed,omitempty"`
@@ -19273,6 +19274,7 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 		LinesWrittenBeforeRead optionalNonNullJSON[uint64]           `json:"lines_written_before_read"`
 		Next                   optionalNonNullJSON[uint64]           `json:"next"`
 		Order                  optionalNonNullJSON[[]ID]             `json:"order"`
+		PageTreeRevision       optionalNonNullJSON[string]           `json:"page_tree_revision"`
 		PaneRevision           optionalNonNullJSON[uint64]           `json:"pane_revision"`
 		RegistryID             optionalNonNullJSON[string]           `json:"registry_id"`
 		Removed                optionalNonNullJSON[[]ID]             `json:"removed"`
@@ -19336,6 +19338,12 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 	}
 	if fields.Order.set {
 		decoded.Order = &fields.Order.value
+	}
+	if fields.PageTreeRevision.null {
+		return fmt.Errorf("decode Tree: non-nullable field page_tree_revision is null")
+	}
+	if fields.PageTreeRevision.set {
+		decoded.PageTreeRevision = &fields.PageTreeRevision.value
 	}
 	if fields.PaneRevision.null {
 		return fmt.Errorf("decode Tree: non-nullable field pane_revision is null")

@@ -10569,6 +10569,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "order", true, "[]")
 	})
+	t.Run("Tree.PageTreeRevision", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.PageTreeRevision != nil {
+			t.Fatal("PageTreeRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "page_tree_revision", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"page_tree_revision\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field page_tree_revision accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"page_tree_revision\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.PageTreeRevision == nil {
+			t.Fatal("PageTreeRevision lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "page_tree_revision", true, "\"value\"")
+	})
 	t.Run("Tree.PaneRevision", func(t *testing.T) {
 		var missing Tree
 		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
@@ -70717,10 +70739,10 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 1988
+	generatedFieldShapeCount               = 1989
 	generatedOptionalNullableFieldCount    = 1374
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 433
+	generatedOptionalNonnullableFieldCount = 434
 	generatedRequiredFieldCount            = 1685
 	generatedRequiredNonnullableFieldCount = 1504
 	generatedConstrainedFieldCount         = 142

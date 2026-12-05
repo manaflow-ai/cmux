@@ -208,6 +208,43 @@ fn every_page_of_a_still_tree_names_the_revision_a_whole_reply_gives() {
     mux.shutdown();
 }
 
+/// Every key a `limit` reply writes beside its rows is a field the SDK schema's `Tree`
+/// declares, as a string where it is a revision: `Tree` is closed, and a typed SDK refuses a
+/// reply with a key its schema does not name (tree_schema_tests.rs walks the rows).
+#[test]
+fn a_page_writes_only_what_the_sdk_schema_declares_of_a_tree() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../../spec/sdk-schema.json")).unwrap();
+    let tree = &schema["types"]["Tree"];
+    assert_eq!(tree["additional_properties"], json!(false), "Tree is no longer closed");
+    let fields = tree["fields"].as_object().unwrap();
+    let mux = five_workspaces("page-schema");
+    let held = known_of_pages(&read_pages(&mux, &json!({}), 2));
+    for request in [
+        json!({"cmd": "list-workspaces", "limit": 2}),
+        json!({"cmd": "list-workspaces", "limit": 2, "after": 4}),
+        json!({"cmd": "list-workspaces", "limit": 50}),
+        json!({"cmd": "list-workspaces", "known": {}, "limit": 2}),
+        json!({"cmd": "list-workspaces", "known": {}, "limit": 2, "after": 2}),
+        json!({"cmd": "list-workspaces", "known": {}, "limit": 50}),
+        json!({"cmd": "list-workspaces", "known": held, "limit": 2}),
+    ] {
+        let reply = run(&mux, request.clone());
+        for (key, value) in reply.as_object().unwrap() {
+            let field = fields.get(key).unwrap_or_else(|| {
+                panic!("{request} wrote `{key}`, which cmux-tui/spec/sdk-schema.json `Tree` lacks")
+            });
+            assert!(!value.is_null() || field["nullable"] == json!(true), "{request}: null {key}");
+        }
+    }
+    let page = run(&mux, json!({"cmd": "list-workspaces", "limit": 2}));
+    let declared = &fields["page_tree_revision"];
+    assert_eq!(declared["type"], json!({"kind": "scalar", "name": "string"}), "{declared}");
+    assert_eq!(declared["presence"], json!("optional"), "{declared}");
+    assert!(page["page_tree_revision"].is_string(), "{page}");
+    mux.shutdown();
+}
+
 /// A change between two pages moves the revision the later page names, so a client never
 /// holds a tree joined from pages of two revisions; and a tree it held from before the
 /// change is read again, never `unchanged`.

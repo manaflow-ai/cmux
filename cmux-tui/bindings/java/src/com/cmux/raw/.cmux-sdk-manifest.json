@@ -2387,7 +2387,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "9c81d7a1efb5bef442cd284d88a39bfb58c9d72c71c7cbef07c4b70576153e35",
+      "sha256": "cd2d0fbd4e7123bac0b851d47c837e66f23053b4823104ecf4943ea8b0e7fb24",
       "size": 8753
     },
     {
@@ -3732,8 +3732,8 @@
     },
     {
       "path": "Tree.java",
-      "sha256": "7764697156cd30cbf4205cd919e95b4b457832d8dbb2194a5467c4a4b29ea1ec",
-      "size": 13502
+      "sha256": "fb09995c3bb9ec00259a0a71447cbc22fd95c04dc777e7585a8c52f06a1435e0",
+      "size": 14279
     },
     {
       "path": "TreeChangedEvent.java",
@@ -3992,7 +3992,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "5c08ee70b73b7355443928772373c3954daec0c32981a0a298819b93db287a4b",
+  "ir_sha256": "197f405dca0f69bfc179335c707a0dd80f0289abe58c9e530f45b3bfaa3f86d8",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

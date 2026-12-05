@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "5c08ee70b73b7355443928772373c3954daec0c32981a0a298819b93db287a4b";
+pub const ir_sha256 = "197f405dca0f69bfc179335c707a0dd80f0289abe58c9e530f45b3bfaa3f86d8";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -3867,6 +3867,7 @@ pub const Tree = struct {
     lines_written_before_read: ?u64 = null,
     next: ?u64 = null,
     order: ?[]const Id = null,
+    page_tree_revision: ?[]const u8 = null,
     pane_revision: ?u64 = null,
     registry_id: ?[]const u8 = null,
     removed: ?[]const Id = null,
@@ -3887,6 +3888,7 @@ pub const Tree = struct {
         "lines_written_before_read",
         "next",
         "order",
+        "page_tree_revision",
         "pane_revision",
         "registry_id",
         "removed",

@@ -2061,6 +2061,7 @@ export type Tree = {
   "lines_written_before_read"?: bigint;
   "next"?: bigint;
   "order"?: Array<Id>;
+  "page_tree_revision"?: string;
   "pane_revision"?: bigint;
   "registry_id"?: string;
   "removed"?: Array<Id>;

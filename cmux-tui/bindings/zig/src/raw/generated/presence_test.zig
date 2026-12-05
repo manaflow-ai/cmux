@@ -363,6 +363,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.Tree, "lines_written_before_read");
     try expectExplicitNullRejected(protocol.Tree, "next");
     try expectExplicitNullRejected(protocol.Tree, "order");
+    try expectExplicitNullRejected(protocol.Tree, "page_tree_revision");
     try expectExplicitNullRejected(protocol.Tree, "pane_revision");
     try expectExplicitNullRejected(protocol.Tree, "registry_id");
     try expectExplicitNullRejected(protocol.Tree, "removed");
