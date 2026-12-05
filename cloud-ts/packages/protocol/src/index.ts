@@ -262,6 +262,9 @@ export type ThreadInfo = {
   mode?: PermissionMode | null;
   repo?: RepoRef | null;
   cwd?: string | null;
+  /** True when `cwd` is the folder the machine made for this chat alone (a chat started with no folder): where its
+   * terminal opens, but no folder to offer another chat. */
+  cwdOwn?: boolean | null;
   /** The creating client's own name for this thread (see CreateThreadRequest.clientRef). */
   clientRef?: string | null;
   /** The pickers as the harness last reported them. `model`, `effort` and `mode` above are what was asked for. */

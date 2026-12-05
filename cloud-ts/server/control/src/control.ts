@@ -523,7 +523,7 @@ export class Control {
         if (msg.acpSessionId) t.acpSessionId = msg.acpSessionId;
         // Where the session works on the machine. A chat with no folder learns it here (the machine made one), so
         // its terminal opens there and a machine that lost the session loads it in the same place.
-        if (msg.cwd && msg.cwd !== t.cwd) this.setThread(t, { cwd: msg.cwd });
+        if (msg.cwd && msg.cwd !== t.cwd) this.setThread(t, { cwd: msg.cwd, ...(t.cwd ? {} : { cwdOwn: true }) });
         if (msg.options) t.options = msg.options;
         if (msg.resumed) this.setThread(t, {});
         else this.mark(tid, "session_ready");
