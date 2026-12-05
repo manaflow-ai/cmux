@@ -71,7 +71,8 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
     private func screens(_ a: String) {
         let list = ["CMUX_MOBILE_LIST_COUNT": "30", "CMUX_MOBILE_LIST_PASSES": "0"]
         let screens: [(name: String, arguments: [String], env: [String: String], towardTop: Bool, settle: TimeInterval)] = [
-            ("chief", ["-cmux-mobile-demo", "chief-open"], [:], true, 6),
+            // 40 older lines, so the transcript passes under the header.
+            ("chief", ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-long-history"], [:], true, 6),
             ("file-preview", ["-cmux-mobile-demo", "file-preview"], [:], false, 6),
             ("home", ["-cmux-mobile-tab", "home"], list.merging(["CMUX_MOBILE_LIST_SCREEN": "home"]) { $1 }, false, 4),
             ("workspaces", ["-cmux-mobile-tab", "workspaces"], list.merging(["CMUX_MOBILE_LIST_SCREEN": "workspaces"]) { $1 }, false, 4),
@@ -82,9 +83,31 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         for screen in screens {
             let app = launch(a, screen.arguments, env: screen.env)
             pause(screen.settle)
+            if screen.name == "new-message" {
+                // The demo leaves Home's compose button to a real touch (NewMessageScrollEdgeUITests).
+                let compose = app.buttons["home.compose"].firstMatch
+                guard compose.waitForExistence(timeout: 20) else {
+                    XCTFail("\(a): Home's compose button\n\(app.debugDescription)")
+                    app.terminate()
+                    continue
+                }
+                compose.tap()
+                guard app.tables["conversation.compose.suggestions"].waitForExistence(timeout: 10) else {
+                    XCTFail("\(a): New Message's list\n\(app.debugDescription)")
+                    app.terminate()
+                    continue
+                }
+                pause(1.5)
+            }
             // A diff's code starts below its pinned file header and never passes under the bar (a hard
             // cut at the header by design, DiffCodeList's `.hard` style): recorded, not asserted.
-            record(app, a, screen.name, towardTop: screen.towardTop, expectsEdge: screen.name != "diff")
+            // Home's bar has no title, only glass buttons, and the system's own edge under it ends at
+            // the buttons' middle; Chief's header ends its soft edge 8 pt under the name capsule, as
+            // Messages' bar does (ConversationHeaderView): both reach past the bar, as asserted, and
+            // are not held to a titled bar's depth. New Message: its list, above its message bar and
+            // the keyboard.
+            record(app, a, screen.name, towardTop: screen.towardTop, expectsEdge: screen.name != "diff",
+                   coversBar: !["home", "chief"].contains(screen.name), dragAt: screen.name == "new-message" ? 0.35 : 0.55)
             if screen.name == "file-preview" {
                 // Source: the file's text in a SwiftUI scroll view under the same bar.
                 let bar = app.navigationBars.firstMatch
@@ -92,7 +115,8 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
                 if source.waitForExistence(timeout: 5) {
                     source.tap()
                     pause(2)
-                    record(app, a, "file-source", towardTop: false)
+                    // A short file: 40 pt drags, so all three places are before its end.
+                    record(app, a, "file-source", towardTop: false, firstDrag: 40)
                 } else {
                     XCTFail("\(a): the preview's Source\n\(app.debugDescription)")
                 }
@@ -108,14 +132,15 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
     /// with the edge probe's report and the bar's bottom. `towardTop`: the screen opens at its end (a
     /// chat), so the drags pull the content down toward its top.
     @MainActor
-    private func record(_ app: XCUIApplication, _ a: String, _ screen: String, towardTop: Bool, expectsEdge: Bool = true) {
+    private func record(_ app: XCUIApplication, _ a: String, _ screen: String, towardTop: Bool, expectsEdge: Bool = true,
+                        coversBar: Bool = true, firstDrag: CGFloat? = nil, dragAt: CGFloat = 0.55) {
         let name = "\(a)-\(screen)"
         save(app, "\(name)-0-open")
         let sign: CGFloat = towardTop ? 1 : -1
         var pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)] = []
         var reports: [String] = []
         for k in 1...3 {
-            drag(app, by: sign * (k == 1 ? app.frame.height * 0.2 : 40))
+            drag(app, by: sign * (k == 1 ? firstDrag ?? app.frame.height * 0.2 : 40), at: dragAt)
             pause(1.2)
             let (shown, report) = save(app, "\(name)-\(k)-mid")
             reports.append(report)
@@ -142,7 +167,9 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
 
         // The system's edge covers the top bar: UIKit's edge effect view on screen reaches past the
         // bar's bottom (on TabsKit's pages it ended above the bar's row: 102 pt on a 17 Pro Max under a
-        // bar ending at 112), and under the bar's row at most half of the content still shows.
+        // bar ending at 112), and under the bar's lower 24 pt, where its controls sit over the content,
+        // the content fades as under a titled navigation bar (Settings, Workspaces: 0.04-0.45 shows;
+        // TabsKit's pages before the fix: 0.95-1.00).
         guard let bar else {
             XCTFail("\(name): no top bar found\n\(app.debugDescription)")
             return
@@ -150,8 +177,10 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         let reach = reports.map { EdgeProfile.topEffectBottom(report: $0, width: app.frame.width, barTop: bar.minY) }
         XCTAssertTrue(reach.contains { ($0 ?? 0) >= bar.maxY + 4 },
                       "\(name): the top edge effect reaches \(reach.map { $0.map { String(format: "%.0f", $0) } ?? "none" }) pt, above the bar's bottom at \(Int(bar.maxY)) pt")
-        if let under = profile.mean(from: 48, to: max(52, bar.maxY)) {
-            XCTAssertLessThanOrEqual(under, 0.5, "\(name): \(String(format: "%.2f", under)) of the content still shows under the top bar (\(line))")
+        guard coversBar else { return }
+        if let foot = profile.mean(from: bar.maxY - 24, to: bar.maxY) {
+            XCTAssertLessThanOrEqual(foot, EdgeProfile.footLimit,
+                                     "\(name): \(String(format: "%.2f", foot)) of the content still shows under the top bar's lower 24 pt (\(line))")
         } else {
             XCTFail("\(name): no content moved under the top bar to measure (\(line))")
         }
@@ -205,8 +234,8 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
     /// A slow drag through the screen's middle that holds before lifting: the content moves with the
     /// finger and stays there, no fling.
     @MainActor
-    private func drag(_ app: XCUIApplication, by dy: CGFloat) {
-        let mid = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+    private func drag(_ app: XCUIApplication, by dy: CGFloat, at y: CGFloat = 0.55) {
+        let mid = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y))
         let start = mid.withOffset(CGVector(dx: 0, dy: -dy / 2))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
                     withVelocity: 500, thenHoldForDuration: 0.5)
@@ -338,6 +367,9 @@ struct EdgeProfile {
     /// The bottom of the top edge effect view showing over the bar, from the edge probe's report
     /// (`effect;UIKit.ScrollEdgeEffectView;X,Y,W,H;alpha=A;...`): on screen (starting near x 0, not
     /// a page beside it), most of the screen wide, starting at or above the bar's top, alpha over 0.5.
+    /// The most of the content that may show under the top bar's lower 24 pt.
+    static let footLimit = 0.6
+
     static func topEffectBottom(report: String, width: CGFloat, barTop: CGFloat) -> CGFloat? {
         var bottom: CGFloat?
         for line in report.split(separator: "\n") where line.hasPrefix("effect;UIKit.ScrollEdgeEffectView;") {
@@ -362,6 +394,7 @@ struct EdgeProfile {
         func f(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "-" }
         let bottom = barBottom ?? 0
         return "bar_bottom=\(Int(bottom)) status=\(f(mean(from: 0, to: 48))) bar=\(f(mean(from: 48, to: max(52, bottom)))) "
+            + "foot=\(f(mean(from: bottom - 24, to: bottom))) "
             + "below=\(f(mean(from: bottom + 40, to: bottom + 80))) profile="
             + bands.map { "\(Int($0.y)):\(f($0.shown))" }.joined(separator: ",")
     }

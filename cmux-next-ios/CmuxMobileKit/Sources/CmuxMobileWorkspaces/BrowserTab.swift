@@ -536,8 +536,8 @@ struct BrowserPage: UIViewRepresentable {
         if web.scrollView.contentOffset != offset { web.scrollView.contentOffset = offset }
         context.coordinator.attach(web.scrollView)
         // The page runs up under the top bar and fades into it through the web view's own scroll
-        // edge effect, as Safari's does: the strip of the container under the bar is the edge's
-        // element container (no drawn band; Aziz, 2026-12-03).
+        // edge effect: the strip of the container under the bar is the edge's element container
+        // (no drawn band; Aziz, 2026-12-03), which on iOS 27 gives the edge the automatic style.
         web.scrollView.topEdgeEffect.style = .soft
         context.coordinator.shelf.scrollView = web.scrollView
         context.coordinator.shelf.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
