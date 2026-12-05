@@ -2246,9 +2246,9 @@ RULES = (
          "a horizontal `ScrollView` empty, a `containerRelativeFrame` zero wide (a prompt's bubble became a gray bar "
          "down the card's edge) and a `ShareLink` in the system blue, in every dock still and grid card picture "
          "(Aziz, 2026-12-04)",
-         "draw it with CmuxTabsKit's `TabsKitStill.image(_:layout:output:scale:opaque:style:onChange:)`, which hosts "
-         "the view as a page is (in a window of its own) and draws its layers; give it the app's environment it "
-         "relies on (`cmuxMobileTint()`)",
+         "draw it with CmuxTabsKit's `TabsKitStill.image(_:layout:output:scale:opaque:style:)`, which hosts the view "
+         "as a page is (in a window of its own) and draws its layers, and watch it with `TabsKitStillWatch`; give it "
+         "the app's environment it relies on (`cmuxMobileTint()`)",
          "// still-renderer-allow: <why this picture holds no UIKit-drawn view and needs nothing from the app's environment>",
          line_rule(r"\bImageRenderer\s*(<[^>]*>)?\s*\(", "still-renderer-allow:"),
          scope=IOS_SOURCES),

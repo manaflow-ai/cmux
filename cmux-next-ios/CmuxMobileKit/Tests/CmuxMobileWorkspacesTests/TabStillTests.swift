@@ -162,18 +162,20 @@ import UIKit
         #expect(pixels.drawn > 2000, "\(appearance): the chat is drawn: \(pixels.drawn) pixels")
     }
 
-    /// A still is out of date when what its content read changes: `onChange` runs, for a read in a
-    /// view's body and one inside a `GeometryReader` (a terminal card's).
-    @Test func aStillHearsWhatItsContentRead() async throws {
+    /// A still is out of date when what its content read changes: its watch hears a read in a
+    /// view's body and one inside a `GeometryReader` (a terminal card's), and nothing while it
+    /// lays the content out again (`arm`).
+    @Test func aStillsWatchHearsWhatItsContentRead() async throws {
         let box = ObservedBox()
-        for change in [{ box.title = "c" }, { box.inner = "d" }] as [@MainActor () -> Void] {
-            let heard = HeardCount()
-            _ = TabsKitStill.image(BoxReader(box: box), layout: CGSize(width: 120, height: 80), scale: 1, style: .light) {
-                heard.count += 1
-            }
+        let heard = HeardCount()
+        let watch = TabsKitStillWatch(BoxReader(box: box), layout: CGSize(width: 120, height: 80)) { heard.count += 1 }
+        for (n, change) in ([{ box.title = "c" }, { box.inner = "d" }] as [@MainActor () -> Void]).enumerated() {
+            watch.arm()
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(heard.count == n, "arming is not a change")
             change()
-            for _ in 0 ..< 100 where heard.count == 0 { try await Task.sleep(for: .milliseconds(10)) }
-            #expect(heard.count == 1, "the still hears the change once")
+            for _ in 0 ..< 100 where heard.count == n { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(heard.count == n + 1, "the watch hears change \(n)")
         }
     }
 

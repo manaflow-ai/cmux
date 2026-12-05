@@ -1,5 +1,5 @@
 #if os(iOS)
-import Observation
+import Combine
 import SwiftUI
 import UIKit
 
@@ -33,13 +33,11 @@ public enum TabsKitStill {
     /// `content` laid out at `layout` (points, the page's size), drawn `output.width / layout.width`
     /// times its size into an image `output` points large (top aligned, the rest clipped), at
     /// `scale` pixels per output point. `style` is the appearance it is drawn in (`.unspecified`:
-    /// the app's). `onChange` runs once, after the draw, when an `@Observable` value the content
-    /// read while it was laid out changes: the still is out of date.
+    /// the app's). A still that must follow its content watches it with `TabsKitStillWatch`.
     public static func image(_ content: some View, layout: CGSize, output: CGSize? = nil, scale: CGFloat,
-                             opaque: Bool = true, style: UIUserInterfaceStyle = .unspecified,
-                             onChange: (@MainActor @Sendable () -> Void)? = nil) -> UIImage? {
+                             opaque: Bool = true, style: UIUserInterfaceStyle = .unspecified) -> UIImage? {
         StillStage.shared.draw(AnyView(content), layout: layout, output: output ?? layout, scale: scale,
-                               opaque: opaque, style: style, onChange: onChange)
+                               opaque: opaque, style: style)
     }
 
     /// Stills drawn since launch (tests and traces).
@@ -66,7 +64,7 @@ private final class StillStage {
     }
 
     func draw(_ content: AnyView, layout: CGSize, output: CGSize, scale: CGFloat, opaque: Bool,
-              style: UIUserInterfaceStyle, onChange: (@MainActor @Sendable () -> Void)?) -> UIImage? {
+              style: UIUserInterfaceStyle) -> UIImage? {
         guard layout.width >= 1, layout.height >= 1, output.width >= 1, output.height >= 1, scale > 0 else { return nil }
         let window = stage()
         // The app's appearance when none is asked for (it sets its own on its windows, not the scene).
@@ -82,26 +80,18 @@ private final class StillStage {
         // that shows), so no query of the app's windows (UI tests', accessibility's) ever finds it.
         window.isHidden = false
         defer { window.isHidden = true }
-        let lay = { [host] in
-            // The content set and laid out inside the tracking: every value it reads is watched.
-            host.rootView = AnyView(content
-                .frame(width: layout.width, height: layout.height, alignment: .top)
-                .environment(\.tabsKitStill, true))
-            host.view.frame = CGRect(origin: .zero, size: layout)
-            // Twice: what the first pass changes (a size read with `onGeometryChange`, a preference)
-            // is laid out by the second, as the next frame would on screen.
-            for _ in 0 ..< 2 {
-                host.view.setNeedsLayout()
-                host.view.layoutIfNeeded()
-            }
-            // Layers drawn now, as the next screen update would: a still is taken before it.
-            Self.display(host.view.layer)
+        host.rootView = AnyView(content
+            .frame(width: layout.width, height: layout.height, alignment: .top)
+            .environment(\.tabsKitStill, true))
+        host.view.frame = CGRect(origin: .zero, size: layout)
+        // Twice: what the first pass changes (a size read with `onGeometryChange`, a preference)
+        // is laid out by the second, as the next frame would on screen.
+        for _ in 0 ..< 2 {
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
         }
-        if let onChange {
-            withObservationTracking(lay, onChange: { Task { @MainActor in onChange() } })
-        } else {
-            lay()
-        }
+        // Layers drawn now, as the next screen update would: a still is taken before it.
+        Self.display(host.view.layer)
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = opaque
@@ -142,6 +132,44 @@ private final class StillStage {
         made.isHidden = true
         window = made
         return made
+    }
+}
+
+/// What a still's content shows, watched: `changed` runs (once) when a value its views read changes,
+/// so the still is drawn again; `arm()` watches again after each draw.
+///
+/// SwiftUI tracks what a view's body reads in its own scope, which an outer
+/// `withObservationTracking` around a hosting view's layout never sees. A SwiftUI graph of the
+/// content is laid out here, at the page's size and with the still's environment, and its
+/// `objectWillChange` is the signal; it never draws (its pictures are the ones `TabsKitStill`
+/// replaces), so it costs a layout per draw and the graph's memory while the still is kept.
+@MainActor
+public final class TabsKitStillWatch {
+    private let renderer: ImageRenderer<AnyView>
+    private var sink: AnyCancellable?
+    private var arming = false
+
+    public init(_ content: some View, layout: CGSize, changed: @escaping @MainActor () -> Void) {
+        // still-renderer-allow: a change watcher only: it lays the card out and never draws it
+        renderer = ImageRenderer(content: AnyView(content
+            .frame(width: layout.width, height: layout.height, alignment: .top)
+            .environment(\.tabsKitStill, true)))
+        renderer.proposedSize = ProposedViewSize(layout)
+        sink = renderer.objectWillChange.sink { [weak self] _ in
+            // main-proof: ImageRenderer is main-actor bound and publishes from the main actor's
+            // graph updates; heard at once, so a change during `arm()`'s own layout is ignored.
+            MainActor.assumeIsolated {
+                guard let self, !self.arming else { return }
+                changed()
+            }
+        }
+    }
+
+    /// Lays the content out again (nothing is drawn), so a later change is heard.
+    public func arm() {
+        arming = true
+        renderer.render { _, _ in }
+        arming = false
     }
 }
 

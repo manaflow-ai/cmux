@@ -13,7 +13,7 @@ import SwiftUI
 /// as a gray bar down the edge and a share glyph in the system blue (Aziz, 2026-12-04).
 ///
 /// Kept warm: a tab's still is drawn when the tab joins the pane, and again when what its card
-/// shows changes (an observed value it read while drawn changes) or the tab is left; one still per display frame,
+/// shows changes (its `TabsKitStillWatch` hears it) or the tab is left; one still per display frame,
 /// nearest the active tab first, and none while a quick slide, a swipe or a zoom runs (`held`).
 /// A closed tab's still goes with it. The stills share `QuickSlidePreviewBudget.bytes`.
 @MainActor @Observable final class QuickSlidePreviewStore {
@@ -29,10 +29,8 @@ import SwiftUI
     /// The stills, by tab. The dock's card reads its tab's.
     private(set) var stills: [TabsKitTab.ID: UIImage] = [:]
 
-    /// Each tab's latest draw: only its change watch marks the still stale (an earlier draw's,
-    /// or one from before a new layout or the tab's new card, is let go).
-    @ObservationIgnored private var draws: [TabsKitTab.ID: Int] = [:]
-    @ObservationIgnored private var lastDraw = 0
+    /// Each tab's card, watched for what it shows (made with the still, kept with it).
+    @ObservationIgnored private var watches: [TabsKitTab.ID: TabsKitStillWatch] = [:]
     @ObservationIgnored private var tabs: [TabsKitTab.ID: TabsKitTab] = [:]
     /// The pane's tabs, nearest the active one first: the order stale stills are drawn in.
     @ObservationIgnored private var order: [TabsKitTab.ID] = []
@@ -68,7 +66,7 @@ import SwiftUI
         if layout != self.layout {
             // Another size, scale or appearance: every still is drawn again (kept until then).
             self.layout = layout
-            draws.removeAll()
+            watches.removeAll()
             blanks.removeAll()
             stale = Set(list.map(\.id))
         }
@@ -77,7 +75,7 @@ import SwiftUI
         for tab in list where tabs[tab.id] != tab {
             // New, or its title, kind or page changed: its card is built again.
             tabs[tab.id] = tab
-            draws[tab.id] = nil
+            watches[tab.id] = nil
             stale.insert(tab.id)
         }
         let center = list.firstIndex { $0.id == active } ?? 0
@@ -108,7 +106,7 @@ import SwiftUI
 
     private func drop(_ id: TabsKitTab.ID) {
         tabs[id] = nil
-        draws[id] = nil
+        watches[id] = nil
         stale.remove(id)
         drawnAt[id] = nil
         blanks[id] = nil
@@ -157,18 +155,19 @@ import SwiftUI
     private func draw(_ id: TabsKitTab.ID) {
         stale.remove(id)
         guard let tab = tabs[id], let make, let layout else { return }
-        lastDraw += 1
-        let token = lastDraw
-        draws[id] = token
         let start = CACurrentMediaTime()
-        let image = TabsKitStill.image(make(tab), layout: layout.page, output: layout.card, scale: layout.scale,
-                                       style: layout.dark ? .dark : .light) { [weak self] in
+        let card = make(tab)
+        let watch = watches[id] ?? TabsKitStillWatch(card, layout: layout.page) { [weak self] in
             // What the card shows changed (its page's snapshot, the Mac's screen, a chat's last
             // turn): drawn again on a later frame.
-            guard let self, self.draws[id] == token, self.tabs[id] != nil else { return }
+            guard let self, self.tabs[id] != nil else { return }
             self.stale.insert(id)
             self.wake()
         }
+        watches[id] = watch
+        watch.arm()
+        let image = TabsKitStill.image(card, layout: layout.page, output: layout.card, scale: layout.scale,
+                                       style: layout.dark ? .dark : .light)
         let end = CACurrentMediaTime()
         renders += 1
         drawnAt[id] = end
