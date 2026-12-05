@@ -22,7 +22,6 @@ export const CLOUD_V2_OPTION = {
   env: "cloud_env",
   folder: "cloud_folder",
   envRefs: "cloud_env_refs",
-  catalog: "cloud_catalog",
 } as const;
 
 const START_OPTIONS: readonly string[] = [
@@ -60,8 +59,10 @@ export function cloudV2Meta(answer: unknown): CloudV2Meta | undefined {
 /// repository picked with no folder on this computer. A variable with a value goes as that value. One picked
 /// from the chat's folder goes by reference (`folder:<file>#<NAME>`, no value leaves the page): the bridge reads
 /// it on this Mac when the chat starts (cloud-ts catalog.ts `resolveRefs`), and withholds a credential-shaped
-/// name, which the current Cloud sends through its vault and Cloud v2 cannot yet. A saved environment's
-/// variables (`env:<id>`) are that environment's own on Cloud v2: naming the environment brings them.
+/// name: such a value goes only through the vault, which this start cannot write. The environment is the one
+/// cmux's own store lists (`cloud.environment.*`, the same in both Clouds), named by id: the control plane
+/// applies it (variables, setup script, its secrets' grants), so a saved environment's variables (`env:<id>`)
+/// are no option of the start.
 export function cloudV2StartOptions(request: CloudStart): Record<string, string> {
   const options: Record<string, string> = {};
   if (request.environment) options[CLOUD_V2_OPTION.environment] = request.environment;

@@ -25,8 +25,8 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 //   cloud_environment <id or name>, cloud_snapshot <id>, cloud_repo <owner/name[@ref]>,
 //   cloud_env        <JSON object of variables>                               picks of the start
 //   cloud_env_refs   <JSON object of names to `folder:<file>#<NAME>`>         variables read here at the start
-//   cloud_catalog    list | get:<id> | update:<JSON> | create:<JSON> | derive:<JSON> | delete:<id>
-//                                                 the account's environments and snapshots (catalog.ts)
+//   cloud_catalog    list                         the account's snapshots (catalog.ts). Environments are cmux's own
+//                                                 store (`cloud.environment.*`); a start only names the picked one
 //
 // A move takes longer than a page waits for an option, so `cloud_move_from` and `cloud_move`
 // answer at once and the work goes on; every answer carries where things stand in
@@ -226,7 +226,7 @@ export class Extras {
       // Said once: the chat's later updates do not carry the list again.
       this.pickers.delete(s.id);
     };
-    // The account's environments and snapshots, for the Cloud options menu (catalog.ts), said once the same way.
+    // The account's snapshots, for the Cloud options menu (catalog.ts), said once the same way.
     void readCatalog(this.host.client).then(
       (catalog) => {
         this.catalogs.set(s.id, { at: Date.now(), catalog });
