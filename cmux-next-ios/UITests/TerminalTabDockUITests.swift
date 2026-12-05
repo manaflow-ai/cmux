@@ -371,7 +371,7 @@ final class TerminalTabDockUITests: XCTestCase {
         }
         // A new browser tab: its address field takes the keyboard, with no key bar of the page left.
         if raiseBrowserKeyBar(app, "\(look)-bar-7-new-browser-tab") {
-            if openNewTabMenu(app) {
+            if openNewTabMenu(app, keepingBrowserKeyBar: true) {
                 let row = app.buttons["tabs.newTabMenu.browser"]
                 if row.waitForExistence(timeout: 3) {
                     app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.frame.midX, dy: row.frame.midY)).tap()
@@ -507,11 +507,21 @@ final class TerminalTabDockUITests: XCTestCase {
         let active = activeID(app) ?? "-"
         let place = tab.map { short($0) } ?? "workspaces"
         shoot(app.screenshot(), "\(label)-1-\(place)")
+        // A keyboard the terminal's own composer holds is not the browser's: a terminal page left
+        // while its composer had the keyboard can take it back on return (seen once on the 16e,
+        // light). Typing then goes to the terminal, so only a keyboard it does not hold fails.
+        var terminalHolds = false
+        if keyboard, !bar, let tab, Self.terminals.contains(tab) {
+            let field = app.textViews["terminal.composer.field"]
+            let focus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+            terminalHolds = field.exists && XCTWaiter().wait(for: [focus], timeout: 1) == .completed
+        }
         var problems: [String] = []
         if bar { problems.append("the browser's key bar stayed") }
-        if keyboard { problems.append("the keyboard stayed") }
+        if keyboard, !terminalHolds { problems.append("the keyboard stayed") }
         if let tab, active != tab { problems.append("active tab \(active), expected \(tab)") }
-        let gone = problems.isEmpty ? "ok" : "MISSING: " + problems.joined(separator: "; ")
+        let gone = problems.isEmpty ? (terminalHolds ? "ok (the terminal's composer holds the keyboard)" : "ok")
+            : "MISSING: " + problems.joined(separator: "; ")
         stops.append("\(label)-1-\(place)\t\(gone)\t-")
         XCTAssertTrue(problems.isEmpty, "\(label): \(problems.joined(separator: "; "))")
         guard let tab, Self.terminals.contains(tab) else { return }
@@ -554,21 +564,45 @@ final class TerminalTabDockUITests: XCTestCase {
     /// its own frame, else where the chips' live offset puts it (iOS 27.2 can leave the strip's
     /// frames where the row rested before, `tapChip`).
     @MainActor
-    private func openNewTabMenu(_ app: XCUIApplication) -> Bool {
+    private func openNewTabMenu(_ app: XCUIApplication, keepingBrowserKeyBar: Bool = false) -> Bool {
         let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
         let button = app.buttons["tabs.strip.new"].firstMatch
         guard button.waitForExistence(timeout: 5) else {
             XCTFail("no New Tab button\n\(app.debugDescription)")
             return false
         }
+        // Inside the strip only: the chip's own frame can lie past the strip's trailing end, and a
+        // tap clamped to the screen's edge there opened the grid (Tabs) instead (17 Pro Max,
+        // 2026-12-05). The chip is held at the strip's trailing end with its "+" in view
+        // (`PagedTabStrip.newTabPeek`), so that end is the last place tried.
+        let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch.frame
         var frames = [button.frame]
         if let active = chips(app).first(where: { $0.isSelected }) {
-            frames.append(button.frame.offsetBy(dx: app.frame.midX - active.frame.midX, dy: 0))
+            frames.insert(button.frame.offsetBy(dx: app.frame.midX - active.frame.midX, dy: 0), at: 0)
         }
-        for frame in frames where !menu.exists {
-            let x = min(max(frame.midX, 20), app.frame.width - 20)
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: frame.midY)).tap()
+        var points = frames.compactMap { f -> CGPoint? in
+            guard strip.width > 0 else { return CGPoint(x: f.midX, y: f.midY) }
+            let x = min(max(f.midX, strip.minX + Self.stripEdge), strip.maxX - 12)
+            return f.maxX > strip.minX + Self.stripEdge ? CGPoint(x: x, y: strip.midY) : nil
+        }
+        if strip.width > 0 { points.append(CGPoint(x: strip.maxX - 16, y: strip.midY)) }
+        for point in points where !menu.exists {
+            // A miss that went through the grid let the browser's key bar go there (#74696): it is
+            // raised again, so the new tab is what has to take it down.
+            if keepingBrowserKeyBar, !app.buttons["browser.key.done"].exists {
+                let key = app.buttons.matching(identifier: "browser.keyboard").allElementsBoundByIndex
+                    .first { $0.exists && app.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+                key?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                _ = app.buttons["browser.key.done"].waitForExistence(timeout: 5)
+            }
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
             _ = menu.waitForExistence(timeout: 2)
+            // A tap that opened the grid instead: back to the page before the next point.
+            let done = app.buttons["tabs.overview.done"]
+            if !menu.exists, done.exists {
+                done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                pause(1.2)
+            }
         }
         if !menu.exists { XCTFail("the New Tab menu did not open\n\(app.debugDescription)") }
         return menu.exists
@@ -822,8 +856,9 @@ final class TerminalTabDockUITests: XCTestCase {
     /// frames where the row rested before, all by the same amount, so they are placed from the
     /// active chip, which rests in the middle (PagedTabStripUITests.liveFrame). The tap lands on
     /// the part of the chip inside the strip that the active chip and the New Tab button do not
-    /// cover (on a narrow phone New Tab sits over the next chips). A chip with no such part is
-    /// reached by paging toward it first.
+    /// cover (on a narrow phone New Tab sits over the next chips), away from the strip's faded
+    /// edges (on the 16e a tap 19 pt inside the leading edge selected nothing). A chip with no
+    /// such part, or a tap that did not make it the active tab, is reached by paging toward it.
     @MainActor
     private func tapChip(_ app: XCUIApplication, _ id: String) {
         for _ in 0..<8 {
@@ -839,7 +874,7 @@ final class TerminalTabDockUITests: XCTestCase {
                     for new in Self.nodes(root, { $0 == "tabs.strip.new" }) {
                         blockers += [new.frame, new.frame.offsetBy(dx: shift, dy: 0)]
                     }
-                    let lo = max(f.minX, strip.minX + 2), hi = min(f.maxX, strip.maxX - 2)
+                    let lo = max(f.minX, strip.minX + Self.stripEdge), hi = min(f.maxX, strip.maxX - Self.stripEdge)
                     let pieces = lo < hi ? Self.reachable(lo...hi, minus: blockers.map { $0.minX...$0.maxX }) : []
                     if let best = pieces.max(by: { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }),
                        best.upperBound - best.lowerBound >= 18 {
@@ -849,7 +884,13 @@ final class TerminalTabDockUITests: XCTestCase {
                         note.lifetime = .keepAlways
                         add(note)
                         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: f.midY)).tap()
-                        return
+                        let deadline = Date().addingTimeInterval(1.5)
+                        while activeID(app) != id, Date() < deadline { pause(0.25) }
+                        if activeID(app) == id { return }
+                        let missed = XCTAttachment(string: "tap \(id) at x \(Int(x)) selected nothing; paging toward it")
+                        missed.name = "tap-\(id)-missed"
+                        missed.lifetime = .keepAlways
+                        add(missed)
                     }
                 }
             }
@@ -860,6 +901,9 @@ final class TerminalTabDockUITests: XCTestCase {
         }
         XCTFail("chip \(id) never came where a finger reaches it")
     }
+
+    /// The strip's faded ends, where a tap selects no chip.
+    static let stripEdge: CGFloat = 24
 
     @MainActor
     private func pause(_ seconds: TimeInterval) {

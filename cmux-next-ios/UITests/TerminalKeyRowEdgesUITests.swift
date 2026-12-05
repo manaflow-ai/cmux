@@ -22,7 +22,13 @@ import XCTest
 /// back a little, flung home) are each launched again at the distance they reached and must show the
 /// same row. Also: the 4 pt gaps beside both pinned keys, the 12 pt side insets, nothing drawn on
 /// the pinned keys or outside the bands. Dark and light. Every capture is attached (full screenshot,
-/// the row's frames as JSON, the numbers) for the offline report.
+/// the row's frames as JSON, the numbers) for the offline report. Neither pinned key may change
+/// with the fade beside it. `testRecordingRestToEndAndBack` drags the row slowly end to end for the
+/// step's recording (`video`).
+///
+/// The demo terminal starts at its prompt with no scripted commands (`-cmux-mobile-term-no-intro`):
+/// the keys are Liquid Glass and take on what lies behind them, so a terminal still typing its intro
+/// made a drawn launch and its reference differ by about 2 luma in light (2026-12-05, iPhone 16 Plus).
 final class TerminalKeyRowEdgesUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -55,6 +61,35 @@ final class TerminalKeyRowEdgesUITests: XCTestCase {
     @MainActor
     func testDragsLight() throws {
         try drags(look: "light", appearance: .light, keyboard: false)
+    }
+
+    /// For the recording (`video`): the row dragged slowly from rest to its end and back, a key's
+    /// width at a time, keyboard down then up. Each stop attaches its frames (`recording~~N`), whose
+    /// timestamps place it in the video.
+    @MainActor
+    func testRecordingRestToEndAndBack() throws {
+        XCUIDevice.shared.appearance = .dark
+        let app = keyRowOpen(look: "dark", start: nil, hidden: false)
+        defer { app.terminate() }
+        var step = 0
+        for keyboard in [false, true] {
+            if keyboard { keyRowRaiseKeyboard(app) }
+            for direction in [-1.0, 1.0] {
+                for _ in 0..<40 {
+                    let before = Frames(app)
+                    keyRowDrag(app, by: CGFloat(direction) * 60, velocity: XCUIGestureVelocity(90), hold: 0.5)
+                    keyRowSettle(0.4)
+                    let after = Frames(app)
+                    step += 1
+                    keyRowAttachJSON(after, name: "recording~~\(step)~~\(keyboard ? "up" : "down")")
+                    let atEnd = direction < 0
+                        ? (after.keys["hide-chrome"].map { after.customize.minX - $0.maxX > 3 } ?? false)
+                        : (after.keys["control"].map { $0.minX - after.composer.maxX > 3 } ?? false)
+                    if atEnd || after.keys == before.keys { break }
+                }
+                keyRowSettle(1)
+            }
+        }
     }
 
     // MARK: Starts
@@ -95,7 +130,7 @@ final class TerminalKeyRowEdgesUITests: XCTestCase {
             for keyboard in ["down", "up"] {
                 guard let a = readings["\(name)-\(keyboard)"], let b = readings["\(mirror)-\(keyboard)"],
                       let lead = a.leading, let trail = b.trailing else { continue }
-                XCTAssertEqual(lead.strength, trail.strength, accuracy: 0.08,
+                XCTAssertEqual(lead.strength, trail.strength, accuracy: 0.03,
                                "\(look) keyboard \(keyboard): \(name)'s leading edge and \(mirror)'s trailing edge fade differently")
                 // Column by column, points in from each edge.
                 let leadColumns = lead.profile.sorted { $0.x < $1.x }, trailColumns = trail.profile.sorted { $0.x < $1.x }
@@ -104,12 +139,12 @@ final class TerminalKeyRowEdgesUITests: XCTestCase {
                     return abs(l - t)
                 }
                 if !pairs.isEmpty {
-                    XCTAssertLessThan(pairs.reduce(0, +) / Double(pairs.count), 0.12,
+                    XCTAssertLessThan(pairs.reduce(0, +) / Double(pairs.count), 0.04,
                                       "\(look) keyboard \(keyboard): \(name)'s leading profile is not \(mirror)'s trailing one mirrored")
                 }
             }
         }
-        attachJSON(readings, name: "\(look)-edges-readings")
+        keyRowAttachJSON(readings, name: "\(look)-edges-readings")
     }
 
     /// The row at an edge's rest has no fade there; keys past an edge fade by classic's strength
@@ -117,21 +152,24 @@ final class TerminalKeyRowEdgesUITests: XCTestCase {
     private func check(_ r: Reading, label: String, start: String) {
         XCTAssertGreaterThan(r.contrast, 8, "\(label): no key glass over the backing to read")
         if let lead = r.leading {
-            XCTAssertEqual(lead.strength, lead.expected, accuracy: 0.12,
+            XCTAssertEqual(lead.strength, lead.expected, accuracy: 0.05,
                            "\(label): leading fade \(lead.strength) at \(lead.distance) pt past the edge, classic's is \(lead.expected)")
-            XCTAssertLessThan(lead.rms, 0.15, "\(label): the leading fade is not classic's 24 pt ramp")
+            XCTAssertLessThan(lead.rms, 0.05, "\(label): the leading fade is not classic's 24 pt ramp")
         } else {
             XCTFail("\(label): no keys to read in the leading band")
         }
         if let trail = r.trailing {
-            XCTAssertEqual(trail.strength, trail.expected, accuracy: 0.12,
+            XCTAssertEqual(trail.strength, trail.expected, accuracy: 0.05,
                            "\(label): trailing fade \(trail.strength) at \(trail.distance) pt past the edge, classic's is \(trail.expected)")
-            XCTAssertLessThan(trail.rms, 0.15, "\(label): the trailing fade is not classic's 24 pt ramp")
+            XCTAssertLessThan(trail.rms, 0.05, "\(label): the trailing fade is not classic's 24 pt ramp")
         } else {
             XCTFail("\(label): no keys to read in the trailing band")
         }
-        XCTAssertLessThan(r.outsideBands, 2, "\(label): the row differs outside the bands")
-        XCTAssertLessThan(r.pinnedChange, 2, "\(label): a pinned key (compose, Customize Keys) changed")
+        XCTAssertLessThan(r.outsideBands, 1, "\(label): the row differs outside the bands")
+        // Neither pinned key takes on the fade beside it (Customize Keys drawn above the scroller lensed
+        // the fading keys into its rim, 2026-12-05).
+        XCTAssertLessThan(r.composerChange, 0.5, "\(label): the compose key changed with the fade beside it")
+        XCTAssertLessThan(r.customizeChange, 0.5, "\(label): Customize Keys changed with the fade beside it")
         XCTAssertLessThan(abs(r.alignment), 0.34, "\(label): the reference launch is not at the same scroll")
         XCTAssertEqual(r.frames.keyboardKey.minX - r.frames.window.minX, 12, accuracy: 0.5, "\(label): left inset")
         XCTAssertEqual(r.frames.window.maxX - r.frames.customize.maxX, 12, accuracy: 0.5, "\(label): right inset")
@@ -155,35 +193,24 @@ final class TerminalKeyRowEdgesUITests: XCTestCase {
     private func drags(look: String, appearance: XCUIDevice.Appearance, keyboard: Bool) throws {
         XCUIDevice.shared.appearance = appearance
         let kbd = keyboard ? "up" : "down"
-        let app = openRow(look: look, start: nil, hidden: false)
-        if keyboard { raiseKeyboard(app) }
-        settle(2)
+        let app = keyRowOpen(look: look, start: nil, hidden: false)
+        if keyboard { keyRowRaiseKeyboard(app) }
+        keyRowSettle(2)
         var captured: [(String, Capture)] = []
         func snap(_ name: String) {
-            settle(1.5)
+            keyRowSettle(1.5)
             let capture = Capture(app: app, look: look, name: "drag-\(kbd)-\(name)", hidden: false)
-            attach(capture)
+            keyRowAttach(capture)
             captured.append((name, capture))
         }
         snap("0-rest")
         let restFrames = captured[0].1.frames
         let row = restFrames.scroller
-        // Drags start in the row's lift room, above the keys, so no key is pressed.
-        var y = restFrames.composer.minY - 4
-        let origin = app.coordinate(withNormalizedOffset: .zero)
         func drag(by dx: CGFloat, velocity: XCUIGestureVelocity, hold: TimeInterval) {
-            let x = dx < 0 ? row.maxX - 40 : row.minX + 40
-            let from = origin.withOffset(CGVector(dx: x, dy: y))
-            let to = origin.withOffset(CGVector(dx: x + dx, dy: y))
-            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: velocity, thenHoldForDuration: hold)
+            keyRowDrag(app, by: dx, velocity: velocity, hold: hold)
         }
         // A little: the leading band ramps in.
         drag(by: -26, velocity: XCUIGestureVelocity(60), hold: 0.8)
-        if let first = Frames(app).keys["control"], let before = restFrames.keys["control"], abs(first.minX - before.minX) < 1 {
-            // The lift room took no drag: drag on the keys' line (from rest, the drag scrolls before a key is pressed).
-            y = restFrames.composer.midY
-            drag(by: -26, velocity: XCUIGestureVelocity(60), hold: 0.8)
-        }
         snap("1-little")
         // The middle: both bands full.
         drag(by: -90, velocity: XCUIGestureVelocity(120), hold: 0.8)
@@ -191,7 +218,7 @@ final class TerminalKeyRowEdgesUITests: XCTestCase {
         // Flung to the end.
         for _ in 0..<10 {
             drag(by: -(row.width - 80), velocity: .fast, hold: 0)
-            settle(1.2)
+            keyRowSettle(1.2)
             let frames = Frames(app)
             if let last = frames.keys["hide-chrome"], frames.customize.minX - last.maxX > 3 { break }
         }
@@ -202,11 +229,12 @@ final class TerminalKeyRowEdgesUITests: XCTestCase {
         // Flung home.
         for _ in 0..<10 {
             drag(by: row.width - 80, velocity: .fast, hold: 0)
-            settle(1.2)
+            keyRowSettle(1.2)
             let frames = Frames(app)
             if let first = frames.keys["control"], first.minX - frames.composer.maxX > 3 { break }
         }
         snap("5-home")
+        XCTAssertEqual(app.keyboards.firstMatch.exists, keyboard, "\(look) drags: the keyboard changed during the drags")
         app.terminate()
 
         // Each drag's row against the row launched at the same distance, drawn and hidden.
@@ -243,7 +271,7 @@ final class TerminalKeyRowEdgesUITests: XCTestCase {
             XCTAssertGreaterThan(middle.leading?.strength ?? 0, 0.85, "\(look): leading full in the middle")
             XCTAssertGreaterThan(middle.trailing?.strength ?? 0, 0.85, "\(look): trailing full in the middle")
         }
-        attachJSON(readings, name: "\(look)-drags-\(kbd)-readings")
+        keyRowAttachJSON(readings, name: "\(look)-drags-\(kbd)-readings")
     }
 
     private func distancePastLeading(_ now: Frames, rest: Frames) -> CGFloat? {
@@ -259,51 +287,28 @@ final class TerminalKeyRowEdgesUITests: XCTestCase {
 
     // MARK: Launch and capture
 
-    @MainActor
-    private func openRow(look: String, start: String?, hidden: Bool) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
-                                "-cmux-mobile-keybar-reset"]
-        if let start { app.launchArguments += ["-cmux-mobile-keybar-offset", start] }
-        if hidden { app.launchArguments += ["-cmux-mobile-keybar-edges", "hidden"] }
-        app.launch()
-        let customize = app.buttons["terminal.key.customize"]
-        XCTAssertTrue(customize.waitForExistence(timeout: 30), "\(look): key row\n\(app.debugDescription)")
-        // The start is applied a second after the row appears, and read back and corrected.
-        settle(3.5)
-        return app
-    }
 
-    @MainActor
-    private func raiseKeyboard(_ app: XCUIApplication) {
-        app.buttons["terminal.key.keyboard"].tap()
-        _ = app.keyboards.firstMatch.waitForExistence(timeout: 6)
-        settle(2)
-    }
+
 
     /// The row launched at `start`: keyboard down, then (with `keyboard`) up.
     @MainActor
     private func launch(look: String, name: String, start: String?, hidden: Bool, keyboard: Bool) throws -> [Capture] {
-        let app = openRow(look: look, start: start, hidden: hidden)
+        let app = keyRowOpen(look: look, start: start, hidden: hidden)
         defer { app.terminate() }
         var out: [Capture] = []
         let down = Capture(app: app, look: look, name: "\(name)-down", hidden: hidden)
-        attach(down)
+        keyRowAttach(down)
         out.append(down)
         if keyboard {
-            raiseKeyboard(app)
+            keyRowRaiseKeyboard(app)
             let up = Capture(app: app, look: look, name: "\(name)-up", hidden: hidden)
-            attach(up)
+            keyRowAttach(up)
             XCTAssertTrue(up.frames.keyboardUp, "\(look) \(name): no keyboard on screen")
             out.append(up)
         }
         return out
     }
 
-    private func settle(_ seconds: TimeInterval) {
-        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "settle")], timeout: seconds)
-    }
 
     // MARK: Reading the bands
 
@@ -337,8 +342,9 @@ final class TerminalKeyRowEdgesUITests: XCTestCase {
         let trailing: Band?
         /// Mean luma difference, drawn against reference, in the scroller outside both bands.
         let outsideBands: Double
-        /// The largest mean luma difference over the compose key and Customize Keys.
-        let pinnedChange: Double
+        /// Mean luma difference, drawn against reference, over the compose key and over Customize Keys.
+        let composerChange: Double
+        let customizeChange: Double
         /// The reference's scroll against the drawn one's, in points.
         let alignment: Double
         var dragDifference: Double?
@@ -391,30 +397,74 @@ final class TerminalKeyRowEdgesUITests: XCTestCase {
         // The scroller away from both bands, and the pinned keys either side.
         let inner = CGRect(x: f.scroller.minX + 26, y: keyRows.minY, width: max(0, f.scroller.width - 52), height: keyRows.height)
         let outside = RowPixels.meanDifference(drawn.pixels, reference.pixels, in: inner, shift: shift)
-        let pinned = max(RowPixels.meanDifference(drawn.pixels, reference.pixels, in: f.composer, shift: 0),
-                         RowPixels.meanDifference(drawn.pixels, reference.pixels, in: f.customize, shift: 0))
+        let composerChange = RowPixels.meanDifference(drawn.pixels, reference.pixels, in: f.composer, shift: 0)
+        let customizeChange = RowPixels.meanDifference(drawn.pixels, reference.pixels, in: f.customize, shift: 0)
         let contrast = reference.pixels.mean(inner) - backing
         let alignment = Double(shift) / Double(drawn.pixels.scale)
         return Reading(frames: f, backing: backing, contrast: abs(contrast),
                        leading: band(leading: true, distance: lead), trailing: band(leading: false, distance: trail),
-                       outsideBands: outside, pinnedChange: pinned, alignment: alignment, dragDifference: nil)
+                       outsideBands: outside, composerChange: composerChange, customizeChange: customizeChange,
+                       alignment: alignment, dragDifference: nil)
+    }
+}
+
+/// The key row's launch, drag and capture helpers, shared by TerminalKeyRowEdgesUITests and
+/// TerminalKeyRowEdgesCaptureUITests.
+extension XCTestCase {
+    @MainActor
+    func keyRowOpen(look: String, start: String?, hidden: Bool) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
+                                "-cmux-mobile-keybar-reset", "-cmux-mobile-term-no-intro"]
+        if let start { app.launchArguments += ["-cmux-mobile-keybar-offset", start] }
+        if hidden { app.launchArguments += ["-cmux-mobile-keybar-edges", "hidden"] }
+        app.launch()
+        let customize = app.buttons["terminal.key.customize"]
+        XCTAssertTrue(customize.waitForExistence(timeout: 30), "\(look): key row\n\(app.debugDescription)")
+        // The start is applied a second after the row appears, and read back and corrected.
+        keyRowSettle(3.5)
+        return app
     }
 
-    // MARK: Attachments
+    /// One drag of the row by `dx` points, on the keys' line where the row is now (the keyboard
+    /// moves it), from a key near the end the drag leaves: the scroller takes the pan, so no key is
+    /// pressed. (A drag in the lift room above the keys reaches the terminal, whose tap raises the
+    /// keyboard: the first run's keyboard-down drags, 2026-12-05.)
+    @MainActor
+    func keyRowDrag(_ app: XCUIApplication, by dx: CGFloat, velocity: XCUIGestureVelocity, hold: TimeInterval) {
+        let row = Frames(app)
+        let x = dx < 0 ? row.scroller.maxX - 30 : row.scroller.minX + 30
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let from = origin.withOffset(CGVector(dx: x, dy: row.composer.midY))
+        let to = origin.withOffset(CGVector(dx: x + dx, dy: row.composer.midY))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: velocity, thenHoldForDuration: hold)
+    }
 
     @MainActor
-    private func attach(_ capture: Capture) {
+    func keyRowRaiseKeyboard(_ app: XCUIApplication) {
+        app.buttons["terminal.key.keyboard"].tap()
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 6)
+        keyRowSettle(2)
+    }
+
+    func keyRowSettle(_ seconds: TimeInterval) {
+        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "settle")], timeout: seconds)
+    }
+
+    @MainActor
+    func keyRowAttach(_ capture: Capture) {
         // Drawn stills are named for the UX parity step (base against head); the references are not.
         let full = XCTAttachment(screenshot: capture.shot)
         full.name = capture.hidden ? "reference~~\(capture.name)~~\(capture.look)"
             : "uistate~~keyrow-edges~~\(capture.name)~~\(capture.look)"
         full.lifetime = .keepAlways
         add(full)
-        attachJSON(capture.frames, name: "frames~~\(capture.hidden ? "reference" : "drawn")~~\(capture.name)~~\(capture.look)")
+        keyRowAttachJSON(capture.frames, name: "frames~~\(capture.hidden ? "reference" : "drawn")~~\(capture.name)~~\(capture.look)")
     }
 
     @MainActor
-    private func attachJSON(_ value: some Encodable, name: String) {
+    func keyRowAttachJSON(_ value: some Encodable, name: String) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(value) else { return XCTFail("\(name): not encodable") }

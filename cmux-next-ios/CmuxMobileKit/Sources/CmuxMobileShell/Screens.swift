@@ -67,6 +67,8 @@ struct HomeScreen: View {
                 }
             }
             .agentChatDestinations()
+            // Home's own bar, back after a page that hides it (Chief's conversation), however it opened.
+            .navigationBarOwned(.visible)
         }
     }
 }
@@ -93,15 +95,15 @@ struct WorkspacesScreen: View {
                 refresh: shell.live.map { live in { await live.refreshWorkspaces() } } ?? Self.rigRefresh,
                 retryLoad: { await shell.retryWorkspaces() },
                 switchTeam: { shell.switchTeam(to: $0) },
-                openAccount: {
-                    shell.tab = .settings
-                    shell.settingsPath = [.account]
-                },
+                openAccount: { shell.navigate([.tab(.settings), .settings([.account])]) },
                 terminal: shell.terminalTabs,
                 filter: shell.macFilter
             ) { shell.workspacesPath.append($0) }
                 .background(theme.colors.bg.color.ignoresSafeArea())
                 .navigationBarTitleDisplayMode(.inline)
+                // The list's own bar (title, Teams, New Workspace), back after the workspace page that
+                // hides it, however the page opened (a tap, a link, the launch restore; Aziz 2026-12-04).
+                .navigationBarOwned(.visible)
                 .navigationDestination(for: Workspace.self) { ws in
                     WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
                                     openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing)
