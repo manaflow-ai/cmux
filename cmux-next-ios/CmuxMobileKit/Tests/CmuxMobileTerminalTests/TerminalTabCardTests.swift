@@ -1,6 +1,8 @@
 import Foundation
 import Testing
+#if os(iOS)
 import UIKit
+#endif
 @testable import CmuxMobileTerminal
 
 /// D5 / T-TABS-02: a tab never opened in this launch showed "Connecting to
@@ -204,6 +206,7 @@ import UIKit
     }
 }
 
+#if os(iOS)
 /// I22: a blank still (a page whose surface drew nothing) never replaces a card that shows rows.
 @Suite struct TerminalBlankStillTests {
     @Test func aOneColorFrameIsBlank() {
@@ -219,3 +222,4 @@ import UIKit
         #expect(!TerminalFrameKeep.isBlank(drawn))
     }
 }
+#endif
