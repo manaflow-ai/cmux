@@ -35,7 +35,7 @@ fn set_flag(mux: &Arc<Mux>, id: &str, pinned: bool) {
         update,
         None,
         None,
-        &crate::WorkspaceMutation::daemon_local("pin-flag-unpin-test"),
+        &WorkspaceMutation::daemon_local("pin-flag-unpin-test"),
     )
     .unwrap();
 }
@@ -99,7 +99,7 @@ fn a_flag_unpin_puts_the_bottom_workspace_at_the_top_of_its_machine_section() {
 
     set_flag(&mux, &bottom, true);
     let (pinned, machine) = rows(&mux);
-    assert_eq!(pinned, [bottom.clone()], "the flag pins it");
+    assert_eq!(pinned, std::slice::from_ref(&bottom), "the flag pins it");
     assert!(!machine.contains(&bottom));
 
     set_flag(&mux, &bottom, false);
@@ -123,7 +123,7 @@ fn the_mirrored_flag_after_a_document_unpin_keeps_it_at_the_top() {
 
     send(&mux, "sidebar.pin", json!({"items": [item_of(&mux, &middle)]}), Some("pin")).unwrap();
     set_flag(&mux, &middle, true);
-    assert_eq!(rows(&mux).0, [middle.clone()]);
+    assert_eq!(rows(&mux).0, std::slice::from_ref(&middle));
 
     send(&mux, "sidebar.unpin", json!({"items": [item_of(&mux, &middle)]}), Some("unpin")).unwrap();
     set_flag(&mux, &middle, false);
