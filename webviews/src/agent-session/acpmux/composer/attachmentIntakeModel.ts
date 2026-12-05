@@ -29,6 +29,7 @@ import { isVideoName, useVideoInfo } from "./videoAttachments";
 import { draftShapeOf, localDraftShape, type LocalDraftShape } from "./draftMediaShape";
 import { videoShapeOf } from "./videoShape";
 import { sendBehind, type BehindSendResult } from "./sendBehind";
+import { composerReadback } from "../composerReadback";
 import { experimentSwitchOn } from "../../../experiments/switches";
 
 export const ATTACHMENT_LABELS = {
@@ -445,6 +446,9 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
   });
   const [intake] = useState<Intake>(() => async (given, uploads = false, kind, again, needs = false, chat) => {
     if (given.length === 0) return;
+    // The drop-to-chip mark starts here, in the gesture's own task (composerReadback.ts).
+    const dropStart = composerReadback.now();
+    const chipsBefore = composerReadback.chips();
     // When the page took the gesture: the host answers a source only from an earlier record (composer/attachmentSources.ts).
     const gestureAt = chat?.gestureAt ?? Date.now();
     const files = again === undefined ? given : given.slice(0, 1);
@@ -545,6 +549,14 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       // A gesture read after the person left its chat goes to that chat's strip, not this prompt.
       if (batch.scope === live.current.options.scope) current.place?.(shown, dropped);
     }
+    // The frame that first draws a tile or chip for these files, and whether Send was enabled in it (counts and sizes only).
+    composerReadback.attached(
+      dropStart,
+      files.length,
+      files.reduce((bytes, file) => bytes + (isMadeFile(file) ? 0 : file.size), 0),
+      kind,
+      chipsBefore,
+    );
     const paths = current.localPaths;
     /// The chip each file became, by index, for its original's path arriving later.
     const made: (string | undefined)[] = [];

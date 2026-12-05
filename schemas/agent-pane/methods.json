@@ -10,7 +10,8 @@
     "newTab.remember": "window.cmuxAcpmuxActions or postNative (lastPick.ts): the native bridge.",
     "run.attach": "postNative (run-board/runAttach.ts): the native bridge.",
     "github.connect": "CloudRepositoryPicker.tsx sends this host-owned GitHub connection request; it is handled by AgentPaneGitHubRequest, not forwarded to acpmux.",
-    "pane.inputEchoed": "launchInputEcho.ts reports launch timing to the host's AgentPaneRequest decoder, not to acpmux."
+    "pane.inputEchoed": "launchInputEcho.ts reports launch timing to the host's AgentPaneRequest decoder, not to acpmux.",
+    "pane.composerMark": "composerReadback.ts reports the composer's send-to-bubble and drop-to-chip timings (counts and sizes, no text or names) to the host's AgentPaneRequest decoder, not to acpmux."
   },
   "refused_today": {},
   "methods": {

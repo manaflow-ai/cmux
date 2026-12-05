@@ -123,6 +123,27 @@ fn painted_reads_four_flags_defaulting_to_false() {
 }
 
 #[test]
+fn composer_marks_carry_timings_and_counts_only() {
+    assert_eq!(
+        pane(
+            "pane.composerMark",
+            json!({ "kind": "attach", "ms": 21.5, "count": 2, "bytes": 4096, "via": "drop", "sendEnabled": true, "name": "secret.png" })
+        ),
+        Some(PaneOp::ComposerMark {
+            kind: "attach".into(),
+            ms: 21.5,
+            drawn: true,
+            count: 2.0,
+            bytes: 4096.0,
+            via: "drop".into(),
+            send_enabled: true,
+        })
+    );
+    assert_eq!(pane("pane.composerMark", json!({ "kind": "text", "ms": 1 })), None);
+    assert_eq!(pane("pane.composerMark", json!({ "kind": "send", "ms": -1 })), None);
+}
+
+#[test]
 fn timings_are_finite_and_non_negative() {
     assert_eq!(
         pane("pane.inputEchoed", json!({ "echoedEpochMs": 1500 })),

@@ -51,6 +51,8 @@ extension AgentPaneRequest {
                             newTabDrawn: params?["newTabDrawn"] as? Bool)
         case "renderFailed": self = .renderFailed
         case "inputEchoed": self = .inputEchoed(at: date("epochMs"))
+        case "composerMark":
+            self = .composerMark(.init(kind: text("kind"), milliseconds: double("ms"), drawn: a["drawn"] as? Bool ?? true, count: int("count"), bytes: int("bytes"), via: text("via"), sendEnabled: flag("sendEnabled")))
         case "launchSettle":
             self = .launchSettle(settledAt: date("epochMs"), maxMovePx: double("maxMovePx"), element: text("element"), shifts: int("shifts"))
         case "renderRate": self = .renderRate(flag("full"))

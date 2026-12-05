@@ -178,6 +178,21 @@ released}`: the chat and New Tab pages built now, how many chat pages are
 asleep, and how many were let go while hidden since launch. It reads no tab and runs nothing in a page, so
 an unloaded or asleep chat changes nothing, and it never resets the counts.
 
+`app chat perf --recent [--last <1-500>]` (no `--tab`, no `--seconds`) reads what
+the composer cost in real use, without driving the app: `agent.chat.perf
+{"recent": N}` returns `{recent: [...], capacity}`, the app's ring of marks
+(newest N, oldest first). Each mark is `{kind, ms, drawn, count, bytes, via,
+send_enabled, at_epoch_ms}`: `kind: "send"` is a typed send's action (its Enter
+keydown) to the frame that first draws the sent user bubble; `kind: "attach"` is
+a file dropped, pasted or picked (`via`: `drop`, `paste`, `choose`, `other`) to
+the frame that first draws its chip or preview, with `count` files of `bytes` in
+all and `send_enabled`, whether Send was enabled in that frame. `drawn: false`
+means the thing never drew within the page's wait. Counts, sizes and timings
+only: never message text or file names. The same marks are written to the system
+log (subsystem `com.cmuxterm.app.next`, category `composer.mark`). The CLI adds
+`summary` to `--json`: per kind `{count, undrawn, p50_ms, p95_ms, max_ms,
+send_enabled}`, over the marks that drew.
+
 `app machines [--no-refresh]` works with every build: it reads the app's
 `machine.list`, the right sidebar's Machines section as the person sees it,
 `{machines: [{id, name, kind, isLocal, linkState, online, serverState,
