@@ -922,6 +922,7 @@
         "layout.paneSeparation",
         "tabs.plusButton",
         "browser.toolbarPosition",
+        "browser.addressBarLayout",
         "tabs.barOrder",
         "layout.defaultColumnWidth",
         "layout.stripScrollbar",
