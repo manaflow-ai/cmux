@@ -1375,6 +1375,16 @@ if args.model_stub:
     if "stub-ready" not in said:
         kill_titled(stub_machine, args.tag)
         finish("fail: model stub on the machine")
+    # Right before the start: settings.json must still point Claude at the stub (proof_model_stub.keep_command; run
+    # 47475882771: the turn went to the Cloud edge with the made-up login, "401 OAuth access token is invalid").
+    stub_port = (re.search(r"stub-ready (\d+)", said) or [None, None])[1]
+    if claude_chat(args.agent) and stub_port:
+        keep = proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN)
+        k_code, k_out, k_err = cmux("cloud", "exec", "--target", f"machine:{stub_machine}", "--command", keep,
+                                    "--json", timeout=120)
+        k_said = parsed(k_out).get("stdout", "") if k_code == 0 else ""
+        record("model stub kept before the start", 0 if proof_model_stub.kept(k_said) else 1, clean(k_said[-400:]),
+               k_err if k_code else "")
 chat_started = time.monotonic()
 chat_deadline = chat_started + 600
 while True:  # bounded: the same start-chat again while its machine is still being made

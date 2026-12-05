@@ -24,6 +24,10 @@ public final class MockAgentSession: AgentSessionSource {
     private var queued: [(id: String, text: String, attachments: [AgentAttachment])] = []
     private var currentModel = "opus-5.5"
     private var effort = "medium"
+    /// The models and effort option the demo agent reports (the scripted Mac's catalog for a chat
+    /// started from the phone, `-cmux-mobile-demo start-on-send`); its own short list otherwise.
+    private var modelList = MockAgentSession.models
+    private var effortOption: ACPConfigOption?
     /// `CMUX_MOBILE_DEMO_AGENT_MODE` starts the demo in another mode (`bypassPermissions` for the
     /// composer pill's full-access look in screenshots, issue 51331).
     private var mode = ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_AGENT_MODE"] ?? "default"
@@ -50,6 +54,16 @@ public final class MockAgentSession: AgentSessionSource {
         self.richFirstTurn = richFirstTurn
         self.history = history
         self.sleep = sleep
+    }
+
+    /// The demo agent as a chat started with `model` and `effortOption` (its `currentValue` the
+    /// level in force), reporting `models`: what a Mac's start of the phone's picks runs.
+    public convenience init(summary: AgentSessionSummary, models: [ACPModelInfo], model: String?, effortOption: ACPConfigOption?) {
+        self.init(summary: summary, richFirstTurn: false, history: false)
+        if !models.isEmpty { modelList = models }
+        if let model { currentModel = model } else if let first = models.first { currentModel = first.id }
+        self.effortOption = effortOption
+        if let level = effortOption?.currentValue { effort = level }
     }
 
     public func events() -> AsyncStream<AgentSessionEvent> {
@@ -114,7 +128,7 @@ public final class MockAgentSession: AgentSessionSource {
             questionWaiter = nil
         case .setModel(let id):
             currentModel = id
-            emit(.modelsAvailable(Self.models, current: id))
+            emit(.modelsAvailable(modelList, current: id))
         case .retryWithModel(let model, let text, let attachments, let promptID):
             send(.setModel(model))
             send(.prompt(text: text, attachments: attachments, steer: false, promptID: promptID, resend: false))
@@ -122,7 +136,7 @@ public final class MockAgentSession: AgentSessionSource {
             mode = id
             emit(.update(.currentMode(id)))
         case .setConfigOption(let id, let value):
-            if id == "effort" { effort = value }
+            if id == (effortOption?.id ?? "effort") { effort = value }
             emit(.update(.configOptions(configOptions)))
         case .removeQueued(let promptID):
             queued.removeAll { $0.id == promptID }
@@ -176,14 +190,18 @@ public final class MockAgentSession: AgentSessionSource {
     ]
 
     private var configOptions: [ACPConfigOption] {
-        [ACPConfigOption(id: "effort", name: "Effort", category: "thought_level", currentValue: effort, options: [
+        if var option = effortOption {
+            option.currentValue = effort
+            return [option]
+        }
+        return [ACPConfigOption(id: "effort", name: "Effort", category: "thought_level", currentValue: effort, options: [
             .init(value: "low", name: "Low"), .init(value: "medium", name: "Medium"),
             .init(value: "high", name: "High"), .init(value: "max", name: "Max"),
         ])]
     }
 
     private func replayHistory() {
-        emit(.modelsAvailable(Self.models, current: currentModel))
+        emit(.modelsAvailable(modelList, current: currentModel))
         emit(.modesAvailable([
             ACPMode(id: "default", name: "Manual"), ACPMode(id: "acceptEdits", name: "Accept edits"),
             ACPMode(id: "plan", name: "Plan"), ACPMode(id: "auto", name: "Auto"),

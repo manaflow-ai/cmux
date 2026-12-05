@@ -339,6 +339,7 @@ struct DemoDriver {
         case "relay-only": await relayOnly()
         case "large-preview": largePreview()
         case "large-preview-low-space": largePreview(lowSpace: true)
+        case _ where Self.filePreviewNames.contains(name): filePreview()
         // Keyboard verification (verify/keyboard.md): open a screen and leave
         // it to real touches.
         case "offline-send":
@@ -376,10 +377,14 @@ struct DemoDriver {
             // An agent tab no one sent a message in (I28): the phone's first message starts its
             // chat on a scripted Mac (`CMUX_MOBILE_START_SCRIPT`: bound, home, above-home, offline, fail,
             // older), then the chat runs on the demo agent (AgentChatStartOnSendUITests).
+            // `CMUX_MOBILE_DEMO_MAC_CATALOG` (the Mac's `_acpmux/harnesses` and `_acpmux/models`
+            // replies): the composer's picker shows them before the first message
+            // (AgentPickerEmptyTabUITests); `CMUX_MOBILE_START_TAB=t-codex` opens the Codex tab.
             let script = DemoStartScript(ProcessInfo.processInfo.environment["CMUX_MOBILE_START_SCRIPT"] ?? "bound")
             AgentSessionDirectory.shared.makeSource = { summary in script.source(for: summary) }
             shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+            let codex = ProcessInfo.processInfo.environment["CMUX_MOBILE_START_TAB"] == "t-codex"
+            shell.homePath.append(AgentChatDestination(workspaceID: codex ? "ws-web" : "ws-cmux", tabID: codex ? "t-codex" : "t-claude"))
         case "kbd-chat":
             shell.tab = .home
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
@@ -1467,11 +1472,28 @@ final class DemoStartScript {
     private var bound: [String: DemoBoundSession] = [:]
     private var answers: [AppTabStartResult]
     private let pause: Duration
+    /// The scripted Mac's catalog (`CMUX_MOBILE_DEMO_MAC_CATALOG`: its `_acpmux/harnesses` and
+    /// `_acpmux/models` replies, `{harnesses, models}`), read as the live app reads them; nil: the
+    /// tab's composer shows no picker before the first message, as before.
+    private let catalog: AgentCatalog?
+    /// How long the scripted Mac takes to answer the catalog (`CMUX_MOBILE_DEMO_CATALOG_DELAY`).
+    private let catalogDelay: Duration
+    /// What this phone kept of the Mac's last catalog, as the live app keeps it (in memory here).
+    private let kept = AgentCatalogCache(directory: nil)
+    /// What each tab's first message started its chat with (the picks before it).
+    private(set) var starts: [String: AgentChatStart] = [:]
 
     init(_ script: String) {
         self.script = script
-        let seconds = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_START_PAUSE"] ?? "") ?? 2
+        let environment = ProcessInfo.processInfo.environment
+        let seconds = Double(environment["CMUX_MOBILE_START_PAUSE"] ?? "") ?? 2
         pause = .milliseconds(Int(seconds * 1000))
+        catalog = environment["CMUX_MOBILE_DEMO_MAC_CATALOG"].flatMap { text in
+            guard let data = text.data(using: .utf8), let reply = try? JSONDecoder().decode(JSONValue.self, from: data),
+                  let harnesses = reply["harnesses"] else { return nil }
+            return AgentCatalog(harnesses: harnesses, models: reply["models"])
+        }
+        catalogDelay = .milliseconds(Int((Double(environment["CMUX_MOBILE_DEMO_CATALOG_DELAY"] ?? "") ?? 1.5) * 1000))
         switch script {
         case "offline": answers = [.offline, .offline, .offline, .bound(session: "demo-session")]
         case "stay-offline": answers = Array(repeating: .offline, count: 400)
@@ -1485,8 +1507,10 @@ final class DemoStartScript {
         summary.status = .idle
         if let session = bound[summary.id] { return session }
         let tab = summary.id
+        let harness = summary.harness
         let hooks = StartOnSendAgentSource.Hooks(
-            start: { [self] _ in
+            startWith: { [self] _, start in
+                starts[tab] = start
                 try await Task.sleep(for: pause)
                 if script == "fail" {
                     throw WorkspaceCreationError("claude isn't installed on this Mac.", isForPerson: true)
@@ -1497,7 +1521,7 @@ final class DemoStartScript {
                 return answers.isEmpty ? .bound(session: "demo-session") : answers.removeFirst()
             },
             sessionSource: { [self] _ in
-                let session = DemoBoundSession(inner: MockAgentSession(summary: summary, richFirstTurn: true, history: false))
+                let session = DemoBoundSession(inner: startedAgent(summary, start: starts[tab]))
                 bound[tab] = session
                 // As the Mac's tree listing the binding does: the chat opens on its session.
                 Task { @MainActor in AgentSessionDirectory.shared.invalidate(id: summary.id, macID: summary.macID) }
@@ -1506,10 +1530,48 @@ final class DemoStartScript {
             waitForMac: { [self] in
                 try? await Task.sleep(for: pause)
                 return true
-            })
+            },
+            choices: choices(harness: harness))
         let source = StartOnSendAgentSource(summary: summary, macName: "MacBook Pro", supported: script != "older", hooks: hooks)
         if script == "stay-offline" { source.macWaits = 400 }
         return source
+    }
+
+    /// As the live app reads a new chat's choices: the kept catalog at once, then the scripted
+    /// Mac's answer after its delay, which is kept. nil without a catalog: no picker before the
+    /// first message, as before.
+    private func choices(harness: String) -> NewChatPicker.Read? {
+        guard catalog != nil else { return nil }
+        return { [self] in
+            let shown: AgentNewChatChoices? = kept.entry(account: "demo", mac: "mac-studio")
+                .flatMap { AgentNewChatChoices(catalog: $0.catalog, harness: harness) }
+            let (answers, continuation) = AsyncStream<AgentNewChatChoices?>.makeStream()
+            Task { @MainActor [self] in
+                try? await Task.sleep(for: catalogDelay)
+                if let catalog {
+                    kept.save(catalog, account: "demo", mac: "mac-studio")
+                    continuation.yield(AgentNewChatChoices(catalog: catalog, harness: harness))
+                }
+                continuation.finish()
+            }
+            return (kept: shown, answers: answers)
+        }
+    }
+
+    /// The demo agent a start runs: with the Mac's catalog, on the model and effort the first
+    /// message started it with (the Mac's start values for what was not picked), as acpmux's start
+    /// and `session/set_config_option` before the first prompt leave the chat.
+    private func startedAgent(_ summary: AgentSessionSummary, start: AgentChatStart?) -> MockAgentSession {
+        guard let catalog, let choices = AgentNewChatChoices(catalog: catalog, harness: start?.harness ?? summary.harness) else {
+            return MockAgentSession(summary: summary, richFirstTurn: true, history: false)
+        }
+        let picks = start ?? AgentChatStart()
+        let efforts = choices.efforts(picks)
+        let effort = efforts.isEmpty ? nil : ACPConfigOption(
+            id: choices.effortOptionID, name: "Effort", category: "thought_level", currentValue: choices.effort(picks),
+            options: efforts.map { ACPConfigOption.Value(value: $0.id, name: $0.name) })
+        return MockAgentSession(summary: summary, models: choices.models(picks).map { ACPModelInfo(id: $0.id, name: $0.displayName) },
+                                model: choices.model(picks), effortOption: effort)
     }
 }
 

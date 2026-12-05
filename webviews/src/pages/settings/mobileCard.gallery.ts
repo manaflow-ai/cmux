@@ -82,5 +82,61 @@ export default settingsPageEntry({
       },
       "A phone already connected: the same How to Connect line stays for a second phone.",
     ),
+    "start-from-phone-on": variant(
+      {
+        ...base,
+        status: "Online · Phones connected: 0",
+        standby: {
+          title: "Starting cmux From Your Phone",
+          line:
+            "On. When cmux isn't open, your paired phones can start it in the background. Last started from “Aziz's iPhone”.",
+          state: "on",
+          sleep_title: "When This Mac Sleeps",
+          sleep:
+            "While this Mac is asleep, your phone can't wake it or start cmux on it. Wake for network access is on, which helps only devices on the same network.",
+        },
+      },
+      "Let Your Phone Start cmux on (mobile.startFromPhone): the login item runs, and the last phone that started cmux is named. The sleep line says plainly that a phone cannot wake a sleeping Mac.",
+    ),
+    "start-from-phone-needs-approval": variant(
+      {
+        ...base,
+        standby: {
+          title: "Starting cmux From Your Phone",
+          line: "Waiting for you to allow cmux in System Settings > General > Login Items.",
+          state: "needs_approval",
+          sleep_title: "When This Mac Sleeps",
+          sleep: "While this Mac is asleep, your phone can't wake it or start cmux on it. Wake for network access is off.",
+        },
+      },
+      "The setting is on but macOS has cmux's login item turned off: the line says where to allow it.",
+    ),
+    "start-from-phone-not-working-yet": variant(
+      {
+        ...base,
+        standby: {
+          title: "Starting cmux From Your Phone",
+          line: "Not working yet. cmux keeps trying while this setting is on.",
+          state: "failed",
+          sleep_title: "When This Mac Sleeps",
+          sleep: "While this Mac is asleep, your phone can't wake it or start cmux on it. Wake for network access is off.",
+        },
+      },
+      "Setting up failed for now (the service did not take the key, or macOS refused the login item): the app and hostd retry every 30 s on their own, so the line asks nothing of the person.",
+    ),
+    "start-from-phone-refused": variant(
+      {
+        ...base,
+        standby: {
+          title: "Starting cmux From Your Phone",
+          line:
+            "On. When cmux isn't open, your paired phones can start it in the background. The last request, from “Old iPhone”, was refused.",
+          state: "on",
+          sleep_title: "When This Mac Sleeps",
+          sleep: "While this Mac is asleep, your phone can't wake it or start cmux on it.",
+        },
+      },
+      "A refused wake (an unpaired or stale request) is named, so the person sees who asked.",
+    ),
   },
 });
