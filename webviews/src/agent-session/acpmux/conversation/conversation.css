@@ -6628,11 +6628,6 @@ a.cv-sha:focus-visible {
   height: 20px;
   border-radius: var(--ds-radius-control);
 }
-/* A user row's Edit or Fork before its turn ends (UserBubble.tsx ReservedAction): its box only. */
-.cv-iconbtn--reserved {
-  visibility: hidden;
-  pointer-events: none;
-}
 /* Continue on a stopped last turn (TurnRows.tsx): a quiet text button with the footer's icon-button
    hover pill, its label then an arrow. */
 .cv-turn-actions .cv-iconbtn.cv-turn-continue {
@@ -6709,9 +6704,12 @@ a.cv-sha:focus-visible {
   opacity: 0.5;
   pointer-events: none;
 }
-/* A message its agent cannot fork from (MessageActions.tsx ForkButton `unavailable`): dimmed, and
-   still hovered so its tooltip says why. */
-.cv-iconbtn.cv-fork-button[data-fork-state="unavailable"] {
+/* A message its agent cannot fork from (MessageActions.tsx ForkButton `unavailable`), or a prompt's
+   Edit and Fork before its turn ends (UserBubble.tsx UnavailableEdit): dimmed, and still hovered so
+   the tooltip says why. They are drawn, not invisible boxes, so the row's last glyph ends on the
+   bubble's edge (https://github.com/manaflow-ai/cmux/issues/74115). */
+.cv-iconbtn.cv-fork-button[data-fork-state="unavailable"],
+.cv-iconbtn.cv-message-edit[data-edit-state="unavailable"] {
   opacity: 0.5;
   cursor: default;
 }

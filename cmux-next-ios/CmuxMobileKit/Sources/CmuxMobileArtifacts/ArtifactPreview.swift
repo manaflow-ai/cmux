@@ -75,7 +75,7 @@ public struct ArtifactPreview: View {
         Group {
             switch content {
             case nil:
-                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("artifact.loading")
             case .failure(let error):
                 // Never a blank page: what the Mac said, and a way to try again.
