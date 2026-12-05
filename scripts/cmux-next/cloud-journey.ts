@@ -5381,11 +5381,17 @@ export function loginPathAfterClaim(o: { receipt: boolean; launchCredential: boo
  * `agent/credentials.update {sessionId, env}` on the machine's acpmux socket as the guest cmux-tui's
  * `agent-session-credentials` relays it. The value goes on stdin, never on a command line.
  */
-export function launchCredentialResendProgram(sessionId: string, name: string, value: string): string {
+// agent/credentials.update answers credentials.pending (retryable) while the chat's agent is busy or hibernated: the
+// daemon holds the credential and its next start carries it, and the Mac redelivers until it is acknowledged
+// (hub/credentials.rs). The resend redelivers the same way for up to waitS seconds; still pending then, it reports
+// `@@resent pending` and the next step's turn proves the agent runs on it. Before: one call, so a resumed machine
+// whose chat had not restarted yet failed "credential re-sent on the link's return" (staging, 2026-12-05).
+export function launchCredentialResendProgram(sessionId: string, name: string, value: string, waitS = 60): string {
   const params = JSON.stringify({ sessionId, env: { [name]: value } });
   return `python3 -I - <<'CMUX_JOURNEY_RESEND'
-import json, os, socket, sys
+import json, os, socket, sys, time
 params = json.loads(${JSON.stringify(params)})
+wait_s = ${Number(waitS)}
 home = os.environ.get('HOME') or '/home/cmux'
 paths = [p for p in (os.environ.get('ACPMUX_SOCKET'), home + '/.cmux/acpmux/acpmux.sock', home + '/.acpmux/acpmux.sock') if p]
 def call(f, s, i, method, p):
@@ -5409,9 +5415,21 @@ for path in paths:
         s.connect(path)
         f = s.makefile('r')
         call(f, s, 1, 'initialize', {'protocolVersion': 1, 'clientCapabilities': {}, 'clientInfo': {'name': 'cloud-journey', 'version': '1'}})
-        r = call(f, s, 2, 'agent/credentials.update', params)
-        print('@@resent ' + str((r or {}).get('restart')))
-        sys.exit(0)
+        deadline = time.monotonic() + wait_s
+        i = 2
+        while True:
+            try:
+                r = call(f, s, i, 'agent/credentials.update', params)
+                print('@@resent ' + str((r or {}).get('restart')))
+                sys.exit(0)
+            except RuntimeError as e:
+                if 'credentials.pending' not in str(e):
+                    raise
+                if time.monotonic() >= deadline:
+                    print('@@resent pending')
+                    sys.exit(0)
+            i += 1
+            time.sleep(min(3, wait_s))
     except Exception as e:
         errors.append(path + ': ' + str(e))
 print('@@noresend ' + ('; '.join(errors) or 'no acpmux socket at ' + ', '.join(paths)))
