@@ -9,8 +9,8 @@ import CmuxNextDesign
 nonisolated enum HomeChiefInfoPane {
     /// The avatar's side: Messages' info pane draws the conversation's picture this large over its name.
     static let avatarSize: CGFloat = 80
-    /// The name under the avatar: bold and a step above the heading, as Messages titles the pane.
-    @MainActor static var nameFont: NSFont { Typography.system(size: TypeScale.heading * 1.2, weight: .bold) }
+    /// The name under the avatar: emphasized and a step above the heading, as Messages titles the pane.
+    @MainActor static var nameFont: NSFont { Typography.system(size: TypeScale.heading * 1.2, weight: TypeScale.emphasis) }
     /// A round action button's side and its glyph (Messages' call, video and mail circles).
     static let actionSide: CGFloat = 36
     static let actionSymbol: CGFloat = 15
@@ -38,7 +38,7 @@ final class HomeChiefActionCircle: HomeChiefCardButton {
         self.action = action
         title = ""
         imagePosition = .imageOnly
-        symbolConfiguration = NSImage.SymbolConfiguration(pointSize: HomeChiefInfoPane.actionSymbol, weight: .medium)
+        symbolConfiguration = NSImage.SymbolConfiguration(pointSize: HomeChiefInfoPane.actionSymbol, weight: TypeScale.regular)
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         setAccessibilityLabel(label)
         setAccessibilityIdentifier(identifier)

@@ -97,7 +97,7 @@ final class HomeChiefCardCloseButton: HomeChiefCardButton {
 
 /// The Chief profile's tabs as Messages' info pane draws Info · Backgrounds · Photos (cmux issue 74459 follow-up): a row of
 /// text tabs at the groups' leading edge, the chosen one on a filled pill. Rest: secondary ink, no fill. Hover: primary ink
-/// on the hover fill. Press: the pressed fill. Chosen: primary ink, semibold, on the pressed fill. Keyboard focus: the
+/// on the hover fill. Press: the pressed fill. Chosen: primary ink, emphasized, on the pressed fill. Keyboard focus: the
 /// system ring around the pill. The pill's corner is every button's (``Metrics/buttonCornerRadius``).
 @MainActor
 final class HomeChiefSettingsTabs: NSStackView {
@@ -161,7 +161,7 @@ final class HomeChiefSettingsTabs: NSStackView {
             label.setAccessibilityElement(false)
             label.translatesAutoresizingMaskIntoConstraints = false
             addSubview(label)
-            // The pill is as wide as its name at the chosen (semibold) weight, so choosing a tab moves nothing.
+            // The pill is as wide as its name at the chosen (emphasized) weight, so choosing a tab moves nothing.
             let widest = (title as NSString).size(withAttributes: [.font: Self.font(chosen: true)]).width.rounded(.up)
             NSLayoutConstraint.activate([
                 widthAnchor.constraint(equalToConstant: widest + 2 * HomeChiefInfoPane.tabPadding),
@@ -172,7 +172,7 @@ final class HomeChiefSettingsTabs: NSStackView {
         }
 
         static func font(chosen: Bool) -> NSFont {
-            Typography.system(size: TypeScale.body, weight: chosen ? .semibold : .regular)
+            Typography.system(size: TypeScale.body, weight: chosen ? TypeScale.emphasis : TypeScale.regular)
         }
 
         override func applyTheme() {

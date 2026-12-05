@@ -1,0 +1,10 @@
+{
+  "caption": "Click the Chief's name: its profile reads like Messages' info pane, and every row still changes in place.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Home with the Chief chat", "cmux": ["action", "run", "home.show"], "wait": 3},
+    {"title": "The Chief's profile", "cmux": ["action", "run", "home.toggleChiefSettings"], "wait": 1.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.15, 0, 0.7, 0.7]
+}

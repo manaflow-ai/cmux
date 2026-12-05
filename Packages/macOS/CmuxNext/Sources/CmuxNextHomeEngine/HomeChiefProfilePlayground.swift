@@ -10,11 +10,11 @@ import Foundation
 /// (cmux issue 74459); the sample words are DEV-only English, the sheet's own words are the product's strings.
 @MainActor
 public enum HomeChiefProfilePlayground {
-    private static var window: NSWindow?
+    private static let identifier = NSUserInterfaceItemIdentifier("cmux.home.chief.profile.playground")
 
-    /// Shows the playground (one window: a second call brings it front).
+    /// Shows the playground (one window, found by its identifier: a second call brings it front).
     public static func show() {
-        if let window {
+        if let window = NSApp.windows.first(where: { $0.identifier == identifier }) {
             window.makeKeyAndOrderFront(nil)
             return
         }
@@ -34,13 +34,13 @@ public enum HomeChiefProfilePlayground {
         }
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: row.fittingSize), styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
+        window.identifier = identifier
         window.title = "Chief Profile Playground"
         window.isReleasedWhenClosed = false
         window.contentView = row
         window.setContentSize(row.fittingSize)
         window.center()
         window.makeKeyAndOrderFront(nil)
-        self.window = window
     }
 
     private static func profile(showing tab: HomeChiefProfileTab) -> HomeChiefProfileView {
