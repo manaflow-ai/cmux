@@ -1062,9 +1062,19 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             reweighTurns.insert(row.turnID)
             landed = true
         }
-        guard landed else { return }
-        reload()
+        guard landed, !layoutsLanding else { return }
+        // Once for the layouts that land together: a page's rows come back in several batches, and a
+        // reload for each in one frame cost that frame (one dropped per page of a fast fling).
+        layoutsLanding = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.layoutsLanding = false
+            self.reload()
+        }
     }
+
+    /// Layouts landed and the reload that weighs them is on its way.
+    private var layoutsLanding = false
 
     /// The controller laid out the transcript's frame (its own layout pass, before the collection
     /// view's): a new width lays the native rows out again. Never from inside the collection
@@ -1180,6 +1190,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if waitsForWidth, lookup.layouts.environment == nil { return }
         // Steady: no row has a height before the list has a width.
         if steady != nil, lookup.layouts.environment == nil { return }
+        ChatPerfSignal.count("chat.reloads")
         let reloadStart = ContinuousClock.now
         let wasReloading = reloading
         reloading = true

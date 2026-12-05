@@ -143,6 +143,13 @@ final class ChatScrollBench: NSObject {
         /// for most of the frame (the rest waited: for the host's CPU, or on something else).
         var slowPaged = 0
         var slowWorking = 0
+        /// Of the rest: the main thread was awake but not running (held up inside its work), or its
+        /// run loop slept through the frame (the frame came late from outside the app's main thread).
+        var slowHeld = 0
+        var slowAsleep = 0
+        /// The list's counters summed over the frames over 33 ms, and when in the step each came.
+        var slowCounts: [String: Double] = [:]
+        var slowAt: [Int] = []
         /// The most turns the chat held in memory at once (its window, however far the reader went).
         var turnsMax = 0
         var cpuStart = 0.0, mainCpuStart = 0.0
@@ -220,6 +227,21 @@ final class ChatScrollBench: NSObject {
         center.addObserver(self, selector: #selector(perfGauge(_:)), name: ChatPerfSignal.gaugeName, object: nil)
         center.addObserver(self, selector: #selector(perfCount(_:)), name: ChatPerfSignal.countName, object: nil)
         center.addObserver(self, selector: #selector(perfEvent(_:)), name: ChatPerfSignal.eventName, object: nil)
+        // How long the main run loop was awake in each frame.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue,
+                                                          true, 0) { [weak self] _, activity in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = CACurrentMediaTime()
+                if activity == .afterWaiting {
+                    self.awakeSince = now
+                } else if self.awakeSince > 0 {
+                    self.frameAwake += now - self.awakeSince
+                    self.awakeSince = 0
+                }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -234,6 +256,8 @@ final class ChatScrollBench: NSObject {
 
     private var frameCounts: [String: Double] = [:]
     private var frameCpuStart = 0.0
+    private var awakeSince = 0.0
+    private var frameAwake = 0.0
     private var lastFollowMove = 0.0
     private var seedMissRows: [[String: String]] = []
     private var lastFrameCounts: [String: Double] = [:]
@@ -348,7 +372,17 @@ final class ChatScrollBench: NSObject {
         if ms > 33.4 {
             stats.over33 += 1
             if paged { stats.slowPaged += 1 }
-            if (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000 > ms * 0.6 { stats.slowWorking += 1 }
+            for (name, value) in frameCounts { stats.slowCounts[String(name.dropFirst(5)), default: 0] += value }
+            if stats.slowAt.count < 40 { stats.slowAt.append(Int((now - stepStart) * 1000)) }
+            // Awake up to now: this tick runs inside an awake stretch.
+            let awakeMs = (frameAwake + (awakeSince > 0 ? CACurrentMediaTime() - awakeSince : 0)) * 1000
+            if (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000 > ms * 0.6 {
+                stats.slowWorking += 1
+            } else if awakeMs > ms * 0.6 {
+                stats.slowHeld += 1
+            } else {
+                stats.slowAsleep += 1
+            }
         }
         if ms > 100 { stats.over100 += 1 }
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
@@ -364,6 +398,8 @@ final class ChatScrollBench: NSObject {
             if stats.worstFrames.count > 5 { stats.worstFrames.removeLast() }
         }
         frameCpuStart = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
+        frameAwake = 0
+        if awakeSince > 0 { awakeSince = CACurrentMediaTime() }
         lastFrameCounts = frameCounts
         frameCounts = [:]
         // This tick's own layout pass is part of the frame now starting.
@@ -719,7 +755,8 @@ final class ChatScrollBench: NSObject {
             "blank": ["frames": stats.blankFrames, "worst": num(stats.blankWorst)] as [String: Any],
             "height": ["jumps": stats.heightJumps, "totalPt": num(stats.heightJumpTotal, 0), "worstPt": num(stats.heightJumpWorst, 0),
                        "paged": stats.heightPaged, "stream": stats.heightStream] as [String: Any],
-            "slow": ["paged": stats.slowPaged, "working": stats.slowWorking] as [String: Any],
+            "slow": ["paged": stats.slowPaged, "working": stats.slowWorking, "held": stats.slowHeld, "asleep": stats.slowAsleep,
+                     "atMs": stats.slowAt, "counts": stats.slowCounts.mapValues { num($0, 1) }] as [String: Any],
             "traveledPt": num(stats.traveled, 0), "pageEvents": stats.pageEvents,
             "turns": ["memory": store.turns.count, "memoryMax": stats.turnsMax, "diskOlder": store.turnsOnDisk, "diskNewer": store.newerOnDisk,
                       "inOrder": Self.historyInOrder(store.turns), "history": Self.historyCount(store.turns)] as [String: Any],
