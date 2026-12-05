@@ -184,19 +184,31 @@ https dev deployment above, not this server.
 
 Besides Cloudflare, the hub can hand out a relay we run: a coturn host in
 REST-secret mode (`use-auth-secret`). Its credentials are `<expiry>:cmux` with
-a base64 HMAC-SHA1 under one shared secret, the scheme `src/turn.ts`
-`selfTurn` mints. All three settings are Worker secrets, so the relay's address
+a base64 HMAC-SHA1 under the relay's shared secret, the scheme `src/turn.ts`
+`selfTurn` mints. Each relay keeps the secret it generated: the mint gives one
+ICE server per secret, grouping `TURN_SELF_URLS` by host. All the settings are
+Worker secrets, so the relays' addresses
 is not in this public repo; the host and its runbook are in the hq goal record
 screen-share-any-joined-machine.
 
-- `TURN_SELF_URLS`: the relay's `turn:`/`turns:` URLs, comma separated.
-- `TURN_SELF_SECRET`: the relay's `static-auth-secret`.
+- `TURN_SELF_URLS`: every relay's `turn:`/`turns:` URLs, comma separated. A
+  URL whose host has no secret is dropped.
+- `TURN_SELF_SECRET_<HOST>`: one relay's own secret, HOST its URL host
+  uppercased with every non-alphanumeric as `_`
+  (`relay-a.example.net`: `TURN_SELF_SECRET_RELAY_A_EXAMPLE_NET`).
+  Adding a relay puts one new name; the others are untouched.
+- `TURN_SELF_SECRET`: the default for a host without its own (the first relay's
+  `static-auth-secret`).
 - `TURN_SELF_ACCOUNTS`: who gets it, comma list of hub user ids, `*` for every
   paid user. Unset or empty: nobody, so the relay stays inert until one is
   named.
 
-Put the secret straight from the relay host, so it never lands in a file or a
-transcript (RELAY is the relay host's ssh address):
+A fleet relay puts its own: write the secret (root 0600) to
+`/etc/cmux-turn/secret` on it and the whole URL list to `/etc/cmux-turn/hub-urls`,
+then dispatch `device-hub.yml` with `relay_machine` (its `hostname -s`) and
+`relay_host`; job relay-secret runs there and pipes both into `wrangler secret
+put` on stdin. By hand, put the secret straight from the relay host, so it never
+lands in a file or a transcript (RELAY is the relay host's ssh address):
 
 ```sh
 ssh "$RELAY" sudo -n cat /etc/cmux-turn/secret \

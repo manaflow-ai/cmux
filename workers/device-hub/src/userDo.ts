@@ -1749,8 +1749,7 @@ export class UserDO extends DurableObject<Env> {
       // accounts, so a free test account still measures the relay path. Everyone else on free gets none.
       const named = (this.env.TURN_SELF_ACCOUNTS ?? "").split(",").map((a) => a.trim()).includes(this.ownerId);
       if (!named) return [];
-      const own = await selfTurn(this.env, ICE_TTL_S);
-      return own ? [own] : [];
+      return (await selfTurn(this.env, ICE_TTL_S)) ?? [];
     }
     const ice = await mintTurn(this.env, { userId: this.ownerId });
     if (!hasTurn(ice)) console.error(`device-hub: relay mint empty for paid session ${sessionId} (source ${this.env.TURN_SOURCE ?? "local"})`);

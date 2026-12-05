@@ -24,21 +24,47 @@ const b64 = (bytes: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b
  * base64 HMAC-SHA1 of it under the relay's shared secret, so minting is a local computation: no vendor call,
  * no per-byte meter, nothing to cache. `TURN_SELF_URLS` is a comma list of turn:/turns: URLs.
  */
-/** The accepted own-relay URLs, or undefined when the relay is not usable (no turn:/turns: URL, or no secret).
+/** The Worker secret holding HOST's own-relay secret: `TURN_SELF_SECRET_` plus the host uppercased, every
+ * non-alphanumeric `_` (the device hub's workers/device-hub/src/turn.ts selfTurnSecretName). One per relay, so each
+ * relay keeps the secret it generated; TURN_SELF_SECRET is the default for a host without its own. */
+export const selfTurnSecretName = (host: string): string => `TURN_SELF_SECRET_${host.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`
+
+const turnUrlHost = (url: string): string => {
+  const rest = url.replace(/^turns?:/, "").split("?")[0] ?? ""
+  const v6 = /^\[([^\]]+)\]/.exec(rest)
+  return (v6 ? v6[1]! : rest.split(":")[0]!).toLowerCase()
+}
+
+const selfTurnSecret = (env: Env, host: string): string | undefined => {
+  const own = (env as unknown as Record<string, unknown>)[selfTurnSecretName(host)]
+  return (typeof own === "string" && own) || env.TURN_SELF_SECRET || undefined
+}
+
+/** The accepted own-relay URLs (turn:/turns: whose host has a secret), or undefined when none is.
  * Both `selfTurn` and `cachedIceServers` decide on this one parse, so a malformed `TURN_SELF_URLS` falls back
  * to the cached Cloudflare path instead of an uncached Cloudflare call per request. */
 export const selfTurnUrls = (env: Env): Array<string> | undefined => {
-  const urls = (env.TURN_SELF_URLS ?? "").split(",").map((u) => u.trim()).filter((u) => /^turns?:/.test(u))
-  return urls.length && env.TURN_SELF_SECRET ? urls : undefined
+  const urls = (env.TURN_SELF_URLS ?? "").split(",").map((u) => u.trim())
+    .filter((u) => /^turns?:/.test(u) && !!selfTurnSecret(env, turnUrlHost(u)))
+  return urls.length ? urls : undefined
 }
 
-export const selfTurn = async (env: Env, ttl: number, now = Date.now()): Promise<IceServer | undefined> => {
+/** One ICE server per relay secret, in TURN_SELF_URLS order (each relay checks under its own secret). */
+export const selfTurn = async (env: Env, ttl: number, now = Date.now()): Promise<Array<IceServer> | undefined> => {
   const urls = selfTurnUrls(env)
-  if (!urls || !env.TURN_SELF_SECRET) return undefined
+  if (!urls) return undefined
+  const groups = new Map<string, Array<string>>()
+  for (const u of urls) {
+    const secret = selfTurnSecret(env, turnUrlHost(u))!
+    groups.set(secret, [...(groups.get(secret) ?? []), u])
+  }
   const username = `${Math.floor(now / 1000) + ttl}:cmux`
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.TURN_SELF_SECRET), { name: "HMAC", hash: "SHA-1" }, false, ["sign"])
-  const credential = b64(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(username)))
-  return { urls, username, credential }
+  const out: Array<IceServer> = []
+  for (const [secret, group] of groups) {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-1" }, false, ["sign"])
+    out.push({ urls: group, username, credential: b64(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(username))) })
+  }
+  return out
 }
 
 /**
@@ -53,7 +79,7 @@ export const iceServers = async (env: Env, fetcher: typeof fetch = fetch): Promi
   let turn = false
   const own = await selfTurn(env, ttl)
   if (own) {
-    out.push(own)
+    out.push(...own)
     turn = true
   } else if (env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN) {
     try {
