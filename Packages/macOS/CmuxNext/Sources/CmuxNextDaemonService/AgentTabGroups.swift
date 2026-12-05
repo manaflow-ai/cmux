@@ -25,9 +25,9 @@ public enum AgentTabGroups {
         public let terminal: String?
     }
 
-    /// One agent's group in one pane of one daemon (each daemon keeps its own, ``AgentTabGroupLedger``: two machines
-    /// can both have `pane:1` and terminal `1`).
+    /// One agent's group in one pane of one machine: two machines can both have `pane:1` and terminal `1`.
     fileprivate struct Slot: Hashable {
+        let machine: String
         let owner: String
         let pane: String
     }
@@ -61,7 +61,7 @@ public enum AgentTabGroups {
     ///   - name: The group's name when this tab makes it (the agent's chat or terminal title, ``trimmed(_:)``).
     ///   - track: Keeps work that outlives this call (the group's symbol) in the app's registry.
     public static func place(_ surface: SurfaceID, of owner: Owner, from origin: PaneModel?, leavesPane: Bool,
-                             daemon: DaemonService, after earlier: ActionWork?,
+                             daemon: DaemonService, ledger: AgentTabGroupLedger, after earlier: ActionWork?,
                              name: @escaping @MainActor () -> String?, track: @escaping @MainActor (ActionWork) -> Void) async {
         let store = daemon.store
         let listed = { @MainActor @Sendable () -> Bool in store.tab(surface: surface).flatMap { store.pane(holding: $0) } != nil }
@@ -72,7 +72,7 @@ public enum AgentTabGroups {
         let moved = { @MainActor @Sendable () -> Bool in store.tab(surface: surface).flatMap { store.pane(holding: $0) } !== origin }
         if leavesPane, !moved() { await ObservationDeadline(owner: "AgentTabGroups.moved").until(moved, limit: moveLimit) }
         guard let tab = store.tab(surface: surface), let pane = store.pane(holding: tab), !tab.pinned, tab.tabGroup == nil else { return }
-        let slot = Slot(owner: owner.key, pane: pane.id), ledger = daemon.agentTabGroups
+        let slot = Slot(machine: daemon.machineID, owner: owner.key, pane: pane.id)
         // One join or creation at a time per agent and pane: each waiter looks again after the one it waited for, so
         // two tabs that waited on the same one do not both run.
         // A finished one still listed is taken off here: its own caller clears it only when it resumes, and waiting on a
@@ -81,17 +81,17 @@ public enum AgentTabGroups {
             await running.value
             if ledger.pending[slot] == running { ledger.pending[slot] = nil }
         }
-        let work = Task { @MainActor in await join(tab, pane: pane, slot: slot, daemon: daemon, name: name, track: track) }
+        let work = Task { await join(tab, pane: pane, slot: slot, daemon: daemon, ledger: ledger, name: name, track: track) }
         ledger.pending[slot] = work
         await work.value
         if ledger.pending[slot] == work { ledger.pending[slot] = nil }
     }
 
     /// Puts `tab` at the end of `slot`'s group when the pane still has it, else makes the group with `tab`.
-    private static func join(_ tab: TabModel, pane: PaneModel, slot: Slot, daemon: DaemonService,
+    private static func join(_ tab: TabModel, pane: PaneModel, slot: Slot, daemon: DaemonService, ledger: AgentTabGroupLedger,
                              name: @MainActor () -> String?, track: @MainActor (ActionWork) -> Void) async {
         guard tab.tabGroup == nil, !tab.pinned, pane.tabs.contains(where: { $0 === tab }) else { return }
-        let writes = TabGroupWrites(pane: pane, daemon: daemon), ledger = daemon.agentTabGroups
+        let writes = TabGroupWrites(pane: pane, daemon: daemon)
         if let group = ledger.groups[slot], pane.tabGroups.contains(where: { $0.id == group }) {
             if await daemon.runGroupCommand("add-tabs-to-group", intent: nil, writes.add([tab], to: group)) { return }
             // Refused (the group just closed): a new one below.
@@ -104,10 +104,12 @@ public enum AgentTabGroups {
         if !grouped() { await ObservationDeadline(owner: "AgentTabGroups.created").until(grouped, limit: listLimit) }
         guard let group = tab.tabGroup else { return }
         // Groups this pane no longer lists are dropped, so the map holds only live groups.
-        ledger.groups = ledger.groups.filter { entry in entry.key.pane != slot.pane || pane.tabGroups.contains { $0.id == entry.value } }
+        ledger.groups = ledger.groups.filter { entry in
+            entry.key.machine != slot.machine || entry.key.pane != slot.pane || pane.tabGroups.contains { $0.id == entry.value }
+        }
         ledger.groups[slot] = group
         // The symbol is not waited for: the pane's next new tabs (`NewTabSlot`) wait for this tab's join only.
-        track(Task { @MainActor in
+        track(Task {
             await mark(group, in: pane, daemon: daemon)
             return nil
         })
@@ -130,17 +132,17 @@ public enum AgentTabGroups {
     }
 }
 
-/// One daemon's agent tab groups (``AgentTabGroups``). Kept while cmux runs: after a relaunch an agent's next tab
-/// starts a new group.
+/// The agent tab groups the app's tab content cache keeps (``TabAgentMarks/agentTabGroups``, ``AgentTabGroups``).
+/// Kept while cmux runs: after a relaunch an agent's next tab starts a new group.
 @MainActor
-final class AgentTabGroupLedger {
+public final class AgentTabGroupLedger {
     /// The group each agent's tabs went into, per pane.
     fileprivate var groups: [AgentTabGroups.Slot: TabGroupID] = [:]
     /// The join or creation still under way for a slot: the next tab of the same agent waits for it, so two tabs
     /// opened at once make one group, not two.
     fileprivate var pending: [AgentTabGroups.Slot: Task<Void, Never>] = [:]
 
-    nonisolated init() {}
+    public nonisolated init() {}
 }
 
 /// The words of agent tab groups. Keys live in Resources/AgentTabGroups.xcstrings.
