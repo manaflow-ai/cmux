@@ -905,6 +905,10 @@ impl Hub {
         let rules_kept = !fresh
             && !moved
             && crate::context_inventory::fork_keeps_rules(recorded, recorded_seq, fork_seq);
+        // Rules the parent's agent session has from its `session/new`: its agent's own fork
+        // of that session keeps them. A fork that starts a new session takes them with it.
+        let rules_session =
+            new_sid.clone().filter(|_| !fresh && !moved && parent_meta.rules_in_session());
         // A same-harness conversation keeps the parent's explicit Claude account choice.
         let keeps_claude_recovery =
             keeps_claude_auth && super::credentials::uses_claude_machine_login(&parent_meta);
@@ -1000,6 +1004,8 @@ impl Hub {
             mode_set_by_cmux: parent_meta.mode_set_by_cmux.clone().filter(|mode| {
                 crate::web_modes::mode_of(&parent_meta).as_deref() == Some(mode.as_str())
             }),
+            // A mode the chat holds for its next agent is the fork's too (`hub/held_mode.rs`).
+            mode_held: parent_meta.mode_held.clone(),
             modes: parent_meta
                 .modes
                 .clone()
@@ -1039,6 +1045,7 @@ impl Hub {
             // them at any cut.
             cmux_rules_in_transcript: rules_kept,
             cmux_rules_seq: rules_kept.then_some(0),
+            cmux_rules_session: rules_session,
             // The account's limits, which the fork shares.
             usage_limits: parent_meta.usage_limits.clone(),
             available_commands: parent_meta.available_commands.clone(),

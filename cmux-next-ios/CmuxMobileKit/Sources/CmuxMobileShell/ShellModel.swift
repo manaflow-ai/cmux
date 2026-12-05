@@ -56,6 +56,8 @@ final class ShellModel {
     #if DEBUG
     /// The mock backend (DEBUG demos make it refuse once).
     let mockCreation: MockWorkspaceCreationBackend
+    /// Mock mode's Mac terminals on the live attach path (`-cmux-mobile-mock-mac-terminals`).
+    @ObservationIgnored private var mockMacTerminals: MockMacTerminals?
     #endif
     /// The backend with no live data.
     private let offlineCreation: any WorkspaceCreationBackend
@@ -93,7 +95,7 @@ final class ShellModel {
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
 
     var toast: CmuxMobileToast?
-    var editingTeam: Team?
+    var editingTeam: Team? { didSet { updateTerminalsCovered() } }
     /// Live data (signed in for real with a `cmux-mobile-api` base URL); nil in mock mode.
     /// The same load is retried from Workspaces; mock recovery reloads its fixture.
     func retryWorkspaces() async {
@@ -116,21 +118,39 @@ final class ShellModel {
     var sizingService: (any TerminalSizingService)? { live }
     /// Screen Sharing with the account's Macs while signed in (Settings → Screen Sharing).
     private(set) var screenSharing: ScreenSharingService?
+    /// Whether Screen Sharing would run for the account (signed in, or DEBUG mock mode); the
+    /// feature's gate decides whether it does (`refreshScreenSharing`).
+    @ObservationIgnored var screenSharingSignedIn = false
     /// DEBUG mock mode (Settings → Developer → Mock): sample content only.
     let mockMode: Bool
     /// The App Review demo account (server-flagged, any build): demo terminals
     /// and pages on its demo Mac, no live link (`AppStore.loadReviewDemo`).
     let reviewDemo: Bool
     /// The team an email invite is being written for (live mode).
-    var invitingTeam: Team?
+    var invitingTeam: Team? { didSet { updateTerminalsCovered() } }
     var isFetchingInvite = false
-    var shareURL: ShareItem?
+    var shareURL: ShareItem? { didSet { updateTerminalsCovered() } }
+    /// A machine invite's sheet is up (RootView's `.sheet(item: $machineInvite)`).
+    var machineInviteShown = false { didSet { updateTerminalsCovered() } }
     /// Connected Devices for the terminal on screen (its title menu).
     var connectedDevices: ConnectedDevicesItem?
     var cloudChats: CloudChatsPresentation? {
-        didSet { if cloudChats == nil { cloudMacID = nil } }
+        didSet {
+            // No Cloud on the iPhone for now (CloudGate): no route presents the Cloud sheet.
+            if cloudChats != nil, !CloudGate.enabled { cloudChats = nil }
+            if cloudChats == nil { cloudMacID = nil }
+            updateTerminalsCovered()
+        }
     }
     var cloudMacID: String? { didSet { updateShownMacs() } }
+
+    /// A sheet or alert of the shell over every page gives the terminals' sizes back to their
+    /// Macs (PROTOCOL.md, "Terminal size claims"). Connected Devices is the one sheet that keeps
+    /// it: it shows this terminal's sizes, and the phone's own claim is one of them.
+    private func updateTerminalsCovered() {
+        terminalTabs.shellCovered = shareURL != nil || invitingTeam != nil || editingTeam != nil
+            || cloudChats != nil || machineInviteShown
+    }
 
     struct CloudChatsPresentation: Identifiable {
         let id = UUID()
@@ -247,6 +267,17 @@ final class ShellModel {
                 return team
             }
         }
+        // `-cmux-mobile-mock-macs-offline YES`: every Mac of every team is offline (Workspaces'
+        // "Your Macs are offline"); `-cmux-mobile-mock-no-workspaces YES`: no row is kept, so the
+        // list has nothing to show (WorkspacesOfflineOnceUITests).
+        if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-macs-offline") {
+            store.teams = store.teams.map { team in
+                var team = team
+                team.macs = team.macs.map { mac in var mac = mac; mac.isOnline = false; return mac }
+                return team
+            }
+        }
+        if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-no-workspaces") { store.workspaces = [] }
         // `-cmux-mobile-refuse-next-create`: the next workspace the Mac makes is refused (New Task's draft comes back).
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
@@ -436,6 +467,14 @@ final class ShellModel {
         }
     }
 
+    /// ``attach(live:)`` when `live` is not the coordinator this shell already has: each new
+    /// ShellView (the kept model outlives it) hands its coordinator over on appearing, and the
+    /// same one is never wired twice.
+    func follow(live: LiveCoordinator?) {
+        guard self.live !== live else { return }
+        attach(live: live)
+    }
+
     /// Points terminal tabs and new workspaces at `live`, or back at the
     /// offline fallbacks when it is nil (the mocks only in DEBUG mock mode). RootView creates the coordinator when the account
     /// resolves, which can be after this shell was built (a restored session,
@@ -450,10 +489,11 @@ final class ShellModel {
         live?.onMacRemoved = { [weak self] macID in self?.macRemoved(macID) }
         #if DEBUG
         // Mock mode shows Screen Sharing's entries too (its hub can't be reached there).
-        attachScreenSharing(signedIn: live != nil || mockMode)
+        screenSharingSignedIn = live != nil || mockMode
         #else
-        attachScreenSharing(signedIn: live != nil)
+        screenSharingSignedIn = live != nil
         #endif
+        refreshScreenSharing()
         updateShownMacs()
         if let live {
             // Tab ids repeat across Macs: every call names the tab's Mac, and
@@ -506,16 +546,19 @@ final class ShellModel {
             StreamedBrowserDirectory.shared.tabRenamed = { NativeBrowserTabs.shared.rename(tab: $0, to: $1) }
             // New browser tabs open on the phone or stream (Settings → Browser → Open New Pages),
             // and an HTML file on the Mac reads over its link to show here.
-            StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1) }
+            StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1, resources: $2) }
             NativeBrowserTabs.shared.readMacHTML = { [weak live] url, macID in
                 guard let live else { throw CancellationError() }
                 return try await live.macHTMLPage(url, macID: macID)
             }
             // Their `localhost:<port>` pages, forwarded to the Mac when it serves `localhost`.
             NativeBrowserTabs.shared.forwarder = StreamedBrowserDirectory.shared.localhost
+            // Nil until the Mac's `version` answers on this launch's link.
             NativeBrowserTabs.shared.macForwardsLocalhost = { [store] macID in
-                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.forwardCapability) ?? false
+                macID.flatMap { store.macCapabilities[$0] }.map { $0.contains(NativeBrowserTabs.forwardCapability) }
             }
+            // A tab Automatic put on the phone whose page can't load here shows its Mac's page.
+            NativeBrowserTabs.shared.mirrorAvailable = { _ in StreamedBrowserDirectory.shared.isLive }
         } else {
             StreamedBrowserDirectory.shared.opener = nil
             StreamedBrowserDirectory.shared.macOpener = nil
@@ -534,6 +577,17 @@ final class ShellModel {
             terminalTabs.uploaderProvider = nil
             terminalTabs.screenTextProvider = nil
             creator.backend = offlineCreation
+            #if DEBUG
+            // `-cmux-mobile-mock-mac-terminals answers|silent` (mock mode): terminals attach to an
+            // in-process Mac through the live attach path, so a UI test sees New Tab's takeover
+            // attach and Retry start an attach (MockMacTerminals, cmux#74169).
+            if mockMode, let link = UserDefaults.standard.string(forKey: "cmux-mobile-mock-mac-terminals").flatMap(MockMacTerminals.Link.init) {
+                let mac = mockMacTerminals ?? MockMacTerminals(link: link)
+                mockMacTerminals = mac
+                terminalTabs.sessionProvider = { tab, _ in mac.session(tabID: tab.id, programName: tab.title) }
+                terminalTabs.hasLiveSession = { _, _ in true }
+            }
+            #endif
         }
     }
 
@@ -787,6 +841,8 @@ final class ShellModel {
         case "connected"?: return .connected
         case "reconnecting"?: return .reconnecting(to: "Mac Studio")
         case "offline"?: return .connectionFailed
+        // The focused Mac is offline: the moon "Offline · Retry" pill.
+        case "mac-offline"?: return .macOffline("Mac Studio")
         case "pairing"?: return .waitingForPairing(on: "Mac Studio")
         case "pairing-reset"?: return .waitingForPairingAfterNewKeys(on: "Mac Studio")
         case "signed-out"?: return .signedOut
@@ -812,7 +868,7 @@ final class ShellModel {
     /// signs out of the mock account, as a revoked session does, so the flow can be recorded).
     var bannerHasAction: Bool {
         #if DEBUG
-        if Self.bannerDemo == "signed-out" { return true }
+        if Self.bannerDemo == "signed-out" || Self.bannerDemo == "mac-offline" { return true }
         #endif
         return live != nil
     }
@@ -864,6 +920,8 @@ final class ShellModel {
     /// Call Chief from anywhere: the live call to `chief` (nil: the default
     /// Chief), or Settings → Chief Calls when this account has no OpenAI API key yet.
     func callChief(_ chief: ChiefSession? = nil) {
+        // No calls for v1 (UnfinishedFeature.chiefCalls): no call, no microphone prompt, no Settings page.
+        guard UnfinishedFeature.chiefCalls.isEnabled() else { return }
         guard !ChiefLiveCall.shared.start(chief: chief) else { return }
         openChiefCallSettings()
     }
@@ -977,6 +1035,14 @@ struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 extension ShellModel {
+    /// Builds or ends the Screen Sharing service for the sign-in state and the feature's gate
+    /// (``UnfinishedFeature/screenSharing``, hidden for v1): with the gate off there is no service,
+    /// so no Settings row, + entry, sheet or tab draws and nothing reaches the device hub. Called on
+    /// every sign-in change and when the DEV switch flips (`ShellView`).
+    func refreshScreenSharing(enabled: Bool = UnfinishedFeature.screenSharing.isEnabled()) {
+        attachScreenSharing(signedIn: screenSharingSignedIn && enabled)
+    }
+
     /// Signed in: one Screen Sharing service for the account (it opens the
     /// device hub when its page first shows). Signed out: it ends and forgets the hub.
     func attachScreenSharing(signedIn: Bool) {

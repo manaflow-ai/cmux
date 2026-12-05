@@ -10,6 +10,7 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
+import { drawShippedList } from "./support/shippedList";
 setDefaultTimeout(120_000);
 
 // prettier-ignore
@@ -311,6 +312,11 @@ test("off by default; on, but not with Full Width or a column too wide for the r
 });
 
 test("a reply that starts streaming freezes the box where the view is: the first follow leaves it", async () => {
+  // The follow is played by hand here: a content height given to the scroller and an offset set at
+  // its end. The anchored list's engine writes the follow's offset itself, from its own layout in a
+  // DOM without one, so this stand-in is the shipped list's. The box reads only the scroller, on
+  // either list.
+  const shippedList = drawShippedList(dom.window);
   setChatDisplay({ "agentPane.display.vscodeMinimap": true });
   const pane = await mount();
   try {
@@ -334,6 +340,7 @@ test("a reply that starts streaming freezes the box where the view is: the first
     expect(pane.box().style.transform).not.toBe(frozen);
   } finally {
     await pane.done();
+    shippedList();
     setChatDisplay({});
   }
 });
@@ -456,6 +463,11 @@ test("unmounting cancels the view box's pending frame", async () => {
 });
 
 test("a press on the frozen box grabs it where it is drawn: the transcript does not jump", async () => {
+  // The follow is played by hand here: a content height given to the scroller and an offset set at
+  // its end. The anchored list's engine writes the follow's offset itself, from its own layout in a
+  // DOM without one, so this stand-in is the shipped list's. The box reads only the scroller, on
+  // either list.
+  const shippedList = drawShippedList(dom.window);
   setChatDisplay({ "agentPane.display.vscodeMinimap": true });
   const pane = await mount();
   try {
@@ -476,6 +488,7 @@ test("a press on the frozen box grabs it where it is drawn: the transcript does 
     expect(pane.scroller().scrollTop).toBe(at);
   } finally {
     await pane.done();
+    shippedList();
     setChatDisplay({});
   }
 });

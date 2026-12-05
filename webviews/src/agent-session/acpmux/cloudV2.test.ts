@@ -1,0 +1,319 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { CloudStart, CloudStartAnswer } from "./cloudRun";
+import {
+  cloudV2Machine,
+  cloudV2PendingChip,
+  CLOUD_V2_HARNESS,
+  cloudV2BrowserOpen,
+  cloudV2TerminalOpen,
+  cloudV2Meta,
+  cloudV2Model,
+  cloudV2On,
+  cloudV2Start,
+  cloudV2StartMode,
+  type CloudV2Browser,
+  type CloudV2Port,
+} from "./cloudV2";
+
+type Opened = Parameters<CloudV2Port["open"]>;
+
+function port(over: Partial<CloudV2Port> & { catalog?: string[] } = {}) {
+  const opened: Opened[] = [];
+  const sent: { text: string; chips: number }[] = [];
+  const catalog = over.catalog ?? ["claude", CLOUD_V2_HARNESS];
+  const value: CloudV2Port = {
+    on: () => cloudV2On(catalog.map((id) => ({ id }))),
+    family: (harness) => (harness === "claude-sr" ? "claude" : undefined),
+    open: async (...args) => {
+      opened.push(args);
+      return { sessionId: "s1" };
+    },
+    ...over,
+  };
+  // The prompt goes with the open (the switch holds it and sends it to the chat it opened).
+  const open = value.open;
+  value.open = (harness, folder, picks, prompt) => {
+    const answer = open(harness, folder, picks, prompt);
+    void answer.then(
+      (result) => "sessionId" in result && sent.push({ text: prompt.text, chips: prompt.attachments.length }),
+      () => undefined,
+    );
+    return answer;
+  };
+  return { value, opened, sent };
+}
+
+function host() {
+  const starts: CloudStart[] = [];
+  const start = (request: CloudStart): Promise<CloudStartAnswer> => {
+    starts.push(request);
+    return Promise.resolve({ ok: true });
+  };
+  return { start, starts };
+}
+
+test("off (acpmux lists no cloud-v2 harness): the start is the host's, untouched", async () => {
+  const classic = host();
+  const v2 = port({ catalog: ["claude", "codex"] });
+  const start = cloudV2Start(classic.start, v2.value);
+  const request: CloudStart = {
+    task: "fix it",
+    cwd: "/Users/me/paint",
+    harness: "claude",
+    model: "sonnet",
+    size: "md",
+  };
+  expect(await start(request, "k1")).toEqual({ ok: true });
+  expect(classic.starts).toEqual([request]);
+  expect(v2.opened).toEqual([]);
+  expect(v2.sent).toEqual([]);
+  expect(cloudV2On(undefined)).toBe(false);
+  expect(cloudV2On([])).toBe(false);
+});
+
+test("on: a Cloud send opens a chat on the bridge harness with the picks, then sends the prompt there", async () => {
+  const classic = host();
+  const v2 = port();
+  const start = cloudV2Start(classic.start, v2.value);
+  const answer = await start(
+    {
+      task: "fix it",
+      cwd: "/Users/me/paint",
+      harness: "codex",
+      model: "gpt-x",
+      mode: "plan",
+      effort: "high",
+      size: "lg",
+    },
+    "k1",
+  );
+  expect(answer).toEqual({ ok: true });
+  expect(classic.starts).toEqual([]);
+  expect(v2.opened).toEqual([
+    [
+      CLOUD_V2_HARNESS,
+      "/Users/me/paint",
+      { model: "codex/gpt-x", mode: "plan", options: { effort: "high", cloud_machine_size: "lg" } },
+      { text: "fix it", attachments: [] },
+    ],
+  ]);
+  expect(v2.sent).toEqual([{ text: "fix it", chips: 0 }]);
+});
+
+test("on: a start with no folder, or a repository with no folder on this Mac, opens in no folder", async () => {
+  const v2 = port();
+  const start = cloudV2Start(host().start, v2.value);
+  await start({ task: "a", home: true });
+  await start({ task: "b", cwd: "github:acme/paint" });
+  expect(v2.opened.map((call) => call[1])).toEqual([null, null]);
+  // No pick names nothing: the bridge's own agent, model, effort and size start. No folder is said outright, so the
+  // bridge does not bring the folder acpmux opened the chat in.
+  // No option says "no folder": the port opens such a chat in no project (App.tsx `noProject`).
+  expect(v2.opened[0]?.[2]).toEqual({ options: {} });
+});
+
+test("on: a chat that does not open fails the start in the switch's words and sends nothing", async () => {
+  const v2 = port({ open: async () => ({ error: "Cloud v2 is not reachable at http://127.0.0.1:4780" }) });
+  const classic = host();
+  const answer = await cloudV2Start(classic.start, v2.value)({ task: "fix it", home: true });
+  expect(answer).toEqual({
+    ok: false,
+    code: "cloud_start_failed",
+    message: "Cloud v2 is not reachable at http://127.0.0.1:4780",
+    retryable: true,
+  });
+  expect(v2.sent).toEqual([]);
+  expect(classic.starts).toEqual([]);
+  const thrown = port({
+    open: async () => {
+      throw new Error("no link");
+    },
+  });
+  expect(await cloudV2Start(classic.start, thrown.value)({ task: "x", home: true })).toEqual({
+    ok: false,
+    code: "cloud_start_failed",
+    message: "no link",
+    retryable: true,
+  });
+});
+
+test("on: one start at a time; another Return during it starts nothing", async () => {
+  let release!: (value: { sessionId: string }) => void;
+  const v2 = port({ open: () => new Promise((resolve) => (release = resolve)) });
+  const start = cloudV2Start(host().start, v2.value);
+  const first = start({ task: "one", home: true });
+  expect(start({ task: "two", home: true })).toBeUndefined();
+  release({ sessionId: "s1" });
+  expect(await first).toEqual({ ok: true });
+  expect(v2.sent).toEqual([{ text: "one", chips: 0 }]);
+  expect(start({ task: "three", home: true })).toBeDefined();
+});
+
+test("the bridge's model id names the agent the Cloud pick shows", () => {
+  expect(cloudV2Model("claude", undefined, "sonnet")).toBe("claude/sonnet");
+  expect(cloudV2Model("claude-sr", "claude", "opus")).toBe("claude/opus");
+  expect(cloudV2Model("codex", "codex", undefined)).toBe("codex/default");
+  // An agent Cloud v2 does not run, or no pick: the bridge's default.
+  expect(cloudV2Model("gemini", "gemini", "gemini-pro")).toBeUndefined();
+  expect(cloudV2Model(undefined, undefined, "sonnet")).toBeUndefined();
+});
+
+test("the pane puts Cloud v2 in front of its Cloud start and reserves no machine of the current Cloud for it", () => {
+  const source = readFileSync(join(import.meta.dir, "App.tsx"), "utf8");
+  expect(source).toMatch(/const \[startCloudOrV2\] = useState\(\(\) =>\s*cloudV2Start\(startCloud, \{/);
+  expect(source).toMatch(/startCloud: startCloudOrV2,/);
+  expect(source).toMatch(/cloudPicked && cloudOfferable && !cloudV2On\(snapshot\.catalog\)/);
+  expect(source).toMatch(/mode === "cloud" && cloudOffered && !cloudV2On\(snapshot\.catalog\)/);
+});
+
+test("on: a start that picked no mode goes in the mode the Mode chip showed, never this Mac's start mode", async () => {
+  // The start names the mode the chip reads (harnessModes.ts `cloudStartMode`), so the two cannot differ. Since
+  // cmux#73194 Cloud's start mode for Claude Code is Bypass permissions (before: Auto), and v2 follows it.
+  const v2 = port();
+  const start = cloudV2Start(host().start, v2.value);
+  await start({ task: "a", cwd: "/Users/me/paint", harness: "claude", model: "claude-opus-5-5" });
+  await start({ task: "b", cwd: "/Users/me/paint", harness: "codex" });
+  await start({ task: "c", cwd: "/Users/me/paint", harness: "claude", mode: "default" });
+  expect(v2.opened.map((call) => call[2].mode)).toEqual(["bypassPermissions", "agent-full-access", "default"]);
+  expect(cloudV2StartMode("claude/default")).toBe("bypassPermissions");
+  // An agent the page has no menu for, or no agent: the machine decides.
+  expect(cloudV2StartMode(undefined)).toBeUndefined();
+  expect(cloudV2StartMode("opus")).toBeUndefined();
+});
+
+describe("a v2 chat's Cloud browser", () => {
+  const route: CloudV2Browser = {
+    machine: "m_1",
+    host: "127.0.0.1",
+    port: 41000,
+    username: "v2-ab",
+    password: "s".repeat(64),
+  };
+
+  test("the bridge's route is read only when it is a local proxy with a full secret", () => {
+    expect(cloudV2Meta({ "cmux.cloud": { backend: "v2", browser: route } })?.browser).toEqual(route);
+    for (const bad of [
+      { ...route, host: "10.0.0.1" },
+      { ...route, port: 0 },
+      { ...route, port: 70000 },
+      { ...route, password: "short" },
+      { ...route, machine: "" },
+      null,
+    ])
+      expect(cloudV2Meta({ "cmux.cloud": { backend: "v2", browser: bad } })?.browser).toBeUndefined();
+  });
+
+  test("Browser opens a tab beside the chat that names the machine and its proxy", () => {
+    const open = cloudV2BrowserOpen({ harness: "cloud-v2", cloudV2: { browser: route } }, "Cloud");
+    expect(open).toEqual({
+      kind: "browser",
+      text: "",
+      beside: true,
+      machine: {
+        id: "m_1",
+        name: "Cloud",
+        proxy: { host: "127.0.0.1", port: 41000, username: "v2-ab", password: "s".repeat(64) },
+      },
+    });
+  });
+
+  test("a v2 chat with no route yet opens nothing; any other chat keeps the app's own Browser", () => {
+    expect(cloudV2BrowserOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBe("starting");
+    expect(cloudV2BrowserOpen({ harness: "cloud-v2" }, "Cloud")).toBe("starting");
+    expect(cloudV2BrowserOpen({ harness: "claude" }, "Cloud")).toBeUndefined();
+    expect(cloudV2BrowserOpen(undefined, "Cloud")).toBeUndefined();
+  });
+});
+
+test("a pending v2 start's model chip names the picked agent's model, never the bridge profile", () => {
+  const entries = [
+    { id: "cloud-v2", name: "Cloud V2" },
+    { id: "claude-sr2", name: "Claude Code", family: "claude" },
+    { id: "codex", name: "Codex", family: "codex" },
+  ];
+  const named = (bare: string) => (bare === "claude-opus-5-5" ? "Opus 5.5" : undefined);
+  const starting = (agent: string) =>
+    agent === "claude-sr2" ? { id: "claude-opus-5-5", name: "Opus 5.5" } : undefined;
+  // Not a v2 chat, or a v2 chat whose session reports: the chip draws what it always drew.
+  expect(cloudV2PendingChip({ harness: "claude", model: "opus" }, true, entries, named, starting)).toBeUndefined();
+  expect(
+    cloudV2PendingChip({ harness: "cloud-v2", model: "claude/claude-opus-5-5" }, false, entries, named, starting),
+  ).toBeUndefined();
+  // A picked model is named as its agent names it, with the agent's mark.
+  expect(
+    cloudV2PendingChip({ harness: "cloud-v2", model: "claude/claude-opus-5-5" }, true, entries, named, starting),
+  ).toEqual({ id: "claude-opus-5-5", name: "Opus 5.5", mark: "claude" });
+  // No model picked (`claude/default`): the model a new chat on that agent starts on, found by its family.
+  expect(cloudV2PendingChip({ harness: "cloud-v2", model: "claude/default" }, true, entries, named, starting)).toEqual({
+    id: "claude-opus-5-5",
+    name: "Opus 5.5",
+    mark: "claude",
+  });
+  // No starting model known: the agent by name. No agent known: nothing of the bridge's, the chip reads "Model".
+  expect(cloudV2PendingChip({ harness: "cloud-v2", model: "codex/default" }, true, entries, named, starting)).toEqual({
+    name: "Codex",
+    mark: "codex",
+  });
+  expect(cloudV2PendingChip({ harness: "cloud-v2" }, true, entries, named, starting)).toEqual({});
+});
+
+test("a v2 chat's machine reads as a machine record: its size by name and numbers, and its state", () => {
+  const t = (key: string) => ({ "cloudV2.machine.size.md": "Medium" })[key] ?? key;
+  expect(cloudV2Machine({ harness: "claude" }, t as never, "Cloud")).toBeUndefined();
+  const meta = cloudV2Meta({
+    "cmux.cloud": {
+      backend: "v2",
+      threadId: "th_1",
+      machineId: "m_1",
+      status: "idle",
+      size: { id: "md", vcpu: 4, memGiB: 8, diskGiB: 32, extra: "x" },
+    },
+  });
+  expect(meta?.size).toEqual({ id: "md", vcpu: 4, memGiB: 8, diskGiB: 32 });
+  expect(cloudV2Machine({ harness: "cloud-v2", cloudV2: meta }, t as never, "Cloud")).toEqual({
+    id: "m_1",
+    name: "Medium",
+    stage: "ready",
+    size: { cpu: 4, memoryMb: 8192, diskMb: 32768 },
+  });
+  // Paused, starting, and a bridge that says no size (an older one): the chip's word, no numbers.
+  const stage = (status?: string, stageName?: string) =>
+    cloudV2Machine(
+      { harness: "cloud-v2", cloudV2: { ...(status ? { status } : {}), ...(stageName ? { stage: stageName } : {}) } },
+      t as never,
+      "Cloud",
+    );
+  expect(stage("paused")).toEqual({ id: "", name: "Cloud", stage: "paused" });
+  expect(stage("starting")?.stage).toBe("creating");
+  expect(stage(undefined, "machine")?.stage).toBe("creating");
+  expect(stage()?.stage).toBe("");
+  // A size the page has no word for reads as the bridge spells it.
+  expect(
+    cloudV2Machine({ harness: "cloud-v2", cloudV2: { size: { id: "4xl", vcpu: 64 } } }, t as never, "Cloud"),
+  ).toEqual({ id: "", name: "4xl", stage: "", size: { cpu: 64 } });
+});
+
+test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named, cleared, and the shell itself", () => {
+  const summary = {
+    harness: "cloud-v2",
+    cloudV2: { machineId: "m_9b6049a826fee2fce0e3", terminal: "'/Users/me/.cmux/cloud-v2/term' --thread th_1" },
+  };
+  expect(cloudV2TerminalOpen(summary, "Cloud")).toEqual({
+    kind: "terminal",
+    text: "clear; exec '/Users/me/.cmux/cloud-v2/term' --thread th_1",
+    run: true,
+    machine: { id: "m_9b6049a826fee2fce0e3", name: "Cloud" },
+  });
+  // No machine id yet: the mark still names a machine, so the tab is never a plain terminal of this Mac.
+  expect(
+    cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: { terminal: "term --thread th_1" } }, "Cloud")?.machine,
+  ).toEqual({
+    id: "cloud",
+    name: "Cloud",
+  });
+  // No shell to open yet, or not a v2 chat: nothing.
+  expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBeUndefined();
+  expect(cloudV2TerminalOpen({ harness: "claude", cloudV2: { terminal: "term" } }, "Cloud")).toBeUndefined();
+});
