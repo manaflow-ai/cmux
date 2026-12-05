@@ -115,7 +115,10 @@ fn approved_waits_for_its_ticket_then_reattaches() {
         ticket: None,
         signaling_error: None,
     });
-    assert!(has(&fx, &ViewerEffect::ScheduleTicketWait { session_id: "s1".into(), ms: 8_000 }));
+    assert!(has(
+        &fx,
+        &ViewerEffect::ScheduleTicketWait { session_id: "s1".into(), ms: TICKET_WAIT_MS }
+    ));
     assert_eq!(v.phase, Phase::Approved { session_id: "s1".into(), scope: Scope::View });
     assert_eq!(
         v.apply(E::TicketWaitDue { session_id: "s1".into() }),
