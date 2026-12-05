@@ -33,15 +33,8 @@ final class MarkdownStore: @unchecked Sendable {
         lock.unlock()
         let doc: MDDocument
         if let (_, old) = base, let last = old.blocks.last, !last.lines.isEmpty, !Self.hasDefinitions(text) {
-            let lines = MDLines.split(text).map { MDLine($0) }
-            let from = last.lines.lowerBound
-            var refs = MDRefs()
-            var tail = MDBlockParser.parse(Array(lines.slice(from: min(from, lines.count))), refs: &refs, known: nil, topLevel: true) // clamped slice
-            tail = tail.map { var b = $0; b.lines = (b.lines.lowerBound + from)..<(b.lines.upperBound + from); return b } // no index writes
-            if let first = tail.first, var t0 = Optional(first) {
-                t0.blankBefore = last.blankBefore
-                tail[0] = t0
-            }
+            var tail = MarkdownBridge.tail(text, from: last.lines.lowerBound) // cmux: Rust re-parses from the last block
+            if !tail.isEmpty { tail[0].blankBefore = last.blankBefore }
             let blocks = Array(old.blocks.dropLast()) + tail
             doc = MDDocument(blocks: blocks, isRich: blocks.contains { $0.rich })
             lock.lock(); tailParses += 1; lock.unlock()
