@@ -940,6 +940,8 @@ pub struct Mux {
     pub(crate) remote_agents: Arc<crate::remote_host::agent_share::AgentShare>,
     /// The Linux and Windows Computer Use worker (computer_use_host.rs).
     pub(crate) computer_use: crate::computer_use_host::ComputerUseHost,
+    /// What the app's menu bar may list of the workers' Computer Use sessions (computer_use_reaper.rs).
+    pub(crate) computer_use_reaper: crate::computer_use_reaper::Reaper,
     /// R-DAEMON-STATE stage S1 (`CMUX_TUI_RDS_INPUT`), shared with the connection table: the line and key
     /// paths read published facts and routes instead of taking the registry and session locks.
     pub(crate) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
