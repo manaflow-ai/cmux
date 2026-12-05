@@ -91,6 +91,8 @@ import { ArrowUpIcon } from "../ComposerPickers";
 import { Spinner } from "../conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
 import { useChipPick } from "../lastPick";
+import { holdCloudAgentPick } from "../cloudAgentPick";
+import type { ChatStartPick } from "../chatStartPick";
 import { useDeviceChats } from "./deviceChats";
 import { listingWanted, omnibarFolders, omnibarFolder } from "./launchRows";
 import { type CompleteFolder, useFolderListing } from "./omnibarReads";
@@ -347,6 +349,9 @@ type Props = NewTabScreenActions & {
   /// The machine acpmux lists that the person last picked for a new chat (lastNewChatPlace.ts, cmux#46019):
   /// the page starts there until a place is picked.
   startMachine?: string;
+  /// The chat a split left (Cmd+D, Cmd+Shift+D; newTabModel `startAs`, chatStartPick.ts): the page starts on its
+  /// agent, model and place, as that chat did, instead of the last pick. Never remembered.
+  startAs?: ChatStartPick;
   /// True until this daemon connection has listed chats (`listedSessions`) while none is known: the recent
   /// project may still come, so the folder chip holds its place.
   chatsPending?: boolean;
@@ -540,12 +545,14 @@ export function NewTabScreen(props: Props) {
   const pickPeerForCloud = (peer: string | undefined) =>
     props.onCloudMachinePicked?.(undefined, peer && snapshot.peerKinds?.[peer] === "ssh" ? null : peer);
   const pickInitialPeerForCloud = useEffectEvent(pickPeerForCloud);
+  // A split from a chat starts where that chat runs (`startAs`), not on the last pick's machine.
+  const startsAsPlaced = props.startAs?.place !== undefined;
   useEffect(() => {
-    if (!props.startMachine || placePicked.current) return;
+    if (!props.startMachine || placePicked.current || startsAsPlaced) return;
     placePicked.current = true;
     setMachine({ peer: props.startMachine });
     pickInitialPeerForCloud(props.startMachine);
-  }, [props.startMachine]);
+  }, [props.startMachine, startsAsPlaced]);
   const folderless = !props.cwd || props.cwd === home || isAgentHome(props.cwd);
   // A temporary folder (tab beside a scratch chat or terminal in /tmp, also proposed as start folder)
   // yields to the last-used folder when known (cmux#49610). With none known it stays: a project can
@@ -917,7 +924,8 @@ export function NewTabScreen(props: Props) {
   // Each folder choice takes a number; a worktree reply applies only while its choice is latest.
   const projectChoice = useRef(0);
   // A GitHub repository carries over to Cloud; a This Mac folder path cannot.
-  const pickRunMode = (mode: RunMode): void => {
+  /// `remember` false: the start a split took from its chat (`startAs`), not the person's pick.
+  const pickRunMode = (mode: RunMode, remember = true): void => {
     placePicked.current = true;
     const carried = cloudCarried.current;
     cloudCarried.current = undefined;
@@ -950,7 +958,7 @@ export function NewTabScreen(props: Props) {
       setPicked(true);
       setNone(false);
       setProject(carried.cwd);
-      props.runMode?.onMode(mode);
+      props.runMode?.onMode(mode, remember ? undefined : { remember: false });
       return;
     }
     // Back on This Mac with Cloud's folder untouched (or a GitHub repo picked on Cloud): restore This
@@ -961,7 +969,7 @@ export function NewTabScreen(props: Props) {
       setPicked(before.picked);
       setNone(before.none);
       setProject(before.seeded);
-      props.runMode?.onMode(mode);
+      props.runMode?.onMode(mode, remember ? undefined : { remember: false });
       return;
     }
     if (mode === "cloud" || (cloudMode && isCloneFolder(localAskFolder))) {
@@ -975,7 +983,7 @@ export function NewTabScreen(props: Props) {
     } else if (cloudMode) {
       setMachine(undefined);
     }
-    props.runMode?.onMode(mode);
+    props.runMode?.onMode(mode, remember ? undefined : { remember: false });
   };
   // New Cloud Chat: the page's own Cloud pick, as soon as Cloud is offered here.
   const takeCloudPick = props.cloudPick;
@@ -988,6 +996,40 @@ export function NewTabScreen(props: Props) {
     takeCloudPick();
     pickCloudNow();
   }, [takeCloudPick, cloudOfferedHere]);
+  // A split from a chat starts where that chat runs (`startAs`): Cloud as the chat launched, with its
+  // agent, model and level held for this page's Cloud start only; This Mac even when the last pick was
+  // Cloud; another machine as a location pick. Once, when Cloud is offered (This Mac and a machine need
+  // no Where menu); none of it is remembered for the next new chat.
+  const startAs = props.startAs;
+  const startedAs = useRef(false);
+  const startAsNow = useEffectEvent(() => {
+    if (!startAs || startedAs.current) return;
+    if (startAs.place === "machine" && startAs.peer) {
+      startedAs.current = true;
+      placePicked.current = true;
+      setMachine({ peer: startAs.peer });
+      pickPeerForCloud(startAs.peer);
+      return;
+    }
+    if (startAs.place === "cloud" && startAs.harness)
+      holdCloudAgentPick(
+        {
+          harness: startAs.harness,
+          ...(startAs.model ? { model: startAs.model } : {}),
+          ...(startAs.effort ? { effort: startAs.effort } : {}),
+          handed: true,
+        },
+        { remember: false },
+      );
+    if (!props.runMode) return;
+    startedAs.current = true;
+    if (startAs.place === "cloud") {
+      if (props.runMode.mode !== "cloud") pickRunMode("cloud", false);
+    } else if (startAs.place === "local" && props.runMode.mode !== "persistent") pickRunMode("persistent", false);
+  });
+  useEffect(() => {
+    startAsNow();
+  }, [startAs, cloudOfferedHere]);
   // A prompt's chat, in no project when that was the pick.
   // The images and files pasted or dropped on the page go with the first prompt.
   /// A Sandboxed send refused here (attachments, an agent a sandbox can't run): said over the box,
@@ -1151,7 +1193,12 @@ export function NewTabScreen(props: Props) {
   // Chip picks start no chat in a folder New project has not made yet.
   const chipFolder = newProject ? undefined : chatFolder;
   // The folder's own last pick until the person picks here: a folder pick never swaps the chips (cmux#47677).
-  const remembered = useChipPick(chatFolder);
+  // A split from a chat names that chat's agent and model until the person picks here (`startAs`).
+  const startAsLocal =
+    startAs?.harness && startAs.place !== "cloud"
+      ? { harness: startAs.harness, model: startAs.model ?? "default" }
+      : undefined;
+  const remembered = useChipPick(chatFolder, startAsLocal);
   const harnessesListed = useHarnessesListed();
   const { harness: localHarness, snapshot: chipSnapshot } = useNewTabStart(
     snapshot,
@@ -2621,7 +2668,9 @@ export function NewTabScreen(props: Props) {
         {...(props.onBrowseProject ? { onBrowseProject: browseProject } : {})}
         {...(props.environments ? { environments: true } : {})}
         {...(props.onConnect ? { onConnect: props.onConnect, connectOnlyWhenEmpty: !props.environments } : {})}
-        {...(props.environments && props.runMode ? { runMode: { ...props.runMode, onMode: pickRunMode } } : {})}
+        {...(props.environments && props.runMode
+          ? { runMode: { ...props.runMode, onMode: (mode: RunMode) => pickRunMode(mode) } }
+          : {})}
         {...(props.extraFolders ? { extraFolders: props.extraFolders } : {})}
         {...(saved.on
           ? {

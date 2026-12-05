@@ -2245,10 +2245,24 @@ Mechanisms, phone first, then the Mac:
 - **Release / claim (phone).** A terminal page claims its size while it is on
   screen, settled and taking input (TabsKit `isInteractive`: not zoomed out to
   the grid, not mid-swipe, no page menu open), the app is in the foreground
-  and none of its own sheets covers it (Files and Links, the photo picker, the
-  file importer). Losing that sends `release-surface-size {surface}` on the
+  and nothing covers it: none of its own sheets (Files and Links, the photo
+  picker, the file importer, the camera), not its own chat face (Show Chat
+  keeps the terminal built behind it), no sheet of its workspace that takes
+  the screen (Command Palette, New Agent Chat With…, Screen Sharing, Move Tab
+  to Workspace…, Add Tab to Group…, the saved groups), and no system UI over
+  the app while it stays in the foreground (the app switcher, Control Center,
+  Notification Center, a system alert, Face ID: `willResignActive` until
+  `didBecomeActive`) or the app lock. The page menu, the Rename and Close
+  questions, Share and Connected Devices leave the terminal in view and keep
+  it (2026-12-05, Aziz: every path where the terminal is no longer in front
+  of the person gives the Mac its size back). Losing that sends
+  `release-surface-size {surface}` on the
   attach channel after a 1 s debounce (`TerminalSizeClaimDebounce`), so a
   quick switch away and back sends nothing and never resizes the Mac twice.
+  A live page beside the active one (a warm neighbour of the horizontal tabs,
+  TabsKit `isActivePage` false) that was never shown releases the claim every
+  new session starts with at once, so a tab nobody opened never resizes the
+  Mac's pane.
   The app entering the background (or the lock screen) releases at once,
   with no debounce, before iOS suspends it (2026-11-12, Leo: "if I do
   completely switch away, I want to be gone. I want to leave it. And if I
@@ -2307,6 +2321,14 @@ Mechanisms, phone first, then the Mac:
   blip that reattaches finds the grid it left (termqa V2-5); capped by the
   lease as above (8 s under `size-lease-v2`), and ended at once by a phone
   back with a size.
+- **The Mac's person reclaims (daemon, 2026-12-03).** Input or a focus click
+  (or Take over) in one of the Mac's own views of the terminal ends every
+  claim of a phone that lists `host-grid-view-v1` at once, and any
+  departed-view hold. The phone stays attached and stops counting; its
+  same-size lease refreshes do not count again, its own input or focus, a new
+  size or a claim after a release does (docs/shared-terminal-sizing.md,
+  "Phone viewers"). A phone that kept claiming a terminal its person left no
+  longer pins the Mac's grid past the person's next key (I17).
 - **Release on purpose (cmux-mobile-host).** The Mac releases a phone's sizes
   itself, sending `release-surface-size` for every terminal the channel
   attached to or sized and waiting up to 500 ms for the answers before it

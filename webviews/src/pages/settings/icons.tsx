@@ -221,6 +221,31 @@ const paths: Record<string, ReactNode> = {
       <path d="M6.9 11.9h2.2" />
     </>
   ),
+  // Settings > Devices: crisp 1.4px outline hardware glyphs matching the rest of Settings.
+  ipad: (
+    <>
+      <rect x="3" y="2.2" width="10" height="11.6" rx="1.8" />
+      <path d="M6.8 11.6h2.4" />
+    </>
+  ),
+  macbook: (
+    <>
+      <rect x="2.6" y="3.2" width="10.8" height="7.6" rx="1.4" />
+      <path d="M1.4 12.4h13.2" />
+    </>
+  ),
+  "mac-mini": (
+    <>
+      <rect x="2" y="5.4" width="12" height="5.2" rx="1.8" />
+      <path d="M4.6 8h1.4M10.3 8h.01M11.8 8h.01" />
+    </>
+  ),
+  display: (
+    <>
+      <rect x="2.2" y="2.8" width="11.6" height="8.2" rx="1.6" />
+      <path d="M5.6 13.4h4.8M8 11v2.4" />
+    </>
+  ),
   chevron: <path d="m4.5 6.2 3.5 3.6 3.5-3.6" />,
   // A pop-up button's caret: a small down chevron, centered on the box (Settings menus, Lucas 2026-11-12).
   "chevron.backward": <path d="m9.5 4-4 4 4 4" />,

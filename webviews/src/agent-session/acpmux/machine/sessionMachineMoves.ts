@@ -74,14 +74,17 @@ export function machineMenuEntries(
     const to = moveDestinationName(move, shownMachineName(localName) ?? t("place.thisMac"), t("place.cloud"));
     out.push({ id: "cancel", label: t("machineChip.cancelMove", { to }), run: actions.cancel });
   }
-  if (!moving && !(stopped && move.canRetry) && !onCloud && offloads.includes("move"))
+  // The place choices are the moves (`chatPlace.set`): with Cloud among them there is no second Move to Cloud row,
+  // and with Local among them no second Bring Back row (the web chooser's rule, MachineChip.tsx).
+  const choiceModes = choices ? machinePlaceModes(choices.modes) : [];
+  if (!moving && !(stopped && move.canRetry) && !onCloud && offloads.includes("move") && !choiceModes.includes("cloud"))
     out.push({
       id: "move",
       label: t("composer.moveToCloud"),
       ...(offloadReasons.move ? { disabled: true } : {}),
       run: () => actions.move("move"),
     });
-  if (!moving && onCloud && offloads.includes("bringBack"))
+  if (!moving && onCloud && offloads.includes("bringBack") && !choiceModes.includes("local"))
     out.push({
       id: "bringBack",
       label: t("composer.bringBackLocal"),

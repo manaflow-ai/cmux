@@ -75,25 +75,44 @@ pub(super) fn record_snapshot(
 }
 
 /// The projection recorded for `local` at `remote` on `socket`: prefers the live server for this
-/// machine, else the newest record matching this machine (or any record if unnamed).
+/// machine, else the newest record of this machine ([`of_machine`]; any record only when the
+/// machine has no id).
 pub(crate) fn recorded(socket: &Path, local: &Path, remote: &str) -> Option<Recorded> {
     let machine = super::project::machine_id(socket).filter(|id| !id.is_empty());
     let serving = super::project::projected_at(machine.as_deref(), remote)
         .filter(|on| std::fs::canonicalize(local).is_ok_and(|local| local == on.local))
         .map(|on| super::project::chat_name(&on.chat));
     let dir = records_dir().ok()?;
-    let mut found: Vec<Recorded> = records_at(local, remote).ok()?.collect();
-    if let Some(ref id) = machine
-        && found.iter().any(|rec| rec.machine.as_deref() == Some(id.as_str()))
-    {
-        found.retain(|rec| rec.machine.as_deref() == Some(id.as_str()));
-    }
+    let mut found = of_machine(
+        records_at(local, remote).ok()?.collect(),
+        machine.as_deref(),
+        serving.as_deref(),
+    );
     found.sort_by_key(|record| {
         std::fs::metadata(dir.join(format!("{}.json", record.name)))
             .and_then(|meta| meta.modified())
             .ok()
     });
     pick(found, serving.as_deref())
+}
+
+/// Of one folder's RECORDS, the ones a Bring Back from `machine` may use: that machine's own, and the
+/// one its live server serves. Another machine's record, or one from before records named their
+/// machine, is a projection that machine had: Bring Back followed one left by an earlier move to a
+/// machine since deleted (the projected folder path is the same on every machine) and failed with
+/// "no projection chat-move-... here" on every try, though the chat had been copied, not projected
+/// (cloud-move-latency on cmux NIGHTLY b5b3ecb, 2026-12-04 09:4xZ). With no such record the pull
+/// is the copy's or the seed's. A machine with no id keeps every record, as before.
+fn of_machine(
+    records: Vec<Recorded>,
+    machine: Option<&str>,
+    serving: Option<&str>,
+) -> Vec<Recorded> {
+    let Some(id) = machine else { return records };
+    records
+        .into_iter()
+        .filter(|rec| rec.machine.as_deref() == Some(id) || serving == Some(rec.name.as_str()))
+        .collect()
 }
 
 /// Of one folder's RECORDS, oldest first: the one named SERVING, else the newest.

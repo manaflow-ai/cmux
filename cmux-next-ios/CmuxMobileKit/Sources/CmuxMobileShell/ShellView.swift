@@ -41,6 +41,9 @@ final class KeptModel<Model: AnyObject> {
         return made
     }
 
+    /// The kept model, if one was made.
+    var current: Model? { kept }
+
     func discard(cleanup: (Model) -> Void = { _ in }) {
         if let kept { cleanup(kept) }
         kept = nil
@@ -54,6 +57,11 @@ struct ShellView: View {
     @Environment(BillingModel.self) private var billing: BillingModel?
     @State private var shell: ShellModel
     @State private var inviteEmail = ""
+    /// Screen Sharing's DEV switch (``UnfinishedFeature/screenSharing``): a flip builds or ends the
+    /// service at once. Release builds ignore the stored value.
+    @AppStorage(UnfinishedFeature.screenSharing.switchKey) private var screenSharingSwitch = ""
+    /// WebRTC in the transport picker (hidden for v1): turned off while chosen, the link goes back to WireGuard.
+    @AppStorage(UnfinishedFeature.webrtcTransport.switchKey) private var webrtcSwitch = ""
     private let options: ShellLaunchOptions
     /// RootView's coordinator; it can arrive after the shell is built.
     private let live: LiveCoordinator?
@@ -87,6 +95,10 @@ struct ShellView: View {
                 store.macLinkStatus[mac.id] = phase.statusLine(macName: mac.name, block: block)
                 store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
             }
+            // A fixed path report for Settings → Transport → Connection and the DEV link overlay.
+            if auth.isMock, let demo = UserDefaults.standard.string(forKey: "cmux-mobile-link-report-demo") {
+                LinkOverlayHost.applyLaunchDemo(demo, to: store)
+            }
             #endif
             if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
@@ -111,6 +123,7 @@ struct ShellView: View {
         .ignoresSafeArea()
         #if DEBUG
         .modifier(BillingDemoSheet(billing: billing))
+        .modifier(LinkOverlayHost(store: shell.store))
         #endif
         .cmuxMobileToast($shell.toast)
         .modifier(LiveCallHost(shell: shell))
@@ -119,12 +132,6 @@ struct ShellView: View {
         }
         .sheet(item: $shell.cloudChats) { item in
             CloudChatsScreen(shell: shell, attention: item.attention)
-        }
-        .sheet(item: $shell.messagingChief) { subject in
-            ChiefMessageAboutSheet(subject: subject, sending: shell.sendingToChief) { text in shell.sendToChief(text, about: subject) }
-        }
-        .sheet(item: $shell.messagingChiefText) { draft in
-            ChiefMessageAboutSheet(subject: nil, initialText: draft.text, sending: shell.sendingToChief) { text in shell.sendToChief(text) }
         }
         .sheet(item: $shell.editingTeam) { team in
             TeamAppearanceEditor(team: team) { shell.saveAppearance($0, for: team) }
@@ -187,6 +194,9 @@ struct ShellView: View {
         .onChange(of: shell.lastOpenLocation) { _, location in
             shell.locationChanged(location)
         }
+        // The unfinished features' DEV switches apply live (UnfinishedFeature).
+        .onChange(of: screenSharingSwitch) { _, _ in shell.refreshScreenSharing() }
+        .onChange(of: webrtcSwitch) { _, _ in shell.settings.refreshOfferedTransport() }
         .modifier(WorkspaceDataObserver(shell: shell))
         .onChange(of: pushKinds, initial: true) { _, preferences in
             PushRegistration.shared.setPreferences(preferences)
@@ -199,8 +209,12 @@ struct ShellView: View {
             // On the model SwiftUI keeps (init also builds throwaway ones).
             FeedRouting.shared.openTerminal = { [weak shell] item in shell?.openTerminal(item) }
         }
-        .onChange(of: live.map(ObjectIdentifier.init)) { _, _ in
-            shell.attach(live: live)
+        // `initial`: on a cold launch RootView can build this view again after its coordinator arrived,
+        // with the kept model still attached to none (KeptModel builds it once, at the first creation);
+        // a change-only `onChange` never fired for the new view, so the shell stayed offline: no Agent
+        // Chats, terminals "Still connecting" (pair 1 over a real link, 2026-12-03).
+        .onChange(of: live.map(ObjectIdentifier.init), initial: true) { _, _ in
+            shell.follow(live: live)
             // A tapped notification that waited for the link (cold launch) opens now, or waits for its Mac's tree.
             if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
         }
@@ -208,12 +222,21 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            MainStallWatchdog.startPingLogIfRequested()
+            NewTabLiveProbe.attach(shell)
+            PhoneNavRig.attach(shell)
+            // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
+            MockStripMac.start(shell.store)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
             MockGroupsLiveTicker.runIfConfigured(store: shell.store)
+            // The stress fleet's chats come over acpmux's protocol from an in-app Mac (StressCodexMac).
+            StressCodexLink.install()
+            // `CMUX_MOBILE_STRESS_MOCK=N`: N workspaces of Codex chats, kept busy (Settings > Developer > Stress).
+            StressMockFleet.shared.seedFromEnvironment(into: shell.store)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
@@ -355,6 +378,14 @@ private struct LiveCallHost: ViewModifier {
     let shell: ShellModel
     private let call = ChiefLiveCall.shared
     private let voice = AgentVoiceMode.shared
+    /// Voice mode is hidden for v1 (UnfinishedFeature.voice): with no account installed there is no
+    /// voice button in either composer and nothing starts the voice bar. A flip installs or removes it.
+    @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
+
+    private var voiceAccountID: String? {
+        guard UnfinishedFeature.voice.isEnabled(stored: voiceSwitch), shell.auth.isSignedIn else { return nil }
+        return shell.auth.user?.id
+    }
 
     func body(content: Content) -> some View {
         content
@@ -385,14 +416,15 @@ private struct LiveCallHost: ViewModifier {
                 call.configure(store: shell.store, accountID: user?.id,
                                userName: user?.name.split(separator: " ").first.map(String.init))
                 ChiefCallLauncher.shared.handler = { [shell] chief in shell.callChief(chief) }
-                voice.install(accountID: user?.id)
+                voice.install(accountID: voiceAccountID)
                 voice.openKeySettings = { [shell] in shell.openChiefCallSettings() }
                 // One audio line at a time: voice mode ends a Chief call, a Chief call ends voice mode.
                 voice.endOtherAudio = { [call] in call.close() }
                 AgentChatLauncher.shared.handler = { [shell] prompt in shell.startAgentChat(prompt: prompt) }
-                ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messagingChief = subject }
-                ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messagingChiefText = ChiefTextDraft(text: text) }
+                ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messageChief(about: subject) }
+                ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messageChief(text: text) }
             }
+            .onChange(of: voiceAccountID) { _, id in voice.install(accountID: id) }
             .onDisappear {
                 ChiefCallLauncher.shared.handler = nil
                 voice.install(accountID: nil)
