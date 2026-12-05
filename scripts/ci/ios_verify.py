@@ -898,6 +898,40 @@ def head_takes_slim(head: str) -> bool:
     return "slim) ui_slim=1" in git("show", f"{head}:{SIM_SCRIPT}", check=False)
 
 
+# The selection reads flows.json from the tree this tool runs from. The automatic run (--scripts-at) runs from
+# feat-cmux-next, but the simulator step runs HEAD's cmux-next-ios-sim.sh in HEAD's tree. When the base names a UI suite or
+# kit target that HEAD forked before, the step exits 2 before any test runs ("no UI test suite class X"). Every PR
+# behind the base went red for a test it never had: cmux#70879 at db9e026 lacked TerminalTUIDragScrollsTheAppUITests
+# (2026-12-01). So drop what HEAD's tree lacks, using the same checks the sim script runs: a UI suite is a `class X` in
+# cmux-next-ios/UITests, and a kit item's first part is a directory under CmuxMobileKit/Tests.
+UI_TESTS_DIR = "cmux-next-ios/UITests"
+KIT_TESTS_DIR = "cmux-next-ios/CmuxMobileKit/Tests"
+
+
+def head_suites(head: str) -> tuple[set[str] | None, set[str] | None]:
+    """HEAD's UI suite classes and kit test targets; None for a directory HEAD lacks (the sim script skips that check)."""
+    ui = kit = None
+    if git("rev-parse", "-q", "--verify", f"{head}:{UI_TESTS_DIR}", check=False):
+        out = git("grep", "-hE", r"^(final )?class [A-Za-z0-9_]+", head, "--", UI_TESTS_DIR, check=False)
+        ui = set(re.findall(r"^(?:final )?class ([A-Za-z0-9_]+)", out, re.M))
+    if git("rev-parse", "-q", "--verify", f"{head}:{KIT_TESTS_DIR}", check=False):
+        kit = set(git("ls-tree", "--name-only", f"{head}:{KIT_TESTS_DIR}", check=False).split())
+    return ui, kit
+
+
+def drop_absent_suites(selection: dict, head: str) -> list[str]:
+    """Remove from `selection` the ui and kit items HEAD's tree lacks; returns what was dropped."""
+    ui, kit = head_suites(head)
+    dropped = []
+    if ui is not None:
+        dropped += [f"ui={u}" for u in selection.get("ui", []) if u.split("/", 1)[0] not in ui]
+        selection["ui"] = [u for u in selection.get("ui", []) if u.split("/", 1)[0] in ui]
+    if kit is not None:
+        dropped += [f"only={k}" for k in selection.get("kit", []) if k.split("/", 1)[0] not in kit]
+        selection["kit"] = [k for k in selection.get("kit", []) if k.split("/", 1)[0] in kit]
+    return dropped
+
+
 # Where a flow's `scripts` run, and with which environment. By default the checkout this tool runs from (a person's
 # head checkout). --scripts-at puts them in another tree: the automatic run (.github/workflows/cmux-next-ios-verify-
 # auto.yml) runs this tool from the protected branch, so the head's scripts run in a worktree of the head, with no
@@ -1632,6 +1666,10 @@ def main(argv: list[str] | None = None) -> int:
     manifest = select_flows.load_manifest()
     changed = select_flows.changed_from_git(base_sha, head)
     selection = select_flows.select(manifest, changed, edited=select_flows.edited_flows(manifest, base_sha, head))
+    absent = drop_absent_suites(selection, head) if selection["ios"] else []
+    if absent:
+        print(f"ios verify: {head[:12]}'s tree lacks {', '.join(absent)}, which {view['baseRefName']}'s flows.json names "
+              "(the head forked before they were added): skipping them; merging the base runs them", file=sys.stderr, flush=True)
     steps = plan(selection, manifest["flows"], workers, a.pair_e2e, slim=head_takes_slim(head))
     if a.plan:
         print(json.dumps({"head": head, "ios": selection["ios"], "flows": selection["flows"],

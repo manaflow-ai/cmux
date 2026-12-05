@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """ios_verify refuses a --no-merge-base run whose head predates a base fix to the simulator tooling (cmux#62242 at
 964d43e3 lacked cmux#65147 and spent a 71 min Mac build before pair-e2e failed), and runs once the head has it."""
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -62,8 +64,83 @@ class StaleTooling(unittest.TestCase):
         self.assertLess(wf.index(branch), wf.index('[[ "$rc" -le 1 ]] ||'))
 
 
-if __name__ == "__main__":
-    unittest.main()
+# The head-suites check: ios_verify drops the UI suites and kit targets the head's tree lacks before planning,
+# because the automatic run reads feat-cmux-next's flows.json but runs the head's sim script, which exits 2 on a
+# suite the head has no class for (cmux#70879 at db9e026, TerminalTUIDragScrollsTheAppUITests, 2026-12-01).
+def suites_repo(files: dict[str, str]) -> tuple[Path, str]:
+    d = Path(tempfile.mkdtemp(prefix="head-suites-"))
+    run = lambda *a: subprocess.run(["git", "-C", str(d), *a], check=True, capture_output=True, text=True).stdout.strip()
+    run("init", "-q")
+    for path, body in files.items():
+        (d / path).parent.mkdir(parents=True, exist_ok=True)
+        (d / path).write_text(body)
+    run("add", "-A")
+    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "head")
+    return d, run("rev-parse", "HEAD")
+
+
+def git_in(d: Path):
+    def git(*args, check=True):
+        p = subprocess.run(["git", "-C", str(d), *args], capture_output=True, text=True)
+        if check and p.returncode:
+            raise subprocess.CalledProcessError(p.returncode, args)
+        return p.stdout.strip()
+    return git
+
+
+class HeadSuites(unittest.TestCase):
+    def selection(self):
+        return {"ios": True, "ui": ["KeyRowUITests", "TerminalTUIDragScrollsTheAppUITests/testDrag", "BaseUITests"],
+                "kit": ["CmuxMobileDesignCoreTests/TerminalScrollDefaultTests", "CmuxMobileNewTests"]}
+
+    def test_drops_suites_and_targets_the_head_lacks(self):
+        d, head = suites_repo({
+            "cmux-next-ios/UITests/KeyRow.swift": "final class KeyRowUITests: XCTestCase {}\n",
+            "cmux-next-ios/UITests/Base.swift": "class BaseUITests: XCTestCase {}\n",
+            "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileDesignCoreTests/A.swift": "struct TerminalScrollDefaultTests {}\n",
+        })
+        sel = self.selection()
+        with mock.patch.object(ios_verify, "git", git_in(d)):
+            dropped = ios_verify.drop_absent_suites(sel, head)
+        self.assertEqual(dropped, ["ui=TerminalTUIDragScrollsTheAppUITests/testDrag", "only=CmuxMobileNewTests"])
+        self.assertEqual(sel["ui"], ["KeyRowUITests", "BaseUITests"])
+        self.assertEqual(sel["kit"], ["CmuxMobileDesignCoreTests/TerminalScrollDefaultTests"])
+
+    def test_a_head_with_every_suite_keeps_the_selection(self):
+        d, head = suites_repo({
+            "cmux-next-ios/UITests/All.swift": "final class KeyRowUITests {}\nfinal class TerminalTUIDragScrollsTheAppUITests {}\n"
+                                               "class BaseUITests {}\n",
+            "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileDesignCoreTests/A.swift": "",
+            "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileNewTests/B.swift": "",
+        })
+        sel = self.selection()
+        with mock.patch.object(ios_verify, "git", git_in(d)):
+            self.assertEqual(ios_verify.drop_absent_suites(sel, head), [])
+        self.assertEqual(sel, self.selection())
+
+    def test_a_head_without_the_test_dirs_is_left_alone(self):
+        # The sim script skips both checks when the directory is missing, so nothing is dropped here either.
+        d, head = suites_repo({"README.md": "x\n"})
+        sel = self.selection()
+        with mock.patch.object(ios_verify, "git", git_in(d)):
+            self.assertEqual(ios_verify.drop_absent_suites(sel, head), [])
+        self.assertEqual(sel, self.selection())
+
+    def test_dirs_match_the_sim_script(self):
+        sim = (Path(__file__).resolve().parents[1] / ios_verify.SIM_SCRIPT).read_text()
+        self.assertIn(ios_verify.UI_TESTS_DIR, sim)
+        self.assertIn(ios_verify.KIT_TESTS_DIR, sim)
+
+    def test_this_tree_drops_nothing_its_own_manifest_names(self):
+        import json
+        import select_flows
+        root = Path(__file__).resolve().parents[1]
+        manifest = json.loads(select_flows.MANIFEST.read_text())
+        sel = {"ui": sorted({u for f in manifest["flows"] for u in f.get("ui", [])}),
+               "kit": sorted({k for f in manifest["flows"] for k in f.get("kit", [])})}
+        with mock.patch.object(ios_verify, "git", git_in(root)):
+            self.assertEqual(ios_verify.drop_absent_suites(sel, "HEAD"), [])
+
 
 
 LOOP = "scripts/ci/ios_verify.py"
@@ -146,3 +223,7 @@ class AutoRunsPastBaseOnlyHarnessChanges(unittest.TestCase):
         git = fake_git3({SIM: "old"}, {SIM: "old"}, {SIM: "new"})
         with mock.patch.object(ios_verify, "git", git), mock.patch.object(ios_verify, "SCRIPTS_AT", None):
             self.assertFalse(ios_verify.auto_tolerates("a" * 40, "origin/feat-cmux-next", [SIM]))
+
+
+if __name__ == "__main__":
+    unittest.main()
