@@ -472,16 +472,13 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         text = path.read_text(encoding="utf-8")
         self.assertRegex(text, r"(?m)^\s+schedule:\s*$")
         self.assertRegex(text, r'(?m)^\s+- cron: "7,37 \* \* \* \*"$')
-        self.assertIn("workflow_run:", text)
-        workflows = re.search(r"(?m)^\s+workflows: \[(.+)\]$", text)
-        self.assertIsNotNone(workflows, "workflow_run must name its workflows")
-        self.assertIn('"cmux-next"', workflows.group(1))
-        self.assertIn('"cmux-tui artifacts"', workflows.group(1))
-        self.assertRegex(text, r"(?m)^\s+branches: \[feat-cmux-next\]$")
-        self.assertRegex(text, r"(?m)^\s+types: \[completed\]$")
-        self.assertIn("github.event.workflow_run.event == 'push'", text)
+        # The simple design: the timer takes the tip and asks for it; no per-commit tree walk.
+        self.assertNotIn("workflow_run:", text)
+        self.assertNotIn("request-nightly-next.sh", text)
         self.assertIn("workflow_dispatch:", text)
-        self.assertIn("scripts/cmux-next/request-nightly-next.sh --tree-ready", text)
+        self.assertIn("heads/feat-cmux-next", text)
+        self.assertIn("promote_nightly_next_sha=", text)
+        self.assertIn("--exit-status", text)
         self.assertIn("cancel-in-progress: false", text)
 
     def test_no_workflow_reads_the_retired_decide_runner_variable(self) -> None:
