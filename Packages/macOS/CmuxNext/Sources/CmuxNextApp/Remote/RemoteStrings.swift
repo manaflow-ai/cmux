@@ -15,6 +15,7 @@ enum RemoteStrings {
     static var agentTabElsewhereUnknown: String { String(localized: "remote.agentTab.elsewhereUnknown", defaultValue: "This chat runs on another Mac", table: "Remote", bundle: .module.inAppLanguage) }
     static var placeholderConnect: String { String(localized: "remote.terminal.connect", defaultValue: "Connect", table: "Remote", bundle: .module.inAppLanguage) }
     static var placeholderNoSnapshot: String { String(localized: "remote.terminal.noSnapshot", defaultValue: "No saved screen", table: "Remote", bundle: .module.inAppLanguage) }
+    static var newLocalTerminalNotHere: String { String(localized: "remote.terminal.newLocalNotHere", defaultValue: "New Terminal already opens on this Mac here.", table: "Remote", bundle: .module.inAppLanguage) }
     static func terminalOn(_ machine: String) -> String { String(format: String(localized: "remote.terminal.title", defaultValue: "Terminal on %@", table: "Remote", bundle: .module.inAppLanguage), machine) }
     static var moveTabAcrossMachines: String { String(localized: "remote.tab.cannotMoveAcrossMachines", defaultValue: "Chief, conversation and app tabs cannot move to a workspace on another machine.", table: "Remote", bundle: .module.inAppLanguage) }
     static func openRemoteHostNotFound(_ host: String) -> String { String(format: String(localized: "remote.openRemote.hostNotFound", defaultValue: "No machine named %@ is added. Add it first, or check the name.", table: "Remote", bundle: .module.inAppLanguage), host) }
