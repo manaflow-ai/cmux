@@ -71,11 +71,33 @@ extension CmuxTopProcessSnapshot {
         return scopeCacheKey(from: process) == expectedCacheKey
     }
 
+    /// Decodes only the four environment entries that can carry a scope, and
+    /// argv only when it could be the cmux CLI's hook form: nothing else in a
+    /// process's argv or environment changes its scope, and decoding all of it
+    /// cost more than the rest of the scope probe.
     static func cmuxScope(fromKernProcArgs bytes: [UInt8]) -> CmuxTopProcessScope? {
-        guard let process = processArgumentsAndEnvironment(fromKernProcArgs: bytes) else {
-            return nil
-        }
-        return cmuxScope(arguments: process.arguments, environment: process.environment)
+        guard let layout = KernProcArgsLayout(bytes) else { return nil }
+        let environment = layout.decodedEnvironment(entryPrefixes: cmuxScopeEnvironmentEntries)
+        let arguments = argumentsMayNameCmux(layout) ? layout.decodedArguments() : []
+        return cmuxScope(arguments: arguments, environment: environment)
+    }
+
+    private static let cmuxScopeEnvironmentEntries = ["CMUX_WORKSPACE_ID", "CMUX_TAB_ID", "CMUX_SURFACE_ID", "CMUX_PANEL_ID"]
+        .map { Array("\($0)=".utf8) }
+
+    /// A cheap superset of what `containsSubcommandPath` accepts: the hook
+    /// form needs at least four arguments, the first one naming the cmux CLI.
+    private static func argumentsMayNameCmux(_ layout: KernProcArgsLayout) -> Bool {
+        guard layout.argumentRanges.count >= 4 else { return false }
+        let decodable = layout.argumentRanges.lazy.compactMap { String(bytes: layout.bytes[$0], encoding: .utf8) }
+        guard let first = decodable.first else { return false }
+        return namesCmuxExecutable(first)
+    }
+
+    /// Resolves a relative path against this process's working directory, as
+    /// `URL(fileURLWithPath:)` does, so "." names cmux inside a cmux directory.
+    private static func namesCmuxExecutable(_ argument: String) -> Bool {
+        URL(fileURLWithPath: argument).lastPathComponent.lowercased() == "cmux"
     }
 
     static func cmuxScope(arguments: [String], environment: [String: String]) -> CmuxTopProcessScope? {
@@ -115,11 +137,8 @@ extension CmuxTopProcessSnapshot {
 
     private static func containsSubcommandPath(_ path: [String], in arguments: [String]) -> Bool {
         let normalizedPath = path.map { $0.lowercased() }
-        guard !normalizedPath.isEmpty, arguments.count >= normalizedPath.count + 1 else { return false }
-        let executableName = URL(fileURLWithPath: arguments[0])
-            .lastPathComponent
-            .lowercased()
-        guard executableName == "cmux" else { return false }
+        guard !normalizedPath.isEmpty, arguments.count >= normalizedPath.count + 1,
+              namesCmuxExecutable(arguments[0]) else { return false }
         let subcommands = arguments
             .dropFirst()
             .prefix(normalizedPath.count)
