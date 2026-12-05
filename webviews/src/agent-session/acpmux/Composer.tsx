@@ -3015,6 +3015,8 @@ function ComposerFrame({
     if (shell) return;
     if (mentionAt) return mentions[mentionSelected] ? pickMention(mentions[mentionSelected]) : undefined;
     if (emoji.pickSelected()) return;
+    // An empty prompt's Return steers a queued prompt here too (steerQueuedOnReturn): an input method's Return is a Return.
+    if (!open && !onOpenInWindow && steerQueuedOnReturn({ preventDefault() {} })) return;
     if (returnSends()) return void sendOnReturn({ preventDefault() {} });
     if (matches.length > 0) pick(matches[selected].command);
   };

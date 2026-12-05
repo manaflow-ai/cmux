@@ -151,7 +151,8 @@ async function returnOn(
     typed = "",
     answer = true,
     dictation,
-  }: { presses?: number; held?: boolean; typed?: string; answer?: boolean; dictation?: Dictation } = {},
+    ime = false,
+  }: { presses?: number; held?: boolean; typed?: string; answer?: boolean; dictation?: Dictation; ime?: boolean } = {},
 ) {
   const edits: [string, QueueEdit][] = [];
   const sends: string[] = [];
@@ -172,14 +173,15 @@ async function returnOn(
   const field = host.querySelector<HTMLElement>("[role=combobox]")!;
   for (let press = 0; press < presses; press++) {
     await act(async () => {
-      field.dispatchEvent(
-        new window.KeyboardEvent("keydown", {
-          key: "Enter",
-          repeat: held && press > 0,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      const key = new window.KeyboardEvent("keydown", {
+        key: "Enter",
+        repeat: held && press > 0,
+        bubbles: true,
+        cancelable: true,
+      });
+      // An input method's (or Dictation's) Return reaches the page as keyCode 229 (MarkdownField `onReturnInput`).
+      if (ime) Object.defineProperty(key, "keyCode", { value: 229 });
+      field.dispatchEvent(key);
     });
   }
   return { edits, sends };
@@ -312,4 +314,13 @@ test("Return while dictating ends the dictation instead of steering a queued pro
 test("Return never steers for an agent that cannot steer: its queued prompt waits for the turn's end", async () => {
   const { edits } = await returnOn(started({ isWorking: true, queue: queue({ id: "p-1", prompt: "Use the cache" }) }));
   expect(edits).toEqual([]);
+});
+
+test("an input method's Return (keyCode 229) on an empty prompt steers the first queued prompt too", async () => {
+  const { edits, sends } = await returnOn(
+    steering({ isWorking: true, queue: queue({ id: "p-1", prompt: "Use the cache" }) }),
+    { ime: true },
+  );
+  expect(edits).toEqual([["p-1", { op: "send_now" }]]);
+  expect(sends).toEqual([]);
 });
