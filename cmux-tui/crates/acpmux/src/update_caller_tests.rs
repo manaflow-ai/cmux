@@ -106,3 +106,51 @@ fn a_pushed_restarts_ledger_row_is_written_by_the_hosts_shell() {
     assert_eq!(row["who"], "host-a host update (session s1)");
     assert_eq!(row["why"], "from b1-old to b2-new");
 }
+
+/// The app's updater runs `cmux acp machine update-caller --tool "app updater"` before Sparkle
+/// replaces the bundle's `acpmux`; Chief's install.sh writes the same record by hand (sorted keys,
+/// a null session). The swap names it.
+#[test]
+fn the_apps_updater_record_names_the_caller_in_the_swap_line() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join(CALLER_FILE),
+        "{\"from\":\"101\",\"host\":\"mac-a\",\"session\":null,\"to\":\"102\",\"tool\":\"app updater\"}\n",
+    )
+    .unwrap();
+    let caller = read(home.path(), SystemTime::now()).expect("a fresh app record is read");
+    assert_eq!(swap_note(Some(&caller)), "asked by mac-a app updater, from 101 to 102");
+}
+
+/// `update-caller` writes the build's home and each Chief's acpmux home, once each, owner-only;
+/// the swap in any of them names the app updater.
+#[test]
+#[cfg(unix)]
+fn update_caller_stamps_every_acpmux_home_the_swap_reads() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let user = tempfile::tempdir().unwrap();
+    let own = user.path().join("own");
+    let chiefs = user.path().join("chiefs");
+    let chief = chiefs.join("brain/acpmux");
+    std::fs::create_dir_all(&chief).unwrap();
+    std::fs::create_dir_all(chiefs.join("no-acpmux")).unwrap();
+    assert_eq!(homes(&own, Some(&chiefs)), vec![own.clone(), chief.clone()]);
+    assert_eq!(homes(&chief, Some(&chiefs)), vec![chief.clone()], "each home once");
+    let caller = UpdateCaller {
+        host: "mac-a".into(),
+        tool: "app updater".into(),
+        from: Some("101".into()),
+        to: Some("102".into()),
+        ..Default::default()
+    };
+    let file = user.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let written = write_homes(&caller, &[own.clone(), file.join("acpmux"), chief.clone()]);
+    assert_eq!(written, vec![own.clone(), chief.clone()], "an unwritable home is skipped");
+    for home in [own, chief] {
+        let mode = std::fs::metadata(home.join(CALLER_FILE)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let read = read(&home, SystemTime::now()).expect("the swap reads the record");
+        assert_eq!(swap_note(Some(&read)), "asked by mac-a app updater, from 101 to 102");
+    }
+}
