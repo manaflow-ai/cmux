@@ -3,6 +3,7 @@ import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from ".
 import { useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { environmentForStart } from "../cloudEnvironmentChoice";
+import { cloudCatalogHost } from "../cloudV2Catalog";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
@@ -163,7 +164,10 @@ export function CloudOptionsMenu({
             <SnapshotSection
               {...section}
               team={value.team}
-              load={(team) => call("cloud.snapshot.list", team ? { team } : {})}
+              // The app's host unless Cloud v2 answers the list (cloudV2Catalog.ts); a caller's own `call` stays.
+              load={(team) =>
+                (call === postNative ? cloudCatalogHost : call)("cloud.snapshot.list", team ? { team } : {})
+              }
               onLoaded={setSnapshots}
               onOpenSetup={() => {
                 setOpen(false);

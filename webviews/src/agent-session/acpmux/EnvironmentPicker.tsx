@@ -34,6 +34,7 @@ import {
   environmentPickable,
 } from "./environments";
 import { isCloudMachineRow, retryCloudMachines, useCloudPlan } from "./cloudMachines";
+import { setCloudV2MachinePick } from "./cloudV2Machines";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend } from "./cloudPlans";
 import { cloudGate } from "./cloudGate";
 import { settingsLink } from "./links";
@@ -439,8 +440,8 @@ export function EnvironmentPicker({
     () => new Map(shown.map((environment, index) => [environment.id, { environment, index }])),
     [shown],
   );
-  // The list is two rows, as Codex's "Where should this chat run?" (Leo, 2026-10-31: "JUST A LITTLE
-  // CLOUD ICON OR FUCKING THE SELECTION", then "we ideally also can just hide the machines too and
+  // The list is two rows, as Codex's "Where should this chat run?" (Leo, 2026-10-31: "Just a little
+  // cloud icon or the selection", then "we ideally also can just hide the machines too and
   // it's just a cloud button"): This Mac and Cloud. No machine list, no section headers and no
   // second lines. A new chat also has Other devices after Cloud (Austin, 2026-11-12, changing that
   // ruling: "Other devices" with a count and a chevron, as another product's "Run on" menu has it),
@@ -860,6 +861,8 @@ export function EnvironmentPicker({
       focusPrompt();
       return;
     }
+    // Cloud itself is a new machine: a Cloud v2 machine picked before is no longer the start's.
+    if (value === CLOUD_ONLY || value === CLOUD_RUN) setCloudV2MachinePick(undefined);
     if (value === CLOUD_ONLY) {
       if (cloudHeld()) return;
       if (autoPicked) auto?.onPick(false);

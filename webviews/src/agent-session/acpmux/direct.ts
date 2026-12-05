@@ -178,6 +178,7 @@ import { acpmuxPerf, type PerfTransport } from "./perf";
 import { actionTrace, FRAME_FLOOR_US, LOCAL_ROUND_TRIP_FLOOR_US, traceparentOf } from "./actionTrace";
 import { BUSY_TRIES, busyDelay, RequestBudget, waitsForSlot } from "./requestBudget";
 import { translate } from "./i18n";
+import { actionRefusal } from "./actionRefusal";
 import { bgDoneNotice, bgDoneStarted } from "./conversation/bgDoneNotice";
 import { approvePlan, clearPlanScope, editPaths, rememberPlanEdit } from "./planScopeDriftStore";
 import { OFFER_RESULT, offersShown } from "./offer/offersShown";
@@ -257,7 +258,7 @@ import { AskTracker, pendingReader, SIDE_SESSION_METHOD } from "./needsYou/asks"
 import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
-import { cloudV2Meta, type CloudV2Meta } from "./cloudV2";
+import { cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
@@ -267,7 +268,7 @@ import { handoffPromptId, namesHandoffTurn, TURN_WAIT_MS } from "./cloudHandoffT
 import { sendDrawsBeforeAsks } from "./sendDrawsFirst.experiment";
 import { STALL_CHECK_MS, type StallCause, quietDelay, stallLine, stallTiming } from "./stallLog";
 import { hostTurn, hostTurnState } from "./hostTurnState";
-import { bridgedWatch, terminalWatch } from "./watchBannerModel";
+import { bridgedWatch, heldByTerminal, terminalWatch } from "./watchBannerModel";
 import type { PlanBuildReply, PlanBuildTarget, PlanCompareReply } from "./permissions/planBuild";
 import {
   MEMORY_OFFER,
@@ -659,6 +660,10 @@ type PromptIndexRead = {
 /// Prompt index read deadline; a peer's is 30 s (`peer_forward.rs`).
 /// `handoffAhead` ask expiry: its send follows at once, so older ones never came.
 const HANDOFF_AHEAD_KEEP_MS = 10_000;
+/// How long a chat waits to run its conversation again after it asked the app to take it back from a terminal
+/// (`takeOver`): acpmux gives the terminal's agent 8 s to save and exit (`hub/terminal_owner.rs`), then the
+/// chat's own agent starts and loads the conversation.
+const HELD_TAKE_BACK_MS = 25_000;
 const PROMPT_INDEX_DEADLINE_MS = 35_000;
 /// Failed read back-off × reads, capped: a card open on a pending tick keeps asking (threadMinimap/indexRetry.ts).
 const PROMPT_INDEX_RETRY_MS = 2_000;
@@ -954,7 +959,7 @@ function strayedFrom(watch: AttachWatch, replyOf?: unknown): boolean {
   );
 }
 /// One bounded page per older read, shown on arrival so long turns never block (Leo
-/// 2026-10-29: "I can't fucking scroll up past the current fucking turn after restarting").
+/// 2026-10-29: "I can't scroll up past the current turn after restarting").
 /// `readOlderAhead` serves repeats; `readWindow` lands whole.
 const OLDER_PAGES_PER_ASK = 1;
 /// The most big pages (OLDER_PAGE_BYTES) an older ask reads to bring a cut turn whole (`fetchOlder`):
@@ -4606,7 +4611,7 @@ export class AcpmuxDirectClient {
     // A chat drawn from the row store: its attach is the hold, which streams no transcript record
     // (rows/holdKinds.ts), so `lastSeq` stays where the attach left it and every record the turn
     // writes reads as missed. Reconnecting rebuilt the whole chat, again each quiet check, show or
-    // slow send (Leo, 2026-11-30: "keeps bouncing fucking reloading the entire fucking stack ovf
+    // slow send (Leo, 2026-11-30: "keeps bouncing reloading the entire stack ovf
     // messages above"). The store's own sub says when it ends (`chatRows.fell`).
     if (this.chatRows.holds(sessionId)) return done?.(false);
     const paneSeq = this.lastSeq;
@@ -4823,7 +4828,7 @@ export class AcpmuxDirectClient {
 
   /// Early attach's row (`askEarly`) when it beats the list for this chat and machine: the open
   /// skips the list. Busy acpmux paces it (hub/list_guard.rs, up to 15 s): cold opens waited 3-30 s
-  /// on a sub-second attach (Leo, 2026-10-30: "WHY DID IT TAKE 30 FUCKING SECONDS TO LOAD YOUR CHAT").
+  /// on a sub-second attach (Leo, 2026-10-30: "Why did it take 30 seconds to load your chat").
   /// List settles after (`listAfterOpen`). Undefined: list first or attach failed/mismatched.
   /// Remote wires wait for the list (`tab`).
   private async attachedBeforeList(early: EarlyAttach, listRead: Promise<unknown>): Promise<Session | undefined> {
@@ -11970,6 +11975,7 @@ export class AcpmuxDirectClient {
   }
 
   private emit(connection = this.socket?.readyState === WebSocket.OPEN ? "connected" : "disconnected"): void {
+    for (const check of this.runWaits) check();
     // A hidden page can't paint: keep only the newest reason; showChanged() emits once visible.
     // Covers direct emits and emitInFrame(). A replay draws only on `seekReplay`.
     if (!pageShown() && !this.replayMode) {
@@ -12117,6 +12123,7 @@ export class AcpmuxDirectClient {
           // Resumed by terminalMoveRow.ts.
           ...(text(summary.agentSessionId) ? { agentSessionId: text(summary.agentSessionId) } : {}),
           ...(bridgedWatch(summary) ? { bridged: true } : {}),
+          ...(heldByTerminal(summary) ? { held: true } : {}),
           ...(terminalWatch(summary) ? { terminal: true } : {}),
           ...(Array.isArray(summary.mcpServers) ? { mcpServers: summary.mcpServers } : {}),
           ...(limits ? { subsessionLimits: limits } : {}),
@@ -16370,6 +16377,29 @@ export class AcpmuxDirectClient {
   async takeOver(ifLive?: "fork" | "open"): Promise<boolean> {
     const sessionId = this.selectedSessionId;
     if (!sessionId) return false;
+    // A terminal holds this chat's own conversation (`heldByTerminal`): one process at a time runs it, and only
+    // the app can end the terminal's agent, so the app's Toggle Terminal and Chat takes it back (`heldTakeBack`).
+    // The chat runs it once acpmux says so; while the app asks about a turn the terminal still runs, it does not.
+    const own = this.summary?.sessionId === sessionId ? this.summary : undefined;
+    const held = heldByTerminal(own);
+    // A terminal of this app runs the conversation this chat follows (Claude Code, Codex: `terminalRunsHere`):
+    // the app ends that terminal's agent, with the person's word for a turn that cuts, and the chat takes over
+    // with no second process on the conversation. Any other watched conversation keeps acpmux's own take over.
+    const here =
+      !held && !ifLive && !!this.heldTakeBack && !!text(own?.watching) && !bridgedWatch(own)
+        ? (await this.terminalRunsHere?.().catch(() => false)) === true
+        : false;
+    if (here && this.selectedSessionId !== sessionId) return false;
+    if ((held || here) && !ifLive && this.heldTakeBack) {
+      try {
+        await this.heldTakeBack(sessionId);
+      } catch (error) {
+        // retry-prompt-ok: taking a conversation back from its terminal is the person's choice.
+        this.transient(actionRefusal(error) ?? knownRefusalText(error) ?? translate("watch.takeOverFailed"), "error");
+        return false;
+      }
+      return this.untilRuns(sessionId, HELD_TAKE_BACK_MS);
+    }
     const live = this.liveTakeOverFor === sessionId ? this.liveTakeOver : undefined;
     if (ifLive && (!live || (ifLive === "fork" && !live.canFork))) return false;
     this.liveTakeOver = undefined;
@@ -16399,6 +16429,32 @@ export class AcpmuxDirectClient {
       this.transient(knownRefusalText(error) ?? translate("watch.takeOverFailed"), "error");
       return false;
     }
+  }
+  /// Asks the app for the conversation a terminal holds (set by the pane: `action.run` of Toggle Terminal and Chat
+  /// with `mode: "chat"`). It rejects with the app's refusal. Unset (a test, no app): acpmux's own take over.
+  heldTakeBack: ((sessionId: string) => Promise<unknown>) | undefined;
+  /// Whether a terminal of this app runs the conversation the chat follows (set by the pane: the app's
+  /// `pane.tabState` `terminalRuns`). Unset (a test, no app): none does.
+  terminalRunsHere: (() => Promise<boolean>) | undefined;
+  /// The waits of `untilRuns`, each asked again at every change (`emit`).
+  private runWaits = new Set<() => void>();
+  /// Resolves true once chat `sessionId`, shown here, runs its own conversation (it watches none), and false
+  /// when the pane shows another chat, closes, or `ms` passed.
+  private untilRuns(sessionId: string, ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const done = (runs: boolean) => {
+        clearTimeout(timer);
+        this.runWaits.delete(check);
+        resolve(runs);
+      };
+      const check = () => {
+        if (this.closed || this.selectedSessionId !== sessionId) return done(false);
+        if (this.summary?.sessionId === sessionId && !this.summary.watching) done(true);
+      };
+      const timer = setTimeout(() => done(false), ms);
+      this.runWaits.add(check);
+      check();
+    });
   }
   /// Continue in New Chat, View Only's way on (Leo 2026-10-19: viewing never blocks starting a
   /// session). Claude Code forks the watched conversation; Codex, unforkable while another app runs
@@ -16792,7 +16848,7 @@ export class AcpmuxDirectClient {
   }
   /// A pick of another harness's model (forkHold.ts; Leo 2026-11-11: "if i switch to a
   /// different model in a chat, it should just be able to seamlesly within the same pane do stuff
-  /// and stop asking so much bullshit"): acpmux forks the open chat as now onto `harness`, started
+  /// and stop asking so much nonsense"): acpmux forks the open chat as now onto `harness`, started
   /// on `model` (caller sets effort after), history shown by reference and carried with the first
   /// prompt (`acp.session.fork {live, harness}`); this pane opens the fork in place, no review, no
   /// tab. Resolves the fork's id once selected; rejects with acpmux's reason, or if the reader opened
@@ -17080,6 +17136,31 @@ export class AcpmuxDirectClient {
     } finally {
       this.discard(sessionId);
     }
+  }
+  /// Whether Cloud let chat `sessionId`'s start in (cloudV2.ts `cloudV2Admission`): the bridge says so on the chat
+  /// as soon as it asked Cloud's plan gates, before anything else of the start. The refusal, or undefined once it
+  /// is let in, the chat has gone, or `waitMs` is over (the chat then says what happened, as before). Read from
+  /// the journal: needs no gesture.
+  async cloudV2Admitted(sessionId: string, waitMs = 8000): Promise<CloudV2Refusal | undefined> {
+    for (const end = Date.now() + waitMs; Date.now() < end && !this.closed;) {
+      const page = await this.typed("_acpmux/events", {
+        sessionId,
+        beforeSeq: Number.MAX_SAFE_INTEGER,
+        limit: 8,
+        kinds: [SESSION_INFO_KIND],
+      }).catch(() => null);
+      if (page === null) return undefined;
+      // Newest first: a refusal stands until the chat's next prompt, so the latest word is the answer.
+      const said = records(page?.events)
+        .map((event) => ({ seq: Number(event.seq) || 0, meta: cloudV2Meta(sessionUpdate(event)?._meta) }))
+        .sort((left, right) => right.seq - left.seq)
+        .map((entry) => cloudV2Admission(entry.meta))
+        .find((entry) => entry !== undefined);
+      if (said === true) return undefined;
+      if (said) return said;
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+    return undefined;
   }
   /// Asks Cloud v2's bridge with no chat on screen (cloudV2GitHub.ts: the repository picker): a session of
   /// `harness` nobody sees, the one option, the bridge's whole answer, and the session ended. The ticket is taken

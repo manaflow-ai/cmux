@@ -11,8 +11,8 @@ import CmuxTheme
 import Foundation
 import Testing
 
-/// Leo 2026-11-21: "hey speaking of this screen sharing, we need far better ui/ux for our shit! our screen shared scren
-/// look slike ass...". An agent's `cmux tab screenshot` of a share that failed ("The connection to Studio Mac mini
+/// Leo 2026-11-21: "hey speaking of this screen sharing, we need far better ui/ux for our stuff! our screen shared scren
+/// look slike bad...". An agent's `cmux tab screenshot` of a share that failed ("The connection to Studio Mac mini
 /// failed: the secure handshake timed out") was one flat gray image: the masked capture covered the whole Mac Screen
 /// tab, its Couldn't connect card and Try Again included. Here the real pane, in a tab of the Mac Screen page, fails
 /// through the link's own `ended` line (``MacScreenSession/linkEnded(_:)``, which the hub hears as a failed stream), and
