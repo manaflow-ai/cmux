@@ -19,7 +19,12 @@ import Testing
 /// its clip; every point that two panes draw is a fault. A pane that a gate of the motion hides then draws nothing, and
 /// a pane that shows with less than no room is a fault (`PaneCommitMotionTests+OnePictureRoom`).
 extension PaneCommitMotionTests {
-    // An animation's act (`pane.commit.N.position`: `pane.commit.N`) is `act(of:)`, in PaneCommitMotionTests+ArriveMask.
+    /// The act of a motion key `pane.commit.<serial>.<key path>`: `pane.commit.<serial>`. Nil for another key.
+    static func act(of key: String) -> String? {
+        let parts = key.split(separator: ".", maxSplits: 3)
+        guard parts.count >= 3, parts[0] == "pane", parts[1] == "commit", Int(parts[2]) != nil else { return nil }
+        return parts[0...2].joined(separator: ".")
+    }
 
     /// The part of its way that `animation` has gone `time` seconds after its start: a spring from rest on its own mass,
     /// stiffness and damping, at its end from its duration on; another animation goes in a straight line.
