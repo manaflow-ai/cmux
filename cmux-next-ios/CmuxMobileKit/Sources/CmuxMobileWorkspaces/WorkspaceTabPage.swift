@@ -29,6 +29,11 @@ struct WorkspaceTabPage: View {
                     source.remember(context.safeAreaInsets, pageSize: context.pageSize)
                     source.pageAppeared(tabID)
                 }
+                // Cards follow the page's insets when they change with no page appearing (iPhone
+                // Duo folded or unfolded, its side bar moving to the other edge).
+                .onChange(of: context.safeAreaInsets) { _, insets in
+                    source.remember(insets, pageSize: context.pageSize)
+                }
         }
     }
 
@@ -87,6 +92,7 @@ struct WorkspaceTabPage: View {
             } else {
                 BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
                             reportScroll: { context.reportScroll(fingerDelta: $0) })
+                    .browserPageSideInsets(insets)
             }
         case .simulator:
             if let model = source.simulator(tab) {

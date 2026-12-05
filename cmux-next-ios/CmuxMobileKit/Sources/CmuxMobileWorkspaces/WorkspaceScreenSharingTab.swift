@@ -94,10 +94,16 @@ struct ScreenSharingTabPage: View {
                 ScreenSharingPage(service: service)
                     .contentMargins(.top, context.safeAreaInsets.top, for: .scrollContent)
                     .contentMargins(.bottom, context.safeAreaInsets.bottom, for: .scrollContent)
+                    // Between the screen's side insets (iPhone Duo's vertical bar). Padding, not side
+                    // content margins: those would replace the list's own (none on other iPhones).
+                    .padding(.leading, context.safeAreaInsets.leading)
+                    .padding(.trailing, context.safeAreaInsets.trailing)
             } else {
                 Text("Sign in to cmux to share your Mac's screen.")
                     .font(theme.type.rowSubtitle).foregroundStyle(theme.colors.label2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.leading, context.safeAreaInsets.leading)
+                    .padding(.trailing, context.safeAreaInsets.trailing)
             }
         }
         .background(theme.colors.bg.color.ignoresSafeArea())
