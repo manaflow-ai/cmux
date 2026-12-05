@@ -271,8 +271,9 @@ extension PaneCommitMotion {
     /// they take its own move: the ring its origin and size, the ring's layers and the clip their size. Each of those
     /// layers that the moves together make narrower than nothing hides until it has room. After the clip's own move.
     /// The parts of the clip's rounded mask (``roundMovingClip(of:_:)``) take them as they take the clip's own move: else
-    /// the content ends short of the drawn edge, or its rounded corners are past the clip's edge and show square. Each
-    /// part hides as those layers do: a part shorter or narrower than the clip goes below no size while the clip shows.
+    /// the content ends short of the drawn edge, or its rounded corners are past the clip's edge and show square. The
+    /// area's part hides as those layers do. The bands need none: one below no size has a hidden clip, or a clip shorter
+    /// than its header and footer, whose square bands cover all of it with no rounded corner shown; a part only adds.
     func followOnRingAndClip(of change: Change) {
         guard change.comes, let layer = change.host.layer else { return }
         let acts = Self.inFlight(on: layer, current: serial)
@@ -293,7 +294,7 @@ extension PaneCommitMotion {
             follow(edges, on: parts[2], origin: CGPoint(x: 0, y: size.height), size: CGSize(width: size.width, height: 0))
             follow(edges, on: parts[3], origin: .zero, size: CGSize(width: 0, height: size.height))
         }
-        let shapes = (ring.map { [$0] + ($0.sublayers ?? []) } ?? []) + (clip.map { [$0] } ?? []) + (parts ?? [])
+        let shapes = (ring.map { [$0] + ($0.sublayers ?? []) } ?? []) + (clip.map { [$0] } ?? []) + (parts.map { [$0[0]] } ?? [])
         for each in [layer] + shapes { hideWhileNarrowerThanNothing(each) }
     }
 
