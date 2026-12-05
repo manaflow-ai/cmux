@@ -176,6 +176,107 @@ class SkewTests(unittest.TestCase):
         code, out = self.run_gate(base)
         self.assertEqual(code, 0, out)
 
+    def gate_allow(self, **counts: int) -> str:
+        return json.dumps({"gates": {path.replace("__", "/").replace("_DOT_", "."): {"count": n}
+                                     for path, n in counts.items()}})
+
+    def test_a_new_version_equality_gate_fails(self) -> None:
+        # RFD 0246 rule 2: `peer != PROTOCOL_VERSION` refuses every peer one version off.
+        base = self.base(strips=True)
+        self.repo.commit({"cmux-tui/crates/x/src/hello.rs":
+                          "fn ok(h: &Hello) -> bool {\n    h.version != crate::proto::PROTOCOL_VERSION\n}\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("cmux-tui/crates/x/src/hello.rs: 1 protocol-version equality gate(s), 0 allowed", out)
+        self.assertIn("hello.rs:2", out)
+
+    def test_typescript_strict_equality_on_a_protocol_constant_fails(self) -> None:
+        base = self.base(strips=True)
+        self.repo.commit({"workers/presence/src/hello.ts": "if (value.v !== CONTROL_PROTOCOL_VERSION) return false;\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("workers/presence/src/hello.ts: 1 protocol-version equality gate", out)
+
+    def test_names_that_only_contain_proto_and_ranges_pass(self) -> None:
+        base = self.base(strips=True)
+        self.repo.commit({"cmux-tui/crates/x/src/net.rs":
+                          "if level == libc::IPPROTO_IP {}\n"
+                          "if status != StatusCode::SWITCHING_PROTOCOLS {}\n"
+                          "if p.trim() == HUB_SUBPROTOCOL {}\n"
+                          "if value == PROTOCOL_NAME {}\n"
+                          "let one = PROTOCOL_MIN == PROTOCOL_MAX;\n"
+                          "if (PROTOCOL_MIN..=PROTOCOL_MAX).contains(&peer) {}\n"
+                          "if peer >= PROTOCOL_MIN {}\n"
+                          "// a peer whose version != PROTOCOL is refused today\n",
+                          "cmux-tui/crates/x/src/hello_tests.rs": "assert!(v != PROTOCOL);\n",
+                          "cmux-tui/crates/x/src/wire.rs":
+                          "fn f() {}\n#[cfg(test)]\nmod tests {\n    fn g(v: u32) -> bool { v == PROTOCOL }\n}\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 0, out)
+
+    def test_a_same_build_child_says_why_and_passes(self) -> None:
+        base = self.base(strips=True)
+        self.repo.commit({"Native/Side/src/server.rs":
+                          "// compat: same-build spawned from the app bundle, never outlives it\n"
+                          "if request.version != PROTOCOL_VERSION {}\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 0, out)
+
+    def test_an_allowlisted_gate_passes_and_the_allowlist_only_shrinks(self) -> None:
+        gated = "if v != PROTOCOL {}\nif w != PROTOCOL {}\n"
+        base = self.repo.commit({skew.POLICY: policy(), skew.PARAMS_RS: STRIP, PAGE: 'send("_acpmux/attach")',
+                                 "cmux-tui/crates/x/src/wire.rs": gated,
+                                 skew.GATES_ALLOWLIST: self.gate_allow(**{"cmux-tui__crates__x__src__wire_DOT_rs": 2})})
+        # Touching the file without adding a gate passes.
+        self.repo.commit({"cmux-tui/crates/x/src/wire.rs": "// header\n" + gated})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 0, out)
+        # A third gate in the same file fails.
+        self.repo.commit({"cmux-tui/crates/x/src/wire.rs": gated + "if z == PROTOCOL {}\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("3 protocol-version equality gate(s), 2 allowed", out)
+        # Burning one down without lowering the count fails, naming the new count.
+        self.repo.commit({"cmux-tui/crates/x/src/wire.rs": "if v != PROTOCOL {}\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("allows 2 version gate(s), 1 left; lower it to 1", out)
+        # Lowered: passes.
+        self.repo.commit({skew.GATES_ALLOWLIST: self.gate_allow(**{"cmux-tui__crates__x__src__wire_DOT_rs": 1})})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 0, out)
+        # Raising the allowlist (even for an untouched file) fails.
+        mid = self.repo.git("rev-parse", "HEAD")
+        self.repo.commit({skew.GATES_ALLOWLIST: self.gate_allow(**{"cmux-tui__crates__x__src__wire_DOT_rs": 1,
+                                                                    "web__a_DOT_ts": 1}),
+                          "web/a.ts": "if (x === PROTOCOL) {}\n"})
+        code, out = self.run_gate(mid)
+        self.assertEqual(code, 1, out)
+        self.assertIn("the allowlist only shrinks", out)
+        # Deleting the list fails too.
+        self.repo.git("reset", "-q", "--hard", mid)
+        self.repo.git("rm", "-q", skew.GATES_ALLOWLIST)
+        self.repo.git("commit", "-q", "-m", "drop")
+        code, out = self.run_gate(mid)
+        self.assertEqual(code, 1, out)
+        self.assertIn("removed", out)
+
+    def test_the_pull_request_adding_the_allowlist_passes(self) -> None:
+        base = self.repo.commit({skew.POLICY: policy(), skew.PARAMS_RS: STRIP, PAGE: 'send("_acpmux/attach")',
+                                 "web/a.ts": "if (x === PROTOCOL) {}\n"})
+        self.repo.commit({skew.GATES_ALLOWLIST: self.gate_allow(web__a_DOT_ts=1)})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 0, out)
+
+    def test_the_checked_in_allowlist_matches_the_tree(self) -> None:
+        # The repository's own allowlist is the measured list: every file's count is what the tree holds.
+        os.chdir(self.cwd)
+        root = SCRIPT.parents[2]
+        listed = json.loads((root / skew.GATES_ALLOWLIST).read_text())["gates"]
+        for path, entry in listed.items():
+            found = skew.gates(path, (root / path).read_text())
+            self.assertEqual(len(found), entry["count"], f"{path}: {found}")
+
     def test_a_resource_operation_newly_refusing_extra_params_fails(self) -> None:
         self.repo.commit({skew.RESOURCE_SPEC: '{"a": {"params": {"extra": false}}}'})
         base = self.base(strips=True)
