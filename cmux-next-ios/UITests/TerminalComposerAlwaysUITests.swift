@@ -51,6 +51,13 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
                 let field = app.textViews["terminal.composer.field"]
                 field.tap()
                 XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(look) \(state): a tap on the field brings the keyboard")
+                // A draft outlives the app (`ComposerDraftStore`), so the other appearance's walk
+                // left "ls -la -h" for this tab and a cold start puts it back: start from an empty
+                // field, the caret at its end.
+                if let kept = field.value as? String, !kept.isEmpty {
+                    field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+                    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: kept.count))
+                }
                 field.typeText("ls -la")
                 XCTAssertEqual(field.value as? String, "ls -la", "\(look) \(state): the composer takes typing before the attach")
                 shoot(app.screenshot(), "\(look)-\(state)-typed")
