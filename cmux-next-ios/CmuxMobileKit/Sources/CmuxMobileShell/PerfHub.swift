@@ -82,8 +82,8 @@ final class PerfHub {
             // The switch flipped elsewhere (Developer > Switches, `cmux-dev://switch`, switch.sh).
             center.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, bench.load == nil, PerfTools.enabled() != monitor.isRunning else { return }
-                    setMonitoring(PerfTools.enabled())
+                    guard let self, self.bench.load == nil, PerfTools.enabled() != self.monitor.isRunning else { return }
+                    self.setMonitoring(PerfTools.enabled())
                 }
             },
         ]
