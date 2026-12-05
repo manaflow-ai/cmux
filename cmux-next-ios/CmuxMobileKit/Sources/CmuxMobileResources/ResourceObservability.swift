@@ -70,8 +70,11 @@ public final class ResourceObservability {
             },
             center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.sampler.backgroundBegan()
-                    self?.sentinel.willTerminate(now: Date())
+                    guard let self else { return }
+                    // Closing the window beats the sentinel as "background"; the end itself is where the app was.
+                    let wasForeground = self.sampler.isSampling
+                    self.sampler.backgroundBegan()
+                    self.sentinel.willTerminate(now: Date(), foreground: wasForeground)
                 }
             },
         ]

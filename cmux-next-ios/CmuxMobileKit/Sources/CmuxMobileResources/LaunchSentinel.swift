@@ -110,10 +110,11 @@ public final class LaunchSentinel {
         store.save(current, key: Self.storeKey)
     }
 
-    /// `applicationWillTerminate`: the one clean end.
-    public func willTerminate(now: Date) {
+    /// `applicationWillTerminate`: the one clean end. `foreground` is where the app was when it came.
+    public func willTerminate(now: Date, foreground: Bool) {
         guard var current = state else { return }
         current.lastBeat = max(now, current.launchedAt)
+        current.foreground = foreground
         current.terminated = true
         state = current
         store.save(current, key: Self.storeKey)

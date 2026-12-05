@@ -20,9 +20,10 @@ import Testing
         let store = MemoryStateStore()
         let (first, _) = run(store, at: launch)
         first.beat(now: launch + 90, foreground: true)
-        first.willTerminate(now: launch + 100)
+        first.willTerminate(now: launch + 100, foreground: true)
         let previous = try #require(run(store, at: launch + 500).1)
         #expect(previous.reason == .clean)
+        #expect(previous.wasForeground)
         #expect(previous.runtimeS == 100)
     }
 
@@ -88,7 +89,7 @@ import Testing
     @Test func aCleanTerminateWinsOverAnUpdate() throws {
         let store = MemoryStateStore()
         let (first, _) = run(store, at: launch)
-        first.willTerminate(now: launch + 10)
+        first.willTerminate(now: launch + 10, foreground: true)
         var next = Fixtures.identity
         next.build = "451"
         #expect(try #require(run(store, identity: next, at: launch + 1_000).1).reason == .clean)
@@ -104,7 +105,7 @@ import Testing
     @Test func eachLaunchReportsTheRunBeforeItOnly() throws {
         let store = MemoryStateStore()
         let (first, _) = run(store, at: launch)
-        first.willTerminate(now: launch + 5)
+        first.willTerminate(now: launch + 5, foreground: false)
         let (second, previous) = run(store, at: launch + 100)
         #expect(previous?.reason == .clean)
         second.beat(now: launch + 130, foreground: true)
