@@ -361,6 +361,7 @@ fn archive_sync_after_listing() {
     );
     let unlisted = op("archive_sync", json!({ "hidden": ["x"], "account": { "listed": false } }));
     assert_eq!(unlisted["sync"], json!({ "x": "skip" }));
+    assert_eq!(op("archive_sync", json!({ "account": account })), json!({ "sync": {} }));
 }
 
 // HomeMessageRequests.

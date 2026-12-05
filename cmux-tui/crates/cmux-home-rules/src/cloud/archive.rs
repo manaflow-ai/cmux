@@ -4,7 +4,7 @@
 
 use super::chiefs::Record;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The account as the archive reads it (`HomeChiefArchive.Account`'s
 /// values).
@@ -126,5 +126,26 @@ pub fn sync_one(id: &str, hidden: &BTreeSet<String>, account: &Account) -> Sync 
         None => Sync::Unhide,
         Some(listed) if !listed.is_default => Sync::Archive,
         Some(_) => Sync::Keep,
+    }
+}
+
+/// `cloud.archive_outcome`'s reply: nil while the step is not an end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutcomeReply {
+    pub outcome: Option<Outcome>,
+}
+
+/// `cloud.archive_sync`'s reply: each hidden id's action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncReply {
+    pub sync: BTreeMap<String, Sync>,
+}
+
+/// `sync_one` of every hidden id.
+pub fn sync(hidden: &BTreeSet<String>, account: &Account) -> SyncReply {
+    SyncReply {
+        sync: hidden.iter().map(|id| (id.clone(), sync_one(id, hidden, account))).collect(),
     }
 }
