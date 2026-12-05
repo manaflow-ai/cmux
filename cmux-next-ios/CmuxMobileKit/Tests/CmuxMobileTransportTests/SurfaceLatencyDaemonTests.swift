@@ -153,10 +153,10 @@ import Testing
         #expect(LatencyOutcome.of(LinkError(code: "closed", message: "")) == .fail)
         #expect(LatencyOutcome.of(CancellationError()) == nil)
         let turn = LatencyContext(reading: LinkReading(transport: "webrtc", path: "turn-tls"))
-        #expect(turn.transport == "webrtc" && turn.path == "turn_tls")
-        let tailnet = LatencyContext(reading: LinkReading(transport: "tailnet", path: "direct-tailnet"), network: "wifi")
-        #expect(tailnet.transport == "tailscale" && tailnet.path == "tailnet" && tailnet.network == "wifi")
-        #expect(LatencyContext(reading: LinkReading(transport: "x 10.0.0.1", path: "somewhere")).path == "unknown")
-        #expect(LatencyContext(reading: nil).transport == "unknown")
+        #expect(turn.transport == .webrtc && turn.path == .turnTLS)
+        let tailnet = LatencyContext(reading: LinkReading(transport: "tailnet", path: "direct-tailnet"))
+        #expect(tailnet.transport == .tailscale && tailnet.path == .tailnet && tailnet.network == nil)
+        #expect(LatencyContext(reading: LinkReading(transport: "x 10.0.0.1", path: "somewhere")).path == .unknown)
+        #expect(LatencyContext(reading: nil).transport == .unknown)
     }
 }
