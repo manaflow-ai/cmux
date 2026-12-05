@@ -335,17 +335,24 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
         getBoundingClientRect: () => ({ height, top: top() + within, bottom: top() + within + height }) as DOMRect,
       };
     },
-    /// Time passes: due timers run, then one animation frame.
-    advance(ms: number) {
+    /// Time passes: due timers run, then one animation frame. `each`: a render the engine asks for in
+    /// one of the frame's callbacks is drawn before the next callback runs, as on the page (React draws
+    /// a store's change in a microtask).
+    advance(ms: number, each = false) {
       now += ms;
-      const revision = engine.getRevision();
+      let revision = engine.getRevision();
       for (const timer of timers.filter((each) => each.at <= now)) {
         timers.splice(timers.indexOf(timer), 1);
         timer.run();
       }
       const due = [...frames.values()];
       frames.clear();
-      for (const run of due) run();
+      for (const run of due) {
+        run();
+        if (!each || engine.getRevision() === revision) continue;
+        render();
+        revision = engine.getRevision();
+      }
       if (engine.getRevision() !== revision) render();
     },
   };

@@ -118,6 +118,10 @@ svc_profile_name=${CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_NAME:-cmux Internal Dis
 prod_stack_project=9790718f-14cd-4f7e-824d-eaf527a82b82
 dev_stack_project=454ecd03-1db2-4050-845e-4ce5b0cd9895
 config=TestFlight what_to_test=""
+# CFBundleVersion: all digits (the UTC timestamp every lane but one stamps), or digits.digits: cmux's
+# continuous TestFlight lane (.github/workflows/ios-cmux-testflight.yml) stamps <timestamp>.1, which
+# `latest build` below never counts (all digits only), so those builds never block an App Store upload.
+build_number_re='^[0-9]+(\.[0-9]+)?$'
 
 ref=HEAD marketing="" build_number="" internal_only=false submittable=0 allow_backend_down=0
 unsigned=0 skip_validate=0 upload=0 no_asc=0 from_archive=""
@@ -290,14 +294,15 @@ python3 -I -c 'import sys; op,a,b=sys.argv[1],*(tuple(map(int,x.split("."))) for
     "$floor_op" "$marketing" "$max_marketing" \
   || die "marketing version $marketing $floor_fail $max_marketing, $floor_kind $app_name"
 [[ -n "$build_number" ]] || build_number=$(date -u +%Y%m%d%H%M%S)
-[[ "$build_number" =~ ^[0-9]+$ ]] || die "build number '$build_number' must be digits (the INTERNAL lane uses UTC timestamps)"
-python3 -I -c 'import sys; sys.exit(0 if int(sys.argv[1])>int(sys.argv[2]) else 1)' "$build_number" "$max_build" \
+[[ "$build_number" =~ $build_number_re ]] || die "build number '$build_number' must be digits (the INTERNAL lane uses UTC timestamps), or digits.digits (cmux's TestFlight lane)"
+# Compared part by part, as TestFlight orders them: 20261205031500.1 is above 20261205031500.
+python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(0 if v(sys.argv[1])>v(sys.argv[2]) else 1)' "$build_number" "$max_build" \
   || die "build number $build_number is not above $max_build, the latest $app_name build"
 echo "version $marketing ($build_number); floor $max_marketing ($floor_kind $app_name), latest build $max_build"
 else
   log "App Store Connect: skipped (--no-asc)"
   [[ "$marketing" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "marketing version '$marketing' is not X.Y.Z"
-  [[ "$build_number" =~ ^[0-9]+$ ]] || die "build number '$build_number' must be digits"
+  [[ "$build_number" =~ $build_number_re ]] || die "build number '$build_number' must be digits or digits.digits"
   notes+=("Built with --no-asc: version and build number were not checked against App Store Connect here; --from-archive checks them before upload.")
 fi
 
@@ -790,28 +795,6 @@ built_checker() {  # <path in the repo> -> a copy from $sha (this checkout's whe
   mkdir -p "$(dirname "$dst")"
   if git -C "$repo" show "$sha:$rel" > "$dst" 2>/dev/null; then echo "$dst"; else echo "$repo/$rel"; fi
 }
-# The microphone and speech purpose strings follow the binary (I56, Aziz 2026-12-03: voice is
-# removed from the iPhone app's v1). Release configurations compile voice out and carry neither
-# key; a binary that links the microphone or speech API without its key is what App Store Connect
-# rejects after the upload (ITMS-90683), so that fails here. Prints one line per missing key.
-check_voice_keys() {  # <CmuxMobileApp.app>
-  local app=$1 info="$1/Info.plist" exe fw bin mic=0 speech=0 bins=()
-  exe=$(plutil -extract CFBundleExecutable raw "$info" 2>/dev/null || basename "$app" .app)
-  bins=("$app/$exe")
-  for fw in "$app"/Frameworks/*.framework; do [[ -d $fw ]] && bins+=("$fw/$(basename "$fw" .framework)"); done
-  for bin in "${bins[@]}"; do
-    [[ -f $bin ]] || continue
-    LC_ALL=C grep -aqE '_OBJC_CLASS_\$_(AVAudioRecorder|AVAudioApplication)|requestRecordPermission' "$bin" && mic=1
-    LC_ALL=C grep -aqF '_OBJC_CLASS_$_SFSpeechRecognizer' "$bin" && speech=1
-  done
-  if (( mic )) && ! plutil -extract NSMicrophoneUsageDescription raw "$info" >/dev/null 2>&1; then
-    echo "NSMicrophoneUsageDescription (the binary links the microphone API)"
-  fi
-  if (( speech )) && ! plutil -extract NSSpeechRecognitionUsageDescription raw "$info" >/dev/null 2>&1; then
-    echo "NSSpeechRecognitionUsageDescription (the binary links speech recognition)"
-  fi
-  return 0
-}
 check_app() {  # <CmuxMobileApp.app>
   local app=$1 info="$1/Info.plist" bad=()
   bash "$(built_checker cmux-next-ios/scripts/check-production-binary.sh)" "$app" "$bundle_id" "$binary_mode"
@@ -825,11 +808,12 @@ check_app() {  # <CmuxMobileApp.app>
   [[ "$(plutil -extract CmuxMobileCloudAPIBase raw "$info" 2>/dev/null)" == "$cloud_api_base" ]] || bad+=("CmuxMobileCloudAPIBase (want $cloud_api_base)")
   [[ "$(plutil -extract CmuxMobileSourceCommit raw "$info" 2>/dev/null)" == "$sha" ]] || bad+=("CmuxMobileSourceCommit (want $sha)")
   [[ "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$info")" == false ]] || bad+=("ITSAppUsesNonExemptEncryption (project.yml explains false)")
-  local k; for k in NSCameraUsageDescription NSPhotoLibraryUsageDescription NSPhotoLibraryAddUsageDescription \
-      NSLocalNetworkUsageDescription UILaunchScreen; do
-    plutil -extract "$k" raw "$info" >/dev/null 2>&1 || plutil -extract "$k" xml1 -o /dev/null "$info" 2>/dev/null || bad+=("$k")
-  done
-  while IFS= read -r k; do [[ -n $k ]] && bad+=("$k"); done < <(check_voice_keys "$app")
+  # Which purpose strings the app needs follows its code (I56 took the microphone's out of Release), so
+  # the built commit's checker says, not this script's copy (the builder's stale copy failed every
+  # INTERNAL nightly from 2026-12-04 21:47Z demanding the microphone purpose string).
+  local k usage
+  usage=$(bash "$(built_checker cmux-next-ios/scripts/check-usage-strings.sh)" "$app") || die "$app: the purpose-string check could not run"
+  while IFS= read -r k; do [[ -n $k ]] && bad+=("$k"); done <<< "$usage"
   plutil -extract CFBundleIcons.CFBundlePrimaryIcon xml1 -o /dev/null "$info" 2>/dev/null || bad+=("CFBundleIcons (app icon)")
   [[ -f "$app/Assets.car" ]] || bad+=("Assets.car")
   plutil -lint -s "$app/PrivacyInfo.xcprivacy" 2>/dev/null || bad+=("PrivacyInfo.xcprivacy")

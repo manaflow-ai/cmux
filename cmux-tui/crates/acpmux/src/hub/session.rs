@@ -573,6 +573,14 @@ pub struct Session {
     /// (`unread_records.rs`), as a cut turn's continuation counts it ended (`restart_resume.rs`).
     /// Unlike [`Self::open_tools`], a new agent for the turn keeps them.
     pub(super) unclosed_tools: StdMutex<std::collections::HashSet<String>>,
+    /// What the running load replayed of the conversation's past, while a load collects it
+    /// (`load_history.rs` `collect`): the log keeps none of it (`unread_records.rs`). None when
+    /// no load collects.
+    pub(super) loaded_replay: StdMutex<Option<super::load_history::Replayed>>,
+    /// A terminal had this chat's conversation since the chat's last load (`watch.rs`
+    /// `watch_take_over` of a chat that could not follow it): the next load's replay holds turns
+    /// the chat does not show yet (`load_history.rs`).
+    pub(super) terminal_ran: AtomicBool,
     /// Bounded completed tool attempts used to identify a repeated failing call
     /// (`loop_detector.rs`).
     pub(super) loop_detector: OnFirstUse<StdMutex<super::loop_detector::LoopDetector>>,

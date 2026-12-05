@@ -81,6 +81,8 @@ struct CmuxMobileApp: App {
         // this line back from the simulator's log): what UIKit tells this process at launch.
         Logger(subsystem: "dev.cmux.mobile", category: "accessibility")
             .notice("launch: isReduceMotionEnabled=\(UIAccessibility.isReduceMotionEnabled, privacy: .public)")
+        // The agent chat gallery's raw-record scenarios map as a live chat maps them.
+        AcpmuxGalleryRecords.install()
         // Screenshot rig: CMUX_MOBILE_FEED_LIVE_FIXTURE=1 fills the Feed from a fixed Mac.
         LiveFeedFixture.shared.startIfRequested()
         // CMUX_MOBILE_FEED_TERMINAL_FIXTURE=1 (or =before): terminal agents' events from a fixed Mac.
@@ -103,7 +105,7 @@ struct CmuxMobileApp: App {
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
             } else if AgentChatGalleryRoot.isRequested {
-                AgentChatGalleryRoot()
+                AgentChatGalleryRoot(records: { AcpmuxGalleryRecords.events($0) })
             } else if PagedScreensGalleryRoot.isRequested {
                 PagedScreensGalleryRoot()
             } else if PagedListLabRoot.isRequested {
