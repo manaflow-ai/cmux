@@ -305,6 +305,7 @@ extension PaneCommitMotionTests {
     static func expectHolesMoveWithTheirPanes(on screen: ScreenContentView, _ name: String, sourceLocation: SourceLocation = #_sourceLocation) -> Int {
         let shown = Array(hosts(of: screen).values)
         let start = { (move: CAAnimation, layer: CALayer) in move.beginTime == 0 ? 0 : layer.convertTime(move.beginTime, to: nil) }
+        let newest = acts(on: screen).last
         var compared = 0
         for host in shown {
             guard let clip = host.clipView.layer, let under = host.layer else { continue }
@@ -319,6 +320,8 @@ extension PaneCommitMotionTests {
                             continue
                         }
                         let layer = own(over) == nil ? under : over
+                        // An act before the newest was committed: its pane's move has a real start, or the check below compares 0 with 0.
+                        if act != newest { #expect(pane.beginTime != 0, "\(name): the pane's move in \(act), an act before the newest, has no start time after its commit: the start check compares nothing", sourceLocation: sourceLocation) }
                         let same = move.mass == pane.mass && move.stiffness == pane.stiffness && move.damping == pane.damping
                             && move.initialVelocity == pane.initialVelocity && abs(move.duration - pane.duration) < 1e-9
                         #expect(same && abs(start(move, part) - start(pane, layer)) < 1e-6,

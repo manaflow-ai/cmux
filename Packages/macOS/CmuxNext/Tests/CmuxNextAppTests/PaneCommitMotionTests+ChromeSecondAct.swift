@@ -87,6 +87,9 @@ extension PaneCommitMotionTests {
 
         // Each move of a hole has the spring and the start of the pane's move in its act, in one layer's time.
         let start = { (move: CAAnimation, on: CALayer) in move.beginTime == 0 ? 0 : on.convertTime(move.beginTime, to: nil) }
+        // The zoom was committed before the unzoom: its move of the pane has a real start, or the check compares 0 with 0.
+        let zoomed = (layer.animationKeys() ?? []).filter { Self.act(of: $0) == acts[0] }.compactMap { layer.animation(forKey: $0) }
+        try #require(!zoomed.isEmpty && zoomed.allSatisfy { $0.beginTime != 0 }, "SETUP: the zoom's move of the pane that closes has no start time after its commit: the start check would compare nothing")
         let masks = rings.compactMap { $0.chrome.layer }.flatMap { Self.holeMasks(of: $0).masks }.filter { $0.cutterID == cutter }
         for part in masks.flatMap({ $0.sublayers ?? [] }) {
             for key in part.animationKeys() ?? [] {
