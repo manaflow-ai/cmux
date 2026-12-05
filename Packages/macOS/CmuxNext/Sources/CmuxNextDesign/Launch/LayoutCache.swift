@@ -3,7 +3,7 @@ import CCmuxLayoutCacheFFI
 
 // Every window's last computed layout, kept across restarts so a launch draws it already placed
 // (Leo, 2026-11-24: "we're recalculating positionings of things. but they can be stored. we can
-// cache that shit. for restarts, for anything."). The rules (read, validity against the build and
+// cache that stuff. for restarts, for anything."). The rules (read, validity against the build and
 // the displays, reconcile, the write coalescer) are Rust's, cmux-tui/crates/cmux-layout-cache; these
 // are its JSON model's Swift mirror and thin calls into its C ABI. Swift gathers and applies only.
 
