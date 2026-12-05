@@ -201,10 +201,12 @@ struct ThumbPalette: View {
         ZStack(alignment: .bottom) {
             PaletteScrim(blur: false) { source.palette = nil }
             VStack(spacing: 8) {
-                PaletteStylePicker()
-                PaletteResultsList(rows: rows, query: query, scope: scope, reversed: true,
-                                   actionsTitle: typed ? nil : "Suggested") { source.pick($0) }
-                    .frame(maxHeight: PaletteResultsList.height(rows, scope: scope, max: 420))
+                VStack(spacing: 0) {
+                    PaletteStylePicker().padding(.top, 8)
+                    PaletteResultsList(rows: rows, query: query, scope: scope, reversed: true,
+                                       actionsTitle: typed ? nil : "Suggested") { source.pick($0) }
+                        .frame(maxHeight: PaletteResultsList.height(rows, scope: scope, max: 420))
+                }
                     .glassEffect(.regular, in: .rect(cornerRadius: 26))
                     .offset(y: shown ? 0 : 24)
                     .opacity(shown ? 1 : 0)
@@ -220,12 +222,14 @@ struct ThumbPalette: View {
                     .accessibilityLabel("Close")
                     .accessibilityIdentifier("palette.close")
                     HStack(spacing: 6) {
+                        // The page's own colors inverted: the app's accent is white in dark mode,
+                        // which left white text on a white pill.
                         Label("Run", systemImage: "command")
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(theme.colors.bg.color)
                             .padding(.horizontal, 10)
                             .frame(height: 30)
-                            .background(Capsule().fill(Color.accentColor))
+                            .background(Capsule().fill(theme.colors.label.color))
                             .padding(.leading, 8)
                         PaletteField(query: $query, focus: $focused, scope: scope, icon: false) {
                             source.pickFirst(rows)
