@@ -7,7 +7,7 @@ import UIKit
 ///
 /// A draft outlives everything but its own send: a reconnect that rebuilds the terminal, a view
 /// rebuild, a tab switch, the app in the background or killed there (Leo, 2026-11-21: "the
-/// connection f***ing lagged ... and my drafted message on ios in the f***ing round composer got
+/// connection lagged ... and my drafted message on ios in the round composer got
 /// lost"). The composer writes what it holds as it changes; an empty composer (a send) removes it.
 /// Writes wait a moment and go as one, and go at once when the app leaves the foreground.
 @MainActor

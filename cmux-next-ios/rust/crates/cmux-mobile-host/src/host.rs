@@ -235,6 +235,8 @@ async fn run_with_changes(
         });
         let path = crate::link_socket::socket_path(&services.daemon_socket());
         AbortTask(tokio::spawn(async move {
+            // A cold Mac: its folder is the daemon's, which a daemon still starting may not have made.
+            crate::daemon_ready::ready().await;
             if let Err(error) = crate::link_socket::serve(path, dialer).await {
                 tracing::warn!("machine link socket stopped: {error:#}");
             }

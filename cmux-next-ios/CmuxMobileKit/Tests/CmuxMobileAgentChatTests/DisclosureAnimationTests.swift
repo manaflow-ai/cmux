@@ -105,6 +105,9 @@ import UIKit
         store.nextFrame = nil
         store.apply(.batch(Self.events(turns: turns, prompt: prompt)))
         let surface = AgentChatSurface()
+        // Each finished turn's work is under its "Worked for" (the Mac's fold): open them all, as
+        // a reader who opened each, so its rows are in the transcript.
+        for turn in store.turns { for key in MacTurnFold.keys(turn) { surface.disclosures.set(key, true) } }
         let controller = ChatTranscriptController(placement: .owned, surface: surface, store: store,
                                                   empty: AnyView(EmptyView()), dock: AnyView(Color.clear.frame(height: 96)), jump: nil)
         controller.reducesMotion = { false }
@@ -256,7 +259,8 @@ import UIKit
     /// hosting view centered a row's SwiftUI content in its cell while the content's animated height
     /// differed from the cell's, so the line slid down and back on open and up out of the clipped
     /// cell on close.
-    @Test(arguments: ["thought", "group", "tool"])
+    // A thought draws no row in the chat (the Mac's Normal level, cmux#74479): its line is not here.
+    @Test(arguments: ["group", "tool"])
     func aDisclosureLineStaysPutWhileItsBodyReveals(_ kind: String) async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
@@ -281,7 +285,8 @@ import UIKit
         }
     }
 
-    @Test(arguments: ["thought", "group", "tool"])
+    // A thought draws no row in the chat (the Mac's Normal level, cmux#74479): its line is not here.
+    @Test(arguments: ["group", "tool"])
     func aNativeDisclosureOpensAndClosesOnTheSpring(_ kind: String) async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }

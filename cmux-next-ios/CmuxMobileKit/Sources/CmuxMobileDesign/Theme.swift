@@ -211,6 +211,14 @@ public struct CmuxMobileTheme: Sendable {
 }
 
 extension View {
+    /// The app's tint: `label`, a neutral accent, never the system blue. The app's tabs set it on
+    /// everything under them; a view drawn outside them (a tab's card drawn into a still or lifted
+    /// into a long-press preview) sets it itself, so its controls draw as the page's do (a chat's
+    /// share glyph drew blue in every card picture, Aziz, 2026-12-04).
+    public func cmuxMobileTint() -> some View {
+        tint(CmuxMobileTheme.standard.colors.label.color)
+    }
+
     /// Plays `feedback` on `trigger` changes only while haptics are enabled.
     public func cmuxMobileSensoryFeedback<T: Equatable>(_ feedback: SensoryFeedback, trigger: T) -> some View {
         sensoryFeedback(trigger: trigger) { _, _ in

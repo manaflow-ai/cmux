@@ -90,6 +90,19 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
                 app.activate()
                 XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
                 _ = try check(app, look: look, state: "\(state)-foreground")
+                // The mark stays until the person edits the draft that came back; their edit clears it.
+                let kept = XCTAttachment(string: "\(look) \(state): not-sent mark after background and back: \(notSent.exists)")
+                kept.name = "\(look)-\(state)-notsent-kept"
+                kept.lifetime = .keepAlways
+                add(kept)
+                field.tap()
+                field.typeText(" -h")
+                _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the edit draws")], timeout: 1)
+                let edited = XCTAttachment(string: "\(look) \(state): after the person's edit: mark \(notSent.exists), draft \(field.value as? String ?? "?")")
+                edited.name = "\(look)-\(state)-notsent-edited"
+                edited.lifetime = .keepAlways
+                add(edited)
+                shoot(app.screenshot(), "\(look)-\(state)-edited")
             }
             app.terminate()
         }

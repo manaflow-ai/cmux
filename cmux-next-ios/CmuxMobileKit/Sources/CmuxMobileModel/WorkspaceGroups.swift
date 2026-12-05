@@ -427,20 +427,26 @@ extension WorkspaceCreator {
             .filter { seen.insert($0.id).inserted }
     }
 
-    /// Collapse All Groups (true) / Expand All Groups (false) on one Mac.
+    /// Every group of one Mac whose header the list draws: those its rows show, then those the Mac
+    /// lists with no row here (``emptyGroups(on:)``). Each folds on this phone the same way.
+    public func foldableGroups(on macID: String) -> [MacWorkspaceGroup] {
+        shownGroups(on: macID) + emptyGroups(on: macID)
+    }
+
+    /// Collapse All Groups (true) / Expand All Groups (false) on one Mac, empty groups too.
     public func setAllGroupsCollapsed(on macID: String, _ collapsed: Bool) {
-        for group in shownGroups(on: macID) { setGroupCollapsed(group, on: macID, collapsed) }
+        for group in foldableGroups(on: macID) { setGroupCollapsed(group, on: macID, collapsed) }
     }
 
     /// Collapse Other Groups: every other group of the Mac folds and this one opens (the
     /// Mac's `groupsToggledByCollapsingOthers`).
     public func collapseOtherGroups(keeping group: MacWorkspaceGroup, on macID: String) {
-        for other in shownGroups(on: macID) { setGroupCollapsed(other, on: macID, other.id != group.id) }
+        for other in foldableGroups(on: macID) { setGroupCollapsed(other, on: macID, other.id != group.id) }
     }
 
     /// Whether Collapse Other Groups would change anything for `group`.
     public func canCollapseOthers(keeping group: MacWorkspaceGroup, on macID: String) -> Bool {
-        shownGroups(on: macID).contains { $0.id == group.id ? $0.isCollapsed : !$0.isCollapsed }
+        foldableGroups(on: macID).contains { $0.id == group.id ? $0.isCollapsed : !$0.isCollapsed }
     }
 
     /// The open workspaces of `groups` on one Mac (Close Workspaces in Group, Close Other Groups).
@@ -528,9 +534,10 @@ extension WorkspaceCreator {
 }
 
 #if DEBUG
-/// Mock mode: every group change is accepted after the mock latency; no groups to list.
+/// Mock mode: every group change is accepted after the mock latency; the groups a fixture lists
+/// (`listedGroups`), none by default.
 extension MockWorkspaceCreationBackend: WorkspaceGroupBackend {
-    public func groups(on macID: String) -> [MacWorkspaceGroup] { [] }
+    public func groups(on macID: String) -> [MacWorkspaceGroup] { listedGroups[macID] ?? [] }
     public func place(_ workspace: Workspace, in group: MacWorkspaceGroup?) async throws { try await rename(workspace, to: workspace.title) }
     public func moveToNewGroup(_ workspace: Workspace, name: String, color: WorkspaceColor) async throws { try await rename(workspace, to: workspace.title) }
     public func createGroup(named name: String, color: WorkspaceColor, on macID: String) async throws -> MacWorkspaceGroup {
