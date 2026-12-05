@@ -11,11 +11,16 @@
 // (ModelPicker.tsx ModelRows), with one row height; these entries differ in height.
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+/** The entries' identities, read by place: `key` reads one (the caller may make its entry for it), `known`
+ * only one made already, else undefined (the entry counts its estimate): a search's thousand matches are
+ * made only where the list draws them. */
+export type WindowKeys = { count: number; key(index: number): string; known(index: number): string | undefined };
+
 export type ListWindowProps = {
   /** The element that scrolls the entries (the list holding them, with rows before them). */
   scroller: HTMLElement | null;
   /** Each entry's identity, in order. */
-  keys: readonly string[];
+  keys: WindowKeys;
   /** An entry's height until it is drawn and measured. Stable while `keys` are (a scroll reads no entry again). */
   estimate(index: number): number;
   /** The entry the keyboard is on: drawn and brought into view (nearest edge) when it changes; -1 for none. */
@@ -61,35 +66,75 @@ const unmeasured = (learned: ReadonlyMap<number, number>, estimate: number) => l
 
 /** The drawn entries' heights that differ from what is known (a measured height, else `unmeasured`),
  * from the elements before the bottom spacer `tail`, last to first; the first height measured for an
- * estimate not measured before; and the first drawn element. */
+ * estimate not measured before; whether `starts` counted a drawn entry at another height than it has
+ * (an entry made by this draw, whose key `starts` did not know); and the first drawn element. */
 function measureDrawn(
   tail: HTMLElement,
   first: number,
   last: number,
-  keys: readonly string[],
+  keys: WindowKeys,
+  starts: readonly number[],
   sizes: ReadonlyMap<string, number>,
   learned: ReadonlyMap<number, number>,
   estimate: (index: number) => number,
 ) {
   let changed: Map<string, number> | undefined;
   let learnedNow: Map<number, number> | undefined;
+  let stale = false;
   let firstNode: HTMLElement = tail;
   let node = tail.previousElementSibling as HTMLElement | null;
   for (let index = last; index >= first && node; index -= 1) {
     const size = node.offsetHeight;
     const guess = estimate(index);
+    const key = keys.key(index);
     if (size > 0 && !learned.has(guess) && !learnedNow?.has(guess)) {
       if (!learnedNow) learnedNow = new Map(learned);
       learnedNow.set(guess, size);
     }
-    if (size > 0 && (sizes.get(keys[index]!) ?? unmeasured(learnedNow ?? learned, guess)) !== size) {
+    if (size > 0 && (sizes.get(key) ?? unmeasured(learnedNow ?? learned, guess)) !== size) {
       if (!changed) changed = new Map(sizes);
-      changed.set(keys[index]!, size);
-    }
+      changed.set(key, size);
+    } else if (size > 0 && starts[index + 1]! - starts[index]! !== size) stale = true;
     firstNode = node;
     node = node.previousElementSibling as HTMLElement | null;
   }
-  return { changed, learned: learnedNow, firstNode };
+  return { changed, learned: learnedNow, stale, firstNode };
+}
+
+/** Where each entry starts, from the list's top, and where the last ends: its measured height, else its
+ * estimate's (`unmeasured`). An entry starting above `reach` is read by `key` (made, as drawing it would),
+ * one below it only if made already (`known`). */
+function placeEntries(
+  keys: WindowKeys,
+  sizes: ReadonlyMap<string, number>,
+  learned: ReadonlyMap<number, number>,
+  estimate: (index: number) => number,
+  reach: number,
+): number[] {
+  const at = [0];
+  for (let index = 0; index < keys.count; index++) {
+    const key = at[index]! < reach ? keys.key(index) : keys.known(index);
+    at.push(at[index]! + ((key === undefined ? undefined : sizes.get(key)) ?? unmeasured(learned, estimate(index))));
+  }
+  return at;
+}
+
+/** The sizes to keep after a measure, or undefined to keep `sizes`: a drawn entry's new height; else, when
+ * `starts` counted a drawn entry by its estimate though its height is known by its key now (an entry the
+ * draw made), the same sizes again, so `starts` is counted again. */
+function sizesAfter(
+  measured: { changed: Map<string, number> | undefined; learned: Map<number, number> | undefined; stale: boolean },
+  sizes: ReadonlyMap<string, number>,
+): ReadonlyMap<string, number> | undefined {
+  if (measured.changed) return measured.changed;
+  return measured.stale && !measured.learned ? new Map(sizes) : undefined;
+}
+
+/** The drawn entries' keys, as one string: it changes only when another entry is drawn. */
+function drawnKeys(keys: WindowKeys, first: number, last: number): string {
+  const drawn: string[] = [];
+  for (let index = first; index <= last; index++) drawn.push(keys.key(index));
+  return drawn.join("\u0001");
 }
 
 /** The entries from the one that ends after `from` to the one that starts before `to` (none of an empty list). */
@@ -120,14 +165,20 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
   const landed = useRef<{ top: number }>(undefined);
 
   // Where each entry starts, from the list's top: measured heights, else the estimate. Once per list
-  // and per new measure, not per scroll.
-  const starts = useMemo(() => {
-    const at = [0];
-    for (let index = 0; index < keys.length; index++)
-      at.push(at[index]! + (sizes.get(keys[index]!) ?? unmeasured(learned, estimate(index))));
-    return at;
-  }, [keys, sizes, learned, estimate]);
-  const total = starts[keys.length]!;
+  // and per new measure, not per scroll. Another list shows from its top, so the entries its first draw
+  // shows (those starting above `reach`) are read by `key`, as their draw reads them anyway: one measured
+  // before (the same row listed by the key before) counts its height at once, and the window drawn is
+  // the one that stays. Counted by their estimates, an entry taller than its estimate moved the window
+  // after the draw and drew it again (cmux#74194: "s" of "opus" restyled 26 elements, 0 before).
+  // The viewport, before the first measure a menu's tallest, and where the entries start in it.
+  const height = view?.height ?? FIRST_VIEWPORT;
+  const margin = view?.margin ?? 0;
+  const reach = 2 * height - margin;
+  const starts = useMemo(
+    () => placeEntries(keys, sizes, learned, estimate, reach),
+    [keys, sizes, learned, estimate, reach],
+  );
+  const total = starts[keys.count]!;
 
   if (shownList !== listKey) {
     // Another list shows from its top.
@@ -135,7 +186,7 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
     setTop(0);
     setScrollTo({ top: 0 });
   }
-  const activeKey = active >= 0 && active < keys.length ? keys[active] : undefined;
+  const activeKey = active >= 0 && active < keys.count ? keys.key(active) : undefined;
   if (view && followed !== activeKey) {
     setFollowed(activeKey);
     if (activeKey !== undefined) {
@@ -148,10 +199,8 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
   }
 
   // The entries the viewport shows, and one viewport more each side.
-  // Before the first measure, a menu's tallest viewport.
-  const height = view?.height ?? FIRST_VIEWPORT;
-  const from = top - (view?.margin ?? 0) - height;
-  const to = top - (view?.margin ?? 0) + 2 * height;
+  const from = top - margin - height;
+  const to = top - margin + 2 * height;
   const { first, last } = drawnRange(starts, from, to);
 
   useLayoutEffect(() => {
@@ -187,10 +236,11 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
       // Where it landed (the scroller clamps); the same top sets nothing.
       setTop(scrollElement(scroller, scrollTo.top));
     }
-    const measured = measureDrawn(tail, first, last, keys, sizes, learned, estimate);
-    const { changed, firstNode } = measured;
+    const measured = measureDrawn(tail, first, last, keys, starts, sizes, learned, estimate);
+    const { firstNode } = measured;
     if (measured.learned) setLearned(measured.learned);
-    if (changed) setSizes(changed);
+    const sized = sizesAfter(measured, sizes);
+    if (sized) setSizes(sized);
     // Where the entries start in the scroller's content: the first drawn one's top, less the entries
     // above it (the top spacer's height).
     const box = scroller.getBoundingClientRect();
@@ -200,7 +250,7 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
         box.top -
         scroller.clientTop +
         scroller.scrollTop -
-        (keys.length > 0 ? starts[first]! : 0),
+        (keys.count > 0 ? starts[first]! : 0),
       height: laidOutHeight(scroller),
       width: scroller.clientWidth,
     };
@@ -214,7 +264,7 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
     );
   }, [scroller, scrollTo, first, last, keys, sizes, learned, estimate, starts, view]);
   // Every drawn entry's key: a mark on drawn rows is set again only when another entry is drawn.
-  const drawn = keys.slice(first, last + 1).join("\u0001");
+  const drawn = drawnKeys(keys, first, last);
   useLayoutEffect(() => onDrawn?.(), [drawn, onDrawn]);
 
   // Keyed by place, not by entry: "o" turns a tab's rows into a search's, and each key of a search

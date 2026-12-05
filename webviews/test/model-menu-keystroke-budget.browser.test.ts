@@ -21,6 +21,11 @@ const KEY_BUDGET_MS = 8;
 /** Printed with a ::warning: the old menu's keys, drawing every match, took this or more on a fast
  * runner (before the fix: p50 45 ms, p95 196 ms). */
 const CEILING_MS = 50;
+/** Rows (DrivenRow renders) one hover and one key may render: what they change, not the whole menu.
+ * Measured (cmux#74194, a Linux VM): a hover renders none (the highlight is the list's attribute), a
+ * key at most 38 (the drawn window's ~30 rows and the settings column's ~8). */
+const HOVER_ROWS_MAX = 10;
+const KEY_ROWS_MAX = 40;
 
 await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async () => {
   setDefaultTimeout(280_000);
@@ -89,6 +94,29 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
       );
       console.log(`model-menu "o": drawn heights ${[...new Set(heights)].join(" ")}`);
       expect(rows, `mounted rows against ${viewRows} in view`).toBeLessThanOrEqual(3 * viewRows + 3);
+    } finally {
+      await open.close();
+    }
+  });
+
+  // Each key and each hover renders the rows it changes, not the whole menu: the menu's component
+  // compiles (React Compiler), so a row whose props stay the same (the rail's tabs, the settings column,
+  // a hover's other rows) is not rendered again. Counted from React's commits (DrivenRow renders), the
+  // same on every runner. Before the menu compiled, every key and every hover rendered every row.
+  test("a key or a hover renders only the rows it changes", async () => {
+    const open = await server!.open("model-menu", 1);
+    try {
+      const typed = await open.measure("type", 8);
+      const hovered = await open.measure("hover", 8);
+      console.log(
+        `model-menu row renders: per key max ${typed.rowRendersMax} mean ${typed.rowRendersMean.toFixed(1)}; ` +
+          `per hover max ${hovered.rowRendersMax} mean ${hovered.rowRendersMean.toFixed(1)}`,
+      );
+      // A hover changes two rows' highlight (the one it leaves, the one it enters); the settings
+      // column follows the highlighted row (its levels, providers and Fast, about eight rows).
+      expect(hovered.rowRendersMax, "rows a hover renders").toBeLessThanOrEqual(HOVER_ROWS_MAX);
+      // A key lists other matches in the drawn rows (about 30) and may move the settings column.
+      expect(typed.rowRendersMax, "rows a key renders").toBeLessThanOrEqual(KEY_ROWS_MAX);
     } finally {
       await open.close();
     }
@@ -178,7 +206,7 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
       await open.page.focus(".acpmux-cols input");
       for (const key of ["o", "p", "u", "s", "Backspace"]) {
         const events: { name: string; dur?: number; args?: Record<string, unknown> }[] = [];
-        const collect = (data: { value: typeof events }) => events.push(...data.value);
+        const collect = (data: { value: object[] }) => events.push(...(data.value as typeof events));
         cdp.on("Tracing.dataCollected", collect);
         const done = new Promise<void>((resolve) => cdp.once("Tracing.tracingComplete", () => resolve()));
         await cdp.send("Tracing.start", {
