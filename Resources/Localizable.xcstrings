@@ -1,6 +1,1188 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "shortcut.keymap.preset.browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser-style (Ctrl-Tab)"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نمط المتصفح (Ctrl-Tab)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser-Stil (Ctrl-Tab)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estilo navegador (Ctrl-Tab)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Style navigateur (Ctrl-Tab)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザ風（Ctrl-Tab）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "브라우저 스타일 (Ctrl-Tab)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览器风格（Ctrl-Tab）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "瀏覽器風格（Ctrl-Tab）"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.summary.browserTabs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃Tab and ⌃⇧Tab already cycle tabs. Binding them here makes them visible and rebindable in Settings and works with Caps Lock on; ⌘⇧[ and ⌘⇧] go unbound in the trade. ⌘T, ⌘W, ⌘L, ⌘R, ⌘F and ⌘[ / ⌘] already match a browser and are left alone, as does ⌘⇧T, which reopens a closed browser panel."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "‏⌃Tab و ⌃⇧Tab يتنقلان بين علامات التبويب بالفعل. ربطهما هنا يجعلهما ظاهرين وقابلين للتغيير في الإعدادات ويعملان مع تشغيل Caps Lock، مقابل أن يصبح ⌘⇧[ و ⌘⇧] غير مرتبطين. أما ⌘T و ⌘W و ⌘L و ⌘R و ⌘F و ⌘[ / ⌘] فهي تطابق المتصفح بالفعل وتبقى كما هي، وكذلك ⌘⇧T الذي يعيد فتح لوحة متصفح مغلقة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃Tab und ⌃⇧Tab wechseln bereits zwischen Tabs. Sie hier zu belegen macht sie in den Einstellungen sichtbar und änderbar und lässt sie auch bei aktivierter Feststelltaste funktionieren; dafür sind ⌘⇧[ und ⌘⇧] danach nicht mehr belegt. ⌘T, ⌘W, ⌘L, ⌘R, ⌘F und ⌘[ / ⌘] entsprechen bereits einem Browser und bleiben unverändert, ebenso ⌘⇧T, das ein geschlossenes Browser-Panel wieder öffnet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃Tab y ⌃⇧Tab ya cambian de pestaña. Asignarlos aquí los hace visibles y modificables en Ajustes y funciona con Bloq Mayús activado; a cambio, ⌘⇧[ y ⌘⇧] quedan sin asignar. ⌘T, ⌘W, ⌘L, ⌘R, ⌘F y ⌘[ / ⌘] ya coinciden con un navegador y se mantienen igual, igual que ⌘⇧T, que vuelve a abrir un panel de navegador cerrado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃Tab et ⌃⇧Tab font déjà défiler les onglets. Les associer ici les rend visibles et modifiables dans les Réglages et les fait fonctionner avec le verrouillage majuscules activé ; en échange, ⌘⇧[ et ⌘⇧] ne sont plus associés. ⌘T, ⌘W, ⌘L, ⌘R, ⌘F et ⌘[ / ⌘] correspondent déjà à un navigateur et restent inchangés, tout comme ⌘⇧T, qui réouvre un panneau de navigateur fermé."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃Tab と ⌃⇧Tab はすでにタブを切り替えます。ここで割り当てると設定に表示されて変更できるようになり、Caps Lock がオンでも動作します。その代わり ⌘⇧[ と ⌘⇧] は未割り当てになります。⌘T、⌘W、⌘L、⌘R、⌘F、⌘[ / ⌘] はすでにブラウザと同じなので変更せず、閉じたブラウザパネルを開き直す ⌘⇧T も同じです。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃Tab과 ⌃⇧Tab은 이미 탭을 전환합니다. 여기서 지정하면 설정에서 보이고 변경할 수 있으며 Caps Lock이 켜져 있어도 작동합니다. 그 대가로 ⌘⇧[와 ⌘⇧]는 지정이 해제됩니다. ⌘T, ⌘W, ⌘L, ⌘R, ⌘F, ⌘[ / ⌘]는 이미 브라우저와 같으므로 그대로 유지되며, 닫힌 브라우저 패널을 다시 여는 ⌘⇧T도 마찬가지입니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃Tab 与 ⌃⇧Tab 已经可以切换标签页。在此绑定会让它们出现在“设置”中并可更改，而且在开启大写锁定时也能生效；代价是 ⌘⇧[ 与 ⌘⇧] 将不再有绑定。⌘T、⌘W、⌘L、⌘R、⌘F 与 ⌘[ / ⌘] 已与浏览器一致，保持不变，用于重新打开已关闭浏览器面板的 ⌘⇧T 也是如此。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃Tab 與 ⌃⇧Tab 已經可以切換分頁。在此綁定會讓它們出現在「設定」中並可變更，而且在開啟大寫鎖定時也能生效；代價是 ⌘⇧[ 與 ⌘⇧] 將不再有綁定。⌘T、⌘W、⌘L、⌘R、⌘F 與 ⌘[ / ⌘] 已與瀏覽器一致，保持不變，用於重新開啟已關閉瀏覽器面板的 ⌘⇧T 也是如此。"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.apply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use These Shortcuts"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "استخدام هذه الاختصارات"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Kurzbefehle verwenden"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar estos atajos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utiliser ces raccourcis"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このショートカットを使う"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 단축키 사용"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用这些快捷键"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用這些快速鍵"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.applyFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't save this keymap. Please try again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Tastaturbelegung konnte nicht gespeichert werden. Bitte versuche es erneut."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible d’enregistrer cette disposition de touches. Réessayez."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذر حفظ خريطة المفاتيح هذه. يُرجى المحاولة مرة أخرى."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo guardar este mapa de teclas. Inténtalo de nuevo."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法儲存此按鍵配置。請再試一次。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存此键位映射。请重试。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 키맵을 저장할 수 없습니다. 다시 시도해 주세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このキーマップを保存できませんでした。もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.current": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الحالي"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktuell"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actual"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actuel"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "현재"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.description.browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A browser's tab keys. ⌃Tab walks the tab bar and ⌘1…9 jumps to one."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مفاتيح علامات التبويب في المتصفح. ⌃Tab يتنقل في شريط علامات التبويب و⌘1…9 ينتقل إلى واحدة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Tab-Tasten eines Browsers. ⌃Tab wechselt durch die Tab-Leiste, ⌘1…9 springt direkt zu einem Tab."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las teclas de pestaña de un navegador. ⌃Tab recorre la barra de pestañas y ⌘1…9 salta a una."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les touches d'onglet d'un navigateur. ⌃Tab parcourt la barre d'onglets et ⌘1…9 saute à l'un d'eux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザのタブキーです。⌃Tab でタブバーを順に切り替え、⌘1…9 で目的のタブに移動します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "브라우저의 탭 키입니다. ⌃Tab으로 탭 바를 순환하고 ⌘1…9로 특정 탭으로 이동합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览器的标签页按键。⌃Tab 循环切换标签栏，⌘1…9 直接跳到某一个。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "瀏覽器的標籤頁按鍵。⌃Tab 循環切換標籤列，⌘1…9 直接跳到某一個。"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.description.cmux": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux's own layout. Bracket keys walk the tab bar and ⌘1…9 picks a workspace."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تخطيط cmux الخاص. مفاتيح الأقواس تتنقل في شريط علامات التبويب و⌘1…9 يختار مساحة عمل."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das eigene Layout von cmux. Klammertasten wechseln durch die Tab-Leiste, ⌘1…9 wählt einen Arbeitsbereich."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La disposición propia de cmux. Las teclas de corchete recorren la barra de pestañas y ⌘1…9 elige un espacio de trabajo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La disposition propre à cmux. Les crochets parcourent la barre d’onglets et ⌘1…9 choisit un espace de travail."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 独自の配置です。括弧キーでタブバーを順に切り替え、⌘1…9 でワークスペースを選びます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 고유의 배치입니다. 대괄호 키로 탭 바를 순환하고 ⌘1…9로 작업 공간을 선택합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 自有的布局。括号键循环切换标签栏，⌘1…9 选择工作区。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 自有的配置。括號鍵循環切換標籤列，⌘1…9 選擇工作區。"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.description.iterm2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What iTerm2 users expect. ⌘1…9 picks a tab in the focused pane."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ما يتوقعه مستخدمو iTerm2. ⌘1…9 يختار علامة تبويب في اللوحة المركّزة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Was iTerm2-Nutzer erwarten. ⌘1…9 wählt einen Tab im fokussierten Bereich."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lo que esperan los usuarios de iTerm2. ⌘1…9 elige una pestaña en el panel enfocado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce qu'attendent les utilisateurs d'iTerm2. ⌘1…9 choisit un onglet dans le volet actif."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iTerm2 のユーザーが期待する動作です。⌘1…9 でフォーカス中のペインのタブを選びます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iTerm2 사용자가 기대하는 방식입니다. ⌘1…9로 포커스된 패널의 탭을 선택합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iTerm2 用户所习惯的方式。⌘1…9 选择焦点窗格中的标签页。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iTerm2 使用者所習慣的方式。⌘1…9 選擇焦點窗格中的標籤頁。"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.description.terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What Terminal.app users expect, including its shifted bracket keys."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ما يتوقعه مستخدمو Terminal.app، بما في ذلك مفاتيح الأقواس مع Shift."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Was Terminal.app-Nutzer erwarten, einschließlich der Klammertasten mit Umschalttaste."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lo que esperan los usuarios de Terminal.app, incluidos sus corchetes con Mayúsculas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce qu'attendent les utilisateurs de Terminal.app, y compris ses crochets avec Maj."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal.app のユーザーが期待する動作で、Shift を加えた括弧キーも含みます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal.app 사용자가 기대하는 방식으로, Shift를 더한 대괄호 키도 포함합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal.app 用户所习惯的方式，包括加上 Shift 的括号键。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal.app 使用者所習慣的方式，包含加上 Shift 的括號鍵。"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.description.tmux": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A ⌃B prefix, the way tmux does it, for muscle memory built in a multiplexer."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بادئة ⌃B، بالطريقة التي يتبعها tmux، لذاكرة العضلات المبنية في مُعدِّد إرسال."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein ⌃B-Präfix, so wie tmux es macht, für Muskelgedächtnis aus einem Multiplexer."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un prefijo ⌃B, como lo hace tmux, para la memoria muscular adquirida en un multiplexor."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un préfixe ⌃B, à la manière de tmux, pour la mémoire musculaire acquise dans un multiplexeur."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux と同じ ⌃B プレフィックスで、マルチプレクサで身についた操作に合わせます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux 방식의 ⌃B 프리픽스로, 멀티플렉서에서 익힌 손 감각에 맞습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃B 前缀键，就像 tmux 那样，适合在多路复用器中养成的肌肉记忆。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃B 前置鍵，就像 tmux 那樣，適合在多工器中養成的肌肉記憶。"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.keepCurrent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Now"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ليس الآن"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jetzt nicht"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ahora no"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pas maintenant"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "後で"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "나중에"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂不"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時不要"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.previewLegend": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dimmed keys are the same in every style."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "المفاتيح الباهتة متطابقة في كل الأنماط."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abgeblendete Tasten sind in jedem Stil gleich."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las teclas atenuadas son iguales en todos los estilos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les touches grisées sont identiques dans tous les styles."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "淡く表示されたキーはどのスタイルでも同じです。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "흐리게 표시된 키는 모든 스타일에서 동일합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变暗的按键在每种风格中都相同。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "變暗的按鍵在每種風格中都相同。"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.previewMore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This style also changes %ld other shortcut, listed in Settings > Keyboard Shortcuts."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This style also changes %ld other shortcuts, all listed in Settings > Keyboard Shortcuts."
+                }
+              }
+            }
+          }
+        },
+        "ar": {
+          "variations": {
+            "plural": {
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "لا يغيّر هذا النمط أي اختصار آخر (%ld)."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يغيّر هذا النمط أيضاً اختصاراً واحداً آخر (%ld)، وهو مذكور في الإعدادات > اختصارات لوحة المفاتيح."
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يغيّر هذا النمط أيضاً اختصارين آخرين (%ld)، وهما مذكوران في الإعدادات > اختصارات لوحة المفاتيح."
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يغيّر هذا النمط أيضاً %ld اختصارات أخرى، وكلها مذكورة في الإعدادات > اختصارات لوحة المفاتيح."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يغيّر هذا النمط أيضاً %ld اختصاراً آخر، وكلها مذكورة في الإعدادات > اختصارات لوحة المفاتيح."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يغيّر هذا النمط أيضاً %ld اختصار آخر، وكلها مذكورة في الإعدادات > اختصارات لوحة المفاتيح."
+                }
+              }
+            }
+          }
+        },
+        "de": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dieser Stil ändert außerdem %ld weiteren Kurzbefehl, der unter Einstellungen > Tastaturkurzbefehle aufgeführt ist."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dieser Stil ändert außerdem %ld weitere Kurzbefehle, die alle unter Einstellungen > Tastaturkurzbefehle aufgeführt sind."
+                }
+              }
+            }
+          }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Este estilo también cambia %ld atajo más, indicado en Ajustes > Atajos de teclado."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Este estilo también cambia %ld atajos más, todos indicados en Ajustes > Atajos de teclado."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Este estilo también cambia %ld atajos más, todos indicados en Ajustes > Atajos de teclado."
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ce style modifie également %ld autre raccourci, listé dans Réglages > Raccourcis clavier."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ce style modifie également %ld de raccourcis supplémentaires, tous listés dans Réglages > Raccourcis clavier."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ce style modifie également %ld autres raccourcis, tous listés dans Réglages > Raccourcis clavier."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "このスタイルは他に %ld 個のショートカットも変更します。すべて「設定」>「キーボードショートカット」に記載されています。"
+                }
+              }
+            }
+          }
+        },
+        "ko": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "이 스타일은 다른 단축키 %ld개도 변경하며, 모두 설정 > 키보드 단축키에 나열되어 있습니다."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "此风格还会更改另外 %ld 个快捷键，均列在“设置”>“键盘快捷键”中。"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "此風格還會變更另外 %ld 個快捷鍵，均列在「設定」>「鍵盤快速鍵」中。"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.previewTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What this does"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ما يفعله هذا"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Was das bewirkt"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qué hace esto"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce que cela fait"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このスタイルの動作"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 스타일이 하는 일"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这会做什么"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這會做什麼"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick the style your fingers already know. Nothing else changes, and you can switch any time in Settings > Keyboard Shortcuts."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختر النمط الذي تعرفه أصابعك بالفعل. لا شيء آخر يتغير، ويمكنك التبديل في أي وقت من الإعدادات > اختصارات لوحة المفاتيح."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wählen Sie den Stil, den Ihre Finger schon kennen. Sonst ändert sich nichts, und Sie können jederzeit unter Einstellungen > Tastaturkurzbefehle wechseln."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elige el estilo que tus dedos ya conocen. Nada más cambia, y puedes cambiarlo en cualquier momento en Ajustes > Atajos de teclado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisissez le style que vos doigts connaissent déjà. Rien d’autre ne change, et vous pouvez en changer à tout moment dans Réglages > Raccourcis clavier."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指が既に覚えているスタイルを選んでください。他は何も変わらず、設定 > キーボードショートカットでいつでも変更できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "손이 이미 익숙한 스타일을 고르세요. 다른 것은 바뀌지 않으며, 설정 > 키보드 단축키에서 언제든 변경할 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择你的手指已经熟悉的风格。其他设置都不会改变，你随时可以在“设置”>“键盘快捷键”中更换。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇你的手指已經熟悉的風格。其他設定都不會改變，你隨時可以在「設定」>「鍵盤快速鍵」中更換。"
+          }
+        }
+      }
+    },
+    "shortcut.keymap.chooser.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose your keyboard shortcuts"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختر اختصارات لوحة المفاتيح"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wählen Sie Ihre Tastaturkurzbefehle"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elige tus atajos de teclado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisissez vos raccourcis clavier"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キーボードショートカットを選択"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키보드 단축키 선택"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择你的键盘快捷键"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇你的鍵盤快速鍵"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.baseKeymap.compare": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مقارنة…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vergleichen…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comparar…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comparer…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "比較…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "비교…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "比较…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "比較…"
+          }
+        }
+      }
+    },
+    "command.shortcutKeymap.chooser.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Base Keymap…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختيار مخطط المفاتيح الأساسي…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Basis-Tastenbelegung wählen…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elegir mapa de teclas base…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisir le clavier de base…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基本キーマップを選択…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기본 키맵 선택…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择基础按键映射…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇基本按鍵配置…"
+          }
+        }
+      }
+    },
     "browser.omnibar.accessibilityLabel": {
       "extractionState": "manual",
       "localizations": {
@@ -558538,55 +559720,55 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "base keymap preset iterm iterm2 terminal app tmux prefix keybindings coming from another terminal"
+            "value": "base keymap preset iterm iterm2 terminal app tmux prefix browser chrome safari firefox ctrl-tab keybindings coming from another terminal"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "مخطط المفاتيح الأساسي إعداد مسبق iterm iterm2 terminal app tmux بادئة اختصارات طرفية أخرى"
+            "value": "مخطط المفاتيح الأساسي إعداد مسبق iterm iterm2 terminal app tmux بادئة متصفح browser chrome safari firefox ctrl-tab اختصارات طرفية أخرى"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Basis Tastaturbelegung Vorlage iterm iterm2 terminal app tmux Präfix Tastenbelegung anderes Terminal"
+            "value": "Basis Tastaturbelegung Vorlage iterm iterm2 terminal app tmux Präfix Browser chrome safari firefox ctrl-tab Tastenbelegung anderes Terminal"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "mapa de teclas base preajuste iterm iterm2 terminal app tmux prefijo atajos otro terminal"
+            "value": "mapa de teclas base preajuste iterm iterm2 terminal app tmux prefijo navegador browser chrome safari firefox ctrl-tab atajos otro terminal"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "disposition de base préréglage iterm iterm2 terminal app tmux préfixe raccourcis autre terminal"
+            "value": "disposition de base préréglage iterm iterm2 terminal app tmux préfixe navigateur browser chrome safari firefox ctrl-tab raccourcis autre terminal"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ベースキーマップ プリセット iterm iterm2 terminal app tmux プレフィックス ショートカット 他のターミナル"
+            "value": "ベースキーマップ プリセット iterm iterm2 terminal app tmux プレフィックス ブラウザ browser chrome safari firefox ctrl-tab ショートカット 他のターミナル"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "기본 키맵 프리셋 iterm iterm2 terminal app tmux 접두사 단축키 다른 터미널"
+            "value": "기본 키맵 프리셋 iterm iterm2 terminal app tmux 접두사 브라우저 browser chrome safari firefox ctrl-tab 단축키 다른 터미널"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "基础键位方案 预设 iterm iterm2 terminal app tmux 前缀 快捷键 其他终端"
+            "value": "基础键位方案 预设 iterm iterm2 terminal app tmux 前缀 浏览器 browser chrome safari firefox ctrl-tab 快捷键 其他终端"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "基礎按鍵配置 預設組合 iterm iterm2 terminal app tmux 前綴 快速鍵 其他終端機"
+            "value": "基礎按鍵配置 預設組合 iterm iterm2 terminal app tmux 前綴 瀏覽器 browser chrome safari firefox ctrl-tab 快速鍵 其他終端機"
           }
         }
       }
