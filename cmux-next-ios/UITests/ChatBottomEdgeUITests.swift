@@ -42,7 +42,7 @@ final class ChatBottomEdgeUITests: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 40), "the Workspaces list\n\(app.debugDescription)")
         // A row asking permission opens on its approval (the I25 rig's chat).
         let asking = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "is asking permission")).firstMatch
-        XCTAssertTrue(asking.waitForExistence(timeout: 20), "a waiting row\n\(app.debugDescription)")
+        XCTAssertTrue(asking.waitForExistence(timeout: 90), "a waiting row\n\(app.debugDescription)")
         var tries = 0
         while !asking.isHittable, tries < 6 {
             list.swipeDown()

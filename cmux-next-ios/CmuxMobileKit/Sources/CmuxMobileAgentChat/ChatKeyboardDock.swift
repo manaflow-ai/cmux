@@ -71,8 +71,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// the page under the composer or the approval panel, as they do under the clock and under the
     /// terminal's composer. Without it the rows showed sharp in the strip under the stack, and the
     /// stack looked like it floated over the chat (I25, 2026-12-04).
-    private let bottomShelf = UIView()
-    /// iOS 26's fallback for the bottom edge, as `topFade` is for the top.
+    ///
+    /// Drawn on every iOS, as the terminal's composer backing is. A bottom edge container
+    /// (`UIScrollEdgeElementContainerInteraction`) with no scroll pocket elements in it draws
+    /// nothing on iOS 27.2: UIKit made no bottom edge effect view for it, and the rows stayed sharp
+    /// under the stack. On the dock's host view, whose SwiftUI glass are pocket elements, it made an
+    /// effect view the host's full height (722 pt on a 17 Pro), and the tab has no host of ours.
     private let bottomFade = EdgeFadeView(edge: .bottom)
     let emptyHost: UIHostingController<AnyView>
     private var dockHost: UIHostingController<AnyView>?
@@ -311,30 +315,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
 
         // Under the stack, above the rows; the stack's own views (and TabsKit's) draw over it.
-        scrollView.bottomEdgeEffect.style = .soft
+        // The system's bottom edge stays off, so it never stacks on the fade.
         scrollView.bottomEdgeEffect.isHidden = true
-        bottomShelf.isUserInteractionEnabled = false
-        bottomShelf.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(bottomShelf)
-        let bottomEdge = UIScrollEdgeElementContainerInteraction()
-        bottomEdge.scrollView = scrollView
-        bottomEdge.edge = .bottom
-        bottomShelf.addInteraction(bottomEdge)
-        var bottomEdgeViews: [UIView] = [bottomShelf]
-        if #unavailable(iOS 27) {
-            bottomFade.isUserInteractionEnabled = false
-            bottomFade.isAccessibilityElement = false
-            bottomFade.alpha = 0
-            bottomFade.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(bottomFade)
-            bottomEdgeViews.append(bottomFade)
-        }
-        NSLayoutConstraint.activate(bottomEdgeViews.flatMap { edgeView in [
-            edgeView.topAnchor.constraint(equalTo: dockGuide.topAnchor),
-            edgeView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            edgeView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            edgeView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ] })
+        bottomFade.isUserInteractionEnabled = false
+        bottomFade.isAccessibilityElement = false
+        bottomFade.alpha = 0
+        bottomFade.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bottomFade)
+        NSLayoutConstraint.activate([
+            bottomFade.topAnchor.constraint(equalTo: dockGuide.topAnchor),
+            bottomFade.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottomFade.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomFade.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
 
         for host in [emptyHost] + [dockHost, jumpHost].compactMap({ $0 }) {
             addChild(host)
@@ -1226,9 +1219,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func updateBottomEdge() {
         let resting = surface.following && !scrollView.isTracking
         let under = !isEmpty && !resting && scrollView.contentOffset.y < bottomOffset.y - 1
-        if scrollView.bottomEdgeEffect.isHidden == under { scrollView.bottomEdgeEffect.isHidden = !under }
         let alpha: CGFloat = under ? 1 : 0
-        if bottomFade.superview != nil, bottomFade.alpha != alpha { bottomFade.alpha = alpha }
+        if bottomFade.alpha != alpha { bottomFade.alpha = alpha }
     }
 
     /// Shows the jump button only for a real scroll away from the newest
