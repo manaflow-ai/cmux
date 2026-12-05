@@ -533,12 +533,32 @@ final class AppReviewGateUITests: XCTestCase {
         let bar = app.tabBars.firstMatch
         let window = surface(app)
         // A bottom bar only: iPad's tab bar sits at the top.
-        guard bar.exists, bar.frame.minY > window.frame.midY else { return }
+        if bar.exists, bar.frame.minY > window.frame.midY {
+            for _ in 0..<3 {
+                let overlap = target.frame.maxY - bar.frame.minY
+                guard overlap > -8 else { break }
+                let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(overlap + 48))))
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            }
+        }
+        scrollClearOfNavigationBar(target, in: app)
+    }
+
+    /// The same at the top: the walk's "settings-bottom" screen is Settings scrolled to its end,
+    /// where the Developer section's last row (Switches) rests under the glass navigation bar.
+    /// XCUITest still calls it hittable, so its tap landed on the bar and the row read as dead
+    /// (run 47510666020). A person scrolls the row down into view first; so does the walk.
+    @MainActor
+    private func scrollClearOfNavigationBar(_ target: XCUIElement, in app: XCUIApplication) {
+        let bar = app.navigationBars.firstMatch
+        let window = surface(app)
+        guard bar.exists, bar.frame.maxY < window.frame.midY else { return }
         for _ in 0..<3 {
-            let overlap = target.frame.maxY - bar.frame.minY
+            let overlap = bar.frame.maxY - target.frame.minY
             guard overlap > -8 else { return }
             let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(overlap + 48))))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: overlap + 48)))
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         }
     }
@@ -613,6 +633,12 @@ final class AppReviewGateUITests: XCTestCase {
         environment: [String: String] = [:]
     ) -> XCUIApplication {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore"]
+        // A reviewer's first launch has Require Face ID off. The Settings walk flips that switch
+        // to judge it, and the app keeps the choice; every later test then launched behind the
+        // app lock (on iPad the simulator has a passcode, so the lock held and asked for it),
+        // and Workspaces, Settings, Continue with Apple and Chief's message box sat under the
+        // lock window. Each launch starts from the reviewer's default; the walk still flips it.
+        app.launchArguments += ["-cmuxMobile.settings.requireFaceID", "NO"]
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if signedIn {
             app.launchArguments += ["-cmuxMobile.setupComplete", setupComplete ? "YES" : "NO"]
