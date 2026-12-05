@@ -71,8 +71,8 @@ public final class HomeNewChiefSheet: HomeSheetController, NSTextFieldDelegate {
         stack.addArrangedSubview(body)
 
         name.delegate = self
-        // The row's label names the field: no placeholder repeating it.
-        name.placeholderString = nil
+        // The row's label names the field; the placeholder asks for it.
+        name.placeholderString = HomeConversationStrings.chiefNamePlaceholder
         let nameBox = ThemedFieldBox(field: name, height: Metrics.controlHeight)
         for choice in ChiefBackend.official {
             backend.addItem(withTitle: choice.title)
@@ -194,9 +194,11 @@ public final class HomeNewChiefSheet: HomeSheetController, NSTextFieldDelegate {
 
     /// The engine's note and the places it offers; a place still offered stays picked, else the cloud is.
     private func showChoices() {
-        guard isViewLoaded else { return }
+        // Before the form has its rows (a host wired before the view loaded): `addContent` shows them.
+        guard form.numberOfRows > Row.hint.rawValue else { return }
         let hint = chosenBackend.hint
         backendHint.stringValue = hint ?? ""
+        backendHint.isHidden = hint == nil
         form.row(at: Row.hint.rawValue).isHidden = hint == nil
         let offered = places
         let picked = (place.selectedItem?.representedObject as? String).flatMap(Place.init(rawValue:)) ?? .cloud
