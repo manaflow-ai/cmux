@@ -270,7 +270,7 @@ let package = Package(
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
         ]),
         .testTarget(name: "CmuxMobileScreenSharingTests", dependencies: [
-            "CmuxMobileScreenSharing",
+            "CmuxMobileScreenSharing", "CmuxMobileDesign",
             .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
             .product(name: "CmuxScreenKit", package: "CmuxScreenKit", condition: .when(platforms: [.iOS])),
             // The tip CmuxScreenKit is a C ABI over Rust whose symbols ship in the link FFI.
