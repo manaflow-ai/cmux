@@ -39,6 +39,23 @@ struct EdgeBand: View {
     }
 }
 
+/// The grid's fade into the bottom bar: clear `lead` points above the bar's band, then the
+/// grid's own background, three quarters at the bar's controls and whole at the screen's edge.
+struct BottomEdgeFade: View {
+    static let lead: CGFloat = 24
+    var color: Color
+    var height: CGFloat
+    var body: some View {
+        LinearGradient(stops: [.init(color: color.opacity(0), location: 0),
+                               .init(color: color.opacity(0.75), location: height > 0 ? min(1, Self.lead * 2 / height) : 0),
+                               .init(color: color, location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: max(0, height))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The card's close button: a 22 pt circle with a 9.5 pt semibold cross,
 /// 4 pt from the card's top and trailing edges (device screenshot: 66 px
 /// circle, 12 px insets at 3x). The zoom draws
@@ -266,14 +283,23 @@ struct TabOverview<Source: TabsDataSource>: View {
             }
             .scrollIndicators(.hidden)
             // Safari's edges: the cards scroll under the status bar and the top row, and under
-            // the bottom bar, and the system's soft scroll edge effect blurs them there (Aziz,
-            // 2026-12-05: "The safari grid is affected by top and bottom boundaries"; a drawn
-            // band stopped at the top row and the bottom bar had none). The bars are the bands
-            // the controls sit in, empty here: the controls are drawn above the grid.
+            // the bottom bar, and soften there instead of staying sharp to the screen's edge
+            // (Aziz, 2026-12-05: "The safari grid is affected by top and bottom boundaries"; a
+            // drawn band stopped at the top row and the bottom bar had none). The bars are the
+            // bands the controls sit in, empty here: the controls are drawn above the grid. At
+            // the top the system's soft scroll edge does it.
             .safeAreaBar(edge: .top, spacing: 0) { EdgeBand(height: edges.top) }
             .safeAreaBar(edge: .bottom, spacing: 0) { EdgeBand(height: edges.bottom) }
             .scrollEdgeEffectStyle(.soft, for: .vertical)
             .ignoresSafeArea()
+            // At the bottom iOS 27.2 draws no scroll edge for a bar without glass in it (the
+            // agent chat's dock found the same, `ChatKeyboardDock.bottomFade`), and the bar's
+            // glass controls cannot sit in it: they would scale and blur with the grid. So the
+            // grid fades into its own background there, under the controls.
+            .overlay(alignment: .bottom) {
+                BottomEdgeFade(color: theme.colors.overviewBottom, height: edges.bottom + BottomEdgeFade.lead)
+                    .ignoresSafeArea()
+            }
             .scaleEffect(transition.gridScale(shown: shown))
             .blur(radius: transition.gridBlur(shown: shown))
             .allowsHitTesting(gridInteractive || swipeInteractive)
