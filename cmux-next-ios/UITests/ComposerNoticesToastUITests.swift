@@ -162,6 +162,11 @@ final class ComposerNoticesToastUITests: XCTestCase {
         add(facts)
         XCTAssertLessThan(notice.frame.maxY, dock.control.minY, "\(what): the notice sits above the dock, not in it")
         XCTAssertLessThan(notice.frame.minY, window.minY + window.height / 3, "\(what): the notice is the top toast")
+        // Under the page's top bar: Back and the tab strip stay clear.
+        let back = app.buttons["chevron.left"].firstMatch
+        if back.exists {
+            XCTAssertGreaterThanOrEqual(notice.frame.minY, back.frame.maxY - 0.5, "\(what): the notice sits under the top bar, not over it")
+        }
         assertDockUnmoved(app, dock, what)
     }
 
