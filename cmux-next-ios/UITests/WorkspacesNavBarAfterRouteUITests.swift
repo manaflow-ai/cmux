@@ -140,24 +140,64 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         backAndCheck(app, from: "ws-cmux", "tap")
     }
 
+    // MARK: Leaving by a swipe (how most people go back)
+
+    /// The launch restore, then the system edge swipe back.
+    @MainActor func testRestoreThenEdgeSwipeBackDark() { restoreAtLaunch("dark", way: .edgeSwipe) }
+    /// The launch restore, then iOS 26's full-width back swipe from mid-page.
+    @MainActor func testRestoreThenContentSwipeBackLight() { restoreAtLaunch("light", way: .contentSwipe) }
+    /// The launch restore, a cancelled edge swipe, then Back.
+    @MainActor func testRestoreThenCancelledSwipeThenBackDark() { restoreAtLaunch("dark", way: .cancelledSwipeThenButton) }
+
+    /// A link from Home, then the edge swipe back.
+    @MainActor
+    func testLinkFromHomeThenEdgeSwipeBackLight() { linkFromHome("light", way: .edgeSwipe) }
+
+    /// The person's own tap, then each swipe: the control for the swipes.
+    @MainActor
+    func testRowTapThenEdgeSwipeBack() { rowTap("dark", way: .edgeSwipe) }
+    @MainActor
+    func testRowTapThenContentSwipeBack() { rowTap("light", way: .contentSwipe) }
+    @MainActor
+    func testRowTapThenCancelledSwipeThenBack() { rowTap("light", way: .cancelledSwipeThenButton) }
+
+    /// A link from Home and the edge swipe at once, while the push still runs.
+    @MainActor
+    func testLinkFromHomeThenEdgeSwipeDuringThePushDark() {
+        let app = launch("dark", tab: "home")
+        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 15), "Home\n\(app.debugDescription)")
+        app.open(URL(string: "cmux://workspace/\(Self.linkID("ws_", 1))")!)
+        backAndCheck(app, from: "ws-cmux", "link-home-swipe-mid-push-dark", way: .edgeSwipe, settle: false)
+    }
+
     // MARK: Steps
 
     @MainActor
-    private func restoreAtLaunch(_ look: String) {
+    private func rowTap(_ look: String, way: Leave) {
+        let app = launch(look, tab: "workspaces")
+        assertRootBar(app, "tap-\(way.rawValue)-00-root")
+        let row = app.buttons["workspace.row.ws-cmux"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "ws-cmux row\n\(app.debugDescription)")
+        row.tap()
+        backAndCheck(app, from: "ws-cmux", "tap-\(way.rawValue)-\(look)", way: way)
+    }
+
+    @MainActor
+    private func restoreAtLaunch(_ look: String, way: Leave = .button) {
         // The saved place as the app writes it (JSON data), read before anything this launch saves.
         let json = #"{"rootTab":"workspaces","workspaceID":"ws-cmux","macID":"mac-studio"}"#
         let saved = ["-cmuxMobile.lastOpenLocation", "<" + json.utf8.map { String(format: "%02x", $0) }.joined() + ">"]
         let app = launch(look, tab: nil, extra: saved)
-        backAndCheck(app, from: "ws-cmux", "restore-\(look)")
+        backAndCheck(app, from: "ws-cmux", way == .button ? "restore-\(look)" : "restore-\(way.rawValue)-\(look)", way: way)
     }
 
     @MainActor
-    private func linkFromHome(_ look: String) {
+    private func linkFromHome(_ look: String, way: Leave = .button) {
         let app = launch(look, tab: "home")
         XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 15), "Home\n\(app.debugDescription)")
         shoot(app, "link-home-\(look)-00-home")
         app.open(URL(string: "cmux://workspace/\(Self.linkID("ws_", 1))")!)
-        backAndCheck(app, from: "ws-cmux", "link-home-\(look)")
+        backAndCheck(app, from: "ws-cmux", way == .button ? "link-home-\(look)" : "link-home-\(way.rawValue)-\(look)", way: way)
     }
 
     @MainActor
@@ -166,18 +206,47 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         backAndCheck(app, from: "ws-cmux", "\(name)-\(look)", pageTimeout: 40)
     }
 
-    /// Waits for the workspace page, goes Back (the page's own Back control), and checks the root.
+    /// How the person leaves the workspace page.
+    enum Leave: String {
+        /// The page's own Back control.
+        case button
+        /// The system back swipe from the screen's left edge (x = 1 pt), let go past the middle.
+        case edgeSwipe
+        /// iOS 26's full-width back swipe: a rightward drag that starts mid-page.
+        case contentSwipe
+        /// An edge swipe let go a quarter of the way (it cancels: the page stays), then Back.
+        case cancelledSwipeThenButton
+    }
+
+    /// Waits for the workspace page, leaves it (`way`), and checks the root.
     @MainActor
-    private func backAndCheck(_ app: XCUIApplication, from id: String, _ step: String, pageTimeout: TimeInterval = 30) {
+    private func backAndCheck(_ app: XCUIApplication, from id: String, _ step: String, pageTimeout: TimeInterval = 30,
+                              way: Leave = .button, settle: Bool = true) {
         let shown = page(app, id)
         XCTAssertTrue(shown.waitForExistence(timeout: pageTimeout), "\(step): workspace \(id) opens\n\(app.debugDescription)")
-        // Its own page, the bar hidden by the page (TabsKit draws the workspace's chrome).
-        pause(1.2)
-        shoot(app, "\(step)-01-workspace")
-        mark(step, "back")
-        let back = backControl(app)
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "\(step): the page's Back\n\(app.debugDescription)")
-        back.tap()
+        // Its own page, the bar hidden by the page (TabsKit draws the workspace's chrome). With
+        // `settle` false the person leaves at once, while the push may still run.
+        if settle {
+            pause(1.2)
+            shoot(app, "\(step)-01-workspace")
+        }
+        mark(step, "back-\(way.rawValue)")
+        switch way {
+        case .button:
+            tapBack(app, step)
+        case .edgeSwipe:
+            swipeBack(app, from: 0.0025, to: 0.9)
+        case .contentSwipe:
+            swipeBack(app, from: 0.3, to: 0.97)
+        case .cancelledSwipeThenButton:
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.0025, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)),
+                        withVelocity: .slow, thenHoldForDuration: 0.4)
+            pause(1.0)
+            shoot(app, "\(step)-01b-after-cancelled-swipe")
+            XCTAssertTrue(shown.exists, "\(step): a cancelled swipe stays on the workspace")
+            tapBack(app, step)
+        }
         let list = app.collectionViews["workspaces.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 10), "\(step): back on the list\n\(app.debugDescription)")
         pause(1.0)
@@ -239,6 +308,21 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     @MainActor
     private func page(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)["workspace.\(id)"]
+    }
+
+    @MainActor
+    private func tapBack(_ app: XCUIApplication, _ step: String) {
+        let back = backControl(app)
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "\(step): the page's Back\n\(app.debugDescription)")
+        back.tap()
+    }
+
+    /// A rightward drag across the page at mid height, fast and let go at once, as a thumb does.
+    @MainActor
+    private func swipeBack(_ app: XCUIApplication, from: CGFloat, to: CGFloat) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     /// The workspace page's Back (TabsKit's leading control).
