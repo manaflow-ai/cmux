@@ -526,15 +526,16 @@
     {
       "title": "W01 waits on you",
       "cmux": [
-        "workspace",
-        "name:W01",
         "status",
         "set",
         "needs-you-demo",
         "Waiting for you",
+        "--target",
+        "name:W01",
         "--state",
         "waiting",
-        "--keep"
+        "--owner",
+        "none"
       ],
       "wait": 0.3,
       "shot": false
@@ -542,15 +543,16 @@
     {
       "title": "W02 waits on you",
       "cmux": [
-        "workspace",
-        "name:W02",
         "status",
         "set",
         "needs-you-demo",
         "Waiting for you",
+        "--target",
+        "name:W02",
         "--state",
         "waiting",
-        "--keep"
+        "--owner",
+        "none"
       ],
       "wait": 0.3,
       "shot": false
@@ -558,15 +560,16 @@
     {
       "title": "W03 waits on you",
       "cmux": [
-        "workspace",
-        "name:W03",
         "status",
         "set",
         "needs-you-demo",
         "Waiting for you",
+        "--target",
+        "name:W03",
         "--state",
         "waiting",
-        "--keep"
+        "--owner",
+        "none"
       ],
       "wait": 0.3,
       "shot": false
