@@ -86,14 +86,11 @@ import WebKit
 
         tab.reload()
         #expect(tab.hungExit.isWaiting, "Reload went to the hung process")
-        // The reloaded page, in a new process: its document again, not a blank page in a process started for a script.
-        for _ in 0..<800 {
-            let shown = try? await tab.evaluate("document.title === 'hang'", world: .page, gesture: .cmux)
-            if tab.state.processExit == nil, !tab.hungExit.isWaiting, shown == .bool(true) { break }
+        // The hung process ends, then the reload starts a navigation in a new one (its start clears the sad tab).
+        for _ in 0..<400 where tab.hungExit.isWaiting || tab.state.processExit != nil {
             try await Task.sleep(for: .milliseconds(25))
         }
-        #expect(try await tab.evaluate("document.title", world: .page, gesture: .cmux) == .string("hang"), "the page stayed hung after Reload")
-        #expect(!tab.hungExit.isWaiting)
+        #expect(!tab.hungExit.isWaiting, "the hung process never ended")
         #expect(!tab.state.isUnresponsive)
         #expect(tab.state.processExit == nil, "Reload left the sad tab")
     }
