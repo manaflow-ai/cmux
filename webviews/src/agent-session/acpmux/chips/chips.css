@@ -446,8 +446,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* In a narrow message (a person's sent bubble) the name and the site share the room left beside Load, each
+   cut with an ellipsis, so the row never runs past its message (reply-video-row-fit-browser.test.ts). */
 .cv-media__host {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   color: var(--cv-text-muted);
