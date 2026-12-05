@@ -184,7 +184,8 @@ Worker was deployed before its database migration; the message names it), `membe
 | `DELETE /v1/me` | → `{deleted:{devices:n}}` (0.7.0): purges everything the Worker stores for the caller (devices with their push tokens, team prefs) and evicts the caller's sockets: the caller's hub closes every socket with 4002 `removed` and forgets its devices and sessions. The app calls it first when the user deletes their account, then deletes the Stack account through cmux's account deletion (`DELETE <cmux API>/api/account`, as the main cmux app) |
 | `POST /v1/me/bootstrap` | `{teamId, devices:[{deviceId,kind,name}]}` (at most 4) → `{devices:[{device}\|{error}], macs:{macs}\|{error}, myMacs:{macs}\|{error}, ice:{iceServers,ttl,turn}\|{error}}`: the phone's launch in one round trip (added in 0.8.0). Each part is the response of its own route (`POST /v1/devices` with `teamId`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`, `GET /v1/ice`), run at once; a part's error does not fail the others. A 404 means an older service: make the separate calls |
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
-| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0 and `mailbox-withdraw-v1` from 0.20.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
+| `POST /v1/diagnostics/telemetry` | A batch of the phone's telemetry records (0.21.0; "Telemetry" below) → `202 {accepted, rejected:[{id,reason,index}], duplicates?, note?:"export_disabled"\|"telemetry_disabled"}`. Stack bearer optional: without one only a small anonymous batch (20 records, 8 KB) is taken; a bearer that does not verify is `401`. `400` for a bad envelope, `413` `payload_too_large` / `too_many_records`, `429` `rate_limited`, `502 user_unavailable` and `503 dedupe_unavailable` (both retried) |
+| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0, `mailbox-withdraw-v1` from 0.20.0 and `telemetry-v1` from 0.21.0, and `telemetry:{enabled,sample_every}` (0.21.0) is the remote kill switch and sample dial; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
@@ -3242,3 +3243,92 @@ as `app_relaunched`, at the time it was last seen.
   teammates hit within 10 minutes is flagged as likely service-side; a phone that could not reach the
   service is flagged as a likely service outage.
 - 10 reports a minute per user (`INCIDENT_LIMIT`).
+
+## Telemetry (API 0.21.0, `telemetry-v1`)
+
+The phone's connectivity, latency, usage and resource records go to Axiom through the Worker
+(docs/OBSERVABILITY.md; the phone side is `CmuxTelemetryUplink`). The field catalogs in
+`contract/telemetry/*.json` are the allowlist: the Worker imports them at build time (`src/telemetry.ts`) and
+`test/telemetry.test.ts` generates its fixtures from the files, so a catalog edit moves both.
+
+### Request
+
+`POST /v1/diagnostics/telemetry`, JSON, at most 64 KB and 100 records (docs/OBSERVABILITY.md "Wire"):
+`{version:1, client:{install_id, session_id, channel, app_version, build, config, simulator, model, os}, records:[{id, kind, at, window_ms?, fields}]}`.
+
+- **Envelope.** `version` must be 1 and `client` valid (UUID `install_id` and `session_id`, `channel` one of
+  `dev|nightly|production`, short words for the rest), else `400`. More than the record cap or more bytes than the
+  cap: `413`. An empty `records` is a `202` with nothing accepted.
+- **Records.** Each record is checked alone against its kind's catalog, and a bad one is refused with a coarse
+  reason while the rest of the batch is accepted: `unknown_kind`, `unknown_field`, `bad_field_type`, `bad_code`
+  (not one short `[a-z0-9_-]` word of at most 40 characters, or not in the catalog's `values`), `out_of_range`
+  (a number that is negative or above the catalog's `max`), `bad_histogram` (not version 1, not 15 counts, a negative or
+  fractional count, a bad `max`), `bad_id`, `bad_time`, `bad_window`, `bad_fields`, `bad_record`. A record the
+  service refuses is not retried by the phone; the answer never echoes a value. Every catalog field is optional.
+- **Response.** `202 {accepted, rejected:[{id,reason,index}], duplicates?, note?}`. `accepted` counts the valid
+  records, duplicates included (a retry is accepted, not exported again).
+
+### Who sends, and who is who
+
+- **Signed in** (a Stack bearer that verifies): the audience is derived from the account's *verified primary email*
+  in Stack, never from the body (`audienceFor`; cached ten minutes per isolate). A verified team-domain account
+  (`manaflow.ai`, `manaflow.com`, `cmux.com`, subdomains too; the connectivity alerts' rule) is `audience: "team"` and its
+  events carry `user_id`; a team-domain agent or service account (`cmux-agent-*`, `CONNECTIVITY_ALERT_EXCLUDED_EMAILS`),
+  a simulator or a Debug build of a team account is `audience: "test"` (with `user_id`), so team dashboards read
+  `audience == "team"` for real phones. Everyone else (an outside or unverified email, look-alike domains) gets
+  neither field and is anonymous by `install_id`. Stack unreachable: `502 user_unavailable`, retried, so no
+  attribution is guessed.
+- **No bearer** (a crash before sign-in): accepted at 20 records and 8 KB, rate limited per IP
+  (`TELEMETRY_IP_LIMIT`, 30 a minute) and per `install_id` (`TELEMETRY_LIMIT`, 30 a minute), events marked
+  `auth: "anonymous"` and never given an audience. Signed in batches are limited per `install_id` and per user
+  with `TELEMETRY_LIMIT`, and never per IP. A bearer that fails verification is a `401`: the phone refreshes its token
+  and resends, it is not downgraded to anonymous.
+- **The anonymous proof (App Attest), decided 2026-12-04: not required in 0.21.0.** `CmuxAppAttest` can prove a
+  request comes from a genuine install of the app, but only after the Worker keeps a verified public key per install
+  (the attestation's certificate chain, receipt and counter), which is a store, two more routes and a client round
+  trip, and App Attest is unavailable in simulators and VMs. The anonymous door's worst case is noise in the
+  `anonymous` slice of a dataset that no alert reads, bounded by the small caps, the per-IP and per-install limits, the
+  catalogs (no free text can pass) and the dedupe. Anonymous events are filtered with `auth == "anonymous"`. Revisit
+  App Attest if that slice shows abuse: the phone would send its key id and assertion in a header, and the Worker
+  would verify it before the anonymous caps apply.
+
+### Dedupe
+
+A record id is claimed in a Durable Object (`TelemetryDedupe`, one per `install_id`, SQLite, ids kept 3 days or
+10 000, whichever is smaller) before the export, so a batch retried after a lost answer is exported once
+(`duplicates` in the answer). If the object cannot answer the Worker returns `503 dedupe_unavailable` and exports
+nothing: the phone's backoff retries, so nothing is lost or counted twice.
+
+### Export
+
+After the answer (`ctx.waitUntil`), one `POST https://api.axiom.co/v1/datasets/<dataset>/ingest` per batch with
+`Authorization: Bearer $AXIOM_TOKEN`. `AXIOM_TOKEN` is a Worker secret, never a var. The dataset follows the
+**backend** environment (`AXIOM_DATASET`, `cmux-ios-telemetry-prod` for ENVIRONMENT=prod, else
+`cmux-ios-telemetry-preview`), not the app channel (`client_channel`). A failed export is logged (status only)
+and dropped: no retry, never a failed request. No `AXIOM_TOKEN`: the batch is validated and answered
+`202 {note:"export_disabled"}`, nothing is remembered, so dev stacks work unchanged.
+
+One event per record: `_time` and `received_at` (the server's clock, the timeline to trust), `at` (the phone's), `kind`,
+`record_id`, `window_ms`, the catalog fields flattened (a `code` is its string, a flag a boolean, a number a number;
+a histogram is its 15 counts as an array plus `<field>_count`, `<field>_max`, `<field>_p50`, `_p95`, `_p99`, the
+percentiles being `LogHistogram.quantile`'s upper bucket bounds, left out when empty), the client block
+(`install_id`, `session_id`, `client_channel`, `app_version`, `build`, `config`, `simulator`, `device_model`,
+`os_version`), and the server's own `colo`, `audience`, `user_id`, `auth` (`bearer|anonymous`), `api_version`,
+`environment`, `source: "client"`. A catalog field named like one of the exporter's keys is exported as
+`field_<name>` (today `app_exit.source` becomes `field_source`).
+
+### Kill switch
+
+`/v1/health` returns `telemetry:{enabled, sample_every}` from the vars `TELEMETRY_ENABLED` (default true) and
+`TELEMETRY_SAMPLE_EVERY` (default 1). The phone checks it and stops, or samples its successes one in `sample_every`; the Worker
+also drops every batch with `202 {accepted:0, note:"telemetry_disabled"}` while it is off, so an old client is
+quiet too. Turn it off with `wrangler deploy --env prod --var TELEMETRY_ENABLED:false` (or edit `wrangler.jsonc`).
+
+### Enabling (operator)
+
+1. Create the datasets `cmux-ios-telemetry-prod` and `cmux-ios-telemetry-preview` in Axiom.
+2. Create an Axiom API token with **ingest only** on exactly those two datasets.
+3. `wrangler secret put AXIOM_TOKEN --env prod` and `--env dev` (the dev Worker also serves production builds and
+   writes `-preview`). Never put the token in `wrangler.jsonc`, a var or a log.
+4. Deploy; the migration `v6` adds the `TelemetryDedupe` class and the two rate limit bindings are new
+   (`TELEMETRY_LIMIT`, `TELEMETRY_IP_LIMIT`: namespace ids 4108/4109 dev, 4208/4209 prod).
