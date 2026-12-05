@@ -170,6 +170,7 @@ public final class ActionRegistry {
     /// Writes a Copy row's text (the App's `AppActionContext.copy`): to the general pasteboard; a test,
     /// whose host may reach no pasteboard, records it instead.
     @ObservationIgnored public var copyText: @MainActor (String) -> Void = { NSPasteboard.general.clearContents(); NSPasteboard.general.setString($0, forType: .string) }
+    @ObservationIgnored public var loudRefusals: Set<ActionID> = ActionRegistry.chatMoves // refused runs say why (``refusesAloud(_:)``)
     /// Sees every `refuse(_:quiet:)` reason and whether it is quiet (the App logs it; a loud one shows the HUD).
     @ObservationIgnored public var refusalObserver: (@MainActor (_ reason: String, _ quiet: Bool) -> Void)?
     /// Sees the remote half of an ``ActionEffect`` fail after its local change was rolled back, with
@@ -196,8 +197,7 @@ public final class ActionRegistry {
     @ObservationIgnored public var runObserver: (@MainActor (ActionID, ActionInvocation) -> Void)?
     /// The key window's claim on a run (``KeyWindowRoute``), asked first by `perform` and menu validation.
     @ObservationIgnored public var keyWindowRoute: (@MainActor (ActionID, ActionInvocation) -> KeyWindowRoute?)?
-    @ObservationIgnored public internal(set) var isCapturingRefusal = false
-    @ObservationIgnored var capturedRefusal: String?
+    @ObservationIgnored public internal(set) var isCapturingRefusal = false; @ObservationIgnored var capturedRefusal: String?
     /// The captured refusal said an explicit target names nothing.
     @ObservationIgnored var capturedRefusalIsNotFound = false
     /// A caller shows refusals itself (the palette): no beep, but unlike
