@@ -11,8 +11,9 @@ import XCTest
 ///   the top, the first row starts below the top row (Back, title, More); scrolled to the end, the
 ///   last row ends above the bottom bar ((+), "N Tabs", Done); mid-scroll, cards are drawn under
 ///   both bars (a card's frame reaches into the bar's band).
-/// - Zoom: a card opens with one continuous motion. The card's frame is sampled during the zoom-in
-///   (`CMUX_TABS_FRAME_LOG` lines `TABZOOM_RECT`), and each step's size and place move one way.
+/// - Zoom: a card opens with one continuous motion: once it moves, no frame of the zoom comes late
+///   (the app's own frame clock, `CMUX_TABS_FRAME_LOG`; the recording moved a step, then held a
+///   frame, for its first eight frames).
 ///
 ///     scripts/ci/ios-sim-run --via slot --ref SHA --arg test --arg ui=TabGridEdgesUITests --arg video
 final class TabGridEdgesUITests: XCTestCase {
@@ -68,6 +69,41 @@ final class TabGridEdgesUITests: XCTestCase {
         app.terminate()
     }
 
+    /// The grid jumps to the active card before the page shrinks into it (Safari): with the
+    /// bars' bands as the scroll view's insets, the jump still lands the card between the bars.
+    /// The last tab opened from the end, the grid scrolled back to the top, Done, then Tabs: the
+    /// grid jumps to the end and the last card sits above the bottom bar.
+    @MainActor
+    func testRevealsTheActiveCardBetweenTheBars() {
+        let app = openGrid(appearance: "dark")
+        let screen = app.windows.firstMatch.frame
+        let (topRow, bar) = bands(app, screen: screen)
+        for _ in 0 ..< 40 { app.swipeUp(velocity: .fast) }
+        pause(1.5)
+        let last = app.buttons["Last tab, tab"].firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 5), "the last card\n\(app.debugDescription)")
+        last.tap()
+        pause(1.6)
+        let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10), "Tabs on the last tab's page")
+        tabs.tap()
+        pause(1.6)
+        for _ in 0 ..< 40 { app.swipeDown(velocity: .fast) }
+        pause(1.5)
+        app.buttons["tabs.overview.done"].firstMatch.tap()
+        pause(1.6)
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10), "Tabs on the last tab's page, again")
+        tabs.tap()
+        pause(1.6)
+        shot(app, "reveal-last")
+        let frame = last.exists ? last.frame : .zero
+        print("CMUX_GRID_EDGES reveal last=\(frame) topRow=\(topRow) bar=\(bar)")
+        XCTAssertTrue(last.exists && frame.height > 0, "the last card is on the grid after the jump\n\(app.debugDescription)")
+        XCTAssertGreaterThanOrEqual(frame.minY, topRow - 1, "the last card starts below the top row (\(frame))")
+        XCTAssertLessThanOrEqual(frame.maxY, bar + 1, "the last card ends above the bottom bar (\(frame), bar starts \(bar))")
+        app.terminate()
+    }
+
     /// The zoom-in from a card: its frame times from the app's own CADisplayLink log
     /// (`CMUX_TABS_FRAME_LOG`, `TabZoomDriver`, one `TABZOOM_FRAMES` summary per settled zoom), three
     /// cards mid-grid. Printed as `TABZOOM_IN` lines for before/after; the video shows the motion.
@@ -98,7 +134,19 @@ final class TabGridEdgesUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ins.count, 3, "three zoom-ins logged (\(rows.count) zooms)")
         let worst = ins.compactMap { $0["worstMs"] as? Double }.max() ?? 0
         let late = ins.compactMap { $0["over16ms"] as? Int }.reduce(0, +)
-        print("TABZOOM_IN_SUMMARY zooms=\(ins.count) worstMs=\(worst) over16ms=\(late)")
+        // One motion: once the card moves, every frame comes at the display's rate. The log's
+        // `motionOver16ms` counts the late frames after the first moving one; a log without it
+        // (an app before it) moved from its second frame, so its later first frames are counted.
+        let motionLate = ins.map { row -> Int in
+            if let n = row["motionOver16ms"] as? Int { return n }
+            let first = (row["firstMs"] as? [Double]) ?? []
+            return first.dropFirst(2).filter { $0 > 1000.0 / 60 + 0.5 }.count
+        }
+        let start = ins.compactMap { $0["startMs"] as? Double }.max() ?? -1
+        print("TABZOOM_IN_SUMMARY zooms=\(ins.count) worstMs=\(worst) over16ms=\(late) motionLate=\(motionLate) startMs=\(start) first=\(ins.map { $0["firstMs"] ?? [] })")
+        XCTAssertEqual(motionLate.reduce(0, +), 0, "each zoom-in moves at the display's rate once it starts (late moving frames per zoom: \(motionLate))")
+        // The tap still answers at once: the zoom moves within a few frames.
+        if start >= 0 { XCTAssertLessThan(start, 150, "the zoom moves within 150 ms of the tap (\(start) ms)") }
     }
 
     // MARK: - Helpers

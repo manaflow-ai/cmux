@@ -23,4 +23,20 @@ struct ZoomFrameLogTests {
         let again = log.end(maxFPS: 120)
         #expect(!log.isRunning && again == nil)
     }
+
+    /// The frames held still before the zoom moves (`ZoomStartHold`) count toward its start, not
+    /// its motion: a held start then frames at the display's rate is one motion.
+    @Test func separatesTheHeldStartFromTheMotion() {
+        var log = ZoomFrameLog()
+        log.begin(at: 0, toOverview: false)
+        var t = 0.0
+        for step in [0.040, 0.033, 0.033] { t += step; log.frame(at: t) }   // held
+        t += 1.0 / 120; log.frame(at: t); log.moved()                        // the first moving frame
+        log.moved()                                                          // once only
+        for _ in 0..<30 { t += 1.0 / 120; log.frame(at: t) }
+        let s = try! #require(log.end(maxFPS: 120))
+        #expect(abs(s.startMs - (40 + 33 + 33 + 1000.0 / 120)) < 0.01)
+        #expect(s.motionOver16ms == 0 && s.motionWorstMs < 8.4)
+        #expect(s.over16ms == 3)
+    }
 }
