@@ -154,6 +154,7 @@ impl Hub {
         // turn's row goes.
         let wchan = session.death_wchan();
         session.clear_turn();
+        session.queue_moved.notify_waiters();
         // A turn its agent ran on its own ends with the chat, whatever its agent's exit said or
         // did not say (a direct agent, a host whose link was lost): no line spins in a closed chat.
         self.end_background_turn(session, "exit");
@@ -430,6 +431,7 @@ impl Hub {
         // Its next start runs the profile as it is now (`profile_respawn.rs`).
         self.settle_profile_respawn(session);
         session.clear_turn();
+        session.queue_moved.notify_waiters();
         if session.status() != SessionStatus::Closed {
             self.set_status(session, NotWaiting::Idle);
         }

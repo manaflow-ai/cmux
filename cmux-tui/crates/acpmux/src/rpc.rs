@@ -768,6 +768,9 @@ pub mod method {
     /// List active surge thread bindings: `{sessionId}`.
     pub const MUX_INBOX_SUBSCRIPTIONS: &str = "_acpmux/inbox_subscriptions";
     pub const MUX_TAG: &str = "_acpmux/tag";
+    /// Request a clean turn-boundary `/compact` from an external controller (`hub/compact_hint.rs`):
+    /// `{sessionId | agentSessionId, hintId?, reason?, headroomPct?, ackUrl?, prompt?}`.
+    pub const MUX_COMPACT_HINT: &str = "_acpmux/compact_hint";
     /// Ends a session's link to the session that started it (`acpmux session detach`,
     /// `hub/lane_reports.rs`): `{sessionId}` -> `{sessionId, detached}`. Its turns no longer go
     /// to that session's chat, and its tag `lane.reportsTo` is removed.

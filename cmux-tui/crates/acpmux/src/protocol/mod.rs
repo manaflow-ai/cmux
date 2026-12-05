@@ -389,6 +389,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_LIFECYCLE, Request),
         untyped(method::MUX_TRANSCRIPT_OFFLOAD, Request),
         untyped(method::MUX_COLD_ARCHIVE, Request),
+        untyped(method::MUX_COMPACT_HINT, Request),
         untyped(method::MUX_AUTO_SESSION_SET, Request),
         untyped(method::MUX_AUTO_SESSION_MOVE, Request),
         untyped(method::MUX_CHAT_MOVE, Request),
