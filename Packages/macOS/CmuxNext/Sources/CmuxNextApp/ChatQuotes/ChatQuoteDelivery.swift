@@ -1,9 +1,11 @@
 import AppKit
 import CmuxNextAgentPane
+import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextHome
 import CmuxNextPages
 import CmuxNextSettings
+import CmuxNextWindowRules
 
 /// Puts a viewer quote in its chat's composer as a card (viewer-comments-DESIGN.md), through the
 /// design mode highlight's own paths, so both make the same card: the agent chat that opened the
@@ -52,7 +54,10 @@ struct ChatQuoteDelivery {
         case .opener(let path, let viewer):
             let target = services.chatQuoteOpeners.target(for: path) { tabs.existingView(tabs.resolve($0))?.model.hasHandshake == true }
             if case .agentTab(let key) = target, let view = tabs.existingView(tabs.resolve(key)) { return (view, tabs.session(of: key)) }
-            // No live opener: the agent chat focused last in the viewer's workspace, as a browser pick goes.
+            // No live opener (a shell's `cmux open` records none): the chat a person sent a message to last
+            // (Lucas, 2026-12-05: "a chat that was last interacted with ... last user message"), else the
+            // agent chat focused last in the viewer's workspace.
+            if let chat = lastPromptedChat(services: services) { return (chat.view, tabs.session(of: chat.tab.id)) }
             guard let viewer, let (_, pane) = services.locateTabOnAnyMachine(viewer),
                   let chat = services.workspaceAgentChat(near: pane), chat.view.model.hasHandshake else { return nil }
             return (chat.view, tabs.session(of: chat.tab.id))
@@ -61,4 +66,17 @@ struct ChatQuoteDelivery {
             return (view, session)
         }
     }
+
+    /// The live agent chat whose agent a person prompted last (`jumpToLastPrompt`'s rule: the roster's
+    /// last prompt per surface, ``WindowRules/lastPrompted(_:prompt:)``); nil when no live chat was prompted.
+    static func lastPromptedChat(services: AppServices) -> (tab: TabModel, view: AgentPaneView)? {
+        let tabs = services.agentTabs
+        let prompts = services.daemon.store.agents.lastPromptBySurface
+        let chats = services.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).compactMap { tab -> (tab: TabModel, view: AgentPaneView)? in
+            guard !tabs.isNewTabPage(tab.id), let view = tabs.existingView(tab.id), view.model.hasHandshake else { return nil }
+            return (tab, view)
+        }
+        return WindowRules().lastPrompted(chats, prompt: { prompts[$0.tab.surface] })
+    }
+
 }
