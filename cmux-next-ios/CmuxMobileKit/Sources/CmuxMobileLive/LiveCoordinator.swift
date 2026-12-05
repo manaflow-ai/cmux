@@ -469,12 +469,14 @@ public final class LiveCoordinator {
         // The agent the tab's first message starts: the Mac's record of the tab's, read at each
         // ask (the tree may list it later), never the phone's stand-in name for a tab with none.
         let tabHarness: @MainActor () -> String? = { [weak owner] in owner?.tree?.agentTabs[tabID]?.harness }
-        var shownChoice: (@MainActor () -> AgentHarnessChoice?)?
+        // The source, once made: its picker names the harness whose choices the start applies.
+        let made = StartOnSendSourceRef()
         let hooks = StartOnSendAgentSource.Hooks(
             startWith: { [weak self, weak owner] homeConfirmed, picks in
                 guard let owner, self?.sessions[owner.macID] === owner else { return .offline }
                 return try await owner.creation.startAppTab(tabID: tabID, macID: owner.macID, cwd: summary.cwd,
-                                                            homeConfirmed: homeConfirmed, picks: picks, choice: shownChoice?())
+                                                            homeConfirmed: homeConfirmed, picks: picks,
+                                                            choice: made.source?.picker?.choices?.harness)
             },
             sessionSource: { [weak self, weak owner] session in
                 guard let self, let owner else { return nil }
@@ -500,7 +502,7 @@ public final class LiveCoordinator {
         let source = StartOnSendAgentSource(summary: summary, macName: macName, supported: { [weak owner] in
             owner.map { $0.creation.mayStartAppTab(on: $0.macID) } ?? true
         }, hooks: hooks)
-        shownChoice = { [weak source] in source?.picker?.choices?.harness }
+        made.source = source
         return source
     }
 
@@ -1367,6 +1369,12 @@ final class PendingAgentSource: AgentSessionSource {
         }
         for continuation in continuations { continuation.yield(event) }
     }
+}
+
+/// A tab's start-on-send source, for the start hook made before it (its picker's harness).
+@MainActor
+private final class StartOnSendSourceRef {
+    weak var source: StartOnSendAgentSource?
 }
 
 #endif
