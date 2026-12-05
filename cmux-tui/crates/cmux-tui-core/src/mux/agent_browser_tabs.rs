@@ -7,6 +7,12 @@
 //! for [`AGENT_BROWSER_TAB_IDLE`] closes on the idle-close reaper's thread. A tab no agent opened (the person's) has
 //! no entry here, so nothing here ever reuses, touches or closes it.
 //!
+//! The person comes first. A tab the app shows (`in_view`: the selected tab
+//! of a pane on screen) is never closed, and its idle period starts again
+//! only when it leaves the screen. A tab the person used (`person`: selected
+//! it, focused it, clicked or typed in it) becomes the person's: it loses its
+//! agent, and no agent may claim, reuse or close it again.
+//!
 //! The owners live in this owner process only. After a daemon restart the
 //! tabs from before are nobody's: they are kept, never closed early.
 
@@ -32,14 +38,52 @@ struct AgentTab {
 #[derive(Debug, Default)]
 pub(crate) struct AgentBrowserTabs {
     tabs: HashMap<SurfaceId, AgentTab>,
+    /// Tabs the person used: no agent owns them again.
+    persons: HashSet<SurfaceId>,
+    /// Tabs the app shows now: never closed while shown.
+    in_view: HashSet<SurfaceId>,
 }
 
 impl AgentBrowserTabs {
-    pub(crate) fn record(&mut self, surface: SurfaceId, agent: &str, url: &str, now: Instant) {
+    /// `agent` owns the tab on `surface`, unless the person took it (false).
+    pub(crate) fn record(
+        &mut self,
+        surface: SurfaceId,
+        agent: &str,
+        url: &str,
+        now: Instant,
+    ) -> bool {
+        if self.persons.contains(&surface) {
+            return false;
+        }
         self.tabs.insert(
             surface,
             AgentTab { agent: agent.to_string(), opened: page_key(url), last_used: now },
         );
+        true
+    }
+
+    /// The person used the tab on `surface`: it is theirs from now on, with
+    /// no agent. True when an agent owned it until now.
+    pub(crate) fn give_to_person(&mut self, surface: SurfaceId) -> bool {
+        self.persons.insert(surface);
+        self.tabs.remove(&surface).is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_persons(&self, surface: SurfaceId) -> bool {
+        self.persons.contains(&surface)
+    }
+
+    /// The app shows the tab on `surface` (`shown`) or stopped showing it.
+    /// A shown tab is never due; one that leaves the screen starts its idle
+    /// period again at `now`.
+    pub(crate) fn set_in_view(&mut self, surface: SurfaceId, shown: bool, now: Instant) {
+        if shown {
+            self.in_view.insert(surface);
+        } else if self.in_view.remove(&surface) {
+            self.touch(surface, now);
+        }
     }
 
     pub(crate) fn agent_of(&self, surface: SurfaceId) -> Option<&str> {
@@ -86,7 +130,7 @@ impl AgentBrowserTabs {
     }
 
     /// Drops tabs that are gone (`live` false) and returns the ones idle for
-    /// `idle` or longer, oldest first.
+    /// `idle` or longer, oldest first. A tab the app shows is never due.
     pub(crate) fn due(
         &mut self,
         now: Instant,
@@ -94,9 +138,12 @@ impl AgentBrowserTabs {
         live: impl Fn(SurfaceId) -> bool,
     ) -> Vec<SurfaceId> {
         self.tabs.retain(|surface, _| live(*surface));
+        self.persons.retain(|surface| live(*surface));
+        self.in_view.retain(|surface| live(*surface));
         let mut due: Vec<(Instant, SurfaceId)> = self
             .tabs
             .iter()
+            .filter(|(surface, _)| !self.in_view.contains(surface))
             .filter(|(_, tab)| now.saturating_duration_since(tab.last_used) >= idle)
             .map(|(surface, tab)| (tab.last_used, *surface))
             .collect();
@@ -106,7 +153,11 @@ impl AgentBrowserTabs {
 
     /// When the least recently used tab becomes due.
     pub(crate) fn next_deadline(&self, idle: Duration) -> Option<Instant> {
-        self.tabs.values().map(|tab| tab.last_used + idle).min()
+        self.tabs
+            .iter()
+            .filter(|(surface, _)| !self.in_view.contains(surface))
+            .map(|(_, tab)| tab.last_used + idle)
+            .min()
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -176,22 +227,38 @@ impl Mux {
     }
     /// `agent` opened the browser tab on `surface` at `url`.
     pub(crate) fn record_agent_browser_tab(&self, surface: SurfaceId, agent: &str, url: &str) {
-        self.agent_tabs().record(surface, agent, url, Instant::now());
-        self.wake_idle_close_reaper();
+        if self.agent_tabs().record(surface, agent, url, Instant::now()) {
+            self.wake_idle_close_reaper();
+        }
     }
 
     /// `agent` uses the browser tab on `surface` as its own (the app's
     /// `browser right` tab): a tab it already owns is touched, so its idle
     /// period restarts and the page it opened stays its reuse key; any other
-    /// tab becomes its own at `url`.
+    /// tab becomes its own at `url`, except one the person took.
     pub(crate) fn claim_agent_browser_tab(&self, surface: SurfaceId, agent: &str, url: &str) {
         let mut tabs = self.agent_tabs();
         if tabs.agent_of(surface) == Some(agent) {
             tabs.touch(surface, Instant::now());
             return;
         }
-        tabs.record(surface, agent, url, Instant::now());
+        if !tabs.record(surface, agent, url, Instant::now()) {
+            return;
+        }
         drop(tabs);
+        self.wake_idle_close_reaper();
+    }
+
+    /// The person used the browser tab on `surface` (the app's `person`):
+    /// it becomes theirs, never an agent's again.
+    pub(crate) fn give_browser_tab_to_person(&self, surface: SurfaceId) {
+        self.agent_tabs().give_to_person(surface);
+        self.wake_idle_close_reaper();
+    }
+
+    /// The app shows the browser tab on `surface`, or stopped (`in_view`).
+    pub(crate) fn set_browser_tab_in_view(&self, surface: SurfaceId, shown: bool) {
+        self.agent_tabs().set_in_view(surface, shown, Instant::now());
         self.wake_idle_close_reaper();
     }
 

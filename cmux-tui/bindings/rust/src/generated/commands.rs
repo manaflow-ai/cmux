@@ -4431,8 +4431,14 @@ pub struct UpdateFrontendBrowserTabRequest {
     pub engine: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub favicon_url: Optional<String>,
+    /// frontend-browser-tab-person-v1: the app shows the tab now (true) or stopped (false). A shown agent tab is never closed; off screen its 30-minute idle period starts again.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub in_view: Optional<bool>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub owner: Optional<String>,
+    /// frontend-browser-tab-person-v1: true when the person used the tab (selected, focused, clicked or typed in it): it becomes theirs, with no agent, never claimed, reused or closed by one again.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub person: Optional<bool>,
     /// Move the frontend browser tab to this browser profile; null clears its profile.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub profile_id: Optional<String>,

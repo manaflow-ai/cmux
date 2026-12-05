@@ -66,3 +66,37 @@ fn agent_names_are_short_printable_text() {
     assert!(!valid_agent_name("a\nb"));
     assert!(!valid_agent_name(&"x".repeat(129)));
 }
+
+#[test]
+fn a_shown_tab_is_never_due_and_restarts_its_idle_period_off_screen() {
+    let start = Instant::now();
+    let idle = 30 * MIN;
+    let mut tabs = AgentBrowserTabs::default();
+    tabs.record(s(1), "a", "https://a.example/", start);
+    tabs.record(s(2), "a", "https://b.example/", start);
+    tabs.set_in_view(s(1), true, start + MIN);
+    assert_eq!(tabs.next_deadline(idle), Some(start + idle), "only the unshown tab has a deadline");
+    assert_eq!(tabs.due(start + 3 * idle, idle, |_| true), vec![s(2)]);
+    tabs.forget(s(2));
+    assert_eq!(tabs.next_deadline(idle), None);
+    // Off screen at minute 100: idle from then, not from when it opened.
+    tabs.set_in_view(s(1), false, start + 100 * MIN);
+    assert!(tabs.due(start + 129 * MIN, idle, |_| true).is_empty());
+    assert_eq!(tabs.due(start + 130 * MIN, idle, |_| true), vec![s(1)]);
+}
+
+#[test]
+fn a_tab_the_person_used_is_theirs_and_no_agent_takes_it_again() {
+    let now = Instant::now();
+    let mut tabs = AgentBrowserTabs::default();
+    assert!(tabs.record(s(1), "a", "https://a.example/", now));
+    assert!(tabs.give_to_person(s(1)), "it was the agent's until now");
+    assert!(tabs.is_persons(s(1)));
+    assert_eq!(tabs.agent_of(s(1)), None);
+    assert!(!tabs.record(s(1), "a", "https://a.example/", now), "no agent claims it again");
+    assert_eq!(tabs.find("a", "https://a.example/", |_| None), None, "nor reuses it");
+    assert!(tabs.due(now + 10 * 30 * MIN, 30 * MIN, |_| true).is_empty(), "nor closes it");
+    // A tab the person closed is forgotten.
+    tabs.due(now, 30 * MIN, |_| false);
+    assert!(!tabs.is_persons(s(1)));
+}

@@ -44511,6 +44511,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "favicon_url", true, "\"value\"")
 	})
+	t.Run("UpdateFrontendBrowserTabRequest.InView", func(t *testing.T) {
+		var missing UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.InView.IsAbsent() {
+			t.Fatal("InView did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "in_view", false, "")
+		var nullValue UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"in_view\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.InView.IsNull() {
+			t.Fatal("InView did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "in_view", true, "null")
+		var presentValue UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"in_view\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.InView.Get(); !ok {
+			t.Fatal("InView did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "in_view", true, "true")
+	})
 	t.Run("UpdateFrontendBrowserTabRequest.Owner", func(t *testing.T) {
 		var missing UpdateFrontendBrowserTabRequest
 		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
@@ -44536,6 +44562,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Owner did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "owner", true, "\"value\"")
+	})
+	t.Run("UpdateFrontendBrowserTabRequest.Person", func(t *testing.T) {
+		var missing UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Person.IsAbsent() {
+			t.Fatal("Person did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "person", false, "")
+		var nullValue UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"person\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Person.IsNull() {
+			t.Fatal("Person did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "person", true, "null")
+		var presentValue UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"person\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Person.Get(); !ok {
+			t.Fatal("Person did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "person", true, "true")
 	})
 	t.Run("UpdateFrontendBrowserTabRequest.ProfileID", func(t *testing.T) {
 		var missing UpdateFrontendBrowserTabRequest
@@ -44693,6 +44745,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "favicon_url", true, "\"value\"")
 	})
+	t.Run("UpdateFrontendBrowserTabOptions.InView", func(t *testing.T) {
+		var missing UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.InView.IsAbsent() {
+			t.Fatal("InView did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "in_view", false, "")
+		var nullValue UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"in_view\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.InView.IsNull() {
+			t.Fatal("InView did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "in_view", true, "null")
+		var presentValue UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"in_view\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.InView.Get(); !ok {
+			t.Fatal("InView did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "in_view", true, "true")
+	})
 	t.Run("UpdateFrontendBrowserTabOptions.Owner", func(t *testing.T) {
 		var missing UpdateFrontendBrowserTabOptions
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -44718,6 +44796,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Owner did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "owner", true, "\"value\"")
+	})
+	t.Run("UpdateFrontendBrowserTabOptions.Person", func(t *testing.T) {
+		var missing UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Person.IsAbsent() {
+			t.Fatal("Person did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "person", false, "")
+		var nullValue UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"person\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Person.IsNull() {
+			t.Fatal("Person did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "person", true, "null")
+		var presentValue UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"person\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Person.Get(); !ok {
+			t.Fatal("Person did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "person", true, "true")
 	})
 	t.Run("UpdateFrontendBrowserTabOptions.ProfileID", func(t *testing.T) {
 		var missing UpdateFrontendBrowserTabOptions
@@ -70769,8 +70873,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 1990
-	generatedOptionalNullableFieldCount    = 1376
+	generatedFieldShapeCount               = 1994
+	generatedOptionalNullableFieldCount    = 1380
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 433
 	generatedRequiredFieldCount            = 1685

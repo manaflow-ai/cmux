@@ -34,6 +34,12 @@ pub const FRONTEND_BROWSER_TAB_ENGINE_CAPABILITY: &str = "frontend-browser-tab-e
 /// profile, on each call that uses it; never for the person's tabs.
 pub const FRONTEND_BROWSER_TAB_AGENT_CAPABILITY: &str = "frontend-browser-tab-agent-v1";
 
+/// `in_view` and `person` on `update-frontend-browser-tab`: the app shows
+/// the tab (never closed while shown), and the person used it (selected,
+/// focused, clicked or typed in it: it becomes theirs, never an agent's
+/// again), `agent_browser_tabs.rs`.
+pub const FRONTEND_BROWSER_TAB_PERSON_CAPABILITY: &str = "frontend-browser-tab-person-v1";
+
 /// `new-frontend-browser-tab {pane, split}`: the tab is created in a new pane
 /// on one side of `pane`, in one `pane.split` commit whose one `pane-added`
 /// delta holds the pane with the tab, as `conversation-tab-split-v1` does for
@@ -271,6 +277,12 @@ pub(super) struct UpdateTabParams {
     /// `frontend-browser-tab-agent-v1`: the agent whose own tab this is.
     #[serde(default)]
     agent: Option<String>,
+    /// `frontend-browser-tab-person-v1`: the app shows the tab now, or stopped.
+    #[serde(default)]
+    in_view: Option<bool>,
+    /// `frontend-browser-tab-person-v1`: true when the person used the tab.
+    #[serde(default)]
+    person: Option<bool>,
 }
 
 /// `set-frontend-browser-history`: store a frontend-rendered browser's
@@ -289,8 +301,18 @@ pub(super) struct GetParams {
 }
 
 pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyhow::Result<Value> {
-    let UpdateTabParams { surface, url, title, favicon_url, profile_id, owner, engine, agent } =
-        params;
+    let UpdateTabParams {
+        surface,
+        url,
+        title,
+        favicon_url,
+        profile_id,
+        owner,
+        engine,
+        agent,
+        in_view,
+        person,
+    } = params;
     // An engine is checked before anything is written, and moved after the
     // location: a bad request changes nothing.
     if let Some(engine) = &engine
@@ -323,6 +345,13 @@ pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyho
     // Only once the update found a frontend browser tab on `surface`.
     if let Some(agent) = &agent {
         mux.claim_agent_browser_tab(surface, agent, &record.url);
+    }
+    // The person comes after the agent: a tab both claimed is theirs.
+    if let Some(shown) = in_view {
+        mux.set_browser_tab_in_view(surface, shown);
+    }
+    if person == Some(true) {
+        mux.give_browser_tab_to_person(surface);
     }
     Ok(json!({
         "surface": surface,

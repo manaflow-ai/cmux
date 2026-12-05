@@ -17,7 +17,11 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
     /** frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile. */
     private final Field<String> engine;
     private final Field<String> faviconUrl;
+    /** frontend-browser-tab-person-v1: the app shows the tab now (true) or stopped (false). A shown agent tab is never closed; off screen its 30-minute idle period starts again. */
+    private final Field<Boolean> inView;
     private final Field<String> owner;
+    /** frontend-browser-tab-person-v1: true when the person used the tab (selected, focused, clicked or typed in it): it becomes theirs, with no agent, never claimed, reused or closed by one again. */
+    private final Field<Boolean> person;
     /** Move the frontend browser tab to this browser profile; null clears its profile. */
     private final Field<String> profileId;
     private final UInt64 surface;
@@ -28,7 +32,9 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
         this.agent = builder.agent;
         this.engine = builder.engine;
         this.faviconUrl = builder.faviconUrl;
+        this.inView = builder.inView;
         this.owner = builder.owner;
+        this.person = builder.person;
         this.profileId = builder.profileId;
         if (!builder.surfaceSet) throw new IllegalArgumentException("surface is required");
         this.surface = Wire.nonNull(builder.surface, "surface");
@@ -41,7 +47,9 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
     public Field<String> agent() { return agent; }
     public Field<String> engine() { return engine; }
     public Field<String> faviconUrl() { return faviconUrl; }
+    public Field<Boolean> inView() { return inView; }
     public Field<String> owner() { return owner; }
+    public Field<Boolean> person() { return person; }
     public Field<String> profileId() { return profileId; }
     public UInt64 surface() { return surface; }
     public Field<String> title() { return title; }
@@ -62,9 +70,17 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
         if (!Wire.isMissing(rawFaviconUrl)) {
             builder.faviconUrl(rawFaviconUrl == null ? null : Wire.string(rawFaviconUrl, "UpdateFrontendBrowserTabRequest.favicon_url"));
         }
+        Object rawInView = Wire.optional(object, "in_view");
+        if (!Wire.isMissing(rawInView)) {
+            builder.inView(rawInView == null ? null : Wire.bool(rawInView, "UpdateFrontendBrowserTabRequest.in_view"));
+        }
         Object rawOwner = Wire.optional(object, "owner");
         if (!Wire.isMissing(rawOwner)) {
             builder.owner(rawOwner == null ? null : Wire.string(rawOwner, "UpdateFrontendBrowserTabRequest.owner"));
+        }
+        Object rawPerson = Wire.optional(object, "person");
+        if (!Wire.isMissing(rawPerson)) {
+            builder.person(rawPerson == null ? null : Wire.bool(rawPerson, "UpdateFrontendBrowserTabRequest.person"));
         }
         Object rawProfileId = Wire.optional(object, "profile_id");
         if (!Wire.isMissing(rawProfileId)) {
@@ -89,7 +105,9 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
         Wire.put(object, "agent", agent);
         Wire.put(object, "engine", engine);
         Wire.put(object, "favicon_url", faviconUrl);
+        Wire.put(object, "in_view", inView);
         Wire.put(object, "owner", owner);
+        Wire.put(object, "person", person);
         Wire.put(object, "profile_id", profileId);
         Wire.put(object, "surface", surface);
         Wire.put(object, "title", title);
@@ -100,11 +118,11 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof UpdateFrontendBrowserTabRequest that)) return false;
-        return Objects.equals(agent, that.agent) && Objects.equals(engine, that.engine) && Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(owner, that.owner) && Objects.equals(profileId, that.profileId) && Objects.equals(surface, that.surface) && Objects.equals(title, that.title) && Objects.equals(url, that.url);
+        return Objects.equals(agent, that.agent) && Objects.equals(engine, that.engine) && Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(inView, that.inView) && Objects.equals(owner, that.owner) && Objects.equals(person, that.person) && Objects.equals(profileId, that.profileId) && Objects.equals(surface, that.surface) && Objects.equals(title, that.title) && Objects.equals(url, that.url);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(agent, engine, faviconUrl, owner, profileId, surface, title, url); }
+    public int hashCode() { return Objects.hash(agent, engine, faviconUrl, inView, owner, person, profileId, surface, title, url); }
 
     @Override
     public String toString() { return "UpdateFrontendBrowserTabRequest" + toWire(); }
@@ -113,7 +131,9 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
         private Field<String> agent = Field.omitted();
         private Field<String> engine = Field.omitted();
         private Field<String> faviconUrl = Field.omitted();
+        private Field<Boolean> inView = Field.omitted();
         private Field<String> owner = Field.omitted();
+        private Field<Boolean> person = Field.omitted();
         private Field<String> profileId = Field.omitted();
         private UInt64 surface;
         private boolean surfaceSet;
@@ -132,8 +152,16 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
             this.faviconUrl = Field.ofNullable(value);
             return this;
         }
+        public Builder inView(Boolean value) {
+            this.inView = Field.ofNullable(value);
+            return this;
+        }
         public Builder owner(String value) {
             this.owner = Field.ofNullable(value);
+            return this;
+        }
+        public Builder person(Boolean value) {
+            this.person = Field.ofNullable(value);
             return this;
         }
         public Builder profileId(String value) {

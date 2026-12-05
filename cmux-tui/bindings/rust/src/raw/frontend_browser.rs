@@ -181,6 +181,8 @@ impl CmuxClient {
             },
             engine: Optional::Missing,
             agent: Optional::Missing,
+            in_view: Optional::Missing,
+            person: Optional::Missing,
         })?;
         let text = |key: &str| result.get(key).and_then(Value::as_str).map(str::to_string);
         let updated = || -> Option<FrontendBrowserTabUpdated> {

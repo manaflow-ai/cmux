@@ -39903,10 +39903,20 @@ Result<Json> Codec<UpdateFrontendBrowserTabRequest>::encode(const UpdateFrontend
         if (!encoded) return std::move(encoded).error();
         object.emplace("favicon_url", std::move(encoded).value());
     }
+    if (!value.in_view.is_absent()) {
+        auto encoded = encode_value(value.in_view);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("in_view", std::move(encoded).value());
+    }
     if (!value.owner.is_absent()) {
         auto encoded = encode_value(value.owner);
         if (!encoded) return std::move(encoded).error();
         object.emplace("owner", std::move(encoded).value());
+    }
+    if (!value.person.is_absent()) {
+        auto encoded = encode_value(value.person);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("person", std::move(encoded).value());
     }
     if (!value.profile_id.is_absent()) {
         auto encoded = encode_value(value.profile_id);
@@ -39963,6 +39973,16 @@ Result<UpdateFrontendBrowserTabRequest> Codec<UpdateFrontendBrowserTabRequest>::
             result.favicon_url = Field<std::string>(std::move(decoded).value());
         }
     }
+    const Json* field_in_view = value.find("in_view");
+    if (field_in_view) {
+        if (field_in_view->is_null()) {
+            result.in_view = Field<bool>::null();
+        } else {
+            auto decoded = decode_value<bool>(*field_in_view);
+            if (!decoded) return std::move(decoded).error();
+            result.in_view = Field<bool>(std::move(decoded).value());
+        }
+    }
     const Json* field_owner = value.find("owner");
     if (field_owner) {
         if (field_owner->is_null()) {
@@ -39971,6 +39991,16 @@ Result<UpdateFrontendBrowserTabRequest> Codec<UpdateFrontendBrowserTabRequest>::
             auto decoded = decode_value<std::string>(*field_owner);
             if (!decoded) return std::move(decoded).error();
             result.owner = Field<std::string>(std::move(decoded).value());
+        }
+    }
+    const Json* field_person = value.find("person");
+    if (field_person) {
+        if (field_person->is_null()) {
+            result.person = Field<bool>::null();
+        } else {
+            auto decoded = decode_value<bool>(*field_person);
+            if (!decoded) return std::move(decoded).error();
+            result.person = Field<bool>(std::move(decoded).value());
         }
     }
     const Json* field_profile_id = value.find("profile_id");

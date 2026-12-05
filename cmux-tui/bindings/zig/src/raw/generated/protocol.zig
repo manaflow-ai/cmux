@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "48544f8534ca64e325c98128fd1e6a48a393557765581a3ff5986d52565f227d";
+pub const ir_sha256 = "b9b612c359c6f0697c90a88f4e053b50685e0c8120a85e4a681726da07a003e3";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -11369,7 +11369,11 @@ pub const UpdateFrontendBrowserTabRequest = struct {
     /// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
     engine: wire.Field([]const u8) = .absent,
     favicon_url: wire.Field([]const u8) = .absent,
+    /// frontend-browser-tab-person-v1: the app shows the tab now (true) or stopped (false). A shown agent tab is never closed; off screen its 30-minute idle period starts again.
+    in_view: wire.Field(bool) = .absent,
     owner: wire.Field([]const u8) = .absent,
+    /// frontend-browser-tab-person-v1: true when the person used the tab (selected, focused, clicked or typed in it): it becomes theirs, with no agent, never claimed, reused or closed by one again.
+    person: wire.Field(bool) = .absent,
     /// Move the frontend browser tab to this browser profile; null clears its profile.
     profile_id: wire.Field([]const u8) = .absent,
     surface: Id,
