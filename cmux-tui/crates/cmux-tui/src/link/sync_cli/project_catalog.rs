@@ -17,6 +17,7 @@ use cmux_projection::link::Source;
 use cmux_projection::manifest::{Entry, Kind, ROOT};
 use cmux_projection::revision::EntrySource;
 use cmux_projection::wire::{self, Part};
+use serde::{Deserialize, Serialize};
 
 use super::super::local;
 use super::super::place;
@@ -315,6 +316,16 @@ pub(in super::super) struct Catalog {
     relisted: RwLock<HashMap<u32, (u64, u64)>>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct CatalogMeta {
+    pub devs: Vec<u64>,
+    pub alt_roots: Vec<PathBuf>,
+    pub alt_root_identities: Vec<Option<(u64, u64)>>,
+    pub root_identity: Option<(u64, u64)>,
+    pub len: u32,
+    pub kept_count: usize,
+}
+
 impl Catalog {
     pub(super) fn len(&self) -> usize {
         self.len as usize
@@ -322,6 +333,85 @@ impl Catalog {
 
     pub(super) fn kept_count(&self) -> usize {
         self.kept_count
+    }
+
+    /// Streams the catalog's immutable backing files into `dir` without loading them into RAM.
+    /// Any temporary `carry_dir` referenced by `alt_roots` is copied into `dir/alt-<idx>` so the
+    /// persisted catalog remains self-contained after the builder's `CarryFiles` drops.
+    pub(super) fn persist_to(
+        &self,
+        dir: &Path,
+        carry_dir: Option<&Path>,
+    ) -> anyhow::Result<CatalogMeta> {
+        copy_fd_to(&self.records, &dir.join("catalog.records"))?;
+        copy_fd_to(&self.strings, &dir.join("catalog.strings"))?;
+        copy_fd_to(&self.extras, &dir.join("catalog.extras"))?;
+        copy_fd_to(&self.made_bytes, &dir.join("catalog.made"))?;
+        let mut alt_roots = Vec::with_capacity(self.alt_roots.len());
+        let mut alt_root_identities = Vec::with_capacity(self.alt_root_identities.len());
+        for (idx, alt) in self.alt_roots.iter().enumerate() {
+            if carry_dir.is_some_and(|carry| carry == alt.as_path()) {
+                let dst = dir.join(format!("alt-{idx}"));
+                std::fs::create_dir_all(&dst)?;
+                for name in ["carry.base", "carry.pack"] {
+                    let src = alt.join(name);
+                    if src.is_file() {
+                        std::fs::copy(&src, dst.join(name))?;
+                    }
+                }
+                let id = std::fs::metadata(&dst).ok().map(|meta| (meta.dev(), meta.ino()));
+                alt_roots.push(dst);
+                alt_root_identities.push(id);
+            } else {
+                alt_roots.push(alt.clone());
+                alt_root_identities.push(self.alt_root_identities.get(idx).copied().flatten());
+            }
+        }
+        Ok(CatalogMeta {
+            devs: self.devs.clone(),
+            alt_roots,
+            alt_root_identities,
+            root_identity: self.root_identity,
+            len: self.len,
+            kept_count: self.kept_count,
+        })
+    }
+
+    /// Reopens a previously persisted catalog from `dir` for `root`.
+    pub(super) fn open_cached(root: &Path, dir: &Path, meta: CatalogMeta) -> anyhow::Result<Self> {
+        let current_root_id = std::fs::metadata(root).ok().map(|m| (m.dev(), m.ino()));
+        anyhow::ensure!(
+            current_root_id == meta.root_identity,
+            "cached catalog root identity changed"
+        );
+        for (alt, expected) in meta.alt_roots.iter().zip(meta.alt_root_identities.iter()) {
+            let cur = std::fs::metadata(alt).ok().map(|m| (m.dev(), m.ino()));
+            anyhow::ensure!(cur == *expected, "cached catalog alt root changed");
+        }
+        let records = File::open(dir.join("catalog.records"))?;
+        let strings = File::open(dir.join("catalog.strings"))?;
+        let extras = File::open(dir.join("catalog.extras"))?;
+        let made_bytes = File::open(dir.join("catalog.made"))?;
+        let expected_records_len = u64::from(meta.len).saturating_mul(RECORD_BYTES as u64);
+        anyhow::ensure!(
+            records.metadata()?.len() == expected_records_len,
+            "cached catalog records size mismatch"
+        );
+        Ok(Self {
+            records,
+            strings,
+            extras,
+            made_bytes,
+            devs: meta.devs,
+            alt_roots: meta.alt_roots,
+            alt_root_identities: meta.alt_root_identities,
+            root: root.to_path_buf(),
+            root_identity: meta.root_identity,
+            len: meta.len,
+            kept_count: meta.kept_count,
+            dir_cache: RwLock::new(HashMap::new()),
+            relisted: RwLock::new(HashMap::new()),
+        })
     }
 
     fn read_record(&self, index: u32) -> io::Result<Option<DiskRecord>> {
@@ -655,6 +745,26 @@ impl EntrySource for Catalog {
     fn entry(&self, index: u32) -> anyhow::Result<Option<Entry>> {
         Ok(Catalog::entry(self, index)?)
     }
+}
+
+fn copy_fd_to(file: &File, dest: &Path) -> io::Result<()> {
+    let mut out = BufWriter::with_capacity(256 * 1024, File::create(dest)?);
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut offset = 0u64;
+    loop {
+        match file.read_at(&mut buf, offset) {
+            Ok(0) => break,
+            Ok(n) => {
+                if let Some(slice) = buf.get(..n) {
+                    out.write_all(slice)?;
+                }
+                offset = offset.saturating_add(n as u64);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    out.flush()
 }
 
 fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {

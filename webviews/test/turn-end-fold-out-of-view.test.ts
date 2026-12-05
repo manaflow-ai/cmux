@@ -2,8 +2,8 @@
 // (cmuxterm-hq docs/design/transcript-animation-rules.md, rule 1 "inside the view only" and rule 4
 // "a reader's scroll finishes motion in flight"; hq#18682).
 //
-// Leo, 2026-11-22: "your chat folds or whatever, i scroll down, some bullshit ABOVE folds...? and
-// plays an animation!? so there's some bullshit animation where i dont expect it to be, which is
+// Leo, 2026-11-22: "your chat folds or whatever, i scroll down, some nonsense ABOVE folds...? and
+// plays an animation!? so there's some nonsense animation where i dont expect it to be, which is
 // horrendous."
 //
 // Mounted is not seen: the transcript's overscan holds viewports of rows above and below the view, so
@@ -165,7 +165,7 @@ test("a turn ending below or above the view is captured silent: the swap applies
     const sheet = page(view);
     try {
       sheet.running(top);
-      // Mounted in the overscan is not seen (Leo's "some bullshit ABOVE folds ... and plays an animation").
+      // Mounted in the overscan is not seen (Leo's "some nonsense ABOVE folds ... and plays an animation").
       // The capture is taken all the same: its caller settles the fold before it, the follow motion and
       // the tail glide's held clip on it, and a missing capture left that clip hiding the reply's lines.
       const capture = captureTurnEnd(sheet.thread, sheet.scroller, ENDED, "chat");

@@ -1,0 +1,422 @@
+// Response annotations: text the person selects in an agent reply, with an optional comment, that
+// goes with their next message (Lucas, 2026-12-03: Codex's annotations in place of the Reply chip,
+// "everything 1:1"). The selection toolbar's "Add to chat" makes one (AnnotationLayer.tsx), a
+// numbered marker stays on the reply while it is in the draft, the composer shows one chip for all of
+// them (AnnotationChip.tsx), and the send puts them before the person's words as one block
+// (`withAnnotations`), which the sent bubble reads back (`parseAnnotatedPrompt`) and hides.
+//
+// The draft is per chat and survives a reload (localStorage, written 250 ms after the last change).
+//
+// l10n-allow-file: the prompt block is text for the agent, not the person, so it is not localized.
+import { useSyncExternalStore } from "react";
+import type { PasteRange } from "../conversation/promptCollapse";
+
+/** Where an annotation's text is: a reply row (`data-row-id`) and character offsets in its text. */
+export type AnnotationSource = { messageId: string; startOffset: number; endOffset: number };
+
+export type ResponseAnnotation = {
+  id: string;
+  /** The selected text, trimmed, as Copy reads it. */
+  text: string;
+  /** The person's comment, trimmed; absent when empty. */
+  annotation?: string;
+  source: AnnotationSource;
+};
+
+/** The annotation whose editor is open: `create` just made it (Escape deletes it), `edit` reopened it. */
+export type AnnotationEditing = { id: string; mode: "create" | "edit" };
+
+export type AnnotationDraft = {
+  annotations: readonly ResponseAnnotation[];
+  editing?: AnnotationEditing;
+  /** Bumped by a request to focus the open editor's field (a marker clicked while it is open). */
+  focusTick?: number;
+};
+
+const EMPTY: AnnotationDraft = { annotations: [] };
+const STORAGE_KEY = "cmux.acpmux.responseAnnotationDrafts.v1";
+const SAVE_DELAY_MS = 250;
+
+const drafts = new Map<string, AnnotationDraft>();
+const listeners = new Map<string, Set<() => void>>();
+let loaded = false;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+/** Chats this pane changed since its last write to storage. */
+const dirty = new Set<string>();
+
+function storage(): Storage | undefined {
+  try {
+    return globalThis.localStorage ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseRecord(raw: string | null | undefined): Map<string, ResponseAnnotation[]> {
+  const out = new Map<string, ResponseAnnotation[]>();
+  if (!raw) return out;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    for (const [session, list] of Object.entries(parsed)) {
+      const annotations = Array.isArray(list) ? list.flatMap((item) => annotationOf(item) ?? []) : [];
+      if (annotations.length) out.set(session, annotations);
+    }
+  } catch {
+    // A broken record is dropped: the next write replaces it.
+  }
+  return out;
+}
+
+function load() {
+  if (loaded) return;
+  loaded = true;
+  for (const [session, annotations] of parseRecord(storage()?.getItem(STORAGE_KEY)))
+    drafts.set(session, { annotations });
+  // Every pane of the app shares the record: another pane's save of a chat this pane did not change
+  // shows here too.
+  globalThis.addEventListener?.("storage", heardStorage);
+  globalThis.addEventListener?.("pagehide", flushAnnotationDrafts);
+}
+
+/** Another pane wrote the record. */
+function heardStorage(event: StorageEvent) {
+  if (event.key !== STORAGE_KEY) return;
+  const stored = parseRecord(event.newValue);
+  for (const session of new Set([...drafts.keys(), ...stored.keys()])) {
+    if (dirty.has(session)) continue;
+    const annotations = stored.get(session) ?? [];
+    const draft = drafts.get(session);
+    if (JSON.stringify(draft?.annotations ?? []) === JSON.stringify(annotations)) continue;
+    drafts.set(session, { ...draft, annotations, editing: annotations.length ? draft?.editing : undefined });
+    emit(session);
+  }
+}
+
+/** Forgets every draft and stops listening (tests). */
+export function resetAnnotationStore() {
+  if (saveTimer !== undefined) clearTimeout(saveTimer);
+  saveTimer = undefined;
+  globalThis.removeEventListener?.("storage", heardStorage);
+  globalThis.removeEventListener?.("pagehide", flushAnnotationDrafts);
+  drafts.clear();
+  dirty.clear();
+  loaded = false;
+}
+
+/** Writes the chats this pane changed into the shared record, leaving every other chat's as stored
+ *  (at once: a page hiding, a test). */
+export function flushAnnotationDrafts() {
+  if (saveTimer !== undefined) clearTimeout(saveTimer);
+  saveTimer = undefined;
+  if (!dirty.size) return;
+  try {
+    const store = storage();
+    const record = parseRecord(store?.getItem(STORAGE_KEY));
+    for (const session of dirty) {
+      const annotations = drafts.get(session)?.annotations ?? [];
+      if (annotations.length) record.set(session, [...annotations]);
+      else record.delete(session);
+    }
+    dirty.clear();
+    if (record.size) store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(record)));
+    else store?.removeItem(STORAGE_KEY);
+  } catch {
+    // Storage full or off: the draft still lives for this page.
+  }
+}
+
+function save(session: string) {
+  dirty.add(session);
+  if (saveTimer !== undefined) clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushAnnotationDrafts, SAVE_DELAY_MS);
+}
+
+function emit(session: string) {
+  for (const listener of listeners.get(session) ?? []) listener();
+}
+
+export function annotationDraft(session: string | undefined): AnnotationDraft {
+  if (!session) return EMPTY;
+  load();
+  return drafts.get(session) ?? EMPTY;
+}
+
+function write(session: string, next: AnnotationDraft, persist: boolean) {
+  drafts.set(session, next);
+  if (persist) save(session);
+  emit(session);
+}
+
+function subscribe(session: string | undefined, listener: () => void) {
+  if (!session) return () => {};
+  let set = listeners.get(session);
+  if (!set) listeners.set(session, (set = new Set()));
+  set.add(listener);
+  return () => void set.delete(listener);
+}
+
+/** The chat's annotation draft, re-rendering on each change. */
+export function useAnnotationDraft(session: string | undefined): AnnotationDraft {
+  return useSyncExternalStore(
+    (listener) => subscribe(session, listener),
+    () => annotationDraft(session),
+    () => annotationDraft(session),
+  );
+}
+
+let made = 0;
+function newId(): string {
+  const random = globalThis.crypto?.randomUUID?.();
+  return random ?? `annotation-${Date.now().toString(36)}-${(made++).toString(36)}`;
+}
+
+/** Adds the selection as an annotation with no comment yet and opens its editor; its id. */
+export function addAnnotation(session: string, text: string, source: AnnotationSource): string {
+  const draft = annotationDraft(session);
+  const id = newId();
+  write(
+    session,
+    { annotations: [...draft.annotations, { id, text: text.trim(), source }], editing: { id, mode: "create" } },
+    true,
+  );
+  return id;
+}
+
+/** Sets an annotation's comment: trimmed, and dropped when empty. */
+export function setAnnotationComment(session: string, id: string, comment: string) {
+  const draft = annotationDraft(session);
+  const trimmed = comment.trim();
+  const annotations = draft.annotations.map((item) => {
+    if (item.id !== id) return item;
+    const { annotation: _, ...rest } = item;
+    return trimmed ? { ...rest, annotation: trimmed } : rest;
+  });
+  write(session, { ...draft, annotations }, true);
+}
+
+export function removeAnnotation(session: string, id: string) {
+  const draft = annotationDraft(session);
+  const annotations = draft.annotations.filter((item) => item.id !== id);
+  const editing = draft.editing?.id === id ? undefined : draft.editing;
+  write(session, { annotations, ...(editing ? { editing } : {}) }, true);
+}
+
+/** Drops the annotations `ids` names (the ones a send took), or all of them; closes the editor. */
+export function clearAnnotations(session: string, ids?: ReadonlySet<string>) {
+  const draft = annotationDraft(session);
+  if (!draft.annotations.length && !draft.editing) return;
+  const annotations = ids ? draft.annotations.filter((item) => !ids.has(item.id)) : [];
+  const editing =
+    draft.editing && annotations.some((item) => item.id === draft.editing!.id) ? draft.editing : undefined;
+  write(session, { annotations, ...(editing ? { editing } : {}) }, true);
+}
+
+/** Puts annotations back in the draft (a send that failed, a queued message opened again). */
+export function restoreAnnotations(session: string, restored: readonly ResponseAnnotation[]) {
+  if (!restored.length) return;
+  const draft = annotationDraft(session);
+  const have = new Set(draft.annotations.map((item) => item.id));
+  write(
+    session,
+    { ...draft, annotations: [...draft.annotations, ...restored.filter((item) => !have.has(item.id))] },
+    true,
+  );
+}
+
+export function openAnnotationEditor(session: string, editing: AnnotationEditing | undefined) {
+  const draft = annotationDraft(session);
+  if (draft.editing?.id === editing?.id && draft.editing?.mode === editing?.mode) return;
+  const { editing: _, ...rest } = draft;
+  write(session, editing ? { ...rest, editing } : rest, false);
+}
+
+export function focusAnnotationEditor(session: string) {
+  const draft = annotationDraft(session);
+  write(session, { ...draft, focusTick: (draft.focusTick ?? 0) + 1 }, false);
+}
+
+// ---- The composer, as the layer reaches it ---------------------------------------------------
+
+/** What the chat's composer lends the layer: a send of annotations alone (⌘Return in the editor)
+ *  and a focus of its prompt (the editor closes into the composer). */
+export type AnnotationComposer = {
+  /** Sends the annotations alone; `taken` runs once the chat took them (never on a refusal). */
+  send(annotations: readonly ResponseAnnotation[], taken: () => void): boolean;
+  /** Puts focus back in the prompt. */
+  focusPrompt(): void;
+};
+const composers = new Map<string, AnnotationComposer>();
+export function setAnnotationComposer(session: string | undefined, composer: AnnotationComposer): () => void {
+  if (!session) return () => {};
+  composers.set(session, composer);
+  return () => {
+    if (composers.get(session) === composer) composers.delete(session);
+  };
+}
+export function annotationComposer(session: string): AnnotationComposer | undefined {
+  return composers.get(session);
+}
+
+// ---- Prompt block ----------------------------------------------------------------------------
+
+export const ANNOTATIONS_HEADING = "# Response annotations:";
+export const ANNOTATIONS_OPEN = "<response-annotations>";
+export const ANNOTATIONS_CLOSE = "</response-annotations>";
+export const REQUEST_HEADING = "## My request:";
+/** The marker an agent writes for each annotation it addresses; the reply draws it as "Annotation N". */
+export const ANNOTATION_DIRECTIVE = "cmux-annotation";
+
+const INSTRUCTION =
+  "Each item contains text selected from an earlier response and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. " +
+  `For every annotation you address, include \`:${ANNOTATION_DIRECTIVE}{index="N" id="ID"}\`, where N is its one-based array position and ID is its exact id (omit the id attribute if absent). Do not use unstructured annotation labels.`;
+
+/** The block the agent reads before the person's words; empty for no annotations. */
+export function annotationsBlock(annotations: readonly ResponseAnnotation[]): string {
+  if (!annotations.length) return "";
+  const items = annotations.map(({ id, text, annotation, source }) => ({ id, text, annotation, source }));
+  return `\n${ANNOTATIONS_HEADING}\n${INSTRUCTION}\n${ANNOTATIONS_OPEN}\n${JSON.stringify(items)}\n${ANNOTATIONS_CLOSE}\n`;
+}
+
+/** The prompt as it goes: the annotations block, then the person's words under "## My request:". */
+export function withAnnotations(prompt: string, annotations: readonly ResponseAnnotation[]): string {
+  const block = annotationsBlock(annotations);
+  return block ? `${block}\n${REQUEST_HEADING}\n${prompt}` : prompt;
+}
+
+function annotationOf(value: unknown): ResponseAnnotation | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { id, text, annotation, source } = value as Record<string, unknown>;
+  if (typeof id !== "string" || typeof text !== "string") return undefined;
+  const from = (source ?? {}) as Record<string, unknown>;
+  const messageId = typeof from.messageId === "string" ? from.messageId : "";
+  const startOffset = typeof from.startOffset === "number" ? from.startOffset : 0;
+  const endOffset = typeof from.endOffset === "number" ? from.endOffset : 0;
+  return {
+    id,
+    text,
+    ...(typeof annotation === "string" && annotation.trim() ? { annotation } : {}),
+    source: { messageId, startOffset, endOffset },
+  };
+}
+
+export type AnnotatedPrompt = {
+  annotations: ResponseAnnotation[];
+  request: string;
+  /** Where the person's words start in the sent text (the block's length with its heading). */
+  requestStart: number;
+};
+
+/** A sent prompt's annotations and the person's own words, or undefined when it has no block. */
+export function parseAnnotatedPrompt(text: string): AnnotatedPrompt | undefined {
+  const lead = text.startsWith("\n") ? 1 : 0;
+  const start = lead ? text.slice(1) : text;
+  if (!start.startsWith(`${ANNOTATIONS_HEADING}\n`)) return undefined;
+  const open = start.indexOf(`\n${ANNOTATIONS_OPEN}\n`, ANNOTATIONS_HEADING.length);
+  if (open === -1) return undefined;
+  const jsonStart = open + ANNOTATIONS_OPEN.length + 2;
+  const close = start.indexOf(`\n${ANNOTATIONS_CLOSE}`, jsonStart);
+  if (close === -1) return undefined;
+  let items: unknown;
+  try {
+    items = JSON.parse(start.slice(jsonStart, close));
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(items)) return undefined;
+  const annotations = items.flatMap((item) => annotationOf(item) ?? []);
+  let at = close + ANNOTATIONS_CLOSE.length + 1;
+  while (at < start.length && /\s/.test(start[at]!)) at++;
+  if (start.startsWith(REQUEST_HEADING, at)) {
+    at += REQUEST_HEADING.length;
+    while (start[at] === " " || start[at] === "\t") at++;
+    if (start[at] === "\n") at++;
+  }
+  return { annotations, request: start.slice(at).replace(/\n$/, ""), requestStart: at + lead };
+}
+
+/** A sent row with its annotations block taken out of its text and text parts (the bubble's words). */
+export function withoutAnnotationsRow<
+  Row extends { text?: string; inlineParts?: { kind: string; text?: string }[]; pasted?: PasteRange[] },
+>(row: Row): Row {
+  const parsed = row.text === undefined ? undefined : parseAnnotatedPrompt(row.text);
+  const text = parsed ? parsed.request : row.text;
+  let changed = text !== row.text;
+  // A paste's range counts from the sent text's start: it moves back by the block taken out.
+  const shift = parsed?.requestStart ?? 0;
+  const pasted =
+    parsed && row.pasted
+      ? row.pasted.flatMap((range) => {
+          const start = range.start - shift;
+          const end = Math.min(range.end - shift, parsed.request.length);
+          return end > 0 && end > start ? [{ start: Math.max(0, start), end }] : [];
+        })
+      : undefined;
+  const parts = row.inlineParts?.flatMap((part) => {
+    if (part.kind !== "text" || typeof part.text !== "string") return [part];
+    const kept = withoutAnnotationsBlock(part.text);
+    if (kept === part.text) return [part];
+    changed = true;
+    return kept ? [{ ...part, text: kept }] : [];
+  });
+  if (!changed) return row;
+  return {
+    ...row,
+    ...(text !== undefined ? { text } : {}),
+    ...(parts ? { inlineParts: parts } : {}),
+    ...(pasted ? { pasted } : {}),
+  } as Row;
+}
+
+/** `text` without its annotations block: the person's words alone. */
+export function withoutAnnotationsBlock(text: string): string {
+  return parseAnnotatedPrompt(text)?.request ?? text;
+}
+
+/** A sent prompt with its words replaced and its annotations block kept (a queued prompt edited). */
+export function withRequest(original: string, request: string): string {
+  const parsed = parseAnnotatedPrompt(original);
+  return parsed ? original.slice(0, parsed.requestStart) + request : request;
+}
+
+// ---- Sent annotations, for a reply's "Annotation N" ------------------------------------------
+
+const sentById = new Map<string, { annotation: ResponseAnnotation; index: number }>();
+let lastSent: readonly ResponseAnnotation[] = [];
+let sentVersion = 0;
+const sentListeners = new Set<() => void>();
+
+/** Notes a sent prompt's annotations, so a reply's marker can say what it points at. A reply drawn
+ *  before its prompt's bubble (a cold open) hears it and draws its card then. */
+export function rememberSentAnnotations(annotations: readonly ResponseAnnotation[]) {
+  let added = false;
+  annotations.forEach((annotation, index) => {
+    if (sentById.get(annotation.id)?.annotation.text !== annotation.text) added = true;
+    sentById.set(annotation.id, { annotation, index: index + 1 });
+  });
+  if (annotations.length) lastSent = annotations;
+  if (!added) return;
+  sentVersion++;
+  for (const listener of sentListeners) listener();
+}
+
+/** Re-renders when a sent prompt's annotations are noted; the version number. */
+export function useSentAnnotationsVersion(): number {
+  return useSyncExternalStore(
+    (listener) => {
+      sentListeners.add(listener);
+      return () => void sentListeners.delete(listener);
+    },
+    () => sentVersion,
+    () => sentVersion,
+  );
+}
+
+/** The sent annotation a reply's marker names: by id, else by its one-based place in the latest list. */
+export function sentAnnotation(index: number, id?: string): ResponseAnnotation | undefined {
+  // An id names one annotation: an unknown one is no other turn's (or chat's) by its number.
+  if (id) return sentById.get(id)?.annotation;
+  return lastSent[index - 1];
+}
+
+/** `:cmux-annotation{index="N" id="ID"}`, the id optional. */
+export const DIRECTIVE_RE = /:cmux-annotation\{index="([1-9]\d*)"(?:\s+id="([^"]*)")?\s*\}/g;

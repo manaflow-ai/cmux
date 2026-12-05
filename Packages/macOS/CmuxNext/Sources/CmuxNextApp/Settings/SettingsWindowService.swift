@@ -12,7 +12,7 @@ import Foundation
 
 /// Owns Settings (Settings…, Cmd-, the app menu, the palette, `settings.open`). R82: Settings is
 /// the React page (cmux-page://cmux.settings/, `SettingsPageProvider`), opened as an internal
-/// page tab in the active window. One page view is kept and shown again on reopen, so a reopen
+/// page tab in the shown workspace (its own Settings tab, never another workspace's). One page view is kept and shown again on reopen, so a reopen
 /// does not load the page again. Keyboard goes to the Keyboard Shortcuts page. With no main
 /// window the request waits for one: a closed window comes back (or a new one opens) and the
 /// first window that mounts a pane opens the tab (`windowDidShowContent`, called by
@@ -79,9 +79,6 @@ final class SettingsWindowService: InternalPageProvider {
         }
         let route = place?.route ?? pageRoute ?? modelRoute ?? SettingsDeepLink.route(section: target, setting: setting)
         let asPage = services.settings.map { SettingsPresentationSetting().opensAsPage(in: $0.snapshot.root) } ?? false
-        // The window's one Settings tab comes back when another workspace of the window holds it
-        // (nxdog77: Cmd-, in a second workspace opened a second Settings tab).
-        if focus, !asPage, let window = services.windows.active { revealSettingsTab(of: window) }
         // A look's `window.settingsPresentation` "page", or a user run in a window with no pane to hold a tab (an empty
         // workspace, or Home; nxdog70: Cmd-, there showed nothing), shows Settings as the window's top page.
         if focus, let window = services.windows.active, asPage || !Self.holdsTab(window, services) {
@@ -110,24 +107,6 @@ final class SettingsWindowService: InternalPageProvider {
 
     private static func hasPane(_ window: WindowController) -> Bool {
         window.workspaceContent.map { !$0.modelPanes.isEmpty } ?? false
-    }
-
-    /// Shows the workspace of `window` that holds a Settings tab (a daemon page tab, or an app-only
-    /// tab in a mounted workspace) when the shown workspace has none and Home does not stand for it.
-    private func revealSettingsTab(of window: WindowController) {
-        let page = InternalPageID.settings
-        func holds(_ content: WorkspaceContentController) -> Bool {
-            services.pages.tab(of: page, inPanes: content.modelPanes.map(\.id)) != nil
-                || content.workspace.screens.contains { $0.panes.contains { $0.tabs.contains { $0.page == page.rawValue } } }
-        }
-        if let shown = window.content, holds(shown) { return }
-        let homeHidden = services.sidebarLayout.document.hidesHome
-        let mounted = window.mountedContents.filter(holds).map(\.workspace)
-        let members = services.windows.registry.members(of: window.state.id).compactMap { services.machines.workspace(id: $0)?.0 }
-            .filter { $0.screens.contains { $0.panes.contains { $0.tabs.contains { $0.page == page.rawValue } } } }
-        guard let workspace = (mounted + members).first(where: { !(homeHidden && $0.kind == "home") }),
-              let shown = services.windows.reveal(workspaceID: workspace.id) else { return }
-        if !shown.leaveTopPage() { shown.showWorkspace(requested: workspace.id) }
     }
 
     /// Whether a Settings tab in `window` would be seen: the window shows (or can leave its top

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A connection state the person can do nothing about stays quiet: no new UI shows one with no action and no bound.
 
-Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load faster/percievably load
+Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load faster/percievably load
 faster / whatever it takes / desktop gui, ios, remote, cloud, etc". The rule (cmuxterm-hq docs/handbook/
 connection-state-with-no-action-or-bound.md): a reconnecting, retrying, handshaking, restoring, "Getting access",
 offline or disconnected state says nothing until it has lasted the shared bound, unless the person can act on it.

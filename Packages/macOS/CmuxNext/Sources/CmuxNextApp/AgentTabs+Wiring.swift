@@ -555,7 +555,10 @@ extension AgentTabStore {
         }
         tabs.create = { pane, daemon, record, key, transaction, split in
             guard let connection = daemon.connection else { throw DaemonError.notConnected }
-            var request = NewConversationTabRequest(agentSession: record, pane: pane, origin: createOrigin, mutationID: key,
+            // Resolve stand-in panes to their daemon pane (rule b, as terminal and browser creates do),
+            // so rapid Cmd-D / Cmd-Shift-D / Cmd-T / Cmd-N sequences never fail with "This pane is still opening".
+            let target = try await daemon.store.daemonTarget(pane)
+            var request = NewConversationTabRequest(agentSession: record, pane: target, origin: createOrigin, mutationID: key,
                                                     transaction: transaction)
             request.split = split
             let response = try await DaemonConnection.retryingLateReplies(NewConversationTabRequest.command, until: DaemonCommandScope.current.map { _ in ContinuousClock.now + AgentSessionWorkspace.firstTabBudget }) { try await connection.request(request) } // keyed: a late reply is asked again; a scripted open waits out a busy daemon, a person's tab (no scope) the 10 s budget
@@ -635,6 +638,11 @@ extension AgentTabStore {
         tabs.openTool = { [weak tabs] chat, kind, cwd in
             guard let tabs else { return false }
             return tabs.openToolScoped?(tabs.tabKey(chat), kind, cwd) ?? false
+        }
+        tabs.openMachineBrowser = { [weak services] chat, machine, address in
+            guard let services else { return }
+            let url = address.isEmpty ? nil : URL(string: address).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
+            CloudFrontedChats.openProxyBrowser(machine, beside: chat, url: url, services: services)
         }
         tabs.runAttach = { [weak tabs] key, request in
             guard let tabs, let runAttachScoped = tabs.runAttachScoped else { throw AgentPaneHostError.timedOut }
