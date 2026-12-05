@@ -5,6 +5,19 @@
 use cmux_json::JsonGet as _;
 use serde_json::{Value, json};
 
+/// Whether the start is an agent's: a chat's tool call (`CMUX_AGENT_SESSION`) or a Chief turn
+/// (`CMUX_CALLER_HOME_CHAT`), the caller the app reads ([`app::caller_from`]). An agent's start is
+/// the Cloud start, never the hybrid one (cmux#74706): the driver's move runs as that caller, and
+/// the app lets an agent move only its own chat (`CloudMoveAsks`), so the new chat stayed here
+/// with its machine paused. The Cloud start runs the chat on the machine from its first turn.
+///
+/// [`app::caller_from`]: super::super::app::caller_from
+pub(super) fn agent_caller(env: impl Fn(&str) -> Option<String>) -> bool {
+    super::super::app::caller_from(env).is_some_and(|caller| {
+        caller.get("agent_session").is_some() || caller.get("home_chat").is_some()
+    })
+}
+
 /// An unknown device named like a Cloud start (`--on new`, `--on new-vm`) says the selector that
 /// starts one (cmux#74706: a Chief tried `--on new` and read only `unknown_device`). Any other
 /// refusal is unchanged.

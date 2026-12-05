@@ -3,9 +3,8 @@
 use serde_json::{Value, json};
 
 use super::super::super::cloud_start_chat::Machine;
-use super::super::hybrid_start::agent_caller;
 use super::super::{Parsed, Start, cloud_words, parse};
-use super::{cloud_word_hint, session_name_of};
+use super::{agent_caller, cloud_word_hint, session_name_of};
 
 fn words(list: &[&str]) -> Vec<String> {
     list.iter().map(|word| (*word).to_owned()).collect()

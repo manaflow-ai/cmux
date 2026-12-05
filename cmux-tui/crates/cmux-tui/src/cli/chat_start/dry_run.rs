@@ -85,7 +85,7 @@ pub(super) fn plan(global: &GlobalArgs, start: &Start, route: &Route) -> Result<
             )
             .is_some()
                 && hybrid_start::flag() != Some(false)
-                && !hybrid_start::agent_caller(|name| std::env::var(name).ok()),
+                && !super::agent_cloud::agent_caller(|name| std::env::var(name).ok()),
         ),
         _ => Value::Null,
     };
