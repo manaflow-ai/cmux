@@ -72,6 +72,7 @@ mod engine_verbs;
 mod feedback;
 #[cfg(unix)]
 mod fs_stranded;
+mod own_help_scopes;
 #[cfg(unix)]
 mod share_requests;
 // `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
@@ -703,38 +704,7 @@ pub(crate) fn rewrite_deprecated_server_lifecycle(args: &mut Vec<String>) {
     }
 }
 
-/// Scopes that print their own help (`cmux agents --help`) but route before
-/// the parser whose `help <scope>` knows only its own scopes, so `cmux help
-/// agents` answered "unknown resource scope".
-pub(crate) const OWN_HELP_SCOPES: &[&str] = &[
-    "agents",
-    "chats",
-    "board",
-    "care",
-    "harness",
-    "remote",
-    "script",
-    "host",
-    "github",
-    "avatar",
-    "chief",
-    "setup",
-    "device",
-    "workflow",
-    "remote-host",
-    "computer-use",
-    "chat",
-    "vm",
-    "env",
-    "customize",
-    "agent-config",
-    "move",
-    "teleport",
-    "evacuate",
-    "video",
-    "feedback",
-    "usage",
-];
+pub(crate) use own_help_scopes::OWN_HELP_SCOPES;
 
 /// Rewrites `cmux help <scope>` to the scope's own help (`cmux <scope>
 /// --help`; `cmux device help`, the one spelling `device` answers) for a
