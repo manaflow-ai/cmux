@@ -31,7 +31,7 @@
       "id": "browser-site-data-destination",
       "title": "Open on iPhone hands sign-in data to the destination browser store and cancels obsolete handoffs",
       "source": ["regression:21"],
-      "kit": ["CmuxMobileWorkspacesTests/NativeBrowserTabTests"],
+      "kit": ["CmuxMobileWorkspacesTests/NativeBrowserTabTests", "CmuxMobileWorkspacesTests/MacSignInConsentTests"],
       "ui": [],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
