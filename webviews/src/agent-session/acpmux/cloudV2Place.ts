@@ -107,7 +107,12 @@ export function cloudV2MoveReason(move: Pick<CloudV2MoveNow, "message" | "files"
 
 /// The page's move as the app's `MoveView`, so the machine row draws it with the rows it has: Moving while it runs,
 /// the reason and Retry once it failed. It has no steps and no Cancel (the bridge's move cannot be stopped).
-export function cloudV2MoveView(session: string, move: CloudV2MoveNow, reason: string | undefined, now: number): MoveView {
+export function cloudV2MoveView(
+  session: string,
+  move: CloudV2MoveNow,
+  reason: string | undefined,
+  now: number,
+): MoveView {
   const toCloud = move.kind === "move";
   return {
     session,
@@ -144,9 +149,7 @@ export function cloudV2PlaceState(
   move: CloudV2MoveNow | undefined,
   options: { lab: boolean; now?: number },
 ): PlaceState | undefined {
-  const view = move
-    ? cloudV2MoveView(session, move, cloudV2MoveReason(move), options.now ?? Date.now())
-    : undefined;
+  const view = move ? cloudV2MoveView(session, move, cloudV2MoveReason(move), options.now ?? Date.now()) : undefined;
   if (chat?.onBridge) {
     const moved = chat.moved;
     const modes: PlaceMode[] = moved ? ["local", "cloud", ...(options.lab ? (["auto"] as const) : [])] : [];

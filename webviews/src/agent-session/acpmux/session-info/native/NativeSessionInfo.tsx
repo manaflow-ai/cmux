@@ -377,8 +377,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const sessionForMenu = summary?.sessionId;
   const machineMenu = useMemo(() => {
     if (!sessionForMenu) return undefined;
-    const place =
-      v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
+    const place = v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
     const offloads = offloadsOf(header.moves);
     const cloud = props.cloud;
     // A refused move, Cancel or Retry is said in the pane, as the web row's (MachineRowMenu.tsx), never dropped.

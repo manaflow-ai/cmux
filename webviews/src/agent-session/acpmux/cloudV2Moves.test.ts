@@ -121,7 +121,10 @@ test("Bring Back shows the local chat; a conflict is said with its files and the
   // A pane with no row to show it still says it, on one line.
   const rowless = pane(
     chat,
-    [undefined, { move: { state: "failed", to: "local", code: "busy", message: "a turn is running", files: ["a.txt"] } }],
+    [
+      undefined,
+      { move: { state: "failed", to: "local", code: "busy", message: "a turn is running", files: ["a.txt"] } },
+    ],
     { report: undefined },
   );
   await cloudV2Offload("bringBack", rowless.port);
