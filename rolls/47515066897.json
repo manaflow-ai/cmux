@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47515066897",
+  "recorded_at": "2026-12-05T11:45:58Z",
+  "reason": "cmux-tui d20329eda870 changes the image's cmux-tui (pinned 638c14d98b1d)",
+  "dry_run": false,
+  "cmux_tui": "d20329eda87054857be275b8d96141ad28658603",
+  "fixes": [
+    {
+      "sha": "9dad859c8b0016e12ff971e3db465e96ca7bba92",
+      "mergedAt": "2026-12-05T01:25:38-08:00",
+      "subject": "Sidebar: no section or item limit; a deleted machine's section leaves with it (#74747)"
+    },
+    {
+      "sha": "2aaccdbf135fa5c97a0ad43e3a639caba7136a3e",
+      "mergedAt": "2026-12-05T01:21:35-08:00",
+      "subject": "Settings › Projects & Setup: one page for Cloud environment variables and secrets (#74445)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T11:45:58Z",
+    "snapshot_id": "sh-27d759f6ec0c40318e0a32e191b6909e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47515066897): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8d65ea4b20a76f4a7cd15f6a8a103c2f385af4b3",
+    "image": "cloud-native-auto-d20329ed-47515066897-1",
+    "revision": "ci-47515066897-1",
+    "at": "2026-12-05T11:45:58Z"
+  },
+  "rolled_back": false
+}
