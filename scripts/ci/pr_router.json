@@ -819,9 +819,8 @@
     "ready_for_review",
     "labeled"
    ],
-   "draft": true,
-   "draft_why": "It started on every pull request event, drafts included, on its own pull_request trigger; its jobs keep their own tier rules (fast-check-route, the full-ci and ready-to-land labels).",
-   "skip_docs_only": true
+   "skip_docs_only": true,
+   "tier_why": "Every guards job runs only on a full-tier head (full-ci, the land handoff, or a base other than feat-cmux-next): on a cheap head all 21 skipped, so the router starts it only on the full tier and a cheap head creates one skipped caller entry instead of 21."
   }
  }
 }
