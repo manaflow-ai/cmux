@@ -93,7 +93,10 @@ impl Worker for Fake {
                 {"window_id": "w9", "app_id": "com.example.Demo", "app_name": "Demo", "on_screen": true}
             ]})),
             "screenshot" => ToolOutput {
-                png_base64: self.png.clone(),
+                image: self.png.clone().map(|base64| cmux_computer_use::frame::Image {
+                    mime: cmux_computer_use::frame::MIME_PNG.into(),
+                    base64,
+                }),
                 ..ToolOutput::ok(json!({"width": 2, "height": 1}))
             },
             _ => return None,

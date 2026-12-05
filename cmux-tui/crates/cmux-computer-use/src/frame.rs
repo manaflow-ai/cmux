@@ -7,7 +7,9 @@
 //!    ~1.2 MP image best; larger costs tokens and gains nothing).
 //! 3. Change detection: a frame equal to the one this session last saw of
 //!    the same target comes back as `unchanged` with no image.
-//! 4. PNG encode.
+//! 4. Encode: JPEG, or PNG when the agent asks for lossless pixels or when a
+//!    small frame is smaller as PNG. `tests/frame_formats.rs` measures every
+//!    choice here (bytes, encode time, SSIM and PSNR on text strokes).
 //!
 //! [`Geometry`] maps the agent's screenshot pixels back to desktop points.
 
@@ -16,6 +18,23 @@ use base64::Engine as _;
 use crate::desktop::{Point, RawFrame, Rect};
 
 pub const DEFAULT_MAX_EDGE: u32 = 1456;
+
+/// JPEG quality for screenshots, picked by `tests/frame_formats.rs` and an
+/// OCR study of model-sized screens (q92 reads no better than q85).
+pub const JPEG_QUALITY: u8 = 85;
+/// Frames up to this many pixels also try PNG and send the smaller.
+const SMALL_FRAME_PIXELS: u64 = 256 * 256;
+
+pub const MIME_JPEG: &str = "image/jpeg";
+pub const MIME_PNG: &str = "image/png";
+
+/// An encoded screenshot, as the agent receives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    /// [`MIME_JPEG`] or [`MIME_PNG`].
+    pub mime: String,
+    pub base64: String,
+}
 
 /// How a screenshot the agent saw maps to the desktop.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,7 +69,7 @@ impl Geometry {
 }
 
 pub struct Encoded {
-    pub png_base64: Option<String>,
+    pub image: Option<Image>,
     pub geometry: Geometry,
     /// FNV-1a of the downscaled pixels.
     pub digest: u64,
@@ -154,14 +173,51 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Strin
     Ok(out)
 }
 
+pub fn encode_jpeg(width: u32, height: u32, rgba: &[u8], quality: u8) -> Result<Vec<u8>, String> {
+    let (w, h) = (u16::try_from(width), u16::try_from(height));
+    let (Ok(w), Ok(h)) = (w, h) else {
+        return Err(format!("a {width}x{height} frame is too large for JPEG"));
+    };
+    let mut out = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut out, quality);
+    // Full-resolution chroma: 4:2:0 smears colored text (OCR error rate 3.2 % vs 1.4 %).
+    encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_4_4);
+    encoder.encode(rgba, w, h, jpeg_encoder::ColorType::Rgba).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// The bytes the agent receives and their MIME type: JPEG at
+/// [`JPEG_QUALITY`], except that a small frame goes out as PNG when that is
+/// smaller, and `lossless` always gets PNG.
+pub fn encode(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    lossless: bool,
+) -> Result<(&'static str, Vec<u8>), String> {
+    if lossless {
+        return Ok((MIME_PNG, encode_png(width, height, rgba)?));
+    }
+    let jpeg = encode_jpeg(width, height, rgba, JPEG_QUALITY)?;
+    if (width as u64) * (height as u64) <= SMALL_FRAME_PIXELS {
+        let png = encode_png(width, height, rgba)?;
+        if png.len() <= jpeg.len() {
+            return Ok((MIME_PNG, png));
+        }
+    }
+    Ok((MIME_JPEG, jpeg))
+}
+
 /// Runs the pipeline. `previous`: the digest this session last saw of the
-/// same target; `force` sends the image even when unchanged.
+/// same target; `force` sends the image even when unchanged; `lossless`
+/// sends PNG.
 pub fn process(
     mut frame: RawFrame,
     redact_rects: &[Rect],
     max_edge: u32,
     previous: Option<u64>,
     force: bool,
+    lossless: bool,
 ) -> Result<Encoded, String> {
     if frame.rgba.len() != (frame.width as usize) * (frame.height as usize) * 4 {
         return Err(format!(
@@ -177,12 +233,14 @@ pub fn process(
     let points_per_pixel = (frame.width as f64 / w as f64) / frame.scale.max(0.01);
     let geometry = Geometry { width: w, height: h, points_per_pixel, origin: frame.origin };
     let unchanged = previous == Some(digest);
-    let png_base64 = if unchanged && !force {
+    let image = if unchanged && !force {
         None
     } else {
-        Some(base64::engine::general_purpose::STANDARD.encode(encode_png(w, h, &pixels)?))
+        let (mime, bytes) = encode(w, h, &pixels, lossless)?;
+        let base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Some(Image { mime: mime.to_string(), base64 })
     };
-    Ok(Encoded { png_base64, geometry, digest, unchanged, redacted })
+    Ok(Encoded { image, geometry, digest, unchanged, redacted })
 }
 
 #[cfg(test)]
