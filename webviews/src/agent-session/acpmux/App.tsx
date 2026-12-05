@@ -5737,6 +5737,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!autoPicked && sandbox.mode !== "cloud") cloudReservation.abandon();
   }, [autoPicked, sandbox.mode, cloudReservation]);
+  const readShownSummary = useEffectEvent(() => snapshot.summary);
   /// Another place picked after a Cloud start failed: its card goes.
   useEffect(() => {
     if (sandbox.mode !== "cloud") {
@@ -5746,7 +5747,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudPlanStore.reset();
       cancelCloudSignIn();
       cloudSignInRetry.reset();
-      setCloudStart((current) => (current?.state === "failed" ? undefined : current));
+      // A Cloud v2 start refused by a rule keeps its card: the chat that start opened shows here, and a chat that
+      // has a session is no longer "on Cloud" for this picker, so the card went the moment it failed.
+      setCloudStart((current) =>
+        current?.state === "failed" && !cloudV2RefusalCarded(current, readShownSummary()) ? undefined : current,
+      );
       cloudSignInSend.current = () => undefined;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the retry is made once (useState); the cancel reads only refs
@@ -7840,7 +7845,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// next state push.
   const cloudV2RefusalSeen = useRef<string | undefined>(undefined);
   const readV2FirstPrompt = useEffectEvent(() => {
-    const first = promptCount === 1 ? baseSnapshot.rows[marks.prompts[0] ?? -1] : undefined;
+    const first = promptCount === 1 ? marks.rows[marks.prompts[0] ?? -1] : undefined;
     const text = (first as { text?: unknown } | undefined)?.text;
     return {
       sessionId: baseSnapshot.sessionId,
@@ -7868,7 +7873,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       const push = current ? cloudV2StartPush(current.key, cloudV2Thread) : undefined;
       return push ? cloudStartPushed(current, push) : current;
     });
-  }, [cloudV2Thread]);
+  }, [cloudV2Thread, promptCount]);
   useEffect(() => {
     if (!cloudStartOpenedNow || cloudV2Starting) return;
     const view = {
