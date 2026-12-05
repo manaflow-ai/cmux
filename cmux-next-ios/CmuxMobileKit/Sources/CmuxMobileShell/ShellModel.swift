@@ -95,7 +95,7 @@ final class ShellModel {
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
 
     var toast: CmuxMobileToast?
-    var editingTeam: Team?
+    var editingTeam: Team? { didSet { updateTerminalsCovered() } }
     /// Live data (signed in for real with a `cmux-mobile-api` base URL); nil in mock mode.
     /// The same load is retried from Workspaces; mock recovery reloads its fixture.
     func retryWorkspaces() async {
@@ -127,9 +127,11 @@ final class ShellModel {
     /// and pages on its demo Mac, no live link (`AppStore.loadReviewDemo`).
     let reviewDemo: Bool
     /// The team an email invite is being written for (live mode).
-    var invitingTeam: Team?
+    var invitingTeam: Team? { didSet { updateTerminalsCovered() } }
     var isFetchingInvite = false
-    var shareURL: ShareItem?
+    var shareURL: ShareItem? { didSet { updateTerminalsCovered() } }
+    /// A machine invite's sheet is up (RootView's `.sheet(item: $machineInvite)`).
+    var machineInviteShown = false { didSet { updateTerminalsCovered() } }
     /// Connected Devices for the terminal on screen (its title menu).
     var connectedDevices: ConnectedDevicesItem?
     var cloudChats: CloudChatsPresentation? {
@@ -137,9 +139,18 @@ final class ShellModel {
             // No Cloud on the iPhone for now (CloudGate): no route presents the Cloud sheet.
             if cloudChats != nil, !CloudGate.enabled { cloudChats = nil }
             if cloudChats == nil { cloudMacID = nil }
+            updateTerminalsCovered()
         }
     }
     var cloudMacID: String? { didSet { updateShownMacs() } }
+
+    /// A sheet or alert of the shell over every page gives the terminals' sizes back to their
+    /// Macs (PROTOCOL.md, "Terminal size claims"). Connected Devices is the one sheet that keeps
+    /// it: it shows this terminal's sizes, and the phone's own claim is one of them.
+    private func updateTerminalsCovered() {
+        terminalTabs.shellCovered = shareURL != nil || invitingTeam != nil || editingTeam != nil
+            || cloudChats != nil || machineInviteShown
+    }
 
     struct CloudChatsPresentation: Identifiable {
         let id = UUID()
