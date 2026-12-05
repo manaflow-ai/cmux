@@ -102,16 +102,15 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     private var keptRowsShow: Bool { !hiddenRows.visible(feed.rows ?? []).isEmpty }
 
     /// The connection toast over kept rows, the states Workspaces' toast uses (``ConnectionBannerState``).
+    /// A pull to refresh's retry adds none: its wheel says it (``HomeToast``).
     private var homeBanner: ConnectionBannerState? {
-        guard let status = connectionStatus, keptRowsShow else { return nil }
         let mac = macTag ?? String(localized: "your Mac")
-        if status.isRetrying { return .reconnecting(to: mac, identity: homeMacID) }
-        switch status.kind {
-        case .macOffline: return .macOffline(mac, identity: homeMacID)
-        case .unreachable: return ConnectionBannerState.connectionFailed.identified(homeMacID)
-        case .failed: return .refreshFailed(identity: homeMacID)
-        // A retry after the link came back (``HomeConnectionStatus/Kind/connecting``): a reconnect.
-        case .connecting: return .reconnecting(to: mac, identity: homeMacID)
+        return switch HomeToast.make(status: connectionStatus, keptRowsShow: keptRowsShow, pulling: pulling) {
+        case .reconnecting: .reconnecting(to: mac, identity: homeMacID)
+        case .macOffline: .macOffline(mac, identity: homeMacID)
+        case .unreachable: ConnectionBannerState.connectionFailed.identified(homeMacID)
+        case .refreshFailed: .refreshFailed(identity: homeMacID)
+        case nil: nil
         }
     }
 
