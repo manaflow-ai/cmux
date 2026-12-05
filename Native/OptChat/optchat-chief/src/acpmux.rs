@@ -2111,4 +2111,37 @@ mod wait_start_tests {
                 .is_none()
         );
     }
+
+    /// 2026-12-04 02:06-02:22: three Chief turns in a row ran `background`, each waited 300 s on
+    /// the sr2 gateway's "429 Background budget spent" and was cut, while composer chats went
+    /// on. A turn answers the person, so its create asks acpmux for the interactive class
+    /// (`_meta.acpmux.tags.priority`, read before the first spawn); the compactor's background
+    /// work and any other session ask for none.
+    #[test]
+    fn only_a_turn_asks_for_the_interactive_class_at_create() {
+        let spec = |role: &str| SessionSpec {
+            tags: chief_tags("home", role),
+            ..SessionSpec::default()
+        };
+        let turn = session_meta(&spec("turn"), None);
+        assert_eq!(turn["tags"], serde_json::json!({"priority": "interactive"}));
+        let named = SessionSpec {
+            tags: super::turn_tags("home", "parent", "agent_mux", Some("Chief")),
+            ..SessionSpec::default()
+        };
+        assert_eq!(
+            session_meta(&named, None)["tags"]["priority"],
+            "interactive"
+        );
+        assert!(
+            session_meta(&spec(super::COMPACTOR_ROLE), None)
+                .get("tags")
+                .is_none()
+        );
+        assert!(
+            session_meta(&SessionSpec::default(), None)
+                .get("tags")
+                .is_none()
+        );
+    }
 }
