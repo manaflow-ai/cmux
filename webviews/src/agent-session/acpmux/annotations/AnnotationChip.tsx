@@ -9,7 +9,7 @@ import { Button } from "../../../ui/Button";
 import { Surface } from "../../../ui/surface/Surface";
 import { removeAnnotation, clearAnnotations, type ResponseAnnotation } from "./annotationModel";
 import { editAnnotation, flashAnnotation, revealAnnotation } from "./annotationActions";
-import "./annotations.css";
+import "../../../annotations/annotations.css";
 
 const POPOVER_WIDTH = 384;
 const CLOSE_DELAY_MS = 100;

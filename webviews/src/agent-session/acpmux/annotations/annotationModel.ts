@@ -14,6 +14,10 @@ import type { PasteRange } from "../conversation/promptCollapse";
 /** Where an annotation's text is: a reply row (`data-row-id`) and character offsets in its text. */
 export type AnnotationSource = { messageId: string; startOffset: number; endOffset: number };
 
+/** Where an annotation made outside the transcript is: a file a viewer shows, with its 1-based
+ *  lines. The source's offsets then count in the viewer's text. Absent for a reply's annotation. */
+export type AnnotationWhere = { kind: "file"; path: string; startLine?: number; endLine?: number };
+
 export type ResponseAnnotation = {
   id: string;
   /** The selected text, trimmed, as Copy reads it. */
@@ -21,6 +25,8 @@ export type ResponseAnnotation = {
   /** The person's comment, trimmed; absent when empty. */
   annotation?: string;
   source: AnnotationSource;
+  /** Set for an annotation made in a viewer. */
+  where?: AnnotationWhere;
 };
 
 /** The annotation whose editor is open: `create` just made it (Escape deletes it), `edit` reopened it. */
@@ -223,6 +229,51 @@ export function restoreAnnotations(session: string, restored: readonly ResponseA
   );
 }
 
+// ---- Annotations made in a viewer -------------------------------------------------------------
+
+/** A viewer's change to one of its annotations (the host's `annotations` event): `put` adds it or
+ *  replaces it by id, `remove` drops it, `send` sends it alone at once (⌘Return in the viewer). */
+export type ViewerAnnotationChange =
+  | { op: "put"; annotation: ResponseAnnotation }
+  | { op: "remove"; id: string }
+  | { op: "send"; annotation: ResponseAnnotation };
+
+/** The change a host event carries, or undefined for a malformed one. */
+export function viewerAnnotationChange(value: unknown): ViewerAnnotationChange | undefined {
+  const raw = (value ?? {}) as { op?: unknown; id?: unknown; annotation?: unknown };
+  if (raw.op === "remove") return typeof raw.id === "string" && raw.id ? { op: "remove", id: raw.id } : undefined;
+  if (raw.op !== "put" && raw.op !== "send") return undefined;
+  const annotation = annotationOf(raw.annotation);
+  // Only a viewer's annotation comes this way: a reply's is the transcript's own.
+  return annotation?.where ? { op: raw.op, annotation } : undefined;
+}
+
+/** Applies a viewer's change to chat `session`'s draft. */
+export function applyViewerAnnotation(session: string, change: ViewerAnnotationChange) {
+  const draft = annotationDraft(session);
+  if (change.op === "remove") return removeAnnotation(session, change.id);
+  if (change.op === "send") {
+    // Sent alone; the draft keeps it until the chat takes it, as the transcript's ⌘Return does.
+    applyViewerAnnotation(session, { op: "put", annotation: change.annotation });
+    const composer = composers.get(session);
+    if (!composer) return;
+    composer.send([change.annotation], () => removeAnnotation(session, change.annotation.id));
+    return;
+  }
+  const at = draft.annotations.findIndex((item) => item.id === change.annotation.id);
+  const annotations =
+    at === -1
+      ? [...draft.annotations, change.annotation]
+      : draft.annotations.map((item, index) => (index === at ? change.annotation : item));
+  write(session, { ...draft, annotations }, true);
+}
+
+/** The draft's annotations made in viewers, for the host to show in them. */
+export function viewerAnnotations(draft: AnnotationDraft): (ResponseAnnotation & { number: number })[] {
+  // Each keeps its number in the whole draft, the one the agent reads, so a viewer's marker shows it.
+  return draft.annotations.flatMap((item, index) => (item.where ? [{ ...item, number: index + 1 }] : []));
+}
+
 export function openAnnotationEditor(session: string, editing: AnnotationEditing | undefined) {
   const draft = annotationDraft(session);
   if (draft.editing?.id === editing?.id && draft.editing?.mode === editing?.mode) return;
@@ -267,14 +318,25 @@ export const REQUEST_HEADING = "## My request:";
 export const ANNOTATION_DIRECTIVE = "cmux-annotation";
 
 const INSTRUCTION =
-  "Each item contains text selected from an earlier response and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. " +
+  "Each item contains text selected from an earlier response, or from a file when it names one (with its lines), and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. " +
   `For every annotation you address, include \`:${ANNOTATION_DIRECTIVE}{index="N" id="ID"}\`, where N is its one-based array position and ID is its exact id (omit the id attribute if absent). Do not use unstructured annotation labels.`;
 
 /** The block the agent reads before the person's words; empty for no annotations. */
 export function annotationsBlock(annotations: readonly ResponseAnnotation[]): string {
   if (!annotations.length) return "";
-  const items = annotations.map(({ id, text, annotation, source }) => ({ id, text, annotation, source }));
+  const items = annotations.map(({ id, text, annotation, source, where }) =>
+    where
+      ? { id, text, annotation, file: where.path, lines: linesOf(where), source, where }
+      : { id, text, annotation, source },
+  );
   return `\n${ANNOTATIONS_HEADING}\n${INSTRUCTION}\n${ANNOTATIONS_OPEN}\n${JSON.stringify(items)}\n${ANNOTATIONS_CLOSE}\n`;
+}
+
+/** A file annotation's lines as the agent reads them: "12" or "12-18"; absent with no lines. */
+function linesOf(where: AnnotationWhere): string | undefined {
+  if (!where.startLine) return undefined;
+  const end = where.endLine ?? where.startLine;
+  return end > where.startLine ? `${where.startLine}-${end}` : String(where.startLine);
 }
 
 /** The prompt as it goes: the annotations block, then the person's words under "## My request:". */
@@ -285,7 +347,7 @@ export function withAnnotations(prompt: string, annotations: readonly ResponseAn
 
 function annotationOf(value: unknown): ResponseAnnotation | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { id, text, annotation, source } = value as Record<string, unknown>;
+  const { id, text, annotation, source, where } = value as Record<string, unknown>;
   if (typeof id !== "string" || typeof text !== "string") return undefined;
   const from = (source ?? {}) as Record<string, unknown>;
   const messageId = typeof from.messageId === "string" ? from.messageId : "";
@@ -296,6 +358,18 @@ function annotationOf(value: unknown): ResponseAnnotation | undefined {
     text,
     ...(typeof annotation === "string" && annotation.trim() ? { annotation } : {}),
     source: { messageId, startOffset, endOffset },
+    ...whereOf(where),
+  };
+}
+
+function whereOf(value: unknown): { where?: AnnotationWhere } {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  if (raw.kind !== "file" || typeof raw.path !== "string" || !raw.path) return {};
+  const line = (item: unknown) => (Number.isInteger(item) && (item as number) >= 1 ? (item as number) : undefined);
+  const startLine = line(raw.startLine);
+  const endLine = line(raw.endLine);
+  return {
+    where: { kind: "file", path: raw.path, ...(startLine ? { startLine } : {}), ...(endLine ? { endLine } : {}) },
   };
 }
 

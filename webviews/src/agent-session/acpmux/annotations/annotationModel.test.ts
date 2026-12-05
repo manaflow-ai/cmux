@@ -6,6 +6,9 @@ import {
   DIRECTIVE_RE,
   addAnnotation,
   annotationDraft,
+  applyViewerAnnotation,
+  viewerAnnotationChange,
+  viewerAnnotations,
   annotationsBlock,
   clearAnnotations,
   flushAnnotationDrafts,
@@ -168,4 +171,47 @@ test("a save writes only this pane's chats: another pane's stored draft stays", 
   store.removeItem(key);
   if (had) Object.defineProperty(globalThis, "localStorage", had);
   else delete (globalThis as { localStorage?: Storage }).localStorage;
+});
+
+const fileAnnotation: ResponseAnnotation = {
+  id: "file-1",
+  text: "opens a markdown file",
+  annotation: "which one?",
+  source: { messageId: "file:/repo/README.md", startOffset: 30, endOffset: 51 },
+  where: { kind: "file", path: "/repo/README.md", startLine: 3, endLine: 4 },
+};
+
+test("a viewer's put adds its annotation, a second put replaces it in place, remove drops it", () => {
+  const reply = addAnnotation("chat-v", "reply words", source);
+  applyViewerAnnotation("chat-v", { op: "put", annotation: fileAnnotation });
+  applyViewerAnnotation("chat-v", { op: "put", annotation: { ...fileAnnotation, annotation: "this one" } });
+  const draft = annotationDraft("chat-v");
+  expect(draft.annotations.map((item) => item.id)).toEqual([reply, "file-1"]);
+  expect(draft.annotations[1]?.annotation).toBe("this one");
+  // A viewer's marker shows the annotation's number in the whole draft, the one the agent reads.
+  expect(viewerAnnotations(draft).map((item) => [item.id, item.number])).toEqual([["file-1", 2]]);
+  applyViewerAnnotation("chat-v", { op: "remove", id: "file-1" });
+  expect(annotationDraft("chat-v").annotations.map((item) => item.id)).toEqual([reply]);
+  clearAnnotations("chat-v");
+});
+
+test("a host change parses only a viewer's annotation", () => {
+  expect(viewerAnnotationChange({ op: "put", annotation: fileAnnotation })).toEqual({
+    op: "put",
+    annotation: fileAnnotation,
+  });
+  // A reply's annotation (no `where`) never comes from a viewer.
+  const { where: _, ...reply } = fileAnnotation;
+  expect(viewerAnnotationChange({ op: "put", annotation: reply })).toBeUndefined();
+  expect(viewerAnnotationChange({ op: "remove", id: "file-1" })).toEqual({ op: "remove", id: "file-1" });
+  expect(viewerAnnotationChange({ op: "remove" })).toBeUndefined();
+  expect(viewerAnnotationChange({ op: "drop", id: "file-1" })).toBeUndefined();
+});
+
+test("the block names a file annotation's file and lines, and its parse keeps where it was made", () => {
+  const block = annotationsBlock([fileAnnotation]);
+  expect(block).toContain('"file":"/repo/README.md","lines":"3-4"');
+  const parsed = parseAnnotatedPrompt(withAnnotations("fix it", [fileAnnotation]));
+  expect(parsed?.annotations).toEqual([fileAnnotation]);
+  expect(parsed?.request).toBe("fix it");
 });
