@@ -880,7 +880,7 @@ export class Bridge {
     s.refusal = undefined;
     try {
       const { text, content } = promptParts(await this.rejoin(s, p.prompt));
-      await this.extras.beforePrompt(s as ExtSession);
+      await this.t.span("prompt.before", () => this.extras.beforePrompt(s as ExtSession));
       if (!s.threadId) {
         // The start's reads run side by side: the plan's answer, this computer's GitHub login, the folder and
         // the model login. A start the plan refuses still sends nothing and makes no thread: the folder it read
@@ -974,9 +974,13 @@ export class Bridge {
         if (turn.cancelled) void this.client.cancel(thread.id).catch(() => {});
       } else {
         // Events of earlier turns are already shown: only what follows this prompt is new.
-        if (!s.subscribed) this.subscribe(s, await this.within(this.lastSeq(s), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread"));
-        // A control plane that restarted since the start holds no login for this thread: it gets it again first.
-        await this.logins.deliver(s.id, s.threadId, s.agent, s.model);
+        const seen = s.subscribed ? undefined : this.t.span("prompt.last_seq", () => this.within(this.lastSeq(s), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread"));
+        seen?.catch(() => {});
+        // A control plane that restarted since the start holds no login for this thread: it gets it again first,
+        // while the thread's place in its log is read.
+        const delivered = this.t.span("prompt.login", () => this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
+        if (seen) this.subscribe(s, await seen);
+        await delivered;
         await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
       }
     } catch (e) {
