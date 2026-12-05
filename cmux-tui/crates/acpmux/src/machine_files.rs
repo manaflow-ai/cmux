@@ -95,8 +95,8 @@ fn hand_error(e: HandError) -> RpcError {
 
 /// Run one checked call under `cfg`; `consent` is read before and after the policy's decision.
 /// The policy runs at the hand's `auto` level with the asking side's allow, so its hard denies
-/// and its asks still hold; an ask is refused ([`NEEDS_OWNER`]).
-#[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))]
+/// and its asks still hold; an ask is refused ([`NEEDS_OWNER`]) with no owner to ask (tests).
+#[cfg(test)]
 pub(crate) async fn run_with<C>(
     cfg: &HandConfig,
     action: &str,
@@ -110,6 +110,7 @@ where
 }
 
 /// The machine a call came from, as the owner card names it.
+#[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))]
 #[derive(Clone, Debug)]
 pub(crate) struct Asker {
     /// Its hub `daemonId`.
