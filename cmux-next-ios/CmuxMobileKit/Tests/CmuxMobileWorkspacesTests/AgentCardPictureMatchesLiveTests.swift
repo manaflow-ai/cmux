@@ -39,7 +39,8 @@ import UIKit
         case promptsAndAnswers
         /// An answer's Markdown: a list, a code card, a table and a quote.
         case markdown
-        /// A finished turn's tool calls: its Worked line and the edited-files card.
+        /// A finished turn's tool calls: its Worked line and the edited-files card (the demo's
+        /// `transport-report.html`, whose folder only just fits beside its counts).
         case tools
         /// A running turn's tool calls: a read and a command (their group row), and an edit on its
         /// own with its diff (scrolled sideways), the turn still working.
@@ -50,9 +51,11 @@ import UIKit
         case failed
         /// The demo's waiting question.
         case question
-        /// Code and diff lines wrapped (Settings → Terminal → Wrap code and diff lines): an answer's
-        /// code card and table, and a running turn's diff.
+        /// Code lines wrapped (Settings → Terminal → Wrap code and diff lines): an answer's code
+        /// card and table.
         case wrappedCode
+        /// Diff lines wrapped: a running turn's edit.
+        case wrappedDiff
 
         var testDescription: String { rawValue }
 
@@ -66,7 +69,8 @@ import UIKit
             case .incoming: ["incoming", "actions"]
             case .failed: ["failed"]
             case .question: ["question"]
-            case .wrappedCode: ["block", "edit"]
+            case .wrappedCode: ["block", "actions"]
+            case .wrappedDiff: ["edit", "working"]
             }
         }
     }
@@ -116,9 +120,8 @@ import UIKit
                 + prompt("Refactor transport layer", "t2", at: 60) + answer("Both test suites pass. Two product decisions before I wire Settings.", "t2", at: 60)
         case .markdown, .wrappedCode:
             return prompt("What does the link framing look like today?", "t1", at: 0) + answer(markdown, "t1", at: 0)
-                + (scenario == .wrappedCode ? toolEvents(running: true) : [])
-        case .tools, .running:
-            return toolEvents(running: scenario == .running)
+        case .tools, .running, .wrappedDiff:
+            return toolEvents(running: scenario != .tools)
         case .incoming:
             let lane = AgentIncoming(messages: [.init(sender: "lane-ios", text: "The simulator build is green; the device build waits for a runner.", senderID: "acp:lane")],
                                      harness: "codex", raw: "The simulator build is green; the device build waits for a runner.")
@@ -149,8 +152,14 @@ import UIKit
             .update(.agentMessageChunk(text: "The tests pass. Switching the dialer to the transport from Settings.", messageId: "m-t9-plan")),
             .update(.toolCall(ACPToolCall(id: "edit", title: "Edit LinkDialer.swift", kind: .edit, status: .completed,
                                           content: [.diff(path: "CmuxMobileTransport/LinkDialer.swift", oldText: editOld, newText: editNew)]))),
-        ] + (running ? [] : answer("The dialer takes the transport now. Both test suites pass.", "t9", at: 120))
+        ] + (running ? [] : [
+            .update(.toolCall(ACPToolCall(id: "report", title: "Write transport-report.html", kind: .edit, status: .completed,
+                                          content: [.diff(path: "cmux-next-ios/verify/transport-report.html", oldText: nil, newText: report)]))),
+        ] + answer("The dialer takes the transport now. Both test suites pass.", "t9", at: 120))
     }
+
+    /// A new 29-line file, as the demo's report.
+    static let report = (0 ..< 29).map { "<p>Relay round trip \($0): \(40 + $0) ms</p>" }.joined(separator: "\n")
 
     /// The card as the grid draws it live: the preview at the page's size in the grid's vertical
     /// scroll view (`TabOverview`), in the app's tint (`ShellTabs`).
@@ -289,7 +298,7 @@ import UIKit
     func everyRowOfTheCardsPictureDrawsAsItDoesLive(_ scenario: Case, _ colorScheme: ColorScheme) async throws {
         let defaults = UserDefaults.standard
         let wrapBefore = defaults.object(forKey: CmuxMobilePreferences.Key.wrapCode)
-        defaults.set(scenario == .wrappedCode, forKey: CmuxMobilePreferences.Key.wrapCode)
+        defaults.set(scenario == .wrappedCode || scenario == .wrappedDiff, forKey: CmuxMobilePreferences.Key.wrapCode)
         defer { defaults.set(wrapBefore, forKey: CmuxMobilePreferences.Key.wrapCode) }
 
         let store = AgentChatStore(source: Source())
@@ -317,54 +326,62 @@ import UIKit
             try await Task.sleep(for: .milliseconds(16)) // test: one display frame of layout
             host.view.layoutIfNeeded()
         }
-        if scenario == .tools || scenario == .running || scenario == .wrappedCode {
+        if scenario == .tools || scenario == .running || scenario == .wrappedDiff {
             for _ in 0 ..< 300 where store.diffs.version == diffsBefore { try await Task.sleep(for: .milliseconds(10)) }
-            for _ in 0 ..< 20 {
+            // Until every edit's diff has landed: the version holds for 20 frames.
+            var settled = 0, version = store.diffs.version
+            for _ in 0 ..< 200 where settled < 20 {
                 try await Task.sleep(for: .milliseconds(16)) // test: one display frame of layout
                 host.view.layoutIfNeeded()
+                settled = store.diffs.version == version ? settled + 1 : 0
+                version = store.diffs.version
             }
         }
-        let scale = window.traitCollection.displayScale > 0 ? window.traitCollection.displayScale : 3
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = true
-        let liveImage = UIGraphicsImageRenderer(bounds: CGRect(origin: .zero, size: Self.page), format: format).image { context in
-            window.traitCollection.performAsCurrent { host.view.layer.render(in: context.cgContext) }
-        }
-
         // The rows' frames in the live layout; the picture's own layout reports through the probe too.
         let liveFrames = frames
         PreviewRowProbe.report = nil
-
-        // The picture: as the rasterizer draws the card, at the same page size and scale.
-        let key = AgentCardRasterKey.current(feed, turns: turns, colorScheme: colorScheme, page: Self.page, visibleHeight: Self.page.height,
-                                             topInset: Self.topInset, bottomInset: Self.bottomInset, scale: scale)
-        try #require(key.isDrawable)
-        let picture = try #require(AgentCardRasterizer.render(feed, key))
-        try #require(picture.size == Self.page, "picture \(picture.size)")
-
-        let name = "\(scenario.rawValue)-\(colorScheme == .dark ? "dark" : "light")"
-        if let png = liveImage.pngData() { Attachment.record(png, named: "\(name)-live.png") }
-        if let png = picture.pngData() { Attachment.record(png, named: "\(name)-picture.png") }
-
-        // Each row the card shows, in page points (the live layout's frames).
         let shown = AgentChatPreviewModel().tail(of: store, turns: turns)
         let rows = shown.compactMap { row -> (id: String, kind: String, frame: CGRect)? in
             guard let frame = liveFrames[row.id] else { return nil }
             return (row.id, Self.kind(row), frame.offsetBy(dx: -origin.x, dy: -origin.y))
         }
         try #require(!rows.isEmpty, "the live card laid out its rows")
-        let missing = scenario.kinds.subtracting(rows.map(\.kind))
-        #expect(missing.isEmpty, "\(scenario.rawValue): the card shows no \(missing.sorted()) row")
-        let diffs = Self.compare(live: try Pixels(liveImage), picture: try Pixels(picture), rows: rows, scale: scale)
-        let report = diffs.map { String(format: "%@ %@ y=%.0f h=%.0f changed=%.4f (%d of %d px) placeholder=%d", $0.kind, $0.id, $0.frame.minY, $0.frame.height,
-                                        $0.fraction, $0.changed, $0.total, $0.placeholder) }
-        print("CARDPICTURE \(name) origin=\(origin) scale=\(scale)\n  " + report.joined(separator: "\n  "))
-        Attachment.record(report.joined(separator: "\n"), named: "\(name)-rows.txt")
-        for diff in diffs {
-            #expect(diff.placeholder == 0, "\(name): the picture draws ImageRenderer's placeholder in \(diff.kind) \(diff.id): \(diff.placeholder) px")
-            if Self.moves(diff.kind) { continue }
-            #expect(diff.fraction <= 0.002, "\(name): \(diff.kind) \(diff.id) draws differently in the picture: \(diff.changed) of \(diff.total) px")
+
+        // At the screen's resolution, and at a grid card's (`WorkspaceTabsSource.cardScale`, two
+        // columns): the card's picture is drawn at the card's, its page laid out at the screen's.
+        let screen = window.traitCollection.displayScale > 0 ? window.traitCollection.displayScale : 3
+        let card = screen * ((Self.page.width - 48) / 2).rounded(.down) / Self.page.width
+        let name = "\(scenario.rawValue)-\(colorScheme == .dark ? "dark" : "light")"
+        for (resolution, scale) in [("screen", screen), ("card", card)] {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = scale
+            format.opaque = true
+            let liveImage = UIGraphicsImageRenderer(bounds: CGRect(origin: .zero, size: Self.page), format: format).image { context in
+                window.traitCollection.performAsCurrent { host.view.layer.render(in: context.cgContext) }
+            }
+            let key = AgentCardRasterKey.current(feed, turns: turns, colorScheme: colorScheme, page: Self.page, visibleHeight: Self.page.height,
+                                                 topInset: Self.topInset, bottomInset: Self.bottomInset, scale: scale, layoutScale: screen)
+            try #require(key.isDrawable)
+            let picture = try #require(AgentCardRasterizer.render(feed, key))
+            try #require(picture.size == Self.page, "picture \(picture.size)")
+
+            let label = resolution == "screen" ? name : "\(name)-card"
+            if let png = liveImage.pngData() { Attachment.record(png, named: "\(label)-live.png") }
+            if let png = picture.pngData() { Attachment.record(png, named: "\(label)-picture.png") }
+
+            let diffs = Self.compare(live: try Pixels(liveImage), picture: try Pixels(picture), rows: rows, scale: scale)
+            let report = diffs.map { String(format: "%@ %@ y=%.0f h=%.0f changed=%.4f (%d of %d px) placeholder=%d", $0.kind, $0.id, $0.frame.minY, $0.frame.height,
+                                            $0.fraction, $0.changed, $0.total, $0.placeholder) }
+            print("CARDPICTURE \(label) origin=\(origin) scale=\(scale)\n  " + report.joined(separator: "\n  "))
+            Attachment.record(report.joined(separator: "\n"), named: "\(label)-rows.txt")
+            // Rows above the card's top are not on it.
+            let missing = scenario.kinds.subtracting(diffs.filter { $0.total > 0 }.map(\.kind))
+            #expect(missing.isEmpty, "\(label): the card shows no \(missing.sorted()) row")
+            for diff in diffs {
+                #expect(diff.placeholder == 0, "\(label): the picture draws ImageRenderer's placeholder in \(diff.kind) \(diff.id): \(diff.placeholder) px")
+                if Self.moves(diff.kind) { continue }
+                #expect(diff.fraction <= 0.002, "\(label): \(diff.kind) \(diff.id) draws differently in the picture: \(diff.changed) of \(diff.total) px")
+            }
         }
     }
 }
