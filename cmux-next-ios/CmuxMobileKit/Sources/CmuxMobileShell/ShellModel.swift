@@ -91,6 +91,10 @@ final class ShellModel {
             updateShownMacs()
         }
     }
+    /// Which build of the workspace page is up: the page's identity (`WorkspacesScreen`), bumped
+    /// by ``present(workspace:)`` when it shows a workspace over a page, so that page is built
+    /// again in place.
+    private(set) var workspacePage = 0
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
 
@@ -267,10 +271,27 @@ final class ShellModel {
                 return team
             }
         }
+        // `-cmux-mobile-mock-macs-offline YES`: every Mac of every team is offline (Workspaces'
+        // "Your Macs are offline"); `-cmux-mobile-mock-no-workspaces YES`: no row is kept, so the
+        // list has nothing to show (WorkspacesOfflineOnceUITests).
+        if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-macs-offline") {
+            store.teams = store.teams.map { team in
+                var team = team
+                team.macs = team.macs.map { mac in var mac = mac; mac.isOnline = false; return mac }
+                return team
+            }
+        }
+        if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-no-workspaces") { store.workspaces = [] }
         // `-cmux-mobile-refuse-next-create`: the next workspace the Mac makes is refused (New Task's draft comes back).
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
             mock.failNextForPerson = true
+        }
+        // `CMUX_MOBILE_MOCK_EMPTY_GROUPS=1` (with `CMUX_MOBILE_MOCK_GROUPS=1`): the mock Mac Studio also
+        // lists two groups no workspace is in, one open and one folded (EmptyGroupFoldUITests).
+        let environment = ProcessInfo.processInfo.environment
+        if environment["CMUX_MOBILE_MOCK_GROUPS"] == "1", environment["CMUX_MOBILE_MOCK_EMPTY_GROUPS"] == "1" {
+            mock.listedGroups = AppStore.mockListedGroups
         }
         offlineCreation = mockMode ? mock : UnavailableWorkspaceCreationBackend()
         #else
@@ -388,12 +409,24 @@ final class ShellModel {
     }
 
     /// Shows `workspace` in place of the one on screen (the Chats list's Open in New Workspace).
-    /// The destination keeps its screen state at the same place in the path, so the path is
-    /// emptied first and the workspace pushed on the next turn, as `openTerminal` does.
     func show(workspace: Workspace) {
+        present(workspace: workspace)
+    }
+
+    /// Shows `workspace`'s page on Workspaces, on the tab its open asked for (a link, a tapped
+    /// notification, a Feed event, Open in New Workspace, a new task): one change of the path.
+    /// A page that is up is replaced in place and built again (`workspacePage`): the destination
+    /// keeps its screen state at the same place in the path, so without a new identity the same
+    /// workspace stayed on its old tab and another one kept the old workspace's tabs.
+    ///
+    /// Never empty the path and push the page on the next turn: that push landed during the pop's
+    /// transition, and the stack kept an empty page under UIKit's Back while the path stayed
+    /// empty (t13 L1, 2026-12-05: a link from a terminal page left a black page that never filled
+    /// in; WorkspaceOverPageTests, LinkOverOpenWorkspaceUITests).
+    func present(workspace: Workspace) {
         tab = .workspaces
-        workspacesPath = []
-        Task { @MainActor [weak self] in self?.workspacesPath = [workspace] }
+        if !workspacesPath.isEmpty { workspacePage &+= 1 }
+        workspacesPath = [workspace]
     }
 
     /// New Agent Chat from Shortcuts, Siri or Spotlight (``AgentChatLauncher``): as the
@@ -443,14 +476,8 @@ final class ShellModel {
         }
         store.requestOpen(tabID: item.tabID, in: workspace.id)
         store.markSeen(workspace.id)
-        tab = .workspaces
-        if workspacesPath.last?.id == workspace.id {
-            // Its page is already up, on the tab it had: build it again on this tab.
-            workspacesPath = []
-            Task { @MainActor [weak self] in self?.workspacesPath = [workspace] }
-        } else {
-            workspacesPath = [workspace]
-        }
+        // Its page may be up already, on the tab it had: built again on this tab.
+        present(workspace: workspace)
         if let live, store.teams.flatMap(\.macs).contains(where: { $0.id == workspace.macID && $0.isOnline }) {
             live.select(macID: workspace.macID)
         }
@@ -830,6 +857,8 @@ final class ShellModel {
         case "connected"?: return .connected
         case "reconnecting"?: return .reconnecting(to: "Mac Studio")
         case "offline"?: return .connectionFailed
+        // The focused Mac is offline: the moon "Offline · Retry" pill.
+        case "mac-offline"?: return .macOffline("Mac Studio")
         case "pairing"?: return .waitingForPairing(on: "Mac Studio")
         case "pairing-reset"?: return .waitingForPairingAfterNewKeys(on: "Mac Studio")
         case "signed-out"?: return .signedOut
@@ -855,7 +884,7 @@ final class ShellModel {
     /// signs out of the mock account, as a revoked session does, so the flow can be recorded).
     var bannerHasAction: Bool {
         #if DEBUG
-        if Self.bannerDemo == "signed-out" { return true }
+        if Self.bannerDemo == "signed-out" || Self.bannerDemo == "mac-offline" { return true }
         #endif
         return live != nil
     }

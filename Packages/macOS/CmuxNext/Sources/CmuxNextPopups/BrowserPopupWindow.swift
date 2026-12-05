@@ -68,6 +68,7 @@ public final class BrowserPopupWindow: NSWindow {
     private let separator = NSBox()
     private var toolbarHeightConstraint: NSLayoutConstraint?
     private var fullscreenObservers: [MainActorObservation] = []
+    private var focusingAddressBar = false
 
     /// Where the popup may live among Spaces. Like any Chrome window it can go full screen itself. Over a full-screen
     /// opener it floats in the opener's Space at the size it asked for, the way Chrome's popups do
@@ -322,17 +323,48 @@ public final class BrowserPopupWindow: NSWindow {
         if page.state.isLoading { page.stop() }
     }
 
+    override public func sendEvent(_ event: NSEvent) {
+        let onBar = [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) && isPointInLocationBar(event.locationInWindow)
+        if onBar { focusingAddressBar = true; page.setFocused(false) }
+        defer { if onBar { focusingAddressBar = false } }
+        super.sendEvent(event)
+    }
+
+    private func isPointInLocationBar(_ pointInWindow: NSPoint) -> Bool {
+        guard !locationBar.isHidden, let parent = locationBar.superview else { return false }
+        return locationBar.frame.contains(parent.convert(pointInWindow, from: nil))
+    }
+
+    override public func becomeKey() {
+        super.becomeKey()
+        let inBar = (firstResponder as? NSView)?.isDescendant(of: locationBar) == true
+        let clickingBar = NSApp.currentEvent.map { event in
+            [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type)
+                && event.window === self && isPointInLocationBar(event.locationInWindow)
+        } ?? false
+        guard !focusingAddressBar, !inBar, !clickingBar else { return }
+        page.setFocused(true)
+    }
+
     /// Cmd-L (`focusBrowserAddressBar`) while the popup or its page has the
     /// keyboard: the omnibar gets it with the whole address selected, as a
     /// tab's does (a sign-in window's read-only bar too: select and copy).
     /// A Chromium page window holding the keyboard gives it back first.
     public func focusAddressBar() {
+        focusingAddressBar = true
+        defer { focusingAddressBar = false }
+        page.setFocused(false)
         if isVisible, !isKeyWindow { makeKey() }
         addressBar.focus()
     }
 
-    /// Every close path (close button, Cmd-W, `window.close()`) ends here once.
+    /// Every close path (close button, Cmd-W, `window.close()`) ends here once. The window goes in the frame it closes,
+    /// with no fade (CMUX-1257): AppKit's document-window close animation fades a snapshot of the window for about
+    /// 300 ms, and with in-tree pages (cmux#72530) that snapshot holds the page, which used to be a child window of its
+    /// own that left at once. Attached child page/bubble windows (e.g. extension popouts) are ordered out before
+    /// `super.close()` so they do not linger while Chromium finishes closing them.
     override public func close() {
+        animationBehavior = .none
         observation?.cancel()
         observation = nil
         sizeObservation?.cancel()
@@ -341,6 +373,10 @@ public final class BrowserPopupWindow: NSWindow {
         prompts?.stop()
         prompts = nil
         omnibar.stop()
+        for child in childWindows ?? [] where child.sheetParent == nil && (WindowOverlayHost.isPageWindow(child) || child.isChromiumBubbleWindow) {
+            child.animationBehavior = .none
+            child.orderOut(nil)
+        }
         let closed = onClose
         onClose = nil
         super.close()
