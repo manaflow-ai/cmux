@@ -62,11 +62,7 @@ extension AgentPaneCloudMachines {
         delete = { [weak services] id in services.map { Self.perform("cloudKillMachine", on: id, services: $0) { _ in true } } ?? false }
         // The rule is Rust's (`cloud_handler_prewarm`, cmux-cloud-handlers `decide::prewarm`); the skip log and the start are
         // AgentPaneCloudTypingPrewarm's.
-        prewarm = { [weak services] id in
-            guard let services, services.cloud.isSignedIn else { return false }
-            wake.input(machine: id)
-            return await typing.typed(id)
-        }
+        prewarm = { [weak services] id in guard services?.cloud.isSignedIn == true else { return false }; wake.input(machine: id); return await typing.typed(id) } // signed out: no wake, no prewarm
     }
 
     /// Runs `action` on machine `id` when it is one of the loaded list's and `allowed`; false otherwise.
