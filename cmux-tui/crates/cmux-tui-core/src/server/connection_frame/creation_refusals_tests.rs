@@ -27,8 +27,9 @@ fn a_reason_is_one_bounded_line() {
     let long = "x".repeat(1000) + "\nsecond line";
     let line = line_of("create-terminal", None, &long);
     assert_eq!(line.lines().count(), 1, "{line}");
-    assert!(line.chars().filter(|c| *c == 'x').count() <= MAX_REASON, "{line}");
-    assert!(line.contains('…'), "{line}");
+    // The reason's first MAX_REASON characters, then the cut mark ("cmux-tui" has an x too).
+    assert!(line.contains(&format!("{}…", "x".repeat(MAX_REASON))), "{line}");
+    assert!(!line.contains(&"x".repeat(MAX_REASON + 1)), "{line}");
 }
 
 #[test]
