@@ -106,6 +106,8 @@ test("a click opens the comment bubble under the element, focused, as a new pick
   expect(bubble().getAttribute("data-mode")).toBe("create");
   expect(bubble().querySelector(".submit")).not.toBeNull();
   expect(api.snapshot().selections).toEqual([]);
+  // Nothing the chat was sent holds the new pick either: it joins the chat on Return.
+  expect(posted.flatMap((message) => message.snapshot?.selections ?? [])).toEqual([]);
   // The pick's pin already shows the number it will take.
   expect(pins()).toEqual(["1"]);
 });

@@ -1905,7 +1905,9 @@
     return regionIndex >= 0 ? selectedReferences.length + regionIndex : -1;
   };
 
-  const selectElement = (element, stack = false) => {
+  // `draft`: a new pick starts as a draft (not added, no comment), so the snapshot this sends
+  // leaves it out and the chat gets it only on Return.
+  const selectElement = (element, stack = false, draft = false) => {
     if (!element || element === overlayHost || overlayHost?.contains(element)) return snapshot();
     annotationPhase = "idle";
     cancelSelectionRecovery();
@@ -1939,6 +1941,7 @@
         baseline: validatedBaseline,
         identity: identityFor(element),
         colorIndex: colorSequence++,
+        ...(draft ? { added: false, comment: "" } : {}),
       };
     }
     selectedReferences.push(reference);
@@ -2067,7 +2070,7 @@
       return snapshot();
     }
     const before = selectedReferences.length;
-    selectElement(element, true);
+    selectElement(element, true, true);
     const reference = selectedReferences[selectedReferences.length - 1];
     if (!reference || reference.element !== element) return snapshot();
     if (selectedReferences.length > before) {
