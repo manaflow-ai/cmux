@@ -23,6 +23,9 @@ export function extraConfigOptions(summary: AcpmuxSnapshot["summary"]): ConfigOp
   const hasModes = (summary?.modes?.availableModes.length ?? 0) > 0;
   return (summary?.configOptions ?? []).filter((option) => {
     if (option.options.length < 2) return false;
+    // A Cloud v2 chat's place options (machine size) are picks of the start, in the New Tab's Cloud menu: a
+    // started chat's machine keeps its size, so the footer draws no picker for them.
+    if (summary?.harness === "cloud-v2" && option.id.startsWith("cloud_")) return false;
     if (isCodex && (option.id === "collaboration_mode" || option.category === "collaboration_mode")) return false;
     if (option.id === "model" || option.category === "model") return false;
     if (option.category === "thought_level" || option.id === "effort" || option.id === "reasoning_effort") return false;

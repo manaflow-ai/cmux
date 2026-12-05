@@ -102,16 +102,15 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     private var keptRowsShow: Bool { !hiddenRows.visible(feed.rows ?? []).isEmpty }
 
     /// The connection toast over kept rows, the states Workspaces' toast uses (``ConnectionBannerState``).
+    /// A pull to refresh's retry adds none: its wheel says it (``HomeToast``).
     private var homeBanner: ConnectionBannerState? {
-        guard let status = connectionStatus, keptRowsShow else { return nil }
         let mac = macTag ?? String(localized: "your Mac")
-        if status.isRetrying { return .reconnecting(to: mac, identity: homeMacID) }
-        switch status.kind {
-        case .macOffline: return .macOffline(mac, identity: homeMacID)
-        case .unreachable: return ConnectionBannerState.connectionFailed.identified(homeMacID)
-        case .failed: return .refreshFailed(identity: homeMacID)
-        // A retry after the link came back (``HomeConnectionStatus/Kind/connecting``): a reconnect.
-        case .connecting: return .reconnecting(to: mac, identity: homeMacID)
+        return switch HomeToast.make(status: connectionStatus, keptRowsShow: keptRowsShow, pulling: pulling) {
+        case .reconnecting: .reconnecting(to: mac, identity: homeMacID)
+        case .macOffline: .macOffline(mac, identity: homeMacID)
+        case .unreachable: ConnectionBannerState.connectionFailed.identified(homeMacID)
+        case .refreshFailed: .refreshFailed(identity: homeMacID)
+        case nil: nil
         }
     }
 
@@ -147,11 +146,12 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
 
     /// Retry (the empty state's, or arriving at Home while it is not live). The status stays
     /// "Updating…" until the retry answers: reconnecting clears the offline state first.
-    private func retryHome() async {
+    /// `refresh` replaces the list's read (the pull rig's slow read, DEBUG).
+    private func retryHome(refresh: (@MainActor () async -> Void)? = nil) async {
         guard homeRetries == 0 else { return }
         homeRetries += 1
         defer { homeRetries -= 1 }
-        await HomeRetryAction(feed: feed, reconnect: reconnect).retry(macID: homeMacID, reconnectNeeded: homeIsOffline)
+        await HomeRetryAction(feed: feed, reconnect: reconnect, refresh: refresh).retry(macID: homeMacID, reconnectNeeded: homeIsOffline)
     }
 
     /// Pull to refresh (Workspaces' own, ``cmuxMobileListPullToRefresh``; the user, 2026-11-23:
@@ -162,9 +162,11 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         pulling = true
         defer { pulling = false }
         #if DEBUG
-        // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has.
+        // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has:
+        // the real retry, with a read that takes that long, so the screen shows what a pull shows
+        // on a phone while its read is out (the toast rule included).
         if let seconds = ListStressSettings.shared.refreshSeconds {
-            try? await Task.sleep(for: .seconds(seconds))
+            await retryHome(refresh: { try? await Task.sleep(for: .seconds(seconds)) })
             return
         }
         #endif

@@ -728,8 +728,8 @@ class Scenario:
             width, height, _, _ = GS.probe_video(movie)
             samples, times, sw, _ = GS.frames(movie, (0, 0, width, height))
             trigger = marks.get("trigger", 1.5)
-            before_idx = [i for i, t in enumerate(times) if trigger - 0.6 <= t <= trigger - 0.1] or [0]
-            before, end = samples[before_idx[-1]], samples[max(0, len(samples) - 4)]
+            before_i, end_i, _ = GS.before_end(times, trigger)  # the same frames analyze_region compares
+            before, end = samples[before_i], samples[end_i]
             where = GS.changed_samples(before, end)
         except (OSError, ValueError, IndexError, subprocess.SubprocessError, SystemExit) as error:
             return f"the window film was not read: {str(error)[:200]}"
