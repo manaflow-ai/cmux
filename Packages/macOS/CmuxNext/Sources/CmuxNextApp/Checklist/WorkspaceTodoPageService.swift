@@ -47,7 +47,7 @@ final class WorkspaceTodoPageService: InternalPageProvider {
             workspace: { [weak self] in self?.services?.workspace(id: $0) },
             perform: { [weak self] id, invocation in _ = self?.services?.registry.perform(id, invocation: invocation) })
         models[key] = model
-        return NSHostingView(rootView: WorkspaceTodoPageView(model: model))
+        return WorkspaceTodoPageView.hosted(model: model)
     }
 
     func tabClosed(_ key: String) {
