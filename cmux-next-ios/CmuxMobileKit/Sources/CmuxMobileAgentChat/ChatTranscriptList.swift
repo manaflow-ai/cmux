@@ -368,8 +368,10 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
             // The cell still draws the row's last revision, and the row's height for this one is
             // known (a native row's layout, or a height measured off screen): the cell is drawn
             // again in this pass, and taking its old size first resized the row there and back
-            // (a tool call ending under a reader following the answer).
-            if let drawn = (preferred as? ChatRowAttributes)?.shown, drawn.revision != item.revision, drawn.fold == item.fold,
+            // (a tool call ending under a reader following the answer). Its disclosures need not
+            // match: a tool group's are one per call, so a call starting changes them with the
+            // revision, and the group went in 34 pt short of its live line and grew a frame later.
+            if let drawn = (preferred as? ChatRowAttributes)?.shown, drawn.revision != item.revision,
                item.exact || measured[item.id]?.height(fold: item.fold).map({ $0.width == width && $0.revision == item.revision }) == true {
                 ChatPerfSignal.count("chat.sizedForOldRevision")
                 return false
