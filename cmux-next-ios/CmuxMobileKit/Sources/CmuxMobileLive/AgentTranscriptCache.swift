@@ -254,8 +254,14 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         return Array(records[first...])
     }
 
+    /// A prompt record: where a turn starts, so where a page or a kept copy may begin. A message
+    /// steered into a running turn (`msg.steer`) is a `user_message` too, and starts none; nor does
+    /// acpmux's next attempt at a cut turn (`_meta.provenance.kind` `auto_resume`,
+    /// hub/auto_resume.rs), which continues the turn before it: a page that began there drew the
+    /// attempt's instructions as the person's message, a turn apart from the one it continues.
     static func isPrompt(_ record: JSONValue) -> Bool {
-        record["kind"]?.stringValue == "user_message" && record["msg"]?["steer"] != .bool(true)
+        guard record["kind"]?.stringValue == "user_message", let msg = record["msg"] else { return false }
+        return msg["steer"] != .bool(true) && msg["_meta"]?["provenance"]?["kind"]?.stringValue != "auto_resume"
     }
 
     func file(for key: String) -> URL {

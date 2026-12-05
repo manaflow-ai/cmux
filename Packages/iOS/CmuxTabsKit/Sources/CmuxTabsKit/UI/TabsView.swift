@@ -442,6 +442,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
         .onChange(of: zoomState.headingToOverview) { _, heading in
             if let binding = isShowingOverview, binding.wrappedValue != heading { binding.wrappedValue = heading }
+            // The page zooms into its card: its keyboard goes with it, as Safari's does. The page
+            // stays mounted through the zoom and on the grid, so a keyboard its own view holds (a
+            // streamed browser, a web page's field) stayed up over the grid until this (Aziz,
+            // 2026-12-04). Only once the zoom heads to the grid (Tabs, a pinch or bar drag let go
+            // toward it): a pinch let go short of it leaves the keyboard where it was.
+            if heading, keyboard > 0 { endPageEditing() }
         }
         .onChange(of: tabs.isEmpty, initial: true) { _, empty in
             // Closing the last tab opens a fresh one, as Safari does.
@@ -498,7 +504,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// A live page's context: the active tab's, or for a page beside it the same, not interactive.
     private func contentContext(for id: TabsKitTab.ID) -> TabsKitContentContext {
         var context = contentContext
-        if id != activeID { context.isInteractive = false }
+        if id != activeID {
+            context.isInteractive = false
+            context.isActivePage = false
+        }
         return context
     }
 
@@ -518,6 +527,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             })
         context.showsTabStrip = strip
         context.isPageMenuOpen = chrome.menuOpen
+        context.isQuickSliding = quickSlide.phase != .idle && quickSlide.phase != .railing
         context.onBeginAddressEditing = { self.beginEditing() }
         context.onOpenPageMenu = { anchor in self.openPageMenu(from: anchor) }
         return context
@@ -740,8 +750,15 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private func endEditing() {
         guard chrome.editing else { return }
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        endPageEditing()
         withAnimation(theme.motion.resolve(theme.motion.editEnd)) { chrome.editing = false }
+    }
+
+    /// Takes the keyboard from whatever holds it on this screen: the address field, or a view
+    /// inside the page (a composer, a web view's field, a streamed page's key input). Each page
+    /// follows its own view's resign (a streamed page's Keyboard button comes back).
+    private func endPageEditing() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private func go(_ text: String) {
