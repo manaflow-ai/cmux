@@ -381,11 +381,13 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   const jumpVisible = jumpButton && frame.behind;
   const followed = useRef(following);
   useLayoutEffect(() => {
-    // Followed again: the client hears the row to keep from before it hears that the view follows. Its
-    // report waits for a frame (`viewed`), and a record that lands before that frame sheds by the count
-    // alone: it cut rows the view shows.
-    if (following && !followed.current) keepFrom();
+    const started = following && !followed.current;
     onFollowingChange?.(following);
+    // Followed again: the client hears the row to keep from in this commit. Its report waits for a frame
+    // (`viewed`), and a record that lands before that frame sheds by the count alone: it cut rows the
+    // view shows. After the follow, not before: a shed that waits for this row (direct.ts `setKeepFrom`)
+    // runs only in a view that follows.
+    if (started) keepFrom();
     // The host keeps where the reader stopped following at once, apart from the settled report: a start
     // or a stop is told, not the place a chat opens at, which the host gave.
     if (followed.current === following) return;
