@@ -16,6 +16,8 @@ export type MachineRow = {
   size: { cpu: number; memoryMb: number; diskMb: number };
   /** Folders on the machine its chats ran in, newest first: Add project's "Folder on a Cloud machine". */
   folders: string[];
+  /** The title of the chat the machine ran last: what tells one machine from another where its name does not. */
+  last?: string;
 };
 
 /** `sizes`: the sizes the backend offers this person (`GET /v1/capabilities`), for the page's size menu. */
@@ -62,10 +64,13 @@ export function machineRows(machines: MachineInfo[], threads: ThreadInfo[]): Mac
     if (!stage || m.pooled) continue;
     const size = SIZES[m.size];
     const folders: string[] = [];
+    let last: string | undefined;
     for (const t of [...threads].sort((a, b) => b.createdAt - a.createdAt)) {
+      if (t.machineId !== m.id) continue;
+      last ??= t.title?.trim().slice(0, 80) || undefined;
       const cwd = t.cwd;
-      if (t.machineId !== m.id || !cwd || !cwd.startsWith("/") || folders.includes(cwd)) continue;
-      if (folders.push(cwd) >= MAX_FOLDERS) break;
+      if (!cwd || !cwd.startsWith("/") || folders.includes(cwd) || folders.length >= MAX_FOLDERS) continue;
+      folders.push(cwd);
     }
     rows.push({
       id: m.id,
@@ -73,6 +78,7 @@ export function machineRows(machines: MachineInfo[], threads: ThreadInfo[]): Mac
       stage,
       size: size ? { cpu: size.vcpu, memoryMb: size.memGiB * 1024, diskMb: size.diskGiB * 1024 } : { cpu: 0, memoryMb: 0, diskMb: 0 },
       folders,
+      ...(last ? { last } : {}),
     });
   }
   return rows;

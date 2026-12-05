@@ -26,6 +26,8 @@ export type CloudV2MachineRow = {
   stage: string;
   size?: { cpu?: number; memoryMb?: number; diskMb?: number };
   folders: string[];
+  /// The title of the chat the machine ran last.
+  last?: string;
 };
 
 export type CloudV2MachinesPort = {
@@ -58,7 +60,7 @@ export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefin
   if (!Array.isArray(list)) return undefined;
   const rows: CloudV2MachineRow[] = [];
   for (const raw of list) {
-    const { id, name, stage, size, folders } = (raw ?? {}) as Record<string, unknown>;
+    const { id, name, stage, size, folders, last } = (raw ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
     rows.push({
       id,
@@ -68,6 +70,7 @@ export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefin
       folders: Array.isArray(folders)
         ? folders.filter((folder): folder is string => typeof folder === "string" && folder.startsWith("/"))
         : [],
+      ...(typeof last === "string" && last.trim() ? { last: last.trim() } : {}),
     });
   }
   return rows;
@@ -114,24 +117,36 @@ export function cloudV2MachineById(id: string | undefined): CloudV2MachineRow | 
   return id === undefined ? undefined : known.find((machine) => machine.id === id);
 }
 
-/// Add project's "Folder on a Cloud machine" rows for the Cloud v2 machines: each folder a chat ran in on one,
-/// under the machine's row id in the machine list (`rowId`: cloudMachines.ts' `cloud-machine:<id>`), so a pick
-/// goes the way a machine's pick does. A machine that failed to start offers none.
+/// The Cloud v2 machines' folders for the composer: each folder a chat worked in on one, under the machine's row
+/// id in the machine list (`rowId`: cloudMachines.ts' `cloud-machine:<id>`), so a pick goes the way a machine's
+/// pick does. A machine that failed to start offers none.
+///
+/// A machine with no such folder (only folderless chats ran there, or folders brought from this Mac, or no chat
+/// yet) gets one row for its home, marked `home`: Add project's "Folder on a Cloud machine" lists it, so that list
+/// never reads "None yet" beside machines, and the folder menu itself leaves it out (it listed every machine there
+/// as "~ /home/cmux", rows that all read the same). `stage`: the machine's state in the machine list's own words
+/// (none for one a chat can start on at once); `note`: the chat it ran last.
 export function cloudV2MachineFolders(
   rowId: (machineId: string) => string,
   label: (path: string) => string,
   machines: readonly CloudV2MachineRow[] = known,
+  stage: (peer: string) => string | undefined = () => undefined,
 ): CloudFolder[] {
   return machines
     .filter((machine) => machine.stage !== "failed")
     .flatMap((machine) => {
-      const row = { peer: rowId(machine.id), machine: machine.name, stage: machine.stage };
+      const peer = rowId(machine.id);
+      const said = stage(peer);
+      const row = {
+        peer,
+        machine: machine.name,
+        ...(said ? { stage: said } : {}),
+        ...(machine.last ? { note: machine.last } : {}),
+      };
       const folders = machine.folders.filter(offered);
-      // No folder worth a row (only folderless chats ran there, or folders brought from this Mac, or no chat yet):
-      // the machine is still listed, with its home, so the list never reads "None yet" beside machines.
       if (folders.length === 0) {
         const home = machine.folders.map((path) => MACHINE_HOME.exec(path)?.[1]).find(Boolean);
-        return [{ id: home ?? CLOUD_V2_MACHINE_HOME, label: CLOUD_V2_MACHINE_HOME, ...row }];
+        return [{ id: home ?? CLOUD_V2_MACHINE_HOME, label: CLOUD_V2_MACHINE_HOME, home: true as const, ...row }];
       }
       return folders.map((path) => ({ id: path, label: label(path), ...row }));
     });
@@ -155,14 +170,16 @@ function offered(path: string): boolean {
 }
 
 /// The machine a new Cloud v2 chat starts on, picked in the machine list, and the folder on it if one was picked.
-export type CloudV2MachinePick = { id: string; name: string; folder?: string };
+/// `home`: the machine's own home was picked (Add project's "Folder on a Cloud machine"): the chat starts where
+/// the machine starts chats, and nothing of this computer is brought.
+export type CloudV2MachinePick = { id: string; name: string; folder?: string; home?: true };
 
 let picked: CloudV2MachinePick | undefined;
 const pickListeners = new Set<() => void>();
 
 /// Sets (or, with none, clears) the machine the next Cloud v2 start runs on.
 export function setCloudV2MachinePick(next: CloudV2MachinePick | undefined): void {
-  if (picked?.id === next?.id && picked?.folder === next?.folder) return;
+  if (picked?.id === next?.id && picked?.folder === next?.folder && picked?.home === next?.home) return;
   picked = next;
   for (const listener of pickListeners) listener();
 }
