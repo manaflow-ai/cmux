@@ -76,7 +76,7 @@ public final class PerfProbes {
     /// A probe this host does not build: answers `null`.
     public static func unbuilt(_: [String: JSONValue]) -> JSONValue { .null }
 
-    public func methods() -> [ControlMethod] {
+    public func methods(chatRenderer: ControlMethod? = nil) -> [ControlMethod] {
         var methods: [ControlMethod] = [.mainActor(Self.enableMethod) { [self] call in .value(try enable(call.params)) }]
         for name in Self.gatedMethods {
             if name == "perf.hangs" {
@@ -92,6 +92,7 @@ public final class PerfProbes {
                 methods.append(.mainActor(name) { [self] call in .value(try handle(name, call.params)) })
             }
         }
+        if let chatRenderer { methods.append(chatRenderer) }
         return methods
     }
 
