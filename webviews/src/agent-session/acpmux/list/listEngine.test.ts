@@ -1522,6 +1522,26 @@ describe("the reader's move that the page makes for them (moveBy)", () => {
     expect(rig.scroller.scrollTop).toBe(END - 400);
   });
 
+  test("a glide that outruns the rows drawn renders the rows at the view in each of its frames", () => {
+    const rig = makeRig({ rows: makeRows(2000) });
+    rig.render();
+    const glide = { ...GLIDE, viewports: Infinity };
+    for (let frame = 0; frame < 6; frame += 1) {
+      // A wheel spun fast: a notch of 25 views before each frame. It starts the glide anew, so the
+      // glide's step runs after the frame's other callbacks: the window's growth, which renders.
+      rig.engine.moveBy(-10_000, glide);
+      rig.render();
+      rig.advance(50, true);
+      // A row drawn in the view (400 px high, rows of 50). Left to the next frame's render, the step
+      // painted the rows the growth drew for the place before it, views away.
+      const shown = rig.mountedIds().filter((id) => {
+        const y = rig.screenY(id);
+        return y !== undefined && y < 400 && y + 50 > 0;
+      });
+      expect(shown.length).toBeGreaterThan(0);
+    }
+  });
+
   test("a wheel heard before it (a wheel over Jump to latest, sent on) leaves the view where the move puts it", () => {
     const rig = makeRig({ rows: makeRows(100) });
     rig.render();
