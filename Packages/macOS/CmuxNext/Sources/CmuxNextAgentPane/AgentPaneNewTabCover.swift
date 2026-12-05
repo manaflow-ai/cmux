@@ -34,9 +34,9 @@ extension AgentPaneNewTabFrame {
     ///
     /// The picture keeps its page's clear areas (``capture(_:in:)``), and the tab before must not show through them. So
     /// each view in `clearing` that `host` shows (the pane's content, its launch picture) draws nothing (alpha 0, a
-    /// Chromium page's window hidden with it) until ``uncover(_:)``. `hold` (the pane's paint hold) ends first: the view
-    /// it keeps goes and the one it waits for shows, so no hold shows a view under the picture later. A second key
-    /// takes the first one's picture away first, with what it cleared.
+    /// Chromium page's window hidden with it) until ``uncover(_:keepingPicture:)``. `hold` (the pane's paint hold) ends
+    /// first: the view it keeps goes and the one it waits for shows, so no hold shows a view under the picture later. A
+    /// second key takes the first one's picture away first, with what it cleared.
     public func cover(_ host: PaneContentAreaView, area: NSRect, appearance: NSAppearance.Name?, ending hold: PanePaintHold, clearing views: [NSView?]) {
         Self.uncover(host)
         guard !area.isEmpty, let image = image(size: area.size, appearance: appearance) else { return }
