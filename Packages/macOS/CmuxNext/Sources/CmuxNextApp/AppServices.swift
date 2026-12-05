@@ -767,8 +767,8 @@ final class AppServices {
         registry.menuKeyEquivalentGate = { [weak self] id in self?.keyRouter.allowsMenuKeyEquivalent(id) ?? true }
         // Every tooltip's key (`themedToolTipAction`) and hand-built menu row's key is its action's binding now, read as it
         // shows: overrides, cleared keys and chords included, with no copy of a binding kept in a control.
-        ActionShortcuts.shared.display = { [weak registry] id in registry?.shortcutDisplay(for: ActionID(rawValue: id)) }
-        ActionShortcuts.shared.showOnMenuItem = { [weak registry] id, item in registry?.showShortcut(of: ActionID(rawValue: id), on: item) }
+        DesignSettings.shared.actionShortcuts.display = { [weak registry] id in registry?.shortcutDisplay(for: ActionID(rawValue: id)) }
+        DesignSettings.shared.actionShortcuts.showOnMenuItem = { [weak registry] id, item in registry?.showShortcut(of: ActionID(rawValue: id), on: item) }
         let inputDispatch = inputDispatch
         (NSApp as? CmuxApplication)?.inputDispatch = inputDispatch
         registry.dispatchingInputEvent = { inputDispatch.event }

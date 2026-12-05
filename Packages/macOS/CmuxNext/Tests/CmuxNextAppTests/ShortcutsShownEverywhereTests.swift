@@ -125,7 +125,7 @@ import Testing
         }
         let plus = controller.sidebar.container.sidebarView.newButton
         let bar = MainMenu.make(registry: registry)
-        let following = MainMenu.followShortcuts(of: bar, registry: registry)
+        let following = registry.followShortcuts(in: bar)
         defer { following.cancel() }
         func menuRow() throws -> NSMenuItem {
             try #require(Self.rows(bar).first { ActionRegistry.menuRun(of: $0)?.id == "newTab" })
@@ -134,7 +134,7 @@ import Testing
         // (AppServices): another suite's App made during an await may have replaced it.
         func settle(showing keys: String?) async {
             await Self.until { (try? menuRow()).map { Self.shownKeys($0, in: registry) } == keys }
-            ActionShortcuts.shared.display = { [weak registry] in registry?.shortcutDisplay(for: ActionID(rawValue: $0)) }
+            DesignSettings.shared.actionShortcuts.display = { [weak registry] in registry?.shortcutDisplay(for: ActionID(rawValue: $0)) }
         }
         #expect(plus.themedToolTipShortcut == "⌘N")
         #expect(try menuRow().keyEquivalent == "n")
@@ -183,14 +183,14 @@ import Testing
         }
         let plus = controller.sidebar.container.sidebarView.newButton
         let bar = MainMenu.make(registry: registry)
-        let following = MainMenu.followShortcuts(of: bar, registry: registry)
+        let following = registry.followShortcuts(in: bar)
         defer { following.cancel() }
         func menuRow() throws -> NSMenuItem {
             try #require(Self.rows(bar).first { ActionRegistry.menuRun(of: $0)?.id == "newTab" })
         }
         func settle(showing keys: String?) async {
             await Self.until { (try? menuRow()).map { Self.shownKeys($0, in: registry) } == keys }
-            ActionShortcuts.shared.display = { [weak registry] in registry?.shortcutDisplay(for: ActionID(rawValue: $0)) }
+            DesignSettings.shared.actionShortcuts.display = { [weak registry] in registry?.shortcutDisplay(for: ActionID(rawValue: $0)) }
         }
         func file(user: [KeyBinding] = [], removals: [KeyBindingRemoval] = []) {
             _ = KeyBindingLoader(registry).load(KeyBindingLayers(app: registry.keyBindingLayers.app, user: user, removals: removals))

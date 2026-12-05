@@ -72,6 +72,8 @@ public final class ActionRegistry {
     /// The trailing badges this registry drew for keys a menu item's key equivalent cannot hold (a chord, a numbered
     /// family), by item, so a refresh clears its own badge and never another one (`ActionRegistry+MenuShortcuts`).
     @ObservationIgnored let shortcutBadges = NSMapTable<NSMenuItem, NSString>.weakToStrongObjects()
+    /// The task that redraws the menu bar's keys on each rebind (``followShortcuts(in:)``).
+    @ObservationIgnored var menuShortcutsTask: Task<Void, Never>?
     /// `experiments.menuStyleV2` (prototype; off is today's menus): `makeContextMenu` applies the v2
     /// content rules (ActionRegistry+ContextMenuStyle). The NSMenu stays a real NSMenu.
     @ObservationIgnored public var contextMenuStyleV2 = false

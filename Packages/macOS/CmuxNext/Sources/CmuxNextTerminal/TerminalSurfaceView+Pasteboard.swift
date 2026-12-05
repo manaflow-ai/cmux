@@ -77,13 +77,13 @@ extension TerminalSurfaceView: NSMenuItemValidation {
         // as bound now: a rebind shows here too.
         if hasSelection {
             let copy = menu.addItem(withTitle: String(localized: "terminal.menu.copy", defaultValue: "Copy", bundle: .localizedModule), action: #selector(copy(_:)), keyEquivalent: "")
-            ActionShortcuts.shared.show("terminalCopy", on: copy)
+            DesignSettings.shared.actionShortcuts.show("terminalCopy", on: copy)
         }
         let paste = menu.addItem(withTitle: String(localized: "terminal.menu.paste", defaultValue: "Paste", bundle: .localizedModule), action: #selector(paste(_:)), keyEquivalent: "")
-        ActionShortcuts.shared.show("terminalPaste", on: paste)
+        DesignSettings.shared.actionShortcuts.show("terminalPaste", on: paste)
         menu.addItem(.separator())
         let selectAll = menu.addItem(withTitle: String(localized: "terminal.menu.selectAll", defaultValue: "Select All", bundle: .localizedModule), action: #selector(selectAll(_:)), keyEquivalent: "")
-        ActionShortcuts.shared.show("terminal.selectAll", on: selectAll)
+        DesignSettings.shared.actionShortcuts.show("terminal.selectAll", on: selectAll)
         for item in menu.items { item.target = self }
         return NSMenu.withoutSystemItems(menu)
     }

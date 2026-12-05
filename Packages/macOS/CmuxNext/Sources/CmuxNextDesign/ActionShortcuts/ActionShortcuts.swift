@@ -1,13 +1,13 @@
 public import AppKit
 
 /// The key bindings as a view outside the action registry's module reads them: a tooltip's key
-/// (``NSView/themedToolTipAction``) and a hand-built menu row's (``show(_:on:)``). The App installs the registry's reads
-/// once (`AppServices`), so every surface shows the binding as it is now: a person's override, a cleared key (nothing),
+/// (``NSView/themedToolTipAction``) and a hand-built menu row's (``show(_:on:)``). One per app, held by the settings
+/// the App fills (``DesignSettings/actionShortcuts``); the App installs the registry's reads once (`AppServices`), so every surface shows the binding as it is now: a person's override, a cleared key (nothing),
 /// a chord (`⌘J I`). No control keeps a copy of a binding (Lawrence 2026-12-04: "make sure that if it has a keyboard
 /// shortcut (maybe even a user configured keyboard shortcut), we will render the proper keyboard shortcut").
 @MainActor
 public final class ActionShortcuts {
-    public static let shared = ActionShortcuts()
+    public init() {}
 
     /// An action's keys as text (`⌘N`, a chord's `⌘J I`), nil without a binding. Nil before the App installs it (a test
     /// with no App): no key shows.

@@ -15,9 +15,9 @@ import Testing
 
         // The key is New Tab's binding as it is now (`themedToolTipAction`), read as the tooltip shows: a rebind shows at once.
         var shortcut: String? = "⌘T"
-        let saved = ActionShortcuts.shared.display
-        defer { ActionShortcuts.shared.display = saved }
-        ActionShortcuts.shared.display = { $0 == "newTab.default" ? shortcut : nil }
+        let saved = DesignSettings.shared.actionShortcuts.display
+        defer { DesignSettings.shared.actionShortcuts.display = saved }
+        DesignSettings.shared.actionShortcuts.display = { $0 == "newTab.default" ? shortcut : nil }
         strip.newTabAction = "newTab.default"
         #expect(strip.newTabButton.themedToolTipShortcut == "⌘T")
         shortcut = "⌃⌘T"

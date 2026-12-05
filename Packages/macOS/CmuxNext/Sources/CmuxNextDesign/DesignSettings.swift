@@ -66,6 +66,8 @@ public final class DesignSettings {
     /// The composite tokens a layout reads many times a frame, kept until an input changes (``TokenMemo``).
     let tokenMemos = TokenMemos()
 
+    /// Every action's key as bound now, for tooltips and hand-built menu rows (``ActionShortcuts``).
+    @ObservationIgnored public let actionShortcuts = ActionShortcuts()
     /// Intentional Command/Control hold hints (`shortcuts.showModifierHoldHints`).
     public var showModifierHoldHints = true
     /// `appearance.density`: the active density's token set (plans/cmux-next/density-DESIGN.md).
