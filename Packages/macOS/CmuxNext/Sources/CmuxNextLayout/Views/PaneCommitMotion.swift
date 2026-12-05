@@ -245,7 +245,7 @@ final class PaneCommitMotion {
             riders.append(host)
             // A floating pane shows at its place at once: it has no move of its own.
             guard screen.baseGeometry.floatingCards[host.pane] == nil, let new = host.layer?.frame else { continue }
-            changes.append(Change(host: host, old: Self.start(of: new, among: staying), new: new, comes: true))
+            changes.append(Change(host: host, old: start(of: host, in: new, among: staying), new: new, comes: true))
         }
         // A camera that moves in this pass (the strip's or a row column's reveal of a new column or row past the screen's
         // edge) moves on the `scroll` spring. A split's panes then take that spring too: the camera and the panes are one
@@ -284,7 +284,7 @@ final class PaneCommitMotion {
         // before the moves: a pane that an act before cut and that moves now loses that cut first, so its clip's rounded
         // mask (`PaneCommitMotion+ClipMask`) can go on.
         // A zoom's or an unzoom's one pane is the hole at every pane count: another change (a floating pane's) is no
-        // second hole, and `changes` has the order of a dictionary. A see-through pane hides nothing under it.
+        // second hole, and `changes` is in pane id order, not the zoomed pane first. A see-through pane hides nothing under it.
         let single = act == .zoom ? screen.layout.panes.first : act == .unzoom ? armed.panes.first : nil
         let mover = changes.first(where: { $0.host.pane == single }) ?? changes[0]
         let others = act == .unzoom ? coming + staying.map(\.host).filter { $0 !== mover.host } : leaving
@@ -317,7 +317,7 @@ final class PaneCommitMotion {
         CATransaction.commit()
         remaining = max(remaining, time)
         screen.context.requestFrames()
-        return act == .zoom || act == .unzoom ? (act: act, change: changes[0]) : nil
+        return act == .zoom || act == .unzoom ? (act: act, change: mover) : nil
     }
 
     /// One frame tick of the motion's time. The tick in which the time is spent takes the moves away, but not under a

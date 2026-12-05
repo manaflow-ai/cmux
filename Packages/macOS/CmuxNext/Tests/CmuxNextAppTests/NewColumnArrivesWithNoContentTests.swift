@@ -157,10 +157,13 @@ import Testing
             content.layoutModel.newColumnWidthModeOverride = .matchCurrent
             content.layoutModel.rowsEnabledOverride = true
             if shape.renamesALine {
-                // A line between panes at rest (`layout.paneSeparation` dividers), whatever the Mac's settings say.
+                // A line between panes at rest (`layout.paneSeparation` dividers), whatever the Mac's settings say. The
+                // strip's column gap is the product's for dividers (`Metrics.stripColumnGap`: none): with a gap, a screen
+                // of splits that becomes one column loses it on each side, a style the app never builds for dividers.
                 content.layoutModel.followsDesignMetrics = false
                 content.layoutModel.baseStyle.showsPaneBorder = false
                 content.layoutModel.baseStyle.paneSeparation = .dividers
+                content.layoutModel.baseStyle.columnGap = 0
             }
             content.applyCurrent()
             content.contentView.layoutSubtreeIfNeeded()
@@ -279,9 +282,8 @@ import Testing
         try #require(PaneCommitMotionTests.inFlight(screen), "SETUP: the motion ended before the echo")
         let column = screen.layout.column(containing: turn.made.layoutPaneID)
         let camera = (value: screen.scroll.value, target: screen.scroll.target)
-        let lines = screen.dividerViews.compactMap { kind, view in
-            view.layer.map { PaneCommitMotionTests.move(of: $0).moves } == true ? (kind: kind, view: view) : nil
-        }
+        let views = screen.dividerViews.map { (kind: $0.key, view: $0.value) }
+        let lines = views.filter { $0.view.layer.map { PaneCommitMotionTests.move(of: $0).moves } == true }
 
         Self.echo(turn, shape)
         let pane = try #require(content.panes.first { $0.value.pane.resourceID?.rawValue == turn.provisional.paneID }?.key,
@@ -300,8 +302,11 @@ import Testing
             #expect(screen.dividerViews.values.contains { $0 === view }, "the line of \(kind) has a new view at the echo: it stands at its rest place")
             #expect(view.layer.map { PaneCommitMotionTests.move(of: $0).moves } == true, "the line of \(kind) lost its move at the echo")
         }
+        // A line on the edge that the new pane opens from does not move (a new row's top line): a renamed line keeps its
+        // view whether it moves or not.
         if shape.renamesALine {
-            #expect(lines.contains { $0.kind != $0.view.kind && $0.view.isLineVisible }, "no moving line that draws at rest was renamed: \(lines.map(\.kind))")
+            #expect(views.contains { $0.kind != $0.view.kind && $0.view.isLineVisible && screen.dividerViews[$0.view.kind] === $0.view },
+                    "no line that draws at rest was renamed with its view: \(views.map(\.kind)) -> \(Array(screen.dividerViews.keys))")
         }
         #expect(abs(screen.scroll.target - camera.target) < 0.5 && abs(screen.scroll.value - camera.value) < 0.5,
                 "the camera jumped at the echo: \(camera) -> (\(screen.scroll.value), \(screen.scroll.target))")

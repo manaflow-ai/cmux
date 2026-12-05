@@ -18,11 +18,7 @@ import Testing
 /// another time, shows as a fault. At each moment each shown pane draws its host's rect less the holes of the masks on
 /// its clip; every point that two panes draw is a fault.
 extension PaneCommitMotionTests {
-    /// The act of an animation's key (`pane.commit.N.position`: `pane.commit.N`); nil: no act's move.
-    static func act(of key: String) -> String? {
-        let parts = key.split(separator: ".")
-        return parts.count >= 3 && parts[0] == "pane" && parts[1] == "commit" ? parts[0...2].joined(separator: ".") : nil
-    }
+    // An animation's act (`pane.commit.N.position`: `pane.commit.N`) is `act(of:)`, in PaneCommitMotionTests+ArriveMask.
 
     /// The part of its way that `animation` has gone `time` seconds after its start: a spring from rest on its own mass,
     /// stiffness and damping, at its end from its duration on; another animation goes in a straight line.

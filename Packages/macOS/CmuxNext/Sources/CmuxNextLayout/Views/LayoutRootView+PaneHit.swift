@@ -22,10 +22,13 @@ extension LayoutRootView {
     }
     /// The width of `pane` that the last frame showed on the active screen: its host's presentation (with the moves of a
     /// motion on it) inside the screen; 0 while the host is hidden (a new pane before it has room). A bench reads it on
-    /// each frame tick: the model's frame of a new pane is whole in the pass that shows it, its pixels are not.
+    /// each frame tick: the model's frame of a new pane is whole in the pass that shows it, its pixels are not. 0 too
+    /// while its raw size is below zero (a rect's width would read it as positive) or a motion's gate hides it or its clip.
     public func shownWidth(of pane: PaneID) -> CGFloat {
         guard let active = model.activeScreenID, let view = screenViews[active], !view.isHidden, let host = context.hosts[pane],
-              host.superview === view, !host.isHidden, let layer = host.layer.map({ $0.presentation() ?? $0 }), !layer.isHidden else { return 0 }
+              host.superview === view, !host.isHidden, let layer = host.layer.map({ $0.presentation() ?? $0 }), !layer.isHidden,
+              layer.bounds.size.width > 0, layer.bounds.size.height > 0, layer.opacity >= 0.01,
+              (host.clipView.layer.map { ($0.presentation() ?? $0).opacity } ?? 1) >= 0.01 else { return 0 }
         let shown = layer.frame.intersection(view.bounds)
         return shown.isNull ? 0 : shown.width
     }
