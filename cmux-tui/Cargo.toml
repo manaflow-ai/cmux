@@ -768,6 +768,10 @@ quick-xml = { version = "0.41", default-features = false }
 # Ed25519 verification of the signed channel manifest (cmux-server-core).
 # ring is already in the graph through rustls; this adds no new code.
 ring = "0.17"
+# ML-DSA-87 (FIPS 204) for the hybrid signed envelope (cmux-signed-envelope src/hybrid.rs) and
+# ML-KEM. AWS-LC is FIPS 140-3 validated, ML-DSA and ML-KEM included; no aws-lc-sys bindgen,
+# the C build uses cc (no cmake or nasm on macOS or Linux).
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
 # TCP keepalive on accepted daemon WebSocket sockets (cmux-tui-core).
 socket2 = { version = "0.6", features = ["all"] }
 snow = "0.10"

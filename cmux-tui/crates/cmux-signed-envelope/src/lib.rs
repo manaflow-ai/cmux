@@ -6,12 +6,14 @@
 //!
 //! `scripts/cmux-next/web-ota-pointer.py sign` writes it; [`open`] checks an ed25519 signature
 //! by one of the caller's trusted keys over the payload bytes before any payload field is
-//! read. Every kind of signed file (the web update pointer, the Cloud machine channel, the
+//! read, and the ML-DSA-87 signature of that key's post-quantum partner when [`hybrid`] says the
+//! file needs one (a partner marked required, or a key whose files have carried one before). Every kind of signed file (the web update pointer, the Cloud machine channel, the
 //! Mac live update file, a store package's `STORE.sig`) opens here and then checks its own
 //! payload `purpose`; each kind passes only its own keys, so a file signed with one kind's
 //! key never opens as another kind.
 
 pub mod config_ring;
+pub mod hybrid;
 pub mod linux_release;
 pub mod patch_bundle;
 
@@ -37,6 +39,9 @@ struct Envelope {
 #[derive(Deserialize)]
 struct Signature {
     key_id: String,
+    /// `ml-dsa-87` on a post-quantum entry ([`hybrid::ALG`]); absent on an ed25519 one.
+    #[serde(default)]
+    alg: Option<String>,
     sig: String,
 }
 
@@ -50,17 +55,38 @@ pub fn open(body: &[u8], keys: &[Key]) -> Result<Vec<u8>, String> {
     }
     let b64 = base64::engine::general_purpose::STANDARD;
     let payload = b64.decode(&envelope.payload).map_err(|_| "the payload is not base64")?;
-    let signed = envelope.signatures.iter().any(|signature| {
-        let Some((_, key)) = keys.iter().find(|(id, _)| *id == signature.key_id) else {
-            return false;
+    // An entry whose signature is not base64 keeps empty bytes: it never checks, and a
+    // post-quantum one that does not check refuses the file (hybrid::check).
+    let decoded: Vec<(&Signature, Vec<u8>)> = envelope
+        .signatures
+        .iter()
+        .map(|signature| (signature, b64.decode(&signature.sig).unwrap_or_default()))
+        .collect();
+    let entries: Vec<hybrid::Entry<'_>> = decoded
+        .iter()
+        .map(|(signature, sig)| hybrid::Entry {
+            key_id: &signature.key_id,
+            alg: signature.alg.as_deref(),
+            sig,
+        })
+        .collect();
+    let mut refusal = None;
+    for (signature, sig) in &decoded {
+        if signature.alg.is_some() {
+            continue;
+        }
+        let Some((id, key)) = keys.iter().find(|(id, _)| *id == signature.key_id) else {
+            continue;
         };
-        let Ok(sig) = b64.decode(&signature.sig) else { return false };
-        UnparsedPublicKey::new(&ED25519, key).verify(&payload, &sig).is_ok()
-    });
-    if !signed {
-        return Err("no valid signature by a trusted key".to_owned());
+        if UnparsedPublicKey::new(&ED25519, key).verify(&payload, sig).is_err() {
+            continue;
+        }
+        match hybrid::check(id, &payload, &entries) {
+            Ok(()) => return Ok(payload),
+            Err(why) => refusal = Some(why),
+        }
     }
-    Ok(payload)
+    Err(refusal.unwrap_or_else(|| "no valid signature by a trusted key".to_owned()))
 }
 
 /// The id of the raw ed25519 public key `raw`: the first 16 hex digits of its SHA-256, as
