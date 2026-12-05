@@ -20,6 +20,8 @@ import CmuxNextDesign
 public final class PaneZoomIndicatorView: NSView {
     /// The glyph: the collapse arrows, what a click does.
     public static let symbol = "arrow.down.right.and.arrow.up.left"
+    /// The action a click runs (`.toggleZoom`, the App's `toggleSplitZoom`): Exit Zoom's tooltip ends in its key.
+    public static let action = "toggleSplitZoom"
     /// The glass's padding around the button.
     static let padding: CGFloat = 2
 
@@ -40,6 +42,7 @@ public final class PaneZoomIndicatorView: NSView {
         button.refusesFirstResponder = true
         button.setAccessibilityLabel(Strings.exitZoom)
         button.themedToolTip = Strings.exitZoom
+        button.themedToolTipAction = Self.action
         addSubview(button)
         isHidden = true
         setAccessibilityElement(false)

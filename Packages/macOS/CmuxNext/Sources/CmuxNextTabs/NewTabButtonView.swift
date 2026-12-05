@@ -16,9 +16,6 @@ final class NewTabButtonView: NSView {
             guard oldValue != isHovered else { return }
             applyState(animated: true)
             onHoverChange?(isHovered)
-            if isHovered {
-                if themedToolTip != nil { themedToolTipShortcut = shortcut?() }
-            }
         }
     }
     var isPressed = false { didSet { if oldValue != isPressed { applyState(animated: false) } } }
@@ -42,9 +39,6 @@ final class NewTabButtonView: NSView {
     }
     /// The pointer came onto (true) or left (false) the +.
     var onHoverChange: ((Bool) -> Void)?
-    /// The new tab action's shortcut as the person sees it ("⌘T"), read on hover so a rebinding
-    /// shows at once; the tooltip draws it after its text.
-    var shortcut: (() -> String?)?
     /// VoiceOver moved its focus onto (true) or off (false) the plus.
     var onAccessibilityFocus: ((Bool) -> Void)?
 

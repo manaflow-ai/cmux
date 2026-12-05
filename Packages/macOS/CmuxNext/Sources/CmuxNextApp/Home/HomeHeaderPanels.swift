@@ -68,10 +68,9 @@ enum HomeHeaderPanels {
     /// off): an observable read, so a watch redraws them when any panel opens or closes.
     static func items(_ context: HomeHeaderPanelContext, panels: [HomeHeaderPanel] = all,
                       enabled: Bool = HomeTunables.headerPanelToggles.value) -> [HomeHeaderPanelItem] {
-        let registry = context.services.registry
-        return panels.filter { enabled && $0.isShown(context) }.map { panel in
+        panels.filter { enabled && $0.isShown(context) }.map { panel in
             HomeHeaderPanelItem(id: panel.id, symbol: panel.symbol, onSymbol: panel.onSymbol, label: panel.label(),
-                                shortcut: registry.shortcutDisplay(for: panel.action), isOn: panel.isOpen(context))
+                                action: panel.action.rawValue, isOn: panel.isOpen(context))
         }
     }
 

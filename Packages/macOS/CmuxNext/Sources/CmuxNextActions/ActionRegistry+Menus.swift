@@ -8,14 +8,8 @@ extension ActionRegistry {
     public func makeMenuItem(for id: ActionID) -> NSMenuItem? {
         let id = canonicalID(for: id)
         guard let title = title(for: id) else { return nil }
-        let shortcut = effectiveShortcut(for: id)
-        let isFamily = descriptor(for: id)?.shortcutFamily != nil
-        let item = NSMenuItem(
-            title: title,
-            action: #selector(ActionMenuTarget.performAction(_:)),
-            keyEquivalent: isFamily ? "" : (shortcut?.key ?? "")
-        )
-        item.keyEquivalentModifierMask = isFamily ? [] : (shortcut?.modifiers ?? [])
+        let item = NSMenuItem(title: title, action: #selector(ActionMenuTarget.performAction(_:)), keyEquivalent: "")
+        showShortcut(of: id, on: item)
         item.representedObject = id.rawValue
         item.target = menuTarget
         // Accessibility clients (computer-use agents) find a menu bar action by id in any language.

@@ -88,12 +88,12 @@ struct HomeHeaderPanelsTests {
         }
     }
 
-    /// The tooltip carries the panel action's shortcut.
+    /// The tooltip names the panel's action, so it ends in that action's key as bound now.
     @Test func theMemoryTooltipShowsItsActionsShortcut() throws {
         let h = try Self.harness()
         defer { h.close() }
         let item = try #require(HomeHeaderPanels.items(h.context(isChief: true), enabled: true).first { $0.id == "memory" })
-        #expect(item.shortcut == h.services.registry.shortcutDisplay(for: ChiefInspectorHandlers.toggleActionID))
+        #expect(item.action == ChiefInspectorHandlers.toggleActionID.rawValue)
     }
 
     /// Home as the daemon lists it: the pinned dock (Home's page) and, when given, a right column.
@@ -136,11 +136,11 @@ struct HomeHeaderPanelsTests {
         var clicked: [String] = []
         bar.onToggle = { clicked.append($0) }
         bar.set([HomeHeaderPanelItem(id: "memory", symbol: "brain", label: "Memory Inspector", isOn: false),
-                 HomeHeaderPanelItem(id: "views", symbol: "square.grid.2x2", label: "Views", shortcut: "⌥⌘B", isOn: true)])
+                 HomeHeaderPanelItem(id: "views", symbol: "square.grid.2x2", label: "Views", action: "home.views", isOn: true)])
         #expect(bar.buttons.count == 2)
         #expect(bar.intrinsicContentSize.width == 2 * HomeHeaderPanelBar.buttonSize + HomeHeaderPanelBar.spacing)
         #expect(bar.buttons.map(\.isOn) == [false, true])
-        #expect(bar.buttons[1].themedToolTipShortcut == "⌥⌘B")
+        #expect(bar.buttons[1].themedToolTipAction == "home.views", "the tooltip's key is the action's live binding")
         #expect(bar.buttons[0].accessibilityLabel() == "Memory Inspector")
         let first = bar.buttons[0]
         bar.set([HomeHeaderPanelItem(id: "memory", symbol: "brain", label: "Memory Inspector", isOn: true),

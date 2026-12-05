@@ -186,7 +186,7 @@ final class PaneToolbar: PaneControlsRefreshing {
         let lit = zoomed && id == Self.zoom
         let symbols: [ActionID: String] = ["openDiffViewer": "plusminus", "file.open": "folder", "agentPane.searchChats": "bubble.left.and.text.bubble.right"]
         return PaneToolbarItem(id: id.rawValue, title: title, symbol: lit ? "arrow.down.right.and.arrow.up.left" : symbols[id] ?? descriptor.symbol,
-                               shortcut: registry.shortcutDisplay(for: id), lit: lit, alwaysVisible: Self.creationActions.contains(id))
+                               lit: lit, alwaysVisible: Self.creationActions.contains(id))
     }
 
     private func perform(_ id: ActionID) {

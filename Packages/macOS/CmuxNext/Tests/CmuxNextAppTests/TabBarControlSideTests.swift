@@ -50,7 +50,7 @@ struct TabBarControlSideTests {
 
         // Exit Zoom and a pinned tool, on the tab row's trailing end (the pane's ⋮ went in #53378).
         let pane = PaneToolbarView(frame: CGRect(x: 0, y: 0, width: 400, height: Metrics.tabStripHeight))
-        pane.show([PaneToolbarItem(id: "pin", title: "Pin", symbol: "pin", shortcut: nil)], zoomed: true)
+        pane.show([PaneToolbarItem(id: "pin", title: "Pin", symbol: "pin")], zoomed: true)
         pane.layoutSubtreeIfNeeded()
         for (name, frame) in [("Exit Zoom", pane.zoomButton.frame), ("pinned tool", try #require(pane.buttons.first).frame)] {
             #expect(frame.width == tab && frame.height == tab, "\(label): the pane's \(name) is \(frame.size), want a \(tab) pt square")

@@ -50,6 +50,8 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         addSubview(text)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
+        // A press opens View Site Information: the tooltip ends in its key as bound now (⌃⌘I by default).
+        themedToolTipAction = "browser.pageInfo"
         density.update { [weak self] in self?.apply() }
         density.start()
         hover = PointerHover(self) { [weak self] _ in self?.refreshFill(animated: true) }

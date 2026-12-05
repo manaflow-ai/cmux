@@ -97,7 +97,7 @@ public final class ChiefPaneTools: NSView, PaneMoreMenuContributing {
             // The subagent's own row: its title and status, no action icon or key.
             (item.title, item.toolTip, item.image) = (row.info.title.isEmpty ? ChiefToolStrings.subagent : row.info.title,
                                                        row.info.activity.shortLabel, nil)
-            (item.keyEquivalent, item.keyEquivalentModifierMask) = ("", [])
+            registry.hideShortcut(on: item) // the key equivalent and a chord's badge
             menu.addItem(item)
         }
         return menu
