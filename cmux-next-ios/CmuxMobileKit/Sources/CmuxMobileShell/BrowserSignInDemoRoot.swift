@@ -17,8 +17,9 @@ import SwiftUI
 ///
 /// `-cmux-mobile-browser-signin ask|switch-off|older-mac|refused|settings`, the Mac's choice
 /// `-cmux-mobile-signin-choice ask|always|never`, Settings' Macs `-cmux-mobile-signin-macs 0|1|3`
-/// (with `-cmux-mobile-signin-open-mac ID` to open one Mac's page), and
-/// `-cmuxMobile.settings.appearance light|dark`.
+/// (with `-cmux-mobile-signin-open-mac ID` to open one Mac's page), `-cmux-mobile-signin-autoanswer
+/// allow|alwaysAllow|dontAllow` (the demo answers the alert itself after a moment: a What's New clip
+/// taps nothing), and `-cmuxMobile.settings.appearance light|dark`.
 @MainActor
 public struct BrowserSignInDemoRoot: View {
     public static var isRequested: Bool {
@@ -104,6 +105,8 @@ final class BrowserSignInDemoFixture {
 
     let scene: String
     let openMac: String?
+    /// The answer the demo gives the alert by itself (nil: the person's tap).
+    let autoAnswer: MacSignInAnswer?
     let settings: SettingsStore
     let store: AppStore
     let signIns: MacSignIns
@@ -170,6 +173,7 @@ final class BrowserSignInDemoFixture {
         native.macName = { _ in Self.macName }
         self.scene = scene
         openMac = value("-cmux-mobile-signin-open-mac")
+        autoAnswer = value("-cmux-mobile-signin-autoanswer").flatMap(MacSignInAnswer.init(rawValue:))
         settings = SettingsStore(defaults: defaults)
         self.store = store
         self.signIns = signIns
@@ -203,6 +207,13 @@ final class BrowserSignInDemoFixture {
         await signIns.removeData(for: Self.macID)
         native.listed(macID: Self.macID, browserTabs: [])
         native.listed(macID: Self.macID, browserTabs: [(id: "signin-tab", url: URL(string: Self.address))])
+        guard let autoAnswer else { return }
+        // The alert shows, stays long enough to read, then the demo answers it as a tap would.
+        for _ in 0..<100 where native.model(tab: "signin-tab", macID: Self.macID)?.signInPrompt == nil {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+        do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+        native.model(tab: "signin-tab", macID: Self.macID)?.answerSignInPrompt(autoAnswer)
     }
 }
 

@@ -1759,33 +1759,45 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `unknown_service`, and the phone keeps that tab mirrored. The phone never
   names a host.
 - `site-data` (2026-11-24, `site-data-handoff-v1`; hq RFD 0089 "Shared
-  sessions", RFD 0125 D7 and D8): `{"surface", "url", "trigger":
-  "open_on_iphone"}` (`surface`: the tab key `s<surface>`, or the number) hands the phone the Mac browser tab's cookies and local
-  storage for the tab's own site (registrable domain) only, so Open on iPhone
-  loads signed in. The phone opens it only from the person's Open on iPhone,
-  only when `version` lists `site-data-handoff-v1` (the Mac's switch is on;
-  off by default). hostd checks the tab is a browser tab `list-workspaces`
-  lists now (as a remote client, so incognito workspaces are hidden) on that
-  site, asks the app to read the store (`need_site_data`, below), refuses an
-  incognito tab or the Agents profile, keeps cookies whose Domain is the site
-  or below it and storage of origins on it, drops expired cookies and caps
-  every expiry at 24 hours from the hand-off (session cookies stay session
-  cookies). One data frame, then `eof`: `{"v":1, "site", "url",
-  "handed_at_ms", "cookies":[{"name", "value", "domain", "path",
-  "expires_ms"?, "secure", "http_only", "same_site"?}], "local_storage":
-  [{"origin", "items":[[key, value]]}]}`; the phone sets them in the tab's
-  data store before the first load. Nothing comes back to the Mac (v1).
-  Refusals: another trigger `no_person_action`; switch off `off`; not such a
-  tab, or it left the site, the store is incognito or the Agents profile:
-  `forbidden`; not an http(s) address: `bad_request`; over 300 cookies, 1,000
-  storage items or 2 MiB: `too_large`; the app did not answer in 5 s:
-  `unavailable`; a machine peer: `not_offered` (never a Mac or Cloud VM);
-  an older Mac: `unknown_service`, and the phone loads the tab without it.
+  sessions", RFD 0125 D7 and D8; consent on the phone 2026-12-04):
+  `{"surface", "url", "trigger"}` (`surface`: the tab key `s<surface>`, or
+  the number) hands the phone the Mac browser tab's cookies and local storage
+  for the tab's own site (registrable domain) only, so the page loads signed
+  in on the iPhone. `trigger` is the person's action on the phone:
+  `open_on_iphone` (their Open on iPhone) or, with `site-data-switch-v1`,
+  `allowed_on_iphone` (a page the Open New Pages rule put on the phone, after
+  the person allowed this Mac's sign-in: Allow in the page's "Use your sign-in
+  from <Mac>?" alert, or Always Allow for that Mac in Settings > Browser >
+  Sign-ins from Macs). The phone opens it only after that consent, never for
+  a Mac whose choice is Never Allow, and only when `version` lists
+  `site-data-handoff-v1` (the Mac's switch is on; off by default). hostd
+  checks the tab is a browser tab `list-workspaces` lists now (as a remote
+  client, so incognito workspaces are hidden) on that site, asks the app to
+  read the store (`need_site_data`, below), refuses an incognito tab or the
+  Agents profile, keeps cookies whose Domain is the site or below it and
+  storage of origins on it, drops expired cookies and caps every expiry at 24
+  hours from the hand-off (session cookies stay session cookies). One data
+  frame, then `eof`: `{"v":1, "site", "url", "handed_at_ms",
+  "cookies":[{"name", "value", "domain", "path", "expires_ms"?, "secure",
+  "http_only", "same_site"?}], "local_storage": [{"origin",
+  "items":[[key, value]]}]}`. The phone checks the same bounds again (the
+  page on the site, the site's cookies and origins only, 24 hours, the caps)
+  and sets them, HttpOnly, Secure and SameSite as sent, in that Mac's own web
+  data store (`WKWebsiteDataStore(forIdentifier:)`, one per Mac) before the
+  page's first load. Nothing comes back to the Mac (v1).
+  Refusals: no trigger, or another one, `no_person_action`; switch off `off`;
+  not such a tab, or it left the site, the store is incognito or the Agents
+  profile: `forbidden`; not an http(s) address: `bad_request`; over 300
+  cookies, 1,000 storage items or 2 MiB: `too_large`; the app did not answer
+  in 5 s: `unavailable`; a machine peer: `not_offered` (never a Mac or Cloud
+  VM); an older Mac: `unknown_service`. After any refusal the page loads
+  signed out on the phone and stays there (no fall back to the stream).
   App control lines: the app says `{"type":"site_data_handoff","enabled"}`
-  (the person's switch); hostd asks `{"type":"need_site_data","request",
-  "surface","site","url"}` and the app answers `{"type":"site_data",
-  "request","data":{"profile_id","agents_profile","incognito","cookies",
-  "local_storage"}}` or `{"type":"site_data_failed","request","reason"}`.
+  (the person's switch, on or off, at start and on each change); hostd asks
+  `{"type":"need_site_data","request", "surface","site","url"}` and the app
+  answers `{"type":"site_data", "request","data":{"profile_id",
+  "agents_profile","incognito","cookies", "local_storage"}}` or
+  `{"type":"site_data_failed","request","reason"}`.
 - `surface`: `{"tab", "video"?, "video_tag"?}` a Mac phone tab showing a
   booted iOS simulator, streamed like a browser tab
   (verify/simulator-surface.md). With `cloud-desktop-v1`, `tab` may instead be
@@ -1874,7 +1886,8 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
 | `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script. |
-| `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: on Open on iPhone, the tab's cookies and local storage for its own site only (RFD 0089); listed only while the person turned it on on the Mac. |
+| `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: after the person's consent on the phone (Open on iPhone, or Allow / Always Allow for that Mac), the tab's cookies and local storage for its own site only (RFD 0089); listed only while the person turned it on on the Mac. |
+| `site-data-switch-v1` | hostd `version` | (2026-12-04) The app reported the person's Share Cookies and Site Data on iPhone switch, on or off, and the host takes `site-data`'s `allowed_on_iphone` trigger. Without `site-data-handoff-v1` beside it the switch is off on that Mac: the phone says so once and loads the page signed out; with neither, an older Mac, and the phone says nothing. |
 | `cloud-mobile-chat-v1` | cmux-tui daemon | On a `cloud-acpmux` carrier hostd requires the Cloud daemon's `identify` to list it before declaring it (phone prompt restrictions). |
 | `conversation-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: conversation tabs read as `conversation` with their record, not `browser`. |
 | `page-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: page tabs read as `conversation` with their `page` (a phone tab is a simulator tab). |
