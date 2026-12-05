@@ -2,6 +2,7 @@ import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
 
