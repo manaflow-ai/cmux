@@ -14,6 +14,8 @@ function shownError(error: unknown, fallback: StringKey): string {
 }
 
 type Request = (method: string, params: Record<string, unknown>) => Promise<any>;
+/// How many times `refresh` reads again for the same chat selected again mid-read.
+const MAX_REREADS = 3;
 export type HandoffClientState = {
   ready?: boolean;
   record?: Handoff;
@@ -54,13 +56,23 @@ export class HandoffClient {
       this.state.record = record;
   }
   async refresh(): Promise<void> {
-    const sessionId = this.sessionId;
-    const selection = this.selection;
-    if (!sessionId) return;
-    const result = await this.request(HANDOFF_OPS.get, { sessionId });
-    if (selection !== this.selection) return;
-    this.state = { ready: true, record: result === null ? undefined : handoffRecord(result) };
-    this.changed();
+    // The same chat selected again while its read was out (a new chat's own attach reads,
+    // direct.ts `startAttachReads`) reads it again: giving up left the handoff not ready, and a
+    // send waiting on this read threw "not open", so a New Tab chat's first prompt was dropped
+    // with nothing shown (https://github.com/manaflow-ai/cmux/issues/74469).
+    // ends: each pass is one request; bounded by MAX_REREADS reselections of the same chat.
+    for (let pass = 0; pass <= MAX_REREADS; pass += 1) {
+      const sessionId = this.sessionId;
+      const selection = this.selection;
+      if (!sessionId) return;
+      const result = await this.request(HANDOFF_OPS.get, { sessionId });
+      if (selection === this.selection) {
+        this.state = { ready: true, record: result === null ? undefined : handoffRecord(result) };
+        this.changed();
+        return;
+      }
+      if (this.sessionId !== sessionId || this.state.ready) return;
+    }
   }
   prepare(harness: string): Promise<Handoff | undefined> {
     if (this.preparing && this.preparing.sessionId === this.sessionId && this.preparing.harness === harness)
