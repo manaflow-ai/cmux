@@ -22,10 +22,11 @@ const KEY_BUDGET_MS = 8;
  * runner (before the fix: p50 45 ms, p95 196 ms). */
 const CEILING_MS = 50;
 /** Rows (DrivenRow renders) one hover and one key may render: what they change, not the whole menu.
- * Measured (cmux#74194, a Linux VM): a hover renders none (the highlight is the list's attribute), a
- * key at most 38 (the drawn window's ~30 rows and the settings column's ~8). */
+ * Measured (cmux#74194, a Linux VM): a hover renders none (the highlight is the list's attribute); a key
+ * at most 25 (the drawn window's rows whose model or place changed, and the settings column's), 38 when
+ * every drawn row was drawn again on each key. */
 const HOVER_ROWS_MAX = 10;
-const KEY_ROWS_MAX = 40;
+const KEY_ROWS_MAX = 30;
 
 await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async () => {
   setDefaultTimeout(280_000);
@@ -93,7 +94,9 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
         ),
       );
       console.log(`model-menu "o": drawn heights ${[...new Set(heights)].join(" ")}`);
-      expect(rows, `mounted rows against ${viewRows} in view`).toBeLessThanOrEqual(3 * viewRows + 3);
+      // The view and half a view more below it (ListWindow OVERSCAN; at the list's top, none above): 11 for
+      // 8 in view, where a whole view more each side mounted 15.
+      expect(rows, `mounted rows against ${viewRows} in view`).toBeLessThanOrEqual(Math.ceil(1.5 * viewRows) + 1);
     } finally {
       await open.close();
     }
@@ -115,7 +118,7 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
       // A hover changes two rows' highlight (the one it leaves, the one it enters); the settings
       // column follows the highlighted row (its levels, providers and Fast, about eight rows).
       expect(hovered.rowRendersMax, "rows a hover renders").toBeLessThanOrEqual(HOVER_ROWS_MAX);
-      // A key lists other matches in the drawn rows (about 30) and may move the settings column.
+      // A key lists other matches in the drawn rows (about 15) and may move the settings column.
       expect(typed.rowRendersMax, "rows a key renders").toBeLessThanOrEqual(KEY_ROWS_MAX);
     } finally {
       await open.close();

@@ -140,9 +140,6 @@ function groupsOf(models: readonly ModelChoice[], running: string | undefined): 
   return groupOf;
 }
 
-/// The groups `choiceClasses` made: kept across keys, so their search rows are kept too.
-const classGroups = new WeakSet<ModelChoice>();
-
 /// A harness's models by the class grouping can join them in (variantClass), in the harness's order,
 /// each class grouped once with the running model: a search whose matches hold all of a class (each
 /// key of "opus" holds most) reuses its groups instead of grouping every match again.
@@ -163,9 +160,7 @@ function choiceClasses(models: readonly ModelChoice[], running: string | undefin
   }
   const classes = new Map<string, { members: readonly ModelChoice[]; groupOf: ReadonlyMap<ModelChoice, ModelChoice> }>();
   for (const [key, list] of members) {
-    const groupOf = groupsOf(list, running);
-    for (const group of groupOf.values()) classGroups.add(group);
-    classes.set(key, { members: list, groupOf });
+    classes.set(key, { members: list, groupOf: groupsOf(list, running) });
   }
   return { classOf, classes };
 }
@@ -255,10 +250,13 @@ function quickSearchSections(
   const searchRow = (entry: HarnessChoice, model: ModelChoice, setup: string | undefined, rank: number) => {
     const effort = modelEffort(model, typed.effort);
     const strength = matchStrength(model.name, words);
-    const rowKey = `${strength}\u0000${effort ?? ""}\u0000${typed.fast ? 1 : 0}`;
+    // The harness too: a catalog may give two harnesses one model object.
+    const rowKey = `${entry.id}\u0000${strength}\u0000${effort ?? ""}\u0000${typed.fast ? 1 : 0}`;
     let made = rowsKept.get(model);
-    if (!made && classGroups.has(model)) rowsKept.set(model, (made = new Map()));
-    const listed = made?.get(rowKey);
+    // Every model's rows are kept (a WeakMap: a group made for one key goes with it), so a key that lists
+    // a model the same way gives the same row, and the menu's row for it does not draw again.
+    if (!made) rowsKept.set(model, (made = new Map()));
+    const listed = made.get(rowKey);
     if (listed) return listed;
     // The menu heads each harness's matches with its name; one a pick signs in first says so.
     const hint = [model.provider, effort, typed.fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
@@ -272,7 +270,7 @@ function quickSearchSections(
       ...(typed.fast ? { fast: true } : {}),
       match: strength,
     };
-    made?.set(rowKey, row);
+    made.set(rowKey, row);
     return row;
   };
   const seen = new Set<ModelChoice>();

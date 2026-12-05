@@ -74,8 +74,10 @@ import {
   type QuickMenu,
   type QuickModel,
   type QuickSearchSection,
+  type UsedLook,
 } from "./quickModelMenuModel";
 import { RESIZE_HANDLE_PROPS } from "../../scrollers";
+import { useStableCallback } from "./stableCallback";
 import "./quickModelColumns.css";
 
 type Column = 0 | 1 | 2;
@@ -262,6 +264,111 @@ function rowPackedToEnd(chip: HTMLElement): boolean {
   }
   return false;
 }
+
+/// A models-column row. Its props are its own data and handlers with one identity (useStableCallback), so a
+/// key that lists the same model at the same place, or moves the highlight elsewhere, draws it no more
+/// (cmux#74194: each key drew every drawn row again, ~25, with the star and the mark).
+const ModelRow = React.memo(function ModelRow({
+  model,
+  index,
+  highlighted,
+  chosen,
+  twin,
+  usedLook,
+  starred,
+  onPickRow,
+  onStar,
+}: {
+  model: QuickModel;
+  /** Its place among the rows (not the entries). */
+  index: number;
+  highlighted: boolean;
+  /** It has the check: the pick made here, the held model or the running one. */
+  chosen: boolean;
+  /** Another row of its group reads the same: it shows its model id too (`twinRows`). */
+  twin: boolean;
+  /** The "used here" mark of the model a started chat ran. */
+  usedLook: UsedLook | undefined;
+  /** Whether it is starred; undefined where models take no star. */
+  starred: boolean | undefined;
+  onPickRow(index: number): void;
+  onStar(model: QuickModel): void;
+}) {
+  const t = useT();
+  return (
+    <DrivenRow
+      data-flip={`${model.family}\u0000${model.id}`}
+      id={`acpmux-cols-model-${index}`}
+      kind="option"
+      aria-selected={chosen}
+      aria-disabled={model.disabled ? true : undefined}
+      className="acpmux-cols-row"
+      data-hl={highlighted ? "" : undefined}
+      // The provider the row lands, for assistive tech: the tooltip names the model alone (Lucas 2026-11-11).
+      aria-description={model.hint ?? model.provider}
+      onPick={() => onPickRow(index)}
+    >
+      {/* The name's tooltip is the name alone, only while the row cuts it off (titleTooltips repeatsLabel), at
+          once (Lucas 2026-11-11: no provider or model id, and no wait). */}
+      {twin ? (
+        <span className="acpmux-cols-text">
+          {/* tooltip-allow: a cut model name in full. */}
+          <span className="acpmux-cols-name" title={model.name} data-tooltip-instant="">
+            {model.name}
+          </span>
+          <span className="acpmux-cols-id">{model.id}</span>
+        </span>
+      ) : (
+        // tooltip-allow: a cut model name in full.
+        <span className="acpmux-cols-name" title={model.name} data-tooltip-instant="">
+          {model.name}
+        </span>
+      )}
+      {model.tag && <span className="acpmux-cols-tag">{model.tag}</span>}
+      {usedLook && <UsedMark look={usedLook} />}
+      {starred !== undefined && (
+        <button
+          type="button"
+          className="acpmux-cols-star"
+          tabIndex={-1}
+          data-on={starred ? "" : undefined}
+          aria-pressed={starred}
+          aria-label={`${t(starred ? "picker.unstar" : "picker.star")}: ${model.name}`}
+          title={t(starred ? "picker.unstar" : "picker.star")}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onStar(model);
+          }}
+        >
+          <StarIcon filled={starred} />
+        </button>
+      )}
+      <span className="acpmux-cols-check">{chosen && <CheckIcon />}</span>
+    </DrivenRow>
+  );
+});
+
+/// A search's harness heading in the models column: drawn again only when its harness or note changes.
+const GroupHeading = React.memo(function GroupHeading({
+  id,
+  name,
+  note,
+  mark,
+}: {
+  id: string;
+  name: string;
+  note: string | undefined;
+  mark: React.ComponentProps<typeof AgentMark>["agent"];
+}) {
+  return (
+    <div className="acpmux-cols-group" data-flip={`group\u0000${id}`}>
+      <AgentMark agent={mark} size={12} />
+      {name}
+      {note && <span className="acpmux-cols-group-note">{note}</span>}
+    </div>
+  );
+});
 
 /// A settings-column row (a level, a provider, Fast): a pick moves the keyboard to it (`onFocusRow`), then
 /// lands it (`onLand`). A component, not a function the menu calls in render: the menu passes it handlers
@@ -1655,66 +1762,13 @@ function Columns({
     </Popover>
   );
 
-  const modelRow = (model: QuickModel, index: number) => {
-    const stars = families.stars;
-    const starred = stars?.has(model) ?? false;
-    const running = isChosen(model);
-    return (
-      <DrivenRow
-        data-flip={`${model.family}\u0000${model.id}`}
-        id={`acpmux-cols-model-${index}`}
-        kind="option"
-        aria-selected={running}
-        aria-disabled={model.disabled ? true : undefined}
-        className="acpmux-cols-row"
-        data-hl={index === hl ? "" : undefined}
-        // The provider the row lands, for assistive tech: the tooltip names the model alone (Lucas 2026-11-11).
-        aria-description={model.hint ?? model.provider}
-        onPick={() => {
-          setCol(1);
-          pickModel(index);
-        }}
-      >
-        {/* The name's tooltip is the name alone, only while the row cuts it off (titleTooltips repeatsLabel), at
-            once (Lucas 2026-11-11: no provider or model id, and no wait). */}
-        {rows.twin(index) ? (
-          <span className="acpmux-cols-text">
-            {/* tooltip-allow: a cut model name in full. */}
-            <span className="acpmux-cols-name" title={model.name} data-tooltip-instant="">
-              {model.name}
-            </span>
-            <span className="acpmux-cols-id">{model.id}</span>
-          </span>
-        ) : (
-          // tooltip-allow: a cut model name in full.
-          <span className="acpmux-cols-name" title={model.name} data-tooltip-instant="">
-            {model.name}
-          </span>
-        )}
-        {model.tag && <span className="acpmux-cols-tag">{model.tag}</span>}
-        {used && isRunning(model) && <UsedMark look={used} />}
-        {stars && (
-          <button
-            type="button"
-            className="acpmux-cols-star"
-            tabIndex={-1}
-            data-on={starred ? "" : undefined}
-            aria-pressed={starred}
-            aria-label={`${t(starred ? "picker.unstar" : "picker.star")}: ${model.name}`}
-            title={t(starred ? "picker.unstar" : "picker.star")}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={(event) => {
-              event.stopPropagation();
-              stars.toggle(model);
-            }}
-          >
-            <StarIcon filled={starred} />
-          </button>
-        )}
-        <span className="acpmux-cols-check">{running && <CheckIcon />}</span>
-      </DrivenRow>
-    );
-  };
+  // A row's pick and star: one identity each, so a memo row draws again only when its own data changes.
+  const pickRow = useStableCallback((index: number) => {
+    setCol(1);
+    pickModel(index);
+  });
+  const stars = families.stars;
+  const starRow = useStableCallback((model: QuickModel) => stars?.toggle(model));
 
   // The models column's entries: a search's harness headings and their matches, else the tab's rows.
   // Only those near the viewport are drawn (ListWindow): "o" matches most of a router's catalog.
@@ -1730,14 +1784,30 @@ function Columns({
       onDrawn={markDrawnRows}
       render={(index) => {
         const entry = rows.entry(index);
-        if ("model" in entry) return modelRow(entry.model, entry.row);
+        if ("model" in entry) {
+          const { model, row } = entry;
+          return (
+            <ModelRow
+              model={model}
+              index={row}
+              highlighted={row === hl}
+              chosen={isChosen(model)}
+              twin={rows.twin(row)}
+              usedLook={used && isRunning(model) ? used : undefined}
+              starred={stars ? stars.has(model) : undefined}
+              onPickRow={pickRow}
+              onStar={starRow}
+            />
+          );
+        }
         const group = entry.group;
         return (
-          <div className="acpmux-cols-group" data-flip={`group\u0000${group.id}`}>
-            <AgentMark agent={list.find((family) => family.id === group.rows()[0]?.family)?.mark} size={12} />
-            {group.name}
-            {group.note && <span className="acpmux-cols-group-note">{group.note}</span>}
-          </div>
+          <GroupHeading
+            id={group.id}
+            name={group.name}
+            note={group.note}
+            mark={list.find((family) => family.id === group.rows()[0]?.family)?.mark}
+          />
         );
       }}
     />

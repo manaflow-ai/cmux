@@ -1,5 +1,5 @@
 // The entries of a long list that scrolls in `scroller`, drawn in the list's own flow but only those
-// near its viewport: the viewport's, one viewport more each side, and the active one. A spacer as
+// near its viewport: the viewport's, half a viewport more each side, and the active one. A spacer as
 // tall as the entries above stands for them, another for those below, so the scroll range is the
 // whole list's. Each entry is one element of its own height (a heading, a two-line row), measured
 // once drawn and kept by its key; one not drawn yet counts the first height measured for its kind
@@ -41,6 +41,11 @@ type View = { margin: number; height: number; width: number };
 
 /** The viewport the first render draws for, before the list is measured: a tall menu's. */
 const FIRST_VIEWPORT = 640;
+
+/** How much more than the viewport is drawn each side, in viewports: what a scroll shows before the
+ * window draws again (on its scroll event). Each key of a search draws its window anew, so every entry
+ * past the view is work a key pays for (cmux#74194: a whole viewport each side drew 16 rows for 8 seen). */
+const OVERSCAN = 0.5;
 
 /** The scroller's height, or the window's when it is not laid out (JSDOM), so the list still draws. */
 const laidOutHeight = (scroller: HTMLElement) =>
@@ -173,7 +178,7 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
   // The viewport, before the first measure a menu's tallest, and where the entries start in it.
   const height = view?.height ?? FIRST_VIEWPORT;
   const margin = view?.margin ?? 0;
-  const reach = 2 * height - margin;
+  const reach = (1 + OVERSCAN) * height - margin;
   const starts = useMemo(
     () => placeEntries(keys, sizes, learned, estimate, reach),
     [keys, sizes, learned, estimate, reach],
@@ -198,9 +203,9 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
     }
   }
 
-  // The entries the viewport shows, and one viewport more each side.
-  const from = top - margin - height;
-  const to = top - margin + 2 * height;
+  // The entries the viewport shows, and half a viewport more each side.
+  const from = top - margin - OVERSCAN * height;
+  const to = top - margin + (1 + OVERSCAN) * height;
   const { first, last } = drawnRange(starts, from, to);
 
   useLayoutEffect(() => {
