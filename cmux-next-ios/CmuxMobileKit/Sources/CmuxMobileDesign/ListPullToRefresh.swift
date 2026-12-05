@@ -30,13 +30,16 @@ import UIKit
 /// 2026-12-03 version opened no slot, so the rows sprang back to their top under
 /// the wheel and it turned over the first row.
 ///
-/// Its timing is Mail's (iOS 27, Aziz's recording of 2026-12-05, both pulls): the
-/// refresh ends no sooner than ``holdAfterLift`` after the finger lifts (the rows
-/// spring into the slot in about 0.35 s and rest there under the wheel for about
-/// 0.3 s), and the slot closes in about a third of a second, easing in and out. A
-/// refresh that has more to do holds as long as its work; one that ends while
-/// the finger still holds the list shows nothing more, and the list springs back
-/// to its top when the finger lifts, as UIKit's does.
+/// Its timing is Mail's, measured frame by frame on Aziz's recording of 2026-12-05
+/// (iOS 27, 60 fps, two refreshes): the rows spring into the slot (90% of the way in
+/// about 0.26 s), rest there under the turning wheel, and the slot starts to close
+/// 0.67 and 0.70 s after the finger lifted, then closes in 0.28 s, easing in and out.
+/// So the refresh ends no sooner than ``holdAfterLift`` after the lift, however soon
+/// the read answers. A read that takes longer holds the wheel until it answers (Mail
+/// closes its wheel on time and goes on with "Checking for Mail…" in its subtitle;
+/// these screens' status lives in their top toast, and a pull shows only its wheel,
+/// #74996). A refresh that ends while the finger still holds the list shows nothing
+/// more, and the list springs back to its top when the finger lifts, as UIKit's does.
 ///
 /// The pull arms with a light impact, as `UIRefreshControl`'s does, and the wheel turns
 /// for at least ``RefreshPacer/minimumVisible`` even when the reload answers at once
@@ -55,14 +58,15 @@ public final class ListPullToRefresh {
     /// in its middle, so its 30 pt of ticks keep 15 pt clear of the first row.
     public nonisolated static let slotHeight: CGFloat = 60
     /// The least a refresh runs after the finger lifts: Mail's, measured on Aziz's recording of
-    /// 2026-12-05 (0.65 s from the lift to the slot starting to close, in both pulls).
-    public nonisolated static let holdAfterLift: Duration = .milliseconds(650)
-    /// How long the slot takes to close (Mail's, the same recording: the title rides back up in
-    /// about 0.32 s, slow at both ends).
-    nonisolated static let closeDuration: CFTimeInterval = 0.32
+    /// 2026-12-05 (0.67 and 0.70 s from the lift to the slot starting to close).
+    public nonisolated static let holdAfterLift: Duration = .milliseconds(700)
+    /// How long the slot takes to close (Mail's, the same recording: 17 frames at 60 fps, slow at
+    /// both ends).
+    nonisolated static let closeDuration: CFTimeInterval = 0.28
     /// The spring that brings the rows to rest in the slot when the finger lifts: critically damped,
-    /// as UIScrollView's bounce, at Mail's pace (most of the way in 0.1 s, at rest by about 0.35 s).
-    nonisolated static let settleOmega: Double = 20
+    /// as UIScrollView's bounce, at Mail's pace (90% of the way in about 0.26 s, within a point by
+    /// about 0.5 s).
+    nonisolated static let settleOmega: Double = 15
 
     /// What a pull shows, from how far the list is pulled past its top.
     public struct Pull: Equatable, Sendable {
@@ -328,8 +332,8 @@ public final class ListPullToRefresh {
         let top = scrollView.adjustedContentInset.top - held
         let resting = scrollView.contentOffset.y <= -top + 1
         guard resting, scrollView.window != nil else { return setHeld(0, in: scrollView, pinToTop: resting) }
-        // Resting a little into the slot (a nudge under the wheel): from where the rows are.
-        let from = min(held, max(distance(scrollView), 0))
+        // From where the rows are: in the slot, a little into it, or pulled past it.
+        let from = max(distance(scrollView), 0)
         setHeld(from, in: scrollView, pinToTop: true)
         run(Motion(kind: .close, start: now, top: top, fromHeld: from, toHeld: 0, written: scrollView.contentOffset.y))
     }

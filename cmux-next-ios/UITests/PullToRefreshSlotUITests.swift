@@ -11,7 +11,7 @@ import XCTest
 /// - frame by frame (the app's DEBUG ledger, read from the drawn layers), the wheel never drew over the
 ///   first row or header while it turned or shrank away;
 /// - the wheel turned at least as long as the read, and a read that answers at once still holds the rows
-///   in the slot for Mail's 0.65 s after the finger lifts;
+///   in the slot for Mail's 0.7 s after the finger lifts;
 /// - once done, the rows are back where they were.
 /// Frames of each moment are attached; the run's video is the frame-by-frame proof.
 final class PullToRefreshSlotUITests: XCTestCase {
@@ -143,8 +143,8 @@ final class PullToRefreshSlotUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(after.minClearance, 0, "\(name): the wheel reached \(-after.minClearance) pt over the first row; \(after)")
         XCTAssertGreaterThanOrEqual(after.lastTurnMs, Int(fetch * 1_000), "\(name): the wheel stopped before the read answered; \(after)")
         if fetch == 0 {
-            // Mail's hold: the finger lifted about half a second after the arm, then 0.65 s at rest.
-            XCTAssertGreaterThanOrEqual(after.lastTurnMs, 1_000, "\(name): an instant read flicked the wheel (\(after.lastTurnMs) ms); \(after)")
+            // Mail's hold: the finger lifts at least 0.25 s after the arm, then 0.7 s at rest.
+            XCTAssertGreaterThanOrEqual(after.lastTurnMs, 900, "\(name): an instant read flicked the wheel (\(after.lastTurnMs) ms); \(after)")
         }
         XCTAssertLessThan(after.lastTurnMs, Int(fetch * 1_000) + 5_000, "\(name): the wheel kept turning; \(after)")
         XCTAssertLessThan(abs(row.frame.minY - rest), 2, "\(name): the rows did not go back where they rest")

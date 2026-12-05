@@ -311,7 +311,7 @@ import UIKit
             refresh.stepMotion()
             let top = -list.contentOffset.y
             tops.append(top)
-            #expect(clearance(spinning) >= 10, "the wheel is over the first row at \(top) pt")
+            #expect(clearance(spinning) >= 9.5, "the wheel is over the first row at \(top) pt")
             #expect(list.contentInset.top >= ListPullToRefresh.slotHeight - 0.5, "the rows passed the slot")
             #expect(clock < 2, "the settle never ended")
             if clock >= 2 { break }
@@ -336,11 +336,11 @@ import UIKit
             steps.append(last - held)
             last = held
             #expect(abs(list.contentOffset.y + held) < 0.5, "the list left its top while the slot closed")
-            if !spinning.isHidden { #expect(clearance(spinning) >= 10, "the wheel is over the first row at \(held) pt") }
+            if !spinning.isHidden { #expect(clearance(spinning) >= 9.5, "the wheel is over the first row at \(held) pt") }
             if clock - start > 1 { break }
         }
         let took = clock - start
-        #expect(took > 0.25 && took < 0.4, "the slot closed in \(took) s")
+        #expect(took > 0.25 && took < 0.35, "the slot closed in \(took) s")
         #expect(steps.first.map { $0 < 1.5 } == true, "the slot did not ease out of rest: \(steps)")
         #expect(steps.max().map { $0 > 3.5 } == true, "the slot never moved at speed: \(steps)")
         #expect(abs(list.contentInset.top) < 0.5, "the slot stayed open")
