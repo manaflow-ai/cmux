@@ -126,7 +126,9 @@ struct CloudMachineIOTests {
         var api = CloudDaemon.workerMachines(baseURL: URL(string: "https://machines.standin.invalid") ?? URL(fileURLWithPath: "/"),
                                                 accessToken: { "session-access" }, teamID: { "team_cmux" })
         api.daemonCall = { _, _ in throw CloudMachineIO.NoAnswer(dispatched: true) }
-        await #expect(throws: CloudAPIError.transport("cmux did not answer; the mkdir may have run")) {
+        // Sent and never answered: the machine may still be starting (#71830), which the app says in words
+        // (`cloud.error.machineNotAnswering`); the change is never sent again.
+        await #expect(throws: CloudAPIError.timedOut(CloudDaemon.machineNotAnswering)) {
             try await api.makeDirectory("vm_abcdefghij0123456789", path: "/a")
         }
         api.daemonCall = { _, _ in throw CloudMachineIO.NoAnswer(dispatched: false) }

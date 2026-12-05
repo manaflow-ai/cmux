@@ -89,7 +89,9 @@ struct BackdropPlacementMathTests {
                                         dx: item.delta[0], dy: item.delta[1])
             let what = "\(item.placement) by \(item.delta) in \(item.view): \(got.text) is not \(item.after)"
             #expect(got.mode == want.mode, "\(what)")
-            #expect(abs(got.x - want.x) < 1e-6 && abs(got.y - want.y) < 1e-6 && abs(got.zoom - want.zoom) < 1e-6, "\(what)")
+            // `after` is Rust's text of its answer, to the text's precision (0.208 for 5/24): the same text, not
+            // the same unrounded numbers, is what the setting keeps.
+            #expect(got.text == item.after, "\(what)")
         }
     }
 
