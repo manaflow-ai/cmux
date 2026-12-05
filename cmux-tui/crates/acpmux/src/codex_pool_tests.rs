@@ -399,3 +399,26 @@ fn the_pool_needs_codex_0_154_or_later() {
         assert_eq!(version_pools(text), pools, "{text}");
     }
 }
+
+#[test]
+fn a_slow_or_failed_reload_is_trouble_and_a_fast_one_is_not() {
+    use std::time::Duration;
+    assert!(resume_trouble(Duration::from_millis(13), None).is_none());
+    assert!(resume_trouble(Duration::from_secs(6), None).is_some_and(|w| w.contains("6000 ms")));
+    assert!(
+        resume_trouble(Duration::from_millis(5), Some("no rollout"))
+            .is_some_and(|w| w.contains("no rollout"))
+    );
+}
+
+#[test]
+fn a_trip_holds_for_the_cooldown_and_then_lets_the_pool_back() {
+    let home = std::env::temp_dir().join(format!("codex-pool-trip-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    assert!(tripped(&home, 1_000).is_none());
+    trip(&home, "thread/resume took 9000 ms (over 5000 ms)");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    assert!(tripped(&home, now).is_some_and(|w| w.contains("9000 ms")));
+    assert!(tripped(&home, now + TRIP_COOLDOWN.as_secs() + 1).is_none());
+    let _ = std::fs::remove_dir_all(&home);
+}
