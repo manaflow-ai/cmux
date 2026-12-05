@@ -137,6 +137,7 @@ enum TabMoves {
             opts.size = (src?.handle == pane.handle ? services.paneController(for: pane).flatMap { paneProjectedSplitTerminalSize($0, axis: axis) } : src.flatMap { services.paneController(for: $0)?.newTerminalSize }) ?? services.paneController(for: pane)?.newTerminalSize ?? servicesSinglePaneTerminalSize(services)
             return .terminal(opts)
         }
+        // Its new split shows with the daemon's tree, and an emptied pane leaves in that same layout.
         let completion = depart(tab, services: services)(false, completion)
         services.registry.track(Task {
             let ok = await daemon.request("move-tab-to-split") { connection -> Void in

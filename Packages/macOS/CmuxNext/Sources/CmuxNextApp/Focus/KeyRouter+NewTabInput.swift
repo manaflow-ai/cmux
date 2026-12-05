@@ -120,11 +120,10 @@ final class NewTabInputCoordinator {
         let keyboard = NewTabHoldKeyboard(in: window, persons: ActionRunScope.isPersonsAction(), replacing: replaced?.keyboard, standIn: TerminalHostView.keyboardOwner, drawn: { $0.isChromiumPageWindow ? AgentPaneView.chromiumAgentPane(under: $0, in: window) : nil })
         // The pane focus had at the opening, when the opening may move focus (a person's, not a script's).
         var focusedAtOpening = ActionRunScope.viewChangeAllowed() ? pane.services.windowController(showing: pane)?.focus.state.pane : nil
-        let ready = IncomingPage() // only its `readyPage`: the page whose field took the readiness
+        let ready = IncomingPage(), openedAtBegin = Set([pane.currentTabKey, pane.currentTabKey.flatMap { pane.services.agentTabs.resolve($0) }].compactMap { $0 })
         let buffer = NewTabInputBuffer(began: now(), held: earlier, focusField: { [weak pane, weak window] in
-            // The native page (tabs.nativeNewTabPage): its field, once the page is in the pane.
-            if let pane, let window, let key = pane.currentTabKey, LocalPageTab.page(of: key) == .nativeNewTab {
-                guard let field = NativeNewTabHostingView.shown(in: pane.view)?.fieldView, field.window === window else { return false }
+            if let pane, let window, let key = pane.currentTabKey, LocalPageTab.page(of: key) == .nativeNewTab, !openedAtBegin.contains(key) {
+                guard let host = NativeNewTabHostingView.shown(in: pane.view), host.hasLaidOut, let field = host.fieldView, field.window === window else { return false }
                 return field.holdsKeyboard || FocusRoute(.person, "the new tab the person opened: its field").moveKeyboard(in: window, to: field)
             }
             guard let pane, let window, let key = pane.currentTabKey, pane.services.agentTabs.isNewTabPage(key),

@@ -83,7 +83,11 @@ extension WorkspaceContentController {
             case .split:
                 let (policy, legacy) = LayoutSizingCoordinator.atomicSplitPlan(pane: pane, axis: axis, daemon: daemon, layoutModel: layoutModel)
                 let store = daemon.store, options = SpawnOptions(cwd: cwd, size: splitSize, workspace: key, sizing: policy)
-                let applyLegacy: (@MainActor () -> Void)? = legacy.isEmpty ? nil : { [layoutModel] in layoutModel.applySplitSizing(legacy) }
+                let applyLegacy: (@MainActor () -> Void)? = if legacy.isEmpty {
+                    nil
+                } else {
+                    { @MainActor [layoutModel] in layoutModel.applySplitSizing(legacy) }
+                }
                 spawnPane("split", then: applyLegacy) { try await $0.split(try await store.daemonTarget(handle), direction: direction, options: options) }
             case .newColumn:
                 services.registry.refuse(RefusalStrings.columnTooNarrowToSplit)
