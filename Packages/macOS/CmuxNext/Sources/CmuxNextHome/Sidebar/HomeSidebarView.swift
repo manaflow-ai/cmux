@@ -44,6 +44,8 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
     public var teammates: (String) -> [HomeContact] = { _ in [] }
     /// A teammate from the search section or a teammate row was chosen: start (or open) the DM.
     public var onStartTeammate: (HomeContact) -> Void = { _ in }
+    /// The search's Messages section, after Teammates (``HomeSidebarMessageSearch``).
+    public let messageSearch = HomeSidebarMessageSearch()
     public var onNewMessage: () -> Void = {}
     /// The x on the New Message draft row (shown while the pointer is over it, as in Messages)
     /// was clicked: the page discards the draft (`home.closeNewMessage`).
@@ -194,22 +196,11 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
             guard let self, teammate(for: id) == nil else { return [] }
             return menuItems(ConversationID(id))
         }
-        list.searchSection = { [weak self] query in
-            guard let self else { return nil }
-            let people = teammates(query)
-            guard !people.isEmpty else { return nil }
-            return CmuxSidebarSearchSection(title: HomeConversationStrings.teammatesSection, results: people.map {
-                CmuxSidebarSearchResult(id: $0.id.rawValue, title: $0.name, initials: Self.initials($0.name))
-            })
-        }
+        wireSearch()
         list.closeTitle = HomeConversationStrings.closeNewMessage
         list.onClose = { [weak self] id in
             guard let self, id == Self.draftRowID.rawValue else { return }
             onCloseDraft()
-        }
-        list.onSelectSearchResult = { [weak self] id in
-            guard let self, let person = teammates(list.searchQuery).first(where: { $0.id.rawValue == id }) else { return }
-            onStartTeammate(person)
         }
         applyColors()
     }
@@ -621,9 +612,10 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
     #if DEBUG || CMUX_BENCH_HOOKS
     /// Screenshots: true gives the search field the keyboard (it opens over an avatar-only list), false
     /// ends the search and takes the keyboard back.
-    public func debugSearch(_ open: Bool) {
+    public func debugSearch(_ open: Bool, query: String? = nil) {
         if open {
             window?.makeFirstResponder(list.searchField)
+            if let query { list.search(query) }
         } else {
             list.clearSearch()
             if list.searchField.isEditing { window?.makeFirstResponder(nil) }
@@ -633,13 +625,13 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
 
     /// Screenshots (`debug.home.sidebar_fixture`), each optional: the list's `width` (clamped as
     /// a divider drag is), selects the `select`-th row (0 first, below the pinned tiles), sets
-    /// the Unread toggle, opens or ends the search (`debugSearch`). The answer is a
+    /// the Unread toggle, opens or ends the search (`debugSearch`), types `query` into it. The answer is a
     /// `JSONSerialization` graph: the list's `width` and the `header` (each frame as [x, y, width,
     /// height], `compact`, `buttonsCovered`, and `chatCompose`, the chat's compose button in window
     /// points from the top-left or NSNull while hidden); nil when `select` names no row, and
     /// nothing changes then. `buttons` is the compose and Unread buttons' glyph state
     /// (`HomeHeaderButton.debugState`) as the call found it (`before`) and after its layout.
-    public func debugLook(width: Double?, select: Int?, unread: Bool?, search: Bool?, filterLook: Int? = nil, selectPinned: Int? = nil) -> [String: Any]? {
+    public func debugLook(width: Double?, select: Int?, unread: Bool?, search: Bool?, query: String? = nil, filterLook: Int? = nil, selectPinned: Int? = nil) -> [String: Any]? {
         if let select, !model.rows.indices.contains(select) { return nil }
         if let selectPinned, !model.pinned.indices.contains(selectPinned) { return nil }
         let before = [compose, unreadToggle, searchButton].map(\.debugState)
@@ -662,7 +654,7 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
         }
         if let filterLook, let look = HomeFilterLook(rawValue: filterLook) { debugFilterLook = look }
         if let unread { unreadOnly = unread }
-        if let search { debugSearch(search) }
+        if let search { debugSearch(search, query: query) } else if let query { debugSearch(true, query: query) }
         (split?.superview ?? self).layoutSubtreeIfNeeded()
         func frame(_ r: CGRect?) -> Any { r.map { [$0.minX, $0.minY, $0.width, $0.height].map(Double.init) } ?? NSNull() }
         let h = header
