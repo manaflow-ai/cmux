@@ -17054,6 +17054,137 @@
         }
       }
     },
+    "handlers.computerUse.noCallingChat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux cannot find the chat session that started this Computer Use session."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Computer Use セッションを開始したチャットセッションが見つかりません。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يستطيع cmux العثور على جلسة الدردشة التي بدأت جلسة استخدام الكمبيوتر هذه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ne može pronaći chat sesiju koja je pokrenula ovu Computer Use sesiju."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kan ikke finde den chatsession, der startede denne Computer Use-session."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux findet die Chat-Sitzung nicht, die diese Computer-Use-Sitzung gestartet hat."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux no encuentra la sesión de chat que inició esta sesión de Computer Use."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ne trouve pas la session de chat qui a lancé cette session Computer Use."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux non trova la sessione di chat che ha avviato questa sessione Computer Use."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux រកមិនឃើញវគ្គជជែកដែលបានចាប់ផ្តើមវគ្គ Computer Use នេះទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 이 Computer Use 세션을 시작한 채팅 세션을 찾을 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux finner ikke chatøkten som startet denne Computer Use-økten."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nie może znaleźć sesji czatu, która uruchomiła tę sesję Computer Use."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux não encontra a sessão de chat que iniciou esta sessão do Computer Use."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не может найти сеанс чата, который запустил этот сеанс Computer Use."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ไม่พบเซสชันแชทที่เริ่มเซสชัน Computer Use นี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux bu Computer Use oturumunu başlatan sohbet oturumunu bulamıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не може знайти сеанс чату, який запустив цей сеанс Computer Use."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux không tìm thấy phiên trò chuyện đã bắt đầu phiên Computer Use này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 找不到启动此 Computer Use 会话的聊天会话。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 找不到啟動此 Computer Use 工作階段的聊天工作階段。"
+          }
+        }
+      }
+    },
     "handlers.computerUse.noCallingTerminal": {
       "extractionState": "manual",
       "localizations": {

@@ -189,7 +189,7 @@ final class AgentTabStore {
     /// "This chat runs on <machine>" for tabs whose session another Mac's acpmux runs.
     var notices: AgentTabMap<AgentTabElsewhereView> = .init()
     /// A provisional tab's id -> the store's id once the creation answered (``AgentTabStore/rekey(_:to:)``): one page.
-    var aliases: AgentTabMap<String> = .init(); let frontedChats = CloudFrontedChats() // and the Cloud chats Mac tabs show in place (cmux#47677)
+    var aliases: AgentTabMap<String> = .init(); let frontedChats = CloudFrontedChats(); let cloudTerminals = CloudTerminalMarks() // and the Cloud chats Mac tabs show in place (cmux#47677), and the Cloud v2 terminals beside them
     /// Tabs a live tree has listed: only those can be gone from it.
     var seenLive: Set<AgentTabKey> = []
     /// The tree each opened or shown tab belongs to, so a tab closed out of sight (by the CLI,
@@ -380,6 +380,9 @@ final class AgentTabStore {
     var openRightScoped: (@MainActor (_ chat: AgentTabKey, _ session: String, _ host: String?, _ reveal: String?) -> Bool)? // reveal: the new tab's page gets it with its handshake (``revealTurn(_:in:machine:)``)
     /// The header's Terminal or Browser on chat tab `chat`'s right (``AgentChatTabActions/openTool``).
     var openTool: (@MainActor (_ chat: String, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
+    /// Opens a browser beside chat `chat` whose localhost is `machine`'s (CloudFrontedChats.openProxyBrowser); `address`
+    /// is the page to load, empty for a blank tab.
+    var openMachineBrowser: (@MainActor (_ chat: AgentTabKey, _ machine: AgentPaneOpenTabMachine, _ address: String) -> Void)?
     var openToolScoped: (@MainActor (_ chat: AgentTabKey, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
     /// Split Down on a Cloud chat a Mac tab shows in place: a terminal on its machine (cmux#55413); false for any other chat.
     var openCloudTerminalScoped: (@MainActor (_ chat: AgentTabKey, _ cwd: String?) -> Bool)?
@@ -491,8 +494,8 @@ final class AgentTabStore {
         daemonForTabScoped(key) ?? (key.machine.isEmpty ? daemonForTab(key.key) : nil)
     }
 
-    /// True when `key` names an agent chat tab in a tree.
-    func isAgentTab(_ key: String, machine: String? = nil) -> Bool { record(for: tabKey(key, machine: machine)) != nil }
+    /// True when `key` names an agent chat tab in a tree (including provisional tabs mid-create or mid-rekey).
+    func isAgentTab(_ key: String, machine: String? = nil) -> Bool { let s = tabKey(key, machine: machine), r = resolvedKey(s); return record(for: r) != nil || (r != s && record(for: s) != nil) || newTabPages[r] != nil || sessions[r] != nil || seeds[r] != nil || remoteSeeds[r] != nil || remoteCreations[r] != nil || views[r] != nil }
 
     /// True when a pane of `daemon` can get a new agent chat tab: this build has the page, this
     /// Mac has an install id, and the daemon holds agent session tabs.
@@ -702,6 +705,11 @@ final class AgentTabStore {
             BenchSpans.mark("bridge.tab.open")
             guard let self else { return }
             let key = resolve(provisional, machine: scoped.machine)
+            // A Cloud v2 chat's Cloud browser (AgentPaneOpenTabMachine): beside the chat, its localhost the machine's.
+            if let machine = request.machine {
+                openMachineBrowser?(AgentTabKey(machine: scoped.machine, key: key), machine, request.text)
+                return
+            }
             (newTabPages[AgentTabKey(machine: scoped.machine, key: key)]?.handler ?? blankChatHandler?(AgentTabKey(machine: scoped.machine, key: key)))?.open(key, request)
         }
         model.onRunAttach = { [weak self] request in guard let self, let runAttachScoped else { throw AgentPaneHostError.timedOut }; try await runAttachScoped(self.resolvedKey(scoped), request) }
@@ -813,7 +821,7 @@ final class AgentTabStore {
     }
 
     /// The tab still shows the new tab page (it has not become a chat).
-    func isNewTabPage(_ key: String, machine: String? = nil) -> Bool { newTabPages[tabKey(key, machine: machine)] != nil }
+    func isNewTabPage(_ key: String, machine: String? = nil) -> Bool { newTabPages[resolvedKey(tabKey(key, machine: machine))] != nil }
 
     /// A chat outside any pane (onboarding's first task, Start Agent's panel), new or on `session`,
     /// on the same daemon and page as the tabs. The caller owns it and closes it.

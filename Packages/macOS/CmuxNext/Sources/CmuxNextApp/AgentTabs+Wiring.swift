@@ -643,6 +643,11 @@ extension AgentTabStore {
             guard let tabs else { return false }
             return tabs.openToolScoped?(tabs.tabKey(chat), kind, cwd) ?? false
         }
+        tabs.openMachineBrowser = { [weak services] chat, machine, address in
+            guard let services else { return }
+            let url = address.isEmpty ? nil : URL(string: address).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
+            CloudFrontedChats.openProxyBrowser(machine, beside: chat, url: url, services: services)
+        }
         tabs.runAttach = { [weak tabs] key, request in
             guard let tabs, let runAttachScoped = tabs.runAttachScoped else { throw AgentPaneHostError.timedOut }
             try await runAttachScoped(tabs.tabKey(key), request)
