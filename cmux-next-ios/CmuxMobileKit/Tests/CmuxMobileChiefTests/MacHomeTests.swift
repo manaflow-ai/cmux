@@ -458,7 +458,12 @@ final class PushChannel: LinkChannel, @unchecked Sendable {
     }
 
     func deliver(_ line: Data) { continuation.yield(line) }
-    func send(_ data: Data) async throws { for reply in respond(data) { continuation.yield(reply) } }
+    /// One line at a time, as the daemon answers a write of several.
+    func send(_ data: Data) async throws {
+        for line in data.split(separator: 0x0A) {
+            for reply in respond(Data(line) + Data([0x0A])) { continuation.yield(reply) }
+        }
+    }
     func receive() async throws -> Data? { await iterator.next() }
     func close(code: String, reason: String) async { continuation.finish() }
 }

@@ -60,7 +60,24 @@ final class MockChannel: LinkChannel, @unchecked Sendable {
     }
 
     func send(_ data: Data) async throws {
-        for reply in responder(service, data) { continuation.yield(reply) }
+        // A daemon answers a connection's lines one at a time, so a write of several
+        // (`DaemonClient.requests`) gets each line's replies, in order.
+        for line in Self.lines(data) {
+            for reply in responder(service, line) { continuation.yield(reply) }
+        }
+    }
+
+    /// JSON request lines (a write that starts with `{` and ends with a newline) cut after each
+    /// newline, each piece keeping its newline; any other write (an echo channel's bytes) as it is.
+    static func lines(_ data: Data) -> [Data] {
+        guard data.first == UInt8(ascii: "{"), data.last == 0x0A else { return [data] }
+        var pieces: [Data] = []
+        var start = data.startIndex
+        while let end = data[start...].firstIndex(of: 0x0A) {
+            pieces.append(Data(data[start...end]))
+            start = data.index(after: end)
+        }
+        return pieces
     }
 
     func receive() async throws -> Data? {
