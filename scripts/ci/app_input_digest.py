@@ -123,6 +123,15 @@ def listed(path: str, keeps: set[str], root: str = "") -> bool:
     return any("/".join(parts[:i]) in keeps and i >= len(root.split("/")) for i in range(1, len(parts) + 1))
 
 
+def digest_reads(path: str, keeps: set[str], ci: set[str]) -> bool:
+    """Whether the digest hashes `path`: CI files only when the nightly workflow reaches them, anything
+    else unless denied, and always what the nightly product key lists."""
+    if path.startswith((".github/", "scripts/ci/")):
+        return path in ci or listed(path, keeps)
+    root = deny_root(path)
+    return root is None or listed(path, keeps, root)
+
+
 _BATCH: subprocess.Popen | None = None
 
 
@@ -211,13 +220,8 @@ def digest_for(rev: str, fixed_ci: set[str] | None = None) -> str:
     for path, (mode, kind, oid) in entries.items():
         if kind not in ("blob", "commit"):
             continue
-        if path.startswith((".github/", "scripts/ci/")):
-            if path not in ci and not listed(path, keeps):
-                continue
-        else:
-            root = deny_root(path)
-            if root is not None and not listed(path, keeps, root):
-                continue
+        if not digest_reads(path, keeps, ci):
+            continue
         lines.append(f"{mode} {kind} {oid}\t{path}")
     for line in sorted(lines):
         h.update(line.encode("utf-8") + b"\n")
