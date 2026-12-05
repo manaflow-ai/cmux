@@ -121,7 +121,7 @@ extension ScreenshotMask.Rules {
         },
         isAppPage: { $0 is PageWebView },
         coversContents: { $0 is BrowserChromeView },
-        name: ScreenshotMask.areaName
+        name: ScreenshotMask.areaName, isPageContent: BrowserChromeView.isPageContent
     )
 }
 
