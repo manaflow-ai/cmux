@@ -463,7 +463,7 @@ fn intro(place: Place) -> &'static str {
 }
 
 /// What a Cloud agent is told about where its heavy work runs (Leo, 2026-12-01: "agent home vm /
-/// their work vm / them knowing wtf is going on"). Constant per machine, so it sits before the
+/// their work vm / them knowing what is going on"). Constant per machine, so it sits before the
 /// numbers without costing the prompt cache.
 pub const RUN_VMS_LINE: &str = "This machine is your home: it runs you and your tools. Builds and test runs you start (cargo build or test, swift, go, xcodebuild, bun, npm or pnpm test, pytest and the like) run on a run VM, a fork of this machine cmux makes for that one call; their output streams back and the files they change land here before the call returns, so run them as usual. If no run VM can be had, the command runs here and says why.";
 

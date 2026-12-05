@@ -3,6 +3,7 @@ import CmuxAgentBrands
 import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileRealtime
+import CmuxMobileSupport
 import CmuxMobileTransport
 import PhotosUI
 import SwiftUI
@@ -123,6 +124,26 @@ struct ChatComposer: View {
             ranOfflineSendDemo = true
             text = "Run the tests and summarize the results."
             send(steer: false)
+        }
+        // `-cmux-mobile-composer-demo send-transition` (the What's New clip of T18's send motion):
+        // a draft typed and deleted a letter at a time, so the send arrow comes and goes by itself.
+        .task {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: "-cmux-mobile-composer-demo"),
+                  arguments.indices.contains(index + 1), arguments[index + 1] == "send-transition" else { return }
+            let draft = "Ship it"
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .seconds(1.2))
+                for count in 1...draft.count {
+                    text = String(draft.prefix(count))
+                    try? await Task.sleep(for: .milliseconds(140))
+                }
+                try? await Task.sleep(for: .seconds(1.2))
+                for count in stride(from: draft.count - 1, through: 0, by: -1) {
+                    text = String(draft.prefix(count))
+                    try? await Task.sleep(for: .milliseconds(90))
+                }
+            }
         }
         #endif
         // A returned prompt the Mac turned out to have run: out of the composer again,
@@ -271,10 +292,18 @@ struct ChatComposer: View {
                 // dictates into the field): with no draft, the send circle is the voice
                 // button (ChatGPT's composer); while the agent runs it sits beside Stop.
                 // With voice mode hidden (UnfinishedFeature.voice, v1) an empty composer ends
-                // with nothing: the send arrow comes with a draft, as ChatGPT's does.
-                if primaryState == .empty || primaryState == .stop, voice.isAvailable { voiceButton }
-                if primaryState != .empty { primaryButton }
+                // with nothing: the send arrow comes with a draft, as ChatGPT's does. Both grow in
+                // and fade, and shrink and fade out (`composerSendTransition`, T18): the voice
+                // button and send cross-fade in the same trailing place.
+                if primaryState == .empty || primaryState == .stop, voice.isAvailable {
+                    voiceButton.composerSendTransition()
+                }
+                if primaryState != .empty { primaryButton.composerSendTransition() }
             }
+            // The row makes room for the send button on the same spring, so the context ring
+            // beside it glides rather than jumps; with Reduce Motion it moves at once and only
+            // the button fades (its transition carries its own fade).
+            .animation(ComposerSendMotion(reduceMotion: false).animation.unlessReduceMotion, value: sendSlot)
             // The controls' 44 pt targets 1 pt in from the card's edges: `+` and send centred
             // 23 pt from the side and the bottom, as in ChatGPT's composer (I60). At rest the
             // capsule is the 44 pt row plus 1 pt each side, 46 pt (CMUX-46: a true capsule, its
@@ -379,9 +408,12 @@ struct ChatComposer: View {
         .accessibilityLabel("Add")
     }
 
-    /// The agent offers a model, a mode or an effort to pick.
+    /// The agent offers a model, a mode or an effort to pick, or a chat that has not started is
+    /// still reading them from its Mac (the picker shows it loads; Aziz, 2026-12-04: the picker
+    /// showed only after the first message).
     private var hasPicker: Bool {
-        store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty || store.effortOption?.options.isEmpty == false
+        store.newChatPickerLoading || store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
+            || store.effortOption?.options.isEmpty == false
     }
 
     /// The pill on its own row: the field is open and the text is an accessibility size.
@@ -403,6 +435,8 @@ struct ChatComposer: View {
                 pickerLabel(withEffort: true)
                 pickerLabel(withEffort: false)
             }
+            // Loading: the pill's own shape, its words a placeholder bar until the Mac answers.
+            .redacted(reason: store.newChatPickerLoading ? .placeholder : [])
             .font(.subheadline.weight(.medium))
             .foregroundStyle(.primary)
             .lineLimit(pillOwnRow ? 2 : 1)
@@ -421,9 +455,12 @@ struct ChatComposer: View {
         // Source order (model, Mode, Effort), not the reversed order of a menu opened near the
         // bottom of the screen.
         .menuOrder(.fixed)
-        .accessibilityLabel(store.currentModelName == nil && store.currentModelID == nil ? "Mode" : "Model")
-        .accessibilityValue(Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
-            .compactMap { $0 }.joined(separator: ", ")))
+        // Nothing to open until the Mac answered.
+        .disabled(store.newChatPickerLoading)
+        .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
+        .accessibilityValue(store.newChatPickerLoading ? Text("Loading")
+            : Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
+                .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
     }
 
@@ -434,7 +471,7 @@ struct ChatComposer: View {
     private func pickerLabel(withEffort: Bool) -> some View {
         let hasModel = store.currentModelName != nil || store.currentModelID != nil
         return HStack(spacing: 6) {
-            if let family = AgentSenderIcon.family(store.summary.harness),
+            if let family = AgentSenderIcon.family(store.newChatHarness ?? store.summary.harness),
                AgentBrandCatalog.spec(forAgent: family) != nil {
                 AgentBrandMark(agent: family, size: 15, style: .brand)
                     .accessibilityHidden(true)
@@ -459,8 +496,11 @@ struct ChatComposer: View {
         .fixedSize(horizontal: withEffort, vertical: false)
     }
 
-    /// The harness the chat runs ("Claude", "Codex"): the model submenu's title, as on the Mac.
-    private var harnessName: String { store.summary.harnessDisplayName }
+    /// The harness the chat runs ("Claude", "Codex"): the model submenu's title, as on the Mac. A
+    /// chat that has not started names the harness its first message starts (the tab may name none).
+    private var harnessName: String {
+        store.newChatHarness.map { AgentSessionSummary.displayName(harness: $0) } ?? store.summary.harnessDisplayName
+    }
 
     /// The harness as a submenu of its models, with the current model as the row's subtitle.
     /// With no list (only a current model reported) the submenu would be empty, so the row
@@ -544,6 +584,12 @@ struct ChatComposer: View {
     }
 
     private enum PrimaryState { case empty, send, stop, queue }
+
+    /// What the row's trailing controls are: the send button shown or not, and voice beside it.
+    /// Changes of it animate the row (stop to queue is the same button, which animates its own fill).
+    private var sendSlot: [Bool] {
+        [primaryState != .empty, (primaryState == .empty || primaryState == .stop) && voice.isAvailable]
+    }
 
     private var primaryState: PrimaryState {
         if store.isRunning { return hasContent ? .queue : .stop }
