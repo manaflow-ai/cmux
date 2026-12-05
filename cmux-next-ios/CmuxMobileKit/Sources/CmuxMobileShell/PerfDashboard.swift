@@ -140,6 +140,7 @@ const CHARTS = [
   { id: "apply", title: "List apply time", unit: "ms of main thread per second", soft: 20, series: [["applyMs", "Apply time"]] },
   { id: "churn", title: "List changes", unit: "per second", soft: 10, series: [["applies", "List applies"], ["writes", "Store writes (bench)"], ["cells", "Cells filled"]] },
   { id: "wait", title: "Change to screen", unit: "ms, p95 (bench)", soft: 100, limit: 250, series: [["writeToApplyP95", "Wait for the list"]] },
+  { id: "backlog", title: "Events waiting", unit: "the Mac's events not yet read (bench)", soft: 1000, series: [["backlog", "Waiting"]] },
   { id: "rows", title: "Workspaces", unit: "rows", soft: 100, series: [["rows", "In the store"], ["listRows", "Rows in the list"], ["listLimit", "The list's window (workspaces at most)"]] },
   { id: "from", title: "List window", unit: "place of its first workspace", soft: 100, series: [["listFrom", "Window starts at"]] },
   { id: "pos", title: "List position", unit: "screens from the top", soft: 5, series: [["listScreens", "Scrolled"]] },
@@ -450,7 +451,7 @@ function simulate() {
       fps: 60 - busy * (2 + (i % 11 === 0 ? 9 : 0)), hitchMs: busy * (4 + (i % 11 === 0 ? 22 : 0)), worstFrameMs: 17 + busy * (i % 11 === 0 ? 58 : 6), lateFrames: busy,
       stalls: busy && i % 11 === 0 ? 1 : 0, stallMs: busy && i % 11 === 0 ? 46 : 0, thermal: 0, rows, listRows: Math.min(rows, limit) + 3, applies: busy * 8, applyMs: busy * (11 + wave * 3),
       applyMaxMs: busy * 4, cells: busy * 22, measures: busy * 3, inboxWhole: 0, inboxPatch: busy * 8, modelWhole: 0, modelPatch: busy * 8, rowBodies: busy * 22,
-      shifts: shift ? 1 : 0, maxShift: shift, listShown: true, moving: i % 20 < 8 ? 0.6 : 0, bench, writes: busy * 80, writeToApplyP95: busy * (60 + wave * 20) });
+      shifts: shift ? 1 : 0, maxShift: shift, listShown: true, moving: i % 20 < 8 ? 0.6 : 0, bench, writes: busy * 80, writeToApplyP95: busy * (60 + wave * 20), backlog: Math.round(busy * (40 + wave * 30)) });
     if (shift) events.push({ seq: events.length + 1, t, kind: "shift", value: shift, detail: "at rest: row rig-ws-41 moved without the finger" });
     if (bench && i === 160) events.push({ seq: events.length + 1, t, kind: "page", value: 200, detail: `next page: the list holds workspaces 1 to 200 of ${rows}` });
     if (bench && i === 140) events.push({ seq: events.length + 1, t, kind: "page", value: 300, detail: `next page: the list holds workspaces 101 to 400 of ${rows}` });

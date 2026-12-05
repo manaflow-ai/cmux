@@ -86,6 +86,9 @@ struct PerfSample: Codable, Equatable, Sendable {
     var bench = ""
     var writes = 0
     var writeToApplyP95: Double = 0
+    /// The bench Mac's events that wait for the phone to read them (bounded: a title waiting is
+    /// dropped for a newer one of its terminal).
+    var backlog = 0
 }
 
 /// Something the monitor saw at one moment: a stall, a layout shift, a bench starting or ending.

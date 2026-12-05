@@ -1299,6 +1299,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// A page that starts (below the screen) or ends (above it) further than this many screens
     /// away goes. More than `pageAhead`, so a page that just came is never the next to go.
     static let pageBehind: CGFloat = 3
+    /// Pages the list keeps at rest: more than these, and one far from the screen goes by itself.
+    static let pagesKept = 3
     /// The fling the list is coasting on: the finger's speed as it lifted (points a millisecond,
     /// down the list positive), when, and how much of the speed each millisecond keeps.
     private var coast: (velocity: CGFloat, began: CFTimeInterval, rate: CGFloat)?
@@ -1365,15 +1367,22 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             return collectionView.layoutAttributesForItem(at: indexPath)?.frame.minY
         }
         var start = 0, end = 0
-        if hasMore, collectionView.contentSize.height - bottom < screen * Self.pageAhead {
-            end = 1
-        } else if pages.count > 1, let last = starts(pageBreaks.last), last - bottom > screen * Self.pageBehind {
-            end = -1
-        }
-        if pages.lowerBound > 0, top + collectionView.adjustedContentInset.top < screen * Self.pageAhead {
-            start = -1
-        } else if pages.count > 1, let second = starts(pageBreaks.first), top - second > screen * Self.pageBehind {
-            start = 1
+        if hasMore, collectionView.contentSize.height - bottom < screen * Self.pageAhead { end = 1 }
+        if pages.lowerBound > 0, top + collectionView.adjustedContentInset.top < screen * Self.pageAhead { start = -1 }
+        if pages.count > 1 {
+            // A page far behind goes in the ask that brings one in ahead: one apply for each page
+            // scrolled, not one as a page comes and another as the page behind goes (each is a
+            // pass over every row the list holds, under a moving list). At rest it stays, ready
+            // for a scroll back, until the window holds more than `pagesKept`.
+            let farAbove = starts(pageBreaks.first).map { top - $0 > screen * Self.pageBehind } ?? false
+            let farBelow = starts(pageBreaks.last).map { $0 - bottom > screen * Self.pageBehind } ?? false
+            if end == 1, start == 0, farAbove {
+                start = 1
+            } else if start == -1, end == 0, farBelow {
+                end = -1
+            } else if start == 0, end == 0, pages.count > Self.pagesKept {
+                if farAbove { start = 1 } else if farBelow { end = -1 }
+            }
         }
         // Rubber-banding past an end, the far side is further than it is at rest: nothing is given up there.
         if collectionView.contentOffset.y < lowest - 0.5 || collectionView.contentOffset.y > highest + 0.5 {

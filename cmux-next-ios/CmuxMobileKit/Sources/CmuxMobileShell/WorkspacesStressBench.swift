@@ -48,6 +48,9 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
     /// next page came.
     var pageChanges: Int? = nil
     var pageWalls: Int? = nil
+    /// The Mac's events that waited for the phone: the most at once, and over the last seconds.
+    var backlogMax: Int? = nil
+    var backlogEnd: Int? = nil
     var appliesPerSecond: Double = 0
     var applyAvgMs: Double = 0
     var applyMaxMs: Double = 0
@@ -73,6 +76,9 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
         static let writeToApplyMs = 250.0
         /// From asking for the list to its first rows on screen.
         static let firstRowsMs = 1000.0
+        /// The Mac's events waiting for the phone, at the end of a run: a title for each working
+        /// agent and as many again of the rest. More, and the list shows the Mac as it was.
+        static func backlog(agents: Int) -> Int { agents * 2 + 100 }
     }
 
     init(id: String, load: PerfTools.Load, startedAt: Double, seconds: Double, samples: [PerfSample],
@@ -119,6 +125,12 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
         let turned = shown.reduce(0) { $0 + $1.pages }
         pageWalls = walls
         pageChanges = turned
+        let waiting = samples.map(\.backlog)
+        let most = waiting.max() ?? 0
+        let lately = waiting.suffix(10).sorted()
+        let atEnd = lately.isEmpty ? 0 : lately[lately.count / 2]
+        backlogMax = most
+        backlogEnd = atEnd
         let applies = shown.reduce(0) { $0 + $1.applies }
         appliesPerSecond = shown.isEmpty ? 0 : (Double(applies) / Double(shown.count) * 10).rounded() / 10
         applyAvgMs = applies == 0 ? 0 : (shown.reduce(0) { $0 + $1.applyMs } / Double(applies) * 100).rounded() / 100
@@ -149,6 +161,8 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
                         : load.wholeList ? "Every workspace was in the list at once: no pages to wait for."
                         : walls == 0 ? "\(turned) changes of pages; the scroll never reached the end of the rows held."
                         : "\(walls) times the scroll reached the end of the rows held before the next page came (\(turned) changes of pages)."),
+            Verdict(name: "Data keeps up", pass: atEnd <= Bar.backlog(agents: load.agents),
+                    text: "\(atEnd) of the Mac's events waited for the phone at the end (bar \(Bar.backlog(agents: load.agents))), \(most) at the most."),
             Verdict(name: "List keeps up", pass: listSeen && writeToApplyP95 <= Bar.writeToApplyMs,
                     text: "A change waited at most \(writeToApplyP95) ms (p95) for the list (bar \(Bar.writeToApplyMs.formatted())); \(appliesPerSecond) applies a second, \(applyAvgMs) ms each."),
         ]
@@ -258,7 +272,7 @@ final class WorkspacesStressBench {
         guard self.serial == serial else { return nil }
         monitor.bench = { [weak self] in
             guard let self, let rig = self.rig else { return nil }
-            return (runID, rig.lastSecond.writes, rig.lastSecond.p95)
+            return (runID, rig.lastSecond.writes, rig.lastSecond.p95, rig.backlog)
         }
         monitor.event("bench", detail: "start \(load.title): \(load.summary)" + (load.seconds > 0 ? ", \(load.seconds.formatted()) s" : ""))
         if load.autoScroll {

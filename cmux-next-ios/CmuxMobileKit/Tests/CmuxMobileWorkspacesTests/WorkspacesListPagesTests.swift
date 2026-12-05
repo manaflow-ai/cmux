@@ -261,7 +261,6 @@ import UIKit
         #expect(host.asked.pages == [0..<2, 0..<3])
     }
 
-    /// Back near the top, the second page starts far under the screen: it goes.
     /// The finger lifts from the list with `velocity` (points a millisecond, down the list
     /// positive), on a clock that stands still: the coast keeps all of its travel.
     private func fling(_ host: Host, velocity: CGFloat) {
@@ -308,11 +307,11 @@ import UIKit
         let host = host()
         defer { host.window.isHidden = true }
         show(host, places: 0..<100, pages: 0..<1, more: false)
-        // Flung down by more than a page's rows.
-        fling(host, velocity: host.view.contentSize.height * 2 / 499)
+        // Flung down by four pages' rows.
+        fling(host, velocity: host.view.contentSize.height * 4 / 499)
         #expect(host.asked.pages == [])
-        // The second page, far below the screen: at rest it would go (`aPageFarBelowTheScreenIsGivenUp`).
-        show(host, places: 0..<200, pages: 0..<2, more: false)
+        // Four pages, the last far below the screen: at rest it would go (`aWindowPastThePagesItKeepsGivesUpItsFarPage`).
+        show(host, places: 0..<400, pages: 0..<4, more: false)
         #expect(host.asked.pages == [])
     }
 
@@ -328,11 +327,23 @@ import UIKit
         #expect(host.list.coastTravel(now: 100) == 0)
     }
 
-    @Test func aPageFarBelowTheScreenIsGivenUp() {
+    /// A page far below the screen stays while the window is small: it is there for the scroll
+    /// back down, and giving it up alone was an apply of its own for every page scrolled.
+    @Test func aPageFarBelowTheScreenStaysInASmallWindow() {
         let host = host()
         defer { host.window.isHidden = true }
         show(host, places: 0..<200, pages: 0..<2, more: true)
-        #expect(host.asked.pages == [0..<1])
+        #expect(host.asked.pages == [])
+        show(host, places: 0..<300, pages: 0..<3, more: true)
+        #expect(host.asked.pages == [])
+    }
+
+    /// Past the pages it keeps, the window gives up its far page by itself.
+    @Test func aWindowPastThePagesItKeepsGivesUpItsFarPage() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 0..<400, pages: 0..<4, more: true)
+        #expect(host.asked.pages == [0..<3])
     }
 
     /// Deep in the list: the next page comes in and the first one, wholly far above, goes in the

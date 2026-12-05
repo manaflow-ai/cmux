@@ -27,8 +27,9 @@ final class PerfMonitor: NSObject {
     private(set) var eventSeq = 0
     /// Each sample as it is taken (the bench's own numbers, Settings' status line).
     var onSample: ((PerfSample) -> Void)?
-    /// The stress bench in progress: its id, and the last second's store writes and write-to-apply p95.
-    var bench: (() -> (id: String, writes: Int, p95: Double)?)?
+    /// The stress bench in progress: its id, the last second's store writes and write-to-apply
+    /// p95, and the Mac's events that wait for the phone to read them.
+    var bench: (() -> (id: String, writes: Int, p95: Double, backlog: Int)?)?
 
     private weak var store: AppStore?
     private var reader = PerfReader()
@@ -295,6 +296,7 @@ final class PerfMonitor: NSObject {
             sample.bench = bench.id
             sample.writes = bench.writes
             sample.writeToApplyP95 = bench.p95
+            sample.backlog = bench.backlog
         }
         samples.append(sample)
         if samples.count > Self.sampleLimit { samples.removeFirst(samples.count - Self.sampleLimit) }

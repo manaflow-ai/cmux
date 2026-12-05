@@ -62,7 +62,105 @@ public final class WorkspaceSync {
         var event: DaemonEvent
         var sequence: UInt64?
     }
-    @ObservationIgnored private var queued: [QueuedEvent] = []
+
+    /// The events that wait for the drain, oldest first.
+    ///
+    /// Bounded by what they say, not by how many came: a title waiting while a newer one for the
+    /// same terminal arrives is dropped, and the newer one waits at the end (after every delta
+    /// that came between them, so the row's last word is still its newest title). A busy Mac
+    /// sends a spinner title per agent several times a second; a drain that fell behind (a
+    /// 10,000-row list being read, a slow phone) then held every one of them, each older than
+    /// the last, and never caught up: the list ran minutes behind the Mac and the queue grew by
+    /// megabytes a minute (a worst-case bench on a simulator, 2026-12-05). At most one
+    /// `treeChanged` waits, after everything else.
+    ///
+    /// Taking the oldest is O(1) amortized: the array keeps the taken and dropped places until
+    /// half of it is spent (`remove(at: 0)` moved every waiting event, once an event).
+    private struct EventQueue {
+        private var entries: [QueuedEvent?] = []
+        private var head = 0
+        /// Places compacted away: a title's place is its index plus this.
+        private var spent = 0
+        /// Where each terminal's waiting title is.
+        private var titlePlace: [Int: Int] = [:]
+        private var live = 0
+        private(set) var treeChanged: QueuedEvent?
+        /// Titles dropped for a newer one of the same terminal.
+        private(set) var superseded = 0
+
+        var isEmpty: Bool { live == 0 && treeChanged == nil }
+        var count: Int { live + (treeChanged == nil ? 0 : 1) }
+
+        mutating func append(_ entry: QueuedEvent) {
+            switch entry.event {
+            case .treeChanged:
+                // One pending invalidation covers the burst, at its newest position, so a change
+                // during capture still requests a follow-up.
+                treeChanged = entry
+                return
+            case .titleChanged(let surface, _):
+                if let place = titlePlace[surface] {
+                    entries[place - spent] = nil
+                    live -= 1
+                    superseded += 1
+                }
+                titlePlace[surface] = entries.count + spent
+            default:
+                break
+            }
+            entries.append(entry)
+            live += 1
+        }
+
+        /// The oldest event; the pending `treeChanged` after every other (refresh-only markers
+        /// carry no payload: the real updates go first, so an invalidation burst cannot starve
+        /// title and agent publication behind network trips).
+        mutating func popFirst() -> QueuedEvent? {
+            while head < entries.count {
+                let entry = entries[head]
+                head += 1
+                guard let entry else { continue }
+                live -= 1
+                if case .titleChanged(let surface, _) = entry.event { titlePlace[surface] = nil }
+                compact()
+                return entry
+            }
+            compact()
+            defer { treeChanged = nil }
+            return treeChanged
+        }
+
+        private mutating func compact() {
+            if head == entries.count {
+                spent += head
+                entries.removeAll(keepingCapacity: entries.count < 4096)
+                head = 0
+            } else if head >= 1024, head * 2 >= entries.count {
+                spent += head
+                entries.removeFirst(head)
+                head = 0
+            }
+        }
+
+        mutating func removeAll(where drop: (QueuedEvent) -> Bool) {
+            let kept = entries[head...].compactMap { $0 }.filter { !drop($0) }
+            if let pending = treeChanged, drop(pending) { treeChanged = nil }
+            entries = []
+            head = 0
+            spent = 0
+            titlePlace = [:]
+            live = 0
+            for entry in kept { append(entry) }
+        }
+
+        mutating func removeAll() {
+            self = EventQueue()
+        }
+    }
+    @ObservationIgnored private var queued = EventQueue()
+    /// Events waiting for the drain, and titles dropped for a newer one (tests, the bench).
+    public var backlog: Int { queued.count }
+    public var supersededTitles: Int { queued.superseded }
     /// Events received before the latest snapshot request are covered by it.
     /// Events received during capture must replay, even before its reply:
     /// the daemon writes subscription events from a separate thread. Tests set it.
@@ -88,6 +186,19 @@ public final class WorkspaceSync {
     @ObservationIgnored var nextFrame: @MainActor (@escaping @MainActor () -> Void) -> Void = NextDisplayFrame.schedule
     /// Live publications made (tests: at most one a frame).
     @ObservationIgnored private(set) var publications = 0
+    /// A whole tree waits for its interval (`flushPublication`); when the last one went out; and
+    /// how many waited (tests, the bench).
+    @ObservationIgnored private var topologyHeld = false
+    @ObservationIgnored private var lastTopologyAt: TimeInterval = -.infinity
+    @ObservationIgnored private(set) var heldTopologies = 0
+    /// The clock and the timer a held tree waits by (tests hold both).
+    @ObservationIgnored var clock: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    @ObservationIgnored var after: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { seconds, work in
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            work()
+        }
+    }
     /// Runs as the daemon line goes (`stopUpdates`): the session hands over what it gathered for
     /// its own next frame (the chats' asks, `MacSession`), for the line to hand on.
     @ObservationIgnored var onLineGoing: (@MainActor () -> Void)?
@@ -426,7 +537,7 @@ public final class WorkspaceSync {
         eventTask = nil
         refreshTask = nil
         updateTask = nil
-        queued = []
+        queued.removeAll()
         snapshotSequence = 0
         arrangementSequence = 0
         pendingChanged = false
@@ -448,6 +559,7 @@ public final class WorkspaceSync {
             }
         }
         // The line is gone: its frames, and anything that names it, no longer own the rows.
+        topologyHeld = false
         connectionSerial += 1
         if asksWaiting { handOnAsks() }
         initializing = false
@@ -559,13 +671,7 @@ public final class WorkspaceSync {
         default:
             break
         }
-        if event == .treeChanged, let index = queued.firstIndex(where: { $0.event == .treeChanged }) {
-            // One pending invalidation covers the burst. Keep its newest
-            // position so a change during capture still requests a follow-up.
-            queued[index] = entry
-        } else {
-            queued.append(entry)
-        }
+        queued.append(entry)
         drain()
     }
 
@@ -607,12 +713,7 @@ public final class WorkspaceSync {
                         let update = try await projection.updateAgents(agents: agents, activity: activity)
                         guard self.client === client, !Task.isCancelled else { return }
                         if let update { publish(update, agentChanged: true) }
-                    } else if !queued.isEmpty {
-                        // Refresh-only markers carry no payload. Drain the
-                        // real updates first so an invalidation burst cannot
-                        // starve title/agent publication behind network trips.
-                        let index = queued.firstIndex(where: { $0.event != .treeChanged }) ?? queued.startIndex
-                        let event = queued.remove(at: index).event
+                    } else if let event = queued.popFirst()?.event {
                         var agentChanged = false
                         switch event {
                         case .titleChanged:
@@ -703,11 +804,54 @@ public final class WorkspaceSync {
         pendingPublication = nil
         publications += 1
         tree = pending.tree
-        if !pending.topology, let onRows {
+        if !pending.topology, !topologyHeld, let onRows {
             onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
-        } else {
-            onTree?(pending.tree)
+            return
         }
+        // A long list's whole tree goes out at most once an interval (`topologyInterval`). Until
+        // then the rows the store holds take their changes as rows (it skips the ones it does
+        // not hold, as when a line goes: `stopUpdates`), and the newest tree follows.
+        let wait = lastTopologyAt + Self.topologyInterval(rows: pending.tree.workspaces.count) - clock()
+        if wait > 0, let onRows {
+            if !pending.changedWorkspaceIDs.isEmpty || pending.agentChanged {
+                onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
+            }
+            guard !topologyHeld else { return }
+            topologyHeld = true
+            heldTopologies += 1
+            let serial = connectionSerial
+            after(wait) { [weak self] in
+                guard let self, owns(serial) else { return }
+                flushHeldTopology()
+            }
+            return
+        }
+        topologyHeld = false
+        lastTopologyAt = clock()
+        onTree?(pending.tree)
+    }
+
+    /// The whole tree a long list held back (`flushPublication`), with everything since.
+    func flushHeldTopology() {
+        guard topologyHeld, let tree else { return }
+        topologyHeld = false
+        lastTopologyAt = clock()
+        publications += 1
+        // What the next frame has gathered since follows at that frame, as rows or held in turn.
+        onTree?(tree)
+    }
+
+    /// A list of this many workspaces or more paces its whole-tree publications.
+    nonisolated static let pacedTopologyRows = 1_000
+    /// The least time between two whole-tree publications of a list of `rows` workspaces. A whole
+    /// tree costs the main thread a pass over every row in the store, the lists' inbox and the
+    /// Feed (a frame or more at 10,000 rows), and a busy Mac opens, closes and moves workspaces
+    /// several times a second: each one published on its own dropped frames under a moving list.
+    /// The wait grows with the list, so that work stays a bounded share of the main thread
+    /// whatever its length: none under 1,000 rows, a second at 10,000 and beyond. The first change
+    /// after a quiet interval goes out at once.
+    nonisolated static func topologyInterval(rows: Int) -> TimeInterval {
+        rows < pacedTopologyRows ? 0 : min(1, Double(rows) / 10_000)
     }
 
     /// Hands a part of the line's first list on, while the line is still the bound one and holds
@@ -772,6 +916,7 @@ public final class WorkspaceSync {
     /// A whole tree (a list or a bind) replaces what the frame gathered: it holds every row.
     private func dropPendingPublication() {
         pendingPublication = nil
+        topologyHeld = false
     }
 
     private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws

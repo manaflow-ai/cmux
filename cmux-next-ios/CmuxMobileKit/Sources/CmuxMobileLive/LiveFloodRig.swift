@@ -81,6 +81,10 @@ public final class LiveFloodRig {
     /// The last whole second: the list's applies, the store writes it had to show, and how long a
     /// write waited for its apply (the stress bench's dashboard reads it).
     public private(set) var lastSecond = (applies: 0, writes: 0, p95: 0.0, max: 0.0)
+    /// Events of the Mac that wait for the phone's drain, and titles it dropped for newer ones
+    /// (`WorkspaceSync.backlog`): how far the list's data runs behind the Mac.
+    public var backlog: Int { sync.backlog }
+    public var supersededTitles: Int { sync.supersededTitles }
     /// The Mac's list reached the store: its first rows (a part of a paged list), then the whole
     /// list, with the rows it holds. The stress bench marks its Mac live on it.
     public var onList: (@MainActor (Int) -> Void)?
