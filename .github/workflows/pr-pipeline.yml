@@ -1441,7 +1441,7 @@ jobs:
   # fail or no verdict) runs here on a Mac, and this run's verdict is the step's. Every run of this job is a
   # fallback, logged by its name in the timing records and by the linux step's `fleet fallback` warning, so the
   # fleet side gets fixed. Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we
-  # fucked up logic for linux and whatnot is still fine".
+  # messed up logic for linux and whatnot is still fine".
   mac-fallback:
     name: mac fallback
     needs: linux

@@ -174,7 +174,7 @@ extension CloudMachineSession: CloudMachineHolder {}
             // A newer read that saw the machine (a list asked after this read) keeps it.
             if read > cloud.recordReadApplied[machineID, default: 0] {
                 cloud.recordReadApplied[machineID] = read
-                cloud.removeConfirmedMachine(machineID, destructionConfirmed: true)
+                cloud.removeConfirmedMachine(machineID, destructionConfirmed: record != nil) // not_found may be another account's live machine
             }
             return cloud.machines.session(machineID) == nil ? .gone(status: record == nil ? "not_found" : "destroyed") : .live
         }

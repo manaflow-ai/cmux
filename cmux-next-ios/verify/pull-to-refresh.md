@@ -59,6 +59,29 @@ control does. That moved every row down 60 pt when the finger lifted, and back u
 when the refresh ended. Aziz's iPhone recording that day ("there's always a weird loading spinner
 at the top") showed the rows shifting under it on every refresh.
 
+## Arm haptic and minimum turn
+
+Aziz, 2026-12-04: "all swipe to refreshes should have some debouncing so that there's some haptic
+involved. so that the user gets the feeling that something was attempted". Every pull to refresh in
+the app now shares one `RefreshPacer` (CmuxMobileSupport):
+
+- The refresh turns for at least `RefreshPacer.minimumVisible` (0.7 s) from the moment it starts, even
+  when the reload answers at once. A slower reload is not made longer. A second pull while one runs
+  starts no second load; it ends with the running one.
+- The pull arms with one light impact. `ListPullToRefresh` plays it itself (prepared as the first tick
+  shows, played on the frame the pull reaches 186 pt). `UIRefreshControl`, and SwiftUI's
+  `.refreshable` that uses it, plays its own (iOS 27's UIKitCore: `_UIRefreshControlContentView`
+  holds a `UIImpactFeedbackGenerator`), so those screens add none. No completion haptic: the system's
+  control plays none. VoiceOver's three-finger scroll refreshes with no haptic.
+- SwiftUI screens use `.cmuxRefreshable { … }` instead of `.refreshable`; the Feed's
+  `UIRefreshControl` runs its read through a `RefreshPacer`.
+
+`RefreshPacerTests` (CmuxMobileSupportTests) checks the pacing with a hand-moved clock.
+`RefreshHapticUITests` pulls Workspaces, Agent Chats, the Feed and Settings > Devices in light and
+dark and reads the DEBUG readout `refresh.ledger` (`CMUX_MOBILE_REFRESH_LEDGER=1`: refreshes begun and
+ended, how long each turned, arm haptics, every `UIImpactFeedbackGenerator` impact), since a simulator
+plays no haptics.
+
 ## Rig
 
 The list rig (`verify/listperf/rig.sh`, `ListStressRig`) with two settings:

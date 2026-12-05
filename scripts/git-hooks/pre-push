@@ -26,6 +26,8 @@
 #    checks of the "cmux-next checks" CI job, ast-grep, SwiftFormat and SwiftLint
 #    on what the push changes and refuses a push that adds a violation. Skip once with
 #    CMUX_NEXT_CHECKS_SKIP_REASON="<check> fails in files this push does not touch".
+# 2a. Profanity (unless the pass cache answers): scripts/check-profanity.py (from the checks copy) refuses a push that adds a profane word in
+#    a line or a commit message (CLAUDE.md); a false positive goes in scripts/profanity/allowlist.txt.
 # 3. Base-merge warning (always, never refuses): scripts/ci/base_merge_warning.py says when the push
 #    merges the base into a branch whose old head still has CI running, which the push cancels.
 # 4. Namespace autofix (opt-in): only when installed with --namespace-fix.
@@ -48,7 +50,8 @@
 # Time limits: every step but the extras and the namespace autofix runs in its own process group under a wall-clock
 # limit; past it the group is stopped (SIGTERM, SIGKILL 5 s later), one line names the limit, and the push goes on
 # (CI checks it). Each limit's variable, in seconds (0: none): checks refresh CMUX_PREPUSH_REFRESH_TIMEOUT_SECONDS
-# [120], fast tier CMUX_PREPUSH_FAST_TIER_TIMEOUT_SECONDS [120], web lint CMUX_WEB_LINT_TIMEOUT_SECONDS [60],
+# [120], fast tier CMUX_PREPUSH_FAST_TIER_TIMEOUT_SECONDS [120], profanity CMUX_PREPUSH_PROFANITY_TIMEOUT_SECONDS [60],
+# web lint CMUX_WEB_LINT_TIMEOUT_SECONDS [60],
 # cmux-next gate CMUX_PREPUSH_GATE_TIMEOUT_SECONDS [180], base-merge warning CMUX_PREPUSH_BASE_MERGE_TIMEOUT_SECONDS
 # [60]. The web lint ran 19, 19 and 54 minutes on a loaded 2-core VM until someone stopped it (cmuxterm-hq#16030).
 # Each run that checks commits ends with one `pre-push: hook times:` line on stderr (each phase's seconds and the
@@ -508,7 +511,7 @@ fi
 
 if [[ -n "$PASS_HIT" ]]; then
     phase pass-cache
-    echo "pre-push: these refs already passed the fast tier, the web lint and the cmux-next gate in this clone" \
+    echo "pre-push: these refs already passed the fast tier, the profanity check, the web lint and the cmux-next gate in this clone" \
         "($PASS_HIT pass, key ${PASS_KEY:0:12}: the same commits, base and installed checks); not judged again." \
         "CMUX_PREPUSH_PASS_CACHE=0 judges anyway." >&2
 fi
@@ -523,6 +526,14 @@ phase fast-tier
 if [[ -f "$FAST_TIER" ]]; then
     bounded "fast tier" CMUX_PREPUSH_FAST_TIER_TIMEOUT_SECONDS 120 "CI runs these suites" refuse -- \
         "$PYTHON3_BIN" -I "$FAST_TIER" --repo "$REPO_ROOT" --remote "$PUSHED_REMOTE" < "$REFS_FILE"
+fi
+# Profanity (unless the pass cache answers): the installed checks copy's scripts/check-profanity.py refuses a push whose net added lines or
+# commit messages hold a word from scripts/profanity/words.rot13 (CLAUDE.md); the pushed head's allowlist applies.
+PROFANITY="$CHECKS/check-profanity.py"
+phase profanity
+if [[ -f "$PROFANITY" ]]; then
+    bounded "profanity check" CMUX_PREPUSH_PROFANITY_TIMEOUT_SECONDS 60 "CI's \`profanity\` step checks it" refuse -- \
+        "$PYTHON3_BIN" -I "$PROFANITY" --repo "$REPO_ROOT" --pre-push "$PUSHED_REMOTE" < "$REFS_FILE"
 fi
 phase web-lint
 if [[ -f "$WEB_LINT" ]]; then

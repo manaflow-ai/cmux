@@ -65,7 +65,7 @@ public struct WorkspaceScreen: View {
     /// Developer switch `devswitch.shell.toolbarPlacement`: one toolbar at the top, or the bottom thumb row.
     @AppStorage(CmuxMobilePreferences.Key.toolbarPlacement) private var toolbarPlacementName = CmuxMobilePreferences.defaultToolbarPlacement
     private var toolbarPlacement: WorkspaceToolbarPlacement { .named(toolbarPlacementName) }
-    /// Settings › Horizontal tabs: the top bar's paged strip of the active tab's pane.
+    /// Settings › Horizontal tabs: the top bar's paged strip of the workspace's tabs, pane by pane.
     @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
     /// Developer switch `devswitch.tabs.quickSlide`: the strip's quick slide prototype.
     @AppStorage(CmuxMobilePreferences.Key.quickSlide) private var quickSlide = CmuxMobilePreferences.defaultQuickSlide
@@ -127,8 +127,9 @@ public struct WorkspaceScreen: View {
                 if showsGrid { showsGrid = false }
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
-            .background(InteractivePopEnabler())
+            .navigationBarOwned(.hidden)
+            // The back swipe: from the leading edge only, ahead of the page's own drags there.
+            .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
             .onAppear {
@@ -292,6 +293,13 @@ public struct WorkspaceScreen: View {
             }
         case .close(let id): Task { _ = await source.close(id) }
         case .exit: source.exit()
+        case .palette(let shown): source.palette = shown ? .actions : nil
+        case .agentChooser(let shown): source.choosingAgent = shown
+        case .agentChats(let shown): source.showsAgentChats = shown
+        case .chatFace(let id, let chat): source.swapTerminalChat(id, to: chat ? .chat : .terminal)
+        case .rename(let id, let shown): source.renamingTab = shown ? source.workspaceTab(id) : nil
+        case .screenSharing(let shown): source.showingScreenSharing = shown
+        case .screenSharingTab: source.openScreenSharingTab()
         case nil: break
         }
     }
@@ -312,6 +320,20 @@ public final class WorkspaceDemoDirector {
         case newTab(String)
         case close(String)
         case exit
+        /// The command palette's sheet, open or closed.
+        case palette(Bool)
+        /// New Agent Chat With…'s sheet, open or closed.
+        case agentChooser(Bool)
+        /// The Chats list pushed over the workspace, or popped.
+        case agentChats(Bool)
+        /// A Claude Code or Codex terminal tab's chat face (true) or terminal face.
+        case chatFace(String, Bool)
+        /// A tab's Rename sheet, open or closed.
+        case rename(String, Bool)
+        /// The Screen Sharing sheet, open or closed.
+        case screenSharing(Bool)
+        /// The Screen Sharing tab (the sheet's Open as Tab).
+        case screenSharingTab
     }
 
     public private(set) var command: Command?
@@ -340,61 +362,17 @@ final class SourceHolder {
     }
 }
 
-/// SwiftUI disables the navigation controller's back swipes while the bar
-/// is hidden. A workspace hides the bar (TabsKit draws its own chrome, with
-/// the back chevron bottom-leading) but must still swipe back like any
-/// pushed screen: this re-enables the edge pop and, on iOS 26, the
-/// full-width content pop, every time SwiftUI could have reset them (appear
-/// and layout), with a delegate that allows them only when there is
-/// something to pop.
-private struct InteractivePopEnabler: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.enable() }
-
-    final class Controller: UIViewController, UIGestureRecognizerDelegate {
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            enable()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            enable()
-        }
-
-        func enable() {
-            guard let navigation = navigationController else { return }
-            if let pop = navigation.interactivePopGestureRecognizer {
-                pop.isEnabled = true
-                pop.delegate = self
-            }
-            if #available(iOS 26.0, *), let content = navigation.interactiveContentPopGestureRecognizer {
-                content.isEnabled = true
-                content.delegate = self
-            }
-        }
-
-        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard (navigationController?.viewControllers.count ?? 0) > 1 else { return false }
-            // Not from the terminal's key bar (R4-1): its keys scroll and its
-            // joystick drags sideways.
-            let window = view.window
-            return !NavigationPopExclusion.shared.excludes(NavigationPopExclusion.startPoint(of: recognizer, in: window), in: window)
-        }
-    }
-}
-
 /// The grid's top row: back to the workspace list, and which workspace this
-/// is and on which Mac (TabsKit draws More on the trailing side at the same
-/// height). The tab count is the bottom bar's "N Tabs" alone: the subtitle
-/// said it again ("Mac · 3 tabs") once the bar showed in every placement
-/// (redundant-UI audit workspaces-23, 2026-12-04). Its own view, so the
-/// workspace's title it reads re-runs only this row on a Mac publish, not the
-/// workspace screen and the tabs under it.
+/// is (TabsKit draws More on the trailing side at the same height). Its own
+/// view, so the workspace's title and tab count it reads re-run only this row
+/// on a Mac publish, not the workspace screen and the tabs under it.
 struct WorkspaceGridHeader: View {
     let source: WorkspaceTabsSource
     /// TabsKit's top-control metrics, so Back matches More and the bottom bar.
     private let metrics = TabsKitTheme.mobile.metrics
+    /// Back's leading edge in the window: past the iPad window controls' corner as the page's
+    /// Back is (`TabsKitTheme.Metrics.topLeading`), so it stays in one place on page and grid.
+    @State private var backX: CGFloat = TabsKitTheme.mobile.metrics.topSideInset
 
     var body: some View {
         ZStack {
@@ -402,10 +380,7 @@ struct WorkspaceGridHeader: View {
                 Text(source.workspace?.title ?? "").font(.headline)
                     // UI tests wait on it to know the grid is up (ToolbarPlacement, TopScrollEdge, GridBottomBar).
                     .accessibilityIdentifier("workspace.grid.title")
-                if !macName.isEmpty {
-                    Text(macName).font(.footnote).foregroundStyle(theme.colors.label2.color)
-                        .accessibilityIdentifier("workspace.grid.mac")
-                }
+                Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
             }
             .lineLimit(1)
             // A navigation title's size: past xLarge the title would outgrow the 48 pt control row
@@ -427,16 +402,30 @@ struct WorkspaceGridHeader: View {
                 .accessibilityLabel("Workspaces")
                 Spacer()
             }
+            .padding(.leading, backX - metrics.topSideInset)
         }
         // One control row tall, like TabsKit's top row, so Back stays level with its trailing controls.
         .frame(height: metrics.overviewTopControl)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, metrics.topSideInset)
         .padding(.top, 4)
+        .background {
+            // Up to the window's top edge, so the corner is the window's and the row's top is
+            // the reader's height less the row.
+            GeometryReader { window in
+                Color.clear.onChange(of: metrics.topLeading(rowY: window.size.height - metrics.overviewTopControl,
+                                                            corner: window.containerCornerInsets.topLeading), initial: true) { _, x in
+                    backX = x
+                }
+            }
+            .ignoresSafeArea()
+        }
     }
 
-    private var macName: String {
+    private var macLine: String {
         guard let workspace = source.workspace else { return "" }
-        return source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
+        let mac = source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
+        let count = workspace.tabs.count
+        return "\(mac) · \(count == 1 ? "1 tab" : "\(count) tabs")"
     }
 }
 

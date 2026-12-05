@@ -41,6 +41,9 @@ final class KeptModel<Model: AnyObject> {
         return made
     }
 
+    /// The kept model, if one was made.
+    var current: Model? { kept }
+
     func discard(cleanup: (Model) -> Void = { _ in }) {
         if let kept { cleanup(kept) }
         kept = nil
@@ -219,7 +222,11 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            MainStallWatchdog.startPingLogIfRequested()
             NewTabLiveProbe.attach(shell)
+            PhoneNavRig.attach(shell)
+            // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
+            MockStripMac.start(shell.store)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG

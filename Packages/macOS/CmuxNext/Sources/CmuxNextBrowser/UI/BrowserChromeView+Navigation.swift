@@ -56,9 +56,9 @@ extension BrowserChromeView {
         group.isHidden = false
         group.alphaValue = shows ? 1 : 0
         guard let move else {
-            group.isHidden = !shows
-            group.alphaValue = 1
-            return
+            let layers = [group.layer, addressBar.pill.layer, addressBar.chip.layer, addressBar.field.layer].compactMap(\.self)
+            for layer in layers { for key in layer.animationKeys() ?? [] where key.hasPrefix("navigation.slide.") { layer.removeAnimation(forKey: key) } }
+            group.isHidden = !shows; group.alphaValue = 1; return
         }
         toolbar.layoutSubtreeIfNeeded()
         let offset = fromX - addressBar.frame.minX

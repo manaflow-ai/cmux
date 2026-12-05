@@ -3,7 +3,7 @@ import Testing
 @testable import CmuxNextDaemon
 
 /// Split Up and Split Left in the key's turn (`split {before: true}`, `split-before-v1`). Leo 2026-11-08, on a bottom
-/// pane opening upward: "target gets recalculated ... shit lags". Split Up was `split` (below) then `swap-pane`, so it
+/// pane opening upward: "target gets recalculated ... stuff lags". Split Up was `split` (below) then `swap-pane`, so it
 /// could not show before the daemon made it, and the swap crossed the new pane over its neighbour mid-motion. Now the
 /// daemon makes it before its target in one split, so the overlay shows it there at once, and the daemon's layout is
 /// the one already shown: nothing moves when it lands.

@@ -4,7 +4,7 @@ name: cmux-next React Doctor
 # reporting ratchet: scripts/ci/react_doctor_gate.py reports, as ::warning
 # annotations and a step-summary table, each React Doctor error a change adds
 # over scripts/ci/react-doctor-baseline.json. React Doctor is lint, and lint
-# never stops a merge (Leo, 2026-11-20: "WHY IS LINT EVEN STOPPING SHIT INSTEAD
+# never stops a merge (Leo, 2026-11-20: "Why is lint even stopping stuff instead
 # OF JUST BEING OOPS"), so the step exits 0 on findings and fixes go forward;
 # the projects' own type-check and build jobs fail a broken tree. The job still
 # fails when its gate tests fail or setup breaks. Local run: `bun run react-doctor`

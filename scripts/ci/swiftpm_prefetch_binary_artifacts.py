@@ -434,6 +434,65 @@ def stored_artifact(url: str, checksum: str, store: Path, download=curl_download
     return blob
 
 
+def install_built_zip(url: str, blob: Path, checksum: str, cache: Path, store: Path | None = None) -> Path:
+    """Put a zip this build compiled at SwiftPM's cache name for `url`, and in the checksum-keyed STORE.
+
+    `link_into_cache` treats an existing entry as this artifact only when its hash equals the blob's stem, so
+    the file it links is named `<checksum>.zip`. A checksum that is not the zip's hash fails the caller.
+
+    The store copy is how every other SwiftPM cache on the host gets the zip: a URL with no release behind it
+    (nightly-app-ffi-tip-pin.sh's from-source CCmuxAppFFI) can come from nowhere else. The nightly Release build
+    resolves with -packageCachePath BUILD_ROOT/.spm-cache/.package-cache, whose artifacts/ is not SwiftPM's default
+    cache, so a zip seeded only into the default cache was never read and SwiftPM fetched the release URL: 404
+    (nightly-next run 47487073551, cmux30, 2026-12-05). `seed` reads the store before it downloads anything.
+    """
+    if not re.fullmatch(r"[0-9a-f]{64}", checksum):
+        raise ValueError(f"checksum is not 64 hex chars: {checksum}")
+    actual = sha256(blob)
+    if actual != checksum:
+        raise ValueError(f"{blob} hashes to {actual}, not {checksum}")
+    if store is not None:
+        stored = store / "sha256" / f"{checksum}.zip"
+        if not (stored.is_file() and sha256(stored) == checksum):
+            stored.parent.mkdir(parents=True, exist_ok=True)
+            partial = stored.with_name(f".{checksum}.{os.getpid()}.partial")
+            try:
+                shutil.copyfile(blob, partial)
+                partial.replace(stored)
+            finally:
+                partial.unlink(missing_ok=True)
+    named = blob.with_name(f"{checksum}.zip")
+    if named != blob:
+        if named.exists():
+            named.unlink()
+        shutil.copyfile(blob, named)
+        blob = named
+    return link_into_cache(blob, cache, url)
+
+
+def install_built_cli(argv: list[str]) -> int:
+    """`--install-built URL ZIP CHECKSUM [--cache DIR] [--store DIR]` seeds one locally built zip into the cache and
+    into the store (default CMUX_SWIFTPM_ARTIFACT_STORE, else MAC_STORE on macOS, else none), so a later `seed` of
+    any other cache (the nightly build root's -packageCachePath) has it; fails on a bad checksum."""
+    parser = argparse.ArgumentParser(description="Seed SwiftPM's cache with a zip this checkout just built.")
+    parser.add_argument("--install-built", nargs=3, metavar=("URL", "ZIP", "CHECKSUM"))
+    parser.add_argument("--cache", type=Path, help="SwiftPM artifacts directory (default: SwiftPM's own)")
+    env_store = os.environ.get("CMUX_SWIFTPM_ARTIFACT_STORE")
+    parser.add_argument("--store", type=Path,
+                        default=Path(env_store) if env_store else (MAC_STORE if sys.platform == "darwin" else None),
+                        help="checksum-keyed store other caches are seeded from (default: the host's)")
+    args = parser.parse_args(argv)
+    url, zip_path, checksum = args.install_built
+    cache = args.cache if args.cache is not None else swiftpm_artifact_cache()
+    try:
+        entry = install_built_zip(url, Path(zip_path), checksum, cache, args.store)
+    except (OSError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(entry)
+    return 0
+
+
 def link_into_cache(blob: Path, cache: Path, url: str) -> Path:
     """Put `blob` at SwiftPM's cache name for `url` (a hard link when the store shares its file system)."""
     cache.mkdir(parents=True, exist_ok=True)
@@ -516,9 +575,14 @@ def authenticate_pin_fetches(environ, packages: list[Path]) -> None:
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--install-built" in argv:
+        return install_built_cli(argv)
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     darwin = sys.platform == "darwin"
-    parser.add_argument("--store", type=Path, required=not darwin, default=MAC_STORE if darwin else None,
+    env_store = os.environ.get("CMUX_SWIFTPM_ARTIFACT_STORE")
+    parser.add_argument("--store", type=Path, required=not (darwin or env_store),
+                        default=Path(env_store) if env_store else (MAC_STORE if darwin else None),
                         help=f"persistent store (checksum-keyed); macOS default {MAC_STORE}")
     parser.add_argument("--package-path", action="append", default=[])
     parser.add_argument("--command", help="the shell command about to run; seeds only for swift build|test")
