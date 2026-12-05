@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 904,
+  "count": 905,
   "sections": [
     {
       "id": "general",
@@ -2091,6 +2091,14 @@
           "kind": "string_map",
           "default": {},
           "group": "Sidebar"
+        },
+        {
+          "key": "tabs.agentTabGroups",
+          "title": "Group the Tabs Each Agent Opens",
+          "help": "",
+          "kind": "toggle",
+          "default": true,
+          "group": "Tabs"
         },
         {
           "key": "tabs.barOrder",

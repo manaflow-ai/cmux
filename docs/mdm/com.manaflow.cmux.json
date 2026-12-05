@@ -8109,6 +8109,12 @@
       "title" : "Notify Even When the Terminal Is Visible",
       "type" : "boolean"
     },
+    "tabs.agentTabGroups" : {
+      "default" : true,
+      "description" : "Group the Tabs Each Agent Opens",
+      "title" : "Group the Tabs Each Agent Opens",
+      "type" : "boolean"
+    },
     "tabs.barOrder" : {
       "default" : "aboveToolbar",
       "description" : "Whether the tab bar sits above or below the address bar.",
