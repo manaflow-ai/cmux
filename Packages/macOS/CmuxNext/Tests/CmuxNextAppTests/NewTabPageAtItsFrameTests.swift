@@ -124,7 +124,6 @@ struct NewTabPageAtItsFrameTests {
             #expect(strip.presentedTabIDs.contains(made), "the strip does not show the new tab's cell at the key: \(strip.presentedTabIDs)")
             #expect(pane.view.hostsContent, "the strip shows the new tab's cell at the key over an empty pane body")
             await Self.frame(services)
-            #expect(pane.currentTabKey == made.rawValue, "the pane does not show the new tab at its frame")
             // The page view is made at the frame for the tab's provisional key. When the daemon answers, the store moves the
             // view to the daemon's id (`rekey`), and once the tree settles it drops the provisional key's alias
             // (`releaseGoneTabs`): a lookup by the provisional key then finds no view. So the page is looked up in the store
@@ -134,11 +133,14 @@ struct NewTabPageAtItsFrameTests {
             let provisional = made.rawValue, alias = services.agentTabs.resolve(provisional)
             let replaced = pane.daemon.store.creations.replacement(ofStandIn: provisional, in: pane.pane)?.id
             let (key, via) = alias != provisional ? (alias, "the alias") : replaced.map { ($0, "the daemon's replacement") } ?? (provisional, "the provisional key")
+            // The same tab under either of its ids: the daemon's tab can be listed before the frame, and the strip and the pane
+            // then show it under the daemon's id.
+            #expect(pane.currentTabKey == made.rawValue || pane.currentTabKey == key, "the pane does not show the new tab at its frame (it shows \(pane.currentTabKey ?? "none"))")
             let byKey = services.agentTabs.existingView(key)
             print("NEWTAB-FRAME cn-page-at-frame-atomic frame 1: the page by \(via) \(key): \(byKey != nil), shown \(pane.currentTabKey ?? "none")")
             let page = try #require(byKey, "no page view was made for the new tab at its frame (looked up by \(via) \(key))")
             #expect(pane.view.displayedAgentPaneView === page, "the pane's content is not the new tab's page view at its frame")
-            #expect(strip.presentedTabIDs.contains(made), "the strip does not show the new tab's cell at its page's frame: \(strip.presentedTabIDs)")
+            #expect(strip.presentedTabIDs.contains { $0 == made || $0.rawValue == key }, "the strip does not show the new tab's cell at its page's frame: \(strip.presentedTabIDs)")
         }
     }
 

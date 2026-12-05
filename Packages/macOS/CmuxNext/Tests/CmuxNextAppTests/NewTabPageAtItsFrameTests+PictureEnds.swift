@@ -69,6 +69,45 @@ extension NewTabPageAtItsFrameTests {
         }
     }
 
+    /// The store's answer to the new tab's creation comes before the tab's frame, and the daemon's listing of the tab
+    /// after it (the order that runs on a Mac showed, with the body empty at the frame between): the tab's state moved to
+    /// the daemon's id (`AgentTabs.rekey`, what the answer does), which the store does not list yet, while the pane still
+    /// lists the stand-in. The answer here is the product's own call with an id the daemon never lists, made in the key's
+    /// turn, so no frame comes before it; the daemon's own answer and listing come later and end the row.
+    ///
+    /// At the key's turn and at each frame until the pane shows the page under the daemon's id: the New Tab page or its
+    /// picture is in front at the page's place, the tab before draws nothing, and the pane's body is never empty.
+    @Test func aColdNewTabAnsweredBeforeItsTabIsListedNeverShowsAnEmptyBody() async throws {
+        let row = "cn-page-at-frame-picture-answered"
+        try await Self.withAnEmptyPool(row) { services, _, pane, _ in
+            defer { Self.dropPictures(services) }
+            let (old, _) = try await Self.storedPictureOverATerminal(row, services, pane)
+            let area = Self.pageArea(pane, size: pane.view.contentHost.bounds.size), had = Set(pane.stripModel.tabs.map(\.id.rawValue))
+            NewTabPage.open(in: pane, seed: nil)
+            let made = try #require(pane.stripModel.selectedID?.rawValue, "the open selected no tab")
+            try #require(services.agentTabs.isNewTabPage(made) && !had.contains(made), "the open did not select a new New Tab page")
+            let machine = pane.daemon.machineID, answered = "tab_newtab_answered_\(UUID().uuidString.prefix(8))"
+            services.agentTabs.rekey(made, to: answered, machine: machine)
+            defer { services.agentTabs.release(answered, machine: machine) } // the page made under that id, if any: no tab lists it
+            try #require(services.agentTabs.isNewTabPage(made), "setup: the answer took the New Tab page away from the tab")
+            var pageShown = false
+            for moment in ["the key's turn"] + (1...12).map({ "frame \($0)" }) {
+                if moment != "the key's turn" { await Self.frame(services) }
+                pane.view.layoutSubtreeIfNeeded()
+                let page = pane.view.displayedAgentPaneView.flatMap { $0.model.newTab != nil ? $0 : nil }
+                let state = Self.pictureFrameState(pane, old: old, page: page, had: had, area: area)
+                let body = pane.view.contentHost.subviews.filter { !$0.isHidden && $0.alphaValue > 0 }
+                print("NEWTAB-FRAME \(row) \(moment): \(state.words); the store lists the shown tab \(pane.pane.tabs.contains { $0.id == pane.currentTabKey })")
+                #expect(!body.isEmpty, "at \(moment) the pane's body is empty: \(state.words)")
+                #expect(!state.oldInFront && state.newTabInFront, "at \(moment) the pane's body shows neither the New Tab page nor its picture at the page's place: \(state.words)")
+                #expect(!Self.draws(old), "at \(moment) the tab before draws: \(state.words)")
+                pageShown = pageShown || (page != nil && pane.view.content === page && pane.currentTabKey != made)
+                if pageShown { break }
+            }
+            #expect(pageShown, "the pane never showed the new tab's page under the daemon's id")
+        }
+    }
+
     /// The setup of these rows: a terminal tab shown with no hold, the key's page cold, and a picture with clear areas
     /// stored at the pane's host size and look. Returns the terminal's view and its tab's key.
     static func storedPictureOverATerminal(_ row: String, _ services: AppServices, _ pane: PaneController) async throws -> (NSView, String) {
