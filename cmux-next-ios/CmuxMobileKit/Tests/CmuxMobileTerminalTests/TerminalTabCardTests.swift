@@ -199,11 +199,14 @@ import UIKit
         #expect(TerminalCardContent.placeholder.preferringFrame(hasSnapshot: false, started: true) == .placeholder)
     }
 
+    #if os(iOS)
+    // TerminalCardScreenText is a view of the iOS-only TerminalTabPage.swift.
     @Test func aFrozenPreviewDrawsTextAtThePagesFontSize() {
         // A 120-column Mac screen on a 430-point page: the grid's fit is 5 points, the page's 12.
         #expect(abs(TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: false) - 418.0 / 72) < 0.01)
         #expect(TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: true) >= 9)
     }
+    #endif
 }
 
 #if os(iOS)
