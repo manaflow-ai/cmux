@@ -11,6 +11,8 @@ import Testing
         var count: Int
         let perPage: Int
         var revision = 7
+        /// The tree revision each page says it was read at (`page_tree_revision`); nil: an older daemon.
+        var pageRevision: String?
         var requests: [[String: Any]] = []
         /// Runs before each page past the first is answered.
         var beforePage: ((FakeDaemon, Int) -> Void)?
@@ -40,6 +42,7 @@ import Testing
             data["workspaces"] = (after..<end).map(row)
             data["total"] = count
             if end < count { data["next"] = end }
+            if let pageRevision { data["page_tree_revision"] = pageRevision }
             return Self.line(data)
         }
 
@@ -59,6 +62,29 @@ import Testing
 
     static func data(_ reply: Data) -> [String: Any] {
         (try! JSONSerialization.jsonObject(with: reply) as! [String: Any])["data"] as! [String: Any]
+    }
+
+    /// Pages all read at one tree revision join into a tree that holds it, so the next list sends
+    /// it as `known` and is answered `unchanged`; before, a long list was read whole every time.
+    @Test func pagesReadAtOneRevisionJoinIntoATreeThatHoldsIt() async throws {
+        let daemon = FakeDaemon(count: 40, perPage: 9)
+        daemon.pageRevision = "boot.12"
+        let reply = try await WorkspaceSync.wholeList(params: Self.json(["known": [String: Any]()]), pages: true) { daemon.answer($0) }
+        let data = Self.data(reply)
+        #expect(Self.rows(reply).count == 40)
+        #expect(data["tree_revision"] as? String == "boot.12")
+        #expect(data["page_tree_revision"] == nil)
+    }
+
+    /// A change that lands between two pages moves the revision: the joined tree holds none, and
+    /// the next list reads again.
+    @Test func pagesReadAcrossAChangeHoldNoRevision() async throws {
+        let daemon = FakeDaemon(count: 40, perPage: 9)
+        daemon.pageRevision = "boot.12"
+        daemon.beforePage = { daemon, after in if after == 18 { daemon.pageRevision = "boot.13" } }
+        let reply = try await WorkspaceSync.wholeList(params: Self.json(["known": [String: Any]()]), pages: true) { daemon.answer($0) }
+        #expect(Self.rows(reply).count == 40)
+        #expect(Self.data(reply)["tree_revision"] == nil)
     }
 
     @Test func readsEveryPageIntoOneTree() async throws {

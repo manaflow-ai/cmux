@@ -9,8 +9,10 @@ import Foundation
 /// pages, each answer is at most 64 KiB plus one row, and the link carries the phone's other
 /// requests (a terminal's attach) between them instead of behind one long line.
 ///
-/// A page carries no `tree_revision` (a part of the tree is not a tree to hold), so the joined
-/// tree has none either: the next list after it sends `known: {}` and reads the tree again.
+/// A page carries no `tree_revision` (a part of the tree is not a tree to hold). A daemon that
+/// says which revision each page was read at (`page_tree_revision`) lets the joined tree hold it
+/// when every page agrees, so the next list is answered `unchanged`; without it the joined tree
+/// has none, and the next list after it sends `known: {}` and reads the tree again.
 extension WorkspaceSync {
     /// The rows a page asks for: the daemon's 64 KiB bound ends each page first.
     nonisolated static let wholeListPageLimit = 100_000
@@ -50,6 +52,8 @@ extension WorkspaceSync {
             if attempt == 1, let held { reply = held } else { reply = try await request(first) }
             guard let start = Page(reply), start.next != nil else { return reply }
             var rows = start.workspaces
+            // The revision every page so far was read at; nil once one page says another, or none.
+            var revision = start.pageTreeRevision
             var last = start
             var position = 0
             var count = 1
@@ -71,6 +75,7 @@ extension WorkspaceSync {
                     throw DaemonReplyError(message: "list-workspaces page is not a page", code: nil)
                 }
                 rows += page.workspaces
+                if page.pageTreeRevision != revision { revision = nil }
                 last = page
                 count += 1
                 if let firstRows, page.next != nil, count >= showAt, rows.count > shown {
@@ -83,7 +88,10 @@ extension WorkspaceSync {
                 || last.workspaceRevision != start.workspaceRevision {
                 guard attempt >= wholeListAttempts else { continue }
             }
-            return start.joined(rows)
+            // The daemon reads the revision before it reads a page's rows: pages that all name one
+            // revision were read with nothing changing between them, and a change that landed under
+            // the last page moved the daemon's revision past the one held, so the next list reads again.
+            return start.joined(rows, treeRevision: revision)
         }
     }
 
@@ -97,6 +105,8 @@ extension WorkspaceSync {
         var registryID: String?
         var generation: String?
         var workspaceRevision: Int?
+        /// The daemon's tree revision when it read this page (a daemon that says it).
+        var pageTreeRevision: String?
 
         /// Nil for an error line, `unchanged`, or a reply with no `workspaces`.
         init?(_ reply: Data) {
@@ -113,10 +123,12 @@ extension WorkspaceSync {
             registryID = fields["registry_id"] as? String
             generation = fields["generation"] as? String
             workspaceRevision = fields["workspace_revision"] as? Int
+            pageTreeRevision = fields["page_tree_revision"] as? String
         }
 
-        /// This page's reply holding `rows`, each workspace once (by `key`, else `id`), as a whole tree.
-        func joined(_ rows: [[String: Any]]) -> Data {
+        /// This page's reply holding `rows`, each workspace once (by `key`, else `id`), as a whole
+        /// tree: with `treeRevision` when the pages were all read at it, else with none.
+        func joined(_ rows: [[String: Any]], treeRevision: String? = nil) -> Data {
             var seen: Set<String> = []
             var unique: [[String: Any]] = []
             unique.reserveCapacity(rows.count)
@@ -127,7 +139,8 @@ extension WorkspaceSync {
             }
             var fields = data
             fields["workspaces"] = unique
-            for key in ["next", "total", "tree_revision"] { fields.removeValue(forKey: key) }
+            for key in ["next", "total", "tree_revision", "page_tree_revision"] { fields.removeValue(forKey: key) }
+            if let treeRevision { fields["tree_revision"] = treeRevision }
             var whole = object
             if wrapped { whole["data"] = fields } else { whole = fields }
             return (try? JSONSerialization.data(withJSONObject: whole)) ?? Data()
