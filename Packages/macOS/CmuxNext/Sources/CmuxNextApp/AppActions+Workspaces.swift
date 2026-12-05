@@ -256,6 +256,7 @@ extension AppActions {
         let personalGroup = PersonalGroupLife(machines: services.machines).groupsClosing([id]).first
         let warn = services.settings?.snapshot.warnBeforeClosingTab ?? CmuxConfigSnapshot.warnBeforeClosingTabDefault, selected = WorkspaceCloseSelection()
         let undo = WorkspaceGroupClose.singleCloseUndo(workspace, invocation, services)
+        let pinned = invocation.asksIfRunning ? WorkspaceBulkClose.pinned([(workspace, daemon)], services) : [] // a person's close of a pinned one always asks (as classic)
         let flow = WorkspaceCloseFlow(
             // Instant (ClosingWorkspaces): the row starts closing and the selection moves now, in one sidebar pass.
             hide: {
@@ -267,12 +268,12 @@ extension AppActions {
                 selected.afterPress = controller?.state.workspaceID
                 return hidden
             },
-            // A terminal that may run a program (and the warning on): the row stays until the person answers.
-            mayAsk: { WorkspaceClose.mayAsk([(workspace, daemon)], warn: warn) },
-            // The question, when a terminal runs a program: on the window that lists the workspace, above its pages.
+            // A pinned workspace, or a terminal that may run a program (and the warning on): the row stays until the person answers.
+            mayAsk: { !pinned.isEmpty || WorkspaceClose.mayAsk([(workspace, daemon)], warn: warn) },
+            // The question, when it is pinned or a terminal runs a program: on the window that lists the workspace, above its pages.
             question: {
-                guard var prompt = await WorkspaceBulkClose.prompt([(workspace, daemon)], warn: warn) else { return nil }
-                prompt.returnConfirms = false
+                // Return closes (#74398): a Return typed into the terminal before the question showed presses nothing (CmuxDialogPresentation.isTypedAheadReturn).
+                guard let prompt = await WorkspaceBulkClose.prompt([(workspace, daemon)], warn: warn, pinned: pinned) else { return nil }
                 return {
                     await withCheckedContinuation { answer in
                         DestructiveConfirmation.present(prompt, in: controller?.window ?? services.windows.active?.window,
@@ -315,7 +316,8 @@ extension AppActions {
                 if shownAtPress, services.workspace(id: id) != nil, let controller, controller.state.workspaceID == selected.afterPress {
                     services.windows.registry.closeSelection.repairing { services.windows.show(workspaceID: id, in: controller.state) } // the close's selection, no gesture
                 }
-            })
+            },
+            closeTarget: offline ? nil : (daemon, !workspace.ephemeral, services.machines.reopenCoordinator))
         return flow.effect(id, asks: invocation.asksIfRunning) { ClosingWorkspaces.shared.end(id, refused: true, reason: WorkspaceClose.shownReason($0), in: controller?.window) }
     }
 

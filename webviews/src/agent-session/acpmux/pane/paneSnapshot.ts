@@ -232,7 +232,7 @@ import {
   sendGestureParam,
   type SentFrom,
 } from "./sendHost";
-import { fetchScrollAnchor, postScrollAnchor } from "./scrollAnchorHost";
+import { postScrollAnchor, openingAnchor } from "./scrollAnchorHost";
 import { readWake } from "./wake";
 import { togglePlace, togglePromptRow } from "../conversation/togglePlace";
 import { putToggleDraft, takeToggleDraft, toggleDraft } from "../conversation/toggleDraft";
@@ -736,6 +736,8 @@ export function paneSnapshotEffect({
           "nextBookmarkedPrompt",
           // Search Files… (palette; no default key, Cmd-P is native Go to): opens the composer file search.
           "searchFiles",
+          // Show Verbose Transcript (palette): the chat on screen goes to Verbose and back (chatDetailChoice.ts).
+          "toggleVerboseTranscript",
         ].includes(name)
       ) {
         window.dispatchEvent(new CustomEvent(`cmux-acpmux-${name}`));
@@ -1242,6 +1244,9 @@ export function paneSnapshotEffect({
         /// The subagent this tab's last page showed (AgentPaneShownSubagent.swift), for a fresh page.
         subagentPane?: unknown;
         wake?: unknown;
+        /// Where the reader left the chat in this tab (AgentPaneHandshake `place`): read with no
+        /// host round trip (scrollAnchorHost.ts `openingAnchor`).
+        place?: unknown;
         chooseFolder?: boolean;
         folderNeeded?: { reason?: unknown };
         pastTurns?: unknown;
@@ -1404,7 +1409,7 @@ export function paneSnapshotEffect({
           ? { sessionId: host.sessionId, ...woken }
           : woken === null
             ? undefined
-            : await fetchScrollAnchor(host.sessionId);
+            : await openingAnchor(host.sessionId, host.place);
         if (cancelled) return;
         setScrollAnchor(anchor);
       }
@@ -2990,12 +2995,12 @@ export function paneSnapshotEffect({
       switchPort = {
         turnRunning: () => client.turnRunning(),
         shown: () => client.shownSession(),
-        create: async (harness, cwd, model) => {
+        create: async (harness, cwd, model, noProject) => {
           // After a Trust answer, the waiting switch runs again with its prompts (trust route,
           // direct.ts; harnessSwitch.resumeAfterTrust).
           const again = () => harnessSwitch.resumeAfterTrust();
           const sessionId = await client
-            .startSession(harness, cwd, undefined, again, false, model)
+            .startSession(harness, cwd, undefined, again, noProject === true, model)
             .catch((error: unknown) => {
               setBlockedHarness(harnessBlock(error));
               throw error;
