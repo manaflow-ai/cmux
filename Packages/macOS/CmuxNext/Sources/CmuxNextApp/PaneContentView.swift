@@ -349,7 +349,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         // (`beginPaintHold`), not an empty pane. Not a browser whose header band the strip leaves
         // now (its header would jump while it stays). While an earlier switch waits, what shows is the content it keeps.
         let kept = paintHold.kept.flatMap { $0.superview === contentHost ? $0 : nil }
-        let shown = kept ?? hosted, overPicture = launchImageView?.superview === contentHost && (view as? AgentPaneView).map { $0.model.newTab != nil && !$0.model.hasPainted } == true // a New Tab page that never painted, over the pane's picture of it (`AgentTabContent.drawLastPage`): the picture shows now, no hold of the tab before
+        let shown = kept ?? hosted, overPicture = launchImageView?.superview === contentHost && (view as? AgentPaneView).map { $0.model.newTab != nil && !$0.model.hasPainted } == true && launchImageSizes.last == AgentPaneNewTabFrame.pageArea(of: contentHost, in: self, strip: stripHeight, stripOnTop: barPosition == .top).size // a New Tab page that never painted, over the pane's picture of it (`AgentTabContent.drawLastPage`) at the page's own size: the picture shows now, no hold of the tab before
         let holds = !isBandActive && !overPicture && PanePaintHold.holds(view, replacing: shown)
         // The strip's band pins end before the browser leaves (R109).
         if hosted !== view { releaseBand() }
@@ -423,8 +423,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     func detachContent(parks: Bool = false, keepsClosed: Bool = false) {
         // The strip's band pins end before the browser leaves (R109).
         releaseBand()
-        // A displaced or closed page cannot reveal this pane's saved frame anymore.
-        clearLaunchImage()
+        // A displaced or closed page cannot reveal this pane's saved frame anymore; a New Tab key's picture goes, and what it cleared draws again.
+        AgentPaneNewTabFrame.uncover(contentHost); clearLaunchImage()
         endPaintHold()
         let shown = hostsContent ? content : nil
         (shown as? PaneContentChrome)?.onPaneHeaderHeightChange = nil

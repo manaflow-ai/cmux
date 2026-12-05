@@ -107,7 +107,7 @@ extension NewTabPage {
             services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
         } else {
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            BenchSpans.measure("newTab.strip") { pane.view.stripView.sync(fromModel: true) }; if !alive, seed == nil { AgentPaneNewTabFrame.shared.cover(pane.view.contentHost, appearance: pane.view.launchImageAppearance) }
+            BenchSpans.measure("newTab.strip") { pane.view.stripView.sync(fromModel: true) }; if !alive, seed == nil { let view = pane.view; AgentPaneNewTabFrame.shared.cover(view.contentHost, area: AgentPaneNewTabFrame.pageArea(of: view.contentHost, in: view, strip: view.stripHeight, stripOnTop: view.barPosition == .top), appearance: view.launchImageAppearance, ending: view.paintHold, clearing: [view.hostsContent ? view.content : nil, view.launchImageView]) } // at the page's place; the tab before draws nothing under its clear areas
             CATransaction.commit()
         }
         services.newTabSpares.record(.init(spare: spare != nil, idle: spare == nil && showedSpare, crossWindow: spare?.crossWindow == true, // idle: the tab took an idle page at its show (`AgentTabStore.idlePage`), no page of the pool
