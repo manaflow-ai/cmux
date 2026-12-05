@@ -98,7 +98,11 @@ import Testing
             #expect(copy?.message == message)
             #expect(copy?.action == (again ? "Start cmux" : nil), "\(failure)")
             #expect(failure.canStartAgain == again)
-            #expect(!(copy?.message ?? "").localizedCaseInsensitiveContains("try again"))
+            // Bound first: #expect left `!(copy?.message ?? "").localizedCaseInsensitiveContains(...)` unevaluated
+            // and failed it for every case (ios-live run 20261205T113714Z-39226).
+            let text = copy?.message ?? ""
+            let tryAgain = text.range(of: "try again", options: .caseInsensitive)
+            #expect(tryAgain == nil, "\(failure): \(text)")
         }
     }
 
