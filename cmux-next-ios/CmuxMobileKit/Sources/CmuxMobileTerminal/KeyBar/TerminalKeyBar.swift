@@ -68,9 +68,16 @@ struct TerminalKeyBar: View {
             .contentMargins(.trailing, TerminalDockMetrics.keySpacing, for: .scrollContent)
             .frame(height: TerminalDockMetrics.keyRowHeight + 2 * KeyRowGlass.liftRoom)
             // Pinned at the trailing end, as the leading keys are: the scroller's trailing
-            // edge (and its fade) meets it.
-            KeyBarCustomizeKey { customizing = true }
-                .padding(.trailing, TerminalDockMetrics.horizontalInset)
+            // edge (and its fade) meets it. Drawn below the scroller in its own glass
+            // container, as the leading keys are (they come first): a Liquid Glass key lenses
+            // what is drawn under it, and drawn above, Customize Keys' leading rim took on the
+            // keys fading beside it (up to 4 luma darker with the band on, iPhone 16 Plus
+            // simulator, 2026-12-05) while the compose key's never changed.
+            GlassEffectContainer(spacing: 0) {
+                KeyBarCustomizeKey { customizing = true }
+                    .padding(.trailing, TerminalDockMetrics.horizontalInset)
+            }
+            .zIndex(-1)
         }
         .sheet(isPresented: $customizing) {
             // The row is always dark (it sits on the terminal); the sheet
