@@ -49,7 +49,6 @@ final class ChatRowContext {
         self.turns = turns ?? { [unowned store] in store.turns }
     }
 
-    /// The agent message's whole text now (a block's Copy and Share take the message).
     /// The words of agent message `messageID` (Copy, Share): its reply only, never the reasoning a
     /// model wrote into its text (InlineThoughts). A piece of a split message (`<id>:said-<n>`) is
     /// read from its message.
