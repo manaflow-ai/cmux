@@ -371,6 +371,9 @@ final class AgentTabStore {
     var openRightScoped: (@MainActor (_ chat: AgentTabKey, _ session: String, _ host: String?, _ reveal: String?) -> Bool)? // reveal: the new tab's page gets it with its handshake (``revealTurn(_:in:machine:)``)
     /// The header's Terminal or Browser on chat tab `chat`'s right (``AgentChatTabActions/openTool``).
     var openTool: (@MainActor (_ chat: String, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
+    /// Opens a browser beside chat `chat` whose localhost is `machine`'s (CloudFrontedChats.openProxyBrowser); `address`
+    /// is the page to load, empty for a blank tab.
+    var openMachineBrowser: (@MainActor (_ chat: AgentTabKey, _ machine: AgentPaneOpenTabMachine, _ address: String) -> Void)?
     var openToolScoped: (@MainActor (_ chat: AgentTabKey, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
     /// Split Down on a Cloud chat a Mac tab shows in place: a terminal on its machine (cmux#55413); false for any other chat.
     var openCloudTerminalScoped: (@MainActor (_ chat: AgentTabKey, _ cwd: String?) -> Bool)?
@@ -693,6 +696,11 @@ final class AgentTabStore {
             BenchSpans.mark("bridge.tab.open")
             guard let self else { return }
             let key = resolve(provisional, machine: scoped.machine)
+            // A Cloud v2 chat's Cloud browser (AgentPaneOpenTabMachine): beside the chat, its localhost the machine's.
+            if let machine = request.machine {
+                openMachineBrowser?(AgentTabKey(machine: scoped.machine, key: key), machine, request.text)
+                return
+            }
             (newTabPages[AgentTabKey(machine: scoped.machine, key: key)]?.handler ?? blankChatHandler?(AgentTabKey(machine: scoped.machine, key: key)))?.open(key, request)
         }
         model.onRunAttach = { [weak self] request in guard let self, let runAttachScoped else { throw AgentPaneHostError.timedOut }; try await runAttachScoped(self.resolvedKey(scoped), request) }
