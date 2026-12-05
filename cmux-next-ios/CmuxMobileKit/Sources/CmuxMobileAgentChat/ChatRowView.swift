@@ -3,6 +3,7 @@ import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
+import CmuxSpinner
 import SwiftUI
 import UIKit
 
@@ -135,6 +136,8 @@ struct ChatRowView: View {
             MarkdownBlockRow(block: block)
         case .thought(let text, let isLive):
             ThoughtRow(text: text, isLive: isLive, id: row.id)
+        case .worked(let line):
+            WorkedLine(line: line)
         case .tool(let call):
             ToolRowView(call: call)
         case .toolGroup(let calls, let turnRunning):
@@ -168,8 +171,13 @@ struct ChatRowView: View {
                 if let open { open(id) } else { surface.parityRoute = .subagent(id) }
             }
         case .working(let label, let since):
-            WorkingLabel(label, since: since)
-                .frame(minHeight: 28)
+            // The thinking indicator beside the shimmering label, as the Chief's status line draws
+            // its typing dots: the turn's first token has not come yet.
+            HStack(spacing: 8) {
+                CmuxSpinner(size: 22, role: .thinking)
+                WorkingLabel(label, since: since)
+            }
+            .frame(minHeight: 28)
         case .editedFiles(let changes):
             EditedFilesCard(changeSet: changes)
         case .stopped:

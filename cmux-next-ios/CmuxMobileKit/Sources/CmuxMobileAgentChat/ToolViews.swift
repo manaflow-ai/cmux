@@ -43,7 +43,7 @@ struct ToolRowView: View {
             } label: {
                 header
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             // The 44 pt target overlaps the gaps between rows (a 32 pt row in the layout).
             .padding(.vertical, -6)
             if expanded {
@@ -89,8 +89,12 @@ struct ToolRowView: View {
                 }
             }
             Spacer(minLength: 4)
+            // A call that returned images shows the first at its edge until the row opens to them.
+            if !expanded, !call.isRunning, let image = call.images.first {
+                ToolImageEdge(image: image)
+            }
             if call.isRunning {
-                CmuxSpinner().controlSize(.mini)
+                CmuxSpinner(role: .thinking).controlSize(.mini)
             } else {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
@@ -113,8 +117,13 @@ struct ToolOutputView: View {
     @State private var loadFailed = false
 
     var body: some View {
+        let images = call.images
         VStack(alignment: .leading, spacing: 4) {
-            card
+            // The images it returned come first, as on the Mac (ToolRow.tsx `ToolImages`).
+            if !images.isEmpty {
+                ToolImageStrip(images: images).padding(.leading, 26).padding(.bottom, 4)
+            }
+            card(hasImages: !images.isEmpty)
             if call.outputCut != nil {
                 if loadFailed {
                     Button("Couldn't load the full output. Try Again") {
@@ -137,8 +146,9 @@ struct ToolOutputView: View {
         }
     }
 
+    /// `hasImages`: the call returned images, so a call with no text shows them alone.
     @ViewBuilder
-    private var card: some View {
+    private func card(hasImages: Bool) -> some View {
         let output = call.outputText
         if call.kind == .execute {
             let command = call.command.map { "$ \($0)\n" } ?? ""
@@ -146,6 +156,8 @@ struct ToolOutputView: View {
         } else if !output.isEmpty {
             CodeCard(language: call.locations.first.map { ($0.path as NSString).pathExtension } ?? nil, code: output,
                      title: call.locations.first?.path ?? call.title, maxHeight: 12 * 19 + 60)
+        } else if hasImages {
+            EmptyView()
         } else {
             Text(call.isRunning ? "Loading output…" : "No output.")
                 .font(.footnote)
@@ -182,9 +194,9 @@ struct ToolGroupView: View {
                     // The summary changes as calls arrive and finish: swap the
                     // label in place, never crossfade old and new text.
                     if calls.contains(where: \.isRunning) {
-                        WorkingLabel(wording.summary(calls), font: .subheadline).transition(.identity)
+                        WorkingLabel(MacToolRun.label(calls), font: .subheadline).transition(.identity)
                     } else {
-                        Text(wording.summary(calls)).font(.subheadline).foregroundStyle(.secondary).transition(.identity)
+                        Text(MacToolRun.label(calls)).font(.subheadline).foregroundStyle(.secondary).transition(.identity)
                     }
                     Spacer(minLength: 4)
                     if let duration = groupDuration {
@@ -199,7 +211,7 @@ struct ToolGroupView: View {
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .padding(.vertical, -6)
             // The header's 44 pt target overlaps the first call's: the header
             // wins, so a tap on it always closes the group.
@@ -279,7 +291,7 @@ struct ThoughtRow: View {
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .padding(.vertical, -6)
             if expanded {
                 // Opened by the person: all of it. Opened because it is live: its newest
@@ -336,7 +348,7 @@ struct DiffSnippet: View {
             Text(added ? "Created" : "Edited").font(.footnote.weight(.medium))
             Text((path as NSString).lastPathComponent).font(.footnote.monospaced().weight(.medium)).foregroundStyle(.primary).lineLimit(1)
             Spacer(minLength: 4)
-            CmuxSpinner().controlSize(.mini)
+            CmuxSpinner(role: .thinking).controlSize(.mini)
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 16)
@@ -506,6 +518,54 @@ struct EditedFilesCard: View {
             }
         }
         .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// A finished turn's "Worked for 5s ›" line, as the Mac's pane draws it (TurnRows.tsx `WorkedLine`):
+/// one muted line, a chevron that turns down when open, and a hairline under it that sets the work
+/// off from the reply. A turn that said nothing after it draws no hairline while closed; a line with
+/// nothing to open ("Failed after 6s") draws no chevron and opens nothing.
+struct WorkedLine: View {
+    let line: MacTurnFold.Line
+    @Environment(\.chatDisclosures) private var disclosures
+    @Environment(\.transcriptFoldHold) private var holdFold
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                guard !line.empty else { return }
+                toggleDisclosure(holdFold, key: line.id, in: disclosures) { disclosures?.set(line.id, !line.open) }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(line.label)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    if !line.empty {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(line.open ? 90 : 0))
+                    }
+                    Spacer(minLength: 0)
+                }
+                // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.cmuxPressFill)
+            .disabled(line.empty)
+            .padding(.vertical, -6)
+            .accessibilityLabel(line.label)
+            .accessibilityValue(line.empty ? "" : (line.open ? "Expanded" : "Collapsed"))
+            .accessibilityIdentifier("chat.worked")
+            if !(line.empty || (line.alone && !line.open)) {
+                Rectangle()
+                    .fill(Color(uiColor: .separator))
+                    .frame(height: 1 / displayScale)
+                    .padding(.top, 4)
+            }
+        }
     }
 }
 #endif
