@@ -34,6 +34,12 @@ struct WorkspaceTabPage: View {
                     source.remember(context.safeAreaInsets, pageSize: context.pageSize)
                     source.pageAppeared(tabID)
                 }
+                // The chrome's insets settle after the first appearance (the top bar's inset follows
+                // the safe area, zero on a cold launch's first pass): the page notice sits under the
+                // bar's settled edge, never over it.
+                .onChange(of: context.safeAreaInsets) { _, insets in
+                    source.remember(insets, pageSize: context.pageSize)
+                }
         }
     }
 
