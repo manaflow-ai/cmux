@@ -4,7 +4,7 @@
 # scripts/cmux-next/cmux-tui-build-profiles.json):
 #
 #   release  nothing: cmux-tui/Cargo.toml's [profile.release] as written (thin LTO, one codegen unit).
-#   nightly  16 codegen units for the four giant crates (acpmux, cmux-tui-core, cmux-tui-lib, cmux-tui).
+#   nightly  8 codegen units for the four giant crates (acpmux, cmux-tui-core, cmux-tui-lib, cmux-tui).
 #            Thin LTO, the opt-levels, the features and the code stay; only how rustc splits the giants.
 #
 # Why (Leo, 2026-12-01: "cant we get builds faster too?", "12 min compiles"): under `release` a giant crate
@@ -38,7 +38,7 @@ case "${1:-release}" in
   release) ;;
   nightly)
     for __pkg in $CMUX_TUI_GIANT_PACKAGES; do
-      CMUX_TUI_RELEASE_PROFILE_ARGV+=(--config "profile.release.package.$__pkg.codegen-units=16")
+      CMUX_TUI_RELEASE_PROFILE_ARGV+=(--config "profile.release.package.$__pkg.codegen-units=8")
     done
     unset __pkg
     ;;

@@ -343,7 +343,7 @@ cmd_all() {
     # the fat-LTO link of the "bin" unit). It changes no output.
     local build="cargo build --release --locked --timings --target $t"
     # The cmux-tui workspace's groups also take the release profile's arguments
-    # (scripts/ci/cmux-tui-release-profile.sh: nothing for `release`, 16 codegen units for the four
+    # (scripts/ci/cmux-tui-release-profile.sh: nothing for `release`, 8 codegen units for the four
     # giant crates for `nightly`). The Cloud server and the screen detector are other workspaces.
     local tui_build="$build${CMUX_TUI_RELEASE_PROFILE_ARGS:-}"
     local preread_group=()
