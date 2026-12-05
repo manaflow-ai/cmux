@@ -124,4 +124,56 @@ import Testing
             _ = try await WorkspaceSync.wholeList(params: Self.json([:]), pages: true) { _ in stuck }
         }
     }
+
+    /// The rows shown while the pages are read (`firstRows`): lock-kept, as the read's closure is sendable.
+    final class Shown: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: [Int] = []
+        func add(_ count: Int) { lock.withLock { kept.append(count) } }
+        var counts: [Int] { lock.withLock { kept } }
+    }
+
+    /// A long list draws its first page at once, then each time the pages read have doubled: a
+    /// handful of partial lists however long the tree, each holding the one before and more, and
+    /// never the last page (the whole tree is the read's own answer). Before, nothing was shown
+    /// until every page had been read: 33 round trips for 295 workspaces.
+    @Test func theFirstPagesAreShownWhileTheRestAreRead() async throws {
+        let daemon = FakeDaemon(count: 295, perPage: 9)
+        let shown = Shown()
+        let reply = try await WorkspaceSync.wholeList(params: Self.json([:]), pages: true, firstRows: { part in
+            // A part is a tree the projection's mapper reads, with no page fields.
+            #expect(Self.data(part)["next"] == nil && Self.data(part)["tree_revision"] == nil)
+            shown.add(Self.rows(part).count)
+        }) { daemon.answer($0) }
+        #expect(Self.rows(reply).count == 295)
+        #expect(shown.counts == [9, 18, 36, 72, 144, 288])
+        // The same requests as a read that shows nothing.
+        #expect(daemon.requests.count == 33)
+    }
+
+    /// A tree of one page has no first rows to show: it is whole.
+    @Test func aSmallTreeShowsNoPart() async throws {
+        let daemon = FakeDaemon(count: 5, perPage: 9)
+        let shown = Shown()
+        _ = try await WorkspaceSync.wholeList(params: Self.json([:]), pages: true, firstRows: { shown.add(Self.rows($0).count) }) { daemon.answer($0) }
+        #expect(shown.counts.isEmpty)
+    }
+
+    /// A read that starts again (the workspaces changed midway) never shows fewer rows than it
+    /// showed: the list on screen only grows.
+    @Test func aReadThatStartsAgainNeverShowsFewerRows() async throws {
+        let daemon = FakeDaemon(count: 60, perPage: 10)
+        var changed = false
+        daemon.beforePage = { daemon, after in
+            guard !changed, after == 50 else { return }
+            changed = true
+            daemon.count = 61
+            daemon.revision += 1
+        }
+        let shown = Shown()
+        let reply = try await WorkspaceSync.wholeList(params: Self.json([:]), pages: true, firstRows: { shown.add(Self.rows($0).count) }) { daemon.answer($0) }
+        #expect(Self.rows(reply).count == 61)
+        #expect(shown.counts == shown.counts.sorted() && Set(shown.counts).count == shown.counts.count, "shown: \(shown.counts)")
+        #expect(shown.counts.first == 10)
+    }
 }
