@@ -144,6 +144,6 @@ omitted until the resources lane's `app_exit` lands.
 `usage_window` comes from `FeatureUsage`: surfaces call `begin`/`end` (or `.tracksFeatureUsage(.files)` on a view),
 calls nest and overlap, seconds accrue on foreground time only, and a session is one appearance. Terminal, chat,
 browser and gui follow the workspace screen's tab in front (a terminal tab showing its chat face is chat; Screen
-Sharing and a phone tab are gui); files are the artifacts browser and previews; voice is the Chief call, its pill and
+Sharing and a phone tab are gui); the Chief and Mac conversation screens are chat too; files are the artifacts browser and previews; voice is the Chief call, its pill and
 the agent voice bar. A window closes after 15 minutes of foreground time (at the next `begin` or `end`) and when the
 app enters the background, and one with under a second and no session sends nothing.

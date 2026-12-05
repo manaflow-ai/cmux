@@ -9,8 +9,27 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "timing")
 /// process start>)` under the `timing` category. An attempt starts at
 /// launch, and again at each foreground (`begin`). verify/fast-connect.md
 /// reads these lines.
+///
+/// The same steps feed observability (docs/OBSERVABILITY.md): the time from the attempt's start to
+/// `cached_rows`, `link_connected` and `usable` goes to ``LatencyRecorder`` as surface `ttu`, and
+/// each attempt sends one `launch` record when it reaches usable, or when it ends without
+/// (the next attempt begins, or the app leaves the front). An attempt that is interrupted by the
+/// app leaving the front sends nothing more: a duration that spans a suspension is not time to
+/// usable. Cold and warm are launches without and with the saved workspace list
+/// (`snapshot_restored`); `foreground` is a return to the front of a running process.
 public final class ConnectTimeline: @unchecked Sendable {
     public static let shared = ConnectTimeline()
+
+    /// What a `launch` record says about the phone beyond the timing. Set by the coordinator and
+    /// the links as they learn it; read when the record is made.
+    public struct LaunchFacts: Sendable, Equatable {
+        public var signedIn = false
+        public var pairedMacs: Int?
+        public var transport: LatencyRecorder.Transport?
+        public var path: LatencyRecorder.Path?
+
+        public init() {}
+    }
 
     private let lock = NSLock()
     private let processStart: Date
@@ -18,16 +37,54 @@ public final class ConnectTimeline: @unchecked Sendable {
     private var attempt = "launch"
     private var seen: Set<String> = []
 
-    init() {
-        processStart = Self.processStartDate() ?? Date()
-        attemptStart = processStart
+    // Observability.
+    private let clock: ForegroundClock
+    private let recorder: LatencyRecorder
+    private let submit: @Sendable (TelemetryRecord) -> Void
+    private var attemptTick: TimeInterval
+    /// This attempt's telemetry is over (usable reached, or the attempt ended).
+    private var attemptDone = false
+    private var facts = LaunchFacts()
+
+    init(processStart: Date? = nil, clock: ForegroundClock = .shared, recorder: LatencyRecorder = .shared,
+         submit: @escaping @Sendable (TelemetryRecord) -> Void = { TelemetryUplink.shared.submit($0) }) {
+        let start = processStart ?? Self.processStartDate() ?? Date()
+        self.processStart = start
+        attemptStart = start
+        self.clock = clock
+        self.recorder = recorder
+        self.submit = submit
+        attemptTick = clock.now() - max(0, Date().timeIntervalSince(start))
+        clock.addObserver { [weak self] foreground in
+            if !foreground { self?.endAttempt() }
+        }
+    }
+
+    /// Starts following whether the app is in front and which network the phone is on, for the
+    /// latency, launch and usage records: a duration across a suspension is not time anyone waited.
+    /// Called once, from the app's `init`; a launch with no account needs it too.
+    @MainActor
+    public static func followApplicationState() {
+        _ = shared
+        TelemetryLifecycle.start()
+    }
+
+    /// What the next `launch` record will say about the phone.
+    public func updateLaunchFacts(_ update: (inout LaunchFacts) -> Void) {
+        lock.withLock { update(&facts) }
     }
 
     /// A new attempt (say `foreground`) measured from now.
     public func begin(_ name: String) {
+        // The attempt starts in front: tell the clock first, so its samples are not judged against
+        // an earlier foreground stretch when UIKit's notification is a moment behind.
+        if name == "foreground" { clock.enterForeground() }
+        endAttempt()
         lock.withLock {
             attempt = name
             attemptStart = Date()
+            attemptTick = clock.now()
+            attemptDone = false
             seen = []
         }
         log.info("timing \(name, privacy: .public) begin (\(Self.ms(Date().timeIntervalSince(self.processStart)), privacy: .public) since process start)")
@@ -36,12 +93,15 @@ public final class ConnectTimeline: @unchecked Sendable {
     /// Records `step` once per attempt.
     public func mark(_ step: String, detail: String = "") {
         let now = Date()
-        let (attempt, since, first) = lock.withLock { () -> (String, TimeInterval, Bool) in
-            (self.attempt, now.timeIntervalSince(attemptStart), seen.insert(step).inserted)
+        let tick = clock.now()
+        let (attempt, since, first, plan) = lock.withLock { () -> (String, TimeInterval, Bool, Plan?) in
+            let first = seen.insert(step).inserted
+            return (self.attempt, now.timeIntervalSince(attemptStart), first, first ? plan(for: step, tick: tick) : nil)
         }
         guard first else { return }
         let total = now.timeIntervalSince(processStart)
         log.info("timing \(attempt, privacy: .public) \(step, privacy: .public) +\(Self.ms(since), privacy: .public) (\(Self.ms(total), privacy: .public)) \(detail, privacy: .public)")
+        if let plan { send(plan) }
     }
 
     // MARK: Observability

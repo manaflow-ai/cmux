@@ -162,6 +162,7 @@ let package = Package(
         .target(name: "CmuxMobileChief", dependencies: [
             .product(name: "CmuxEgress", package: "CmuxEgress"),
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+            .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             .product(name: "CmuxChiefList", package: "CmuxChiefList"),
             "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileTransport", "CmuxMobileAgentChat", "CmuxMobileMarkdown", "CmuxMobileArtifacts", "CmuxMobileNotifications",
             "CmuxMobileBrowserStream",
