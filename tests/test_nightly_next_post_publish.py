@@ -10,9 +10,11 @@ the live feed still serves the build they describe.
 import re
 import sys
 from pathlib import Path
-from nightly_workflow_text import nightly_text
 
 ROOT = Path(__file__).resolve().parents[1]
+# `python3 -I` puts no script folder on sys.path: name tests/ for the sibling module.
+sys.path.insert(0, str(ROOT / "tests"))
+from nightly_workflow_text import nightly_text  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 TEXT = nightly_text()
 
