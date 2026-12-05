@@ -448,7 +448,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         let endReason = engine.handshake.isEnded ? engine.endReason : nil
         let welcome = engine.handshake.welcome
         let status = RemoteViewStatus(path: .direct, state: engine.handshake.sessionState, upstream: upstream, endReason: endReason,
-                                      connectingReason: engine.connectingReason,
+                                      connectingReason: engine.connectingReason, carrier: engine.handshake.sessionState == .streaming ? welcome?.carrier : nil,
                                       streamWidth: welcome.map { Int($0.width) }, streamHeight: welcome.map { Int($0.height) })
         state.withLock { state in
             guard state.status != status else { return }
