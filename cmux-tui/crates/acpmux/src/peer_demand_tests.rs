@@ -102,6 +102,35 @@ async fn an_agent_vm_peer_started_lazily_dials_at_once_and_stays() {
     test_dial::clear();
 }
 
+/// A paused peer (`paused` in its config) is never dialed, whatever asks for it or lends or
+/// bounds it (a VM boundary, GitHub lending), and dials again once the flag is cleared. A link
+/// that is up is due to close at once.
+#[tokio::test(start_paused = true)]
+async fn a_paused_peer_is_never_dialed_until_the_flag_clears() {
+    test_dial::refuse_all();
+    let peer = lazily(|| built("paused-lane"));
+    peer.set_vm_boundary(true);
+    peer.set_github_broker(true);
+    peer.set_paused(true);
+    assert!(peer.idle_due(), "a paused peer's link closes at once");
+    let run = tokio::spawn(peer.clone().run());
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    peer.want();
+    peer.note_use();
+    tokio::time::advance(IDLE_CLOSE_AFTER * 4).await;
+    peer.want();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(test_dial::attempts().is_empty(), "a paused peer dialed");
+    assert!(peer.idle_parked());
+
+    peer.set_paused(false);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(test_dial::attempts().len(), 1, "clearing the flag dials again");
+    peer.stop();
+    run.await.unwrap();
+    test_dial::clear();
+}
+
 /// A peer neither saved nor started lazily (a lease, a test's) dials at once, as before.
 #[tokio::test(start_paused = true)]
 async fn a_peer_not_started_lazily_dials_at_once() {

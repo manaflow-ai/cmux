@@ -128,6 +128,7 @@ fn a_configured_peer_wins_over_anything_learned() {
         let configured = BTreeMap::from([(
             "b".to_owned(),
             crate::config::PeerConfig {
+                paused: false,
                 link_host: None,
                 url: "ws://127.0.0.1:1".into(),
                 wireguard: Some(route.clone()),

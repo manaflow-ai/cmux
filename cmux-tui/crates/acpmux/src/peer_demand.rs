@@ -197,13 +197,18 @@ impl Peer {
     /// copy is how its chats outlive its death. Left undialed it held none: a host killed under
     /// 20 chats moved 0 of them (fleet-recovery-bench, 2026-11-27, `copies_at_kill` 0).
     fn closes_idle(&self) -> bool {
-        self.wanted.demand.closes_idle && !self.github_broker() && !self.vm_boundary()
+        self.paused()
+            || (self.wanted.demand.closes_idle && !self.github_broker() && !self.vm_boundary())
     }
 
     /// Whether the peer has gone unused for [`IDLE_CLOSE_AFTER`] with nothing keeping it: no
     /// ask or request waiting on it, and no attached client or unsettled delivery ([`Keeper`],
     /// asked last, since it reads the hub).
     fn unused(&self) -> bool {
+        // A paused peer is unused whatever asks for it, and at once.
+        if self.paused() {
+            return true;
+        }
         self.closes_idle()
             && !self.in_use()
             && self.unused_for() >= IDLE_CLOSE_AFTER
@@ -283,7 +288,7 @@ impl Peer {
             if !self.closes_idle() {
                 break;
             }
-            if self.in_use() {
+            if self.in_use() && !self.paused() {
                 break;
             }
             if !reported {

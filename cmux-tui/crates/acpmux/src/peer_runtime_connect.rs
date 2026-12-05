@@ -11,6 +11,8 @@ impl Peer {
         let mut login_refusals = 0u32;
         // Refused host keys in a row (`Backoff::host_key_refused`).
         let mut host_key_refusals = 0u32;
+        // Attempts in a row that found no daemon listening (`Backoff::no_daemon`).
+        let mut no_daemon = 0u32;
         let Some(mut out_rx) = self.out_rx.lock().await.take() else {
             // A second run: the first owns the outbound queue and the link.
             tracing::warn!(peer = %self.name, "peer link already running");
@@ -69,6 +71,11 @@ impl Peer {
             } else {
                 0
             };
+            no_daemon = if self.forward_refused.load(Ordering::SeqCst) {
+                no_daemon.saturating_add(1)
+            } else {
+                0
+            };
             // A peer down for a day or more is parked on an hourly retry (`PeerLink::retry_delay`).
             // Scheduled before the notice goes out: the hub saves `next_retry_at` to the peer
             // cache while handling it, so a daemon restart mid-wait keeps the parked deadline.
@@ -86,6 +93,10 @@ impl Peer {
                             host_key_refusals,
                             crate::peer_link::jitter(),
                         );
+                        delay = delay.max(least);
+                    }
+                    if no_daemon > 0 {
+                        let least = Backoff::no_daemon(no_daemon, crate::peer_link::jitter());
                         delay = delay.max(least);
                     }
                     // Reported only (`nextRetryAt`): the wait below keeps its own delay.
@@ -221,6 +232,7 @@ impl Peer {
         self.facts.lock_or_recover().refused = false;
         self.login_refused.store(false, Ordering::SeqCst);
         self.host_key_refused.store(false, Ordering::SeqCst);
+        self.forward_refused.store(false, Ordering::SeqCst);
         self.link_timed_out.store(false, Ordering::SeqCst);
         self.silence_ended.store(false, Ordering::SeqCst);
         #[cfg(test)]

@@ -28,6 +28,7 @@ async fn a_lease_never_takes_a_saved_peers_name() {
     cfg.peers.insert(
         "box".into(),
         crate::config::PeerConfig {
+            paused: false,
             link_host: None,
             wireguard: None,
             url: "ssh://box".into(),
@@ -249,6 +250,7 @@ async fn wedge_a_lease_is_classified_before_its_lease_registry_entry() {
     let store = crate::store::open(&cfg.store, dir.path()).unwrap();
     let hub = Hub::new(cfg, store);
     let pc = crate::config::PeerConfig {
+        paused: false,
         link_host: None,
         wireguard: None,
         url: "ws://127.0.0.1:9".into(),
