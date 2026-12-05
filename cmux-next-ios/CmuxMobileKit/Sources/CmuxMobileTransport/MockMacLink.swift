@@ -60,17 +60,17 @@ final class MockChannel: LinkChannel, @unchecked Sendable {
     }
 
     func send(_ data: Data) async throws {
-        // A daemon answers a connection's lines one at a time, so a write of several
-        // (`DaemonClient.requests`) gets each line's replies, in order.
-        for line in Self.lines(data) {
-            for reply in responder(service, line) { continuation.yield(reply) }
+        // The `chief` service is the daemon's line protocol, which answers a connection's lines one at
+        // a time: a write of several (`DaemonClient.requests`) gets each line's replies, in order. Any
+        // other service's responder sees each write whole, as its tests expect.
+        let pieces = service == "chief" ? Self.lines(data) : [data]
+        for piece in pieces {
+            for reply in responder(service, piece) { continuation.yield(reply) }
         }
     }
 
-    /// JSON request lines (a write that starts with `{` and ends with a newline) cut after each
-    /// newline, each piece keeping its newline; any other write (an echo channel's bytes) as it is.
+    /// `data` cut after each newline, each piece keeping its newline; a last piece without one as it is.
     static func lines(_ data: Data) -> [Data] {
-        guard data.first == UInt8(ascii: "{"), data.last == 0x0A else { return [data] }
         var pieces: [Data] = []
         var start = data.startIndex
         while start < data.endIndex {
