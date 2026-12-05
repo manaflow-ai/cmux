@@ -14,6 +14,7 @@ import io
 import os
 import struct
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,9 @@ import urllib.parse
 import zlib
 from pathlib import Path
 from unittest import mock
+
+import yaml
+
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -774,9 +778,56 @@ class LookFailedTest(unittest.TestCase):
                 self.assertEqual(post.call_count, posted)
 
     def test_ui_free_paths_get_no_look(self) -> None:
-        self.assertEqual(u.affects(["webviews/scripts/intro-walk.mjs", "webviews/scripts/intro-walk-b.mjs"]), "")
-        wf = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-hot-verify.yml").read_text()
-        self.assertIn("ui_proof_verdict.py affects", wf.split("name: Dispatch the look")[0])
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
+        plan = next(s["run"] for s in wf["jobs"]["plan"]["steps"] if s.get("id") == "plan")
+        stub = r"""
+git() {
+    case "$1" in
+        merge-base|rev-parse) printf '%s\n' "$HEAD_SHA" ;;
+        diff)
+            if [[ -n "$TOUCHED" ]]; then printf '%s\0' "$TOUCHED"; fi
+            [[ "$FAILURE" != diff ]]
+            ;;
+        *) return 99 ;;
+    esac
+}
+curl() { echo feed-read; return 1; }
+timeout() {
+    if [[ "$2" == git ]]; then return 0; fi
+    printf '{}\n'
+}
+python3() {
+    case "$1" in
+        scripts/cmux-next/hot-verify-ci.py) printf 'eligible=true\nreason=planned\n' ;;
+        scripts/ci/ui_proof_verdict.py)
+            # A process can print a verdict before failing. The pipeline must check its exit status.
+            command python3 "$@"
+            [[ "$FAILURE" != classifier ]]
+            ;;
+        *) command python3 "$@" ;;
+    esac
+}
+"""
+        nonvisual = "webviews/scripts/intro-walk.mjs"
+        for touched, failure, eligible in (
+            (nonvisual, "", False),
+            ("webviews/src/pane.tsx", "", True),
+            ("", "", True),
+            (nonvisual, "diff", True),
+            (nonvisual, "classifier", True),
+        ):
+            with self.subTest(touched=touched, failure=failure), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                env = dict(os.environ, BASE_REF="feat-cmux-next", PR="7", HEAD_SHA=HEAD, MERGED="false",
+                           TOUCHED=touched, FAILURE=failure, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output),
+                           GITHUB_STEP_SUMMARY=str(Path(tmp) / "summary"))
+                env.pop("BASH_ENV", None)
+                result = subprocess.run(["bash", "-c", stub + plan], cwd=ROOT, env=env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("feed-read" in result.stdout, eligible)
+                self.assertEqual([line for line in output.read_text().splitlines() if line.startswith("eligible=")],
+                                 ["eligible=true" if eligible else "eligible=false"])
 
     def gate(self, status, records=None) -> tuple[str, str]:
         def api(path, token, *a, **k):
