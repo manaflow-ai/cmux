@@ -78,7 +78,7 @@ import Testing
         // Install an Earlier Nightly… (Leo 2026-11-02); Customize… beside Settings… (#43304, Leo 2026-11-15); one Quit
         // (CMUX-630, Leo 2026-11-15); Set Up cmux… (#46793, Leo 2026-11-18).
         #expect(counts[.app] == 11)
-        // Screen Sharing, beside Connect to Machine… and Add Device…; New Terminal Tab (`newSurface`, Leo #60727).
+        // Screen Sharing, beside Connect to Machine… and Add Device…; New Terminal Tab (`newSurface`, Leo #60727). Move to Cloud and Bring Back Local (#73684) show at the app FFI re-pin: 19 then.
         #expect(counts[.file] == 17)
         #expect(counts[.edit] == 7)
         // The right sidebar and Feed rows left with #41025; Split Right and Split Down (Leo #60854).
