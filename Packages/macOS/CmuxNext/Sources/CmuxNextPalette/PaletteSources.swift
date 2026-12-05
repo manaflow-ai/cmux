@@ -73,7 +73,8 @@ public struct PaletteSources {
         self.settings = settings
         self.recentDirectories = recentDirectories
         self.targets = targets
-        self.extraProviders = extraProviders
+        // The Debug menu style rows ride along with every palette (MenuStylePaletteRows).
+        self.extraProviders = extraProviders + [MenuStylePaletteRows.provider()]
         self.context = context
         self.argumentPreview = argumentPreview
     }

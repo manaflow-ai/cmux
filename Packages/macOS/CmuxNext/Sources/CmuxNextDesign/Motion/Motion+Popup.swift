@@ -4,10 +4,9 @@ public import AppKit
 /// Chief pill's settings card, the group editors under a tab group chip or a
 /// sidebar group header, page info, the toolbar menus. The card opens at its
 /// final size and opacity in the same frame as the click. It closes faster
-/// (`popoverClose`), fading and shrinking toward the control. A reopen during
-/// the close continues from what is on screen. Reduce Motion keeps a short
-/// crossfade at the popup's size; `ui.animationSpeed` "off" applies both at
-/// once.
+/// with the system menu's measured fade (``MenuDismissMotion``), opacity only:
+/// no shrink and no movement. A reopen shows the card at once. Reduce Motion
+/// keeps the fade; `ui.animationSpeed` "off" applies both at once.
 ///
 /// Close motion runs on the content view's layer, never the window's alpha.
 /// The window is opaque while the popup is up, and opening ends any stale
@@ -26,7 +25,7 @@ public extension NSWindow {
     }
 
     /// Opens the popup at its final size and opacity in this frame. Popup and
-    /// menu entrances never animate; their close may still fade and shrink.
+    /// menu entrances never animate; their close fades (``MenuDismissMotion``).
     func openPopup(pivot: CGPoint) {
         _ = pivot // Kept at the call site for the matching close pivot.
         showPopupAtOnce()
@@ -46,32 +45,29 @@ public extension NSWindow {
         alphaValue = 1
     }
 
-    /// Fades the popup's card out while it shrinks toward `pivot`, then
-    /// runs `completion` (which orders it out and calls ``resetPopupScale()``).
+    /// Fades the popup's card out as the system menu does (``MenuDismissMotion``: opacity only, no scale,
+    /// no movement, 225 ms along the measured steps), then runs `completion` (which orders it out and calls
+    /// ``resetPopupScale()``). `pivot` is kept for callers; the close no longer moves toward it.
     func closePopup(pivot: CGPoint, completion: @escaping @MainActor () -> Void) {
+        _ = pivot
+        // No screen to draw on: nothing can animate, so the window goes at once.
         guard let content = contentView, let layer = content.layer, Motion.canAnimate(in: content) else {
             alphaValue = 0
             return completion()
         }
-        // The shrink is movement in this popup's window: it snaps while the window, or the window this popup is a
-        // child of, is in a live resize or a full screen transition (`Motion.isLiveResizing`). The fade stays.
-        let shrinks = Motion.overlays.animatesMovement(in: self)
-        let duration = shrinks ? Motion.overlays.duration(.popoverClose) : Motion.overlays.duration(.fadeOut)
-        guard duration > 0 else {
+        // Animations off: the card hides in this frame.
+        guard Motion.overlays.duration(.fadeOut) > 0 else {
             layer.removeAnimation(forKey: "opacity")
             layer.removeAnimation(forKey: "sublayerTransform")
             setPopupLayer(layer, opacity: 0, transform: nil)
             return completion()
         }
+        // A close continues from what is on screen: a reopen's card is at 1, so the fade starts at 1.
+        layer.removeAnimation(forKey: "sublayerTransform")
+        setPopupLayer(layer, opacity: 0, transform: CATransform3DIdentity)
         CATransaction.begin()
         CATransaction.setCompletionBlock { MainActor.assumeIsolated { completion() } } // main-proof: CATransaction.h: the completion block is called on the main thread
-        Motion.overlays.set(layer, "opacity", to: NSNumber(value: Float(0)), duration: duration)
-        if shrinks {
-            Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: Motion.scale(Motion.popupCloseScale, about: pivot, in: layer)),
-                       duration: duration)
-        } else {
-            layer.removeAnimation(forKey: "sublayerTransform")
-        }
+        layer.add(MenuDismissMotion.fadeAnimation(), forKey: "opacity")
         CATransaction.commit()
     }
 

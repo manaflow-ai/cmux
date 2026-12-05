@@ -21,21 +21,25 @@ public nonisolated struct CmuxToastTuning: Equatable, Sendable {
     public var buttonRow: CmuxToastButtonRow
     public var messageWidth: CGFloat
     public var rise: CGFloat
+    /// How toasts arrive and leave (``CmuxToastTunables/motion``).
+    public var motion: CmuxToastMotionRule
 
     /// The code defaults (no override).
     public init() {
         self.init(read: { $0.defaultValue }, glass: CmuxToastTunables.glass.defaultValue,
-                  buttonRow: CmuxToastTunables.buttonRow.defaultValue)
+                  buttonRow: CmuxToastTunables.buttonRow.defaultValue, motion: CmuxToastTunables.motion.defaultValue)
     }
 
     /// The tunables' values in `store`: its overrides, else the defaults. Reading registers an
     /// Observation dependency on each knob.
     public init(store: TunableStore) {
         self.init(read: { $0.value(in: store) }, glass: CmuxToastTunables.glass.value(in: store),
-                  buttonRow: CmuxToastTunables.buttonRow.value(in: store))
+                  buttonRow: CmuxToastTunables.buttonRow.value(in: store), motion: CmuxToastTunables.motion.value(in: store))
     }
 
-    private init(read: (Tunable<Double>) -> Double, glass: CmuxToastGlass, buttonRow: CmuxToastButtonRow) {
+    private init(read: (Tunable<Double>) -> Double, glass: CmuxToastGlass, buttonRow: CmuxToastButtonRow,
+                 motion: CmuxToastMotionRule) {
+        self.motion = motion
         durationScale = read(CmuxToastTunables.durationScale)
         minimumSeconds = read(CmuxToastTunables.minimumSeconds)
         self.glass = glass

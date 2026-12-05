@@ -786,6 +786,18 @@
           }
         }
       }
+    },
+    "agentResume.whyMany": {
+      "comment": "The resume question's detail when it asks about several agents at once (their names are in the question).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux adds their hooks, so their sessions come back after a crash or restart."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

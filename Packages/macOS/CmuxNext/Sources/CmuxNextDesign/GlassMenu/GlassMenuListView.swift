@@ -14,6 +14,8 @@ final class GlassMenuListView: NSView {
     var onKeyEquivalent: (NSEvent) -> Bool = { _ in false }
     /// Typing picked row `index` (``GlassMenuTypeSelect``); the list highlights it unless the owner says otherwise.
     lazy var onTypeSelect: (Int) -> Void = { [weak self] index in self?.highlight(index) }
+    /// A key typed on the rows that the menu's header takes first (``MenuHeaderField/typeToFilter``): true when it did.
+    var onTypeText: (NSEvent) -> Bool = { _ in false }
     /// Escape reached the list (the popup host's own Escape closes the menu first when it sees it).
     var onCancel: () -> Void = {}
     /// Tells VoiceOver of a change (tests record it instead).
@@ -47,7 +49,7 @@ final class GlassMenuListView: NSView {
         self.rows = rows
         highlighted = nil
         views.forEach { $0.removeFromSuperview() }
-        let iconColumn = rows.contains { $0.item?.image != nil }
+        let iconColumn = MenuStyle.active.spec.showsIcons && rows.contains { $0.item?.image != nil }
         views = rows.enumerated().map { index, row in
             guard let item = row.item else { return GlassMenuSeparatorView(inset: look.resolvedPadding, inkShare: look.separator.inkShare) }
             let view = makeRow(item, iconColumn: iconColumn)
@@ -211,9 +213,10 @@ final class GlassMenuListView: NSView {
         case 126: highlight(step(from: highlighted, by: -1))  // Up
         case 124: if let highlighted { onOpenSubmenu(highlighted) }  // Right
         case 123: onBack()  // Left (Escape is the popup host's: it closes the whole menu)
-        case 36, 76, 49: if let highlighted { onPick(highlighted) }  // Return, Enter, Space
+        case 36, 76: if let highlighted { onPick(highlighted) }  // Return, Enter
+        case 49: if !onTypeText(event), let highlighted { onPick(highlighted) }  // Space: a gap in a filter, else pick
         case 53: onCancel()  // Escape
-        default: if !onKeyEquivalent(event), !typeSelect(event) { super.keyDown(with: event) }
+        default: if !onKeyEquivalent(event), !onTypeText(event), !typeSelect(event) { super.keyDown(with: event) }
         }
     }
 
