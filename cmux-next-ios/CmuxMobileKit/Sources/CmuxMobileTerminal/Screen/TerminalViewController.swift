@@ -566,6 +566,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         bottomFade.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomFade)
         view.addSubview(bottomStack)
+        #if DEBUG
+        // UI tests read every page's dock as it is laid out (`-cmux-dock-probe`, TerminalTabDockUITests).
+        TerminalDockProbe.register(self)
+        #endif
         // The bottom soft edge follows the composer like a system toolbar.
         let edge = UIScrollEdgeElementContainerInteraction()
         edge.scrollView = scrollView
@@ -901,6 +905,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         registerEdgeEffectScrollView()
         #if DEBUG
         frameLog.start()
+        TerminalDockProbe.install(in: view.window)
         #endif
         startBlankWatch()
         // Back on screen (a tab switch, the grid): output that arrived while
@@ -1461,6 +1466,40 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         if let full = surface.screenText() { parts.append("screenText.lines=\(full.split(separator: "\n", omittingEmptySubsequences: false).count)") }
         return parts.joined(separator: " | ")
+    }
+
+    /// DEBUG: the dock as the page lays it out (`terminal.dock.probe`): its frames, what hides
+    /// it, the views above it that cover it, and what a finger at the key row's and the composer's
+    /// centres would touch (`dock` when it is this page's dock, `offscreen` outside the window, or
+    /// the view that takes the touch instead).
+    var dockProbeLine: String {
+        func r(_ rect: CGRect) -> String { "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width))x\(Int(rect.height))" }
+        func touch(_ target: UIView) -> String {
+            guard let window = view.window, !target.isHidden else { return "none" }
+            let point = target.convert(CGPoint(x: target.bounds.midX, y: target.bounds.midY), to: window)
+            guard window.bounds.contains(point) else { return "offscreen" }
+            guard let hit = window.hitTest(point, with: nil) else { return "nothing" }
+            return hit.isDescendant(of: bottomStack) ? "dock" : "\(type(of: hit))"
+        }
+        var hidden: [String] = []
+        var node: UIView? = bottomStack
+        while let current = node {
+            if current.isHidden || current.alpha < 0.01 { hidden.append("\(type(of: current))(hidden \(current.isHidden) alpha \(current.alpha))") }
+            node = current.superview
+        }
+        let above = view.subviews.drop { $0 !== bottomStack }.dropFirst()
+            .filter { !$0.isHidden && $0.alpha > 0.01 && $0.frame.intersects(bottomStack.frame) && $0.bounds.width > 2 }
+            .map { "\(type(of: $0))" }
+        return "page=\(model.title) interactive=\(view.isUserInteractionEnabled) axHidden=\(view.accessibilityElementsHidden) "
+            + "stack=\(r(bottomStack.frame)) stackInWindow=\(r(bottomStack.convert(bottomStack.bounds, to: nil))) "
+            + "keyRow=\(r(keyBarClip.frame)) keyRowHidden=\(keyBarClip.isHidden) keyRowAlpha=\(keyBarClip.alpha) "
+            + "composer=\(r(composerHost.view.frame)) composerHidden=\(composerHost.view.isHidden) "
+            + "guide=\(r(keyboardDock.guide.layoutFrame)) view=\(r(view.bounds)) viewInWindow=\(r(view.convert(view.bounds, to: nil))) "
+            + "window=\(view.window != nil) insets=\(Int(embeddedInsets.top)),\(Int(embeddedInsets.bottom)) "
+            + "chromeHidden=\(model.chromeHidden) composerPresented=\(model.composerPresented) coldFrame=\(model.coldFrame != nil) "
+            + "link=\(model.connectionState) tui=\(model.isTUI) keyboardShown=\(keyboardTracker.isShown) "
+            + "touchKeyRow=\(touch(keyBarClip)) touchComposer=\(touch(composerHost.view)) "
+            + "hidden=[\(hidden.joined(separator: " "))] above=[\(above.joined(separator: " "))]"
     }
 
     /// DEBUG diagnostics for the demo timeline.
@@ -3923,6 +3962,34 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 }
 
 #if DEBUG
+/// DEBUG (`-cmux-dock-probe`): one accessibility element in the window whose value is every
+/// terminal page's dock as laid out now (`TerminalViewController.dockProbeLine`), the pages off
+/// screen and out of accessibility too, read by UI tests (TerminalTabDockUITests).
+final class TerminalDockProbe: UIView {
+    static let enabled = CommandLine.arguments.contains("-cmux-dock-probe")
+    private static let pages = NSHashTable<TerminalViewController>.weakObjects()
+
+    static func register(_ page: TerminalViewController) {
+        if enabled { pages.add(page) }
+    }
+
+    static func install(in window: UIWindow?) {
+        guard enabled, let window, !window.subviews.contains(where: { $0 is TerminalDockProbe }) else { return }
+        let probe = TerminalDockProbe(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "terminal.dock.probe"
+        probe.accessibilityLabel = "Dock probe"
+        probe.accessibilityTraits = .staticText
+        probe.isUserInteractionEnabled = false
+        window.addSubview(probe)
+    }
+
+    override var accessibilityValue: String? {
+        get { Self.pages.allObjects.map(\.dockProbeLine).joined(separator: " || ") }
+        set {}
+    }
+}
+
 /// DEBUG: how long a terminal page's leave held the main thread for its card
 /// (`viewWillDisappear`), appended as `{"t":SECONDS,"leave_ms":MS}` to `CMUX_MOBILE_PING_LOG`
 /// when set (TerminalLeaveHangUITests reads it beside the main-queue pings).
