@@ -112,10 +112,15 @@ extension AgentPaneImageCopies {
         let copyID = UUID().uuidString
         var names = [String?](repeating: nil, count: items.count)
         for file in files { names[file.index] = file.file.lastPathComponent }
-        let html = await composerHTML(text, copyID: copyID, order: order, files: names)
         // The files were made off the main actor: a chat that turned remote meanwhile puts none of
         // this Mac's own files on the pasteboard (cx-k21v).
         if model.chatIsElsewhere { files.removeAll { $0.isLocal } }
+        // Text with pictures only goes as one item, the pictures inside its HTML and RTFD, no file
+        // URLs: Chromium (the chat pages' engine) gives a page only the files of a paste that holds
+        // file URLs, never its text or HTML, so a paste into any composer kept the pictures and lost
+        // the text (issue 74005: "sometimes we only copy the image").
+        let pictures = text.isEmpty ? nil : composerPictures(files)
+        let html = await composerHTML(text, copyID: copyID, order: order, files: names, pictures: pictures ?? [])
         guard !Task.isCancelled, model.droppedPaths.generation == generation,
               model.replyLinks.composerCopyRevision == revision else { return AgentPaneModel.replyFailure(.openFailed) }
         guard !files.isEmpty || !text.isEmpty else { return AgentPaneModel.replyFailure(.openFailed) }
@@ -134,29 +139,58 @@ extension AgentPaneImageCopies {
         }
         // Beside the copied text, a file's name as text read as part of the prompt in apps that
         // join every item's text; the file URL still names it.
-        board += files.map { composerPasteboardItem($0, namedAsText: text.isEmpty) }
+        if pictures == nil { board += files.map { composerPasteboardItem($0, namedAsText: text.isEmpty) } }
         board[0].setString(html, forType: .html)
         guard model.replyLinks.copyItems(board) else { return AgentPaneModel.replyFailure(.openFailed) }
         published(Set(files.map(\.index)))
-        // Each kept file's item and name: the page knows its own copy again by them on a paste, which
-        // WebKit gives the files of with no text while the pasteboard holds file URLs.
-        let written: [[String: Any]] = files.map { ["item": $0.index, "name": $0.file.lastPathComponent] }
+        // Each kept file's item, name, size and modification time (ms): the page knows its own copy again by them on a paste,
+        // which WebKit and Chromium give the files of with no text while the pasteboard holds file URLs.
+        let written: [[String: Any]] = files.map { file in
+            var entry: [String: Any] = ["item": file.index, "name": file.file.lastPathComponent]
+            let values = try? file.file.blockingResourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            if let size = values?.fileSize, let modified = values?.contentModificationDate {
+                entry["size"] = size
+                entry["modified"] = (modified.timeIntervalSince1970 * 1000).rounded()
+            }
+            return entry
+        }
         return AgentPaneReply.success(["copied": files.count, "skipped": items.count - files.count, "files": written, "copyID": copyID])
     }
 
+    /// The types a composer takes from a paste's HTML (webviews attachments.ts `IMAGE_TYPES`).
+    static let composerPictureTypes: [String: String] = [
+        UTType.png.identifier: "image/png", UTType.jpeg.identifier: "image/jpeg",
+        UTType.gif.identifier: "image/gif", UTType.webP.identifier: "image/webp",
+    ]
+
+    /// Each file as a picture for the copy's HTML, in order; nil unless every one is a picture of a
+    /// type a composer takes, with its bytes read (a PDF, a folder or an SVG keeps its file item).
+    nonisolated static func composerPictures(_ files: [ComposerFile]) -> [(mimeType: String, data: Data)]? {
+        guard !files.isEmpty else { return nil }
+        var pictures: [(mimeType: String, data: Data)] = []
+        for file in files {
+            guard let type = file.imageType, let mimeType = composerPictureTypes[type], let data = file.image else { return nil }
+            pictures.append((mimeType, data))
+        }
+        return pictures
+    }
+
     /// WebKit keeps HTML beside file URLs even when it withholds their plain text. A new screenshot
-    /// has no copy marker, so a matching file name cannot bring back an older prompt.
-    @concurrent static func composerHTML(_ text: String, copyID: String, order: String? = nil, files: [String?] = []) async -> String {
+    /// has no copy marker, so a matching file name cannot bring back an older prompt. `pictures` go
+    /// after the marker (a paste reads it from the HTML's start) as `data:` images.
+    @concurrent static func composerHTML(_ text: String, copyID: String, order: String? = nil, files: [String?] = [],
+                                         pictures: [(mimeType: String, data: Data)] = []) async -> String {
         let escaped = text.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
+        let images = pictures.map { "<img src=\"data:\($0.mimeType);base64,\($0.data.base64EncodedString())\">" }.joined()
         let html = "<span data-cmux-composer-copy=\"\(copyID)\" style=\"white-space: pre-wrap\">\(escaped)</span>"
-        guard let order, let encoded = try? JSONEncoder().encode(files), let names = String(data: encoded, encoding: .utf8) else { return html }
+        guard let order, let encoded = try? JSONEncoder().encode(files), let names = String(data: encoded, encoding: .utf8) else { return html + images }
         let metadata = [order, names].map {
             $0.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
                 .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
         }
-        return html + "<span hidden data-cmux-composer-order=\"\(metadata[0])\" data-cmux-composer-files=\"\(metadata[1])\"></span>"
+        return html + "<span hidden data-cmux-composer-order=\"\(metadata[0])\" data-cmux-composer-files=\"\(metadata[1])\"></span>" + images
     }
 
     /// The copy as one rich text document: each image, in order, then the text. None without an

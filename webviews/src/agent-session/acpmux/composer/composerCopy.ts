@@ -91,6 +91,8 @@ export function immediateCopyHtml(copy: ComposerCopy): string | undefined {
 }
 
 const STORE_KEY = "cmux.composer.copy.v1";
+/// How long a copy is known again by its files alone (`pastePlan`, a paste with no text or HTML).
+const FILE_MATCH_MS = 30 * 60_000;
 let pendingCopy: AbortController | undefined;
 
 /// What a copy left on the pasteboard, as the host answered: each attachment item's file name, by
@@ -102,7 +104,11 @@ type Remembered = {
   text: string;
   parts: ComposerCopy["parts"];
   files?: (string | null)[];
+  /// Each written file's size and modification time, by item, when the host said them.
+  stats?: ({ size: number; modified: number } | null)[];
   copyID?: string;
+  /// When the copy was made (ms since the epoch).
+  at?: number;
 };
 
 function globalStorage(): Storage | undefined {
@@ -120,6 +126,7 @@ export function rememberCopy(
   files?: Written,
   storage: Storage | undefined = globalStorage(),
   copyID?: string,
+  stats?: Remembered["stats"],
 ) {
   const revision = crypto.randomUUID();
   try {
@@ -127,7 +134,9 @@ export function rememberCopy(
       revision,
       text: copy.text,
       parts: copy.parts,
+      at: Date.now(),
       ...(files ? { files } : {}),
+      ...(stats ? { stats } : {}),
       ...(copyID ? { copyID } : {}),
     };
     storage?.setItem(STORE_KEY, JSON.stringify(kept));
@@ -164,11 +173,20 @@ function remembered(storage: Storage | undefined): Remembered | undefined {
     const files = Array.isArray(value.files)
       ? value.files.map((name) => (typeof name === "string" ? name : null))
       : undefined;
+    const stats = Array.isArray(value.stats)
+      ? value.stats.map((stat) =>
+          stat && Number.isFinite(stat.size) && Number.isFinite(stat.modified)
+            ? { size: Number(stat.size), modified: Number(stat.modified) }
+            : null,
+        )
+      : undefined;
     return {
       revision: value.revision,
       text: value.text,
       parts,
       ...(files ? { files } : {}),
+      ...(stats ? { stats } : {}),
+      ...(typeof value.at === "number" ? { at: value.at } : {}),
       ...(typeof value.copyID === "string" ? { copyID: value.copyID } : {}),
     };
   } catch {
@@ -248,17 +266,29 @@ export function pastePlan(
   const rawHTML = data.getData("text/html");
   html.innerHTML = rawHTML.slice(0, 4096);
   const copyID = html.content.querySelector("[data-cmux-composer-copy]")?.getAttribute("data-cmux-composer-copy");
-  if (!copyID) return undefined;
-  if (copy?.copyID !== copyID) copy = clipboardCopy(rawHTML, copyID);
-  if (!copy) return undefined;
   const files = [...data.files];
   const text = lines(data.getData("text/plain"));
+  // Chromium gives a paste of file URLs only its files, never its text or HTML (issue 74005: "we
+  // only copy the image"): the copy made here is known again by each file's name, size and time,
+  // which a new screenshot of the same name does not share.
+  const byFiles = !copyID && !rawHTML && !text && files.length > 0;
+  if (!copyID && !byFiles) return undefined;
+  if (byFiles) {
+    if (!copy?.copyID || !copy.stats || Date.now() - (copy.at ?? 0) > FILE_MATCH_MS) return undefined;
+  } else if (copy?.copyID !== copyID) copy = clipboardCopy(rawHTML, copyID!);
+  if (!copy) return undefined;
   /// Each item's file in the paste, by item.
   const fileOf = new Map<number, File>();
   if (files.length) {
     if (!copy.files) return undefined;
     const kept = copy.files.flatMap((name, item) => (name === null ? [] : [{ item, name }]));
     if (kept.length !== files.length || kept.some((each, index) => files[index]!.name !== each.name)) return undefined;
+    if (byFiles) {
+      const stats = copy.stats!;
+      const same = (file: File, item: number) =>
+        stats[item]?.size === file.size && Math.abs(stats[item]!.modified - file.lastModified) < 1000;
+      if (kept.some((each, index) => !same(files[index]!, each.item))) return undefined;
+    }
     // A text WebKit does give is the copy's own.
     if (text && text !== lines(copy.text)) return undefined;
     kept.forEach((each, index) => fileOf.set(each.item, files[index]!));
@@ -320,10 +350,14 @@ export function writeComposerCopy(
       }
       if (remembered(storage)?.revision !== revision) return;
       const files: (string | null)[] = copy.items.map(() => null);
+      const stats: Remembered["stats"] = copy.items.map(() => null);
       for (const each of reply?.files ?? [])
-        if (typeof each.item === "number" && typeof each.name === "string" && each.item < files.length)
+        if (typeof each.item === "number" && typeof each.name === "string" && each.item < files.length) {
           files[each.item] = each.name;
-      rememberCopy(copy, files, storage, reply?.copyID);
+          if (typeof each.size === "number" && typeof each.modified === "number")
+            stats[each.item] = { size: each.size, modified: each.modified };
+        }
+      rememberCopy(copy, files, storage, reply?.copyID, stats.some(Boolean) ? stats : undefined);
     })
     .catch(() => {
       if (remembered(storage)?.revision === revision) {
