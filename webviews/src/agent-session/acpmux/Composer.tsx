@@ -38,7 +38,7 @@ import {
   type KnownPaths,
   inlineTokenSpans,
 } from "./attachments";
-import { useReleasedPicks } from "./designSelection";
+import { annotationShots, useReleasedPicks } from "./designSelection";
 import type { SendGesture } from "./heldPrompt";
 import { canResumeFromComposer } from "./composer/resumeControl";
 import { useTranscriptReadOnly } from "./conversation/readOnly";
@@ -2310,7 +2310,8 @@ function ComposerFrame({
     const marked = isCommand ? placed : markPastes(placed, box.current?.pastes() ?? []);
     const sentDoneWhen = outcomeAskEnabled && !isCommand ? doneWhen : undefined;
     if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
-    const sent = marked.attachments;
+    // A browser pick's crop goes after the words as an image (designSelection.ts annotationShots).
+    const sent = [...marked.attachments, ...annotationShots(sentAnnotations)];
     // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
     noteSendOrigins(sent, composerBox.current);
     // Sent away from the transcript's latest row, it waterfalls over the composer and tucks behind it.
@@ -2576,7 +2577,11 @@ function ComposerFrame({
   useInsertionEffect(() => {
     annotationSend.current = (annotations, onTaken) => {
       if (!remote.canSend || sending.current) return false;
-      const taken = onSend(withAnnotations("", annotations), [], followUpSteers("return", followUpMode, followUp));
+      const taken = onSend(
+        withAnnotations("", annotations),
+        annotationShots(annotations),
+        followUpSteers("return", followUpMode, followUp),
+      );
       if (taken === false) return false;
       // A host that may still refuse it (a View Only chat's takeover): the annotation stays until it took it.
       if (taken instanceof Promise) taken.then(onTaken, () => undefined);

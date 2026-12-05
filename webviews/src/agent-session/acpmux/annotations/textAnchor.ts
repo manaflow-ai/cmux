@@ -4,6 +4,15 @@
 import { TRANSCRIPT_CHROME } from "../conversation/transcriptSelectionCopy";
 import { selectionText } from "../conversation/chipCopy";
 import type { AnnotationSource } from "./annotationModel";
+import {
+  annotationElementOf,
+  annotationOffset,
+  annotationRange,
+  unionOf,
+  visibleRects,
+} from "../../../annotations/annotationAnchor";
+
+export { unionOf, visibleRects };
 
 /** A reply the person can annotate: an agent message row of the transcript. */
 export const ANNOTATABLE_ROW = ".acpmux-row.acpmux-assistant[data-row-id]";
@@ -15,8 +24,7 @@ const SKIPPED = `${TRANSCRIPT_CHROME}, button, .cv-codeblock, .cv-code-header, [
 const EXCLUDED =
   '[contenteditable]:not([contenteditable="false"]), textarea, input, [data-read-only-transcript], .cv-annotation-layer';
 
-const elementOf = (node: Node | null): Element | null =>
-  node ? (node.nodeType === 1 ? (node as Element) : node.parentElement) : null;
+const elementOf = annotationElementOf;
 
 /** The reply row a node is in, or null. */
 export function annotatableRow(node: Node | null): HTMLElement | null {
@@ -28,56 +36,9 @@ export function rowIdOf(row: HTMLElement): string {
   return (row.dataset.rowId ?? "").replace(/:fold$/, "");
 }
 
-function textNodes(root: Element): Text[] {
-  const doc = root.ownerDocument;
-  const out: Text[] = [];
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) => {
-      const parent = node.parentElement;
-      if (!parent || (parent !== root && parent.closest(SKIPPED) && root.contains(parent.closest(SKIPPED))))
-        return NodeFilter.FILTER_REJECT;
-      return NodeFilter.FILTER_ACCEPT;
-    },
-  });
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) out.push(node as Text);
-  return out;
-}
-
-/** The character offset of a boundary point in `root`'s text. */
-function offsetOf(root: Element, container: Node, offset: number): number {
-  const doc = root.ownerDocument;
-  const point = doc.createRange();
-  point.setStart(container, offset);
-  point.collapse(true);
-  let total = 0;
-  for (const node of textNodes(root)) {
-    if (node === container) return total + Math.min(offset, node.length);
-    // A text node that starts before the point (and does not hold it) lies wholly before it.
-    if (point.comparePoint(node, 0) >= 0) break;
-    total += node.length;
-  }
-  return total;
-}
-
-/** The range of `root`'s text from `start` to `end`, or undefined when its text is shorter. */
+/** The range of a reply row's text from `start` to `end`, or undefined when its text is shorter. */
 export function rangeOf(root: Element, start: number, end: number): Range | undefined {
-  const doc = root.ownerDocument;
-  const range = doc.createRange();
-  let total = 0;
-  let started = false;
-  for (const node of textNodes(root)) {
-    const next = total + node.length;
-    if (!started && start < next) {
-      range.setStart(node, start - total);
-      started = true;
-    }
-    if (started && end <= next) {
-      range.setEnd(node, Math.max(0, end - total));
-      return range;
-    }
-    total = next;
-  }
-  return undefined;
+  return annotationRange(root, SKIPPED, start, end);
 }
 
 export type SelectionCandidate = {
@@ -99,25 +60,12 @@ export function selectionCandidate(doc: Document): SelectionCandidate | undefine
   const text = selectionText(selection).trim();
   if (!text) return undefined;
   const range = selection.getRangeAt(0);
-  const startOffset = offsetOf(anchorRow, range.startContainer, range.startOffset);
-  const endOffset = offsetOf(anchorRow, range.endContainer, range.endOffset);
+  const startOffset = annotationOffset(anchorRow, SKIPPED, range.startContainer, range.startOffset);
+  const endOffset = annotationOffset(anchorRow, SKIPPED, range.endContainer, range.endOffset);
   if (endOffset <= startOffset) return undefined;
   const rects = visibleRects(range);
   if (!rects.length) return undefined;
   return { text, source: { messageId: rowIdOf(anchorRow), startOffset, endOffset }, rect: unionOf(rects) };
-}
-
-/** The boxes of a range's characters that have a size. */
-export function visibleRects(range: Range): DOMRect[] {
-  return Array.from(range.getClientRects?.() ?? []).filter((rect) => rect.width > 0 && rect.height > 0);
-}
-
-export function unionOf(rects: readonly DOMRect[]): DOMRect {
-  const left = Math.min(...rects.map((rect) => rect.left));
-  const top = Math.min(...rects.map((rect) => rect.top));
-  const right = Math.max(...rects.map((rect) => rect.right));
-  const bottom = Math.max(...rects.map((rect) => rect.bottom));
-  return new DOMRect(left, top, right - left, bottom - top);
 }
 
 /** The mounted row an annotation's text is in, or null while the transcript has not drawn it. */

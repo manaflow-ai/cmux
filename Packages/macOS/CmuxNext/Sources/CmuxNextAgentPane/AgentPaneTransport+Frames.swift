@@ -632,5 +632,8 @@ extension AgentPaneTransport {
         if let method = facts.method {
             sessions.sent(method: method, id: facts.pageID, handoff: facts.handoffId, owned: facts.foreignSource)
         }
+        if facts.method == "session/prompt" {
+            lastPromptSentMs = UInt64(max(0, (Date().timeIntervalSince1970 * 1000).rounded()))
+        }
     }
 }
