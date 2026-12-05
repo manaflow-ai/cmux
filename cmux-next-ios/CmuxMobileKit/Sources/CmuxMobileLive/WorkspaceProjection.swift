@@ -101,7 +101,7 @@ public actor WorkspaceProjection {
 
     /// `rawLimit` raw rows stay in memory and the rest go to a file in `rawDirectory` (tests).
     init(rawLimit: Int, rawDirectory: URL?) {
-        raw = WorkspaceRawRows(limit: rawLimit, directory: rawDirectory)
+        raw = WorkspaceRawRows(limit: rawLimit, directory: rawDirectory, busySeconds: 0)
     }
 
     /// The Mac's rows in memory and on disk (tests).

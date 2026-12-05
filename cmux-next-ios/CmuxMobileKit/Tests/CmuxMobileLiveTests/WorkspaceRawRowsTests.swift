@@ -24,7 +24,7 @@ import Testing
     @Test func aListNoLongerThanTheLimitMakesNoFile() throws {
         let folder = Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let rows = WorkspaceRawRows(limit: 10, directory: folder)
+        let rows = WorkspaceRawRows(limit: 10, directory: folder, busySeconds: 0)
         rows.reset(Self.rows(10))
         #expect(rows.counts.memory == 10)
         #expect(rows.counts.disk == 0)
@@ -34,7 +34,7 @@ import Testing
     @Test func rowsPastTheLimitWaitOnDiskAndComeBackAsTheyWere() throws {
         let folder = Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let rows = WorkspaceRawRows(limit: 8, directory: folder)
+        let rows = WorkspaceRawRows(limit: 8, directory: folder, busySeconds: 0)
         rows.reset(Self.rows(100))
         #expect(rows.counts.memory == 8)
         #expect(rows.counts.disk == 92)
@@ -52,7 +52,7 @@ import Testing
     @Test func aRowChangedWhileInMemoryKeepsItsChangeOnDisk() throws {
         let folder = Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let rows = WorkspaceRawRows(limit: 4, directory: folder)
+        let rows = WorkspaceRawRows(limit: 4, directory: folder, busySeconds: 0)
         rows.reset(Self.rows(40))
         rows.set(Self.row(30, title: "changed"), for: "w30")
         // Enough other rows to push it out of memory.
@@ -69,7 +69,7 @@ import Testing
     @Test func aRowTheFileCannotGiveBackIsLost() throws {
         let folder = Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let rows = WorkspaceRawRows(limit: 2, directory: folder)
+        let rows = WorkspaceRawRows(limit: 2, directory: folder, busySeconds: 0)
         rows.reset(Self.rows(10))
         for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
             try FileHandle(forWritingTo: file).truncate(atOffset: 0)
@@ -103,5 +103,46 @@ import Testing
         file.remove("a")
         file.remove("b")
         #expect(file.bytes == 0)
+    }
+
+    private final class Clock {
+        var time: TimeInterval = 100
+    }
+
+    @Test func rowsInUseStayInMemoryUntilTheyGoQuiet() throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clock = Clock()
+        let rows = WorkspaceRawRows(limit: 4, directory: folder, busySeconds: 10, now: { clock.time })
+        rows.reset(Self.rows(60))
+        #expect(rows.counts.memory == 4)
+        // Twenty working rows, each named again and again: they stay, and nothing is read twice.
+        for round in 0..<3 {
+            for index in 10..<30 { rows.set(Self.row(index, title: "r\(round)"), for: "w\(index)") }
+            clock.time += 1
+        }
+        #expect(rows.counts.memory == 20)
+        #expect(rows.counts.memory + rows.counts.disk == 60)
+        // Quiet for longer than the hold: the next row used sends them to disk, changes kept.
+        clock.time += 11
+        _ = try rows.value("w50")
+        #expect(rows.counts.memory <= 4)
+        let back = try rows.value("w12")
+        #expect(Self.same(back, Self.row(12, title: "r2")))
+    }
+
+    @Test func busyRowsNeverPassEightTimesTheLimit() throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clock = Clock()
+        let rows = WorkspaceRawRows(limit: 4, directory: folder, busySeconds: 10, now: { clock.time })
+        rows.reset(Self.rows(200))
+        for index in 5...200 {
+            _ = try rows.value("w\(index)")
+            #expect(rows.counts.memory <= 4 * WorkspaceRawRows.busyRoom)
+        }
+        #expect(rows.counts.memory + rows.counts.disk == 200)
+        let first = try rows.value("w5")
+        #expect(Self.same(first, Self.row(5)))
     }
 }

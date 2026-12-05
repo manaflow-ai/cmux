@@ -23,7 +23,10 @@ public enum WorkspaceRowDisk {
 /// A delta names one row, and the rows a busy Mac names are its few working workspaces. So only
 /// the rows used last stay in memory as parsed objects (`limit` of them, three of the Workspaces
 /// list's pages); every other row waits as JSON in one file and is read back when a delta or a
-/// publication names it, on the projection's actor, never the main one. As parsed objects 5,000
+/// publication names it, on the projection's actor, never the main one. A row used in the last
+/// `busySeconds` stays in memory whatever the limit (500 working agents are 500 rows named many
+/// times a second: reading and writing them each time would trade memory for CPU and disk wear),
+/// up to `busyRoom` times the limit. As parsed objects 5,000
 /// workspaces of four tabs cost several times their JSON (`WorkspaceMemoryPerRowTests`). A Mac
 /// with no more rows than `limit` never makes the file.
 ///
@@ -37,15 +40,26 @@ final class WorkspaceRawRows {
 
     struct Lost: Error {}
 
+    /// A row used this recently is not written out, and the rows in memory never pass this many
+    /// times the limit.
+    static let defaultBusySeconds: TimeInterval = 10
+    static let busyRoom = 8
+
     private struct Hot {
         var value: [String: Any]
         var used: UInt64
+        /// When it was used last (`now`).
+        var at: TimeInterval
         /// Not on disk as it is now.
         var dirty: Bool
     }
 
     private let limit: Int
     private let directory: URL?
+    private let busySeconds: TimeInterval
+    private let now: () -> TimeInterval
+    /// Nothing could leave when last looked at: not looked at again before this time.
+    private var holdUntil: TimeInterval = 0
     private var hot: [String: Hot] = [:]
     /// Rows in memory that the file also holds as they are (read back and not changed since).
     private var cleanHot = 0
@@ -56,9 +70,13 @@ final class WorkspaceRawRows {
     private var reported = (memory: 0, disk: 0, bytes: 0)
 
     /// `directory`: where the file goes (tests); nil is this run's folder in Caches.
-    init(limit: Int = WorkspaceRawRows.defaultLimit, directory: URL? = nil) {
+    init(limit: Int = WorkspaceRawRows.defaultLimit, directory: URL? = nil,
+         busySeconds: TimeInterval = WorkspaceRawRows.defaultBusySeconds,
+         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.limit = max(1, limit)
         self.directory = directory
+        self.busySeconds = busySeconds
+        self.now = now
         if directory == nil { WorkspaceRowFile.purgeEarlierRuns() }
     }
 
@@ -79,15 +97,18 @@ final class WorkspaceRawRows {
     func reset(_ rows: [(key: String, value: [String: Any])]) {
         hot = [:]
         cleanHot = 0
+        holdUntil = 0
         file?.removeAll()
         diskFailed = false
+        let time = now()
         var records: [(key: String, data: Data)] = []
         for (index, row) in rows.enumerated() {
             if index >= limit, let data = Self.encode(row.value) {
                 records.append((row.key, data))
             } else {
                 clock += 1
-                hot[row.key] = Hot(value: row.value, used: clock, dirty: true)
+                // Read, not used: a whole list names every row, and none of them is busy for it.
+                hot[row.key] = Hot(value: row.value, used: clock, at: time - busySeconds, dirty: true)
             }
         }
         if !records.isEmpty {
@@ -98,7 +119,7 @@ final class WorkspaceRawRows {
                 // Nothing is lost: the rows stay in memory, as before there was a file.
                 for row in rows[min(limit, rows.count)...] {
                     clock += 1
-                    hot[row.key] = Hot(value: row.value, used: clock, dirty: true)
+                    hot[row.key] = Hot(value: row.value, used: clock, at: time - busySeconds, dirty: true)
                 }
             }
         }
@@ -110,6 +131,7 @@ final class WorkspaceRawRows {
         clock += 1
         if hot[key] != nil {
             hot[key]?.used = clock
+            hot[key]?.at = now()
             return hot[key]?.value ?? [:]
         }
         guard let data = file?.read(key), let value = Self.decode(data) else {
@@ -117,7 +139,7 @@ final class WorkspaceRawRows {
             throw Lost()
         }
         note { $0.reads += 1 }
-        hot[key] = Hot(value: value, used: clock, dirty: false)
+        hot[key] = Hot(value: value, used: clock, at: now(), dirty: false)
         cleanHot += 1
         evict()
         report()
@@ -129,7 +151,7 @@ final class WorkspaceRawRows {
         if let old = hot[key], !old.dirty { cleanHot -= 1 }
         // The file's copy is the row as it was: only the one in memory counts now.
         file?.remove(key)
-        hot[key] = Hot(value: value, used: clock, dirty: true)
+        hot[key] = Hot(value: value, used: clock, at: now(), dirty: true)
         evict()
         report()
     }
@@ -142,9 +164,24 @@ final class WorkspaceRawRows {
 
     /// Past `limit`, the quarter used longest ago goes to disk (rows unchanged since they were
     /// read are there already), so a run of rows read once costs one sort a quarter, not one a row.
+    /// Busy rows stay, until memory holds `busyRoom` times the limit: then the oldest of them go.
     private func evict() {
         guard hot.count > limit, !diskFailed else { return }
-        let leaving = hot.sorted { $0.value.used < $1.value.used }.prefix(max(1, hot.count - limit + limit / 4))
+        let time = now()
+        let over = hot.count - limit * Self.busyRoom
+        guard time >= holdUntil || over > 0 else { return }
+        let must = over > 0 ? over + limit / 4 : 0
+        let want = max(1, hot.count - limit + limit / 4)
+        var leaving: [(key: String, value: Hot)] = []
+        for (index, row) in hot.sorted(by: { $0.value.used < $1.value.used }).enumerated() {
+            // Oldest first: at the first busy row, every row after it is busy too.
+            guard leaving.count < want, index < must || time - row.value.at >= busySeconds else { break }
+            leaving.append(row)
+        }
+        guard !leaving.isEmpty else {
+            holdUntil = time + 1
+            return
+        }
         var records: [(key: String, data: Data)] = []
         for (key, row) in leaving where row.dirty {
             guard let data = Self.encode(row.value) else {
