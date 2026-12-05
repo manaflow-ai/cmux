@@ -47,7 +47,7 @@ struct OfflineMacEmptyState: View {
                     .accessibilityIdentifier("workspaces.empty.startable")
             }
         } else {
-            EmptyState(symbol: MacOfflineCopy.symbol, title: "\(offline.title)", message: "\(offline.message)")
+            EmptyState(symbol: offline.symbol, title: "\(offline.title)", message: "\(offline.message)")
                 .accessibilityIdentifier("workspaces.empty.offline")
         }
     }
