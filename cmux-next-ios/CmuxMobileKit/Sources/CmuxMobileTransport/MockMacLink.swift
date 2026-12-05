@@ -73,9 +73,10 @@ final class MockChannel: LinkChannel, @unchecked Sendable {
         guard data.first == UInt8(ascii: "{"), data.last == 0x0A else { return [data] }
         var pieces: [Data] = []
         var start = data.startIndex
-        while let end = data[start...].firstIndex(of: 0x0A) {
-            pieces.append(Data(data[start...end]))
-            start = data.index(after: end)
+        while start < data.endIndex {
+            let end = data[start...].firstIndex(of: 0x0A).map { data.index(after: $0) } ?? data.endIndex
+            pieces.append(Data(data[start..<end]))
+            start = end
         }
         return pieces
     }
