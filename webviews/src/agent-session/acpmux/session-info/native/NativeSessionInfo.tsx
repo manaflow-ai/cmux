@@ -58,6 +58,7 @@ import { tasksSection, useNativeWorkflowPhases } from "./tasks";
 import type { AgentSideRow } from "../agentSide";
 import { CloudRepositoryPicker } from "../CloudRepositoryPicker";
 import { chatMachine, type ChatPlace } from "../../chatMachine";
+import { cloudV2Machine, isCloudV2Chat } from "../../cloudV2";
 import { useCloudRepositories } from "./useCloudRepositories";
 import { cloudEnvironmentRequest, openCloudEnvironment, subscribeCloudEnvironment } from "../../cloudEnvironment";
 import { copyText } from "../../conversation/clipboard";
@@ -211,9 +212,12 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const { shown, onShowUsage } = props;
   // A usage update reaches the panel without the pane (liveSummary.ts).
   const summary = useLiveSummary(props.summary);
+  // A Cloud v2 chat's machine has no screen route in the app: no View screen row (cloudV2.ts).
   const screenSharing = useScreenSharing(
     summary?.sessionId,
-    screenSharingKind(chatMachine(summary, props.machineName, props.peerKinds, props.place)),
+    isCloudV2Chat(summary)
+      ? undefined
+      : screenSharingKind(chatMachine(summary, props.machineName, props.peerKinds, props.place)),
   );
   const imessage = useIMessage(shown);
   const imessageStatus = imessage?.data.status;
@@ -348,17 +352,25 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   );
   // A Cloud chat's machine card, the composer chip's own (useMachineCard), drawn as native rows (environment.ts).
   const machineNow = chatMachine(summary, props.machineName, props.peerKinds, props.place);
+  // A Cloud v2 chat's machine is the bridge's word (cloudV2.ts `cloudV2Machine`): its size and whether it is awake.
+  const v2Machine = useMemo(() => cloudV2Machine(summary, t, machineNow.name ?? ""), [summary, t, machineNow.name]);
   const cardComputer = useMemo(
     () =>
       machineNow.kind === "cloud" && machineNow.name
-        ? { id: machineNow.name, label: machineNow.name, kind: "cloud" }
+        ? {
+            id: machineNow.name,
+            label: v2Machine?.name || machineNow.name,
+            kind: "cloud",
+            ...(v2Machine ? { cloudMachine: v2Machine, noReadings: true } : {}),
+          }
         : undefined,
-    [machineNow.kind, machineNow.name],
+    [machineNow.kind, machineNow.name, v2Machine],
   );
   const machineCard = useMachineCard(cardComputer, cardComputer !== undefined);
   // The machine row's menu: the composer chip's (MachineChip.tsx), from the same `pane.tabState` state and actions.
   const header = useHeaderState();
-  const machineTitle = useMachineName(machineNow.kind, machineNow.name).name;
+  const machineHookName = useMachineName(machineNow.kind, machineNow.name).name;
+  const machineTitle = v2Machine?.name || machineHookName;
   const sessionForMenu = summary?.sessionId;
   const machineMenu = useMemo(() => {
     if (!sessionForMenu) return undefined;
@@ -414,6 +426,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           cloud: props.cloud,
           ...(machineMenu ? { machineMenu } : {}),
           ...(machineTitle ? { machineTitle } : {}),
+          ...(v2Machine?.id ? { machineHelp: v2Machine.id } : {}),
           ...(machineCard.model
             ? { machineCard: { model: machineCard.model, ...(machineCard.wake ? { wake: machineCard.wake } : {}) } }
             : {}),

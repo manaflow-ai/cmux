@@ -125,7 +125,11 @@ fn claude_fixture(tag: &str, entrypoint: &str) -> PathBuf {
 }
 
 fn homes_of(claude: &std::path::Path, codex: &std::path::Path) -> HarnessHomes {
-    HarnessHomes { claude: claude.to_path_buf(), codex: codex.to_path_buf() }
+    HarnessHomes {
+        claude: claude.to_path_buf(),
+        codex: codex.to_path_buf(),
+        antigravity: codex.join("no-antigravity"),
+    }
 }
 
 fn both_apps() -> Vec<String> {
