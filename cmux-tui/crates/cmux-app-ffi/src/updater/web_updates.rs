@@ -14,6 +14,9 @@
 //!   A pointer whose staged `rollout` (hq RFD 0224) does not cover this Mac yet
 //!   is refused as `staged`: the app keeps the web it serves, as for one that is
 //!   not newer. `host` stands in for this Mac's id (tests); the app sends none.
+//! - `web_updates.open_envelope` `{envelope, keys, ratchet?}` → `{"ok": true}` or
+//!   `{"refusal": {"kind": "unsigned", ...}}`: the signed pointer's ed25519 signature and its
+//!   ML-DSA-87 partner's by cmux-signed-envelope's hybrid rule (the app's keys file text).
 //! - `web_updates.tree_digest` `{root}` → `{"digest"}` or `{"refusal"}`:
 //!   web-bundle-key.py's `--outputs` digest of an unpacked tree. Blocking.
 //! - `web_updates.archive_digest` `{file}` → `{size, sha256}` or `{"refusal"}`:
@@ -51,6 +54,9 @@ pub enum Refusal {
     Integrity(String),
     /// The pointer's staged rollout does not cover this Mac yet (why).
     Staged(String),
+    /// No signature by a trusted key, or the post-quantum half of a hybrid signature is
+    /// missing or bad (cmux-signed-envelope's hybrid rule; why).
+    Unsigned(String),
 }
 
 /// `cas`: a manifest and a pack under `prefix` on the archive's host.
@@ -274,6 +280,24 @@ pub fn archive_digest(file: &Path) -> Result<(i64, String), Refusal> {
     Ok((size, hex(&hash.finalize())))
 }
 
+/// Opens `envelope` (a signed web update pointer's bytes) against the keys file `keys` (the
+/// app's web-update-keys.json, `ml_dsa_87` partners included): an ed25519 signature by a
+/// trusted key and, by cmux-signed-envelope's hybrid rule, its ML-DSA-87 partner's. `ratchet`
+/// is the file that keeps the one-way ratchet across launches (this app's own support folder).
+pub fn open_envelope(envelope: &str, keys: &str, ratchet: Option<PathBuf>) -> Result<(), Refusal> {
+    if let Some(path) = ratchet {
+        ratchet_once(path);
+    }
+    cmux_signed_envelope::hybrid::register(cmux_signed_envelope::hybrid::partners_from_json(keys));
+    let trusted = cmux_signed_envelope::keys_from_json(keys);
+    cmux_signed_envelope::open(envelope.as_bytes(), &trusted).map(|_| ()).map_err(Refusal::Unsigned)
+}
+
+fn ratchet_once(path: PathBuf) {
+    static SET: std::sync::Once = std::sync::Once::new();
+    SET.call_once(|| cmux_signed_envelope::hybrid::persist_ratchet_at(path));
+}
+
 fn refusal(r: Refusal) -> Value {
     json!({ "refusal": r })
 }
@@ -286,6 +310,13 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         channel: String,
         #[serde(default)]
         host: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct OpenEnvelope {
+        envelope: String,
+        keys: String,
+        #[serde(default)]
+        ratchet: Option<PathBuf>,
     }
     #[derive(Deserialize)]
     struct Root {
@@ -304,6 +335,13 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             });
             match read {
                 Ok(pointer) => json!({ "pointer": pointer }),
+                Err(r) => refusal(r),
+            }
+        }
+        "web_updates.open_envelope" => {
+            let OpenEnvelope { envelope, keys, ratchet } = de(request)?;
+            match open_envelope(&envelope, &keys, ratchet) {
+                Ok(()) => json!({ "ok": true }),
                 Err(r) => refusal(r),
             }
         }
