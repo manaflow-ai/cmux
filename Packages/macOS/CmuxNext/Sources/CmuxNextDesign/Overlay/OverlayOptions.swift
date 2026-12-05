@@ -98,8 +98,8 @@ public final class OverlayHandle {
     public var onWindowGeometryChange: (() -> Void)?
     public private(set) var isDismissed = false
     weak var host: WindowOverlayHost?
-    /// The scrim of a dialog whose entrance waits (``OverlayOptions/holdsEntrance``); nil once it began.
-    var heldEntrance: (scrim: NSView?, waiting: Bool) = (nil, false)
+    /// The scrim and mid-close resume state of a dialog whose entrance waits (``OverlayOptions/holdsEntrance``).
+    var heldEntrance: (scrim: NSView?, waiting: Bool, closing: Bool, fromOpacity: Float?) = (nil, false, false, nil)
     let id: Int
     /// The clip of a `.pane` overlay (its pane minus the occluders).
     var clipView: OverlayClipView?
@@ -117,15 +117,25 @@ public final class OverlayHandle {
         self.host = host
     }
 
-    /// Moves the overlay to a new anchor (window coordinates).
+    /// Whether the overlay still shows over `window`, so a caller can move or refill it in place instead of dismissing
+    /// and presenting it again: not dismissed, presented by `window`'s own host, and its content in either backend of
+    /// that host, on the window itself (in-tree pages, ``WindowOverlayHost/isRootInWindow``) or in the host's panel
+    /// above it. A check for the panel alone (`content.window?.parent === window`) is false in-window, and the omnibar's
+    /// suggestion card was presented again, fading in from clear, on every typed key.
+    public func isShown(over window: NSWindow) -> Bool {
+        guard !isDismissed, host?.window === window, let shownIn = content.window else { return false }
+        return shownIn === window || shownIn.parent === window
+    }
+
     /// A held dialog's content has drawn: it fades in now. Nothing for one that did not hold or ended.
     public func beginEntrance() {
         guard heldEntrance.waiting, !isDismissed else { return }
-        let scrim = heldEntrance.scrim
-        heldEntrance = (nil, false)
-        host?.animateIn(content, scrim: scrim)
+        let held = heldEntrance
+        heldEntrance = (nil, false, false, nil)
+        host?.animateIn(content, scrim: held.scrim, closing: held.closing, fromOpacity: held.fromOpacity)
     }
 
+    /// Moves the overlay to a new anchor (window coordinates).
     public func update(anchor: NSRect) {
         options.anchor = anchor
         host?.layout(self)

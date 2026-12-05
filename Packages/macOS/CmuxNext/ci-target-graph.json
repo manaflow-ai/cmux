@@ -267,6 +267,7 @@
         "CmuxNextWindowRules"
       ],
       "packages": [
+        "CmuxEgress",
         "CmuxVisibleRows"
       ],
       "reads": [

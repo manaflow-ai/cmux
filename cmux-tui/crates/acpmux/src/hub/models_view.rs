@@ -86,7 +86,7 @@ fn reported_json((id, name): &(String, String), catalog: &Catalog) -> Value {
     v
 }
 
-/// The reasoning levels the agent's model list names (`known_efforts`) on each row that declares
+/// The reasoning levels the agent's model list names on each row that declares
 /// none: a profile's or the catalog's own `efforts` win.
 fn add_variant_efforts(
     models: &mut [Value],
@@ -333,7 +333,6 @@ impl Hub {
         // Someone reads the lists: kept lists' deferred probes may start (`wait_kept_list_probe`).
         self.open_kept_list_probes();
         let cfg = self.config.read().await;
-        let efforts = self.known_efforts.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let refused = self.refused_models.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let probe_errors = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let catalog = self.catalog.current();
@@ -351,12 +350,18 @@ impl Hub {
                 .collect();
             let curated = curated_for(&self.catalog, name, profile);
             let live = self.live_models_for(name).filter(|l| !l.is_empty());
-            let reported: Vec<(String, String)> = match &live {
-                Some(live) => live.iter().map(|m| (m.id.clone(), m.name.clone())).collect(),
-                None => self.model_lists.acp(name).unwrap_or_default(),
+            let acp = self.model_lists.acp_list(name);
+            let live_reported;
+            let reported = match &live {
+                Some(live) => {
+                    live_reported =
+                        live.iter().map(|m| (m.id.clone(), m.name.clone())).collect::<Vec<_>>();
+                    live_reported.as_slice()
+                }
+                None => acp.as_ref().map(|list| list.models.as_slice()).unwrap_or_default(),
             };
             for entry in
-                offered(&profile.kind, curated.as_ref(), &catalog, &reported, live.is_some())
+                offered(&profile.kind, curated.as_ref(), &catalog, reported, live.is_some())
             {
                 push_or_fill(&mut models, entry);
             }
@@ -386,8 +391,8 @@ impl Hub {
                     }
                 }
             }
-            if let Some(levels) = efforts.get(name) {
-                add_variant_efforts(&mut models, levels);
+            if let Some(acp) = &acp {
+                add_variant_efforts(&mut models, &acp.efforts);
             }
             let disabled: &[String] = curated.as_ref().map_or(&[], |c| &c.disabled);
             drop_disabled(&mut models, disabled);
@@ -397,10 +402,10 @@ impl Hub {
             super::model_availability::mark_unavailable(&mut models, name, &refused);
             let top =
                 if live.is_some() || (profile.kind == HarnessKind::Acp && !reported.is_empty()) {
-                    let menu = picker_models(&current(&reported, live.as_deref()), &models);
+                    let menu = picker_models(&current(reported, live.as_deref()), &models);
                     let mut top: Vec<String> = curated
                         .as_ref()
-                        .map(|c| newer_than_menu(c, &catalog, &reported))
+                        .map(|c| newer_than_menu(c, &catalog, reported))
                         .unwrap_or_default();
                     top.retain(|id| !menu.contains(id));
                     top.extend(added);
