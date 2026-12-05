@@ -177,8 +177,10 @@ test("a small answer is filled with the folders beside the asked one, another sp
   expect(Object.keys((await src.list("src/a", 3)).dirs)).toEqual(["src/a"]);
   // With room: the ones beside it and below those. Not what is beside the folder's own top level.
   expect(Object.keys((await src.list("src/a")).dirs).sort()).toEqual(["src/a", "src/b", "src/b/inner"]);
-  // What was sent is not sent twice.
-  expect(Object.keys((await src.list("src/b")).dirs)).toEqual(["src/b"]);
+  // What was sent is not sent twice beside an asked directory: `src/b` came with `src/a`, so `src/a` asked again brings only itself.
+  expect(Object.keys((await src.list("src/a")).dirs)).toEqual(["src/a"]);
+  // Below an asked directory it is: a machine that asks for a directory holds nothing under it (it forgot it, deepest first).
+  expect(Object.keys((await src.list("src/b")).dirs).sort()).toEqual(["src/b", "src/b/inner"]);
   // A machine that starts over asks for the folder again and is told everything again.
   expect(Object.keys((await src.list("")).dirs).sort()).toEqual(["", "lib", "src", "src/a", "src/b", "src/b/inner"]);
 
@@ -483,3 +485,134 @@ test("through the bridge: a folder over the cap is projected, and only its chat'
   }
   void turn;
 }, 60_000);
+
+test("a walk of everything is a few questions: what is below a dependency folder comes with it, and a walk into several brings the rest unasked", async () => {
+  const f = join(dir, "heavy");
+  for (const app of ["one", "two", "three", "four", "five"]) {
+    for (const d of ["src", "dist/assets", "node_modules/pkg/dist", "node_modules/pkg/node_modules/dep/build"]) mkdirSync(join(f, app, d), { recursive: true });
+    writeFileSync(join(f, app, "node_modules", "pkg", "node_modules", "dep", "build", "x.js"), "x\n");
+  }
+  const src = new ProjectionSource(f);
+  // A search that keeps out of them (`rg`, `git status`) is not sent them: the top brings the apps and their sources only.
+  const top = Object.keys((await src.list("")).dirs);
+  expect(top.filter((d) => /node_modules|dist/.test(d))).toEqual([]);
+  expect(top).toContain("one/src");
+  // Asked for one, everything below it comes in the one answer, also the `dist`, `build` and `node_modules` inside it.
+  const nm = Object.keys((await src.list("one/node_modules")).dirs).sort();
+  expect(nm).toEqual(["one/node_modules", "one/node_modules/pkg", "one/node_modules/pkg/dist", "one/node_modules/pkg/node_modules", "one/node_modules/pkg/node_modules/dep", "one/node_modules/pkg/node_modules/dep/build"]);
+  // The second and third such question: this is `find` or `du`. The rest of the folder comes without being asked for.
+  await src.list("one/dist");
+  const rest = Object.keys((await src.list("two/dist")).dirs);
+  for (const d of ["two/dist/assets", "two/node_modules/pkg/node_modules/dep/build", "five/node_modules/pkg/dist", "five/dist/assets"]) expect(rest).toContain(d);
+  expect(src.stats.lists).toBe(4);
+});
+
+test("a machine holds a bounded number of entries: the directories read longest ago are forgotten deepest first, and read again when something comes back", async () => {
+  const f = join(dir, "many");
+  for (let i = 0; i < 40; i++) {
+    mkdirSync(join(f, "all", `d${i}`, "sub"), { recursive: true });
+    for (let k = 0; k < 70; k++) writeFileSync(join(f, "all", `d${i}`, "sub", `f${k}.txt`), `${i}.${k}\n`);
+  }
+  const src = new ProjectionSource(f);
+  const asked: ProjectionFetch[] = [];
+  const tree = new ProjectedTree(src.projection(), async (ask) => { asked.push(ask); if (ask.op === "list") return Response.json(await src.list(ask.path, 2000, ask.forgot)); const a = await src.answer(ask); return new Response((a as { bytes: Uint8Array<ArrayBuffer> }).bytes); }, join(dir, "cache", "many"), 1200);
+  const top = await tree.children((await tree.children(tree.root)).get("all")!);
+  // The first answer brought 2,000 entries of the 2,881: over the cap, the oldest leaves went, the top stayed.
+  expect(tree.stats.nodes).toBeLessThanOrEqual(1200);
+  expect(tree.stats.forgotten).toBeGreaterThan(0);
+  expect(top.size).toBe(40);
+  // A file held open from before its directory was forgotten still reads.
+  const d0 = await tree.children((await tree.children(top.get("d0")!)).get("sub")!);
+  const file = d0.get("f3.txt")!;
+  // Walk everything, as `find` does: every directory answers, whatever was forgotten on the way.
+  let files = 0;
+  for (const d of top.values()) for (const s of (await tree.children(d)).values()) files += (await tree.children(s)).size;
+  expect(files).toBe(2800);
+  expect(tree.stats.nodes).toBeLessThanOrEqual(1200);
+  expect(new TextDecoder().decode(await tree.read(file, 0, 10))).toBe("0.3\n");
+  // And it took a handful of questions, not one per directory.
+  expect(asked.filter((a) => a.op === "list").length).toBeLessThan(15);
+});
+
+test("a stretch of the machine agent's own work is not taken for a resume from pause", async () => {
+  const { watchResume } = await import("../apps/machine/src/boot.ts");
+  const busy = (ms: number) => {
+    for (const end = performance.now() + ms; performance.now() < end; );
+  };
+  // The process worked through the gap (its processor time moved with the clock): no resume.
+  const worked: number[] = [];
+  const stopWorked = watchResume(() => 100, (gap) => worked.push(gap), 20, () => performance.now());
+  await Bun.sleep(40);
+  busy(300);
+  await Bun.sleep(60);
+  stopWorked();
+  expect(worked).toEqual([]);
+  // The same gap with no processor time spent in it (the machine was paused): a resume.
+  const paused: number[] = [];
+  const stopPaused = watchResume(() => 100, (gap) => paused.push(gap), 20, () => 0);
+  await Bun.sleep(40);
+  busy(300);
+  await Bun.sleep(60);
+  stopPaused();
+  expect(paused.length).toBe(1);
+  expect(paused[0]).toBeGreaterThan(200);
+});
+
+test("an answer is filled in the order of the walk the machine sees: all of it depth first, or one level across", async () => {
+  const f = join(dir, "walks");
+  for (const top of ["a", "b", "c"]) for (const mid of ["x", "y"]) {
+    mkdirSync(join(f, top, mid, "deep", "er"), { recursive: true });
+    for (let k = 0; k < 5; k++) writeFileSync(join(f, top, mid, "deep", "er", `${k}.txt`), "x\n");
+  }
+  // A disk tells names in an order of its own: the walk goes in that one.
+  const told = new ProjectionSource(f);
+  const tops = (await told.list("", 3)).dirs[""]!.map((e) => e.n);
+  const mids = (await told.list(tops[0]!, 2)).dirs[tops[0]!]!.map((e) => e.n);
+  const [t0, t1, t2] = tops as [string, string, string];
+  const [m0, m1] = mids as [string, string];
+  const walked = async (walk: "deep" | "wide", path: string, budget: number) => {
+    const src = new ProjectionSource(f);
+    await src.list("", 3); // the folder itself: its three directories
+    if (path.includes("/")) await src.list(path.split("/")[0]!, 2);
+    return Object.keys((await src.list(path, budget, [], walk)).dirs);
+  };
+  // `find`: what is below the asked directory, then what the walk reaches after it. Nothing of the next one before this one is done.
+  expect(await walked("deep", t0, 12)).toEqual([t0, `${t0}/${m0}`, `${t0}/${m0}/deep`, `${t0}/${m0}/deep/er`, `${t0}/${m1}`, `${t0}/${m1}/deep`]);
+  // And on past the asked directory's end, into what comes after it and its parent.
+  const on = await walked("deep", `${t0}/${m1}`, 14);
+  expect(on.slice(0, 4)).toEqual([`${t0}/${m1}`, `${t0}/${m1}/deep`, `${t0}/${m1}/deep/er`, t1]);
+  expect(on.filter((d) => d.startsWith(`${t0}/${m0}`))).toEqual([]);
+  // `find -maxdepth 2`: the directories of the asked one's level, none of what is below them.
+  expect(await walked("wide", t0, 1000)).toEqual([t0, t1, t2]);
+  expect((await walked("wide", `${t0}/${m0}`, 1000)).length).toBe(8); // the other one beside it, then the two others and theirs
+  expect((await walked("wide", `${t0}/${m0}`, 1000)).filter((d) => d.includes("deep"))).toEqual([]);
+
+  // The answer after this one is put together before it is asked for: a walk that asks what it was expected to gets it as it is.
+  const ahead = new ProjectionSource(f);
+  await ahead.list("", 3);
+  const first = Object.keys((await ahead.list(t0, 12, [], "deep")).dirs);
+  const second = Object.keys((await ahead.list(`${t0}/${m1}/deep/er`, 12, [], "deep")).dirs);
+  expect(ahead.stats.ready).toBe(1);
+  expect(second[0]).toBe(`${t0}/${m1}/deep/er`);
+  expect(second.filter((d) => first.includes(d))).toEqual([]);
+  // One that asks something else gets that, and what was put together is not taken for sent.
+  const other = Object.keys((await ahead.list(t2, 12, [], "deep")).dirs);
+  expect(other[0]).toBe(t2);
+  expect(ahead.stats.ready).toBe(1);
+
+  // The machine's side: the order in which its file server sees directories opened says which walk it is.
+  const src = new ProjectionSource(f);
+  const tree = new ProjectedTree(src.projection(), async (ask) => Response.json(((await src.answer(ask)) as { json: ProjectionListing }).json), join(dir, "cache", "walks"));
+  const kids = async (n: Parameters<typeof tree.children>[0]) => [...(await tree.children(n)).values()].filter((k) => k.t === "d");
+  expect(tree.walk()).toBeUndefined();
+  // Down and down again: deep.
+  let at = tree.root;
+  for (let i = 0; i < 4; i++) {
+    tree.opened(at);
+    at = (await kids(at))[0]!;
+  }
+  expect(tree.walk()).toBe("deep");
+  // One level's directories one after another, each with directories in it left unopened: wide.
+  for (let round = 0; round < 3; round++) for (const top of await kids(tree.root)) for (const mid of await kids(top)) tree.opened(mid);
+  expect(tree.walk()).toBe("wide");
+});

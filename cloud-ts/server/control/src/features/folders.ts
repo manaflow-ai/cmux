@@ -10,7 +10,7 @@ import type {
   ProjectionErrorCode,
   ProjectionFetch,
 } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_MAX_BYTES, FOLDER_NS, PROJECTION_FETCH_MS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_MAX_BYTES, FOLDER_NS, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx } from "./types.ts";
 
@@ -215,7 +215,11 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
           const b = (await req.json().catch(() => ({}))) as Partial<ProjectionFetch> & { off?: unknown; len?: unknown };
           if (!okPath(b.path)) return errno("ENOENT", 400, "bad path");
           rc.setIdleTimeout?.(Math.ceil(fetchMs / 1000) + 5);
-          if (b.op === "list") return relay(id, p, { op: "list", path: b.path });
+          if (b.op === "list") {
+            const forgot = Array.isArray((b as { forgot?: unknown }).forgot) ? ((b as { forgot: unknown[] }).forgot.filter((f) => f === "" || okPath(f)) as string[]).slice(0, PROJECTION_FORGOT_PATHS) : [];
+            const walk = (b as { walk?: unknown }).walk;
+            return relay(id, p, { op: "list", path: b.path, ...(forgot.length ? { forgot } : {}), ...(walk === "deep" || walk === "wide" ? { walk } : {}) });
+          }
           if (b.op === "read" && Number.isSafeInteger(b.off) && Number.isSafeInteger(b.len) && (b.off as number) >= 0 && (b.len as number) >= 0)
             return relay(id, p, { op: "read", path: b.path, off: b.off as number, len: Math.min(b.len as number, PROJECTION_READ_BYTES) });
           return errno("EIO", 400, "bad fetch");

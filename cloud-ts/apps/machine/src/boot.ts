@@ -97,17 +97,25 @@ export function watchBootFile(file: string, onFile: (id: Identity, raw: string) 
  * or it is a clone waking from a memory snapshot. One timer; it compares both clocks, since a
  * resume may move either. `limitMs()` is how long a gap must be to count (shorter while parked,
  * when a resume is expected and nothing else is running).
+ *
+ * A gap this process spent working is not one: a long stretch of its own work (a huge listing
+ * taken in, a collection of a big heap) holds the timer back just the same, and taking it for a
+ * resume dropped a healthy link in the middle of a walk of a projected folder.
  */
-export function watchResume(limitMs: () => number, onGap: (gapMs: number) => void, tickMs = 250) {
+export function watchResume(limitMs: () => number, onGap: (gapMs: number) => void, tickMs = 250, cpuMs = () => { const c = process.cpuUsage(); return (c.user + c.system) / 1000; }) {
   let wall = Date.now();
   let mono = performance.now();
+  let cpu = cpuMs();
   const t = setInterval(() => {
     const w = Date.now();
     const m = performance.now();
+    const c = cpuMs();
     const gap = Math.max(w - wall, m - mono) - tickMs;
+    const worked = c - cpu;
     wall = w;
     mono = m;
-    if (gap > limitMs()) onGap(gap);
+    cpu = c;
+    if (gap > limitMs() && worked < gap / 2) onGap(gap);
   }, tickMs);
   return () => clearInterval(t);
 }

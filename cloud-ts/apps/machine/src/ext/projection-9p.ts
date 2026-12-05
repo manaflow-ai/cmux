@@ -37,6 +37,8 @@ export type P9Tree = {
   read(file: P9Node, off: number, len: number): Promise<Uint8Array>;
   /** A name the listing does not have as spelled, found another way (a disk that ignores case). */
   fold?(dir: P9Node, name: string): P9Node | undefined;
+  /** A directory was opened to be read from its start (a walk's step). */
+  opened?(dir: P9Node): void;
 };
 
 export const ERRNO = { EPERM: 1, ENOENT: 2, EIO: 5, EBADF: 9, EACCES: 13, ENOTDIR: 20, EISDIR: 21, EINVAL: 22, EROFS: 30, EOPNOTSUPP: 95 } as const;
@@ -127,7 +129,10 @@ class Writer {
   }
   u64(x: number) {
     this.need(8);
-    this.v.setBigUint64(this.o, BigInt(Math.max(0, Math.floor(x))), true);
+    // Two halves, not a BigInt: a stat writes twenty of these, and a walk of a big tree stats every file.
+    const n = x > 0 ? Math.floor(x) : 0;
+    this.v.setUint32(this.o, n >>> 0, true);
+    this.v.setUint32(this.o + 4, Math.floor(n / 0x1_0000_0000) >>> 0, true);
     this.o += 8;
     return this;
   }
@@ -271,6 +276,7 @@ class Conn {
         const off = r.u64();
         const count = Math.min(r.u32(), this.msize - 24);
         if (node.t !== "d") throw new P9Error(ERRNO.ENOTDIR);
+        if (off === 0) this.tree.opened?.(node);
         const kids = await this.tree.children(node);
         const out = w(Math.min(count, 64 * 1024) + 16).u32(0);
         const start = out.o;

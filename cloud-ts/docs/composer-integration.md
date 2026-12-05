@@ -246,7 +246,7 @@ start card's steps and the terminal button are covered by unit tests only.
 | Attachments (images, pasted files) | works | Images and embedded files ride in the prompt; a harness that takes no images says so in the chat. A link to a file on this computer stays a mention. |
 | Chat shown as a Cloud chat (machine chip, model name, picker, tab mark) | works in tests; not seen in the app | The page reads a `cloud-v2` chat's summary and chat-list rows as a Cloud chat's running its agent (machine chip "Cloud", every "is this chat on this Mac" check, family `claude`/`codex` for the mark and mode menu), hides the app's `place` for it (the app's place is this Mac's: `headerState.ts` `setPagePlace`), names the bridge's models as the agent's ("Opus 5.5" with Claude Code's levels), and never lists the bridge as an agent. It sets the chat's acpmux icon to the agent's mark (`_acpmux/rename` `newIcon`), so the tab and sidebar draw Claude or Codex. The tab's cloud marker and its hover card (folder, model id) are drawn by the app from acpmux's summary and still read a local chat: that needs the app (see below). |
 | Wake card, "waking" line after a pause | not yet | The control plane resumes on prompt; nothing is drawn for it. |
-| Mode with no pick | works in tests | A Cloud send that picked no mode starts in the mode the Mode chip showed: Cloud's start mode for the agent (`harnessModes.ts` `cloudStartMode`: Claude Code's Auto under full access, its asking mode when new chats ask), set right after `session/new`. The bridge lists Claude Code's `auto` before any machine reports Claude's modes. Before, acpmux started the chat in its highest mode (`bypassPermissions`). |
+| Mode with no pick | works in tests | A Cloud send that picked no mode starts in the mode the Mode chip showed: Cloud's start mode for the agent (`harnessModes.ts` `cloudStartMode`: Claude Code's Bypass permissions under full access since cmux#73194 (`https://github.com/manaflow-ai/cmux/pull/73194`), its asking mode when new chats ask), set right after `session/new`. The bridge lists Claude Code's `auto` before any machine reports Claude's modes. Before, acpmux started the chat in its highest mode (`bypassPermissions`). |
 
 ## Needs from v2
 
@@ -472,9 +472,16 @@ the folder holds. `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words 
 - **Bridge** (`packages/client/src/projection.ts`, `apps/cmux-bridge/src/folders.ts`): when `prepareFolder` says
   `too_big`, the start names the folder as `projected` and posts `{ projection }` (the folder's name and its own
   stat) in place of a manifest. From then on the bridge answers two questions on its live socket (Ext `fetch`, ns
-  `folder`): `list` a directory (the answer brings the directories below it too, then the ones beside it and a few
-  levels up, nearest first, up to 20,000 entries, never one it already sent, not running ahead into
-  `node_modules`, `.git` and the like) and `read` up to 4 MiB of a file. Each answer goes back as one HTTP
+  `folder`): `list` a directory and `read` up to 4 MiB of a file. A `list` answer brings more than the asked
+  directory, up to 20,000 entries and never a directory it already sent (unless the machine says it dropped it,
+  `forgot`): with no word of how the machine is being walked, the directories below the asked one, then the ones
+  beside it and a few levels up, nearest first, not running ahead into `node_modules`, `.git` and the like (once
+  inside one, everything below it comes). In a walk (`walk: deep` for `find`, `du` or a search; `wide` for
+  `find -maxdepth N`; or three questions for dependency folders within 20 s, which is a walk of everything) the
+  answer is filled in the walk's own order from the asked directory on, and ends at the first directory that
+  does not fit: that one is the walk's next question, and its answer is put together at once, before it is
+  asked. A directory's entries are stat'ed side by side off the bridge's thread, and an answer goes as it is
+  after 1.2 s of filling, so a busy disk makes answers smaller, never a read on the machine that fails. Each answer goes back as one HTTP
   request, gzipped when that helps (listings, text). A path is plain names from the folder down; the directory that holds the
   asked name must really be inside the folder, a link is served as a link and never followed, files are opened
   with `O_NOFOLLOW`, and files whose names say they hold a credential (`.env`, keys, `.npmrc`) are left out unless
@@ -490,7 +497,13 @@ the folder holds. `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words 
   kernel as a read-only 9P2000.L file system on a unix socket (`mount -t 9p -o trans=unix,cache=loose,ro`), and
   a kernel overlay puts a folder of the machine's own on top: `~/chats/folders/<session>/<name>` is the chat's
   cwd, everything the agent writes lands in `~/.cloud-ts/projection/<id>/upper`. A directory is asked for once
-  and a file's bytes once, in 256 KiB blocks kept in sparse files on the machine's disk (a file read through gets
+  while the machine holds it: the agent keeps a bounded number of entries (`CLOUD_TS_PROJECTION_NODES`, by default
+  an eighth of the machine's memory at about 400 bytes each, 1.28 million on a 4 GB machine), and past that
+  forgets directories a walk is done with, deepest first, then ones that came ahead and were never opened (it
+  tells the computer, which sends them again). The order in which the file server sees directories opened tells
+  it how the folder is being walked, and each question says so (`walk`). `stats.json` beside the mounts says what
+  the projection did (questions, time in them, entries held and forgotten, the agent's longest stall and memory).
+  A file's bytes are asked for once, in 256 KiB blocks kept in sparse files on the machine's disk (a file read through gets
   more ahead of it each time, a read in the middle of a pack only its own blocks; the second file read in a
   directory brings that directory's other small files); the kernel keeps the names, stats and pages it has seen.
   On a computer whose disk ignores case, a name is also found by another spelling of its case. The machine sets git's `core.checkStat=minimal` and `core.trustctime=false`, so a
@@ -501,7 +514,8 @@ the folder holds. `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words 
   made on this computer after the machine listed a directory or read a file is not seen there. Nothing is
   uploaded to a store, so the folder reads only while a bridge of this computer runs. Each read the machine does not hold yet is a round
   trip through the control plane, at the speed of the link (a first `git status` in a large clone takes tens of
-  seconds, a commit there longer). A checkout that is a git worktree of a repository outside the folder has no
+  seconds, a commit there longer). A walk of every file goes at the speed this computer's disk lists them (a
+  folder of two million files takes minutes), and the machine's kernel keeps every name it saw. A checkout that is a git worktree of a repository outside the folder has no
   repository on the machine.
 
 ## At merge

@@ -51,7 +51,23 @@ export type ProjectedEntry = { n: string; t: "f" | "d" | "l"; m: number; s: numb
 /** `fold`: the computer's disk takes names without regard to case, so a name is also found by another spelling of its case. */
 export type FolderProjection = { v: 1; name: string; root: ProjectedEntry; fold?: boolean };
 
-export type ProjectionFetch = { op: "list"; path: string } | { op: "read"; path: string; off: number; len: number };
+/** The most paths one question names in `forgot`; a machine that dropped more says `[""]` (everything). */
+export const PROJECTION_FORGOT_PATHS = 2000;
+
+/**
+ * `forgot`: directories an earlier answer brought unasked that the machine dropped before it
+ * opened them (it holds a bounded number of entries); the computer forgets it sent them, so a
+ * later answer brings them again. `[""]`: all of them.
+ */
+/**
+ * How the machine is being walked, as its own file server sees directories opened: `deep`, each
+ * directory and then the ones in it (`find`, `du`, a search); `wide`, directories of one level
+ * with the ones below left alone (`find -maxdepth 2`). The computer fills an answer with
+ * what such a walk opens next.
+ */
+export type ProjectionWalk = "deep" | "wide";
+
+export type ProjectionFetch = { op: "list"; path: string; forgot?: string[]; walk?: ProjectionWalk } | { op: "read"; path: string; off: number; len: number };
 /** The Ext `fetch` body the computer gets. */
 export type ProjectionAsk = ProjectionFetch & { req: string; id: string };
 /** A `list` answer: the asked directory, and as many directories near it as fit (below it, then beside it, then further up), each by its path from the folder ("" for the folder). */

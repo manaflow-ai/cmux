@@ -1,9 +1,10 @@
-import { spawnSync } from "node:child_process";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, readlinkSync, realpathSync, type Stats } from "node:fs";
+import { execFile } from "node:child_process";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readlinkSync, realpathSync, type Stats } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
-import type { FolderProjection, ProjectedEntry, ProjectionAsk, ProjectionErrorCode, ProjectionFetch, ProjectionListing } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_NS, PROJECTION_LIST_ENTRIES, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import type { FolderProjection, ProjectedEntry, ProjectionAsk, ProjectionErrorCode, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_NS, PROJECTION_FORGOT_PATHS, PROJECTION_LIST_ENTRIES, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
 import type { CloudClient, LiveSocket } from "./index.ts";
 
 // This computer's half of a projected folder (protocol/src/ext/folder.ts): a folder too big to
@@ -40,7 +41,12 @@ export function projectionHides(name: string): boolean {
   return [".npmrc", ".netrc", ".pypirc", "credentials", "credentials.json", ".git-credentials", "secrets.json"].includes(n);
 }
 
-/** Directories a listing does not run ahead into (they are listed when the machine opens them). */
+/**
+ * Directories a listing does not run ahead into: they are listed when the machine opens them.
+ * Once the machine is inside one (it asked for it, or for something below it), everything below
+ * comes along like anywhere else: a `dist` or a `node_modules` nested in `node_modules` is not
+ * one more question each.
+ */
 const HEAVY = new Set(["node_modules", ".git", "target", "dist", "build", "out", ".next", ".turbo", ".cache", "DerivedData", "Pods", ".build", ".venv", "venv", "__pycache__", ".gradle"]);
 
 function entryOf(name: string, st: Stats, dir: string): ProjectedEntry | null {
@@ -63,12 +69,24 @@ const badPart = (p: string) => !p || p === "." || p === ".." || p.includes("\0")
 /** One folder of this computer, as a machine may read it. */
 /** How many levels above an asked directory a listing answer looks for more to bring along. */
 const CLIMB = 4;
+/** Stats of one directory's entries in flight at once, and directories listed side by side in one answer. */
+const STAT_PARALLEL = 256;
+const DIR_PARALLEL = 16;
+/** Directories remembered as sent; past this the memory starts over (a later answer may then carry one twice). */
+const SENT_MAX = 400_000;
+/** This many questions for such directories within this long: the machine is walking everything. */
+const SCAN_ASKS = 3;
+const SCAN_MS = 20_000;
+/** How long an answer is filled past the asked directory before it goes as it is. */
+const PROJECTION_FILL_MS = 1200;
+type Filled = { dirs: Record<string, ProjectedEntry[]>; next?: string };
+const inHeavy = (rel: string) => rel.split("/").some((p) => HEAVY.has(p));
 
 export class ProjectionSource {
   readonly root: string;
   readonly name: string;
   /** Counted for the log: listings, directories listed, reads, bytes read. */
-  readonly stats = { lists: 0, dirs: 0, reads: 0, bytes: 0, refused: 0 };
+  readonly stats = { lists: 0, dirs: 0, reads: 0, bytes: 0, refused: 0, ready: 0 };
   /** Credential-named files that were listed after all, by full path: git tracks them. */
   private readonly shown = new Set<string>();
 
@@ -125,32 +143,39 @@ export class ProjectionSource {
   }
 
   /** Whether git tracks `name` in `dir` (asked only for the few names that look like credentials). */
-  private tracked(dir: string, name: string): boolean {
-    if (name.toLowerCase() === ".ds_store") return false;
-    const r = spawnSync("git", ["-C", dir, "ls-files", "--error-unmatch", "--", name], { stdio: "ignore", timeout: 3000 });
-    return r.status === 0;
+  private tracked(dir: string, name: string): Promise<boolean> {
+    if (name.toLowerCase() === ".ds_store") return Promise.resolve(false);
+    return new Promise((done) => execFile("git", ["-C", dir, "ls-files", "--error-unmatch", "--", name], { timeout: 3000 }, (err) => done(!err)));
   }
 
-  private listOne(full: string): ProjectedEntry[] {
+  /**
+   * One directory's entries. The stats run side by side off this thread: one after another on
+   * it, a walk of a big tree spent nearly all its time here (and the bridge's other work waited).
+   */
+  private async listOne(full: string): Promise<ProjectedEntry[]> {
     let names: string[];
     try {
-      names = readdirSync(full);
+      names = await readdir(full);
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       throw new ProjectionError(code === "ENOENT" ? "ENOENT" : code === "ENOTDIR" ? "ENOTDIR" : code === "EACCES" || code === "EPERM" ? "EACCES" : "EIO");
     }
-    const out: ProjectedEntry[] = [];
-    for (const n of names) {
-      if (n.includes("\0")) continue;
+    const one = async (n: string): Promise<ProjectedEntry | null> => {
+      if (n.includes("\0")) return null;
       try {
-        const st = lstatSync(join(full, n));
+        const st = await lstat(join(full, n));
         if (projectionHides(n)) {
-          if (st.isDirectory() || !this.tracked(full, n)) continue;
+          if (st.isDirectory() || !(await this.tracked(full, n))) return null;
           this.shown.add(join(full, n));
         }
-        const e = entryOf(n, st, full);
-        if (e) out.push(e);
-      } catch {}
+        return entryOf(n, st, full);
+      } catch {
+        return null;
+      }
+    };
+    const out: ProjectedEntry[] = [];
+    for (let i = 0; i < names.length; i += STAT_PARALLEL) {
+      for (const e of await Promise.all(names.slice(i, i + STAT_PARALLEL).map(one))) if (e) out.push(e);
     }
     return out;
   }
@@ -161,53 +186,177 @@ export class ProjectionSource {
    * passes through it to the ones below without reading it again.
    */
   private readonly sent = new Map<string, string[]>();
+  /** When the machine last asked for directories a listing does not run ahead into. */
+  private readonly heavyAsks: number[] = [];
+
+  /** The answer to the question a walk asks next, being put together before it is asked. */
+  private ready: { path: string; budget: number; walk: ProjectionWalk | undefined; ctl: { stop: boolean }; result: Promise<Filled> } | null = null;
 
   /**
-   * `path`'s entries, then as many more directories as `budget` entries allow, nearest first:
-   * the directories below it, then the ones beside it and below those, then beside its parent,
-   * a few levels up. A walk of a tree (`find`, `git status`, a search) asks a few times, not
-   * once per directory. A directory an earlier answer carried is not sent again unless it is
-   * the one asked for; one that would pass the budget waits to be asked for.
+   * `path`'s entries, then as many more directories as `budget` entries allow: what the machine
+   * reads next. With no word of how it is walked, the nearest first: the directories below the
+   * asked one, then the ones beside it and below those, then beside its parent, a few levels up.
+   * In a walk (`walk`, or one that goes into dependency folders one after another), in the walk's
+   * own order from the asked directory on, and the answer after this one is started at once, so
+   * it is ready when the walk asks. A walk of a tree asks a few times, not once per directory.
+   *
+   * A directory an earlier answer carried is not sent again unless it is the one asked for or
+   * is below it; one that would pass the budget waits to be asked for. Past `fillMs` the answer
+   * goes as it is: a slow disk here makes answers smaller, never a read on the machine that fails.
    */
-  async list(path: string, budget = PROJECTION_LIST_ENTRIES): Promise<ProjectionListing> {
+  async list(path: string, budget = PROJECTION_LIST_ENTRIES, forgot: string[] = [], walk?: ProjectionWalk, fillMs = PROJECTION_FILL_MS): Promise<ProjectionListing> {
+    // What the machine dropped unopened is not "sent" any more: it comes again with what is near it.
+    for (const f of forgot.slice(0, PROJECTION_FORGOT_PATHS)) {
+      if (f === "") this.sent.clear();
+      else if (typeof f === "string") this.sent.delete(f);
+    }
     const at = this.locate(path);
     const st = lstatSync(at.full, { throwIfNoEntry: false });
     if (!st) throw new ProjectionError("ENOENT");
     if (!st.isDirectory()) throw new ProjectionError("ENOTDIR");
     this.stats.lists++;
-    // The folder itself is what a machine asks first: one that asks again starts over (it restarted), knowing nothing.
-    if (path === "") this.sent.clear();
+    // A walk that goes into such directories one after another is a walk of everything (`find`, `du`,
+    // a count of files): for as long as it lasts they come along unasked too. A search that skips
+    // them (`rg`, `git status`) never asks for one, and is not sent them.
+    const now = Date.now();
+    if (HEAVY.has(at.name)) this.heavyAsks.push(now);
+    while (this.heavyAsks.length && now - this.heavyAsks[0]! > SCAN_MS) this.heavyAsks.shift();
+    const scan = this.heavyAsks.length >= SCAN_ASKS;
+
+    const r = this.ready;
+    this.ready = null;
+    let out: Filled | undefined;
+    if (r && r.path === path && r.budget === budget && r.walk === walk && !forgot.length) {
+      // The walk asked what it was expected to: the answer is here, or on its way.
+      const timer = setTimeout(() => (r.ctl.stop = true), fillMs);
+      try {
+        out = await r.result;
+        this.stats.ready++;
+      } finally {
+        clearTimeout(timer);
+      }
+    } else {
+      if (r) {
+        // It asked something else: what was put together was never sent.
+        r.ctl.stop = true;
+        void r.result.then((o) => { for (const k of Object.keys(o.dirs)) this.sent.delete(k); }, () => {}); // prettier-ignore
+      }
+      // The folder itself is what a machine asks first: one that asks again starts over (it restarted), knowing nothing.
+      if (path === "") this.sent.clear();
+      if (this.sent.size > SENT_MAX) this.sent.clear();
+      out = await this.fill(path, budget, walk, scan, { stop: false }, fillMs);
+    }
+    if (out.next !== undefined) {
+      const ctl = { stop: false };
+      const result = this.fill(out.next, budget, walk, scan, ctl);
+      result.catch(() => {});
+      this.ready = { path: out.next, budget, walk, ctl, result };
+    }
+    return { dirs: out.dirs };
+  }
+
+  /** One answer's directories; `next`: the directory a walk in order asks for after them. */
+  private async fill(path: string, budget: number, walk: ProjectionWalk | undefined, scan: boolean, ctl: { stop: boolean }, fillMs?: number): Promise<Filled> {
     const dirs: Record<string, ProjectedEntry[]> = {};
     let count = 0;
-    let sinceYield = 0;
+    const started = performance.now();
+    const over = () => count > 0 && (ctl.stop || (fillMs !== undefined && performance.now() - started > fillMs));
     const full = (rel: string) => (rel ? join(this.root, ...rel.split("/")) : this.root);
-    /** Breadth-first from `queue`; false once the budget is spent. */
-    const sweep = async (queue: string[]): Promise<boolean> => {
-      for (let i = 0; i < queue.length; i++) {
-        const rel = queue[i]!;
-        let kids = rel === path ? undefined : this.sent.get(rel);
-        if (!kids) {
-          let entries: ProjectedEntry[];
-          try {
-            entries = this.listOne(full(rel));
-          } catch (e) {
+    const into = (rel: string) => scan || inHeavy(rel);
+    const under = path === "" ? () => true : (rel: string) => rel === path || rel.startsWith(`${path}/`);
+    const child = (rel: string, n: string) => (rel ? `${rel}/${n}` : n);
+    /**
+     * `rel`'s entries: null when the machine has them (an earlier answer carried them), undefined
+     * when it cannot be read (it is listed, and fails, when the machine opens it). The machine
+     * holds nothing under a directory it asks for (it forgets a directory's entries only after
+     * all that is below them), so under the asked one what was sent before is read and sent again.
+     */
+    const read = (rel: string): Promise<ProjectedEntry[] | null | undefined> =>
+      !under(rel) && this.sent.has(rel)
+        ? Promise.resolve(null)
+        : this.listOne(full(rel)).catch((e) => {
             if (rel === path) throw e;
-            continue; // a directory that cannot be read is listed (and fails) when the machine opens it
-          }
-          if (rel !== path && count + entries.length > budget) continue;
-          dirs[rel] = entries;
-          kids = entries.filter((e) => e.t === "d" && !HEAVY.has(e.n)).map((e) => e.n);
-          this.sent.set(rel, kids);
-          count += entries.length;
-          this.stats.dirs++;
-          if (count >= budget) return false;
-          // A big answer is thousands of stats: the bridge's other work (the chat's stream) gets a turn.
-          if ((sinceYield += entries.length) > 1500) {
-            sinceYield = 0;
-            await new Promise((r) => setImmediate(r));
-          }
+            return undefined;
+          });
+    /** Put `rel` in the answer; its directories to look into, or false when it does not fit. */
+    const put = (rel: string, entries: ProjectedEntry[] | null | undefined): string[] | false => {
+      let kids = entries === null ? this.sent.get(rel) : undefined;
+      if (entries) {
+        if (rel !== path && count + entries.length > budget) return false;
+        dirs[rel] = entries;
+        kids = entries.filter((e) => e.t === "d").map((e) => e.n);
+        this.sent.set(rel, kids);
+        count += entries.length;
+        this.stats.dirs++;
+      }
+      const deep = into(rel);
+      return (kids ?? []).filter((n) => deep || !HEAVY.has(n)).map((n) => child(rel, n));
+    };
+    /** The directories in `up`, as the machine was told them (it holds every directory above one it asks for). */
+    const kidsOf = async (up: string): Promise<string[]> => {
+      let kids = this.sent.get(up);
+      if (!kids) {
+        kids = (await readdir(full(up), { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory() && !projectionHides(e.name)).map((e) => e.name);
+        this.sent.set(up, kids);
+      }
+      return kids;
+    };
+
+    if (walk ? true : scan) {
+      // A walk goes depth first, in the order the names were told: the answer goes on from the
+      // asked directory the same way, through what comes after it, up to the folder itself. What
+      // it brings is what the walk reads next, not the top of every other subtree, and it ends
+      // at the first directory that does not fit: that one is what the walk asks for next. A walk
+      // that leaves alone what is below a level (`wide`) is brought that level and what is above it.
+      const depth = (rel: string) => (rel ? rel.split("/").length : 0);
+      const limit = walk === "wide" ? depth(path) : Infinity;
+      // The next few directories are read side by side while the one before them is put in.
+      const early = new Map<string, Promise<ProjectedEntry[] | null | undefined>>();
+      const get = (rel: string) => {
+        let p = early.get(rel);
+        if (!p) {
+          p = read(rel);
+          p.catch(() => {});
+          early.set(rel, p);
         }
-        for (const n of kids) queue.push(rel ? `${rel}/${n}` : n);
+        return p;
+      };
+      let stack = [path];
+      for (let at = path; ; ) {
+        while (stack.length) {
+          const top = stack[stack.length - 1]!;
+          if (over()) return { dirs, next: top };
+          for (let i = stack.length - 1; i >= Math.max(0, stack.length - DIR_PARALLEL); i--) get(stack[i]!);
+          const kids = put(top, await get(top));
+          if (kids === false) return { dirs, next: top };
+          stack.pop();
+          early.delete(top);
+          if (depth(top) < limit) for (let j = kids.length - 1; j >= 0; j--) stack.push(kids[j]!);
+          if (count >= budget && stack.length) return { dirs, next: stack[stack.length - 1]! };
+        }
+        if (at === "") return { dirs };
+        const up = at.includes("/") ? at.slice(0, at.lastIndexOf("/")) : "";
+        const kids = await kidsOf(up);
+        const deep = into(up);
+        const after = kids.slice(kids.indexOf(at.slice(up ? up.length + 1 : 0)) + 1).filter((n) => deep || !HEAVY.has(n));
+        stack = after.map((n) => child(up, n)).reverse();
+        at = up;
+      }
+    }
+
+    /** Breadth-first from `queue`, a few directories side by side; false once the budget or the time is spent. */
+    const sweep = async (queue: string[]): Promise<boolean> => {
+      for (let i = 0; i < queue.length; ) {
+        if (over()) return false;
+        const batch = queue.slice(i, i + (queue[i] === path ? 1 : DIR_PARALLEL));
+        i += batch.length;
+        const listed = await Promise.all(batch.map(read));
+        for (let k = 0; k < batch.length; k++) {
+          const kids = put(batch[k]!, listed[k]);
+          if (kids === false) continue; // a smaller one further on may still fit
+          for (const n of kids) queue.push(n);
+          if (count >= budget) return false;
+        }
       }
       return true;
     };
@@ -217,9 +366,9 @@ export class ProjectionSource {
     let up = path;
     for (let level = 0; level < CLIMB && up.includes("/"); level++) {
       up = up.slice(0, up.lastIndexOf("/"));
-      const kids = this.sent.get(up);
-      if (!kids) break; // the machine does not have it, so it could not place what is below it
-      if (!(await sweep(kids.map((n) => `${up}/${n}`)))) break;
+      const deep = into(up);
+      const base = up;
+      if (!(await sweep((await kidsOf(up)).filter((n) => deep || !HEAVY.has(n)).map((n) => child(base, n))))) break;
     }
     return { dirs };
   }
@@ -257,7 +406,7 @@ export class ProjectionSource {
   }
 
   async answer(ask: ProjectionFetch): Promise<{ json: ProjectionListing } | { bytes: Uint8Array }> {
-    if (ask.op === "list") return { json: await this.list(ask.path) };
+    if (ask.op === "list") return { json: await this.list(ask.path, undefined, Array.isArray(ask.forgot) ? ask.forgot : [], ask.walk) };
     if (ask.op === "read") return { bytes: this.read(ask.path, ask.off, ask.len) };
     throw new ProjectionError("EIO");
   }
@@ -286,7 +435,7 @@ export function serveProjections(client: CloudClient, o: { log?: (line: string) 
     if (socket && sources.size) socket.send({ op: "ext", ns: FOLDER_NS, type: "serve", body: { ids: [...sources.keys()] } });
     // What each folder was asked for since the last line, for the log.
     for (const [id, src] of sources) {
-      const line = `${src.stats.lists} listings (${src.stats.dirs} directories), ${src.stats.reads} reads (${src.stats.bytes} bytes), ${src.stats.refused} refused`;
+      const line = `${src.stats.lists} listings (${src.stats.dirs} directories, ${src.stats.ready} ready before asked), ${src.stats.reads} reads (${src.stats.bytes} bytes), ${src.stats.refused} refused`;
       if (said.get(id) !== line && src.stats.lists + src.stats.reads > 0) o.log?.(`projection ${src.name} ${id}: ${line}`);
       said.set(id, line);
     }

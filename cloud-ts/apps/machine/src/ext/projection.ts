@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
-import { userInfo } from "node:os";
+import { closeSync, mkdirSync, openSync, readSync, writeFileSync, writeSync } from "node:fs";
+import { totalmem, userInfo } from "node:os";
 import { join } from "node:path";
-import type { FolderProjection, MachineFolderProjectRequest, MachineFolderRestoreResponse, ProjectedEntry, ProjectionFetch, ProjectionListing } from "@cloud-ts/protocol/ext/folder";
-import { PROJECTION_FETCH_MS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import type { FolderProjection, MachineFolderProjectRequest, MachineFolderRestoreResponse, ProjectedEntry, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
+import { PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
 import { controlIdentity } from "../identity.ts";
 import { ERRNO, P9Error, type P9Node, type P9Server, type P9Tree, serveP9 } from "./projection-9p.ts";
 import type { MachineApi } from "./types.ts";
@@ -35,8 +35,17 @@ const EARLY_MAX = 20_000;
 const AHEAD_FILE_BYTES = 256 * 1024;
 const AHEAD_DIR_BYTES = 8 * 1024 * 1024;
 
+/**
+ * Entries of the folder held in memory at most (`CLOUD_TS_PROJECTION_NODES`; otherwise by the machine's
+ * memory, about an eighth of it). A walk of a folder of millions of files (`find`, `du`) passes
+ * every one of them through here: past this, the directories read longest ago are forgotten,
+ * deepest first, and asked of the computer again if something comes back to them.
+ */
+export const nodeCap = (env: Record<string, string | undefined> = process.env, mem = totalmem()) =>
+  Math.max(1000, Number(env.CLOUD_TS_PROJECTION_NODES) || Math.min(4_000_000, Math.max(200_000, Math.floor(mem / 8 / 400))));
+
 /** `blocks`: the pieces of the file this machine holds (in the cache file named by its ino). */
-type Node = P9Node & { parent: Node | null; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number };
+type Node = P9Node & { parent: Node | null; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean };
 export type Fetcher = (ask: ProjectionFetch) => Promise<Response>;
 
 const errnoOf = (code: unknown) => (typeof code === "string" && code in ERRNO ? ERRNO[code as keyof typeof ERRNO] : ERRNO.EIO);
@@ -48,7 +57,9 @@ export class ProjectedTree implements P9Tree {
   private fetching = new Map<string, Promise<void>>();
   private running = 0;
   private waiters: (() => void)[] = [];
-  readonly stats = { lists: 0, reads: 0, bytes: 0, failed: 0, ahead: 0 };
+  readonly stats = { lists: 0, listMs: 0, reads: 0, bytes: 0, failed: 0, ahead: 0, nodes: 0, forgotten: 0 };
+  /** Directories whose entries are held, the one used longest ago first. */
+  private readonly held = new Map<Node, true>();
   private readonly folds: boolean;
 
   constructor(
@@ -56,6 +67,7 @@ export class ProjectedTree implements P9Tree {
     private readonly fetcher: Fetcher,
     /** Where fetched bytes are kept. */
     private readonly cacheDir: string,
+    readonly cap = nodeCap(),
   ) {
     this.root = this.node(p.root, null);
     this.folds = p.fold === true;
@@ -112,6 +124,10 @@ export class ProjectedTree implements P9Tree {
       kids.set(e.n, this.node(e, dir));
     }
     dir.kids = kids;
+    dir.lower = undefined;
+    this.stats.nodes += kids.size;
+    this.held.set(dir, true);
+    if (dir.parent) dir.parent.listedKids = (dir.parent.listedKids ?? 0) + 1;
     // Listings that came before this one, for directories in it: they have their place now.
     if (this.early.size) {
       const base = this.pathOf(dir);
@@ -125,6 +141,93 @@ export class ProjectedTree implements P9Tree {
       }
     }
     return kids;
+  }
+
+  /**
+   * Past the cap: forget directories' entries until a fifth of the cap is free. Only a directory with nothing held below it goes (so nothing held is ever out of reach
+   * of the folder's top), which empties a subtree from its leaves up over a few passes. What
+   * the kernel still holds of a forgotten directory keeps working: its files read from the
+   * blocks kept on disk, and opening it asks the computer again.
+   */
+  private forget(keep: Node) {
+    if (this.stats.nodes <= Math.max(this.cap, this.full)) return;
+    const target = this.cap * 0.8;
+    // Listings waiting for a parent that has not come are not counted: at the cap they go first.
+    if (this.early.size > 500) this.early.clear();
+    const drop = (d: Node) => {
+      this.stats.nodes -= d.kids!.size;
+      this.stats.forgotten++;
+      d.kids = undefined;
+      d.lower = undefined;
+      d.dirs = undefined;
+      d.swept = false;
+      d.readHere = 0;
+      // Never opened: the computer thinks it is here. The next question says it is not.
+      if (!d.opened) this.forgotAhead.push(this.pathOf(d));
+      d.opened = false;
+      this.held.delete(d);
+      if (d.parent?.listedKids) d.parent.listedKids--;
+    };
+    const free = (d: Node) => d !== keep && d !== this.root && !d.listedKids && !this.listing.has(d) && d.kids !== undefined;
+    // First what was opened, longest ago first: a walk is done with it. A directory goes only after
+    // the ones in it, so a second look takes what the first one freed.
+    for (let pass = 0; pass < 2 && this.stats.nodes > target; pass++) {
+      for (const d of this.held.keys()) {
+        if (this.stats.nodes <= target) break;
+        if (d.opened && free(d)) drop(d);
+      }
+    }
+    // Then what came ahead of a walk and was never opened, the last to come first: it is the furthest from where the walk is.
+    if (this.stats.nodes > target) {
+      const ahead = [...this.held.keys()];
+      for (let i = ahead.length - 1; i >= 0 && this.stats.nodes > target; i--) if (free(ahead[i]!)) drop(ahead[i]!);
+    }
+    this.full = this.stats.nodes > this.cap ? this.stats.nodes + Math.ceil(this.cap / 20) : 0;
+  }
+
+  private lastOpened: Node | null = null;
+  /** Above zero: directories are opened and then the ones in them. Below: the ones in them are left alone. */
+  private depthLean = 0;
+
+  /** The file server's word that `dir` is being read from its start: how the folder is being walked shows in the order. */
+  opened(dir: P9Node) {
+    const d = dir as Node;
+    const last = this.lastOpened;
+    if (last === d) return;
+    this.lastOpened = d;
+    if (!last) return;
+    if (d.parent === last) this.depthLean = Math.min(6, this.depthLean + 1);
+    else if (last.kids && this.hasDirs(last) && !this.below(d, last)) this.depthLean = Math.max(-6, this.depthLean - 1);
+  }
+
+  private hasDirs(d: Node): boolean {
+    if (d.dirs === undefined) {
+      d.dirs = false;
+      for (const k of d.kids!.values()) if (k.t === "d") { d.dirs = true; break; } // prettier-ignore
+    }
+    return d.dirs;
+  }
+
+  private below(d: Node, top: Node): boolean {
+    for (let at: Node | null = d.parent; at; at = at.parent) if (at === top) return true;
+    return false;
+  }
+
+  /** How the folder is being walked, once the order of opens says so. */
+  walk(): ProjectionWalk | undefined {
+    return this.depthLean >= 2 ? "deep" : this.depthLean <= -2 ? "wide" : undefined;
+  }
+
+  /** Directories dropped before they were opened, to tell the computer with the next question. */
+  private forgotAhead: string[] = [];
+
+  /** Nothing could be forgotten at this many entries (all of it is above something held): not tried again until there are more. */
+  private full = 0;
+
+  /** `dir` was just used: it is the last to be forgotten. */
+  private touch(dir: Node) {
+    dir.opened = true;
+    if (this.held.delete(dir)) this.held.set(dir, true);
   }
 
   /**
@@ -148,16 +251,27 @@ export class ProjectedTree implements P9Tree {
 
   children(dir: P9Node): Promise<Map<string, P9Node>> {
     const d = dir as Node;
-    if (d.kids) return Promise.resolve(d.kids);
+    if (d.kids) {
+      this.touch(d);
+      return Promise.resolve(d.kids);
+    }
     let p = this.listing.get(d);
     if (!p) {
       const path = this.pathOf(d);
       p = (async () => {
         this.stats.lists++;
-        const r = (await (await this.ask({ op: "list", path })).json()) as ProjectionListing;
+        const dropped = this.forgotAhead;
+        this.forgotAhead = [];
+        // More than one question may name: the rest are asked for one by one when a walk reaches them.
+        const forgot = dropped.slice(0, PROJECTION_FORGOT_PATHS);
+        const walk = this.walk();
+        const t0 = performance.now();
+        const r = (await (await this.ask({ op: "list", path, ...(forgot.length ? { forgot } : {}), ...(walk ? { walk } : {}) })).json()) as ProjectionListing;
+        this.stats.listMs += Math.round(performance.now() - t0);
         const own = r?.dirs?.[path];
         if (!Array.isArray(own)) throw new P9Error(ERRNO.EIO);
         const kids = this.adopt(d, own);
+        d.opened = true;
         // Directories near it came along (below it, beside it, further up), each after its parent.
         for (const [rel, entries] of Object.entries(r.dirs)) {
           if (rel === path || !rel || !Array.isArray(entries)) continue;
@@ -166,6 +280,7 @@ export class ProjectedTree implements P9Tree {
           if (at && at.t === "d" && !at.kids && !this.listing.has(at)) this.adopt(at, entries);
           else if (!at && this.early.size < EARLY_MAX) this.early.set(rel, entries);
         }
+        this.forget(d);
         return kids;
       })();
       this.listing.set(d, p);
@@ -334,6 +449,24 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   await root(["git", "config", "--system", "gc.auto", "0"]);
   await root(["git", "config", "--system", "maintenance.auto", "false"]);
   mounted.set(b.id, { server, tree, dest, lower });
+  // What the projection did, where a person looking into a slow folder can read it (`stats.json` beside the mounts).
+  let last = "";
+  let tick = performance.now();
+  let stall = 0;
+  const watch = setInterval(() => {
+    const now = performance.now();
+    stall = Math.max(stall, Math.round(now - tick - 250));
+    tick = now;
+  }, 250);
+  const report = setInterval(() => {
+    const line = JSON.stringify({ ops: server.count.ops, faults: server.count.faults, ...tree.stats, walk: tree.walk() ?? null, cap: tree.cap, stallMs: stall, rssMb: Math.round(process.memoryUsage.rss() / 1e6) });
+    if (line === last) return;
+    last = line;
+    try {
+      writeFileSync(join(base, "stats.json"), `${line}\n`);
+    } catch {}
+  }, 5000);
+  for (const t of [watch, report]) (t as { unref?: () => void }).unref?.();
   return { cwd: dest, ms: Math.round(performance.now() - t0) };
 }
 
