@@ -281,7 +281,9 @@ pub(super) fn before_ready(
         First::Flipped(commit) => Outcome::Updating(commit.clone()),
         First::OnImage(why) => Outcome::Failed(why.clone()),
     };
-    role::save_outcome(paths, &outcome, "before the first ready: ");
+    let offered_commit =
+        observation.channel_commit.as_deref().filter(|_| observation.image_behind == Some(true));
+    role::save_outcome(paths, &outcome, "before the first ready: ", offered_commit);
     record_first_ready(paths, started, observation, &first);
     first
 }
