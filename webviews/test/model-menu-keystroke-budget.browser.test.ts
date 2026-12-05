@@ -83,7 +83,8 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
       // entry off its estimate is measured and the list drawn again.
       const heights = await open.page.evaluate(() =>
         [...document.querySelectorAll('.acpmux-cols-list[role="listbox"] > *')].map(
-          (element) => `${element.getAttribute("role") ?? element.className.split(" ")[0]}:${element.getBoundingClientRect().height}`,
+          (element) =>
+            `${element.getAttribute("role") ?? element.className.split(" ")[0]}:${element.getBoundingClientRect().height}`,
         ),
       );
       console.log(`model-menu "o": drawn heights ${[...new Set(heights)].join(" ")}`);
@@ -150,7 +151,7 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
         console.log(
           `model-menu ${keys.join(" ")}, total ms:\n${[...total]
             .sort((a, b) => b[1] - a[1])
-            .slice(0, 30)
+            .slice(0, 60)
             .map(([name, ms]) => `  ${ms.toFixed(1)}  ${name}`)
             .join("\n")}`,
         );
@@ -181,7 +182,8 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
         cdp.on("Tracing.dataCollected", collect);
         const done = new Promise<void>((resolve) => cdp.once("Tracing.tracingComplete", () => resolve()));
         await cdp.send("Tracing.start", {
-          categories: "devtools.timeline,disabled-by-default-devtools.timeline",
+          categories:
+            "devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.stack,disabled-by-default-devtools.timeline.invalidationTracking,disabled-by-default-blink.debug",
           transferMode: "ReportEvents",
         });
         await open.page.keyboard.press(key);
@@ -207,6 +209,57 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
             return `${event.name} ${((event.dur ?? 0) / 1000).toFixed(2)} ms ${count}${forced ? ` forced by ${forced.functionName || "(anonymous)"}:${forced.lineNumber + 1}` : ""}`;
           });
         console.log(`model-menu key ${key}: ${lines.length} style/layout passes\n  ${lines.join("\n  ")}`);
+        // Why elements were restyled: each invalidation's reason and node, counted.
+        const reasons = new Map<string, number>();
+        for (const event of events) {
+          if (!event.name.endsWith("InvalidationTracking")) continue;
+          const data = (event.args?.data ?? {}) as {
+            reason?: string;
+            nodeName?: string;
+            invalidationList?: { classes?: string[]; attribute?: string; id?: string }[];
+            stackTrace?: { functionName: string }[];
+          };
+          const what = data.invalidationList
+            ?.map((each) => each.classes?.join(".") ?? each.attribute ?? each.id)
+            .join(",");
+          const label = `${event.name} ${data.reason ?? ""} ${(data.nodeName ?? "").slice(0, 60)}${what ? ` [${what}]` : ""}${data.stackTrace?.[0] ? ` by ${data.stackTrace[0].functionName || "(anonymous)"}` : ""}`;
+          reasons.set(label, (reasons.get(label) ?? 0) + 1);
+        }
+        if (reasons.size)
+          console.log(
+            `model-menu key ${key}: invalidations (count)\n  ${[...reasons]
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 25)
+              .map(([label, count]) => `${count} ${label}`)
+              .join("\n  ")}`,
+          );
+        // The selectors the key's style passes spent their time on (Chrome's selector stats).
+        type SelectorStat = { selector: string; "elapsed (us)": number; match_attempts: number; match_count: number };
+        const selectors = new Map<string, SelectorStat>();
+        for (const event of events)
+          for (const stat of ((event.args?.selector_stats as { selector_timings?: SelectorStat[] } | undefined)
+            ?.selector_timings ?? []) as SelectorStat[]) {
+            const known = selectors.get(stat.selector) ?? {
+              ...stat,
+              "elapsed (us)": 0,
+              match_attempts: 0,
+              match_count: 0,
+            };
+            known["elapsed (us)"] += stat["elapsed (us)"] || 0;
+            known.match_attempts += stat.match_attempts;
+            known.match_count += stat.match_count;
+            selectors.set(stat.selector, known);
+          }
+        const costly = [...selectors.values()].sort((a, b) => b["elapsed (us)"] - a["elapsed (us)"]).slice(0, 12);
+        if (costly.length)
+          console.log(
+            `model-menu key ${key}: costliest selectors (us, attempts, matches)\n  ${costly
+              .map(
+                (stat) =>
+                  `${stat["elapsed (us)"].toFixed(0)} ${stat.match_attempts} ${stat.match_count}  ${stat.selector.slice(0, 140)}`,
+              )
+              .join("\n  ")}`,
+          );
       }
     } finally {
       await open.close();
