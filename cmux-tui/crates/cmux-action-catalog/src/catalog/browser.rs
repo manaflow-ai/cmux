@@ -317,21 +317,6 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
-        id: "toggleReactGrab",
-        group: GROUP,
-        title: t("ActionCatalog", "action.toggleReactGrab", "Toggle React Grab"),
-        keywords: &["browser", "react", "inspect"],
-        category: "browser",
-        symbol: "hand.point.up.left",
-        surfaces: PALETTE | KEYBOARD | MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("browserPage", "view", 2).folder("options")], ..SurfacePlan::DEFAULT },
-        requires: &["browserFocused"],
-        targets: &["pane"],
-        cli_name: "browser toggle-react-grab",
-        main_menu: Some("view"),
-        ..Action::DEFAULT
-    },
-    Action {
         id: "browserLinkHints",
         group: GROUP,
         title: t("ActionCatalog", "action.browserLinkHints", "Open Link by Hint"),

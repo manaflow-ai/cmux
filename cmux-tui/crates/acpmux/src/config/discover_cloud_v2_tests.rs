@@ -5,23 +5,8 @@ fn bridge() -> Option<Vec<String>> {
 }
 
 #[test]
-fn off_unless_the_setting_or_the_switch_says_v2() {
-    assert!(!cloud_v2_on(None, None));
-    assert!(!cloud_v2_on(None, Some("v1")));
-    assert!(!cloud_v2_on(None, Some("V2")));
-    assert!(!cloud_v2_on(Some(""), None));
-    assert!(cloud_v2_on(None, Some("v2")));
-    assert!(cloud_v2_on(Some("1"), None));
-    assert!(cloud_v2_on(Some(" 1 "), Some("v1")));
-    // The switch's 0 turns it off over the setting.
-    assert!(!cloud_v2_on(Some("0"), Some("v2")));
-    assert!(cloud_v2_on(Some("yes"), Some("v2")));
-}
-
-#[test]
-fn off_discovery_is_what_it_was() {
-    // With Cloud v2 off `discover_harnesses` never calls `add_cloud_v2`; and a computer with no
-    // bridge offers nothing even when it is on.
+fn with_no_bridge_discovery_is_what_it_was() {
+    // A computer with no bridge offers no Cloud harness; nothing else changes.
     let every = |bin: &str| Some(format!("/{bin}"));
     let before = discover_harnesses_from(None, &every);
     let mut after = before.clone();
@@ -92,4 +77,18 @@ fn the_bridge_is_the_one_named_then_the_one_beside_this_binary_then_path() {
         Some(vec!["/path/cmux-cloud-v2-bridge".into()])
     );
     assert_eq!(cloud_v2_bridge(None, beside, &none, &no), None);
+}
+
+#[test]
+fn only_the_bridge_beside_this_binary_is_the_bundled_one() {
+    // A profile's own program, a script run with bun, and a bridge with arguments are not it.
+    assert!(!bundled_cloud_v2(&["/mine".into()]));
+    assert!(!bundled_cloud_v2(&["/usr/bin/bun".into(), "/opt/bridge.ts".into()]));
+    assert!(!bundled_cloud_v2(&[]));
+    let beside = self_exe().and_then(|(exe, _)| exe.parent().map(|d| d.join(CLOUD_V2_BRIDGE_BIN)));
+    if let Some(beside) = beside {
+        let program = beside.to_string_lossy().into_owned();
+        assert!(bundled_cloud_v2(std::slice::from_ref(&program)));
+        assert!(!bundled_cloud_v2(&[program, "--flag".into()]));
+    }
 }
