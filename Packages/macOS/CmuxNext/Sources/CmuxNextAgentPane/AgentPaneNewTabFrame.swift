@@ -75,7 +75,9 @@ public final class AgentPaneNewTabFrame {
     /// the points of the row over it; nil when none has the look of a page there (``look(in:size:row:)``).
     public func picture(for view: AgentPaneView, in host: NSView, size: CGSize? = nil) -> (image: NSImage, row: CGFloat)? {
         let size = size ?? host.bounds.size
-        guard let look = look(in: host, size: size, row: view.newTabRow(in: size)),
+        // The row on the host window's pixels: a cold page asks before it is in its pane (no window yet), and the
+        // main screen's scale (the row's fallback) differs from the pane window's on a mixed display setup.
+        guard let look = look(in: host, size: size, row: view.newTabRow(in: size, scale: host.window?.backingScaleFactor)),
               let image = image(size: size, appearance: host.launchImageAppearance, look: look) else { return nil }
         return (image, Self.row(over: image, in: size))
     }
@@ -264,8 +266,8 @@ extension AgentPageRedraw {
 
 extension AgentPaneView {
     /// The points of the omnibar row over this New Tab page's own area in a pane of `size` (the pane draws the row; a
-    /// picture of the page lies under it).
-    public func newTabRow(in size: CGSize) -> CGFloat {
-        max(0, size.height - topBar.contentFrame(in: NSRect(origin: .zero, size: size)).height)
+    /// picture of the page lies under it), on `scale`'s pixels (nil: this page's window's).
+    public func newTabRow(in size: CGSize, scale: CGFloat? = nil) -> CGFloat {
+        max(0, size.height - topBar.contentFrame(in: NSRect(origin: .zero, size: size), scale: scale).height)
     }
 }

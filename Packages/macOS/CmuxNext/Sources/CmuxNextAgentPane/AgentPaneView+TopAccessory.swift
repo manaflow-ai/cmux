@@ -13,15 +13,16 @@ public import CmuxNextDesignTokens
     private weak var pane: AgentPaneView?
     /// The bar the App put over the page, shown or not.
     public private(set) var view: NSView?
-    private var height: () -> CGFloat = { 0 }
+    private var height: (CGFloat?) -> CGFloat = { _ in 0 }
     /// Focus Location Bar (Cmd-L) on the page while the bar shows: the bar's field takes the keyboard.
     private var focusField: (@MainActor () -> Void)?
 
     init(pane: AgentPaneView) { self.pane = pane }
 
-    /// Puts `bar` (nil: none) over the page while the page is a New Tab page; `height` is read at
-    /// each layout, so a density change resizes the row. `focus`: Cmd-L on the page focuses the bar's field.
-    public func set(_ bar: NSView?, height: @escaping @MainActor () -> CGFloat, focus: (@MainActor () -> Void)? = nil) {
+    /// Puts `bar` (nil: none) over the page while the page is a New Tab page; `height` is read at each layout, so a
+    /// density change resizes the row, on the pixels of the scale it gets (nil: the bar's own window's, as it draws).
+    /// `focus`: Cmd-L on the page focuses the bar's field.
+    public func set(_ bar: NSView?, height: @escaping @MainActor (CGFloat?) -> CGFloat, focus: (@MainActor () -> Void)? = nil) {
         focusField = focus
         guard let pane else { return }
         if view !== bar { view?.removeFromSuperview() }
@@ -42,7 +43,7 @@ public import CmuxNextDesignTokens
     /// Whether the bar shows now: there is one and the page is a New Tab page.
     var shows: Bool { view != nil && pane?.model.newTab != nil }
 
-    private var shownHeight: CGFloat { shows ? max(0, height()) : 0 }
+    private func shownHeight(scale: CGFloat? = nil) -> CGFloat { shows ? max(0, height(scale)) : 0 }
 
     /// The pane shows its tab strip right above the bar (``ToolbarEdgeHosting/meetsTabStrip``): the bar's open card
     /// reaches up to the tabs, as a browser tab's does.
@@ -58,10 +59,11 @@ public import CmuxNextDesignTokens
         pane.evaluateScript("window.dispatchEvent(new Event('acpmux-newtab-close'))")
     }
 
-    /// Where the page draws: under the bar while it shows, else the whole pane.
-    func contentFrame(in bounds: NSRect) -> NSRect {
+    /// Where the page draws: under the bar while it shows, else the whole pane. `scale`: the bar's height on that
+    /// scale's pixels (a pane's window, for a page not in it yet), else on its own window's.
+    func contentFrame(in bounds: NSRect, scale: CGFloat? = nil) -> NSRect {
         guard let pane else { return bounds }
-        let inset = min(shownHeight, bounds.height)
+        let inset = min(shownHeight(scale: scale), bounds.height)
         guard inset > 0 else { return bounds }
         return NSRect(x: bounds.minX, y: pane.isFlipped ? bounds.minY + inset : bounds.minY,
                       width: bounds.width, height: bounds.height - inset)
@@ -93,7 +95,7 @@ public import CmuxNextDesignTokens
     func place() {
         guard let pane, let bar = view else { return }
         bar.isHidden = !shows
-        let height = shownHeight
+        let height = shownHeight()
         let frame = NSRect(x: pane.bounds.minX, y: pane.isFlipped ? pane.bounds.minY : pane.bounds.maxY - height,
                            width: pane.bounds.width, height: height)
         if bar.frame != frame { bar.frame = frame }

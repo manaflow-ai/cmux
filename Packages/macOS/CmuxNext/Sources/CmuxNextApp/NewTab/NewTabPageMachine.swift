@@ -82,7 +82,7 @@ extension AgentPaneView {
         }
         made.entry.state.profileBadge = key.isEmpty ? nil : services.cache.profileBadge?(key)
         row = made
-        topBar.set(made, height: { [weak made] in made?.chrome.toolbarRowHeight ?? 0 }, focus: { [weak made] in made?.focusLocation() })
+        topBar.set(made, height: { [weak made] scale in made?.chrome.toolbarRowHeight(scale: scale) ?? 0 }, focus: { [weak made] in made?.focusLocation() })
     }
 
     /// Clears the closed tab's identity when a New Tab page is recycled back to the spare pool.

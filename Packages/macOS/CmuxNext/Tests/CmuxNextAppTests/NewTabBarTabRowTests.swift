@@ -26,14 +26,14 @@ import Testing
     @Test func aNewTabPageWithItsBarSharesNoTabRow() throws {
         let view = try Self.page(newTab: true)
         try #require(view.tabRowToolsWidth ?? 0 > 0, "setup: the page shares the row before it has a bar")
-        view.topBar.set(NSView()) { 34 }
+        view.topBar.set(NSView()) { _ in 34 }
         #expect(view.tabRowToolsWidth == nil, "the New Tab page laid over the tab row: its bar covered the tabs")
         #expect(!view.drawsInTabRow(room: 1000))
     }
 
     @Test func aChatStillSharesTheTabRow() throws {
         let view = try Self.page(newTab: false)
-        view.topBar.set(NSView()) { 34 } // the bar shows only on a New Tab page
+        view.topBar.set(NSView()) { _ in 34 } // the bar shows only on a New Tab page
         #expect(view.tabRowToolsWidth ?? 0 > 0, "a chat's header tools left the tab row")
     }
 
@@ -42,7 +42,7 @@ import Testing
     @Test func focusLocationGoesToTheBarsField() throws {
         let view = try Self.page(newTab: true)
         var focused = 0
-        view.topBar.set(NSView(), height: { 34 }, focus: { focused += 1 })
+        view.topBar.set(NSView(), height: { _ in 34 }, focus: { focused += 1 })
         view.focusLocation()
         #expect(focused == 1, "Cmd-L skipped the New Tab page's omnibar row")
     }

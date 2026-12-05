@@ -96,7 +96,7 @@ struct ChromiumNewTabFrameTests {
     @Test func aSpareUnderItsOmnibarRowGivesItsOwnAreasPictureForItsPaneAndRow() async throws {
         let size = NSSize(width: 797, height: 603), row: CGFloat = 40
         let (view, hosting) = try await chromiumNewTabPage(size: size)
-        view.topBar.set(NSView(), height: { row })
+        view.topBar.set(NSView(), height: { _ in row })
         view.layoutSubtreeIfNeeded()
         let window = parked(view)
         defer { window.close() }

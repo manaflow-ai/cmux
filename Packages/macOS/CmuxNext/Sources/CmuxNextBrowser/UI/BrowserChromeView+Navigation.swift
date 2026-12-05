@@ -16,6 +16,9 @@ extension BrowserChromeView {
     }
     /// The toolbar row's height now (0 while it is hidden): a host that shows only the row sizes it to this.
     public var toolbarRowHeight: CGFloat { isToolbarHidden ? 0 : currentToolbarHeight }
+    /// ``toolbarRowHeight`` on `scale`'s pixels (nil: this view's window's): a row not in its window yet, measured for
+    /// the window it is about to show in.
+    public func toolbarRowHeight(scale: CGFloat?) -> CGFloat { scale.map { isToolbarHidden ? 0 : OmnibarStyle.toolbarHeight(scale: $0) } ?? toolbarRowHeight }
     /// Whether the row shows Back, Forward and Reload (``setShowsNavigation(_:animated:)``).
     public internal(set) var showsNavigation: Bool {
         get { hosted.showsNavigation }
