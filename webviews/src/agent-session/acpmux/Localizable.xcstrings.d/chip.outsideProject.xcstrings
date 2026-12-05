@@ -7,127 +7,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "خارج هذا المشروع"
+            "value" : "خارج هذا المجلد"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Izvan ovog projekta"
+            "value" : "Izvan ovog foldera"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Uden for dette projekt"
+            "value" : "Uden for denne mappe"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Außerhalb dieses Projekts"
+            "value" : "Außerhalb dieses Ordners"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Outside this project"
+            "value" : "Outside this folder"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Fuera de este proyecto"
+            "value" : "Fuera de esta carpeta"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Hors de ce projet"
+            "value" : "Hors de ce dossier"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Esterno a questo progetto"
+            "value" : "Esterno a questa cartella"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このプロジェクトの外"
+            "value" : "このフォルダの外"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "នៅក្រៅគម្រោងនេះ"
+            "value" : "នៅក្រៅថតនេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "이 프로젝트 밖"
+            "value" : "이 폴더 밖"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Utenfor dette prosjektet"
+            "value" : "Utenfor denne mappen"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Poza tym projektem"
+            "value" : "Poza tym folderem"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Fora deste projeto"
+            "value" : "Fora desta pasta"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Вне этого проекта"
+            "value" : "Вне этой папки"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "อยู่นอกโปรเจกต์นี้"
+            "value" : "อยู่นอกโฟลเดอร์นี้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Bu projenin dışında"
+            "value" : "Bu klasörün dışında"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Поза цим проєктом"
+            "value" : "Поза цією папкою"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ngoài dự án này"
+            "value" : "Ngoài thư mục này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "在此项目以外"
+            "value" : "在此文件夹以外"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "在此專案以外"
+            "value" : "在此資料夾以外"
           }
         }
       }

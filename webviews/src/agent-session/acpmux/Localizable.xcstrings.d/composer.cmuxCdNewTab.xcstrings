@@ -20,7 +20,7 @@
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Odaberite mapu u meniju mapa ispod."
+            "value" : "Odaberite folder u meniju foldera ispod."
           }
         },
         "da" : {
