@@ -9,6 +9,7 @@ import { useHeaderState } from "../header/headerState";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { MachineChipView } from "./MachineChip";
 import { machineChipActions } from "./machineChipActions";
+import type { MachineChooserLook } from "./MachineChip";
 import type { MachineChipWhere } from "./machineChipModel";
 import { offloadsOf, sessionMachineMoves } from "./sessionMachineMoves";
 
@@ -18,6 +19,7 @@ export function MachineRowMenu({
   localName,
   control,
   say,
+  chooser,
 }: {
   session: string;
   machine: MachineChipWhere;
@@ -25,6 +27,8 @@ export function MachineRowMenu({
   /// The chat's place choices and the plan's gate (useSessionInfoCloud), at the menu's foot.
   control?: SessionInfoCloudControl | undefined;
   say?: ((text: string) => void) | undefined;
+  /// The chooser's look (gallery-only alternates; `list` ships).
+  chooser?: MachineChooserLook | undefined;
 }) {
   const { place, moves, moveReasons, moveTargets } = useHeaderState();
   const offloads = useMemo(() => offloadsOf(moves), [moves]);
@@ -53,6 +57,7 @@ export function MachineRowMenu({
       targets={moveTargets}
       actions={actions}
       choices={choices}
+      chooser={chooser}
     />
   );
 }

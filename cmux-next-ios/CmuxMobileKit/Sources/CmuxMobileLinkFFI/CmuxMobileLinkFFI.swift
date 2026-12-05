@@ -2469,7 +2469,8 @@ public protocol WorkspacesListStoreProtocol: AnyObject, Sendable {
     func applyDocBatch(mac: String, batch: Data)  -> ListDocReply
     
     /**
-     * Sign-out: empties the store and its disk; the list shows nothing.
+     * Sign-out: empties the store and its disk. The list empties on the
+     * next frame (its batch deletes every section on screen). Ingest queue.
      */
     func clear() 
     
@@ -2487,6 +2488,8 @@ public protocol WorkspacesListStoreProtocol: AnyObject, Sendable {
     
     /**
      * A group's fold on this phone (`None`: a group the list has not seen).
+     * Ingest queue: it waits for a `prepare` in progress. A cell reads the
+     * fold it draws from its row (`GroupHeader.folded`).
      */
     func fold(mac: String, group: String)  -> Bool?
     
@@ -2654,7 +2657,8 @@ open func applyDocBatch(mac: String, batch: Data) -> ListDocReply  {
 }
     
     /**
-     * Sign-out: empties the store and its disk; the list shows nothing.
+     * Sign-out: empties the store and its disk. The list empties on the
+     * next frame (its batch deletes every section on screen). Ingest queue.
      */
 open func clear()  {try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_clear(
@@ -2688,6 +2692,8 @@ open func flush()  {try! rustCall() {
     
     /**
      * A group's fold on this phone (`None`: a group the list has not seen).
+     * Ingest queue: it waits for a `prepare` in progress. A cell reads the
+     * fold it draws from its row (`GroupHeader.folded`).
      */
 open func fold(mac: String, group: String) -> Bool?  {
     return try!  FfiConverterOptionBool.lift(try! rustCall() {
@@ -8204,7 +8210,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_apply_doc_batch() != 56771) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_clear() != 53529) {
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_clear() != 61196) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_current() != 46248) {
@@ -8213,7 +8219,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_flush() != 55244) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_fold() != 5860) {
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_fold() != 49882) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_load_doc() != 2826) {

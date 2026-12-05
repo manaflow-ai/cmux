@@ -50,6 +50,8 @@ mod cache;
 pub(super) mod catalog;
 #[path = "project_fit.rs"]
 mod fit;
+#[path = "project_fit_hint.rs"]
+mod fit_hint;
 #[path = "project_head.rs"]
 mod head;
 #[path = "project_plain.rs"]

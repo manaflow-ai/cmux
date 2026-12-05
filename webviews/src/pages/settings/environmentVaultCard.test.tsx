@@ -113,7 +113,9 @@ test("a daemon refusal reads as its own sentence", async () => {
   await changeValue(form.querySelector('[data-vault-field="value"]')!, "x");
   await click(form.querySelector('[data-vault="save"]')!);
   await settle();
-  expect(card(page.container)!.querySelector('[role="alert"]')!.textContent).toContain("That name can't be used");
+  expect(card(page.container)!.querySelector('[role="alert"]')!.textContent).toContain(
+    "Use letters, digits and underscores.",
+  );
   page.unmount();
 });
 

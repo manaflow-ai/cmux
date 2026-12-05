@@ -207,6 +207,12 @@ public final class SettingsStore {
     @ObservationIgnored private let defaults: UserDefaults
 
     public var transport: TransportKind { didSet { save(transport.rawValue, "transport") } }
+
+    /// The WebRTC switch flipped off while WebRTC was chosen: back to ``TransportKind/fallback``.
+    public func refreshOfferedTransport() {
+        let offered = transport.offeredOrFallback(in: defaults)
+        if offered != transport { transport = offered }
+    }
     public var appearance: AppearanceMode { didSet { save(appearance.rawValue, "appearance") } }
     /// Read by `CmuxMobileHaptics` through the same key.
     public var hapticsEnabled: Bool { didSet { save(hapticsEnabled, "hapticsEnabled") } }
@@ -223,7 +229,8 @@ public final class SettingsStore {
     public var keyClicks: Bool { didSet { save(keyClicks, "keyClicks") } }
     /// Read by the terminal composer (`CmuxMobilePreferences.terminalJumpToBottom`).
     public var terminalJumpToBottom: Bool { didSet { save(terminalJumpToBottom, "terminalJumpToBottom") } }
-    /// Read by the terminal (`CmuxMobilePreferences.predictiveEcho`) through the same key.
+    /// Read by the terminal (`CmuxMobilePreferences.predictiveEcho`) through the same key. Off by
+    /// default (``defaultPredictiveEcho``).
     public var predictiveEcho: Bool { didSet { save(predictiveEcho, "predictiveEcho") } }
     /// Settings → Browser → Open New Pages. Read by the workspace tabs
     /// (`BrowserOpenDefault.current`) through the same key when a new browser tab appears.
@@ -272,7 +279,8 @@ public final class SettingsStore {
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: "cmuxMobile.settings.\(key)") as? Bool ?? fallback }
         // A saved choice stays; an install that never chose gets WireGuard
         // (it used to get WebRTC; verify/hybrid-link.md).
-        transport = string("transport").flatMap(TransportKind.init(rawValue:)) ?? .fallback
+        // A WebRTC choice saved before v1 hid it (UnfinishedFeature.webrtcTransport) dials WireGuard.
+        transport = (string("transport").flatMap(TransportKind.init(rawValue:)) ?? .fallback).offeredOrFallback(in: defaults)
         appearance = string("appearance").flatMap(AppearanceMode.init(rawValue:)) ?? .system
         hapticsEnabled = bool("hapticsEnabled", true)
         terminalFontSize = defaults.object(forKey: "cmuxMobile.settings.terminalFontSize") as? Int ?? Self.defaultTerminalFontSize
@@ -284,7 +292,7 @@ public final class SettingsStore {
         // (CmuxMobilePreferences.terminalJumpToBottom reads the key the same way).
         terminalJumpToBottom = defaults.object(forKey: "cmuxMobile.settings.terminalJumpToBottom") == nil
             ? true : defaults.bool(forKey: "cmuxMobile.settings.terminalJumpToBottom")
-        predictiveEcho = bool("predictiveEcho", true)
+        predictiveEcho = bool("predictiveEcho", Self.defaultPredictiveEcho)
         browserOpenDefault = string("browserOpenDefault").flatMap(BrowserOpenDefault.init(rawValue:)) ?? BrowserOpenDefault.fallback
         // The earlier "Ultra mode on cellular" switch: on reads as Always.
         let ultra = string("ultra").flatMap(UltraConnection.init(rawValue:))
@@ -331,6 +339,10 @@ public final class SettingsStore {
 
     /// The terminal's built-in size (`CmuxMobilePreferences.defaultTerminalFontSize`).
     public static let defaultTerminalFontSize = 12
+
+    /// Predictive echo is off until the person turns it on (`CmuxMobilePreferences.defaultPredictiveEcho`,
+    /// which the terminal reads; this module does not link it, and a test holds the two equal).
+    public static let defaultPredictiveEcho = false
 
     private func save(_ value: Any, _ key: String) {
         defaults.set(value, forKey: "cmuxMobile.settings.\(key)")
