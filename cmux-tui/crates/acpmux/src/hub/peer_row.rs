@@ -84,6 +84,10 @@ struct Hot {
     /// Its `usageStats` as JSON text, when it carries any: what `_acpmux/usage` sends of the row
     /// (`usage_answer.rs`), read with no parse of the rest.
     usage_stats: Option<Box<str>>,
+    /// Its `lastSeq`, and whether a turn runs (`turn` set): what the read-ahead plans a round on
+    /// (`warm.rs` `plan`) with no parse of the row.
+    last_seq: Option<u64>,
+    in_turn: bool,
 }
 
 impl Hot {
@@ -124,6 +128,8 @@ impl Hot {
                 .get("usageStats")
                 .filter(|stats| !stats.is_null())
                 .map(|stats| json_text(stats).into()),
+            last_seq: number("lastSeq"),
+            in_turn: summary.get("turn").is_some_and(|turn| !turn.is_null()),
         }
     }
 }
@@ -432,6 +438,15 @@ impl PeerRow {
 
     pub fn stale(&self) -> bool {
         self.hot.stale
+    }
+
+    pub fn last_seq(&self) -> Option<u64> {
+        self.hot.last_seq
+    }
+
+    /// Whether a turn of it runs (its `turn` is set).
+    pub fn in_turn(&self) -> bool {
+        self.hot.in_turn
     }
 
     /// Whether a chat list shows it on its own (`_acpmux/sessions {topLevelOnly}`).
