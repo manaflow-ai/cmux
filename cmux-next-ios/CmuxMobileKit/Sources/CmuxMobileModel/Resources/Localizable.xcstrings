@@ -154,6 +154,48 @@
         "ko": {"stringUnit": {"state": "translated", "value": "에코 %@"}},
         "ja": {"stringUnit": {"state": "translated", "value": "エコー %@"}}
       }
+    },
+    "mobile.transport.builtIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Built-in"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Integriert"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Intégrée"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مدمج"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Integrada"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "內建"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "内置"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "기본 제공"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ビルトイン"}}
+      }
+    },
+    "mobile.transport.builtIn.recommended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Built-in (recommended)"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Integriert (empfohlen)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Intégrée (recommandée)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مدمج (موصى به)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Integrada (recomendada)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "內建（建議）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "内置（推荐）"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "기본 제공(권장)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ビルトイン（推奨）"}}
+      }
+    },
+    "mobile.transport.tailscale.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Use your tailnet through the Tailscale app. The built-in connection stays off."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nutze dein Tailnet über die Tailscale-App. Die integrierte Verbindung bleibt aus."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Utilisez votre tailnet via l’app Tailscale. La connexion intégrée reste désactivée."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "استخدم شبكة tailnet الخاصة بك عبر تطبيق Tailscale. يبقى الاتصال المدمج متوقفًا."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Usa tu tailnet a través de la app Tailscale. La conexión integrada permanece desactivada."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "透過 Tailscale App 使用你的 tailnet。內建連線保持關閉。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "通过 Tailscale App 使用你的 tailnet。内置连接保持关闭。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Tailscale 앱을 통해 tailnet을 사용합니다. 기본 제공 연결은 꺼진 상태로 유지됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Tailscale アプリ経由で tailnet を使用します。ビルトインの接続はオフのままです。"}}
+      }
     }
   },
   "version": "1.0"
