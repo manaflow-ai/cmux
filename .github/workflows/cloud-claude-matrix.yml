@@ -66,7 +66,7 @@ jobs:
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          AUTH: ${{ inputs.auth || 'sr2,subscription,api-key,team-key' }}
+          AUTH: ${{ inputs.auth || 'subscription,api-key,team-key' }}
           MODELS: ${{ inputs.models || 'opus,sonnet,haiku' }}
         run: |
           set -uo pipefail
