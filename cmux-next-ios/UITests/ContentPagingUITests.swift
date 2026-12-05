@@ -140,35 +140,56 @@ final class ContentPagingUITests: XCTestCase {
         app.terminate()
     }
 
-    /// A drag on the key row scrolls it (a key further along comes into view) and stays on the
-    /// terminal; a drag back returns it. The key it watches is the first in the row's scrolling
-    /// part, whichever the device's width shows (the 16e's row is narrower than the Pro Max's).
+    /// A drag on the key row scrolls it (other keys come into view) and stays on the terminal; a
+    /// drag back brings back keys it showed at first. Read as the keys the row's scrolling part
+    /// shows, whatever the device's width fits (the 16e's row is narrower than the Pro Max's), not
+    /// one key: how far a drag carries a scroll view is its deceleration.
     @MainActor
     private func keyRow(_ app: XCUIApplication, look: String) {
-        let scroller = app.scrollViews.containing(NSPredicate(format: "identifier BEGINSWITH 'terminal.key.'")).firstMatch
-        let first = scroller.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'terminal.key.'")).firstMatch
-        guard scroller.waitForExistence(timeout: 8), first.waitForExistence(timeout: 4) else {
+        let keyed = NSPredicate(format: "identifier BEGINSWITH 'terminal.key.'")
+        guard app.scrollViews.containing(keyed).firstMatch.waitForExistence(timeout: 8),
+              let scroller = app.scrollViews.containing(keyed).allElementsBoundByIndex.min(by: { $0.frame.height < $1.frame.height }),
+              case let before = shownKeys(scroller), let y = before.first?.midY else {
             return check(look, "key-row", false, "no key row\n\(app.debugDescription)", app)
         }
-        let key = app.buttons[first.identifier]
-        let before = key.frame
+        let start = before.map(\.id)
         mark(look, "key-row")
-        drag(app, from: 0.85, to: 0.15, y: before.midY, velocity: 600, hold: 0.3)
+        drag(app, from: 0.85, to: 0.15, y: y, velocity: 600, hold: 0.3)
         pause(1.0)
-        let after = key.exists ? key.frame : .null
-        let scrolled = after.isNull || after.minX < before.minX - 20
+        let after = shownKeys(scroller).map(\.id)
+        let scrolled = !after.isEmpty && after.first != start.first && after != start
         check(look, "key-row", isActive(app, "t-strip-zsh", title: "zsh") && scrolled,
-              state(app) + " \(first.identifier) \(Int(before.minX))->\(after.isNull ? "gone" : "\(Int(after.minX))")", app)
+              state(app) + " keys \(Self.short(start)) -> \(Self.short(after))", app)
         mark(look, "key-row-back")
         // From the row's scrolling part (its leading keys stay put).
-        drag(app, from: 0.4, to: 0.97, y: before.midY, velocity: 600, hold: 0.3)
+        drag(app, from: 0.4, to: 0.97, y: y, velocity: 600, hold: 0.3)
         pause(1.0)
-        // Back toward its start (how far a drag carries it is the scroll view's deceleration), and
-        // the drag toward the previous tab never paged there.
-        let back = key.exists ? key.frame : .null
-        let returned = !back.isNull && (after.isNull || back.minX > after.minX + 20)
+        // The drag toward the previous tab scrolled the row back, and never paged there.
+        let back = shownKeys(scroller).map(\.id)
+        let returned = back != after && !Set(back).isDisjoint(with: start)
         check(look, "key-row-back", isActive(app, "t-strip-zsh", title: "zsh") && returned,
-              state(app) + " key \(Int(before.minX))->\(after.isNull ? "gone" : "\(Int(after.minX))")->\(back.isNull ? "gone" : "\(Int(back.minX))")", app)
+              state(app) + " keys \(Self.short(after)) -> \(Self.short(back))", app)
+    }
+
+    /// The keys inside the key row's scroll view that it shows now, leading to trailing.
+    @MainActor
+    private func shownKeys(_ scroller: XCUIElement) -> [(id: String, midY: CGFloat)] {
+        guard let root = try? scroller.snapshot() else { return [] }
+        let bounds = root.frame
+        var keys: [(x: CGFloat, id: String, midY: CGFloat)] = []
+        func walk(_ node: XCUIElementSnapshot) {
+            if node.elementType == .button, node.identifier.hasPrefix("terminal.key."), node.frame.width > 1,
+               node.frame.intersection(bounds).width > node.frame.width / 2 {
+                keys.append((node.frame.minX, node.identifier, node.frame.midY))
+            }
+            node.children.forEach(walk)
+        }
+        walk(root)
+        return keys.sorted { $0.x < $1.x }.map { ($0.id, $0.midY) }
+    }
+
+    private static func short(_ ids: [String]) -> String {
+        "[" + ids.map { $0.replacingOccurrences(of: "terminal.key.", with: "") }.joined(separator: ",") + "]"
     }
 
     // MARK: Keyboard
