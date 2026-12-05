@@ -77,3 +77,21 @@ fn a_cloud_that_did_not_answer_says_why_when_it_knows() {
     );
     assert_eq!(reason(&error), Some("auto.unreachable"));
 }
+
+/// A chat whose folder's Cloud copy could not come back is not moved to the Cloud: one plain
+/// sentence naming the folder and what to do, `auto.no_way_back`, not retryable (a NIGHTLY,
+/// 2026-12-03: a git folder with no remote went, then sat "coming back" for good).
+#[test]
+fn a_folder_that_could_not_come_back_is_not_moved_to_the_cloud() {
+    let error = no_way_back(std::path::Path::new("/Users/p/scratch"));
+    assert!(
+        error.message.starts_with("This chat was not moved to the Cloud: "),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains("/Users/p/scratch"), "{}", error.message);
+    assert!(error.message.contains("It stays where it is."), "{}", error.message);
+    assert_eq!(reason(&error), Some(NO_WAY_BACK));
+    let retryable = error.data.as_ref().and_then(|data| data.get("retryable"));
+    assert_eq!(retryable, Some(&json!(false)));
+}

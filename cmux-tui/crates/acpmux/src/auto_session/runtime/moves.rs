@@ -26,6 +26,7 @@ use super::switch::answer;
 use super::tasks::{Ctx, answered, row};
 use super::{Command, Reply};
 use crate::auto_session::HolderHandle;
+use crate::auto_session::export::folder;
 use crate::rpc::RpcError;
 
 /// Where a move goes, in the person's words.
@@ -40,6 +41,22 @@ fn place(to: MoveTo) -> &'static str {
 /// code as `data.reason`.
 fn refused(reason: &str, retryable: bool, text: String) -> RpcError {
     RpcError::new(-32000, text).with_data(json!({"reason": reason, "retryable": retryable}))
+}
+
+/// Why a chat is not moved to the Cloud: its folder's copy could not come back over it
+/// (`folder::comes_back`). Moved anyway, it ran there and then sat "coming back" for good: the
+/// laptop does not lay a plain copy over the folder that is here (a NIGHTLY, 2026-12-03).
+pub(super) const NO_WAY_BACK: &str = "auto.no_way_back";
+
+/// The refusal for a chat whose folder could not come back from the Cloud.
+fn no_way_back(cwd: &std::path::Path) -> RpcError {
+    let text = format!(
+        "This chat was not moved to the Cloud: its folder {} is not a git repository whose \
+         origin has its commits, so the Cloud's copy could not come back over it. It stays \
+         where it is. Push it to a remote first, or start the chat in the Cloud.",
+        cwd.display()
+    );
+    refused(NO_WAY_BACK, false, text)
 }
 
 /// The chat has Auto off: there is nothing to move.
@@ -130,7 +147,12 @@ impl<C: AutoCloud + 'static> Loop<C> {
             // To this laptop, not to whichever of the person's laptops renewed last.
             MoveTo::Local => MoveRequest::laptop(self.ctx.me.clone()),
         };
-        let task = self.ctx.clone().move_chat(id.to_owned(), to, leave, request, reply);
+        // A chat this laptop holds goes to the Cloud only when its copy can come back over its
+        // folder (`folder::comes_back`): checked off the loop, before the store is asked.
+        let check = (self.side == Side::Laptop && to == MoveTo::Cloud)
+            .then(|| self.hub.auto_session(id).map(|session| session.read_meta(|m| m.cwd.clone())))
+            .flatten();
+        let task = self.ctx.clone().move_chat(id.to_owned(), to, leave, request, check, reply);
         self.ctx.start("auto-session move", task);
     }
 
@@ -284,8 +306,16 @@ impl<C: AutoCloud + 'static> Ctx<C> {
         to: MoveTo,
         leave: bool,
         request: MoveRequest,
+        check: Option<std::path::PathBuf>,
         reply: Reply,
     ) {
+        if let Some(cwd) = check {
+            let probe = cwd.clone();
+            let back = tokio::task::spawn_blocking(move || folder::comes_back(&probe)).await;
+            if back.is_ok_and(|back| !back) {
+                return answer(Some(reply), Err(no_way_back(&cwd)));
+            }
+        }
         let result = answered(self.cloud.move_(&id, &request)).await;
         self.tell(Command::Moved { id, to, leave, result, reply });
     }
