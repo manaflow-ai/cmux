@@ -6,6 +6,9 @@
 //! - `search WORDS…`: `_acpmux/chats_search`, the chats whose prompts or
 //!   answers hold every word, each with the newest such message's snippet.
 //! - `roots`: `_acpmux/chat_roots`, with the refused roots and their reasons.
+//! - `import-preview FOLDER`: `_acpmux/chat_import_preview`, what importing the
+//!   folder's recent chats would bring: how each resumes, what it leaves out,
+//!   and which are already imported. Nothing is imported or changed.
 //! - `warm [--chat ID]`: `_acpmux/chats_warm`, every log segment Compress Long Chats
 //!   (`agents.chats.coldSegments`) compressed, back to a plain file, checked byte for byte.
 //!   Exit 1 when one stays compressed (each is named with why; nothing is removed).
@@ -90,6 +93,14 @@ pub enum ChatsCmd {
     },
     /// The folders the index reads, and the folders it refuses with the reason.
     Roots,
+    /// What importing FOLDER's recent chats would bring; imports nothing.
+    ImportPreview {
+        /// The project folder (absolute) the chats were recorded in.
+        folder: PathBuf,
+        /// The most chats to preview.
+        #[arg(long, short = 'n', default_value_t = 50)]
+        limit: usize,
+    },
     /// Bring back every part of a chat that Compress Long Chats compressed, as plain files.
     /// Turn the setting off first.
     Warm {
@@ -279,6 +290,17 @@ pub(crate) async fn run(cmd: ChatsCmd, json_out: bool) -> Result<()> {
                 print_json(&view);
             } else {
                 print!("{}", roots_text(&view));
+            }
+            Ok(())
+        }
+        ChatsCmd::ImportPreview { folder, limit } => {
+            let folder = std::path::absolute(&folder).unwrap_or(folder);
+            let params = json!({"project": folder, "limit": limit});
+            let preview = client.request("_acpmux/chat_import_preview", params).await?;
+            if json_out {
+                print_json(&preview);
+            } else {
+                print!("{}", import_preview_text(&preview));
             }
             Ok(())
         }
@@ -618,6 +640,49 @@ fn outcome_text(outcome: &OpenOutcome) -> String {
             format!("read-only transcript: {}\n(no harness can resume this chat)\n", path.display())
         }
     }
+}
+
+/// `chats import-preview`'s text: a summary line, then a row per chat with how it resumes,
+/// its state and each omission's reason on its own indented line.
+pub(crate) fn import_preview_text(preview: &Value) -> String {
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+    let n =
+        |k: &str| preview.pointer(&format!("/summary/{k}")).and_then(Value::as_u64).unwrap_or(0);
+    let mut out = String::new();
+    if preview.get("enabled").and_then(Value::as_bool) == Some(false) {
+        return "the chat index is off\n".to_owned();
+    }
+    out.push_str(&format!(
+        "{} chats on {}: {} ready, {} already imported, {} need attention ({} resume natively, {} in a terminal, {} read only)\n",
+        n("chats"),
+        text(preview, "host"),
+        n("ready"),
+        n("alreadyImported"),
+        n("needsAttention"),
+        n("native"),
+        n("terminal"),
+        n("readOnly"),
+    ));
+    for row in preview.get("rows").and_then(Value::as_array).into_iter().flatten() {
+        let source = row.get("source").cloned().unwrap_or(Value::Null);
+        let title = row.get("title").and_then(Value::as_str).unwrap_or("(untitled)");
+        out.push_str(&format!(
+            "{}  {}  {}  {}  {}\n",
+            text(row, "state"),
+            text(row, "resume"),
+            text(&source, "harness"),
+            text(row, "key"),
+            title,
+        ));
+        for omission in row.get("omissions").and_then(Value::as_array).into_iter().flatten() {
+            out.push_str(&format!(
+                "    {}: {}\n",
+                text(omission, "code"),
+                text(omission, "detail")
+            ));
+        }
+    }
+    out
 }
 
 #[cfg(all(test, acpmux_tests_cli))]
