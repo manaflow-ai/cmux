@@ -145,7 +145,10 @@ const CHARTS = [
   { id: "pos", title: "List position", unit: "screens from the top", soft: 5, series: [["listScreens", "Scrolled"]] },
   { id: "views", title: "List views", unit: "cells in use or kept for reuse", soft: 30, series: [["listViews", "Views"]] },
   { id: "disk", title: "The Macs' rows", unit: "rows", soft: 100, series: [["rawRows", "In memory"], ["diskRows", "On disk"]] },
-  { id: "reads", title: "Rows read back from disk", unit: "per second", soft: 10, series: [["diskReads", "Read back"]] },
+  { id: "disksize", title: "On disk", unit: "MB", soft: 1, series: [["diskMB", "The Macs' rows"], ["cacheMB", "The list's launch cache"]] },
+  { id: "diskops", title: "Disk activity", unit: "per second", soft: 10, series: [["diskReads", "Rows read back"], ["diskWrites", "Rows written"], ["cacheSaves", "Launch cache saves"]] },
+  { id: "disktime", title: "Disk time", unit: "ms per second, off the main thread", soft: 10, series: [["diskReadMs", "Reading rows"], ["diskWriteMs", "Writing rows"], ["cacheSaveMs", "Saving the launch cache"]] },
+  { id: "diskslow", title: "Slowest row read", unit: "ms, the slowest of each second", soft: 1, series: [["diskSlowestReadMs", "One row from disk"]] },
 ];
 const THERMAL = ["Nominal", "Fair", "Serious", "Critical"];
 const NS = "http://www.w3.org/2000/svg";
@@ -312,6 +315,7 @@ function drawTiles(view) {
     tile("Late-frame time", fmt(last.hitchMs, 1), "ms/s", `avg ${fmt(hitch, 1)} · bar 10`),
     tile("Layout shifts", shiftText, "", !shown.length ? "Workspaces list not on screen" : shifts === 0 ? "the row being read never moved by itself" : `worst ${fmt(worst, 1)} pt · bar 0.5`),
     tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}${last.listLimit ? ` · holds ${fmt(Math.min(last.listLimit, last.rows))}` : ""}${last.diskRows ? ` · ${fmt(last.diskRows)} on disk` : ""}`),
+    tile("Disk", fmt((last.diskMB || 0) + (last.cacheMB || 0), 1), "MB", `${fmt(last.diskRows || 0)} rows on disk · ${fmt(view.rows.reduce((sum, r) => sum + (r.diskReads || 0), 0))} read back · slowest ${fmt(Math.max(0, ...view.rows.map((r) => r.diskSlowestReadMs || 0)), 2)} ms`),
     tile("List work", fmt(last.applyMs, 1), "ms/s", `${fmt(last.applies)} applies · ${fmt(last.cells)} cells`),
     tile("Thermal", last.thermal >= 2 ? `<span class="bad">✕ ${THERMAL[last.thermal]}</span>` : `<span class="ok">✓ ${THERMAL[last.thermal] || "Nominal"}</span>`, "", "the phone's thermal state"),
   ].join("");
@@ -440,7 +444,9 @@ function simulate() {
     const limit = bench ? (i > 160 ? 100 : i > 150 ? 200 : i > 100 ? 300 : 100) : 100, from = bench && i > 100 && i <= 140 ? (i > 120 ? 100 : 200) : 0, screens = bench ? (i > 160 ? 0.4 : i > 100 ? 9 : 0) : 0;
     samples.push({ seq: 301 - i, t, cpu: 6 + busy * 48 + wave * 5 + (i % 17 === 0 ? 30 : 0), cpuMain: 4 + busy * 31 + wave * 4, memMB: mem, availMB: 2900 - mem, heapMB: mem * 0.42,
       listLimit: limit, listFrom: from, listScreens: screens, listViews: 18 + busy * 4,
-      rawRows: Math.min(rows, 300), diskRows: Math.max(0, rows - 300), diskKB: Math.max(0, rows - 300), diskReads: busy && i % 7 === 0 ? 4 : 0,
+      rawRows: Math.min(rows, 300), diskRows: Math.max(0, rows - 300), diskMB: Math.max(0, rows - 300) * 0.0012, diskReads: busy && i % 7 === 0 ? 4 : 0,
+      diskWrites: busy && i % 14 === 0 ? 75 : 0, diskReadMs: busy && i % 7 === 0 ? 0.3 : 0, diskWriteMs: busy && i % 14 === 0 ? 1.1 : 0, diskSlowestReadMs: busy && i % 7 === 0 ? 0.09 : 0,
+      cacheSaves: busy && i % 2 === 0 ? 1 : 0, cacheSaveMs: busy && i % 2 === 0 ? 14 : 0, cacheWrittenKB: busy && i % 2 === 0 ? 610 : 0, cacheMB: 0.31 + busy * 0.3,
       fps: 60 - busy * (2 + (i % 11 === 0 ? 9 : 0)), hitchMs: busy * (4 + (i % 11 === 0 ? 22 : 0)), worstFrameMs: 17 + busy * (i % 11 === 0 ? 58 : 6), lateFrames: busy,
       stalls: busy && i % 11 === 0 ? 1 : 0, stallMs: busy && i % 11 === 0 ? 46 : 0, thermal: 0, rows, listRows: Math.min(rows, limit) + 3, applies: busy * 8, applyMs: busy * (11 + wave * 3),
       applyMaxMs: busy * 4, cells: busy * 22, measures: busy * 3, inboxWhole: 0, inboxPatch: busy * 8, modelWhole: 0, modelPatch: busy * 8, rowBodies: busy * 22,

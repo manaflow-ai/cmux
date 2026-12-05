@@ -11,11 +11,27 @@ public struct WorkspaceRowDiskStats: Sendable, Equatable {
     public var reads = 0
     public var writes = 0
     public var lost = 0
+    /// Bytes read from and written to the files, and the time each took (a read counts its
+    /// parse, as the caller waits for both), in nanoseconds.
+    public var readBytes = 0
+    public var writtenBytes = 0
+    public var readNanos: UInt64 = 0
+    public var writeNanos: UInt64 = 0
+    /// The slowest single read since `WorkspaceRowDisk.takeSlowestRead`.
+    public var slowestReadNanos: UInt64 = 0
 }
 
 public enum WorkspaceRowDisk {
     fileprivate static let stats = OSAllocatedUnfairLock(initialState: WorkspaceRowDiskStats())
     public static var current: WorkspaceRowDiskStats { stats.withLock { $0 } }
+
+    /// The slowest read since the last call (the dashboard asks once a second).
+    public static func takeSlowestRead() -> UInt64 {
+        stats.withLock { stats in
+            defer { stats.slowestReadNanos = 0 }
+            return stats.slowestReadNanos
+        }
+    }
 }
 
 /// The Mac's raw workspace rows as `WorkspaceProjection` keeps them for its deltas, by row key.
@@ -134,11 +150,18 @@ final class WorkspaceRawRows {
             hot[key]?.at = now()
             return hot[key]?.value ?? [:]
         }
+        let began = DispatchTime.now().uptimeNanoseconds
         guard let data = file?.read(key), let value = Self.decode(data) else {
             note { $0.lost += 1 }
             throw Lost()
         }
-        note { $0.reads += 1 }
+        let took = DispatchTime.now().uptimeNanoseconds - began, bytes = data.count
+        note {
+            $0.reads += 1
+            $0.readBytes += bytes
+            $0.readNanos += took
+            $0.slowestReadNanos = max($0.slowestReadNanos, took)
+        }
         hot[key] = Hot(value: value, used: clock, at: now(), dirty: false)
         cleanHot += 1
         evict()
@@ -203,9 +226,15 @@ final class WorkspaceRawRows {
 
     private func write(_ records: [(key: String, data: Data)]) -> Bool {
         if file == nil, !diskFailed { file = WorkspaceRowFile(directory: directory) }
+        let began = DispatchTime.now().uptimeNanoseconds
         guard let file, file.write(records) else {
             diskFailed = true
             return false
+        }
+        let took = DispatchTime.now().uptimeNanoseconds - began, bytes = records.reduce(0) { $0 + $1.data.count }
+        note {
+            $0.writtenBytes += bytes
+            $0.writeNanos += took
         }
         return true
     }

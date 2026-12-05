@@ -45,8 +45,20 @@ struct PerfSample: Codable, Equatable, Sendable {
     /// memory, how many wait on disk, the files' size (KB), and rows read back from disk this second.
     var rawRows = 0
     var diskRows = 0
-    var diskKB = 0
     var diskReads = 0
+    /// Disk, this second: rows written to the rows' files, the time spent reading rows back and
+    /// writing them (ms, off the main thread), and the slowest single read (ms). The files' size
+    /// (MB). The launch cache of the Workspaces list (`LiveSnapshotStore`): its saves this second,
+    /// the time they took (ms, off the main thread), what they wrote (KB) and its size (MB).
+    var diskWrites = 0
+    var diskReadMs: Double = 0
+    var diskWriteMs: Double = 0
+    var diskSlowestReadMs: Double = 0
+    var diskMB: Double = 0
+    var cacheSaves = 0
+    var cacheSaveMs: Double = 0
+    var cacheWrittenKB: Double = 0
+    var cacheMB: Double = 0
     /// The Workspaces list this second: apply passes, their main-thread ms (sum, max), cells filled,
     /// heights measured by SwiftUI, inbox and list-model builds (whole, patched), row bodies run.
     var applies = 0

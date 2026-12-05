@@ -48,7 +48,8 @@ final class PerfMonitor: NSObject {
     private var movingFrames = 0
     private var eventsThisSecond = 0
     private var lastMemMB: Double?
-    private var lastDiskReads = 0
+    private var lastDisk = WorkspaceRowDiskStats()
+    private var lastCache = LiveSnapshotStore.DiskStats()
     private var observers: [NSObjectProtocol] = []
 
     init(store: AppStore) {
@@ -239,9 +240,19 @@ final class PerfMonitor: NSObject {
         let disk = WorkspaceRowDisk.current
         sample.rawRows = disk.memoryRows
         sample.diskRows = disk.diskRows
-        sample.diskKB = disk.diskBytes / 1024
-        sample.diskReads = max(0, disk.reads - lastDiskReads)
-        lastDiskReads = disk.reads
+        sample.diskMB = Self.round2(Double(disk.diskBytes) / 1_048_576)
+        sample.diskReads = max(0, disk.reads - lastDisk.reads)
+        sample.diskWrites = max(0, disk.writes - lastDisk.writes)
+        sample.diskReadMs = Self.round2(Double(disk.readNanos &- lastDisk.readNanos) / 1_000_000)
+        sample.diskWriteMs = Self.round2(Double(disk.writeNanos &- lastDisk.writeNanos) / 1_000_000)
+        sample.diskSlowestReadMs = Self.round2(Double(WorkspaceRowDisk.takeSlowestRead()) / 1_000_000)
+        lastDisk = disk
+        let cache = LiveSnapshotStore.standard.disk
+        sample.cacheSaves = max(0, cache.saves - lastCache.saves)
+        sample.cacheSaveMs = Self.round1(Double(cache.nanos &- lastCache.nanos) / 1_000_000)
+        sample.cacheWrittenKB = Self.round1(Double(max(0, cache.writtenBytes - lastCache.writtenBytes)) / 1024)
+        sample.cacheMB = Self.round2(Double(cache.bytesOnDisk) / 1_048_576)
+        lastCache = cache
         if let places = ListApplyProbe.shared.pageWindow["workspaces"] ?? nil {
             sample.listFrom = places.lowerBound
             sample.listLimit = places.count
@@ -288,6 +299,7 @@ final class PerfMonitor: NSObject {
     static let memoryJumpMB: Double = 40
 
     private static func round1(_ value: Double) -> Double { (value * 10).rounded() / 10 }
+    private static func round2(_ value: Double) -> Double { (value * 100).rounded() / 100 }
 
     /// The samples and events after the given numbers, as the dashboard reads them.
     func since(sample: Int, event: Int) -> (samples: [PerfSample], events: [PerfEvent]) {

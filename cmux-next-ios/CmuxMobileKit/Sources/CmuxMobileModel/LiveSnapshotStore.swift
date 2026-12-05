@@ -117,10 +117,23 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         var rows: [Workspace]
     }
 
+    /// What saving has cost since this store was made, for the performance dashboard: saves, the
+    /// bytes they wrote, the time they took (off the main thread), and the cache's size on disk
+    /// after the last one.
+    public struct DiskStats: Equatable, Sendable {
+        public var saves = 0
+        public var writtenBytes = 0
+        public var nanos: UInt64 = 0
+        public var bytesOnDisk = 0
+    }
+
     private let directory: URL
     private let queue = DispatchQueue(label: "dev.cmux.mobile.snapshot", qos: .utility)
     private let lock = NSLock()
     private var firstScreenRead: FirstScreenRead?
+    private var diskStats = DiskStats()
+
+    public var disk: DiskStats { lock.withLock { diskStats } }
 
     public init(directory: URL) {
         self.directory = directory
@@ -166,6 +179,12 @@ public final class LiveSnapshotStore: @unchecked Sendable {
             LiveSnapshot.MacWorkspaces(workspaces: $0.rows, savedAt: $0.savedAt, total: $0.total, tailToken: $0.tail)
         }
         lock.withLock { firstScreenRead = FirstScreenRead(bytes: data.count, rows: lists.values.reduce(0) { $0 + $1.workspaces.count }) }
+        // The cache's size, for the dashboard: measured after the first frame's work, off this thread.
+        let folder = accountDirectory(accountID)
+        queue.async { [self] in
+            let onDisk = Self.size(of: folder)
+            lock.withLock { if diskStats.saves == 0 { diskStats.bytesOnDisk = onDisk } }
+        }
         return LiveSnapshot(teamID: head.teamID, teamName: head.teamName, macs: head.macs,
                             linkedMacID: head.linkedMacID, workspaces: lists)
     }
@@ -215,8 +234,20 @@ public final class LiveSnapshotStore: @unchecked Sendable {
     }
 
     private func write(_ snapshot: LiveSnapshot, accountID: String) {
+        let began = DispatchTime.now().uptimeNanoseconds
+        var written = 0
         let folder = accountDirectory(accountID)
         let fileManager = FileManager.default
+        defer {
+            let onDisk = Self.size(of: folder)
+            let took = DispatchTime.now().uptimeNanoseconds - began, bytes = written
+            lock.withLock {
+                diskStats.saves += 1
+                diskStats.writtenBytes += bytes
+                diskStats.nanos += took
+                diskStats.bytesOnDisk = onDisk
+            }
+        }
         try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
@@ -237,6 +268,7 @@ public final class LiveSnapshotStore: @unchecked Sendable {
                 // The tail goes first: a head is never on disk before the tail it names.
                 if let data = try? encoder.encode(Tail(format: Self.formatVersion, token: next, rows: rest)),
                    (try? data.write(to: tailURL, options: options)) != nil {
+                    written += data.count
                     token = next
                     tails.insert(tailURL.lastPathComponent)
                 }
@@ -248,6 +280,7 @@ public final class LiveSnapshotStore: @unchecked Sendable {
                         linkedMacID: snapshot.linkedMacID, lists: lists)
         guard let data = try? encoder.encode(head) else { return }
         try? data.write(to: headFile(accountID), options: options)
+        written += data.count
         // Tails of Macs no longer listed, and of lists saved again without one.
         for name in (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []
         where name.hasPrefix("tail-") && !tails.contains(name) {
@@ -271,6 +304,15 @@ public final class LiveSnapshotStore: @unchecked Sendable {
             if keep.contains(index) { head.append(row) } else { rest.append(row) }
         }
         return (head, rest)
+    }
+
+    /// The bytes of the files in `folder`.
+    private static func size(of folder: URL) -> Int {
+        var bytes = 0
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            bytes += ((try? FileManager.default.attributesOfItem(atPath: folder.appending(path: name).path))?[.size] as? Int) ?? 0
+        }
+        return bytes
     }
 
     /// Waits for pending writes (tests).
