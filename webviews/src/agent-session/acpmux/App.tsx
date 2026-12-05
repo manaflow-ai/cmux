@@ -378,7 +378,7 @@ import {
 } from "./subagents/runningTray";
 import { lingeringTrayItems, trayItemEnd, useTrayLinger, TRAY_LINGER_MS } from "./subagents/trayLinger";
 import { useSubagentTrayPlacement } from "./subagents/subagentTrayPlacement";
-import { SelectionReplyChip } from "./conversation/SelectionReply";
+import { AnnotationLayer } from "./annotations/AnnotationLayer";
 import { setQuoteReplySink } from "./conversation/selectionReplyModel";
 import { agentTone, agentTones } from "./subagents/agentTones";
 import { useSummaryCard, useSummaryColumn } from "./summary/cardState";
@@ -11036,7 +11036,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 sessionId={shownSessionId}
                                                               />
                                                             )}
-                                                            <SelectionReplyChip />
+                                                            <AnnotationLayer sessionId={shownSessionId} />
                                                           </FailedSendsContext.Provider>
                                                         </StartedMentionsContext.Provider>
                                                       </SubsessionNamesProvider>
