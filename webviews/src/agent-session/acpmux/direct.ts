@@ -1109,6 +1109,17 @@ export function forkedSubagentName(msg: Record<string, unknown> | undefined): st
   return name || undefined;
 }
 
+/// Whose shared chat a `forked` record says the fork was copied from, and at which turn (acpmux
+/// `hub/share_fork_land.rs`: `from: "share"`, `share: {owner, turn}`).
+export function forkedShare(msg: Record<string, unknown> | undefined): { owner: string; turn: number } | undefined {
+  if (msg?.from !== "share" || !msg.share || typeof msg.share !== "object") return undefined;
+  const share = msg.share as Record<string, unknown>;
+  const owner = typeof share.owner === "string" ? share.owner.trim() : "";
+  const turn = share.turn;
+  if (!owner || typeof turn !== "number" || !Number.isSafeInteger(turn) || turn < 0) return undefined;
+  return { owner, turn };
+}
+
 /// Whether `name` names `session`: name, short name, or a remote `<peer>/<name>`'s bare name.
 function namesChat(session: Session, name: string): boolean {
   const listed = session.name?.trim();
@@ -10405,18 +10416,22 @@ export class AcpmuxDirectClient {
           undefined;
         // A fork of a subagent (Fork with <model>… on its chips) names the subagent and its chat.
         const subagent = forkedSubagentName(msg);
+        // A fork of someone's shared chat (acpmux `hub/share_fork_land.rs`) names whose it was.
+        const share = forkedShare(msg);
         this.rows.set(`forked-from-${event.seq}`, {
           id: `forked-from-${event.seq}`,
           version: 1,
           at: event.at,
           kind: "notice",
-          text: subagent
-            ? parent
-              ? translate("notice.forkedFromSubagent", { subagent, chat })
-              : translate("notice.forkedFromSubagentGone", { subagent })
-            : parent
-              ? translate("notice.forkedFrom", { chat })
-              : translate("notice.forkedFromGone"),
+          text: share
+            ? translate("notice.forkedFromShare", share)
+            : subagent
+              ? parent
+                ? translate("notice.forkedFromSubagent", { subagent, chat })
+                : translate("notice.forkedFromSubagentGone", { subagent })
+              : parent
+                ? translate("notice.forkedFrom", { chat })
+                : translate("notice.forkedFromGone"),
           // The chat's name links back (conversation/ForkedFromLine.tsx, #50086).
           ...(parent ? { forkedFrom: { parentId: parent.sessionId, chat } } : {}),
           ...(fromHarness ? { forkFromHarness: fromHarness } : {}),

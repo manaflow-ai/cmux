@@ -149,3 +149,16 @@ test("the layout gives a notice its drawn row's height: one line, or a long text
   expect(wrapped).toBeGreaterThan(32);
   expect((wrapped! - 10) % 20).toBe(0);
 });
+
+test("a fork of someone's shared chat names whose it was and the turn", async () => {
+  const { forkedShare } = await import("../src/agent-session/acpmux/direct");
+  expect(forkedShare({ from: "share", share: { owner: " Ana ", turn: 14 } })).toEqual({ owner: "Ana", turn: 14 });
+  expect(t("notice.forkedFromShare", { owner: "Ana", turn: 14 })).toBe(
+    "Forked from Ana's session at turn 14. Everything above is from that chat.",
+  );
+  // Not a share fork, or one without an owner or a turn: the plain fork lines stay.
+  expect(forkedShare({ from: "transcript", share: { owner: "Ana", turn: 14 } })).toBeUndefined();
+  expect(forkedShare({ from: "share", share: { owner: "", turn: 14 } })).toBeUndefined();
+  expect(forkedShare({ from: "share", share: { owner: "Ana", turn: -1 } })).toBeUndefined();
+  expect(forkedShare(undefined)).toBeUndefined();
+});

@@ -38,6 +38,24 @@ export function appLinkUrl(scheme: string, origin: string, target: AppLinkTarget
   return `${scheme}://share?link=${encodeURIComponent(page)}${fragment}`;
 }
 
+export type ForkAppTarget = { shareId: string; forkId: string; claim: string };
+
+/**
+ * The app URL that lands this guest's fork in their own cloud:
+ * `<scheme>://share-fork?origin=<room origin>&share=<id>&fork=<fork id>&claim=<claim>`. The app hands
+ * it to its daemon (`_acpmux/share_fork_land`), which reads the bundle from the room with the claim.
+ * A custom scheme's URL goes to the operating system, never to a server.
+ */
+export function forkAppUrl(scheme: string, origin: string, target: ForkAppTarget): string {
+  const query = new URLSearchParams({
+    origin,
+    share: target.shareId,
+    fork: target.forkId,
+    claim: target.claim,
+  });
+  return `${scheme}://share-fork?${query.toString()}`;
+}
+
 const browserKey = (shareId: string) => `cmux.guest.${shareId}.browser`;
 
 /** Remembers, for this tab, that the visitor chose the browser for this share: a reload asks no more. */
@@ -144,4 +162,11 @@ function attempt(win: AppOpenWindow, url: string, waitMs: number): Promise<boole
       settle(false);
     }
   });
+}
+
+/** The room's HTTP origin from its socket URL (`wss://host/...` is `https://host`). */
+export function roomOrigin(socketUrl: string, base: string): string {
+  const url = new URL(socketUrl, base);
+  const protocol = url.protocol === "wss:" ? "https:" : url.protocol === "ws:" ? "http:" : url.protocol;
+  return `${protocol}//${url.host}`;
 }

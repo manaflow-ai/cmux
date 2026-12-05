@@ -37,10 +37,12 @@ import {
   type WhoAmIFetch,
 } from "./redeem";
 import { TypingSignal } from "./typingSignal";
+import { GuestForkControl } from "./GuestFork";
 import {
   type GuestChat,
   type GuestConnection,
   type GuestEnd,
+  type GuestFork,
   type GuestParticipant,
   ShareSocket,
   type ShareSocketLike,
@@ -462,6 +464,7 @@ const ownerOf = (participants: GuestParticipant[]): Participant | undefined => {
 };
 
 export function LiveChat({
+  shareId,
   guestId,
   name,
   avatar,
@@ -473,6 +476,8 @@ export function LiveChat({
   reloadPage = reloadWindow,
   onEnded,
 }: {
+  /** The share, for the "Open in cmux" link of this guest's fork. */
+  shareId?: string;
   /** This guest: never in its own face stack, as the pane leaves the reader out. */
   guestId: string;
   /** The name this guest joined with, for its chip until presence names it. */
@@ -501,6 +506,7 @@ export function LiveChat({
   // says nothing (Leo, 2026-11-14: "i also want all our connectivity stuff to shut up").
   const linkDownLasting = useQuietConnect(connection !== "live");
   const [hasMore, setHasMore] = useState(false);
+  const [fork, setFork] = useState<GuestFork>();
   const [expanded, setExpanded] = useState(() => new Set<string>());
   const socket = useRef<ShareSocket | undefined>(undefined);
   const sendQueue = useMemo(
@@ -595,6 +601,17 @@ export function LiveChat({
           pageArrived.current = undefined;
         },
         presence: setPeople,
+        // A refusal with no fork id (a view guest, no host) or for this fork; a stale fork's frame is dropped.
+        fork: (next) =>
+          setFork((current) =>
+            next.state === "pending" ||
+            !next.fork_id ||
+            !current ||
+            current.fork_id === undefined ||
+            current.fork_id === next.fork_id
+              ? next
+              : current,
+          ),
         promptState: (state) => sendQueue.status(state),
         connection: (state) => {
           setConnection(state);
@@ -678,6 +695,17 @@ export function LiveChat({
             <p className="guest-live__owner">{owner ? t("guest.live.sharedBy", { owner: owner.name }) : ""}</p>
           </div>
           <PresenceStack viewing={viewing} />
+          {(role === "talk" || role === "drive") && (
+            <GuestForkControl
+              fork={fork}
+              shareId={shareId}
+              socketUrl={socketUrl}
+              canAsk={connection === "live" && fork?.state !== "pending"}
+              onFork={() => {
+                if (socket.current?.fork()) setFork(undefined);
+              }}
+            />
+          )}
         </header>
         {/* The transcript's area fills the page from the first frame, so the composer sits at the
             bottom before the room's snapshot; the notice floats in it and moves nothing. */}
@@ -863,6 +891,7 @@ export function GuestPage({
     return <JoinPage hasSecret={!!secret} signIn={whoami ? linkSignIn(shareId) : undefined} onJoin={join} />;
   return (
     <LiveChat
+      shareId={shareId}
       guestId={guestId}
       name={name}
       avatar={who?.signedIn ? who.avatarUrl : undefined}
