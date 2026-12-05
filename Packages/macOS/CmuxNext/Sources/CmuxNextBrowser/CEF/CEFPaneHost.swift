@@ -37,9 +37,11 @@ final class CEFPaneHost {
     /// A popup host's about:blank browser that created its Chromium window;
     /// it closes once the popup moved in (`CEFPaneHost+Popups`).
     var placeholder: CEFTab?
-    /// The placeholder's page is frozen as soon as its browser exists (the spare window, `CEFSpareWindow`):
-    /// it is never shown, so Chromium never learns it is hidden and would run its frames and timers.
+    /// The placeholder's page is frozen once its initial load is no longer active (the spare window,
+    /// `CEFSpareWindow`): it is never shown, so Chromium never learns it is hidden and would run frames and timers.
     var freezesPlaceholder = false
+    /// Prevents duplicate lifecycle freeze requests when CEF reports more than one settled loading state.
+    var placeholderFrozen = false
     /// How long a page that took the placeholder's browser (`adoptPlaceholder`) waits for its first navigation to
     /// commit before it loads once more (CMUX-1004).
     var adoptedCommitBudget: Duration = .milliseconds(1500)
@@ -281,7 +283,7 @@ final class CEFPaneHost {
             #if DEBUG || CMUX_BENCH_HOOKS
             ChatOpenTrace.shared.mark(.cefWindowCreate, chromiumPane: key.pane.rawValue)
             #endif
-            let initialURL = adoptablePlaceholder && placeholder === tab ? "" : tab.takeInitialURLString()
+            let initialURL = tab.takeInitialURLString()
             let create = {
                 CEFStartSteps.shared.createWindow {
                     shim.createWindow(request, Unmanaged.passUnretained(self.hostView).toOpaque(),
