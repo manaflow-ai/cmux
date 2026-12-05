@@ -437,6 +437,7 @@ struct DemoDriver {
             shell.terminalTabs.model(forTabID: "t-zsh")?.toggleKeyboard()
         case "tab-chip-menu": await tabChipMenu()
         case _ where Self.feedClosedTabsNames.contains(name): await feedClosedTabs(name)
+        case _ where Self.macStartingNames.contains(name): await macStarting(name)
         case _ where Self.offlineReasonNames.contains(name): await offlineReasons(name)
         default: break
         }
