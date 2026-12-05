@@ -710,6 +710,8 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate, UIGestur
 struct CodeView: View {
     let text: String
     let language: String
+    /// The line the artifact points at (1-based): the code opens scrolled to it, centered, with
+    /// no band painted behind it.
     var highlightLine: Int?
     @State private var wrap = false
     @State private var prepared = PreparedLines()
@@ -749,7 +751,6 @@ struct CodeView: View {
                         }
                         .font(.system(size: codeSize, design: .monospaced))
                         .padding(.vertical, 1)
-                        .background(index + 1 == highlightLine ? Color.yellow.opacity(0.15) : .clear)
                         .id(index + 1)
                     }
                 }
