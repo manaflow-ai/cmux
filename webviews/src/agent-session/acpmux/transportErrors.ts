@@ -152,6 +152,15 @@ export function switchFailedText(kind: "mode" | "model", name: string, error: un
     : translate("switch.modelFailedPlain", { model: name });
 }
 
+/// "Couldn't set {option} to {value}: {reason}" for a held pick of a start (its level, its machine size) the host
+/// refused: the option and the choice by the names the menu showed, so the person knows which pick to make again.
+/// Before, the line was the bare reason ("Click the choice again to apply it.") and named no choice. A pick whose
+/// option the chat does not name (`option` undefined) keeps the bare reason.
+export function optionFailedText(option: string | undefined, value: string, error: unknown): string {
+  const reason = errorMessage(error);
+  return option ? translate("switch.optionFailed", { option, value, reason }) : reason;
+}
+
 /// A New Tab start that ended because it was cancelled, not because it failed: Not now on the
 /// folder's Trust question, a newer folder request, or another chat or another start taking the page
 /// before it finished. Its sender settles (the page can send again), and no notice calls it a failure.
