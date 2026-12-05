@@ -9,7 +9,8 @@
 //! (`cli::command::help_contract_tests`, `cli::help_examples`, ...) past 2 MiB.
 //!
 //! Before `main` (no thread exists yet), `RUST_MIN_STACK` is set to that size unless the
-//! environment already names one.
+//! environment already names one, and the umask is set to 077 so a test's temporary folders
+//! pass the private-store checks whatever umask the caller has.
 
 #[cfg(all(unix, any(target_os = "linux", target_vendor = "apple")))]
 #[used]
@@ -17,6 +18,11 @@
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__mod_init_func"))]
 static TEST_THREAD_STACK: extern "C" fn() = {
     extern "C" fn init() {
+        // The private-store checks (`config.rs`) refuse a folder that group or others may write,
+        // so a unit test's `tempfile::tempdir()` is owner-only whatever umask its caller has (a
+        // lane VM's shell has 002), as the integration tests' `daemon_env::enter` makes theirs.
+        // SAFETY: `umask` only swaps this process's file mode mask; no thread has started yet.
+        unsafe { libc::umask(0o077) };
         if std::env::var_os("RUST_MIN_STACK").is_none() {
             // SAFETY: runs from the loader before `main`, when this process has one thread and
             // nothing reads the environment concurrently.
