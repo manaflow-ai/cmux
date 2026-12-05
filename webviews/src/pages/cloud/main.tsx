@@ -1,14 +1,14 @@
 // Boots the Cloud page (cmux-page://cmux.cloud/). In the app the host installs the `cmuxPage`
 // bridge (pageClient.ts); in the browser dev loop (`/cloud/?mock`) the in-memory mock provider
 // stands in for the Cloud app server. The machine list layout comes from the page's init
-// (README.md: Debug setting `cloud.machines.layout`); the fragment `#/get` opens the storefront.
+// (README.md: Debug setting `cloud.machines.layout`); the fragment `#/get` opens the storefront and
+// `#/board` the team board (../board, over this page's bridge: board/cloudClient.ts).
 // DESKTOP-FEEL (R139): the shared desktop layer loads first.
 import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { renderLocalized } from "../shared/localizedRoot";
-import { CloudPage } from "./CloudPage";
 import table from "./generated/strings.json";
 import { MockCloudProvider } from "./mockProvider";
 import { parseLayout } from "./model";
@@ -19,8 +19,10 @@ import { CloudStore, parseView } from "./store";
 // rule `.ui-dialog.ui-glass` draws this page's dialogs.
 import "../../ui/popupSurface.css";
 import "./styles.css";
+import { CloudOrBoard } from "./CloudOrBoard";
 import { UiProvider, languageDirection } from "../../ui/UiProvider";
 import { appPopupHost } from "../shared/pagePopupHost";
+import "../board/styles.css";
 
 export function mountCloudPage(root: HTMLElement, client: PageClient | null = defaultClient()): CloudStore {
   const params = new URLSearchParams(location.search);
@@ -49,7 +51,7 @@ export function mountCloudPage(root: HTMLElement, client: PageClient | null = de
     table,
     (strings) => (
       <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
-        <CloudPage store={store} strings={strings} />
+        <CloudOrBoard store={store} strings={strings} client={client} />
       </UiProvider>
     ),
     (strings) => strings.t("page.title"),
