@@ -23,7 +23,7 @@ on:
     inputs:
       auth:
         description: comma-separated rows (sr2,subscription,api-key,team-key)
-        default: sr2,subscription,api-key,team-key
+        default: subscription,api-key,team-key
       models:
         description: comma-separated models (opus,sonnet,haiku)
         default: opus,sonnet,haiku
