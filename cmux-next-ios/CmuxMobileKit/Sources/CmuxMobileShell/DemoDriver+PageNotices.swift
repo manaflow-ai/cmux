@@ -97,7 +97,7 @@ final class DroppingAgentSource: AgentSessionSource {
         guard case .prompt(let text, let attachments, _, let promptID, _) = intent else { return }
         for continuation in continuations {
             continuation.yield(.promptNotSent(text: text, attachments: attachments, promptID: promptID,
-                                              reason: "Not sent: Demo Mac is unreachable. Send again when it's back."))
+                                              reason: AgentChatStore.unreachableNotSentReason(macName: "Demo Mac", seconds: 10)))
         }
     }
 }
