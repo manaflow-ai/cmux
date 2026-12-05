@@ -24,6 +24,12 @@ export type Harness = {
   pkg?: string;
   /** Composer mode (default, acceptEdits, plan, bypassPermissions) -> this harness's own. */
   modeAliases?: Record<string, ModeAlias>;
+  /**
+   * For an adapter that takes a session's own environment when the session is made: the `_meta` of `session/new`
+   * that carries it. A session with its own env then runs on a process that is already warm instead of one spawned
+   * for it. Absent: env is fixed when the adapter is spawned, so such a session gets its own process.
+   */
+  sessionEnvMeta?: (env: Record<string, string>) => Record<string, unknown>;
 };
 
 export const HARNESSES: Record<AcpKind, Harness> = {
@@ -34,6 +40,9 @@ export const HARNESSES: Record<AcpKind, Harness> = {
     envVar: "CLOUD_TS_CLAUDE_ACP",
     pkg: "@agentclientprotocol/claude-agent-acp@0.114.0",
     // Its mode ids are the composer's own (default, acceptEdits, plan, bypassPermissions, auto).
+    // The adapter starts the session's Claude Code with the adapter's own environment and these on top
+    // (`_meta.claudeCode.options.env`, its adapter-command.js), and reads its model route from the same.
+    sessionEnvMeta: (env) => ({ claudeCode: { options: { env } } }),
   },
   codex: {
     id: "codex",
