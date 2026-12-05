@@ -46,6 +46,26 @@ struct OverlayThemeEdgeTests {
         #expect(card.edgeView == nil, "a card's tint view draws its rim")
     }
 
+    /// Issue 74715: the App's glass under a web surface whose own edge is clear draws none either, on every
+    /// material, and draws it again when the page's edge comes back.
+    @Test func aSurfaceWithNoEdgeDrawsNone() throws {
+        let glass = OverlaySurfaceView(material: .liquidGlass, cornerRadius: 12, reduceTransparency: Self.clear,
+                                       tone: .neutralGlass(.transient), glassVariant: .appKitRegular)
+        glass.frame = NSRect(x: 0, y: 0, width: 300, height: 120)
+        glass.drawsEdge = false
+        let edge = try #require(glass.edgeView)
+        #expect(edge.isHidden)
+        glass.drawsEdge = true
+        #expect(!edge.isHidden)
+        for material in [OverlayMaterial.vibrancy, .opaque] {
+            let surface = OverlaySurfaceView(material: material, reduceTransparency: Self.clear, tone: .neutralGlass(.transient))
+            surface.frame = NSRect(x: 0, y: 0, width: 300, height: 120)
+            surface.drawsEdge = false
+            let hairline = surface.subviews.compactMap { $0.layer?.borderWidth }.max() ?? 0
+            #expect(hairline == 0, "\(material) drew a \(hairline) pt hairline with no edge")
+        }
+    }
+
     @Test func clearGlassShowsNoDrawnEdge() throws {
         let surface = OverlaySurfaceView(material: .liquidGlass, reduceTransparency: Self.clear)
         surface.isClear = true

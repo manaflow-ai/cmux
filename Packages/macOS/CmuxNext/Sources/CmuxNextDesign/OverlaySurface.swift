@@ -65,6 +65,9 @@ public final class OverlaySurfaceView: NSView {
         didSet { if edgeWidth != oldValue { applyShape() } }
     }
 
+    /// False: no edge on any material, as on the page's glass of a web surface whose edge is clear (host glass `edge: false`, issue 74715).
+    public var drawsEdge = true { didSet { if drawsEdge != oldValue { applyTheme() } } }
+
     /// The shadow the surface casts along its own shape, on every material (the tooltip's,
     /// ``Glass/makeTooltipGlass(cornerRadius:interactive:)``); nil casts none, as the overlays whose
     /// window or owner draws it.
@@ -344,7 +347,7 @@ public final class OverlaySurfaceView: NSView {
             layer.cornerRadius = cornerRadius
             layer.cornerCurve = .continuous
             layer.masksToBounds = true
-            layer.borderWidth = drawsNoMaterial ? 0
+            layer.borderWidth = drawsNoMaterial || !drawsEdge ? 0
                 : edgeWidth.map { $0 == 0 ? 0 : Metrics.lineWidth($0) }
                 ?? Metrics.lineWidth(isCard ? Self.cardRimWidth : 1 / max(window?.backingScaleFactor ?? 2, 1))
         }
@@ -370,7 +373,7 @@ public final class OverlaySurfaceView: NSView {
             case .liquidGlass:
                 if let edgeView {
                     // Clear glass (a dragged row) shows only the lens, no drawn edge.
-                    edgeView.isHidden = isClear
+                    edgeView.isHidden = isClear || !drawsEdge
                     edgeView.color = Self.themeEdge(cardMaterial)
                 }
                 let untinted = tone.style.map { floatingVariant?.tintsGlass($0) == false } ?? false

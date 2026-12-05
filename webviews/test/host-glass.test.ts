@@ -125,6 +125,26 @@ test("a surface asks for a known role's glass by name and never for an unknown o
   expect(hostGlassSurface(element, "g1")).not.toHaveProperty("role");
 });
 
+test("a surface whose own edge is clear tells the App to draw none (issue 74715)", () => {
+  const doc = page();
+  const element = surface(doc) as HTMLElement;
+  // No edge token, or a visible one: the App keeps its theme edge, and the report is unchanged.
+  expect(hostGlassSurface(element, "g1")).not.toHaveProperty("edge");
+  element.style.setProperty("--glass-edge", "color-mix(in srgb, white 22%, black)");
+  expect(hostGlassSurface(element, "g1")).not.toHaveProperty("edge");
+  // A clear edge, as the composer family's (newtab/screen.css), in each spelling a computed colour takes.
+  for (const clear of ["transparent", "rgba(0, 0, 0, 0)", "color(srgb 1 1 1 / 0)", "oklab(0.5 0 0 / 0%)"]) {
+    element.style.setProperty("--glass-edge", clear);
+    expect(hostGlassSurface(element, "g1")?.edge).toBe(false);
+  }
+  // The registered, resolved colour wins over the raw token where the engine has it.
+  element.style.setProperty("--glass-edge", "var(--acpmux-composer-edge)");
+  element.style.setProperty("--glass-edge-resolved", "rgba(0, 0, 0, 0)");
+  expect(hostGlassSurface(element, "g1")?.edge).toBe(false);
+  element.style.setProperty("--glass-edge-resolved", "rgb(80, 80, 80)");
+  expect(hostGlassSurface(element, "g1")).not.toHaveProperty("edge");
+});
+
 test("a surface the App has not drawn by the deadline keeps the page's own glass", async () => {
   const doc = page();
   stop = reportHostGlass(doc, () => new Promise(() => undefined));
@@ -135,7 +155,7 @@ test("a surface the App has not drawn by the deadline keeps the page's own glass
   expect(element.getAttribute(HOST_GLASS_DRAWN_ATTRIBUTE)).toBe("0");
 });
 
-test("a late answer leaves a fallen-back surface on the page's glass, and it is no longer reported", async () => {
+test("a late answer moves a fallen-back surface to the App's glass, so neighbours never settle on two glasses (issue 74715)", async () => {
   const doc = page();
   const reports: HostGlassSurface[][] = [];
   let answer: (() => void) | undefined;
@@ -146,12 +166,51 @@ test("a late answer leaves a fallen-back surface on the page's glass, and it is 
   const element = surface(doc);
   await frames();
   await pastDeadline();
-  expect(element.getAttribute(HOST_GLASS_DRAWN_ATTRIBUTE)).toBe("0");
-  answer!();
-  await settled();
+  // Past the deadline: the page's glass, and still in the report, so the App's glass can take over.
   expect(element.getAttribute(HOST_GLASS_DRAWN_ATTRIBUTE)).toBe("0");
   await frames();
-  expect(reports.at(-1)).toEqual([]);
+  expect(reports.at(-1)).toHaveLength(1);
+  answer!();
+  await settled();
+  expect(element.getAttribute(HOST_GLASS_DRAWN_ATTRIBUTE)).toBe("1");
+  await frames();
+  expect(reports.at(-1)).toHaveLength(1);
+});
+
+test("a cover surface that fell back while it blurred the page under it takes the App's glass on a late answer", async () => {
+  const doc = page();
+  const transcript = doc.createElement("section");
+  doc.getElementById("root")!.append(transcript);
+  const window = dom!.window;
+  const base = window.Element.prototype.getBoundingClientRect;
+  window.Element.prototype.getBoundingClientRect = function (this: Element) {
+    if (this === transcript)
+      return { left: 0, top: 0, right: 600, bottom: 400, width: 600, height: 400, x: 0, y: 0 } as DOMRect;
+    return base.call(this);
+  };
+  const reports: HostGlassSurface[][] = [];
+  let answer: (() => void) | undefined;
+  stop = reportHostGlass(
+    doc,
+    (surfaces) => (reports.push(surfaces), new Promise<void>((resolve) => (answer ??= resolve))),
+    { candidates: () => [transcript] },
+  );
+  const suggestions = surface(doc);
+  suggestions.setAttribute("data-host-glass-cover", "");
+  await frames();
+  expect(suggestions.hasAttribute("data-glass-over")).toBe(true);
+  await pastDeadline();
+  // Its in-place blur went with the fallback, yet it stays in the report.
+  expect(suggestions.getAttribute(HOST_GLASS_DRAWN_ATTRIBUTE)).toBe("0");
+  expect(suggestions.hasAttribute("data-glass-over")).toBe(false);
+  await frames();
+  expect(reports.at(-1)).toHaveLength(1);
+  answer!();
+  await settled();
+  await frames();
+  expect(suggestions.getAttribute(HOST_GLASS_DRAWN_ATTRIBUTE)).toBe("1");
+  expect(suggestions.hasAttribute("data-glass-over")).toBe(true);
+  expect(reports.at(-1)).toHaveLength(1);
 });
 
 test("a surface that fell back while host glass did not apply goes back to the App's glass when it does", async () => {
@@ -289,19 +348,20 @@ test("an opaque page reports nothing and its surfaces keep the page's glass", as
   expect(element.getAttribute(HOST_GLASS_DRAWN_ATTRIBUTE)).toBe("0");
 });
 
-test("a surface that misses the deadline after measuring settled is withdrawn from the report", async () => {
+test("a surface that misses the deadline after measuring settled shows the page's glass at once and stays reported", async () => {
   const doc = page();
   // At 120 Hz the unchanged frames run out well before the deadline.
   const window = dom!.window as unknown as Window;
   window.requestAnimationFrame = (callback) => window.setTimeout(() => callback(performance.now()), 8);
   const reports: HostGlassSurface[][] = [];
   stop = reportHostGlass(doc, (surfaces) => (reports.push(surfaces), new Promise(() => undefined)));
-  surface(doc);
+  const element = surface(doc);
   await frames(5);
   expect(reports.at(-1)).toHaveLength(1);
   await pastDeadline();
+  expect(element.getAttribute(HOST_GLASS_DRAWN_ATTRIBUTE)).toBe("0");
   await frames();
-  expect(reports.at(-1)).toEqual([]);
+  expect(reports.at(-1)).toHaveLength(1);
 });
 
 test("a drawn cover surface blurs the page under it in place, and stops when it goes", async () => {
