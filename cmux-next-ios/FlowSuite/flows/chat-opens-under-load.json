@@ -1,0 +1,26 @@
+{
+  "id": "chat-opens-under-load",
+  "title": "On a loaded Mac or a slow link a chat opens without the hub replacing a channel that keeps sending, the chat on screen attaches before the others, and a chat still loading reads again on its own (one quiet line, no Try Again) instead of \"Connecting to <Mac>…\" without end",
+  "source": [
+    "pr:74519"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/ChatOpenUnderLoadTests",
+    "CmuxMobileLiveTests/LinkSmoothnessBenchTests",
+    "CmuxMobileLiveTests/MultiMacFeedTests",
+    "CmuxMobileAgentChatTests/AgentChatLoadingRetryTests"
+  ],
+  "ui": [
+    "AgentChatLoadingRetryUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub+Steady.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub+SessionPages.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxAttachLane.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxConnection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver.swift"
+  ]
+}

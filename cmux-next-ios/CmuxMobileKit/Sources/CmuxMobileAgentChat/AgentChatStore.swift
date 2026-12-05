@@ -436,6 +436,7 @@ public final class AgentChatStore {
         self.isStarting = source.isStarting
         self.quietStatus = quietStatus
         quietStatus.update(down: source.summary.status == .disconnected || source.loadsHistory)
+        source.observeShown { [weak self] in self?.isShown ?? false }
         let stream = source.events()
         task = Task { [weak self] in
             for await event in stream {
@@ -1539,13 +1540,18 @@ public final class AgentChatStore {
     public func shown(by owner: AnyObject) {
         viewers.removeAll { $0.owner == nil || $0.owner === owner }
         viewers.append(WeakViewer(owner: owner))
+        source.shownChanged()
     }
 
     /// `owner` no longer shows this chat: its window is kept from now on by the store.
     public func hidden(by owner: AnyObject) {
         viewers.removeAll { $0.owner == nil || $0.owner === owner }
+        source.shownChanged()
         spillIfOffScreen()
     }
+
+    /// The loading state's automatic retry (past the quiet bound, while shown): the source reads the chat again now.
+    public func retryLoading() { source.retryLoading() }
 
     /// A chat that stays in memory while the person is elsewhere (its tab's store, made for the
     /// chat, Home and Feed cards) spills like the one on screen: past `windowTrigger` turns the

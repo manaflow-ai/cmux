@@ -210,6 +210,50 @@ import Testing
         #expect(feed.item(id: "ask-perm-m1") != nil)
     }
 
+    /// cmux#74478: on a Mac at full load the chats channel's first `watch` failed while the link
+    /// stayed up, and nothing bound again until the link changed: every chat with nothing kept on
+    /// the phone said "Connecting to <Mac>…" for good. The coordinator now binds again on its own
+    /// (2 s, then longer), on the same link, with no redial and no tap.
+    @Test func aChatsChannelThatFailedToBindIsBoundAgainOnTheSameLink() async throws {
+        UserDefaults.standard.removeObject(forKey: Self.teamKey)
+        defer { UserDefaults.standard.removeObject(forKey: Self.teamKey) }
+        final class Watches: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            func next() -> Int { lock.withLock { count += 1; return count } }
+            var asked: Int { lock.withLock { count } }
+        }
+        let watches = Watches()
+        let healthy = Self.acpmux(Answers())
+        let acpmux: @Sendable (String, Data) -> [Data] = { mac, data in
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  object["method"] as? String == "_acpmux/watch" else { return healthy(mac, data) }
+            // The first watch fails as a Mac at full load's did; every later one is answered.
+            guard watches.next() == 1 else { return healthy(mac, data) }
+            let id = object["id"].map { "\($0)" } ?? "null"
+            return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"the Mac didn't answer in time"}}"#.utf8)]
+        }
+        let store = emptyStore()
+        let dialer = PerMacDialer(acpmux: acpmux)
+        let live = coordinator(store: store, feed: FeedStore(items: []), dialer: dialer)
+        defer { end(live) }
+        live.showing(macIDs: ["m1"])
+        await settle { live.sessions["m1"]?.currentLink != nil && watches.asked >= 1 }
+        let session = try #require(live.sessions["m1"])
+        let link = try #require(session.currentLink)
+        let dials = dialer.dialCount("m1")
+        await settle { session.chatsError != nil || session.acpmux.isReady }
+        #expect(!session.acpmux.isReady, "the first watch was answered")
+        #expect(session.chatsError != nil, "a failed chats channel is shown at once, not after the retries")
+        // Ready inside the rebind's `bind`; the rebind clears the shown error right after.
+        await settle { session.acpmux.isReady && session.chatsError == nil }
+        #expect(session.acpmux.isReady)
+        #expect(watches.asked == 2)
+        #expect(session.currentLink === link)
+        #expect(dialer.dialCount("m1") == dials)
+        #expect(session.chatsError == nil)
+    }
+
     /// Leo 2026-11-21: "i keep seeing "the mac didnt answer in time" i dont want to see that".
     /// A read that stalls or loses its channel asks the hub's `onStall`, which the coordinator
     /// answers with a fresh channel on the same link: no redial, no prompt, ready again.
