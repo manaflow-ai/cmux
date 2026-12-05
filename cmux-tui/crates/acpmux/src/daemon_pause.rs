@@ -11,12 +11,23 @@ use serde_json::Value;
 /// `assignments` wait it holds at the store and sends none until the resume (cmux-host
 /// `auto_session_server.rs`, "A pause"), and then this daemon's own hub links quiet until the
 /// resume (`pause_quiet.rs`).
+/// How long the hold waits for the relay to answer each registration's pausing Ping.
+#[cfg(feature = "hub-carrier")]
+const REGISTRATION_PAUSING_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub(crate) async fn watchdog_hold_reply() -> Value {
     let held = crate::daemon::watchdog_hold();
     #[cfg(feature = "hub-carrier")]
     let told = crate::hub_carrier::mux::announce_pausing().await;
     #[cfg(not(feature = "hub-carrier"))]
     let told = 0usize;
+    // This machine's relay registrations: a heartbeat's Pong, or the relay's 45 s idle close of a
+    // silent one, resumed the paused VM (census `wake_sockets`, `established:443:cmux:relay`).
+    #[cfg(feature = "hub-carrier")]
+    let registrations =
+        cmux_remote::provider::announce_registrations_pausing(REGISTRATION_PAUSING_BOUND).await;
+    #[cfg(not(feature = "hub-carrier"))]
+    let registrations = 0usize;
     // The Cloud agent's held `assignments` wait: the store answers it mid-pause otherwise. Told
     // before the pools close, so its own call is not cut off by `pause_quiet::enter`.
     #[cfg(unix)]
@@ -32,6 +43,7 @@ pub(crate) async fn watchdog_hold_reply() -> Value {
         "held": held,
         "until_resume": held,
         "kept_circuits_told": told,
+        "relay_registrations_told": registrations,
         "cloud_agent_told": agent_told,
         "hub_links_quiet": pools,
     })

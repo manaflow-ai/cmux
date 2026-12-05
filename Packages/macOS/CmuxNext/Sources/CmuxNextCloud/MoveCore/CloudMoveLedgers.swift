@@ -182,3 +182,12 @@ public struct CloudMoveAlwaysGrants {
         defaults.set(Data(value.utf8), forKey: defaultsKey)
     }
 }
+
+extension CloudMoveRetries.Retry {
+    /// A Retry as text: a launch offer Dismissed stays dismissed until its tab's Retry changes.
+    public var fingerprint: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+}

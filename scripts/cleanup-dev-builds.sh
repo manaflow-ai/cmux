@@ -6,7 +6,8 @@
 #   /tmp/cmux-<tag>/                                       (build scratch)
 #   /tmp/cmux-debug-<tag>.sock                             (control socket)
 #   /tmp/cmux-debug-<tag>.log                              (debug log)
-#   /tmp/cmux-reload-<tag>.log                             (build log)
+#   <user temp>/cmux-reload-logs-<uid>/<tag>.log           (build log: scripts/lib/reload-log-path.sh;
+#                                                           /tmp/cmux-reload-<tag>.log before it moved there)
 #   ~/Library/Application Support/cmux/cmuxd-dev-<tag>.sock (cmuxd socket)
 #
 # This script removes those artifacts for tags that are safe to clean.
@@ -34,6 +35,8 @@
 #   ./scripts/cleanup-dev-builds.sh --keep sidebar-lazy --keep txtbox --apply
 
 set -euo pipefail
+# shellcheck source=scripts/lib/reload-log-path.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/reload-log-path.sh"
 
 DERIVED_DATA_ROOT="$HOME/Library/Developer/Xcode/DerivedData"
 APP_SUPPORT_DIR="$HOME/Library/Application Support/cmux"
@@ -90,6 +93,7 @@ artifact_paths_for_tag() {
         "/tmp/cmux-${tag}.tar" \
         "/tmp/cmux-debug-${tag}.sock" \
         "/tmp/cmux-debug-${tag}.log" \
+        "$(cmux_reload_log_path "$tag")" \
         "/tmp/cmux-reload-${tag}.log" \
         "$APP_SUPPORT_DIR/cmuxd-dev-${tag}.sock"
 }
@@ -207,7 +211,7 @@ printf 'cleanup-dev-builds  (mode: %s)\n\n' "$([[ $apply -eq 1 ]] && echo APPLY 
 if (( ${#plan_skip[@]} > 0 )); then
     printf 'skipping:\n'
     for entry in ${plan_skip[@]+"${plan_skip[@]}"}; do
-        IFS='|' read -r tag bytes reason <<< "$entry"
+        IFS='|' read -r tag bytes reason < <(printf '%s\n' "$entry")
         printf '  %-40s %10s  (%s)\n' "$tag" "$(human_bytes "$bytes")" "$reason"
     done
     echo
@@ -220,7 +224,7 @@ fi
 
 printf 'would delete:\n'
 for entry in ${plan_delete[@]+"${plan_delete[@]}"}; do
-    IFS='|' read -r tag bytes <<< "$entry"
+    IFS='|' read -r tag bytes < <(printf '%s\n' "$entry")
     printf '  %-40s %10s\n' "$tag" "$(human_bytes "$bytes")"
 done
 printf '\ntotal reclaimable: %s across %d tag(s)\n' "$(human_bytes "$total_bytes")" "${#plan_delete[@]}"
@@ -233,7 +237,7 @@ fi
 echo
 echo 'applying...'
 for entry in ${plan_delete[@]+"${plan_delete[@]}"}; do
-    IFS='|' read -r tag _ <<< "$entry"
+    IFS='|' read -r tag _ < <(printf '%s\n' "$entry")
     while IFS= read -r p; do
         if [[ -e "$p" || -L "$p" ]]; then
             rm -rf -- "$p"

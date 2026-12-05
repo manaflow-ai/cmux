@@ -538,16 +538,18 @@ def layout_film(report: dict | None, launch_ms: float | None = None) -> dict:
     return out
 
 
-def page_marks(inst: Instance) -> dict[str, int]:
+def page_marks(inst: Instance, *, timeout: float = 10.0) -> dict[str, int]:
     """The shown chat page's own launch marks (perf.ts `launchTimeline`: page origin, handshake asked and answered,
     connect, first event) in ms since the app process started, beside the app's marks. Without them the ~300 ms from
     `chat_page.setup_done` to `agent_pane.transport_open_start` could not be split (2026-11-22). Empty when the build
     serves neither."""
-    stats = call(inst.sock, "debug.agent_pane", {"action": "perf_stats"}, timeout=10)
+    stats = call(inst.sock, "debug.agent_pane", {"action": "perf_stats"}, timeout=timeout)
     launch = stats.get("launch") if isinstance(stats, dict) else None
-    timings = call(inst.sock, "debug.timings", timeout=10)
+    if not isinstance(launch, dict):
+        return {}
+    timings = call(inst.sock, "debug.timings", timeout=timeout)
     zero = timings.get("process_start_epoch_ms") if isinstance(timings, dict) else None
-    if not isinstance(launch, dict) or not isinstance(zero, (int, float)):
+    if not isinstance(zero, (int, float)):
         return {}
     return {f"page.{name.removesuffix('_epoch_ms')}": round(at - zero) for name, at in launch.items()
             if name.endswith("_epoch_ms") and isinstance(at, (int, float))}
@@ -630,12 +632,42 @@ def uptime_ns() -> int:
     return time.clock_gettime_ns(clock) if clock is not None else 0
 
 
-# Stalls kept per round, and app frames kept per stall.
+# Stalls kept per round, and app frames kept per stall. A `--stall-ms` run (a lower watchdog threshold) keeps more:
+# the stalls under 50 ms that add up to a gap between two launch marks.
 STALLS_KEPT, STALL_FRAMES = 8, 10
+SHORT_STALLS_KEPT = 64
 STALL_IMAGES = ("CmuxNext", "Ghostty", "ghostty", "CEF", "cef_", "Chromium")
 
 
-def launch_stalls(inst: "Instance", spawned_ns: int, window_ms: float = 6000) -> list[dict]:
+def symbolize_frames(app: Path, frames: list[str]) -> list[str]:
+    """`CmuxNextApp +0x1234` frames named with `atos` against the bundle's executable (one call for all of
+    them); the rest, and every frame when atos fails, as they came. The watchdog's offsets are from the image's
+    header, which a main executable loads at __TEXT's 0x100000000."""
+    import fresh_home_launch_smoke as smoke
+    try:
+        _, executable = smoke.bundle_info(app)
+    except Exception:
+        return frames
+    picked = [(i, int(f.split("+0x", 1)[1], 16)) for i, f in enumerate(frames)
+              if f.startswith(executable + " +0x") and all(c in "0123456789abcdef" for c in f.split("+0x", 1)[1])]
+    if not picked:
+        return frames
+    try:
+        done = subprocess.run(["xcrun", "atos", "-o", str(app / "Contents" / "MacOS" / executable), "-l", "0x100000000",
+                               *[hex(0x100000000 + off) for _, off in picked]], capture_output=True, text=True, timeout=60)
+    except Exception:
+        return frames
+    names = done.stdout.splitlines()
+    if done.returncode != 0 or len(names) != len(picked):
+        return frames
+    out = list(frames)
+    for (i, _), name in zip(picked, names):
+        out[i] = f"{executable} {name.strip()}"[:160]
+    return out
+
+
+def launch_stalls(inst: "Instance", spawned_ns: int, window_ms: float = 6000, app: Path | None = None,
+                  kept: int = STALLS_KEPT) -> list[dict]:
     """The relaunched app's main-thread stalls (`debug.hangs`, every one past the watchdog's 50 ms threshold) in its
     first `window_ms`, by start: `at_ms` from the spawn (the launch marks' clock to within the spawn's few ms), length,
     CPU (close to `ms`: app work; much lower: a wait), the scheduled task it caught, and the app's own frames of its
@@ -643,18 +675,20 @@ def launch_stalls(inst: "Instance", spawned_ns: int, window_ms: float = 6000) ->
     (run 2: ~290-370 ms between `cef.step.create_window` and `cef.step.first_window` with little marked in between)."""
     if not spawned_ns:
         return []
-    hangs = call(inst.sock, "debug.hangs", {"limit": 32}, timeout=10)
+    hangs = call(inst.sock, "debug.hangs", {"limit": max(32, kept * 4)}, timeout=10)
     out = []
     for record in hangs.get("records") or []:
         at_ms = (float(record.get("start_uptime_ns") or 0) - spawned_ns) / 1e6
         if not 0 <= at_ms <= window_ms:
             continue
         frames = [str(f) for f in record.get("frames") or []]
-        ours = [f[:110] for f in frames if any(k in f for k in STALL_IMAGES)][:STALL_FRAMES]
+        if app is not None:
+            frames = symbolize_frames(app, frames)
+        ours = [f[:160] for f in frames if any(k in f for k in STALL_IMAGES)][:STALL_FRAMES]
         out.append({"at_ms": round(at_ms), "ms": round(float(record.get("duration_ms") or 0)),
                     "cpu_ms": round(float(record.get("cpu_ms") or 0)), "kind": record.get("kind"),
                     "task": record.get("task_owner"), "frames": ours or [f[:110] for f in frames[:STALL_FRAMES]]})
-    return sorted(out, key=lambda r: r["at_ms"])[:STALLS_KEPT]
+    return sorted(out, key=lambda r: r["at_ms"])[:kept]
 
 
 def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: dict, made: dict, args, out: Path):
@@ -694,7 +728,10 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
             pass
     # --layout-film: the relaunched app samples its sidebar per display frame from its first window (bench hooks).
     spawned_ns = uptime_ns()
-    process, marks_read, _ = launch(app, {**env, "CMUX_BENCH_LAUNCH_MOTION": "1"} if args.layout_film else env, out / "app-relaunched.log")
+    run_env = {**env, "CMUX_BENCH_LAUNCH_MOTION": "1"} if args.layout_film else env
+    if args.stall_ms:
+        run_env = {**run_env, "CMUX_NEXT_HANG_THRESHOLD_MS": str(args.stall_ms)}
+    process, marks_read, _ = launch(app, run_env, out / "app-relaunched.log")
     row["pid_after"] = process.pid
     launched = time.monotonic()
     row["relaunch_ms"] = round((launched - asked) * 1000)
@@ -747,7 +784,7 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
     os.close(marks_read)
     row["marks"] = marks
     if process.poll() is None:
-        row["stalls"] = launch_stalls(inst, spawned_ns)
+        row["stalls"] = launch_stalls(inst, spawned_ns, app=app, kept=SHORT_STALLS_KEPT if args.stall_ms else STALLS_KEPT)
     if which == "chat":
         row["page_painted_ms"] = marks.get(PAGE_PAINTED_MARK)
         # A round that never got usable still drew its chat: the page's own marks split its paint time (a usable
@@ -907,6 +944,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fronts", default="terminal,chat",
                         help="what each round leaves in front at the quit, cycled over the rounds: " + ", ".join(FRONTS))
     parser.add_argument("--budget-ms", type=int, default=3000)
+    parser.add_argument("--stall-ms", type=int, default=0,
+                        help="the relaunched app's watchdog threshold (CMUX_NEXT_HANG_THRESHOLD_MS, 4-1000); 0 keeps its 50 ms. "
+                             "Lower names the short main-thread turns that add up to a gap between launch marks")
     parser.add_argument("--settle", type=float, default=30.0, help="seconds a relaunch may take to become usable")
     parser.add_argument("--fake-agent", default=str(DEFAULT_FAKE_AGENT))
     parser.add_argument("--out")

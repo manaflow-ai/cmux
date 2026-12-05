@@ -13,7 +13,8 @@ import type { ComposerHandle } from "../Composer";
 import { PICKER_LABELS } from "../composerPickerModel";
 import { chatAfterRewind, type ChatMarks } from "../conversation/cloudTurnCheckpoints";
 import { projectInboxRows } from "../conversation/laneNoticeBatches";
-import { detailRows, showsThoughts } from "../chatDetail";
+import { detailRows, showsThoughts, showsHooks } from "../chatDetail";
+import { withHookRuns } from "../conversation/hookRun";
 import { chatDetailOf } from "../conversation/chatDetailChoice";
 import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerModel";
 import type { QueuedMessageActionsValue } from "../conversation/QueuedMessageCard";
@@ -48,6 +49,8 @@ import { currentTranslator, translate } from "../i18n";
 import { sessionLink } from "../links";
 import { GITHUB_CONNECT_ACTION, type GitHubConnectOffer } from "../conversation/githubConnect";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
+import { cloudV2On } from "../cloudV2";
+import { cloudV2GitHubConnect, cloudV2Meta } from "../cloudV2Moves";
 import { postNative } from "../native";
 import { openPicker } from "../pickerOpeners";
 import { acpmuxPerf } from "../perf";
@@ -79,6 +82,8 @@ export interface TurnRowsShownDeps {
   chatPresentation: Presentation;
   /// Whether the shown chat's level draws thoughts (chatDetail.ts `showsThoughts`).
   chatThoughts: boolean;
+  /// Whether the level draws hook runs (chatDetail.ts `showsHooks`).
+  chatHooks: boolean;
   childRows: AcpmuxRow[] | undefined;
   sourceRows: AcpmuxRow[];
   panelAsks: Set<string>;
@@ -189,7 +194,8 @@ export function shapeAhead(
 ): readonly AcpmuxRow[] {
   if (pastTurns.has(warmed.sessionId)) return [];
   // App.tsx `allSourceRows`/`sourceRows` of a non-working chat, thoughts per its level (chatDetail.ts `showsThoughts`).
-  const all = shapeThoughts(oneRecap([...warmed.rows]), false, showsThoughts(chatDetailOf(warmed.sessionId)));
+  const detail = chatDetailOf(warmed.sessionId);
+  const all = shapeThoughts(oneRecap(withHookRuns([...warmed.rows], showsHooks(detail))), false, showsThoughts(detail));
   // Full split: `splitSilentTurns` keeps its last split for the shown chat's next snapshot; splitting this chat would evict it.
   const source = splitSilent ? splitSilentTurnsFull(all, false).rows : all;
   // As in `turnRowsShownFrom`: no started chat is known before it shows, so none is drawn.
@@ -240,6 +246,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   const {
     chatPresentation,
     chatThoughts,
+    chatHooks,
     childRows,
     sourceRows,
     panelAsks,
@@ -266,7 +273,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   } = deps;
   if (chatPresentation === "messages") return detailRows(childRows ?? sourceRows, "messages");
   if (childRows) {
-    return withoutAskedCalls(shapeThoughts(childRows, false, chatThoughts), panelAsks);
+    return withoutAskedCalls(shapeThoughts(withHookRuns(childRows, chatHooks), false, chatThoughts), panelAsks);
   }
   const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
   // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.
@@ -562,8 +569,16 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     // Connect GitHub (githubConnect.ts, a GitHub call with no connection for this chat): the app's `accounts.githubConnect` with the call's repository and this chat's link for GitHub's return; then Continue, same reach. A Connect the app did not run rejects with its reason, for the card.
     ...(restartChat && {
       githubConnect: ((owner: string): GitHubConnectOffer => ({
-        connect: (repo, org) => {
+        connect: async (repo, org) => {
           const returnTo = sessionLink(owner);
+          // A Cloud v2 chat connects through Cloud v2's own page (cloudV2Moves.ts); any other chat as before.
+          const v2 = await cloudV2GitHubConnect({
+            on: () => cloudV2On(catalog),
+            chat: () => ({ harness: snapshot.summary?.harness }),
+            set: async (configId, value) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value)),
+            openURL: (url) => void postNative("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined),
+          });
+          if (v2) return;
           return callNative("action.run", {
             id: GITHUB_CONNECT_ACTION,
             ...(repo && { repo }),

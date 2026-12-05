@@ -15,7 +15,7 @@ import Testing
 ///
 /// Each page is a fake Chromium page that records what the app told it. The page window is a plain child window at
 /// the place of the views: the fake makes no window. The rows read the lookup's answer, not which window is key.
-@Suite(.serialized, .closesItsWindows)
+@Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 @MainActor
 struct AgentPaneUnderAPageWindowTests {
     private actor NoHost: AgentPaneHostProviding {

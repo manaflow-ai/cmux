@@ -25,12 +25,12 @@ cmv = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cmv)
 
 
-def make_app(root: Path, lsenv: dict) -> Path:
+def make_app(root: Path, lsenv: dict, bundle: str = "com.cmuxterm.app.nightly.side.chatmove") -> Path:
     app = root / "cmux chatmove.app"
     (app / "Contents" / "Resources" / "bin").mkdir(parents=True)
     (app / "Contents" / "Resources" / "bin" / "cmux").write_text("#!/bin/sh\n")
     with open(app / "Contents" / "Info.plist", "wb") as handle:
-        plistlib.dump({"CFBundleIdentifier": "com.cmuxterm.app.nightly.side.chatmove", "LSEnvironment": lsenv}, handle)
+        plistlib.dump({"CFBundleIdentifier": bundle, "LSEnvironment": lsenv}, handle)
     return app
 
 
@@ -41,6 +41,18 @@ class CliEnv(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_the_persons_own_app_is_never_driven(self):
+        # 2026-12-05: a run against /Applications/cmux NIGHTLY.app put its chats, machines and Bring Back toasts in
+        # Leo's own app. Only a side copy (side-instance.sh's <original>.side-NAME-<hash>) is driven.
+        for bundle in ("com.cmuxterm.app.nightly", "com.cmuxterm.app", ""):
+            with self.subTest(bundle=bundle), tempfile.TemporaryDirectory() as tmp:
+                app = make_app(Path(tmp), {}, bundle)
+                with self.assertRaisesRegex(cmv.Rig, "not a side copy"):
+                    cmv.cli_of(app)
+        with tempfile.TemporaryDirectory() as tmp:
+            app = make_app(Path(tmp), {}, "com.cmuxterm.app.nightly.side-movelat-3f9a1c")
+            self.assertTrue(cmv.cli_of(app)[0].endswith("/cmux"))
 
     def test_runner_acpmux_names_never_reach_the_cli(self):
         app = make_app(self.root, {"CMUX_NEXT_SOCKET_PATH": "/side/control.sock", "ACPMUX_HOME": "/plist/home"})
@@ -152,6 +164,20 @@ class StartChat(unittest.TestCase):
     def test_the_chat_new_answer_names_the_chat(self):
         sid, calls = self.start([CHAT_NEW])
         self.assertEqual(sid, "01a225f2-f95f-7605-9cf9-45762bbfaf8d")
+        self.assertEqual(len(calls), 1)
+
+    def test_the_start_names_no_mode(self):
+        # Run 47037385976: `--mode bypassPermissions` is the person's alone, refused on every try.
+        _, calls = self.start([CHAT_NEW])
+        self.assertNotIn("--mode", calls[0])
+
+    def test_a_person_only_refusal_is_not_tried_again(self):
+        refused = {"code": "chat.create_failed", "retryable": False, "message": (
+            "cannot start the chat: mode bypassPermissions does not ask before it acts, so only the person starts "
+            "a session in it: start it in cmux NEXT on cmux27")}
+        none, calls = self.start([refused])
+        self.assertIsInstance(none, cmv.NoChat)
+        self.assertIn("the person's alone", str(none))
         self.assertEqual(len(calls), 1)
 
     def test_a_started_chat_with_no_id_is_not_started_again(self):

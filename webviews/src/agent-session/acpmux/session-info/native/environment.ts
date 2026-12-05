@@ -2,6 +2,7 @@
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
 import { MACHINE_PLACE_KEYS, machinePlaceGate, machinePlaceModes, machinePlaceOpen } from "../../hybrid/machinePlace";
+import { gatedPlaceModes } from "../../autoCloudLab";
 import { gateAction } from "../../hybrid/blockedAction";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import type { MachineCardModel } from "../../machineCardModel";
@@ -58,6 +59,8 @@ export type EnvironmentInput = {
   machineMenu?: readonly MachineMenuEntry[];
   /// The machine's name on screen (useMachineName: never a raw id); the raw id goes to the row's tooltip.
   machineTitle?: string;
+  /// The machine row's tooltip when it is not the machine's raw name: a Cloud v2 machine's id.
+  machineHelp?: string;
   /// A Cloud chat's machine card (useMachineCard's `model` and `wake`), the composer chip's own data.
   machineCard?: { model: MachineCardModel; wake?: () => void };
 };
@@ -232,7 +235,11 @@ export function environmentSection(
     id: "machine",
     symbol: MACHINE_SYMBOLS[machine.kind],
     title: title ?? "—",
-    ...(title && machine.name && title !== machine.name ? { help: machine.name } : {}),
+    ...(input.machineHelp
+      ? { help: input.machineHelp }
+      : title && machine.name && title !== machine.name
+        ? { help: machine.name }
+        : {}),
     trailing: t(
       machine.kind === "local" ? "composer.envLocal" : machine.kind === "ssh" ? "composer.envSSH" : "composer.cloud",
     ),
@@ -344,7 +351,8 @@ export function environmentSection(
       symbol: "cloud",
       title: t("hybrid.pin"),
       trailing: t(names[cloud.view.pin]),
-      menu: (["local", "auto", "cloud"] as const).map((pin) => ({
+      // No Auto while AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) is off.
+      menu: gatedPlaceModes(["local", "auto", "cloud"] as const).map((pin) => ({
         label: t(names[pin]),
         action: actions.add(`environment.runsOn:${pin}`, () => cloud.setPin(pin)),
       })),

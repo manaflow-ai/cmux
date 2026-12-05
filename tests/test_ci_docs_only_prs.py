@@ -31,6 +31,13 @@ import sys
 import unittest
 from unittest import mock
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -358,7 +365,7 @@ def pull_request_event(action: str, base: str = "feat-cmux-next", label: str | N
     return event
 
 
-def gate_runs(event: dict) -> bool:
+def gate_runs(event: dict, controller_gate: str = "") -> bool:
     """Evaluates the fallback gate's `if` for a pull_request event (its operators only)."""
     text = docs.gate_condition().strip()[3:-2]
     text = re.sub(r"fromJSON\('([^']*)'\)", lambda m: repr(__import__("json").loads(m.group(1))), text)
@@ -369,6 +376,7 @@ def gate_runs(event: dict) -> bool:
         "github.event_name": repr("pull_request"),
         "github.event.action": repr(event["action"]),
         "github.event.label.name": repr((event.get("label") or {}).get("name")),
+        "vars.CI_CONTROLLER_DOCS_FALLBACK_GATE": repr(controller_gate),
     }
     for name, value in values.items():
         text = text.replace(name, value)

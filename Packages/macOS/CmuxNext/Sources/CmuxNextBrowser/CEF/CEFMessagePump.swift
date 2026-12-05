@@ -19,6 +19,8 @@ final class CEFMessagePump {
     private let ledger: WakeupLedger
     private var schedule: CEFPumpSchedule
     private var isRunning = false
+    /// Whether a single-flight end-of-turn `runIfDue()` check is queued (`scheduleRunIfDue()`).
+    private var dueCheckPending = false
     /// Why the timer is armed (for the wakeup ledger).
     private var armedReason = CEFPumpSchedule.Wake.Reason.scheduled
     #if DEBUG || CMUX_BENCH_HOOKS
@@ -92,6 +94,66 @@ final class CEFMessagePump {
         fire()
     }
 
+    /// Schedules a single-flight `runIfDue()` at the end of the current run-loop turn in common
+    /// modes so callers inside view attachment or an open `CATransaction` (e.g.
+    /// `CEFPaneHost.showBrowser`) flush due work once the stack unwinds without re-entering mid-bind.
+    func scheduleRunIfDue() {
+        guard isRunning, !dueCheckPending else { return }
+        dueCheckPending = true
+        CEFLayerHosting.atEndOfTurn { [weak self] in
+            guard let self else { return }
+            self.dueCheckPending = false
+            _ = self.runIfDue()
+        }
+    }
+
+    /// Runs one non-blocking pump pass when CEF work is already due (or an immediate cross-thread
+    /// request is in flight). Guarded against re-entrancy (`schedule.isWorking`), used after user
+    /// browser tab activation (`scheduleRunIfDue()`) so `tabActivate` + thaw flush without waiting
+    /// for the next timer tick.
+    @discardableResult
+    func runIfDue() -> Bool {
+        guard isRunning, !schedule.isWorking else { return false }
+        let inFlight = gate.immediatePending
+        mergeKeptRequests()
+        let now = clock()
+        let nextWake = schedule.nextWake
+        guard inFlight || (nextWake.map { $0.deadline <= now } ?? false) else {
+            publishGate(for: nextWake)
+            return false
+        }
+        if inFlight { schedule.request(milliseconds: 0, now: now) }
+        fire()
+        return true
+    }
+
+    /// Lever 4e, the start of a resize step, before its layout (``runAtSteps()``): one pass when work CEF already asked
+    /// for is due (a request whose deadline passed, or an immediate one still on its way from a Chromium thread). A live
+    /// resize keeps the main thread busy in cmux's steps, and the timer got about 10 passes a second (window corner
+    /// drags: Chromium's acks of each page's new size waited 55 ms p50, so the next size waited in Chromium's resize IPC
+    /// throttle). Nothing when nothing is due, never a wait, never re-entrant: nothing runs inside a pass (a step begun
+    /// from a CEF callback). Returns the step log's detail of the pass that ran, nil when none did.
+    func runIfDueAtStep() -> String? {
+        guard isRunning else { return nil }
+        guard !schedule.isWorking else {
+            counters.stepSkippedInPass += 1
+            return nil
+        }
+        let inFlight = gate.immediatePending
+        mergeKeptRequests()
+        let now = clock()
+        let nextWake = schedule.nextWake
+        guard inFlight || (nextWake.map { $0.deadline <= now } ?? false) else {
+            publishGate(for: nextWake)
+            counters.stepNotDue += 1
+            return nil
+        }
+        if inFlight { schedule.request(milliseconds: 0, now: now) }
+        counters.stepRuns += 1
+        fire()
+        return " ran=1" + (inFlight ? " in_flight=1" : "")
+    }
+
     private func timerFired() {
         guard isRunning else { return }
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -145,9 +207,13 @@ final class CEFMessagePump {
         armedDetail = Self.delayBucket(wake.deadline.isFinite ? delay : nil)
         #endif
         timer.arm(after: delay, tolerance: wake.tolerance)
+        publishGate(for: wake)
+    }
+
+    private func publishGate(for wake: CEFPumpSchedule.Wake?) {
         // Only a demand-driven fork (no safety net) reports its next delayed task after each pass;
         // with an older one every request reaches the schedule. An immediate pass is no deadline.
-        guard schedule.safetyNet == .none, wake.deadline.isFinite, wake.deadline > 0 else { return }
+        guard schedule.safetyNet == .none, let wake, wake.deadline.isFinite, wake.deadline > 0 else { return }
         gate.publish(deadlineNanos: UInt64(wake.deadline * 1e9))
     }
 
@@ -178,9 +244,8 @@ final class CEFMessagePump {
 let cefScheduleCallback: CEFShimLibrary.ScheduleFn = { context, delayMilliseconds in
     guard let context else { return }
     let address = UInt(bitPattern: context)
-    if !Thread.isMainThread,
-       let gate = CEFRuntime.pumpGate(at: address),
-       !gate.admit(delayMilliseconds: delayMilliseconds, nowNanos: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) {
+    let gate = Thread.isMainThread ? nil : CEFRuntime.pumpGate(at: address)
+    if let gate, !gate.admit(delayMilliseconds: delayMilliseconds, nowNanos: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) {
         return // kept for the main thread's next pass or re-arm, with no wake (CEFPumpCrossThreadGate)
     }
     let deliver: @Sendable () -> Void = {
@@ -191,7 +256,12 @@ let cefScheduleCallback: CEFShimLibrary.ScheduleFn = { context, delayMillisecond
     if Thread.isMainThread {
         deliver()
     } else {
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue, deliver)
+        // An immediate request on its way counts as due work for a resize step's pass (lever 4e, when it runs).
+        let counted = delayMilliseconds <= 0 && gate?.immediatePosted() == true ? gate : nil
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            deliver()
+            counted?.immediateDelivered()
+        }
         CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 }

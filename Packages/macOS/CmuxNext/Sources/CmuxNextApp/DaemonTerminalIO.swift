@@ -187,11 +187,8 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         driver.reconnect()
     }
 
-    /// The surface's local history did not match the host's: ask for a
-    /// fresh READY + history.
-    func resyncRequested() async {
-        driver.requestResync()
-    }
+    /// The mirror cannot be trusted: READY + history, `gap` (local history) or `digest_mismatch` (screen digest).
+    func resyncRequested(reason: TerminalResyncReason) async { driver.requestResync(reason: reason == .digestMismatch ? .digestMismatch : .gap) }
 
     func resize(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) async {
         guard cols > 0, rows > 0 else { return }
@@ -278,6 +275,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         case .exited: .exited
         case .status(let status): .status(Self.connection(status))
         case .sizing(let notice): .sizedFor(notice.map(Self.sizedFor))
+        case .digest(let d): .screenDigest(.init(version: d.version, alternate: d.alternate, columns: d.cols, rows: d.rows, cursorX: d.cursorX, cursorY: d.cursorY, rowHashes: d.rowHashes))
         }
     }
 

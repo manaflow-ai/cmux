@@ -180,6 +180,19 @@ const user = document.createElement("style");
 user.textContent = w.userCss;
 document.head.append(user);
 root.innerHTML = w.liveMarkup;
+// answerLate: the answer draws the stack's ask the kept rows lacked, that many frames after the chat drew.
+if (w.answerLate) {
+  let left = w.answerLate;
+  const answer = () => {
+    if (--left > 0) return requestAnimationFrame(answer);
+    w.answered = true;
+    w.answeredFrame = w.frames.length;
+    const ask = document.createElement("div");
+    ask.className = "ask";
+    root.querySelector(".acpmux-dock")!.prepend(ask);
+  };
+  requestAnimationFrame(answer);
+}
 // askLate: the stack's ask comes that many frames after the chat drew (a folder's trust, answered later).
 if (w.askLate) {
   let left = w.askLate;
@@ -200,11 +213,14 @@ w.frames = [];
 const watch = () => {
   const shownHost = document.querySelector("cmux-chat-snapshot");
   w.frames.push({ host: !!shownHost, opacity: root.style.opacity, chrome: chrome(shownHost?.shadowRoot ?? root), ask: !!root.querySelector(".acpmux-dock .ask") });
-  if (w.frames.length < (w.askLate ? 14 : 6)) requestAnimationFrame(watch);
+  if (w.frames.length < (w.answerLate ? w.answerLate + 8 : w.askLate ? 14 : 6)) requestAnimationFrame(watch);
 };
 requestAnimationFrame(() => {
   // The swap's frame callback is queued before the watch's, so the watch reads what that frame paints.
-  swapChatSnapshot();
+  // answerLate: the page drew only what it kept; acpmux's answer lands that many frames later (App.tsx
+  // passes whether it did, \`chatAnswered\`).
+  if (w.answerLate) swapChatSnapshot(document, () => w.answered === true);
+  else swapChatSnapshot();
   watch();
   requestAnimationFrame(() => requestAnimationFrame(() => {
     w.afterSwap = { header: box(root.querySelector(".header")), row: root.querySelector('[data-row-id="r60"]') ? box(root.querySelector('[data-row-id="r60"]')) : null, composer: box(root.querySelector(".composer textarea")), ...(w.atEnd ? { last: box(root.querySelector('[data-row-id="r99"]')) } : {}) };
@@ -277,6 +293,7 @@ requestAnimationFrame(() => {
       attributes = HTML_ATTRIBUTES,
       dock,
       askLate = 0,
+      answerLate = 0,
       atEnd = false,
       short = false,
     }: {
@@ -286,6 +303,7 @@ requestAnimationFrame(() => {
       attributes?: string;
       dock?: "ask" | "bare";
       askLate?: number;
+      answerLate?: number;
       atEnd?: boolean;
       short?: boolean;
     } = {},
@@ -304,7 +322,7 @@ requestAnimationFrame(() => {
       if (url.pathname === "/fixture.js")
         return route.fulfill({
           contentType: "text/javascript",
-          body: `self.liveMarkup=${JSON.stringify(short ? SHORT_MARKUP() : MARKUP(dock))};self.fullMarkup=${JSON.stringify(MARKUP(dock))};self.userCss=${JSON.stringify(USER_CSS)};self.drawFirst=${drawFirst};self.holdDraw=${holdDraw};self.askLate=${askLate};self.atEnd=${atEnd};`,
+          body: `self.liveMarkup=${JSON.stringify(short ? SHORT_MARKUP() : MARKUP(dock))};self.fullMarkup=${JSON.stringify(MARKUP(dock))};self.userCss=${JSON.stringify(USER_CSS)};self.drawFirst=${drawFirst};self.holdDraw=${holdDraw};self.askLate=${askLate};self.answerLate=${answerLate};self.atEnd=${atEnd};`,
         });
       if (url.pathname === "/__snapshot/chat.js")
         return (
@@ -390,6 +408,28 @@ requestAnimationFrame(() => {
     for (const frame of frames.slice(gone)) expect(frame.host).toBe(false);
     const report = (await page.evaluate(() => (window as any).__cmuxChatSnapshotShown)) as Record<string, number>;
     expect(report.swappedAt).toBeGreaterThan(report.at);
+    await context.close();
+  });
+
+  // Leo, 2026-12-01, after a restart to update: "it shows me the cached thing and then it busts it by re-rendering
+  // it". The page drew the rows it kept, which lacked what the copy showed; at the 600 ms hold the copy went and
+  // the kept rows showed, then acpmux's answer drew the chat again. A page drawn only from what it kept keeps the
+  // copy until the answer lands, then goes in the frame it lays out what the copy shows.
+  test("a page drawn only from what it kept keeps the copy past the hold until acpmux's answer lands", async () => {
+    const context = await newContext(800, 600);
+    const before = await written(await context.newPage(), HTML_ATTRIBUTES, "ask");
+    const page = await context.newPage();
+    // About 1.5 s of frames: past the 600 ms hold.
+    await relaunched(page, before.snapshot, "theme-1", { dock: "bare", answerLate: 90 });
+    await page.waitForFunction(() => (window as any).frames?.length >= 98, undefined, { timeout: 10_000 });
+    const frames = (await page.evaluate(() => (window as any).frames)) as { host: boolean; ask: boolean }[];
+    const answeredFrame = (await page.evaluate(() => (window as any).answeredFrame)) as number;
+    const gone = frames.findIndex((frame) => !frame.host);
+    // No frame before the answer shows the kept rows without the copy.
+    expect(gone).toBeGreaterThanOrEqual(answeredFrame);
+    // The copy went in one frame, to a page laid out as it was.
+    expect(frames[gone]!.ask).toBe(true);
+    for (const frame of frames.slice(gone)) expect(frame.host).toBe(false);
     await context.close();
   });
 

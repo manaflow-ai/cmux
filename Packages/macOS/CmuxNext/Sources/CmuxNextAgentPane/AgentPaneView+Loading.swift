@@ -77,8 +77,10 @@ public final class AgentPaneLoadingView: NSView {
     private var revealWaiters: [() -> Void] = []
     /// While it fades out over the page, clicks and scrolls go to the page.
     private var leaving = false
-    #if DEBUG || CMUX_BENCH_HOOKS
+    /// Whether it is fading out. Release reads it too: a new document during the fade gets the cover
+    /// (AgentPaneView+DocumentCover.swift).
     var isLeaving: Bool { leaving }
+    #if DEBUG || CMUX_BENCH_HOOKS
     /// Whether the give-up (``giveUpWhenSeenUnpainted(_:)``) is still armed.
     var awaitsGiveUp: Bool { onGiveUp != nil || waitsForDocument }
     /// Whether the mark's delay runs: a timer that will wake the main thread and put the mark in this view.
