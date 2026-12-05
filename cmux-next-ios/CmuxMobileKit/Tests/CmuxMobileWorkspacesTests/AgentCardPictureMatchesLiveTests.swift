@@ -349,6 +349,10 @@ import UIKit
 
         // At the screen's resolution, and at a grid card's (`WorkspaceTabsSource.cardScale`, two
         // columns): the card's picture is drawn at the card's, its page laid out at the screen's.
+        // Each picture lays every row out where the live card does (to 0.01 pt) and draws no
+        // placeholder. At the screen's resolution it also draws each row's pixels as the live card
+        // does; at the card's, text is rasterized differently (the live card's 3x text minified,
+        // the picture's drawn at 1.3x, as on screen), so its pixels are compared by layout only.
         let screen = window.traitCollection.displayScale > 0 ? window.traitCollection.displayScale : 3
         let card = screen * ((Self.page.width - 48) / 2).rounded(.down) / Self.page.width
         let name = "\(scenario.rawValue)-\(colorScheme == .dark ? "dark" : "light")"
@@ -362,11 +366,24 @@ import UIKit
             let key = AgentCardRasterKey.current(feed, turns: turns, colorScheme: colorScheme, page: Self.page, visibleHeight: Self.page.height,
                                                  topInset: Self.topInset, bottomInset: Self.bottomInset, scale: scale, layoutScale: screen)
             try #require(key.isDrawable)
-            let picture = try #require(AgentCardRasterizer.render(feed, key))
+            var pictureFrames: [String: CGRect] = [:]
+            PreviewRowProbe.report = { id, frame in pictureFrames[id] = frame }
+            let drawn = AgentCardRasterizer.render(feed, key)
+            PreviewRowProbe.report = nil
+            let picture = try #require(drawn)
             // Whole pixels: at a card's scale the page's height rounds up by under a pixel.
             try #require(picture.size.width == Self.page.width && abs(picture.size.height - Self.page.height) * scale < 1, "picture \(picture.size)")
 
             let label = resolution == "screen" ? name : "\(name)-card"
+            for row in rows {
+                guard let laid = pictureFrames[row.id] else {
+                    Issue.record("\(label): the picture laid out no \(row.kind) \(row.id)")
+                    continue
+                }
+                let off = max(abs(laid.minX - row.frame.minX), abs(laid.minY - row.frame.minY),
+                              abs(laid.width - row.frame.width), abs(laid.height - row.frame.height))
+                #expect(off < 0.01, "\(label): the picture lays \(row.kind) \(row.id) out at \(laid), the live card at \(row.frame)")
+            }
             if let png = liveImage.pngData() { Attachment.record(png, named: "\(label)-live.png") }
             if let png = picture.pngData() { Attachment.record(png, named: "\(label)-picture.png") }
 
@@ -380,7 +397,7 @@ import UIKit
             #expect(missing.isEmpty, "\(label): the card shows no \(missing.sorted()) row")
             for diff in diffs {
                 #expect(diff.placeholder == 0, "\(label): the picture draws ImageRenderer's placeholder in \(diff.kind) \(diff.id): \(diff.placeholder) px")
-                if Self.moves(diff.kind) { continue }
+                if Self.moves(diff.kind) || resolution == "card" { continue }
                 #expect(diff.fraction <= 0.002, "\(label): \(diff.kind) \(diff.id) draws differently in the picture: \(diff.changed) of \(diff.total) px")
             }
         }
