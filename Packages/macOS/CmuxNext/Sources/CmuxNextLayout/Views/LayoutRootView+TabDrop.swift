@@ -165,7 +165,13 @@ extension LayoutRootView {
 
     private func tabID(from info: any NSDraggingInfo) -> TabID? { dragContents(info).tab }
 
-    private func linkURL(from info: any NSDraggingInfo) -> URL? { dragContents(info).link }
+    /// With Shift, a selection that is one web address counts too (`LinkDragPayload`): the link the hit test took. Read
+    /// per update (Shift may come down after the drag entered); ``LinkDragWatch`` reads the pasteboard once per drag.
+    private func linkURL(from info: any NSDraggingInfo) -> URL? {
+        let drag = dragContents(info)
+        guard drag.link == nil, linkDropHandler != nil, drag.tab == nil, linkWatch.shiftHeld else { return drag.link }
+        return linkShift.catcher.link(of: info) ?? linkWatch.liveLink()
+    }
 
     /// May the link drop on `target`: the App's answer, asked once per target in a drag.
     private func linkTakes(_ url: URL, _ target: DropTarget) -> Bool {
@@ -181,8 +187,14 @@ extension LayoutRootView {
     }
 
     override public func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        linkShift.dragCalls += 1
         let location = sender.draggingLocation
         if let url = linkURL(from: sender) {
+            // Shift came up over a page or a terminal the layout took only for Shift: the drag goes back to it.
+            if linkDragGivesBack(sender) {
+                hideHighlight()
+                return []
+            }
             // A link from outside: the same zones as a tab; the App says which it can open.
             guard let target = updateTabDrag(TabID("link-drop"), locationInWindow: location) else {
                 hideHighlight()
@@ -208,10 +220,12 @@ extension LayoutRootView {
 
     override public func draggingEnded(_ sender: any NSDraggingInfo) {
         appKitDrag = nil
+        endLinkDragHint()
     }
 
     override public func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         defer { appKitDrag = nil }
+        endLinkDragHint()
         if let url = linkURL(from: sender) {
             let target = updateTabDrag(TabID("link-drop"), locationInWindow: sender.draggingLocation)
             cancelTabDrag()
