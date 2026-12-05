@@ -151,13 +151,14 @@ public final class PerfProbes {
                      data: ["method": .string(method), "enable": .string(enableMethod)])
     }
 
-    /// `debug.hangs`' counters without its records: stalls, long frames, gaps over a 120 Hz frame, main run-loop wakes.
+    /// `debug.hangs`' counters without its records: stalls, long frames, gaps over a 120 Hz frame, main run-loop wakes,
+    /// and the hang files' cost (``MainThreadWatchdog/hangFileCounters``).
     nonisolated public static func hangs(gate: PerfProbeGate, watchdog: MainThreadWatchdog) throws -> JSONValue {
         try gate.requireEnabled(for: "perf.hangs")
         let summary = watchdog.log.summary
         let longFrames = watchdog.longFrameStats
         let gaps = watchdog.gapStats
-        return [
+        let counters: [String: JSONValue] = [
             "installed": .bool(watchdog.isRunning),
             "threshold_ms": .number(watchdog.configuration.threshold.fractionalMilliseconds),
             "count": JSONValue(summary.count),
@@ -170,6 +171,7 @@ public final class PerfProbes {
             "max_gap_ms": .number(gaps.max.fractionalMilliseconds),
             "main_wakes": JSONValue(Int(clamping: watchdog.mainRunLoopWakes)),
         ]
+        return .object(counters.merging(watchdog.hangFileCounters) { $1 })
     }
 }
 
