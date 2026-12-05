@@ -239,7 +239,7 @@ export function SettingsApp() {
       <aside className="sidebar" data-searching={query !== "" || shownQuery !== "" ? "" : undefined}>
         <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
         <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
-          {searching ? (
+          {searching && (
             <SidebarSearchResults
               query={shownQuery}
               model={sidebarModel}
@@ -248,9 +248,10 @@ export function SettingsApp() {
               onSelect={handleSelectItem}
               onHover={setActiveIndex}
             />
-          ) : (
-            <SectionList current={section} onSelect={selectSection} />
           )}
+          {/* Hidden, not unmounted, while the results show: the key that ends a search would
+              otherwise mount every category link again (searchKeepsList.test). */}
+          <SectionList current={section} onSelect={selectSection} hidden={searching} />
         </ScrollArea>
       </aside>
       <main className="content" ref={content}>

@@ -64,9 +64,13 @@ const SectionLink = createLink(function SectionAnchor({
 export const SectionList = memo(function SectionList({
   current,
   onSelect,
+  hidden = false,
 }: {
   current: string | null;
   onSelect: (section: string) => void;
+  /** Hidden while a search shows its results in its place (SettingsApp): it stays mounted, so the
+   * key that ends the search draws no list (searchKeepsList.test). */
+  hidden?: boolean;
 }) {
   const state = useSettingsState();
   const betaChips = useBetaChips();
@@ -117,7 +121,7 @@ export const SectionList = memo(function SectionList({
   // Each run of categories sits under its small header (Look and Feel, AI, ...), the layout the
   // Swift `SettingsPageLayout.sidebarSections` exports; the lead run (General, Updates) has none.
   return (
-    <nav ref={stripRef} className="section-list" aria-label={t("settingsPage.sections")}>
+    <nav ref={stripRef} className="section-list" aria-label={t("settingsPage.sections")} hidden={hidden}>
       {shownSidebarSections(state.host?.dev_build === true).map(({ section, categories }) =>
         section.collapsed ? (
           <CollapsedSection

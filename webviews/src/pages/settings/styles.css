@@ -165,6 +165,11 @@ mark {
   gap: var(--ds-space-1);
 }
 
+/* Hidden while a search shows its results in its place (SettingsApp): no box, no reachable link. */
+.section-list[hidden] {
+  display: none;
+}
+
 /* A titled run of categories (Look and Feel, AI, ...); the space above each header separates the
    runs, so no divider line is needed. */
 /* Its links keep the list's own rhythm: the section is a column with no gap of its own. */
