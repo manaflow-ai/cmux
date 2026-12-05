@@ -521,9 +521,14 @@ jobs:
               echo "not run: $((left > 0 ? left : 0)) s of the job's time left" > "$RUNNER_TEMP/mac-rows/$n.log"
               rc=124
             else
+              # The controller refuses an empty --arg ("invalid ci-step: arg \"\" is not allowed"), so a
+              # whole-package row with no filter failed before it ran; the script reads a missing third
+              # argument as none.
+              local extra_arg=()
+              [ -z "$extra" ] || extra_arg=(--arg="$extra")
               bash scripts/ci/timeout.sh --kill-after=30 "$left" \
                 python3 "$client/ci-client.py" run --class light --kinds mac \
-                --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" --arg="$extra" \
+                --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" "${extra_arg[@]}" \
                 --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
                 --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/mac-rows/$n.log" 2>&1 || rc=$?
             fi
