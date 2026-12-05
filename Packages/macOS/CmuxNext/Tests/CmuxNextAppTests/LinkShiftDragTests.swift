@@ -110,9 +110,11 @@ struct LinkShiftDragTests {
             return root.convert(CGPoint(x: frame.minX + frame.width * x, y: frame.minY + frame.height * y), to: nil)
         }
 
+        /// In the pane's right split zone, 30 pt in: the outermost points of the window answer no target until a drag
+        /// has one (the drop rules' hysteresis); a real drag reaches the edge from inside.
         func rightEdge(_ pane: PaneID) throws -> NSPoint {
             let frame = try #require(root.frame(of: pane))
-            return root.convert(CGPoint(x: frame.maxX - 6, y: frame.midY), to: nil)
+            return root.convert(CGPoint(x: frame.maxX - 30, y: frame.midY), to: nil)
         }
 
         /// The view AppKit would pick under `windowPoint` (the window's hit test).
@@ -185,7 +187,7 @@ struct LinkShiftDragTests {
         f.dragLink()
         f.flags = .shift
         #expect(try f.hit(f.rightEdge("p2")) === f.root.linkShift.catcher)
-        #expect(try f.hit(f.point("p1", x: 0.01)) === f.root.linkShift.catcher)
+        #expect(try f.hit(f.point("p1", x: 0.04)) === f.root.linkShift.catcher)
         #expect(try f.hit(f.point("p2", x: 0.5)) === f.provider.pages["p2"])
         #expect(f.root.linkShiftCaptures == 2)
     }
