@@ -85,9 +85,10 @@ public struct AgentPaneOpenTiming: Sendable {
 
     /// The 10 s line's text (tested).
     public func notLoadedLine(waits: AgentPaneOpenWaits, handshake: Bool, documentDrew: Bool?, engine: String, session: String?,
-                              seen: Bool) -> String {
+                              seen: Bool, newTabHeld: Bool = false) -> String {
         "chat-open not loaded in 10s kind=\(kind.rawValue) last_step=\(Self.lastStep(waits)) handshake=\(handshake) "
             + "document_drew=\(documentDrew.map(String.init) ?? "unknown") engine=\(engine) session=\(session ?? "none") seen=\(seen) "
+            + "newtab_held=\(newTabHeld) "
             + "launch_ms=\(launchField)"
     }
 
@@ -108,7 +109,7 @@ extension AgentPaneView {
         guard var timing = loadingView.openTiming, !model.hasPainted else { return }
         let line = timing.notLoadedLine(waits: model.openWaits, handshake: model.hasHandshake,
                                         documentDrew: page.map(\.hasPainted), engine: engineName, session: model.sessionId,
-                                        seen: loadingView.paneIsSeen)
+                                        seen: loadingView.paneIsSeen, newTabHeld: model.newTabPaintHeld)
         AgentPaneOpenTiming.logger.error("\(line, privacy: .public)")
         timing.markReportedNotLoaded()
         loadingView.openTiming = timing
