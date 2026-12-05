@@ -93,7 +93,7 @@ final class AppBrowserHost {
         inputObservation = provider.observeInputs { [inputBridge, weak services] event in
             // An agent's click, key or typing is a user gesture for the tab's
             // automatic downloads, as a person's is.
-            if let target = ProviderUserInput.agentGestureTarget(of: event) {
+            if let target = ProviderAgentGesture.agentGestureTarget(of: event) {
                 switch services?.cache.existingBrowser(target)?.tab {
                 case let page as CEFTab: page.automaticDownloads.userGesture()
                 case let page as WebKitTab: page.automaticDownloads.userGesture()
