@@ -26,6 +26,10 @@ import XCTest
 ///     scripts/ios-live/ios-live test test ui=NewTabPlusTapUITests video
 final class NewTabPlusTapUITests: XCTestCase {
     static let tapCount = 20
+    /// The paged strip at the top, whatever an earlier suite left in the simulator's defaults (a
+    /// suite run before this one with the classic toolbar or the bottom bar left the strip off:
+    /// the merged run of 2026-12-05 found Back, the title capsule and Tabs, and no strip).
+    static let stripOn = ["-cmuxMobile.settings.horizontalTabs", "<true/>", "-devswitch.shell.toolbarPlacement", "top"]
 
     override func setUp() {
         // Every tap is its own record: one miss must not cost the rest.
@@ -59,7 +63,7 @@ final class NewTabPlusTapUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEMO_BROWSER_URL"] = Self.longPage
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-browser-idle",
-                                "-cmuxMobile.settings.appearance", appearance]
+                                "-cmuxMobile.settings.appearance", appearance] + Self.stripOn
         app.launch()
         let web = app.webViews.firstMatch
         XCTAssertTrue(web.waitForExistence(timeout: 30), "the web page\n\(app.debugDescription)")
@@ -271,7 +275,7 @@ final class NewTabPlusTapUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo,
-                                "-cmuxMobile.settings.appearance", "light"]
+                                "-cmuxMobile.settings.appearance", "light"] + Self.stripOn
         app.launch()
         return app
     }
