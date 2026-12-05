@@ -1349,6 +1349,11 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   Any size: data frames until `eof`, up to the size the file had when it was opened. A host
   before 2026-10-28 refuses a file over 64 MiB with `too_large`.
 - `file-preview`: `{"path"}` uses the same authorization and confinement as `file`.
+  With `folders-switch-v1` (2026-12-04, scope word `folders-grant`): for a phone
+  this Mac holds a `folders` grant for, with the switch on, a path outside the
+  workspace roots is served under the `folders` scope (no credential or
+  settings tree, no hidden component, a protected folder only with Full Disk
+  Access; SECURITY.md `file`).
   Its first data frame is JSON `{"size": <bytes>}`, from the same open descriptor
   used to stream the file. Subsequent data frames contain raw file bytes until `eof`,
   up to that initial size, with no file-size cap. A file truncated while streaming
@@ -1801,6 +1806,37 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   answers `{"type":"site_data", "request","data":{"profile_id",
   "agents_profile","incognito","cookies", "local_storage"}}` or
   `{"type":"site_data_failed","request","reason"}`.
+- `folders` (2026-12-04, `folders-v1`; SECURITY.md `folders`): the folders this
+  Mac's cmux app can read, for a paired phone the person allowed on the phone.
+  `{"op", ...}`, one data frame, then `eof`:
+  - `{"op":"status"}` → `{"v":1, "granted", "home", "full_disk"}`: whether this
+    Mac holds this phone's grant, the Mac's home folder, whether the app has Full
+    Disk Access.
+  - `{"op":"grant", "trigger", "name"?}` records the person's Allow on the phone
+    for this phone's device id and identity key; `trigger` is
+    `allowed_on_iphone` (the alert's Allow, or Allow for that Mac in Settings >
+    Folders on Macs) or `allowed_up_front` (Allow All Macs); `name` is the
+    phone's name for the Mac's list. → the `status` frame.
+  - `{"op":"revoke"}` drops this phone's grant (the person's Don't Allow). →
+    `{"v":1, "granted": false}`.
+  - `{"op":"list", "path"?, "hidden"?}` one folder: `path` absolute or `~`
+    (default `~`), no `..`; `hidden` `"1"` includes dot and hidden items. →
+    `{"v":1, "path", "parent"?, "home", "full_disk", "truncated", "entries":
+    [{"name", "kind": "folder"|"file"|"link"|"other", "size"?, "modified_ms"?,
+    "hidden", "locked"?: "private"|"privacy"}]}`, folders first, at most 2,000.
+    `path` is the real path (symlinks resolved). `locked` items are listed but
+    never entered: `private` a credential or settings tree, `privacy` a folder
+    macOS protects while the app lacks Full Disk Access. A phone reads an
+    unknown `kind` as `other` and an unknown `locked` word as `private`.
+  Refusals (close codes): the Mac's switch off, `off`; no identity key on the
+  link, `unpaired`; `list` without a grant, `not_granted`; a bad op, a missing
+  or other trigger, a relative path or `..`, `bad_request`; a credential tree,
+  `forbidden`; a protected folder without Full Disk Access, `privacy`; missing,
+  `not_found`; the system refused the read, `unreadable`; a file, `not_a_folder`;
+  a machine peer, `not_offered`; an older Mac, `unknown_service`.
+  App control line: the app says `{"type":"folder_access","enabled":bool}` (Let
+  iPhones Browse Folders, on or off, at start and on each change); off forgets
+  every grant.
 - `surface`: `{"tab", "video"?, "video_tag"?}` a Mac phone tab showing a
   booted iOS simulator, streamed like a browser tab
   (verify/simulator-surface.md). With `cloud-desktop-v1`, `tab` may instead be
@@ -1891,6 +1927,8 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script. |
 | `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: after the person's consent on the phone (Open on iPhone, or Allow / Always Allow for that Mac), the tab's cookies and local storage for its own site only (RFD 0089); listed only while the person turned it on on the Mac. |
 | `site-data-switch-v1` | hostd `version` | (2026-12-04) The app reported the person's Share Cookies and Site Data on iPhone switch, on or off, and the host takes `site-data`'s `allowed_on_iphone` trigger. Without `site-data-handoff-v1` beside it the switch is off on that Mac: the phone says so once and loads the page signed out; with neither, an older Mac, and the phone says nothing. |
+| `folders-v1` | hostd `version` | (2026-12-04) The host serves `folders`: a paired phone the person allowed lists the folders the Mac's cmux app can read (SECURITY.md `folders`); listed only while the person's Let iPhones Browse Folders is on. |
+| `folders-switch-v1` | hostd `version` | (2026-12-04) The app reported the Let iPhones Browse Folders switch, on or off, and `file-preview` serves a granted phone under the `folders` scope. Without `folders-v1` beside it the switch is off on that Mac: Browse Folders… says which setting to turn on; with neither, an older Mac, and the phone offers no Browse Folders…. |
 | `cloud-mobile-chat-v1` | cmux-tui daemon | On a `cloud-acpmux` carrier hostd requires the Cloud daemon's `identify` to list it before declaring it (phone prompt restrictions). |
 | `conversation-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: conversation tabs read as `conversation` with their record, not `browser`. |
 | `page-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: page tabs read as `conversation` with their `page` (a phone tab is a simulator tab). |
