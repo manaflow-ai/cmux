@@ -117,12 +117,19 @@ is_temp_dir() {
 }
 
 # Tests set CMUX_HYGIENE_SANDBOX to a fresh directory directly inside a real
-# temp directory; home, roots and the temp directory must then all lie
-# inside it. It only narrows what the script may touch.
+# temp directory, or inside a private one (the user's own, mode 0700) that is
+# directly in a real temp directory, so a test's machines need not share it;
+# home, roots and the temp directory must then all lie inside it. It only
+# narrows what the script may touch.
+sandbox_parent_ok() {
+  is_temp_dir "$1" && return 0
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && is_temp_dir "${1%/*}" &&
+    [ -n "$(find "$1" -maxdepth 0 -perm 700 -print 2>/dev/null)" ]
+}
 sandbox=""
 if [ -n "${CMUX_HYGIENE_SANDBOX:-}" ]; then
   sandbox="$(abs_dir "$CMUX_HYGIENE_SANDBOX")"
-  [ -n "$sandbox" ] && is_temp_dir "${sandbox%/*}" || unsafe sandbox "$CMUX_HYGIENE_SANDBOX"
+  [ -n "$sandbox" ] && sandbox_parent_ok "${sandbox%/*}" || unsafe sandbox "$CMUX_HYGIENE_SANDBOX"
   if [ "$mode" = apply ] && [ "${CMUX_HYGIENE_SANDBOX_APPLY:-}" != 1 ]; then
     echo "--apply under CMUX_HYGIENE_SANDBOX needs CMUX_HYGIENE_SANDBOX_APPLY=1 (tests only)" >&2; exit 2
   fi
@@ -262,12 +269,30 @@ fi
 # Paths running processes hold open, run from or work in, collected once
 # (after the cheap mount and sandbox checks, so a refused run exits fast):
 # /proc on Linux, lsof elsewhere. With neither, nothing counts as idle.
+# On Linux only the user's own processes are read (it never runs as root,
+# and another user's cwd, exe and fds are unreadable), with one readlink per
+# process (per 2048 paths) where readlink takes several paths, not one per open
+# file: a busy shared host has tens of thousands of open files.
 in_use_evidence=1
 if [ -d /proc/self/fd ]; then
+  readlink_many=0
+  [ "$(readlink /proc/self/cwd /proc/self/cwd 2>/dev/null | grep -c '^/')" = 2 ] && readlink_many=1
   for pid_dir in /proc/[0-9]*; do
-    readlink "$pid_dir/cwd" 2>/dev/null
-    readlink "$pid_dir/exe" 2>/dev/null
-    for fd in "$pid_dir"/fd/*; do readlink "$fd" 2>/dev/null; done
+    [ -O "$pid_dir" ] || continue
+    if [ "$readlink_many" = 1 ]; then
+      # Batches of 2048 paths stay far below execve's argument limit (E2BIG would
+      # drop the whole call silently), however many files a process holds.
+      paths=("$pid_dir/cwd" "$pid_dir/exe" "$pid_dir"/fd/*)
+      i=0
+      while [ "$i" -lt "${#paths[@]}" ]; do
+        readlink "${paths[@]:i:2048}" 2>/dev/null
+        i=$((i + 2048))
+      done
+    else
+      readlink "$pid_dir/cwd" 2>/dev/null
+      readlink "$pid_dir/exe" 2>/dev/null
+      for fd in "$pid_dir"/fd/*; do readlink "$fd" 2>/dev/null; done
+    fi
   done | grep '^/' | sort -u > "$in_use_file"
 elif command -v lsof >/dev/null 2>&1; then
   lsof -n -F n 2>/dev/null | sed -n 's/^n//p' | grep '^/' | sort -u > "$in_use_file"
@@ -281,7 +306,9 @@ build_cwds_file="$state_dir/build-cwds"
 build_evidence=1
 if [ -d /proc/self/fd ]; then
   for pid_dir in /proc/[0-9]*; do
-    case "$(cat "$pid_dir/comm" 2>/dev/null)" in
+    [ -O "$pid_dir" ] || continue
+    comm=""; { read -r comm < "$pid_dir/comm"; } 2>/dev/null
+    case "$comm" in
       cargo|rustc|rustdoc|clippy-driver|sccache|cargo-clippy|cargo-nextest) readlink "$pid_dir/cwd" 2>/dev/null ;;
     esac
   done | grep '^/' | sort -u > "$build_cwds_file"
