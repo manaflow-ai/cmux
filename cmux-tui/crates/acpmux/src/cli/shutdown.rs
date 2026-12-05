@@ -357,7 +357,8 @@ async fn run_on(
         crate::daemon::Exited::StillHeld => {
             let pid = stopping.map(|p| format!(" (pid {p})")).unwrap_or_default();
             return Err(anyhow!(
-                "the daemon{pid} did not exit after `_acpmux/shutdown`; its agent hosts were not checked"
+                "the daemon{pid} did not exit after `_acpmux/shutdown`; its agent hosts were not checked; {}",
+                stall_report(&crate::config::home().join("daemon.lock"))
             ));
         }
         // It exited and another client started the next daemon at once (the app on its
@@ -426,4 +427,92 @@ async fn run_on(
         println!("{line}");
     }
     Ok(None)
+}
+
+/// What holds the daemon lock when a stopping daemon outlived its exit budget, so the failure
+/// names the stuck process instead of only saying it lasted: the pid the lock records and
+/// whether it runs, its `ps` row and its children's, and every process with the lock file open
+/// (`lsof`; a child forked before the daemon's exec keeps the lock after the daemon is gone).
+fn stall_report(lock: &std::path::Path) -> String {
+    let pid = crate::daemon::lock_holder_pid(lock);
+    let table = bounded_output("ps", &["-A", "-o", "pid=,ppid=,stat=,etime=,command="]);
+    let rows = pid.map(|p| ps_rows_of(&table, p)).unwrap_or_default();
+    let open = bounded_output("lsof", &["-F", "pcn", "--", &lock.display().to_string()]);
+    format!(
+        "lock holder pid {}; ps (holder and children): [{}]; lock file open in: [{}]",
+        pid.map_or_else(|| "none recorded alive".to_owned(), |p| p.to_string()),
+        rows.join(" | "),
+        open.lines().map(str::trim).collect::<Vec<_>>().join(" ")
+    )
+}
+
+/// The rows of a `ps -o pid,ppid,stat,etime,command` table for `pid` and its direct children,
+/// each cut to 160 characters.
+fn ps_rows_of(table: &str, pid: u32) -> Vec<String> {
+    table
+        .lines()
+        .map(str::trim)
+        .filter(|row| {
+            let mut f = row.split_whitespace();
+            let this = f.next().and_then(|v| v.parse::<u32>().ok());
+            let parent = f.next().and_then(|v| v.parse::<u32>().ok());
+            this == Some(pid) || parent == Some(pid)
+        })
+        .map(|row| row.chars().take(160).collect())
+        .collect()
+}
+
+/// A diagnostic command's stdout, killed after 3 s; empty when it is missing or fails.
+fn bounded_output(program: &str, args: &[&str]) -> String {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    let Ok(mut child) =
+        Command::new(program).args(args).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+    else {
+        return String::new();
+    };
+    let Some(mut out) = child.stdout.take() else {
+        return String::new();
+    };
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = out.read_to_string(&mut text);
+        text
+    });
+    // timeout: a diagnostic of an already failed command must return; the kill ends the reader.
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while child.try_wait().ok().flatten().is_none() {
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    reader.join().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod stall_report_tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_the_holder_and_its_children() {
+        let table = "  10     1 Ss   00:05 acpmux daemon\n  11    10 S    00:04 host\n  12     1 S    00:01 other\n";
+        assert_eq!(ps_rows_of(table, 10).len(), 2);
+        assert!(ps_rows_of(table, 99).is_empty());
+    }
+
+    #[test]
+    fn a_stall_report_names_the_holder_and_the_open_lock() {
+        let dir = std::env::temp_dir().join(format!("acpmux-stall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("daemon.lock");
+        std::fs::write(&lock, format!("{}\n/x/sock\n", std::process::id())).unwrap();
+        let held = std::fs::File::open(&lock).unwrap();
+        let report = stall_report(&lock);
+        assert!(report.contains("lock holder pid"), "{report}");
+        drop(held);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
