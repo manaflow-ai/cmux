@@ -304,6 +304,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.contentInsetAdjustmentBehavior = .never
+        // The indicator's insets are set from the header's bottom and the stack's top, both in this
+        // view's coordinates: UIKit adding the safe area again stopped the knob a header's height
+        // short of the top.
+        scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         scrollView.keyboardDismissMode = .interactive
         scrollView.alwaysBounceVertical = true
         scrollView.backgroundColor = .cmuxMobileBackground
