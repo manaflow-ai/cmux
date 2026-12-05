@@ -1,6 +1,6 @@
 {
   "id": "settings-after-setup-no-defaults-loop",
-  "title": "A dev build launched by the hand-off (CMUX_NEXT_CLOUD_BACKEND) finishes setup, lands on a busy Mac's Workspaces and opens Settings without freezing: Settings > Developer reads the Cloud backend once per launch, and reading it again writes no UserDefaults (no didChangeNotification loop through dotted @AppStorage keys)",
+  "title": "Setup's hand-off to a busy shell stays responsive in a dev build the hand-off launched (CMUX_NEXT_CLOUD_BACKEND): Workspaces, Settings (down to its Developer section) and Home three times show and settle, Settings writes no UserDefaults at rest, and reading the Cloud backend override again writes nothing (Aziz's hang after onboarding, 2026-12-04, not reproduced in a simulator)",
   "source": [
     "regression:onboarding-settings-hang"
   ],

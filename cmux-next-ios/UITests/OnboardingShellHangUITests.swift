@@ -5,14 +5,14 @@ import XCTest
 /// Mac's hundreds of stress workspaces in their groups, tapped Settings, and the app froze with the
 /// tab bar's selection lens stretched between Workspaces and Settings.
 ///
-/// The cause: his dev build was launched by the hand-off with `CMUX_NEXT_CLOUD_BACKEND` (review.sh,
-/// try.sh). Settings > Developer read the Cloud backend in a `@State` initial value, so on every
-/// render, and `CloudBackendOverride.resolve` wrote that launch value to `UserDefaults` on every
-/// read. Each write posts `didChangeNotification`, which re-renders every view with a dotted
-/// `@AppStorage` key, Settings itself among them: an endless update loop the moment Settings first
-/// built, the tab bar frozen mid-switch.
+/// Not reproduced in a simulator yet (2026-12-05): this walk passes on the base too. It keeps the
+/// walk as a guard, and one suspect it rules in or out: his dev build was launched by the hand-off
+/// with `CMUX_NEXT_CLOUD_BACKEND`, and Settings > Developer (at the bottom of Settings) read the
+/// Cloud backend on every render while `CloudBackendOverride.resolve` wrote that launch value to
+/// `UserDefaults` on every read; each write posts `didChangeNotification`, which re-renders views
+/// with dotted `@AppStorage` keys. So round 1 also scrolls Settings down to its Developer section.
 ///
-/// The same walk on mock data, launched as the hand-off launches a dev build: a fresh first run
+/// The walk on mock data, launched as the hand-off launches a dev build: a fresh first run
 /// whose Connect your Mac waits, then shows the Mac ready (`-cmux-mobile-setup-approval demo`),
 /// Continue, notifications' Not now, then the shell with a busy Mac: 500 stress workspaces in eight
 /// groups (`CMUX_MOBILE_STRESS_MOCK`, the path a busy Mac's changes take) or the list rig's fake Mac
@@ -165,6 +165,7 @@ final class OnboardingShellHangUITests: XCTestCase {
         _ = XCTWaiter().wait(for: [XCTestExpectation(description: "the busy Mac runs")], timeout: 3)
         shot(app, "\(name)-workspaces")
         var settingsWrites: Int?
+        var developerWrites: Int?
         for round in 1...3 {
             go(settings, "settings-\(round)", shows: settingsBar)
             if round == 1, hungAt == nil {
@@ -173,6 +174,14 @@ final class OnboardingShellHangUITests: XCTestCase {
                 _ = XCTWaiter().wait(for: [XCTestExpectation(description: "Settings rests")], timeout: 2)
                 settingsWrites = defaultsChanges().map { $0 - (before ?? 0) }
                 shot(app, "\(name)-settings")
+                // Down to Settings > Developer (DEBUG builds): its rows read the Cloud backend.
+                let developer = app.switches["settings.developer.mock"]
+                for _ in 0..<8 where !developer.exists { app.swipeUp() }
+                XCTAssertTrue(developer.exists, "Settings > Developer shows")
+                let atDeveloper = defaultsChanges()
+                _ = XCTWaiter().wait(for: [XCTestExpectation(description: "Developer rests")], timeout: 2)
+                developerWrites = defaultsChanges().map { $0 - (atDeveloper ?? 0) }
+                shot(app, "\(name)-settings-developer")
             }
             go(home, "home-\(round)", shows: homeBar)
             if round == 1, hungAt == nil { shot(app, "\(name)-home") }
@@ -186,13 +195,15 @@ final class OnboardingShellHangUITests: XCTestCase {
         let over250 = holds.filter { $0.ms >= 250 }
         let stalls = stallCount()
         let summary = "load=\(load.rawValue)\(savedPlace ? "-saved" : "") look=\(look) hungAt=\(hungAt ?? "-") stalls2s=\(stalls) "
-            + "defaultsWritesOnSettings2s=\(settingsWrites.map(String.init) ?? "-") defaultsWritesTotal=\(defaultsChanges().map(String.init) ?? "-") "
+            + "defaultsWritesOnSettings2s=\(settingsWrites.map(String.init) ?? "-") "
+            + "defaultsWritesOnDeveloper2s=\(developerWrites.map(String.init) ?? "-") defaultsWritesTotal=\(defaultsChanges().map(String.init) ?? "-") "
             + "holds>=100ms=\(holds.count) holds>=250ms=\(over250.count) worstMs=\(Int(worst)) "
             + "heldMs=\(Int(holds.map(\.ms).reduce(0, +))) bounces=\(bounces.joined(separator: ",")) switches=" + switches.map { "\($0.0):\(String(format: "%.2f", $0.1))" }.joined(separator: ",")
         print("ONBOARDHANG \(summary)")
         note(summary + "\n" + holds.map { "\(String(format: "%.3f", $0.t)) \(Int($0.ms)) ms" }.joined(separator: "\n"), "\(name)-main-thread")
         XCTAssertNil(hungAt, "the app hung after setup: \(summary)")
         XCTAssertLessThan(settingsWrites ?? 0, 5, "Settings at rest kept writing defaults: \(summary)")
+        XCTAssertLessThan(developerWrites ?? 0, 5, "Settings > Developer at rest kept writing defaults: \(summary)")
         XCTAssertEqual(stalls, 0, "the main thread stalled 2 s or more after setup: \(summary)")
     }
 
