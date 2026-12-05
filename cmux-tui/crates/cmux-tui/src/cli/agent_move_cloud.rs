@@ -302,18 +302,46 @@ pub(super) fn read_list(listed: &Value, facts: &mut Facts) {
 }
 
 /// Reads what the routes of `target` need from the app.
-fn facts(global: &GlobalArgs, target: &str, from: Option<&str>) -> Facts {
+fn facts(global: &GlobalArgs, ask: &Ask<'_>) -> Facts {
     let mut facts = Facts::default();
-    if !needs_facts(target, from) {
+    if !needs_facts(ask.target, ask.from) {
         return facts;
     }
     let Ok(topology) = super::chat_send::topology(global) else { return facts };
-    facts.chats = Some(chats_of(&topology));
-    // `--to here` needs only the chat's machine (its title is a nicety the list may add).
-    if let Ok(listed) = super::cloud_start_chat::app_machines(global) {
+    let chats = chats_of(&topology);
+    let read_machines = needs_machine_list(ask, &chats);
+    facts.chats = Some(chats);
+    if read_machines && let Ok(listed) = list_machines(global) {
         read_list(&listed, &mut facts);
     }
     facts
+}
+
+/// A local or peer chat coming here takes acpmux's route without a Cloud list.
+fn needs_machine_list(ask: &Ask<'_>, chats: &HashMap<String, ChatTab>) -> bool {
+    ask.target != "local"
+        || if ask.all_idle {
+            chats.values().any(|chat| chat.cloud_machine.is_some())
+        } else {
+            ask.sessions.iter().any(|session| {
+                chat_of(chats, session).is_some_and(|(_, chat)| chat.cloud_machine.is_some())
+            })
+        }
+}
+
+/// Calls the same read-only app action as `cloud list-machines --json` in this process.
+/// The action still waits for the current account's list and includes its read errors.
+fn list_machines(global: &GlobalArgs) -> Result<Value, Value> {
+    const ACTION: &str = "cloud list-machines";
+    let params = super::app::action_run_params(ACTION, super::app::ActionName::Cli, "script");
+    super::mcp::agent_app(
+        global,
+        "action.run",
+        Value::Object(params),
+        super::app::waiting_run_timeout(ACTION),
+        None,
+    )
+    .map(|mut answer| answer.get_mut("result").map(Value::take).unwrap_or(answer))
 }
 
 /// The `cmux` words of an app route's action.
@@ -436,7 +464,7 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
             return None;
         }
     }
-    let facts = facts(global, ask.target, ask.from);
+    let facts = facts(global, ask);
     let sessions = if ask.all_idle {
         let on_cloud = cloud_sessions(&facts);
         if on_cloud.is_empty() {
