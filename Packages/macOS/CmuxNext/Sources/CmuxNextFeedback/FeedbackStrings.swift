@@ -47,14 +47,18 @@ nonisolated enum FeedbackStrings {
         case .invalidResponse: genericError
         case .attachmentReadFailed: invalidImageSelection
         case .attachmentPreparationFailed:
+            // retry-prompt-ok: the person removes images first; the same images can never fit
             text("sidebar.help.feedback.totalImagesTooLarge", "These images are too large to send together. Remove a few and try again.")
         case .transport(let code):
+            // retry-prompt-ok: re-sending emails the team again, and an image or message the route refused must change first; the person chooses
             code == .notConnectedToInternet || code == .networkConnectionLost
                 ? text("sidebar.help.feedback.connectionError", "Couldn't send feedback. Check your connection and try again.")
                 : genericError
         case .rejected(let status):
             switch status {
+            // retry-prompt-ok: re-sending emails the team again, and an image or message the route refused must change first; the person chooses
             case 400, 413, 415: text("sidebar.help.feedback.validationError", "Check your message and attachments, then try again.")
+            // retry-prompt-ok: the route is rate limiting this sender; an automatic retry only adds to it
             case 429: text("sidebar.help.feedback.rateLimited", "Too many feedback attempts. Please try again later.")
             case 500...599: endpointError
             default: genericError
@@ -62,6 +66,7 @@ nonisolated enum FeedbackStrings {
         }
     }
 
+    // retry-prompt-ok: re-sending emails the team again, and an image or message the route refused must change first; the person chooses
     private static var genericError: String { text("sidebar.help.feedback.genericError", "Couldn't send feedback. Please try again.") }
     private static var endpointError: String {
         text("sidebar.help.feedback.endpointError", "Feedback is unavailable right now. Email founders@cmux.com instead.")
