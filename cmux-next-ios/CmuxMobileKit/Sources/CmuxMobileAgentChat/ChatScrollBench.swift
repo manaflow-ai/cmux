@@ -230,6 +230,7 @@ final class ChatScrollBench: NSObject {
     private var frameCpuStart = 0.0
     private var lastFollowMove = 0.0
     private var seedMissRows: [[String: String]] = []
+    private var sizerProbes: [String] = []
     private var lastFrameCounts: [String: Double] = [:]
 
     @objc private func perfEvent(_ note: Notification) {
@@ -256,6 +257,7 @@ final class ChatScrollBench: NSObject {
                 self.seedMissRows[index]["kindLater"] = self.port.list?.row(id).map { String(String(describing: $0.kind).suffix(200)) } ?? "?"
             }
         }
+        if name == "chat.sizerProbe", sizerProbes.count < 16 { sizerProbes.append(detail) }
         if name == "chat.resized", stats.seedMissKinds.count < 60 { stats.seedMissKinds["r " + detail, default: 0] += 1 }
     }
 
@@ -785,6 +787,7 @@ final class ChatScrollBench: NSObject {
         let worst: [[String: Any]] = allShifts.map { $0.json }
         summary["worstShifts"] = worst
         summary["seedMissRows"] = seedMissRows
+        summary["sizerProbes"] = sizerProbes
         results.append(summary)
         emit(Self.line(summary))
         if let jsonURL, let data = try? JSONSerialization.data(withJSONObject: results, options: [.sortedKeys, .prettyPrinted]) {

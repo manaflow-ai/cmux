@@ -119,6 +119,10 @@ final class ChatSteadyHeights {
     private var sizerUse = 0
     /// Rows measured on the main thread, and the time it took (the dashboard's counters).
     private(set) var measures = 0
+    #if DEBUG
+    /// The scroll bench compares ways of measuring (each costs a measure): off outside it.
+    static let probes = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_PROBE"] == "1"
+    #endif
 
     func attach(to view: UIView) {
         host.isHidden = true
@@ -167,6 +171,21 @@ final class ChatSteadyHeights {
                 withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         }
         let size = fit()
+        #if DEBUG
+        if Self.probes {
+            // Which way of asking returns the row's real height when the first pass is stale.
+            let config = cell.contentConfiguration
+            cell.contentConfiguration = config
+            let sameAgain = fit().height
+            let controller = UIHostingController(rootView: ChatRowTop { ChatRowView(row: row, context: context) })
+            let alone = controller.sizeThatFits(in: CGSize(width: width - 40, height: .greatestFiniteMagnitude)).height
+            CATransaction.flush()
+            let flushed = fit().height
+            if abs(sameAgain - size.height) > 0.5 || abs(alone - size.height) > 0.5 || abs(flushed - size.height) > 0.5 {
+                ChatPerfSignal.event("chat.sizerProbe", "\(row.id.prefix(12))|first \(size.height)|sameAgain \(sameAgain)|alone \(alone)|flushed \(flushed)")
+            }
+        }
+        #endif
         measures += 1
         ChatPerfSignal.count("chat.measureMs", (CACurrentMediaTime() - start) * 1000)
         releaseSizersWhenIdle()
