@@ -31,5 +31,9 @@ public enum VisibleRowsBaseline {
             + "list (macOS FileExplorerModel.rebuild, TableRows.show; fix: visible-only-macos-file-explorer)", only: "items walked"),
         "find results": Known("configures only changed rows, but each answer compares every result; capped at 500 "
             + "(macOS FindSectionView.render, TableRows.show; fix: visible-only-macos-file-explorer)", only: "items walked"),
+        "page popup columns": Known("columns are windowed and kept by id, but the page sends the whole model each revision, so "
+            + "the diff reads every row (macOS NativePopupContent.update; fix: row deltas on the popup wire)", only: "items walked"),
+        "page popup placed rail": Known("the list is windowed and kept by id, but the page sends the whole model each revision, "
+            + "so the diff reads every row (macOS NativePopupContent.update; fix: row deltas on the popup wire)", only: "items walked"),
     ]
 }
