@@ -40,7 +40,7 @@ jobs:
     if: github.repository == 'manaflow-ai/cmux'
     name: golden Release compile
     # A side-lane Mac, not the nightly slot (glaeda admits only nightly jobs there): this compile never signs.
-    runs-on: ${{ vars.CI_SIDE_LANE_RUNNER }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-size-6c","cmux-mem-16g"]', github.run_id, github.run_attempt)) }}
     # Every run from the merge (12-04 23:48Z) to 02:51Z hit 45 min and was cancelled, so no commit got the status
     # and the promote held nightly-next at 8e1a9c60 while feat-cmux-next moved on. Run 47460318684: the op-pin
     # check 01:21-01:31, then 20 min waiting for an app FFI release (01:31-01:51), then the FFI build and the

@@ -162,7 +162,7 @@ jobs:
     concurrency:
       group: ios-link-ffi-cache-seed-mac-${{ github.ref }}-${{ needs.key.outputs.key }}
       cancel-in-progress: false
-    runs-on: ${{ vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-size-6c","cmux-mem-16g"]', github.run_id, github.run_attempt)) }}
     # 60: a Mac with no warm cargo target compiles all three targets cold, about 16 min each (job
     # 141272505230 was cancelled at 45 min mid host build). The build below keeps a warm target on the
     # host, so only the first seed on a host pays that.
