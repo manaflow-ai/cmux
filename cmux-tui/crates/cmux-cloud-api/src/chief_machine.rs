@@ -494,6 +494,9 @@ async fn create<C: Cloud>(cloud: &C, start: &Start, size: ChiefSize) -> Result<V
     first
 }
 
+/// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). No machine is made for a Chief.
+const CLOUD_V1_OFF: bool = !cfg!(test); // this crate's own tests still run the kept code
+
 /// One `cloud.machine.create` at `size`, sent again under the same key while the answer is lost: a
 /// request past its 60 s window (`timed_out`) or `mutation.indeterminate`. The op's contract says
 /// the same key then answers the machine it made (replayed), never a second one; staging's create
@@ -511,6 +514,10 @@ async fn create_once<C: Cloud>(
             Err(Failure::Http { code: Some(code), .. }) => code == "mutation.indeterminate",
             _ => false,
         }
+    }
+    // Cloud v1 is off: Cloud is cloud-ts (2026-12-04).
+    if CLOUD_V1_OFF {
+        return Err(Failure::Transport("Cloud machines for a Chief are not available".into()));
     }
     let mut tries = 1;
     loop {

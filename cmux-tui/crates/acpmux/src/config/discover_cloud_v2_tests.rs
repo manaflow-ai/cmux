@@ -13,12 +13,11 @@ fn on_unless_the_setting_says_v1_or_the_switch_says_off() {
     // A value the setting does not know is not the way back.
     assert!(cloud_v2_on(None, Some("V1")));
     assert!(cloud_v2_on(Some("yes"), None));
-    // The setting's v1 is the way back to the Cloud before it.
-    assert!(!cloud_v2_on(None, Some("v1")));
-    assert!(!cloud_v2_on(Some("yes"), Some("v1")));
-    // The switch decides over the setting, both ways.
-    assert!(!cloud_v2_on(Some("0"), None));
-    assert!(!cloud_v2_on(Some(" 0 "), Some("v2")));
+    // Cloud v1 is off: Cloud is cloud-ts (2026-12-04). Neither the setting's v1 nor the switch's 0 is a way back.
+    assert!(cloud_v2_on(None, Some("v1")));
+    assert!(cloud_v2_on(Some("yes"), Some("v1")));
+    assert!(cloud_v2_on(Some("0"), None));
+    assert!(cloud_v2_on(Some(" 0 "), Some("v2")));
     assert!(cloud_v2_on(Some("1"), Some("v1")));
     assert!(cloud_v2_on(Some(" 1 "), Some("v1")));
 }

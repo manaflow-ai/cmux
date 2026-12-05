@@ -722,6 +722,7 @@ final class CloudService {
                        folder: String? = nil, request: CloudMachineRequest = CloudMachineRequest(),
                        onAppServerSent: (@MainActor @Sendable (String, CloudCreateRoute) async throws -> Void)? = nil,
                        proceed: () throws -> Void = {}) async throws -> CloudMachineSession {
+        if Self.cloudV1Off { throw ActionFailure(message: MiscHandlerStrings.cloud) } // Cloud v1 is off: Cloud is cloud-ts (2026-12-04)
         if let reason = unavailableReason { throw ActionFailure(message: reason) }
         guard auth.isSignedIn else { throw ActionFailure(message: CloudStrings.signInFirst) }
         var name = name ?? request.name
@@ -811,7 +812,13 @@ final class CloudService {
         changes.began(machineID: machineID) { [weak self] in _ = await self?.refresh() }; if !changes.isPushed(machineID) { await refresh() }; logger.info("paused machine \(machineID, privacy: .public)")
     }
 
+    /// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). No v1 machine is made or woken from this app: every create
+    /// (New Cloud Machine, `cloud.startChat`, Move to Cloud, a Chief's computer, Start Cloud Session, the CLI and MCP
+    /// actions) goes through ``createMachine`` and every wake through ``resumeMachine``.
+    static let cloudV1Off = true
+
     func resumeMachine(_ machineID: String, origin: AppsRunRequest.Origin = .user) async throws {
+        if Self.cloudV1Off { throw ActionFailure(message: MiscHandlerStrings.cloud) } // Cloud v1 is off: Cloud is cloud-ts (2026-12-04)
         try await changes.run(.starting, machineID: machineID, origin: origin, of: { machines.session(machineID) },
                               onRollback: { [weak self] id in self?.machines.session(machineID)?.mutationFailed(id) }) {
             try await CloudMachinePower.run("cloud.machine.start", machine: machineID, origin: origin, ops: appOps)

@@ -65,11 +65,14 @@ fn cloud_v2_enabled() -> bool {
 /// [`cloud_v2_enabled`] over the switch's value and the setting's: the switch wins when it is
 /// `0` or `1`; else Cloud v2 is on unless the setting says `v1`. Nothing set is on.
 pub fn cloud_v2_on(switch: Option<&str>, setting: Option<&str>) -> bool {
-    match switch.map(str::trim) {
-        Some("1") => true,
-        Some("0") => false,
-        _ => setting != Some("v1"),
-    }
+    // Cloud v1 is off: Cloud is cloud-ts (2026-12-04). The switch's `0` and the setting's `v1` no longer turn it off.
+    // match switch.map(str::trim) {
+    //     Some("1") => true,
+    //     Some("0") => false,
+    //     _ => setting != Some("v1"),
+    // }
+    let _ = (switch, setting);
+    true
 }
 
 /// The bridge's argv: what [`CLOUD_V2_BRIDGE_ENV`] names (a script runs with `bun`), else
