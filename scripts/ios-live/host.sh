@@ -132,6 +132,23 @@ elif [[ -n "$slot" ]]; then
   pooled=1
 fi
 [[ "$slot_count" =~ ^[1-9][0-9]?$ ]] || { echo "ios-live: bad IOS_LIVE_SLOTS_PER_HOST $slot_count" >&2; exit 1; }
+# The most slots this host's cores and RAM hold (RFD 0106: capacity from measured hardware, never a fixed count): one
+# slot per 4 cores and per 12 GiB, whichever is fewer, at least 1; host.own.conf's slots (whoever runs the host) wins.
+# A client's or host.conf's count above it is clamped: cmux10s and cmux11s (14 cores, 48 GiB) ran slots=6 from a take's
+# count, and six simulators with their test builds held their load average at 250-940 (2026-12-05).
+slot_cap() {
+  local own cores mem n
+  own="$(host_own slots)"
+  if [[ "$own" =~ ^[1-9][0-9]?$ ]]; then echo "$own"; return; fi
+  cores="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+  mem="$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+  n=$(( cores / 4 ))
+  if [[ "$mem" =~ ^[0-9]+$ ]] && (( mem > 0 )) && (( mem / 12884901888 < n )); then n=$(( mem / 12884901888 )); fi
+  (( n >= 1 )) || n=1
+  echo "$n"
+}
+slot_cap_n="$(slot_cap)"
+(( 10#$slot_count <= slot_cap_n )) || slot_count="$slot_cap_n"
 # The client always sends IOS_LIVE_MIN_FREE_GIB, so a caller's floor never carries over to the next caller; host.conf
 # (the last take's) is for the launchd supervisor, which has no client env. Base 10: "040" is 40, not octal 32.
 min_free="${IOS_LIVE_MIN_FREE_GIB:-$(host_conf min_free_gib)}"; min_free="${min_free:-40}"
@@ -901,6 +918,24 @@ app_cache_install() {
   cat "$root/state.json"
 }
 
+# sim_create NAME TYPE RUNTIME: `simctl create`, once more after a stale CoreSimulatorService is restarted. A service up
+# for days can lose a runtime it still lists as available: every create in a device set says "runtime path not found"
+# with the runtime mounted and Ready (cmux25 pair 1, 2026-12-05: this user's service up 4d11h; a restart fixed it).
+# Only when no simulator of this user runs (no launchd_sim), so no booted device of another slot or pair goes down.
+sim_create() {
+  local err out
+  err="$(mktemp -t sim-create)"
+  if out="$(simctl create "$@" 2>"$err")"; then rm -f "$err"; printf '%s\n' "$out"; return 0; fi
+  cat "$err" >&2
+  if ! grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim >/dev/null; then
+    rm -f "$err"; die "simctl create $* failed (above)"
+  fi
+  rm -f "$err"
+  echo "ios-live: $(date -u +%FT%TZ) simctl create: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and creating again" >&2
+  pkill -u "$(id -u)" -f com.apple.CoreSimulator.CoreSimulatorService || true
+  sleep 2
+  simctl create "$@"
+}
 ensure_device() {
   udid="$(simctl list devices -j | python3 -c '
 import json, sys
@@ -918,7 +953,7 @@ print(r[-1]["identifier"] if r else "")')"
 import json, sys
 t = [x["identifier"] for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPhone") and "Pro" in x["name"] and "Max" not in x["name"]]
 print(t[-1])')"
-    udid="$(simctl create "$device_name" "$dtype" "$runtime")"
+    udid="$(sim_create "$device_name" "$dtype" "$runtime")"
     [[ -z "$pooled" ]] || slim_device
   fi
   if ! simctl list devices | grep -F "$udid" | grep -q Booted; then
@@ -1152,6 +1187,10 @@ supervise_one() {
     recover_device || result="device did not boot"
   fi
   if [[ "$result" == ok ]] && ! app_running; then
+    # A pair's hold owns its phone's first launch: a hold that started after supervise_all saw pair.json has moved
+    # it aside and stopped the phone (cmux_next_pair_e2e.py quiet_phone), and a launch now pairs the phone before the
+    # hold asks, so the hold never sees it pair and starts again (cmux13s-mac-mini pair 1, 2026-12-05).
+    [[ -z "$pair" || -f "$root/pair.json" ]] || return 0
     cause="${cause:+$cause; }app not running"
     if ! bounded 120 bash "$self" _launch >"$root/logs/supervise-launch.log" 2>&1; then
       # Booted but no launch: a wedged device. Shut it down, boot, try once more.
