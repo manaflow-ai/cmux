@@ -42,7 +42,7 @@ export function coreRoutes(control: Control): Routes {
     "GET /v1/machines": (_r, rc) => json({ machines: control.listMachines(rc.principal) }),
     "POST /v1/machines": async (req, rc) => {
       const b = (await req.json().catch(() => ({}))) as { size?: MachineSize; name?: string };
-      const m = await control.createMachine({ size: b.size ?? "sm", name: b.name, teamId: rc.principal?.teamId ?? null });
+      const m = await control.createMachine({ size: b.size ?? "sm", name: b.name, teamId: rc.principal?.teamId ?? null, ownerId: rc.principal?.userId ?? null });
       return json({ machine: control.machineInfo(m) });
     },
     "GET /v1/machines/:id": (req, rc) => {

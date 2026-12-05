@@ -18,7 +18,7 @@ import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/
 import { newId } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { compact, type Store } from "./db.ts";
-import type { MachineBoot, MachineDriver } from "./drivers/types.ts";
+import type { MachineBoot, MachineDriver, MachineOwner } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
 import { refusalFields } from "./refusal.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
@@ -40,7 +40,8 @@ type Link = {
 export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
 export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
 
-export type Machine = MachineInfo & { providerId: string; token: string };
+/** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). Never sent to clients. */
+export type Machine = MachineInfo & { providerId: string; token: string; ownerId?: string | null };
 
 export type ControlOpts = {
   store: Store;
@@ -61,6 +62,8 @@ export type ControlOpts = {
   linkPingMs?: number;
   /** One line per machine lifecycle event (link up and down, create failures). */
   log?: (line: string) => void;
+  /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
+  routeTag?: () => string;
 };
 
 export type CreateMachineOpts = {
@@ -70,6 +73,8 @@ export type CreateMachineOpts = {
   snapshot?: string;
   teamId?: string | null;
   environmentId?: string | null;
+  /** The person it is made for; a driver that acts for a person reads it from the record (drivers/types.ts MachineOwner). */
+  ownerId?: string | null;
 };
 
 type ExtReply = Extract<FromMachine, { op: "ext" }>;
@@ -102,7 +107,8 @@ export class Control {
   private bySession = new Map<string, string>(); // sessionId -> threadId
   private subs = new Map<string, Set<Subscriber>>(); // threadId -> subscribers
   private globalSubs = new Set<Subscriber>();
-  private t0 = new Map<string, number>(); // threadId -> start time (performance.now)
+  private clients = new Map<string, Subscriber>(); // LiveClient.id -> the connected socket (runtimes that name sockets)
+  private t0= new Map<string, number>(); // threadId -> start time (performance.now)
   private termOwners = new Map<string, { machineId: string; sub: Subscriber }>();
   private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idleTimer: (() => void) | null = null;
@@ -129,6 +135,8 @@ export class Control {
       env: o.env ?? process.env,
       timers: this.rt.timers,
       waitUntil: (p) => this.rt.waitUntil(p),
+      clientById: (id) => self.clients.get(id),
+      routeTag: () => o.routeTag?.() ?? "",
       sendToMachine: (id, m) => {
         const l = self.links.get(id);
         if (!l) return false;
@@ -141,7 +149,12 @@ export class Control {
         l.sendBin(binFrame(ns, payload));
         return true;
       },
-      requestMachine: (id, ns, type, body, timeoutMs = 120_000) => self.requestMachine(id, ns, type, body, timeoutMs),
+      requestMachine: <T>(id: string, ns: string, type: string, body?: unknown, timeoutMs = 120_000) => {
+        const p = self.requestMachine<T>(id, ns, type, body, timeoutMs);
+        // The answer comes on the machine's socket: stay in memory for it (a no-op on a long-lived process).
+        self.rt.waitUntil(p);
+        return p;
+      },
       broadcast: (m, teamId) => {
         for (const s of self.globalSubs) if (teamId === undefined || visibleTo(s.principal, teamId)) s.send(m);
       },
@@ -231,13 +244,14 @@ export class Control {
       teamId: o.teamId ?? null,
       environmentId: o.environmentId ?? null,
       providerId: "",
-      token: newId("tok"),
+      token: `${newId("tok")}${this.ctx.routeTag()}`,
+      ownerId: o.ownerId ?? null,
     };
     this.machines.set(m.id, m);
     this.setMachine(m, {});
     let providerId: string;
     try {
-      ({ providerId } = await this.o.driver.create({ size: o.size, boot: await this.boot(m), snapshot: o.snapshot }));
+      ({ providerId } = await this.o.driver.create({ size: o.size, boot: await this.boot(m), snapshot: o.snapshot, owner: this.ownerOf(m) }));
     } catch (e) {
       // A machine whose create failed is gone (the driver deletes what it made of it): a pool
       // spare stuck in "creating" would hold its place in the pool for ever. The pool tries
@@ -255,6 +269,22 @@ export class Control {
 
   private log(line: string) {
     this.o.log?.(line);
+  }
+
+  /** Whose machine a driver call is about, from its record (so it survives a memory drop). */
+  ownerOf(m: Machine): MachineOwner {
+    return { machineId: m.id, teamId: m.teamId ?? null, ownerId: m.ownerId ?? null };
+  }
+
+  /** `ownerOf` by machine id, for a feature that calls the driver itself. */
+  machineOwner(id: string): MachineOwner | undefined {
+    const m = this.machines.get(id);
+    return m && this.ownerOf(m);
+  }
+
+  /** A live socket that has a name (`LiveClient.id`): found again by it after a memory drop. */
+  registerClient(sub: Subscriber) {
+    if (sub.id) this.clients.set(sub.id, sub);
   }
 
   private publishedUrl = "";
@@ -284,7 +314,7 @@ export class Control {
       if (now - since < 60_000 || now - (this.nudgedAt.get(m.id) ?? 0) < 120_000) continue;
       this.nudgedAt.set(m.id, now);
       this.log(`machine ${m.id} has had no link for ${Math.round((now - since) / 1000)} s: writing its boot again`);
-      await this.o.driver.resume(m.providerId, await this.boot(m)).catch(async (e) => {
+      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch(async (e) => {
         this.log(`machine ${m.id}: boot not written: ${(e as Error).message}`);
         // The provider no longer has the VM: a spare is replaced now, not after five more minutes.
         if (m.pooled && (e as { status?: number }).status === 404) await this.deleteMachine(m.id).catch(() => {});
@@ -305,7 +335,7 @@ export class Control {
     this.log(`machine address is now ${u}: telling the running machines`);
     for (const m of [...this.machines.values()]) {
       if (!m.providerId || m.state === "paused" || m.state === "pausing" || m.state === "deleted") continue;
-      await this.o.driver.resume(m.providerId, await this.boot(m)).catch((e) => this.log(`machine ${m.id}: new address not written: ${(e as Error).message}`));
+      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch((e) => this.log(`machine ${m.id}: new address not written: ${(e as Error).message}`));
     }
   }
 
@@ -325,7 +355,7 @@ export class Control {
   }
 
   machineInfo(m: Machine): MachineInfo {
-    const { providerId: _p, token: _t, ...info } = m;
+    const { providerId: _p, token: _t, ownerId: _o, ...info } = m;
     return info;
   }
 
@@ -339,7 +369,7 @@ export class Control {
     const m = this.machines.get(id);
     if (!m || m.state === "paused") return;
     this.setMachine(m, { state: "pausing" });
-    await this.o.driver.pause(m.providerId);
+    await this.o.driver.pause(m.providerId, this.ownerOf(m));
     this.setMachine(m, { state: "paused" });
   }
 
@@ -351,7 +381,7 @@ export class Control {
     if (admitted) await admitted;
     if (m.state !== "paused") return;
     this.setMachine(m, { state: "resuming" });
-    await this.o.driver.resume(m.providerId, await this.boot(m));
+    await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
     // A memory-resumed agent may keep its socket; one that closed it before the pause, or that
     // booted from disk, says hello again (and that hello sets the state). A resume is done when
     // the machine can be used, so wait for the link, but not forever on a machine that never dials.
@@ -362,7 +392,7 @@ export class Control {
   async deleteMachine(id: string) {
     const m = this.machines.get(id);
     if (!m) return;
-    await this.o.driver.destroy(m.providerId);
+    await this.o.driver.destroy(m.providerId, this.ownerOf(m));
     this.links.delete(id);
     this.linkSeq.delete(id);
     this.setMachine(m, { state: "deleted" });
@@ -373,7 +403,7 @@ export class Control {
   async snapshotMachine(id: string) {
     const m = this.machines.get(id);
     if (!m) throw new Error("no such machine");
-    return this.o.driver.snapshot(m.providerId);
+    return this.o.driver.snapshot(m.providerId, this.ownerOf(m));
   }
 
   /** Keep `pool[size]` booted, linked, agent-warm machines waiting. */
@@ -384,7 +414,7 @@ export class Control {
     }
   }
 
-  private claimPooled(size: MachineSize, teamId: string | null): Machine | null {
+  private claimPooled(size: MachineSize, teamId: string | null, ownerId: string | null = null): Machine | null {
     // Prefer one whose link is up and whose agents are warm; else any booting one.
     // One with no link is taken only while it can still be booting: a spare that has not dialed in for a minute
     // (its VM gone, or one this plane found in its store after a restart) would hold the chat on "machine" forever.
@@ -394,7 +424,7 @@ export class Control {
     cands.sort((a, b) => Number(this.links.has(b.id)) - Number(this.links.has(a.id)));
     const m = cands[0];
     if (!m) return null;
-    this.setMachine(m, { pooled: false, name: `chat-${m.id.slice(2, 10)}`, teamId });
+    this.setMachine(m, { pooled: false, name: `chat-${m.id.slice(2, 10)}`, teamId, ownerId });
     this.refillPool();
     return m;
   }
@@ -707,10 +737,10 @@ export class Control {
       if (!m || !visibleTo(principal, m.teamId)) throw new Error(`no machine ${req.machineId}`);
       path = m.state === "paused" ? "resume" : "warm";
       if (m.state === "paused") await this.resumeMachine(m.id);
-    } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null))) {
+    } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null))) {
       path = "pool";
     } else {
-      m = await this.createMachine({ size, teamId: principal?.teamId ?? null });
+      m = await this.createMachine({ size, teamId: principal?.teamId ?? null, ownerId: principal?.userId ?? null });
       path = "cold";
     }
     t.marks.path = path;
@@ -904,6 +934,7 @@ export class Control {
   }
 
   dropSubscriber(sub: Subscriber) {
+    if (sub.id && this.clients.get(sub.id) === sub) this.clients.delete(sub.id);
     this.globalSubs.delete(sub);
     for (const set of this.subs.values()) set.delete(sub);
     for (const [termId, o] of this.termOwners) if (o.sub === sub) this.termClose(termId);
