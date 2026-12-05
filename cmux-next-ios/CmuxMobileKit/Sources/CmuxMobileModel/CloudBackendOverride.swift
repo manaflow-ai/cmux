@@ -132,15 +132,21 @@ public struct CloudBackendOverride: Sendable, Equatable {
     /// The backend for this launch: `CMUX_NEXT_CLOUD_BACKEND` when allowed (kept in `defaults` for later
     /// launches), else the kept one. An empty or `default` value clears the kept one and returns nil;
     /// a refused value changes nothing and returns the kept one.
+    ///
+    /// It writes `defaults` only when the kept value changes. Views call this while SwiftUI renders
+    /// them (Settings > Developer), and every write posts `UserDefaults.didChangeNotification`, which
+    /// re-renders each view that reads a dotted `@AppStorage` key (Settings' own `devswitch.*`): a write
+    /// per call was an endless update loop on the main thread, the app frozen as Settings opened in
+    /// a build launched with `CMUX_NEXT_CLOUD_BACKEND` (Aziz's phone after setup, 2026-12-04).
     public static func resolve(environment: [String: String], defaults: UserDefaults) -> CloudBackendOverride? {
         if let raw = environment[environmentKey] {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty || trimmed.lowercased() == "default" {
-                defaults.removeObject(forKey: storedKey)
+                if defaults.object(forKey: storedKey) != nil { defaults.removeObject(forKey: storedKey) }
                 return nil
             }
             if let url = allowed(trimmed) {
-                defaults.set(url.absoluteString, forKey: storedKey)
+                if defaults.string(forKey: storedKey) != url.absoluteString { defaults.set(url.absoluteString, forKey: storedKey) }
                 return CloudBackendOverride(url: url, source: .launch)
             }
         }

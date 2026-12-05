@@ -595,8 +595,10 @@ private struct DeveloperSection: View {
     @AppStorage(DevSwitches.key(StressMockFleet.switchName)) private var stressMock = "off"
     @State private var launchedWithMock = DeveloperOptions.mockData
     /// The Cloud service this launch uses and where it came from (the tag's `CMUX_NEXT_CLOUD_BACKEND`,
-    /// kept from an earlier launch, a rig's variable, or the build's own).
-    @State private var cloudBackend = CloudBackendOverride.cloudService(
+    /// kept from an earlier launch, a rig's variable, or the build's own). Read once per launch: a
+    /// `@State` initial value runs on every init of this view, that is on every Settings render.
+    private var cloudBackend: CloudBackendOverride? { Self.launchCloudBackend }
+    private static let launchCloudBackend = CloudBackendOverride.cloudService(
         environment: ProcessInfo.processInfo.environment,
         infoValue: Bundle.main.object(forInfoDictionaryKey: "CmuxMobileCloudAPIBase") as? String,
         defaults: .standard, debug: true)

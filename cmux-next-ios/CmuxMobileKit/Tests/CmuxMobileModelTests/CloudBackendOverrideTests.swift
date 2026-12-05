@@ -117,6 +117,34 @@ import Testing
         #expect(chosen.deviceHub?.absoluteString == "https://hub.s7.wdev.cmux.dev")
     }
 
+    /// Settings > Developer reads the backend while SwiftUI renders it, and a build the hand-off
+    /// launched carries `CMUX_NEXT_CLOUD_BACKEND`. Each `UserDefaults` write posts `didChangeNotification`,
+    /// which re-renders every view with a dotted `@AppStorage` key, Settings among them: a write on each
+    /// read was an endless update loop, the app frozen as Settings opened (Aziz, after setup, 2026-12-04).
+    /// Only the first read of a launch value (or the first clear) writes; every later read posts nothing.
+    @Test func readingTheLaunchBackendAgainWritesNothing() throws {
+        for value in ["dev", stack, "default", ""] {
+            let defaults = try defaults()
+            if value.isEmpty || value == "default" { defaults.set(stack, forKey: CloudBackendOverride.storedKey) }
+            let env = ["CMUX_NEXT_CLOUD_BACKEND": value]
+            let first = service(env, defaults)
+            let posts = PostCount()
+            let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults,
+                                                                  queue: nil) { _ in posts.add() }
+            for _ in 0..<50 { #expect(service(env, defaults) == first, "\(value)") }
+            NotificationCenter.default.removeObserver(observer)
+            let posted = posts.value
+            #expect(posted == 0, "\(value.isEmpty ? "(empty)" : value): \(posted) defaults writes from 50 reads of the same launch value")
+        }
+        // A new launch value is still kept, and a clear still clears.
+        let defaults = try defaults()
+        _ = service(["CMUX_NEXT_CLOUD_BACKEND": "dev"], defaults)
+        _ = service(["CMUX_NEXT_CLOUD_BACKEND": stack], defaults)
+        #expect(defaults.string(forKey: CloudBackendOverride.storedKey) == stack)
+        _ = service(["CMUX_NEXT_CLOUD_BACKEND": "default"], defaults)
+        #expect(defaults.object(forKey: CloudBackendOverride.storedKey) == nil)
+    }
+
     /// Release, TestFlight and App Store builds (no DEBUG) read only Info.plist: no launch value, no
     /// kept value, no rig value, and they store nothing.
     @Test func aBuildWithoutDebugIgnoresEveryOverride() throws {
@@ -128,4 +156,12 @@ import Testing
         #expect(defaults.string(forKey: CloudBackendOverride.storedKey) == stack, "a non-DEBUG build writes nothing")
         #expect(DeveloperOptions.storedKeys.contains(CloudBackendOverride.storedKey), "Production removes the kept value")
     }
+}
+
+/// How many notifications an observer saw (its block may run on any thread).
+private final class PostCount: @unchecked Sendable { // crash-allow: every access holds the lock
+    private let lock = NSLock()
+    private var count = 0
+    func add() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
 }
