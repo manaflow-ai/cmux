@@ -308,6 +308,8 @@ final class WorkspacesListCell: UICollectionViewCell {
         didSet { hairline.isHidden = !showsSeparator }
     }
     private let hairline = UIView()
+    /// Whether the cell has a row's background (the theme's) or the clear one; nil: none set yet.
+    var hasRowBackground: Bool?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -583,11 +585,16 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 .margins(.all, Self.margins(item))
                 .minSize(width: nil, height: 0)
         }
-        var background = UIBackgroundConfiguration.clear()
-        if item.isRow { background.backgroundColor = theme.colors.bg.uiColor }
         // Only when it changes: setting a cell's background, the same one too, makes UIKit
-        // invalidate the layout around it, once for every row a busy Mac redraws.
-        if cell.backgroundConfiguration != background { cell.backgroundConfiguration = background }
+        // invalidate the layout around it, once for every row a busy Mac redraws. The cell says
+        // which it has: two backgrounds of the theme's color never compare equal (the color is
+        // made anew, a dynamic one, each time it is read).
+        if cell.hasRowBackground != item.isRow {
+            var background = UIBackgroundConfiguration.clear()
+            if item.isRow { background.backgroundColor = theme.colors.bg.uiColor }
+            cell.backgroundConfiguration = background
+            cell.hasRowBackground = item.isRow
+        }
         // Rows draw the separator under them from the text column; titles, group
         // headers, Mac lines and placeholders draw none (as the SwiftUI list did).
         cell.showsSeparator = item.isRow
