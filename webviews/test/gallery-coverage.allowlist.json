@@ -81,8 +81,6 @@
     "agent-session/acpmux/newtab/RowGlyph.tsx#SuggestionGlyph",
     "agent-session/acpmux/permissions/CardFontCaption.tsx#CardFontCaption",
     "agent-session/acpmux/question/PermissionQuestion.tsx#PermissionQuestion",
-    "agent-session/acpmux/repoTour/TourBlock.tsx#TourBlock",
-    "agent-session/acpmux/repoTour/TourCard.tsx#TourGlyph",
     "agent-session/acpmux/rows/MemoryOfferRow.tsx#MemoryOfferRow",
     "agent-session/acpmux/rows/MemoryOfferRow.tsx#ReadOnlyMemoryOfferRow",
     "agent-session/acpmux/rows/NoRow.tsx#NoRow",
