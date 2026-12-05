@@ -47,10 +47,10 @@ public final class TerminalModel {
     /// Whether the screen shows the Mac's terminal; anything else draws the
     /// connecting placeholder over it.
     public internal(set) var connectionState: TerminalConnectionState
-    /// Says when a dropped connection may show its line (after 10 s).
+    /// Says when a dropped connection may show its line (after ``LinkNoticeGrace/delay``, 3.5 s).
     @ObservationIgnored public let quietStatus: QuietStatusGate
     /// The one quiet status line, in the page's top toast (``pageNotice``): nil while attached and for
-    /// the first ``QuietStatusGate/threshold`` of an outage (the page keeps
+    /// the first ``LinkNoticeGrace/delay`` of an outage (the page keeps
     /// showing its last frame meanwhile), then what is going on. Retry sits
     /// beside it (``reconnect``).
     public var connectionLine: String? {
@@ -209,7 +209,7 @@ public final class TerminalModel {
     weak var controller: TerminalViewController?
 
     public init(session: any TerminalSession, artifactSource: any ArtifactSource, title: String = "zsh",
-                quietStatus: QuietStatusGate = QuietStatusGate()) {
+                quietStatus: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
         self.quietStatus = quietStatus
         self.session = session
         self.artifactSource = artifactSource

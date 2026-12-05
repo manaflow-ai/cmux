@@ -410,12 +410,12 @@ public final class AgentChatStore {
     /// grid card and the subagent screens share them).
     @ObservationIgnored public let diffs = ChatDiffCache()
 
-    /// Says when a dropped or catching-up chat may show its line (after 10 s);
+    /// Says when a dropped or catching-up chat may show its line (after ``LinkNoticeGrace/delay``, 3.5 s);
     /// its rows stay on screen the whole time.
     @ObservationIgnored public let quietStatus: QuietStatusGate
 
     /// The chat's one quiet status line, in its top toast (``pageNotice``): nil while live and for the first
-    /// ``QuietStatusGate/threshold`` of an outage or a catch-up (the kept rows show
+    /// ``LinkNoticeGrace/delay`` of an outage or a catch-up (the kept rows show
     /// meanwhile), then what it waits for. A chat with nothing kept shows its loading state
     /// instead (``AgentChatLoadingState``).
     public var connectionLine: String? {
@@ -429,7 +429,7 @@ public final class AgentChatStore {
         quietStatus.update(down: summary.status == .disconnected || isLoadingHistory)
     }
 
-    public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate()) {
+    public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
         self.source = source
         self.summary = source.summary
         self.isLoadingHistory = source.loadsHistory

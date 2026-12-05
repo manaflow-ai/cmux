@@ -658,8 +658,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     private func indicator(_ id: String) -> ReattachIndicator<ContinuousClock> {
         if let indicator = indicators[id] { return indicator }
         // The pill says "Reattaching…" only once an outage lasted as long as the
-        // composer's quiet line waits (10 s): a blip changes nothing on screen.
-        let indicator = ReattachIndicator(clock: ContinuousClock(), delay: QuietStatusGate.threshold)
+        // page's top toast waits (``LinkNoticeGrace/delay``, 3.5 s): the two come together, and
+        // a blip changes nothing on screen.
+        let indicator = ReattachIndicator(clock: ContinuousClock(), delay: LinkNoticeGrace.delay)
         indicators[id] = indicator
         return indicator
     }
@@ -686,7 +687,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     }
 
     /// A read (no host is created): the tab's pill says "Reattaching…" while
-    /// its reattach has lasted `QuietStatusGate.threshold` or more.
+    /// its reattach has lasted `LinkNoticeGrace.delay` or more.
     func statusSubtitle(for tab: WorkspaceTab) -> String? {
         let indicator = indicator(tab.id)
         if indicator.isOffline { return "Mac offline" }

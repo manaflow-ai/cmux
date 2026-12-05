@@ -58,8 +58,9 @@ public final class QuietStatusGate {
 /// links again in 2-3 s, yet "Reconnecting…" showed each time). A reconnect the link keeps trying
 /// ("Connecting…", "Reconnecting…") shows only once the link has been down for ``delay``; a link
 /// back within it shows nothing, not even "Connected". What does not wait: a hard failure (the Mac
-/// offline or signed out, a refusal) and a send the person is waiting on. A page's own quiet line
-/// waits longer still (``QuietStatusGate/threshold``).
+/// offline or signed out, a refusal) and a send the person is waiting on. A page's top toast (a
+/// terminal's or a chat's connection line, ``QuietStatusGate`` with this delay) waits the same: a
+/// blip shows nothing anywhere, and a longer outage says so everywhere at once.
 public enum LinkNoticeGrace {
     /// About 3-4 s: past a Mac app restart's 2-3 s relink.
     public static let delay: Duration = .milliseconds(3500)
