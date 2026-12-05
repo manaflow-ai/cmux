@@ -1,5 +1,5 @@
 {
-  "title": "The sidebar follows the selection: Cmd-Shift-] / [ (workspaces as tabs) and cmux workspace focus scroll the selected row into view. 45 one-line workspaces, W45 on top; 30 presses of Cmd-Shift-] select W15, below the fold. Record with: cmux-ci capture SHA --state scripts/cmux-next/media/states/sidebar-follows-selection.json",
+  "title": "The sidebar follows the selection: Cmd-Shift-] / [ (workspaces as tabs) and cmux workspace focus scroll the selected row into view, clear of the Needs You tray over the list's bottom. 45 one-line workspaces, W45 on top, W01-W03 waiting on you (the tray); 30 presses of Cmd-Shift-] select W15, below the fold. Record with: cmux-ci capture SHA --state scripts/cmux-next/media/states/sidebar-follows-selection.json",
   "steps": [
     {
       "title": "Launch",
@@ -508,6 +508,65 @@
         "new",
         "--name",
         "W45"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Session tree on: the Needs You tray lists waiting rows",
+      "cmux": [
+        "settings",
+        "set",
+        "sidebar.sessionTree",
+        "true"
+      ],
+      "wait": 1,
+      "shot": false
+    },
+    {
+      "title": "W01 waits on you",
+      "cmux": [
+        "workspace",
+        "name:W01",
+        "status",
+        "set",
+        "needs-you-demo",
+        "Waiting for you",
+        "--state",
+        "waiting",
+        "--keep"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "W02 waits on you",
+      "cmux": [
+        "workspace",
+        "name:W02",
+        "status",
+        "set",
+        "needs-you-demo",
+        "Waiting for you",
+        "--state",
+        "waiting",
+        "--keep"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "W03 waits on you",
+      "cmux": [
+        "workspace",
+        "name:W03",
+        "status",
+        "set",
+        "needs-you-demo",
+        "Waiting for you",
+        "--state",
+        "waiting",
+        "--keep"
       ],
       "wait": 0.3,
       "shot": false
