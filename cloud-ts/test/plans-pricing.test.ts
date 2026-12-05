@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
+import { RETAINED_MULTIPLIER } from "@cloud-ts/protocol/ext/pricing";
 import { CREDIT_PACKS, CREDIT_VALUE, PLAN_PRICING, PRICED_PLANS, PRICES, SIZE_WEIGHT } from "@cloud-ts/protocol/ext/pricing";
 import { plansFor } from "../server/control/src/features/plans.ts";
 import type { FeatureCtx } from "../server/control/src/features/types.ts";
@@ -66,7 +67,10 @@ test("the table: every plan has a positive, finite number for every quota, and e
     // A window never exceeds the one that contains it, and a cap never exceeds its most.
     const r = p.inference.retained;
     expect(r.five_hour_usd <= r.week_usd && r.week_usd <= r.monthly_usd).toBe(true);
-    expect(p.inference.zdr.daily_usd <= p.inference.zdr.monthly_usd).toBe(true);
+    // Both tiers count the same way, and the retained one is the told multiple of the other in every window.
+    const z = p.inference.zdr;
+    expect(z.five_hour_usd <= z.week_usd && z.week_usd <= z.monthly_usd).toBe(true);
+    expect([r.five_hour_usd, r.week_usd, r.monthly_usd]).toEqual([z.five_hour_usd, z.week_usd, z.monthly_usd].map((n) => n * RETAINED_MULTIPLIER));
     expect(p.inference.auto_top_up.default_cap_usd <= p.inference.auto_top_up.max_cap_usd).toBe(true);
     // What cmux can pay a provider for a plan's zero-data-retention usage is under half its price.
     expect(p.inference.zdr.monthly_usd).toBeLessThan(p.price_usd / 2);
@@ -113,5 +117,5 @@ test("machine time is a number: used up, a start is refused with what lifts it, 
   expect((await api("POST", "/v1/plan/admit", { size: "sm" })).status).toBe(200);
   // The other limits say what lifts them too.
   const size = await api("POST", "/v1/plan/admit", { size: "lg" });
-  expect(size.j.details.limit).toEqual({ kind: "size", unit: "size", plan: "next_plus", upgrade_to: "next_pro" });
+  expect(size.j.details.limit).toEqual({ kind: "size", scope: "team", unit: "size", plan: "next_plus", upgrade_to: "next_pro" });
 });

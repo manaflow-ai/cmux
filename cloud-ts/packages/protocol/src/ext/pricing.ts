@@ -15,10 +15,24 @@ export const PRICING_VERSION = "2026-12-05.1";
 export type PricedPlanId = "next_plus" | "next_pro" | "next_max";
 export const PRICED_PLANS: readonly PricedPlanId[] = ["next_plus", "next_pro", "next_max"];
 
-/** The retained tier's quota, per person: USD at list price over a rolling 5 hours, a rolling 7 days and the UTC month. */
+/**
+ * A quota of model usage. Every quota is PER PERSON, and both tiers count the same way: USD at list price over a
+ * rolling 5 hours, a rolling 7 days and the UTC month. Only bought credits are shared (the wallet of whoever pays).
+ */
 export type InferenceQuotaUsd = { five_hour_usd: number; week_usd: number; monthly_usd: number };
-/** The zero-data-retention allowance, per team: USD at list price for the UTC month and for one UTC day. */
-export type InferenceAllowanceUsd = { monthly_usd: number; daily_usd: number };
+
+/**
+ * How many times the zero-data-retention quota a person gets in shared-data mode (the retained tier). People are told
+ * this number ("5x more included usage"), read from the backend's answer (`retained_multiplier`), never from a page.
+ * The platform's INFERENCE_RETAINED_MULTIPLIER; raising it needs the provider's agreement on volume.
+ */
+export const RETAINED_MULTIPLIER = 5;
+/**
+ * What one agent prompt costs at list price, for "about N prompts a month": about 11 model calls of ~30k prompt and
+ * ~1.5k output tokens on Particle-1. An estimate; the platform's INFERENCE_PROMPT_COST_USD.
+ */
+export const PROMPT_COST_USD = 0.1;
+const times = (q: InferenceQuotaUsd, by: number): InferenceQuotaUsd => ({ five_hour_usd: q.five_hour_usd * by, week_usd: q.week_usd * by, monthly_usd: q.monthly_usd * by });
 
 export type PlanPricing = {
   id: PricedPlanId;
@@ -37,7 +51,7 @@ export type PlanPricing = {
   };
   inference: {
     /** Zero data retention: cmux pays the provider. Past the month's amount: inference credits, else refused. */
-    zdr: InferenceAllowanceUsd;
+    zdr: InferenceQuotaUsd;
     /** The provider may retain and use the data (opt-in): costs cmux nothing, and is still a quota. Never billed. */
     retained: InferenceQuotaUsd;
     /** Auto top-up: the most a month it may buy, by default and at most. Off until the person turns it on. */
@@ -48,9 +62,9 @@ export type PlanPricing = {
 /**
  * The proposal. Machines: today's limits, except that machine time becomes a number (today `hoursIncluded: null`).
  * Model usage: one Particle-1 call of a coding agent costs about $0.009 at list with no cache discount (30k input,
- * 1.5k output), so $8 is about 900 calls and $80 about 9,000. The zero-data-retention amount is the most cmux can
- * pay the provider per team a month (40% of the price); the retained amount costs cmux nothing and equals the plan's
- * price at list, per person.
+ * 1.5k output), and an agent prompt about $0.10 (PROMPT_COST_USD), so $8 is about 80 prompts and $80 about 800. The
+ * zero-data-retention amount is the most cmux can pay the provider for one person a month (40% of the price); the
+ * retained amount costs cmux nothing and is RETAINED_MULTIPLIER times it.
  */
 export const PLAN_PRICING: Readonly<Record<PricedPlanId, PlanPricing>> = {
   next_plus: {
@@ -60,8 +74,8 @@ export const PLAN_PRICING: Readonly<Record<PricedPlanId, PlanPricing>> = {
     upgrade_to: "next_pro",
     machines: { max_active: 1, max_saved: 20, sizes: ["sm", "md"], minutes_included: 6_000 },
     inference: {
-      zdr: { monthly_usd: 8, daily_usd: 2 },
-      retained: { five_hour_usd: 1.5, week_usd: 7, monthly_usd: 20 },
+      zdr: { five_hour_usd: 1, week_usd: 3, monthly_usd: 8 },
+      retained: times({ five_hour_usd: 1, week_usd: 3, monthly_usd: 8 }, RETAINED_MULTIPLIER),
       auto_top_up: { default_cap_usd: 10, max_cap_usd: 100 },
     },
   },
@@ -72,8 +86,8 @@ export const PLAN_PRICING: Readonly<Record<PricedPlanId, PlanPricing>> = {
     upgrade_to: "next_max",
     machines: { max_active: 5, max_saved: 20, sizes: ["sm", "md", "lg"], minutes_included: 24_000 },
     inference: {
-      zdr: { monthly_usd: 20, daily_usd: 5 },
-      retained: { five_hour_usd: 4, week_usd: 18, monthly_usd: 50 },
+      zdr: { five_hour_usd: 2.5, week_usd: 7.5, monthly_usd: 20 },
+      retained: times({ five_hour_usd: 2.5, week_usd: 7.5, monthly_usd: 20 }, RETAINED_MULTIPLIER),
       auto_top_up: { default_cap_usd: 25, max_cap_usd: 250 },
     },
   },
@@ -84,8 +98,8 @@ export const PLAN_PRICING: Readonly<Record<PricedPlanId, PlanPricing>> = {
     upgrade_to: null,
     machines: { max_active: 5, max_saved: 50, sizes: ["sm", "md", "lg", "xl", "2xl"], minutes_included: 90_000 },
     inference: {
-      zdr: { monthly_usd: 80, daily_usd: 20 },
-      retained: { five_hour_usd: 12, week_usd: 60, monthly_usd: 200 },
+      zdr: { five_hour_usd: 10, week_usd: 30, monthly_usd: 80 },
+      retained: times({ five_hour_usd: 10, week_usd: 30, monthly_usd: 80 }, RETAINED_MULTIPLIER),
       auto_top_up: { default_cap_usd: 100, max_cap_usd: 1_000 },
     },
   },
@@ -165,6 +179,8 @@ export type LimitKind = "inference_zdr" | "inference_retained" | "machine_minute
  */
 export type LimitDetails = {
   kind: LimitKind;
+  /** Whose it is: the person's own quota, the team's (machines, a team ceiling), or the shared wallet of credits. */
+  scope: "person" | "team" | "team_wallet";
   plan: string | null;
   unit: "usd" | "minutes" | "machines" | "size";
   used?: number;
@@ -175,14 +191,18 @@ export type LimitDetails = {
   resets_at?: number;
   upgrade_to?: PricedPlanId;
   credits?: { kind: CreditKind; balance: number; can_buy: boolean };
-  /** For `inference_retained`: zero data retention is still open (its own quota, then credits). */
-  switch_to?: "zdr";
+  /**
+   * The other data tier is open: from `inference_retained`, zero data retention (its own quota, then credits); from
+   * `inference_zdr`, shared-data mode, with how many times more it gives (a page says "5x more, free" from this).
+   */
+  switch_to?: "zdr" | "retained";
+  retained_multiplier?: number;
 };
 export const LIMIT_CODES = ["cloud_inference_limit", "cloud_spend_cap", "cloud_hours_exhausted", "cloud_machine_limit", "cloud_saved_limit", "cloud_size_locked"] as const;
 
 // ---------- the account area ----------
 
-export type UsageBar = { kind: LimitKind; unit: "usd" | "minutes" | "machines"; used: number; limit: number; window_hours?: number; resets_at: number | null };
+export type UsageBar = { kind: LimitKind; scope: "person" | "team"; unit: "usd" | "minutes" | "machines"; used: number; limit: number; window_hours?: number; resets_at: number | null };
 /**
  * `GET /v1/account/usage`: everything the account's billing area shows, in one answer. `bars`: every quota of the
  * plan with what is used. `credits`: both balances. `retained`: the opt-in tier's switch state. `auto_top_up`: off
@@ -194,6 +214,10 @@ export type AccountUsage = {
   bars: UsageBar[];
   credits: CreditBalance[];
   retained: { available: boolean; providers: string[]; agreed_at: number | null; team_required: boolean; team_enabled: boolean; can_manage_team: boolean; active: boolean };
+  /** "5x more included usage" in shared-data mode: the number, or null when it is not offered. */
+  retained_multiplier: number | null;
+  /** "About N agent prompts a month" for each tier on this plan; null where the tier has no quota of the person's. */
+  estimated_prompts: { zdr: number | null; retained: number | null };
   auto_top_up: { available: boolean; enabled: boolean; cap_usd: number; default_cap_usd: number; max_cap_usd: number; used_usd: number };
   packs: CreditPack[];
   /** Whether a person may grant themselves credits here (development only). */

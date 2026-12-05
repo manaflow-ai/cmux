@@ -106,6 +106,12 @@ export type InferenceRetention = {
   can_manage_team: boolean;
   active: boolean;
   quota: InferenceQuota[];
+  /** The person's own zero-data-retention quota, the same three windows; empty on a router that counts per team only. */
+  zdr_quota?: InferenceQuota[];
+  /** How many times the zero-data-retention quota the retained tier gives, or null when not offered. */
+  retained_multiplier?: number | null;
+  /** About how many agent prompts a month each tier's quota is. */
+  estimated_prompts?: { zdr: number | null; retained: number | null };
   overage: { available: boolean; cap_usd: number; default_cap_usd: number; max_cap_usd: number; used_usd: number; resets_at: number | null };
 };
 /**
@@ -128,6 +134,12 @@ export type InferenceStatus =
        * that model's tier, and whether the person must agree first (a client asks once, then starts the chat).
        */
       default: { agent: string; model: string; tier: "zdr" | "retained"; consent_needed: boolean };
+      /**
+       * What a picker lists for a Cloud chat, in this order, above the person's own logins: each entry is ready to
+       * use with nothing set up. `name` and `provider` are what people read (never the agent that runs it);
+       * `preselect` is `no_login`: the default only for a person with no model login of their own.
+       */
+      offer: { id: string; agent: string; model: string; name: string; provider: string; tier: "zdr" | "retained"; rank: number; preselect: "no_login" }[];
       included: Exclude<IncludedModels, { state: "unavailable" }>;
       retention: InferenceRetention | null;
     };

@@ -45,10 +45,17 @@ const retention = (): InferenceRetention => ({
   can_manage_team: false,
   active: state.consentAt !== null,
   quota: [
-    { kind: "five_hours", used_usd: state.retainedUsed, limit_usd: 4, resets_at: null },
-    { kind: "week", used_usd: state.retainedUsed, limit_usd: 18, resets_at: null },
-    { kind: "month", used_usd: state.retainedUsed, limit_usd: 50, resets_at: RESET },
+    { kind: "five_hours", used_usd: state.retainedUsed, limit_usd: 12.5, resets_at: null },
+    { kind: "week", used_usd: state.retainedUsed, limit_usd: 37.5, resets_at: null },
+    { kind: "month", used_usd: state.retainedUsed, limit_usd: 100, resets_at: RESET },
   ],
+  zdr_quota: [
+    { kind: "five_hours", used_usd: 0.2, limit_usd: 2.5, resets_at: null },
+    { kind: "week", used_usd: 0.2, limit_usd: 7.5, resets_at: null },
+    { kind: "month", used_usd: 1, limit_usd: 20, resets_at: RESET },
+  ],
+  retained_multiplier: 5,
+  estimated_prompts: { zdr: 200, retained: 1000 },
   overage: { available: true, cap_usd: state.cap, default_cap_usd: 25, max_cap_usd: 250, used_usd: 0, resets_at: RESET },
 });
 const included: IncludedModels = {
@@ -104,7 +111,7 @@ const router = Bun.serve({
       if (state.consentAt === null) return refuse(403, "inference.retention.consent_needed", "Particle-1 runs on a provider that may retain and use prompts and outputs. Agree first.");
       if (state.refuse === "quota")
         return refuse(402, "inference.retained.window", "you used the Particle usage included with Pro for these 5 hours", { limit_usd: 4, window_hours: 5, resets_at: RESET });
-      if (state.refuse === "zdr") return refuse(402, "inference.included.reached", "this team used the model usage included with Pro for this month");
+      if (state.refuse === "zdr") return refuse(402, "inference.included.window", "you used your included model usage for the last 5 hours", { limit_usd: 2.5, window_hours: 5, resets_at: RESET });
       if (state.refuse === "cap") return refuse(402, "inference.overage.cap_reached", "you reached your $25 spend cap for this month", { cap_usd: 25, resets_at: RESET });
       return Response.json({ type: "message", model: body.model, content: [{ type: "text", text: "ok" }], usage: { input_tokens: 30, output_tokens: 2 } });
     }
@@ -187,6 +194,8 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
     state: "included",
     tier: "zdr",
     default: { agent: "claude", model: "particle-ai/particle-1", tier: "retained", consent_needed: true },
+    // The picker's first entry for a Cloud chat, as people read it: never the agent that runs it.
+    offer: [{ id: "included:particle-ai/particle-1", agent: "claude", model: "particle-ai/particle-1", name: "Particle-1", provider: "Particle", tier: "retained", rank: 0, preselect: "no_login" }],
     retention: { available: true, providers: ["Particle"], consented_at: null, active: false },
   });
   // Every quota is a number: nothing is unlimited.
@@ -239,7 +248,7 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
       limit_usd: 4,
       resets_at: RESET,
       // What a page offers: zero data retention or the next plan. The retained tier is never sold.
-      limit: { kind: "inference_retained", plan: "next_pro", unit: "usd", limit: 4, window_hours: 5, resets_at: RESET, upgrade_to: "next_max", switch_to: "zdr" },
+      limit: { kind: "inference_retained", scope: "person", plan: "next_pro", unit: "usd", limit: 4, window_hours: 5, resets_at: RESET, upgrade_to: "next_max", switch_to: "zdr" },
     },
   });
   expect((await errorsOf(token, thread.id)).at(-1)!.details!.limit).not.toHaveProperty("credits");
@@ -248,8 +257,10 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
   expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
   expect((await errorsOf(token, thread.id)).at(-1)).toMatchObject({
     code: INFERENCE_LIMIT_CODE,
-    details: { tier: "zdr", limit: { kind: "inference_zdr", plan: "next_pro", upgrade_to: "next_max", credits: { kind: "inference", balance: 0, can_buy: true } } },
+    details: { tier: "zdr", limit: { kind: "inference_zdr", scope: "person", plan: "next_pro", window_hours: 5, limit: 2.5, upgrade_to: "next_max", credits: { kind: "inference", balance: 0, can_buy: true } } },
   });
+  // Already in shared-data mode here, so it is not offered again; revoked, the same limit says "5x more".
+  expect((await errorsOf(token, thread.id)).at(-1)!.details!.limit).not.toHaveProperty("switch_to");
   // The spend cap: `cloud_spend_cap`.
   state.refuse = "cap";
   expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
@@ -297,13 +308,17 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
     expect(await run("cloud_inference_credits_grant", { kind: "inference", credits: 1000, key: "k1" })).toMatchObject({ granted: false, balance: { balance: 1000 } });
     const usage = (await run("cloud_account_usage")) as unknown as AccountUsage;
     expect(usage.plan).toEqual({ id: "next_pro", label: "Pro", price_usd: 50, upgrade_to: "next_max" });
-    expect(usage.bars.map((b) => [b.kind, b.limit, b.window_hours ?? null])).toEqual([
-      ["inference_zdr", 13.64, null],
-      ["inference_zdr", 2.73, 24],
-      ["inference_retained", 4, 5],
-      ["inference_retained", 18, 168],
-      ["inference_retained", 50, null],
+    // Two meters that read the same way, each the person's own: the retained one is five times the other.
+    expect(usage.bars.map((b) => [b.kind, b.scope, b.limit, b.window_hours ?? null])).toEqual([
+      ["inference_zdr", "person", 2.5, 5],
+      ["inference_zdr", "person", 7.5, 168],
+      ["inference_zdr", "person", 20, null],
+      ["inference_retained", "person", 12.5, 5],
+      ["inference_retained", "person", 37.5, 168],
+      ["inference_retained", "person", 100, null],
     ]);
+    expect(usage.retained_multiplier).toBe(5);
+    expect(usage.estimated_prompts).toEqual({ zdr: 200, retained: 1000 });
     // Nothing is unlimited: every bar has a positive, finite limit.
     expect(usage.bars.every((b) => Number.isFinite(b.limit) && b.limit > 0)).toBe(true);
     expect(usage.credits.find((b) => b.kind === "inference")?.balance).toBe(1000);

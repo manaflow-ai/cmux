@@ -34,6 +34,13 @@ import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE } from "@cloud-ts/prot
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
 import { type TierRefusal, tierRefusal } from "./model-route/tiers.ts";
 
+/** Who people read a catalog model as coming from: its vendor part, named (`particle-ai/particle-1` is Particle). */
+const PROVIDER_NAMES: Readonly<Record<string, string>> = { "particle-ai": "Particle", anthropic: "Anthropic", deepseek: "DeepSeek", moonshotai: "Moonshot AI", openai: "OpenAI" };
+const providerOf = (model: string) => {
+  const vendor = model.split("/")[0] ?? "";
+  return Object.hasOwn(PROVIDER_NAMES, vendor) ? PROVIDER_NAMES[vendor]! : vendor;
+};
+
 /** The cmux model router's `GET /v1/inference/credits`. */
 type RouterCredits = { enabled: boolean; can_grant: boolean; balances: CreditBalance[] };
 import { visibleTo } from "../control.ts";
@@ -388,15 +395,23 @@ export function modelRoute(): ModelRouteFeature {
   /** `details.limit` of a model-usage refusal (pricing.ts LimitDetails): the plan, what lifts it, and the credits there are. */
   const limitOf = async (userId: string | null | undefined, refusal: TierRefusal): Promise<LimitDetails | null> => {
     if (refusal.code === INFERENCE_CONSENT_CODE) return null;
-    const [inc, credits] = await Promise.all([routerRead<IncludedModels>(null, userId, "/included"), routerRead<RouterCredits>(null, userId, "/credits")]);
+    const [inc, credits, ret] = await Promise.all([
+      routerRead<IncludedModels>(null, userId, "/included"),
+      routerRead<RouterCredits>(null, userId, "/credits"),
+      routerRead<InferenceRetention>(null, userId, "/retention"),
+    ]);
     const plan = inc && "plan" in inc ? inc.plan : null;
     const up = upgradeOf(plan);
     const d = refusal.details;
     const kind = refusal.code === INFERENCE_SPEND_CAP_CODE ? "spend_cap" : d.tier === "retained" ? "inference_retained" : "inference_zdr";
     const amount = typeof d.limit_usd === "number" ? d.limit_usd : typeof d.included_usd === "number" ? d.included_usd : typeof d.cap_usd === "number" ? d.cap_usd : undefined;
     const balance = credits?.balances.find((b) => b.kind === "inference")?.balance ?? 0;
+    // Shared-data mode is offered from the zero-data-retention limit where it is there and not already on.
+    const more = kind === "inference_zdr" && ret?.available && !ret.active && ret.retained_multiplier ? ret.retained_multiplier : null;
     return {
       kind,
+      // A person's own quota, or the team's allowance above it; a spend cap is the person's.
+      scope: kind === "inference_zdr" && d.scope !== "person" ? "team" : "person",
       plan,
       unit: "usd",
       ...(amount === undefined ? {} : { used: amount, limit: amount }),
@@ -405,6 +420,7 @@ export function modelRoute(): ModelRouteFeature {
       ...(up ? { upgrade_to: up } : {}),
       // The retained tier is never sold: its way on is zero data retention, an upgrade, or the reset.
       ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { kind: "inference" as const, balance, can_buy: true } } : {}),
+      ...(more ? { switch_to: "retained" as const, retained_multiplier: more } : {}),
     };
   };
 
@@ -844,20 +860,25 @@ export function modelRoute(): ModelRouteFeature {
           const planId = (inc && "plan" in inc ? inc.plan : null) ?? (planRes && planRes.planId !== "none" ? planRes.planId : null);
           const priced = planId && Object.hasOwn(PLAN_PRICING, planId) ? PLAN_PRICING[planId as PricedPlanId] : null;
           const bars: UsageBar[] = [];
-          if (inc && "monthly_usd" in inc) {
-            bars.push({ kind: "inference_zdr", unit: "usd", used: inc.used_usd, limit: inc.monthly_usd, resets_at: inc.resets_at });
-            bars.push({ kind: "inference_zdr", unit: "usd", used: inc.used_today_usd, limit: inc.daily_usd, window_hours: 24, resets_at: null });
+          const windows = (kind: "inference_zdr" | "inference_retained", quota: InferenceRetention["quota"]) => {
+            for (const q of quota)
+              bars.push({ kind, scope: "person", unit: "usd", used: q.used_usd, limit: q.limit_usd, ...(q.kind === "five_hours" ? { window_hours: 5 } : q.kind === "week" ? { window_hours: 168 } : {}), resets_at: q.resets_at });
+          };
+          // Both tiers are the person's own meters with the same windows. A router that counts zero data retention
+          // per team only has the team's month and day instead.
+          if (ret?.zdr_quota?.length) windows("inference_zdr", ret.zdr_quota);
+          else if (inc && "monthly_usd" in inc) {
+            bars.push({ kind: "inference_zdr", scope: "team", unit: "usd", used: inc.used_usd, limit: inc.monthly_usd, resets_at: inc.resets_at });
+            bars.push({ kind: "inference_zdr", scope: "team", unit: "usd", used: inc.used_today_usd, limit: inc.daily_usd, window_hours: 24, resets_at: null });
           }
-          if (ret?.available)
-            for (const q of ret.quota)
-              bars.push({ kind: "inference_retained", unit: "usd", used: q.used_usd, limit: q.limit_usd, ...(q.kind === "five_hours" ? { window_hours: 5 } : q.kind === "week" ? { window_hours: 168 } : {}), resets_at: q.resets_at });
+          if (ret?.available) windows("inference_retained", ret.quota);
           // Machines: only a number the plan says is a bar. A plan with no cap on something has no bar for it.
           if (planRes?.limits) {
             const cap = (n: number) => Number.isFinite(n) && n < Number.MAX_SAFE_INTEGER;
-            if (cap(planRes.limits.maxActive)) bars.push({ kind: "machines", unit: "machines", used: planRes.usage.active, limit: planRes.limits.maxActive, resets_at: null });
-            if (cap(planRes.limits.maxSaved)) bars.push({ kind: "saved_machines", unit: "machines", used: planRes.usage.saved, limit: planRes.limits.maxSaved, resets_at: null });
+            if (cap(planRes.limits.maxActive)) bars.push({ kind: "machines", scope: "team", unit: "machines", used: planRes.usage.active, limit: planRes.limits.maxActive, resets_at: null });
+            if (cap(planRes.limits.maxSaved)) bars.push({ kind: "saved_machines", scope: "team", unit: "machines", used: planRes.usage.saved, limit: planRes.limits.maxSaved, resets_at: null });
             if (planRes.limits.hoursIncluded !== null)
-              bars.push({ kind: "machine_minutes", unit: "minutes", used: Math.round(planRes.usage.hoursUsed * 60), limit: Math.round(planRes.limits.hoursIncluded * 60), resets_at: planRes.usage.periodEnd });
+              bars.push({ kind: "machine_minutes", scope: "team", unit: "minutes", used: Math.round(planRes.usage.hoursUsed * 60), limit: Math.round(planRes.limits.hoursIncluded * 60), resets_at: planRes.usage.periodEnd });
           }
           const o = ret?.overage;
           return json({
@@ -874,6 +895,8 @@ export function modelRoute(): ModelRouteFeature {
               can_manage_team: !!ret?.can_manage_team,
               active: !!ret?.active,
             },
+            retained_multiplier: ret?.retained_multiplier ?? null,
+            estimated_prompts: ret?.estimated_prompts ?? { zdr: null, retained: null },
             auto_top_up: { available: !!o?.available, enabled: false, cap_usd: o?.cap_usd ?? 0, default_cap_usd: o?.default_cap_usd ?? 0, max_cap_usd: o?.max_cap_usd ?? 0, used_usd: o?.used_usd ?? 0 },
             // Buying is the billing area's: packs are offered where credits are spent.
             packs: credits?.enabled ? [...CREDIT_PACKS] : [],
@@ -895,6 +918,11 @@ export function modelRoute(): ModelRouteFeature {
             state: included.state,
             tier: retention?.active ? "retained" : "zdr",
             default: { agent: "claude", model, tier: kept ? "retained" : "zdr", consent_needed: kept && !retention?.active },
+            // One entry today: the included model, first among what is ready, named as people read it.
+            offer:
+              included.state === "included"
+                ? [{ id: `included:${model}`, agent: "claude", model, name: included.models.find((m) => m.id === model)?.name ?? model, provider: providerOf(model), tier: kept ? ("retained" as const) : ("zdr" as const), rank: 0, preselect: "no_login" as const }]
+                : [],
             included,
             retention,
           } satisfies InferenceStatus);

@@ -210,6 +210,7 @@ export function createPlans(o: PlansOpts = {}): Plans {
   /** `details.limit` of a plan refusal (pricing.ts LimitDetails): what ran out and the plan that lifts it. */
   const limitDetails = (plan: PlanLimits, l: Pick<LimitDetails, "kind" | "unit" | "used" | "limit" | "resets_at" | "credits">): LimitDetails => ({
     ...l,
+    scope: "team",
     plan: plan.planId,
     ...(plan.upgradePlan && Object.hasOwn(PLAN_PRICING, plan.upgradePlan) ? { upgrade_to: plan.upgradePlan as PricedPlanId } : {}),
   });

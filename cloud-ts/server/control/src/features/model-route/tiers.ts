@@ -37,6 +37,10 @@ export function tierRefusal(status: number, text: string): TierRefusal | null {
       return { code: INFERENCE_LIMIT_CODE, message, details: { tier: "retained", ...num(d, "window_hours"), ...at } };
     case "inference.retained.reached":
       return { code: INFERENCE_LIMIT_CODE, message, details: { tier: "retained", ...at } };
+    case "inference.included.window":
+      return { code: INFERENCE_LIMIT_CODE, message, details: { tier: "zdr", scope: "person", ...num(d, "window_hours"), ...at } };
+    case "inference.included.person_reached":
+      return { code: INFERENCE_LIMIT_CODE, message, details: { tier: "zdr", scope: "person", ...at } };
     case "inference.included.reached":
     case "inference.included.daily_spend":
     case "inference.included.daily_limit":
