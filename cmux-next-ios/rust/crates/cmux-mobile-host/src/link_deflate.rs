@@ -58,16 +58,47 @@ pub async fn frame(on: bool, text: &str) -> Bytes {
     made.await.unwrap_or_else(|_| Bytes::copy_from_slice(text.as_bytes()))
 }
 
+/// A daemon line (with its newline) for a line channel (`chief`) whose phone asked (`on`): the
+/// envelope of its text, newline left out, when it is [`MIN_BYTES`] or more and shrinks, else the
+/// line. The phone reads an envelope at a line's start in place of that line (`DaemonClient`).
+pub async fn line_frame(on: bool, mut line: Vec<u8>) -> Bytes {
+    if !on || line.len() < MIN_BYTES {
+        return Bytes::from(line);
+    }
+    let newline = line.last() == Some(&b'\n');
+    if newline {
+        line.pop();
+    }
+    let made = if line.len() < BLOCKING_BYTES {
+        envelope_bytes(&line)
+    } else {
+        // A copy for the blocking thread (megabytes, once): the line stays here to send as it is.
+        let owned = line.clone();
+        tokio::task::spawn_blocking(move || envelope_bytes(&owned)).await.ok().flatten()
+    };
+    if let Some(envelope) = made {
+        return envelope;
+    }
+    if newline {
+        line.push(b'\n');
+    }
+    Bytes::from(line)
+}
+
 /// The envelope of `text`, at deflate's fastest level (most of the ratio, twice the speed of
 /// the default on a session list); None when it would not be smaller or a length passes u32.
 pub fn envelope(text: &str) -> Option<Bytes> {
+    envelope_bytes(text.as_bytes())
+}
+
+fn envelope_bytes(text: &[u8]) -> Option<Bytes> {
     let text_len = u32::try_from(text.len()).ok()?;
     let mut out = Vec::with_capacity(9 + text.len() / 4);
     out.push(MARKER);
     out.extend_from_slice(&text_len.to_be_bytes());
     out.extend_from_slice(&[0; 4]);
     let mut encoder = DeflateEncoder::new(out, Compression::fast());
-    encoder.write_all(text.as_bytes()).ok()?;
+    encoder.write_all(text).ok()?;
     let mut out = encoder.finish().ok()?;
     let deflated = u32::try_from(out.len().checked_sub(9)?).ok()?;
     if out.len() >= text.len() {

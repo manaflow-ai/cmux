@@ -33,6 +33,15 @@ public actor DaemonClient {
     public nonisolated let events: DaemonEventStream
     private let eventBuffer: BoundedDaemonEventBuffer
 
+    /// The open args of a line channel (`chief`) whose large lines may come compressed: each line of
+    /// 16 KiB or more from a host that can arrives as one ``DeflatedMessage`` envelope in its place,
+    /// with no newline after it (cmux-mobile-host `link_deflate.rs`). An older host ignores them and
+    /// sends lines. Chief history pages are JSON that deflates about 4.5x (a 100-message page of a
+    /// long Chief: 69 KB to 18 KB; its whole history 8.2 MB to 2 MB).
+    public static let compressedLineArgs = ["compression": "deflate"]
+    /// The longest line an envelope may inflate to: a 500-message page is under 1 MB.
+    static let maxEnvelopeText = 32 << 20
+
     /// The `LinkError` code of a request whose deadline passed.
     public static let replyTimeout = "reply_timeout"
     public static let defaultDeadline: Duration = .seconds(15)
@@ -330,7 +339,29 @@ public actor DaemonClient {
                 // 16 KiB chunks, each searched from the line's start: about 1 s for a 4 MB line and
                 // 15 s for 16 MB on an M5 Max (terminal-speed micro-benchmark, 2026-12-04).
                 var lineStart = 0
-                while let newline = nextNewline(from: max(lineStart, searched)) {
+                var waitsForEnvelope = false
+                while true {
+                    // A line's first byte 0x00 (never JSON's) starts a compressed line: its header says
+                    // where it ends, and its bytes may hold newlines, so it is read before any search.
+                    if lineStart < buffer.count, buffer[buffer.startIndex + lineStart] == DeflatedMessage.marker {
+                        // Only its header is read until the whole envelope is in: no copy per chunk.
+                        let start = buffer.startIndex + lineStart
+                        guard buffer.count - lineStart >= DeflatedMessage.headerBytes else { waitsForEnvelope = true; break }
+                        guard let header = DeflatedMessage(header: buffer.subdata(in: start..<(start + DeflatedMessage.headerBytes))),
+                              header.textBytes <= Self.maxEnvelopeText, header.deflateBytes <= Self.maxEnvelopeText else {
+                            throw LinkError(code: "bad_envelope", message: "a compressed line is too large")
+                        }
+                        let used = DeflatedMessage.headerBytes + header.deflateBytes
+                        guard buffer.count - lineStart >= used else { waitsForEnvelope = true; break }
+                        guard case .whole(let text, _) = DeflatedMessage.state(buffer.subdata(in: start..<(start + used)), limit: Self.maxEnvelopeText) else {
+                            throw LinkError(code: "bad_envelope", message: "a compressed line did not inflate")
+                        }
+                        lineStart += used
+                        searched = lineStart
+                        await route(text)
+                        continue
+                    }
+                    guard let newline = nextNewline(from: max(lineStart, searched)) else { break }
                     let base = buffer.startIndex
                     let line = buffer.subdata(in: (base + lineStart)..<(base + newline))
                     lineStart = newline + 1
@@ -338,7 +369,8 @@ public actor DaemonClient {
                     await route(line)
                 }
                 if lineStart > 0 { buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + lineStart)) }
-                searched = buffer.count
+                // An envelope still arriving is read again from its start; a line, from where the search stopped.
+                searched = waitsForEnvelope ? 0 : buffer.count
             }
             await finish(LinkError(code: "closed", message: "daemon channel closed"))
         } catch {

@@ -545,7 +545,7 @@ public final class MacHomeFeed {
         await old?.close()
         var opened: DaemonClient?
         do {
-            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
+            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: DaemonClient.compressedLineArgs)
             let client = DaemonClient(channel: channel)
             opened = client
             guard mine == generation else {
@@ -588,7 +588,7 @@ public final class MacHomeFeed {
         if let session = sessions[route.conversationID] { return session }
         guard let link else { throw LinkError(code: "offline", message: String(localized: "Your Mac isn't connected.")) }
         let mine = generation
-        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
+        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: DaemonClient.compressedLineArgs)
         let client = DaemonClient(channel: channel)
         do {
             // The channel's scope comes from the owner's list; the conversation's agent from its summary.
