@@ -9,7 +9,8 @@ import Foundation
 @MainActor
 public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, WorkspaceArrangementBackend, NotificationClearing, WorkspaceGroupBackend,
     AgentChatsBackend, WorkspacePaneBackend, TerminalChatBackend {
-    private weak var coordinator: LiveCoordinator?
+    /// Internal so this backend's other files (LiveMacFolders.swift) reach the Macs' links.
+    weak var coordinator: LiveCoordinator?
 
     public init(coordinator: LiveCoordinator) {
         self.coordinator = coordinator
