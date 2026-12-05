@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { sessionMachineMoves } from "./machine/sessionMachineMoves";
 import {
   cloudV2MoveOf,
   cloudV2MoveReason,
@@ -161,4 +162,27 @@ test("Retry runs the failed move again, and only a failed one", async () => {
   setCloudV2Move("b1", undefined);
   expect(cloudV2MoveOf("b1")).toBeUndefined();
   expect(await cloudV2Retry("b1")).toBe(false);
+});
+
+test("the machine row's move asks the bridge first, and the app only for a move that is not the bridge's", async () => {
+  const app: unknown[] = [];
+  const call = async (method: string, params: Record<string, unknown>) => void app.push([method, params.id]);
+  // Off: the app is asked at once, as before.
+  sessionMachineMoves("c1", undefined, call).move("move");
+  expect(app).toEqual([["action.run", "cloudMove"]]);
+  app.length = 0;
+
+  const { moved } = mover();
+  sessionMachineMoves("c1", undefined, call).move("move");
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(moved).toEqual([["move", "c1"]]);
+  expect(app).toEqual([]);
+
+  // The app's own Cloud chat (not on the bridge): the bridge declines and the app's Bring Back runs.
+  mover({ move: async () => false });
+  sessionMachineMoves("v1-chat", undefined, call).move("bringBack");
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(app).toEqual([["action.run", "cloudBringBack"]]);
 });

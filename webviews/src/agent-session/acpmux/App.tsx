@@ -4847,7 +4847,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts, default off): off, the Where menu has no
   // Auto row and a remembered Auto pick falls back to the chat's own Where.
   const autoCloudLab = useAutoCloudLab();
-  const autoOffered = autoCloudLab && cloudOfferable && !onOtherMachinePage;
+  // Cloud v2 has no Auto start: its AutoCloud is a moved chat's own choice on its machine row (cloudV2Place.ts),
+  // and the Where menu's Auto would start the first Cloud's hybrid chat. With Cloud v2 on it is not offered.
+  const autoOffered = autoCloudLab && cloudOfferable && !onOtherMachinePage && !cloudV2On(catalog);
   const autoPicked = autoOn && autoOffered && (!snapshot.sessionId || emptyLocalChat);
   /// Read by the Where effect (sandbox.mode): with Auto picked, a non-Cloud mode keeps Auto's lease.
   const autoPickedNow = useRef(autoPicked);
