@@ -296,12 +296,11 @@ jobs:
           # number, so two consecutive batches cover every shard. 24 h to 2026-11-28 23Z: the batch's react-apps-check
           # cost 2.44 runner-min per merged PR (130 shard jobs, 118 red); every shard hit CMUX_WEB_TEST_STOP_AT with
           # its dev server files not run, so no batch reached a verdict (run 46181076635 shard 5: 51 files not run).
-          # A probe (`only` set) still runs the shard it names. CI_BATCH_REACT_HALF=0 runs every shard again.
+          # A numbered probe keeps its shard from the full matrix. CI_BATCH_REACT_HALF=0 runs every batch shard.
           CI_BATCH_REACT_HALF: ${{ vars.CI_BATCH_REACT_HALF || '1' }}
           CALL_ONLY: ${{ inputs.only }}
         run: |
           picked=""
-          halved=""
           class_file="$RUNNER_TEMP/webviews-durations/pr-shard-class"
           rm -f "$class_file"
           # A full-ci (land-tier) head into feat-cmux-next picks too: its post-merge batch runs every shard and
@@ -324,7 +323,13 @@ jobs:
             picked="$(python3 scripts/ci/webviews_pr_shards.py --all --count "$REACT_APPS_SHARDS" --class-out "$class_file" \
               --full-why "$why" --summary "$summary")"
           fi
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -z "$CALL_ONLY" ] && [ "$CI_BATCH_REACT_HALF" != 0 ]; then
+          if [[ "$CALL_ONLY" = react-apps-check-shard-* ]]; then
+            picked="$(jq -ce --arg only "$CALL_ONLY" \
+              '[.[] | select("react-apps-check-shard-\(.shard)" == $only)] | select(length == 1)' <<< "$picked")" || {
+              echo "::error::No unique react-apps-check shard for $CALL_ONLY"
+              exit 1
+            }
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -z "$CALL_ONLY" ] && [ "$CI_BATCH_REACT_HALF" != 0 ]; then
             halved="$(python3 scripts/ci/webviews_batch_half.py --run-number "$GITHUB_RUN_NUMBER" --matrix "$picked")" || halved=""
             if [ -n "$halved" ]; then
               picked="$halved"
@@ -341,7 +346,7 @@ jobs:
           # than every shard; any failure leaves no list, and the early job keeps its whole affected list.
           rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
           shards="$(python3 -c 'import json,sys; m=json.loads(sys.argv[1]); print(",".join(str(e["shard"]) for e in m) if len(m) < int(sys.argv[2]) else "")' "$picked" "$REACT_APPS_SHARDS")" || shards=""
-          if [ -n "$shards" ] && [ -z "$halved" ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ -n "$shards" ]; then
             timeout 150 python3 scripts/ci/webviews_pr_shards.py --base HEAD^1 --head HEAD --count "$REACT_APPS_SHARDS" --files-of "$shards" \
               --direct-in "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" > "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" &&
               mv "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" "$RUNNER_TEMP/webviews-durations/pr-shard-files" ||
@@ -1149,7 +1154,7 @@ jobs:
   # One immutable build per source tree and run attempt, shared by every React shard.
   react-apps-head-bundles:
     needs: web-subarea-scope
-    if: ${{ github.event_name == 'pull_request' && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) || (github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.web-subarea-scope.outputs.react_fleet != 'true' && (inputs.only == '' || inputs.only == 'react-apps-check-shard') }}
+    if: ${{ github.event_name == 'pull_request' && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) || (github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.web-subarea-scope.outputs.react_fleet != 'true' && (inputs.only == '' || inputs.only == 'react-apps-check-shard' || startsWith(inputs.only, 'react-apps-check-shard-')) }}
     permissions:
       contents: read
       id-token: write
@@ -1173,7 +1178,7 @@ jobs:
     # left the land waiting on a check that never ran (cmux#58073 at 2f26f02b; Leo, relayed 2026-10-30: "Webview tests
     # keep breaking base as fast as they get fixed. Leo wants them caught at PR time").
     # react-apps-base-check and webviews-test-durations skip with it; react-apps-check and Web status still report.
-    if: ${{ !cancelled() && needs.web-subarea-scope.result == 'success' && (github.event_name != 'pull_request' || needs.react-apps-head-bundles.result == 'success') && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) || (github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.web-subarea-scope.outputs.react_fleet != 'true' && (inputs.only == '' || inputs.only == 'react-apps-check-shard') }}
+    if: ${{ !cancelled() && needs.web-subarea-scope.result == 'success' && (github.event_name != 'pull_request' || needs.react-apps-head-bundles.result == 'success') && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) || (github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.web-subarea-scope.outputs.react_fleet != 'true' && (inputs.only == '' || inputs.only == 'react-apps-check-shard' || startsWith(inputs.only, 'react-apps-check-shard-')) }}
     # `bun test` grows memory across the suite and was SIGKILLed (exit 137) on the
     # 4 vCPU runner (run 37666132324). 16 vCPU has the memory and runs 16 files
     # and 4 dev-server files at once (run-webviews-tests.sh). These shards were the
