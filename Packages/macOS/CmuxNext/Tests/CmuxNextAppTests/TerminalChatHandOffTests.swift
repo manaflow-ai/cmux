@@ -403,6 +403,40 @@ struct TerminalChatHandOffTests {
         #expect(TerminalChatRules.waits(busy: true, backgroundWork: false, stops: false, turn: true))
     }
 
+    /// Switch to Chat on a terminal asks for the conversation, also where the person started the agent: the chat takes
+    /// the terminal's place (user 2026-12-04). Before, a Claude Code or Codex terminal the person opened kept running
+    /// the agent and its chat opened beside it as a View Only watch. A chat's own facts ask nothing.
+    @Test func switchToChatOnATerminalThePersonOpenedTakesItsPlace() {
+        let services = TerminalChatTests.services()
+        let terminal = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 1)))
+        terminal.agent = AgentStatus(surface: SurfaceID(rawValue: 1), state: .idle, session: "c-1", agent: "claude")
+        var read = TerminalChatHandler.switchFacts(terminal, services: services).facts
+        #expect(read.asksBack)
+        #expect(!read.ownTerminal, "no hand-off opened it")
+        // Open Terminal as Chat (the CLI's, MCP's) asks nothing: it leaves the terminal and its agent running.
+        var opens = TerminalChatHandler.switchFacts(terminal, services: services, asksBack: false).facts
+        #expect(!opens.asksBack)
+        opens.handsOver = true
+        #expect(WindowRules().terminalChatToggle(opens) == .toChat(harness: "claude", session: "c-1", takesOver: false, cutsTurn: false))
+        // On this Mac (its acpmux can end the agent): Rust's route takes over, and asks first only for a running turn.
+        read.handsOver = true
+        #expect(WindowRules().terminalChatToggle(read) == .toChat(harness: "claude", session: "c-1", takesOver: true, cutsTurn: false))
+        read.busy = true
+        #expect(WindowRules().terminalChatToggle(read) == .toChat(harness: "claude", session: "c-1", takesOver: true, cutsTurn: true))
+        // Another machine's terminal: nothing here can end its agent, so its chat still follows it beside it.
+        read.handsOver = false; read.busy = false
+        #expect(WindowRules().terminalChatToggle(read) == .toChat(harness: "claude", session: "c-1", takesOver: false, cutsTurn: false))
+    }
+
+    /// The terminal the person started the agent in closes at Switch to Chat only once that agent is over: its report
+    /// is done or gone, or its shell went. A refused adopt leaves it running the conversation.
+    @Test func thePersonsTerminalClosesOnlyOnceItsAgentIsOver() {
+        #expect(!TerminalChatRules.agentOver(dead: false, reports: true, done: false))
+        #expect(TerminalChatRules.agentOver(dead: false, reports: true, done: true))
+        #expect(TerminalChatRules.agentOver(dead: false, reports: false, done: false))
+        #expect(TerminalChatRules.agentOver(dead: true, reports: true, done: false))
+    }
+
     /// A chat with a background subagent and no turn open: acpmux's `status` is `ready` while its lane works.
     @Test func aLaneWithBackgroundWorkAloneHasNoTurnOpen() throws {
         let row: (String) -> [String: Any] = { ["sessionId": "s1", "status": $0, "workingBelow": true, "lane": ["state": "working"]] }

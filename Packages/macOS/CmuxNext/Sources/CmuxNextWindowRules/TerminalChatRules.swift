@@ -74,4 +74,8 @@ public nonisolated struct TerminalChatRules {
     /// nothing, as for an idle chat: the terminal takes the chat's cell at once, unless a turn is open (`turn`)
     /// (measured 2026-12-04: beside the chat it showed as a second tab, with a shell's title, for 1.07 s).
     public static func waits(busy: Bool, backgroundWork: Bool, stops: Bool, turn: Bool) -> Bool { stops ? turn : busy || backgroundWork }
+
+    /// Whether the agent a terminal ran is over, so Switch to Chat may close the terminal the person started it in:
+    /// its shell is gone (`dead`), or its agent no longer reports (`reports`), or reports that it is done (`done`).
+    public static func agentOver(dead: Bool, reports: Bool, done: Bool) -> Bool { dead || !reports || done }
 }
