@@ -221,6 +221,21 @@ import WebKit
         await cleanUp(rig)
     }
 
+    @Test func aMacWithOnlyTheHandOffIsAskedOnlyOnOpenOnIPhone() async throws {
+        // An 11-24 hostd: `site-data-handoff-v1` without `site-data-switch-v1` refuses
+        // `allowed_on_iphone`, so a page the rule placed neither asks nor sends it.
+        let rig = rig(choice: .always, hands: true, hasSwitch: false)
+        let placed = try newTab(rig, "t1")
+        #expect(!placed.isPreparing && placed.signInPrompt == nil && placed.signInNotice == nil)
+        #expect(rig.mac.asked.isEmpty)
+        // The person's Open on iPhone: every Mac with the hand-off reads `open_on_iphone`.
+        _ = rig.native.close(tab: "t1", macID: rig.macID)
+        let opened = rig.native.open(tab: "t1", macID: rig.macID, at: URL(string: "https://signin.example/dashboard"), trigger: .openOnIPhone)
+        await until { !opened.isPreparing }
+        #expect(rig.mac.asked.map(\.trigger) == [.openOnIPhone])
+        await cleanUp(rig)
+    }
+
     // MARK: What the Mac sends
 
     @Test func aRefusalOrNothingUsableLoadsSignedOut() async throws {

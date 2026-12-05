@@ -17,7 +17,8 @@ import SwiftUI
 ///
 /// `-cmux-mobile-browser-signin ask|switch-off|older-mac|refused|settings`, the Mac's choice
 /// `-cmux-mobile-signin-choice ask|always|never`, Settings' Macs `-cmux-mobile-signin-macs 0|1|3`
-/// (with `-cmux-mobile-signin-open-mac ID` to open one Mac's page), `-cmux-mobile-signin-autoanswer
+/// (with `-cmux-mobile-signin-open-mac ID` to open one Mac's page, `-cmux-mobile-signin-stored` for a Mac
+/// whose pages keep sign-ins here), `-cmux-mobile-signin-autoanswer
 /// allow|alwaysAllow|dontAllow` (the demo answers the alert itself after a moment: a What's New clip
 /// taps nothing), and `-cmuxMobile.settings.appearance light|dark`.
 @MainActor
@@ -165,6 +166,11 @@ final class BrowserSignInDemoFixture {
         if scene == "settings", macCount >= 3 {
             signIns.setChoice(.always, for: "demo-mac-studio")
             signIns.setChoice(.never, for: "demo-mac-mini")
+        }
+        // `-cmux-mobile-signin-stored`: the demo Mac's pages keep web data here, so Remove Sign-ins
+        // and Remove All Sign-ins from Macs are live.
+        if scene == "settings", arguments.contains("-cmux-mobile-signin-stored") {
+            _ = signIns.dataStore(for: Self.macID)
         }
         let native = NativeBrowserTabs(defaults: defaults, signIns: signIns)
         native.preference = { .phone }

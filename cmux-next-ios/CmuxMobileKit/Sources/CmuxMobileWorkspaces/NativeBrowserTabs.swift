@@ -339,7 +339,7 @@ public final class NativeBrowserTabs {
             model.clearProblem()
             if let start {
                 // Loaded again even when already there when the Mac's sign-in may come with it.
-                if model.url != start || mayBringSignIn(key: key, url: start) {
+                if model.url != start || mayBringSignIn(key: key, url: start, trigger: trigger) {
                     startLoad(model, key: key, url: start, trigger: trigger)
                 } else {
                     settleHandOff(key)
@@ -350,9 +350,12 @@ public final class NativeBrowserTabs {
         return makeModel(key: key, url: start, trigger: trigger)
     }
 
-    /// Whether a page of the tab `key` at `url` would ask for, or bring, its Mac's sign-in.
-    private func mayBringSignIn(key: String, url: URL) -> Bool {
+    /// Whether a page of the tab `key` at `url` would ask for, or bring, its Mac's sign-in. A page
+    /// the Open New Pages rule placed needs a Mac that takes `allowed_on_iphone` (one that lists
+    /// `site-data-switch-v1`); a Mac with only the hand-off answers the person's Open on iPhone.
+    private func mayBringSignIn(key: String, url: URL, trigger: SiteDataTrigger) -> Bool {
         guard let macID = Self.macID(ofKey: key), siteData != nil, Self.handsOver(url) else { return false }
+        guard trigger == .openOnIPhone || macHasSiteDataSwitch(macID) else { return false }
         return macHandsSiteData(macID) && signIns.choice(for: macID) != .never
     }
 
@@ -370,7 +373,7 @@ public final class NativeBrowserTabs {
             model.load(url)
             return
         }
-        guard mayBringSignIn(key: key, url: url) else {
+        guard mayBringSignIn(key: key, url: url, trigger: trigger) else {
             settleHandOff(key)
             // The Mac has the switch and it is off: one plain line, once per Mac this launch,
             // unless the person said Never for that Mac.

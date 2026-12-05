@@ -186,6 +186,40 @@ final class BrowserSignInConsentUITests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testRemovingSignInsAsksFirst() {
+        for look in ["light", "dark"] {
+            let app = launch("settings", look: look, extra: ["-cmux-mobile-signin-macs", "3", "-cmux-mobile-signin-stored"])
+            let removeAll = app.buttons["settings.browser.signIns.removeAll"]
+            scrollTo(removeAll, in: app)
+            XCTAssertTrue(removeAll.waitForExistence(timeout: 20), "a Mac keeps sign-ins here\n\(app.debugDescription)")
+            attach(app, "settings-stored-\(look)")
+            removeAll.tap()
+            let confirmAll = app.buttons["settings.browser.signIns.removeAll.confirm"]
+            XCTAssertTrue(confirmAll.waitForExistence(timeout: 5), "Remove All asks first")
+            pause(0.8)
+            attach(app, "remove-all-confirm-\(look)")
+            app.buttons["Cancel"].firstMatch.tap()
+            XCTAssertTrue(confirmAll.waitForNonExistence(timeout: 5))
+
+            let row = app.buttons["settings.browser.signIns.mac.demo-signin-mac"]
+            scrollTo(row, in: app)
+            row.tap()
+            let remove = app.buttons["settings.browser.signIns.remove"]
+            XCTAssertTrue(remove.waitForExistence(timeout: 10))
+            XCTAssertTrue(remove.isEnabled, "the Mac's pages keep sign-ins here")
+            attach(app, "mac-page-stored-\(look)")
+            remove.tap()
+            let confirm = app.buttons["settings.browser.signIns.remove.confirm"]
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Remove Sign-ins asks first")
+            pause(0.8)
+            attach(app, "remove-confirm-\(look)")
+            confirm.tap()
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
     // MARK: Helpers
 
     @MainActor private func launch(_ scene: String, look: String, extra: [String] = []) -> XCUIApplication {
