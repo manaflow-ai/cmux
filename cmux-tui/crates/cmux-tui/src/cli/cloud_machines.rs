@@ -10,10 +10,17 @@
 //! `machine_<hex>` id; the app's row names that id (`machine_id`), so the
 //! machine is listed once, as the daemon's row.
 //!
-//! It fails open: with an app that is not running, does not own this
-//! session, or refuses (Cloud turned off), the daemon's list prints alone and
-//! a note on stderr says the Cloud machines are not in it. With no cmux app
-//! at all (a Linux or headless host), there are none to list and no note.
+//! With no app listening, the rows come from the session daemon instead
+//! (`daemon_copy`): the Cloud app server it runs keeps the machine list it
+//! last read, and answers it with no call, so `machine list` shows the Cloud
+//! machines with the app closed. Those rows have no daemon link (`daemon:
+//! "unknown"`), which only the app knows. An app that answers, a refusal
+//! (Cloud turned off) included, is never second-guessed from the daemon.
+//!
+//! It fails open: with neither a readable app nor a daemon that has listed
+//! the machines, the daemon's list prints alone and a note on stderr says the
+//! Cloud machines are not in it. With no cmux app at all (a Linux or headless
+//! host) and nothing listed, there are none to list and no note.
 
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -29,13 +36,83 @@ use super::{GlobalArgs, OutputMode};
 /// most this.
 const CLOUD_READ_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// The app's Cloud machines for `machine list`; `None` when no cmux app is
-/// around to ask (nothing to add, and no note).
+/// The Cloud machines for `machine list`: the app's, or the session daemon's
+/// copy when no app is listening; `None` when neither is around to ask
+/// (nothing to add, and no note).
 pub(super) fn read(global: &GlobalArgs) -> Option<Result<Vec<Value>, String>> {
-    if global.app_socket.is_none() && !app_found() {
+    read_with(global, daemon_copy)
+}
+
+/// [`read`] with the daemon's copy read by `daemon` (tests name their own).
+pub(super) fn read_with(
+    global: &GlobalArgs,
+    daemon: impl FnOnce(&GlobalArgs) -> Option<Vec<Value>>,
+) -> Option<Result<Vec<Value>, String>> {
+    let socket =
+        (global.app_socket.is_some() || app_found()).then(|| super::app::socket_path(global));
+    // An app that is listening answers for itself, a refusal included.
+    if let Some(Ok(socket)) = &socket
+        && super::app::connect(socket).is_ok()
+    {
+        return Some(read_by_deadline(socket.clone()));
+    }
+    match daemon(global) {
+        Some(rows) => Some(Ok(rows)),
+        None => socket.map(|socket| socket.and_then(read_by_deadline)),
+    }
+}
+
+/// The Cloud machines the session daemon's Cloud app server holds, as
+/// `cloud.machines` rows; `None` when the daemon cannot be asked by
+/// [`CLOUD_READ_TIMEOUT`] or no whole listing has filled its copy (a partial
+/// copy would read as machines gone: "stop having unreliable machines").
+pub(super) fn daemon_copy(global: &GlobalArgs) -> Option<Vec<Value>> {
+    let (socket, _) = super::wire::resolve_socket_with_origin(global).ok()?;
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("cmux-cloud-machines-daemon".into())
+        .spawn(move || {
+            let _ = sender.send(daemon_reply(&socket));
+        })
+        .ok()?;
+    daemon_rows(&receiver.recv_timeout(CLOUD_READ_TIMEOUT).ok()??)
+}
+
+/// The daemon's answer to `apps-run cmux/cloud cloud.machine.watch`: a read
+/// of the app server's projection that calls nothing.
+fn daemon_reply(socket: &std::path::Path) -> Option<Value> {
+    use std::io::{BufRead, BufReader, Write};
+    const ID: &str = "cloud-machines-1";
+    let stream = UnixStream::connect(socket).ok()?;
+    stream.set_read_timeout(Some(CLOUD_READ_TIMEOUT)).ok()?;
+    stream.set_write_timeout(Some(CLOUD_READ_TIMEOUT)).ok()?;
+    let request = json!({"id": ID, "cmd": "apps-run", "app": "cmux/cloud",
+                         "op": "cloud.machine.watch", "args": {}});
+    let mut writer = stream.try_clone().ok()?;
+    writeln!(writer, "{request}").ok()?;
+    for line in BufReader::new(stream).lines() {
+        let Ok(value) = serde_json::from_str::<Value>(&line.ok()?) else { continue };
+        if value["id"] == ID {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// `cloud.machines` rows from the daemon's `cloud.machine.watch` answer;
+/// `None` unless it is a success whose copy a whole listing filled.
+pub(super) fn daemon_rows(answer: &Value) -> Option<Vec<Value>> {
+    let data = answer.get("data").filter(|_| answer["ok"] == true)?;
+    if data["listed"] != true {
         return None;
     }
-    Some(super::app::socket_path(global).and_then(read_by_deadline))
+    let rows = data["machines"].as_array()?.iter().filter_map(|machine| {
+        let id = machine.get("id").and_then(Value::as_str).filter(|id| !id.is_empty())?;
+        let text = |key: &str| machine.get(key).and_then(Value::as_str).unwrap_or_default();
+        Some(json!({"id": id, "title": text("name"), "status": text("status"),
+                    "daemon": "unknown"}))
+    });
+    Some(rows.collect())
 }
 
 /// What the app's Cloud machine list says about one machine a command names. A list
