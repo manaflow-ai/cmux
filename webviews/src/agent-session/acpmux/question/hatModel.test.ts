@@ -11,7 +11,6 @@ import {
   hatShows,
   hatTag,
   keepShown,
-  liveNextStep,
   messagesNextStep,
   oneClickAnswers,
   sameHatQuestions,
@@ -77,27 +76,17 @@ describe("the questions the composer hat holds", () => {
     expect(hatTag("Auth method")).toBeUndefined();
   });
 
-  // Leo, 2026-11-07: "what happens if they respond to it in another way, right? ... the question fade
-  // from relevance is a thing that needs to be accounted for".
-  test("a tagged ask leaves the hat once the person says anything after it, or a later card settles it", () => {
+  // In Transcript view, a wrap-up or tagged ask already draws as a NextStepCard in the transcript
+  // (and pins in PendingAsks once another turn follows), so the composer hat never duplicates it.
+  test("in Transcript view, a nextStep card is not duplicated in the composer hat", () => {
     const ask = tagged();
-    expect(liveNextStep([said("go"), row("assistant"), ask])).toBe(ask);
-    expect(liveNextStep([ask, said("I made the key but on the other account")])).toBeUndefined();
-    // What answers nothing leaves it: another agent's message, one received, a failed or blank send.
-    expect(liveNextStep([ask, row("user", { text: "from the chief", incoming: {} as never })])).toBe(ask);
-    expect(liveNextStep([ask, row("user", { text: "from the phone", received: {} as never })])).toBe(ask);
-    expect(liveNextStep([ask, row("user", { text: "Yes", failed: true })])).toBe(ask);
-    expect(liveNextStep([ask, row("user", { text: "" })])).toBe(ask);
-    expect(liveNextStep([tagged({ answer: "Yes" })])).toBeUndefined();
-    expect(liveNextStep([tagged({ superseded: true })])).toBeUndefined();
-    const [shown] = hatQuestions({ sessionId: "chat", nextStepOwner: "chat", rows: [ask], sessions: [], asks: [] });
-    expect(shown).toMatchObject({ source: "nextStep", sessionId: "chat", tag: "physical", typed: true });
-    expect(shown!.answers.map((answer) => answer.key)).toEqual(["recap.yes", "recap.notNow"]);
-    // Where the composer could not send it (View Only, a read-only pane), the hat offers no answer.
+    expect(hatQuestions({ sessionId: "chat", nextStepOwner: "chat", rows: [ask], sessions: [], asks: [] })).toEqual([]);
     expect(hatQuestions({ sessionId: "chat", rows: [ask], sessions: [], asks: [] })).toEqual([]);
   });
 
-  test("in Messages, the tagged ask is read from the completed turn's reply itself", () => {
+  // Leo, 2026-11-07: "what happens if they respond to it in another way, right? ... the question fade
+  // from relevance is a thing that needs to be accounted for".
+  test("in Messages, the tagged ask is read from the completed turn's reply and leaves once the person speaks", () => {
     const reply = row("assistant", {
       text: "Made the config.\n\n[physical] Can you create that key and run the command?",
     });
@@ -105,10 +94,19 @@ describe("the questions the composer hat holds", () => {
     expect(messagesNextStep([said("go"), reply, done])?.nextStep?.ask.question).toBe(
       "Can you create that key and run the command?",
     );
-    // Still running, stopped, or with any prompt after it: none.
+    // Still running, stopped, or with the person's prompt after it: none.
     expect(messagesNextStep([said("go"), reply])).toBeUndefined();
     expect(messagesNextStep([said("go"), reply, row("turnSummary", { status: "cancelled" })])).toBeUndefined();
     expect(messagesNextStep([reply, done, said("not yet")])).toBeUndefined();
+    // What answers nothing leaves it: another agent's message, one received, a failed or blank send.
+    expect(
+      messagesNextStep([reply, done, row("user", { text: "from the chief", incoming: {} as never })]),
+    ).toBeDefined();
+    expect(
+      messagesNextStep([reply, done, row("user", { text: "from the phone", received: {} as never })]),
+    ).toBeDefined();
+    expect(messagesNextStep([reply, done, row("user", { text: "Yes", failed: true })])).toBeDefined();
+    expect(messagesNextStep([reply, done, row("user", { text: "" })])).toBeDefined();
     const [shown] = hatQuestions({
       sessionId: "chat",
       nextStepOwner: "chat",
@@ -117,7 +115,12 @@ describe("the questions the composer hat holds", () => {
       sessions: [],
       asks: [],
     });
-    expect(shown).toMatchObject({ source: "nextStep", tag: "physical" });
+    expect(shown).toMatchObject({ source: "nextStep", sessionId: "chat", tag: "physical", typed: true });
+    expect(shown!.answers.map((answer) => answer.key)).toEqual(["recap.yes", "recap.notNow"]);
+    // Where the composer could not send it (View Only, a read-only pane), the hat offers no answer.
+    expect(
+      hatQuestions({ sessionId: "chat", messages: true, rows: [said("go"), reply, done], sessions: [], asks: [] }),
+    ).toEqual([]);
   });
 
   test("every question acpmux holds for the chat is in the hat, the card's first, each once", () => {
@@ -175,7 +178,65 @@ describe("the questions the composer hat holds", () => {
     expect(list.map((question) => question.source)).toEqual(["own"]);
   });
 
-  test("a started chat's question opens that chat; another chat's never shows", () => {
+  // Leo, 2026-11-10: "this is unusable to respond to i necessarily have to open... this is bad ui".
+  test("a started chat's question is answered in the hat: who asks, what about, its choices and Other", () => {
+    const sessions = [
+      { sessionId: "chat", title: "Coordinator" },
+      {
+        sessionId: "child",
+        name: "coord-deputy",
+        title: "From claude-sr2-coord: coord-deputy left real product a…",
+        harness: "claude",
+        startedBy: "chat",
+        pendingPermissions: 1,
+      },
+      {
+        sessionId: "unnamed",
+        name: "claude-2",
+        title: "A long generated title",
+        harness: "claude",
+        startedBy: "chat",
+        pendingPermissions: 1,
+      },
+      { sessionId: "planner", name: "planner", harness: "codex", startedBy: "chat", pendingPermissions: 1 },
+    ] as unknown as AcpmuxSessionEntry[];
+    const asked = (sessionId: string, id: string, question = fixture("pending-single")): WatchedAsk => ({
+      sessionId,
+      permission: permission({ ...question, source: { ...question.source, session: sessionId } }, id),
+      at: 1,
+    });
+    const recommended = fixture("pending-single");
+    recommended.items[0]!.options[1] = {
+      ...recommended.items[0]!.options[1]!,
+      id: "API keys (Recommended)",
+      label: "API keys (Recommended)",
+    };
+    const [named, longer, generated] = hatQuestions({
+      sessionId: "chat",
+      rows: [],
+      sessions,
+      asks: [
+        asked("child", "perm-child", recommended),
+        asked("unnamed", "perm-unnamed"),
+        asked("planner", "perm-four", fixture("pending-4-questions")),
+      ],
+    }).sort((a, b) => a.id.localeCompare(b.id));
+    // Who asks is the chat's own name, never its long title; what about is the question's header.
+    expect(named).toMatchObject({ source: "child", who: "coord-deputy", about: "Auth method", typed: true });
+    expect(named!.answers.map((answer) => [answer.label, answer.recommended ?? false])).toEqual([
+      ["OAuth 2.0", false],
+      ["API keys", true],
+      ["Passkeys", false],
+    ]);
+    // The answer still sends the option as the agent wrote it.
+    expect(named!.answers[1]!.id).toBe("API keys (Recommended)");
+    // A chat with only a generated name is named by its agent.
+    expect(generated).toMatchObject({ who: "Claude" });
+    // Several questions in one ask need the card: no buttons, no field; Open Chat takes it.
+    expect(longer).toMatchObject({ answers: [], typed: false });
+  });
+
+  test("a started chat's question shows; another chat's never shows", () => {
     const sessions = [
       { sessionId: "chat", title: "Coordinator" },
       { sessionId: "child", title: "Key setup", startedBy: "chat", pendingPermissions: 1 },
@@ -193,7 +254,7 @@ describe("the questions the composer hat holds", () => {
       asks: [asked("child", "perm-child"), asked("stranger", "perm-stranger")],
     });
     expect(list.map((question) => [question.source, question.sessionId, question.answers.length])).toEqual([
-      ["child", "child", 0],
+      ["child", "child", 3],
     ]);
   });
 
@@ -206,15 +267,27 @@ describe("the questions the composer hat holds", () => {
   });
 
   test("a list that draws the same keeps its identity, so a streamed chunk never redraws the hat", () => {
-    const ask = tagged();
-    const one = hatQuestions({ sessionId: "chat", nextStepOwner: "chat", rows: [ask], sessions: [], asks: [] });
-    const two = hatQuestions({
+    const reply = row("assistant", {
+      text: "Made the config.\n\n[physical] Can you create that key and run the command?",
+    });
+    const done = row("turnSummary", { status: "completed" });
+    const one = hatQuestions({
       sessionId: "chat",
       nextStepOwner: "chat",
-      rows: [ask, row("thinking")],
+      messages: true,
+      rows: [said("go"), reply, done],
       sessions: [],
       asks: [],
     });
+    const two = hatQuestions({
+      sessionId: "chat",
+      nextStepOwner: "chat",
+      messages: true,
+      rows: [said("go"), reply, done, row("thinking")],
+      sessions: [],
+      asks: [],
+    });
+    expect(one).toHaveLength(1);
     expect(one).not.toBe(two);
     expect(sameHatQuestions(one, two)).toBe(true);
     expect(sameHatQuestions(one, [])).toBe(false);

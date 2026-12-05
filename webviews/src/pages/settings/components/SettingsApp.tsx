@@ -1,44 +1,74 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
-import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
-import { useSettingsRouter, useSettingsState, useStore } from "../context";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import { useStableCallback } from "../../../agent-session/acpmux/stableCallback";
+import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
 import { parseLocation, sectionHref } from "../router";
 import { homes, shownSection } from "../categories";
+import { modelConnectionFocus } from "../sectionQueries";
 import { rowsByKey } from "../schema";
-import { t } from "../strings";
-import { filterRows } from "../search";
-import { managedOf, valueOf } from "../store";
-import { ReadOnlyBanner } from "./ReadOnlyBanner";
+import { placeCategory, visibleRowSection } from "../search";
+import { managedOf } from "../store";
+import { ReadOnlyNotice } from "./ReadOnlyBanner";
 import { SearchField } from "./SearchField";
-import { SearchResults } from "./SearchResults";
+import { TryOnSlot } from "./TryOnBar";
+import { doctorTreatment } from "../customizeDoctor";
+import { buildSidebarSearch, SidebarSearchResults, type SidebarSearchItem } from "./SidebarSearchResults";
 import { SectionList } from "./SectionList";
+import { ScrollArea } from "../../../ui/ScrollArea";
+import { whenPageShown } from "../../shared/paintGate";
+import { glassControlsOn } from "../glassControls";
+import { configureKeyStyle, KEY_STYLE_KEY, SHORTCUT_LAYOUT_KEY } from "../../../ui/keyStyle";
+
+/// The doctor's banner lives in ./DoctorNotice, its own chunk read when drawn, so the page's startup
+/// script carries no card (lazyCards.test.ts).
+const DoctorNoticeSlot = lazy(() =>
+  import("./DoctorNotice").then(({ DoctorNoticeSlot }) => ({ default: DoctorNoticeSlot })),
+);
 
 /**
- * The page (P1): the search field and the categories in the sidebar at the window's left, the
- * category (or the search results, or the changed settings) in a centered column on the right.
- * The root route's component: the category is the matched section route (`<Outlet />`), and the
- * search's text and Changed filter are the route's search (`?q=`, `?changed=1`).
+ * The page (P1): the search field and the categories (or live ranked search results while typing)
+ * in the sidebar at the window's left; the real category page stays visible on the right, jumping
+ * and spotlighting the picked setting directly in place.
  */
 export function SettingsApp() {
   const router = useSettingsRouter();
   const store = useStore();
   const state = useSettingsState();
   const href = useRouterState({ router, select: (routerState) => routerState.location.href });
+  // `app.keyStyle` and `app.shortcutLayout` are this page's own rows: every list on it follows them
+  // (the page gets no `display` event), the rows and search field (keyboard.ts) and its listboxes.
+  const keyStyle = useRowState(KEY_STYLE_KEY).value;
+  const shortcutLayout = useRowState(SHORTCUT_LAYOUT_KEY).value;
+  useEffect(() => {
+    // A build whose schema has no such row (yet) keeps what the page was given.
+    if (keyStyle === undefined && shortcutLayout === undefined) return;
+    configureKeyStyle({ [KEY_STYLE_KEY]: keyStyle, [SHORTCUT_LAYOUT_KEY]: shortcutLayout });
+  }, [keyStyle, shortcutLayout]);
   const location = parseLocation(href);
-  // The field answers each keystroke from its own text; the URL follows (replace, no history
-  // entry) and is what the results read. A route change from elsewhere (back, forward, the host,
-  // a section link) puts its text in the field.
+  useEffect(() => {
+    const url = new URL(href, "settings://page");
+    const connectionFocus = modelConnectionFocus(url.searchParams.get("focus"));
+    if (!connectionFocus) return;
+    url.searchParams.set("focus", connectionFocus);
+    router.history.replace("/settings/models" + url.search);
+  }, [href, router]);
   const [query, setFieldQuery] = useState(location.query);
   const written = useRef(location.query);
+  const typed = useRef(location.query);
+  const place = `${location.section}\n${location.focus ?? ""}\n${location.workspace ?? ""}`;
+  const routed = useRef(place);
   useEffect(() => {
-    if (location.query !== written.current) {
-      written.current = location.query;
-      setFieldQuery(location.query);
-    }
-  }, [location.query]);
-  const changedOnly = location.changedOnly;
+    const moved = routed.current !== place;
+    routed.current = place;
+    if (!moved && location.query === written.current) return;
+    written.current = location.query;
+    if (location.query === typed.current) return;
+    typed.current = location.query;
+    setFieldQuery(location.query);
+  }, [place, location.query]);
   const replaceSearch = useCallback(
-    (next: { query: string; changedOnly: boolean }) => {
+    (next: { query: string }) => {
       const current = parseLocation(router.state.location.href);
       written.current = next.query;
       router.history.replace(sectionHref(current.section, current.focus, current.workspace, next));
@@ -46,44 +76,76 @@ export function SettingsApp() {
     [router],
   );
   const setQuery = (next: string) => {
+    typed.current = next;
     setFieldQuery(next);
-    replaceSearch({ query: next, changedOnly });
   };
-  const setChangedOnly = (next: boolean) => replaceSearch({ query, changedOnly: next });
-  // The field answers each keystroke at once; the results (many rows with editors) render at a
-  // lower priority that React can interrupt, so typing never waits on them.
+  const keepSearch = useCallback(() => {
+    if (typed.current !== written.current) replaceSearch({ query: typed.current });
+  }, [replaceSearch]);
   const shownQuery = useDeferredValue(query);
-  const shownChangedOnly = useDeferredValue(changedOnly);
-  const searching = shownQuery.trim() !== "" || shownChangedOnly;
-  const isChanged = (key: string) => state.rows.get(key)?.customized ?? false;
-  const changedCount = [...state.rows.values()].filter((row) => row.customized && homes.has(row.key)).length;
+  const searching = shownQuery.trim() !== "" && query.trim() !== "";
 
-  // A section link or a revealed row ends the search: the field empties with the URL.
+  const sidebarModel = useMemo(
+    () =>
+      searching
+        ? buildSidebarSearch(shownQuery, state)
+        : { sections: [], items: [], defaultActiveIndex: 0, totalCount: 0 },
+    [searching, shownQuery, state],
+  );
+
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [trackedQuery, setTrackedQuery] = useState(shownQuery);
+  if (trackedQuery !== shownQuery) {
+    setTrackedQuery(shownQuery);
+    if (activeIndex !== null) setActiveIndex(null);
+    if (selectedId !== null) setSelectedId(null);
+  }
+  const resolvedActive = activeIndex ?? sidebarModel.defaultActiveIndex;
+  const clampedActive = sidebarModel.items.length > 0 ? Math.min(resolvedActive, sidebarModel.items.length - 1) : 0;
+
   const clearField = useCallback(() => {
     written.current = "";
+    typed.current = "";
     setFieldQuery("");
   }, []);
   const go = useCallback(
-    (section: string, focus?: string) => {
-      clearField();
-      router.history.push(sectionHref(section, focus));
+    (section: string, focus?: string, options?: { keepQuery?: boolean }) => {
+      if (options?.keepQuery) {
+        const activeQuery = typed.current;
+        written.current = activeQuery;
+        router.history.push(sectionHref(section, focus, null, activeQuery ? { query: activeQuery } : undefined));
+      } else {
+        keepSearch();
+        clearField();
+        router.history.push(sectionHref(section, focus));
+      }
     },
-    [router, clearField],
+    [router, clearField, keepSearch],
   );
   const reveal = useCallback(
     (key: string) => {
       const row = rowsByKey.get(key);
-      if (row) go(homes.get(key)?.category ?? row.section, key);
+      if (row) go(visibleRowSection(key) ?? homes.get(key)?.category ?? row.section, key, { keepQuery: true });
+      else {
+        const category = placeCategory(key);
+        if (category) go(category, key, { keepQuery: true });
+      }
     },
     [go],
   );
-  // Stable across renders, so the document listeners are installed once per mount.
   const keyboardRef = useCallback(
     (root: HTMLDivElement | null) => {
       if (!root) return;
       const actions = {
-        back: () => router.history.back(),
-        forward: () => router.history.forward(),
+        back: () => {
+          keepSearch();
+          router.history.back();
+        },
+        forward: () => {
+          keepSearch();
+          router.history.forward();
+        },
         reveal,
         reset: (key: string) => {
           const current = store.getSnapshot();
@@ -97,46 +159,111 @@ export function SettingsApp() {
         removeCommands();
       };
     },
-    [router, store, reveal],
+    [router, store, reveal, keepSearch],
   );
-  // A DEV-only category (Development) is never shown outside DEV builds, however it was reached.
   const section = shownSection(location.section, state.host?.dev_build === true);
+  const [pageShown, setPageShown] = useState(false);
+  useEffect(() => whenPageShown(() => setPageShown(true)), []);
+  const [openedOn, setOpenedOn] = useState(section);
+  if (!pageShown && section !== openedOn) setOpenedOn(section);
+  const [switched, setSwitched] = useState(false);
+  if (pageShown && !switched && section !== openedOn) setSwitched(true);
+  const content = useRef<HTMLElement>(null);
+  const prevSection = useRef(section);
+  useEffect(() => {
+    if (prevSection.current !== section) {
+      prevSection.current = section;
+      if (!location.focus) content.current?.scrollTo?.({ top: 0 });
+    }
+  }, [section, location.focus]);
+  const select = (category: string) => {
+    if (category === section && !searching) content.current?.scrollTo?.({ top: 0 });
+    keepSearch();
+    clearField();
+  };
+  const selectSection = useStableCallback(select);
+
+  const activateSearchItem = useCallback(
+    (item: SidebarSearchItem, index: number, keepQuery: boolean) => {
+      setActiveIndex(index);
+      setSelectedId(keepQuery ? item.id : null);
+      if (item.kind === "page") {
+        go(item.section, item.cardFocus, { keepQuery });
+      } else {
+        go(item.section, item.key, { keepQuery });
+      }
+    },
+    [go],
+  );
+
+  const handleSelectItem = useCallback(
+    (item: SidebarSearchItem, index: number) => {
+      activateSearchItem(item, index, true);
+    },
+    [activateSearchItem],
+  );
+
+  const handleStep = useCallback(
+    (delta: -1 | 1): boolean => {
+      if (!searching || sidebarModel.items.length === 0) return false;
+      setActiveIndex((prev) => {
+        const base = prev ?? sidebarModel.defaultActiveIndex;
+        return Math.max(0, Math.min(sidebarModel.items.length - 1, base + delta));
+      });
+      return true;
+    },
+    [searching, sidebarModel.items.length, sidebarModel.defaultActiveIndex],
+  );
+
   const submit = () => {
-    const first = filterRows({
-      query,
-      changedOnly,
-      valueOf: (key) => valueOf(state, key),
-      isChanged,
-      devBuild: state.host?.dev_build === true,
-      scope: "user",
-      revision: state.revision,
-    })[0]?.rows[0];
-    if (first) reveal(first.key);
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    const liveModel = shownQuery === query ? sidebarModel : buildSidebarSearch(query, state);
+    const idx = activeIndex ?? liveModel.defaultActiveIndex;
+    const chosen = liveModel.items[Math.min(idx, Math.max(0, liveModel.items.length - 1))];
+    if (chosen) {
+      activateSearchItem(chosen, Math.min(idx, liveModel.items.length - 1), true);
+    }
   };
 
   return (
-    <div className="settings" ref={keyboardRef}>
+    <div
+      className="settings"
+      ref={keyboardRef}
+      data-section-switched={switched ? "" : undefined}
+      data-searching={query !== "" || shownQuery !== "" ? "" : undefined}
+      data-page-shown={pageShown ? "" : undefined}
+      data-glass-controls={glassControlsOn(state) ? "" : undefined}
+    >
       <aside className="sidebar">
-        <h2 className="sidebar-title">{t("settingsPage.title")}</h2>
-        <SearchField
-          query={query}
-          onQuery={setQuery}
-          onSubmit={submit}
-          changedOnly={changedOnly}
-          changedCount={changedCount}
-          onChangedOnly={setChangedOnly}
-        />
-        <SectionList current={searching ? null : section} onSelect={clearField} />
+        <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
+        <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
+          {searching ? (
+            <SidebarSearchResults
+              query={shownQuery}
+              model={sidebarModel}
+              activeIndex={clampedActive}
+              selectedId={selectedId}
+              onSelect={handleSelectItem}
+              onHover={setActiveIndex}
+            />
+          ) : (
+            <SectionList current={section} onSelect={selectSection} />
+          )}
+        </ScrollArea>
       </aside>
-      <main className="content">
+      <main className="content" ref={content}>
         <div className="column">
-          {!state.connected ? (
-            <ReadOnlyBanner />
-          ) : state.loaded && !state.readable ? (
-            <ReadOnlyBanner reason="loadFailed" />
-          ) : null}
-          {shownChangedOnly && <h1 className="section-title">{t("settingsPage.changedTitle")}</h1>}
-          {searching ? <SearchResults query={shownQuery} changedOnly={shownChangedOnly} /> : <Outlet />}
+          <ReadOnlyNotice connected={state.connected} loaded={state.loaded} readable={state.readable} />
+          <TryOnSlot />
+          {doctorTreatment() === "banner" && (
+            <Suspense fallback={null}>
+              <DoctorNoticeSlot place="banner" />
+            </Suspense>
+          )}
+          <div className="search-swap" data-category-page="" data-shown="">
+            <Outlet />
+          </div>
         </div>
       </main>
     </div>

@@ -1,0 +1,19 @@
+# The stable Assets.car check (cmux-next-ios/scripts/stable-assets-car.sh): actool compiles the app's asset catalog
+# twice on a Mac, and the second Assets.car must come out byte-identical to the first after the script, while another
+# key or other renditions must not reuse. Leo, 2026-12-02: "and are we doing hte incremental downloads for ios and mac
+# app?" (cmux-ci run --step ios-stable-assets-car --ref SHA).
+[step.ios-stable-assets-car]
+job = "mac"
+timeout = 600
+title = "iOS Assets.car stays byte-identical for the same catalog inputs"
+about = "cmux-next-ios/scripts/test-stable-assets-car.sh: two actool compiles of AppIcon.icon + App/Assets.xcassets, then reuse, other-key and other-rendition cases"
+inputs = [
+  "ci/steps.d/ios-stable-assets-car.toml",
+  "cmux-next-ios/scripts/stable-assets-car.sh",
+  "cmux-next-ios/scripts/test-stable-assets-car.sh",
+  "AppIcon.icon/**",
+  "cmux-next-ios/App/Assets.xcassets/**",
+]
+run = '''
+bash cmux-next-ios/scripts/test-stable-assets-car.sh
+'''

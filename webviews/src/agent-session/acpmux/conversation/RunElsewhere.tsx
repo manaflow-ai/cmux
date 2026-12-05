@@ -6,7 +6,7 @@
 // below the row as a disclosure does.
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useContext, useEffect, useRef, useState } from "react";
-import { DialogButton } from "../../../ui/DialogButton";
+import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
@@ -15,13 +15,14 @@ import {
   appendOutput,
   chipDueAt,
   decodeChunk,
-  firstMachine,
   nextReadDelay,
+  useHostRelays,
   useRun,
   type RunElsewhere as Runs,
-  type RunPlan,
   type RunState,
 } from "./runElsewhereModel";
+import { WithFacts } from "../chips/FactsHoverCard";
+import { afterPlan, afterPlanError } from "./runElsewherePlan";
 
 const CHIP_ICON = rowIconSize(12);
 /** The untracked paths the panel names; the rest are counted. */
@@ -50,30 +51,56 @@ function usePast(due: number | undefined, now: () => number = Date.now): boolean
   return past;
 }
 
+/** acpmux's answer to whether row `toolCallId` gets the chip at once (`offerNow`), asked once per
+ * row while it may show; false until it answers, and when the ask fails (the usual delay holds). */
+function useOfferNow(runs: Runs | undefined, toolCallId: string, command: string | undefined, may: boolean) {
+  const [offer, setOffer] = useState(() => runs?.store.offerNow(toolCallId) ?? false);
+  useEffect(() => {
+    if (!runs?.client.offerNow || !may || !command?.trim()) return;
+    const known = runs.store.offerNow(toolCallId);
+    if (known !== undefined) {
+      setOffer(known);
+      return;
+    }
+    let live = true;
+    runs.client.offerNow(command).then(
+      (answer) => {
+        runs.store.setOfferNow(toolCallId, answer);
+        if (live) setOffer(answer);
+      },
+      () => runs.store.setOfferNow(toolCallId, false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [runs, toolCallId, command, may]);
+  return offer;
+}
+
 /** Opens the panel: reads what would go, then shows it. */
 function openPanel(runs: Runs, toolCallId: string, command: string) {
   runs.store.set(toolCallId, { phase: "loading" });
   runs.client.plan(command).then(
     (plan) => {
       if (runs.store.get(toolCallId)?.phase !== "loading") return;
-      const machine = firstMachine(plan.machines, lastMachine);
-      runs.store.set(toolCallId, { phase: "choosing", plan, machine, send: [] });
+      runs.store.set(toolCallId, afterPlan(plan, lastMachine));
     },
     (error: unknown) => {
       if (runs.store.get(toolCallId)?.phase !== "loading") return;
-      const plan: RunPlan = { eligible: false, why: String((error as Error)?.message ?? error), machines: [] };
-      runs.store.set(toolCallId, { phase: "choosing", plan, send: [] });
+      runs.store.set(toolCallId, afterPlanError(runs, error));
     },
   );
 }
 
-/** The chip, on a running shell row from 20 s on, while no run of it is open. */
+/** The chip, on a foreground shell row running from 20 s on, while no run of it is open and the
+ * pane's host relays the run's requests. */
 export function RunElsewhereChip({
   toolCallId,
   kind,
   command,
   startedAt,
   running,
+  background,
   now,
 }: {
   toolCallId: string;
@@ -81,14 +108,21 @@ export function RunElsewhereChip({
   command?: string;
   startedAt?: number;
   running: boolean;
+  /** The command went to the background (`inBackground`): it never gets the chip. */
+  background?: boolean;
   now?: () => number;
 }) {
   const t = useT();
   const runs = useContext(RunElsewhereContext);
   const run = useRun(runs, toolCallId);
-  const due = runs ? chipDueAt({ kind, command, startedAt, running }) : undefined;
+  const relays = useHostRelays(runs);
+  const may = relays && running && !background && kind === "execute";
+  const offerNow = useOfferNow(runs, toolCallId, command, may);
+  const due = runs && relays ? chipDueAt({ kind, command, startedAt, running, background, offerNow }) : undefined;
   const past = usePast(due, now);
-  if (!runs || !past || !command || run) return null;
+  // A note that may pass (no machine yet, a lost connection) keeps the chip to ask again.
+  const shown = run && !(run.phase === "note" && run.retry);
+  if (!runs || !relays || !past || !command || shown) return null;
   const open = (event: MouseEvent | KeyboardEvent) => {
     // The chip sits in the row's toggle: it never opens or closes the row (as PreviewChip.tsx).
     event.preventDefault();
@@ -96,45 +130,51 @@ export function RunElsewhereChip({
     openPanel(runs, toolCallId, command);
   };
   return (
-    <span
-      className="cv-run-elsewhere-chip"
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a <button> may not sit in the row's <button>
-      role="button"
-      tabIndex={0}
-      title={t("runElsewhere.chipHint")}
-      data-find-skip
-      onClick={open}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") open(event);
-      }}
-    >
-      <Icon name="machine.remote" size={CHIP_ICON} row fit />
-      <span className="cv-run-elsewhere-chip__label">{t("runElsewhere.chip")}</span>
-    </span>
+    // retry-prompt-ok: runs the command again on another machine, a command with side effects.
+    <WithFacts facts={[{ value: t("runElsewhere.chipHint") }]}>
+      {(facts) => (
+        <span
+          {...facts}
+          className="cv-run-elsewhere-chip"
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a <button> may not sit in the row's <button>
+          role="button"
+          tabIndex={0}
+          data-find-skip
+          onClick={open}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") open(event);
+          }}
+        >
+          <Icon name="machine.remote" size={CHIP_ICON} row fit />
+          <span className="cv-run-elsewhere-chip__label">{t("runElsewhere.chip")}</span>
+        </span>
+      )}
+    </WithFacts>
   );
 }
 
-/** Under the row: the panel while choosing, else the run. Nothing while no run is open. */
+/** Under the row: a quiet line while the plan loads or when the command stays here, the panel
+ * while choosing, else the run. Nothing while no run is open. */
 export function RunElsewhereBelow({ toolCallId, command }: { toolCallId: string; command?: string }) {
+  const t = useT();
   const runs = useContext(RunElsewhereContext);
   const run = useRun(runs, toolCallId);
   if (!runs || !run || !command) return null;
-  if (run.phase === "loading") return <RunElsewhereLoading />;
+  if (run.phase === "loading") return <RunElsewhereLine text={t("runElsewhere.checking")} busy />;
+  if (run.phase === "note") return <RunElsewhereLine text={run.text} />;
   if (run.phase === "choosing")
     return <RunElsewherePanel runs={runs} toolCallId={toolCallId} command={command} run={run} />;
   return <RunElsewhereStream runs={runs} toolCallId={toolCallId} run={run} />;
 }
 
-/** The panel's first frame while acpmux reads the tree: its title in place, so the panel grows from it. */
-function RunElsewhereLoading() {
-  const t = useT();
+/** One quiet line under the row, starting under its words, cut to the width (as a failed call's
+ * cause, ToolFailureCause.tsx): the plan loading, or why the command stays on this machine. It has
+ * no control: the line is the answer, and the row goes on as it was. */
+function RunElsewhereLine({ text, busy }: { text: string; busy?: boolean }) {
   return (
-    <div className="cv-run-elsewhere cv-run-elsewhere--loading" aria-busy="true">
-      <div className="cv-run-elsewhere__head">
-        <span className="cv-run-elsewhere__title">{t("runElsewhere.title")}</span>
-        <span className="cv-run-elsewhere__base">{t("runElsewhere.checking")}</span>
-      </div>
-    </div>
+    <output className="cv-run-elsewhere-line" aria-busy={busy || undefined} data-find-skip>
+      {text}
+    </output>
   );
 }
 
@@ -155,7 +195,7 @@ function RunElsewherePanel({
   const update = (patch: Partial<typeof run>) => runs.store.set(toolCallId, { ...run, ...patch });
   const close = () => runs.store.set(toolCallId, undefined);
   const start = () => {
-    if (!machine || !tree) return;
+    if (!machine || !tree || run.starting) return;
     update({ starting: true, error: undefined });
     lastMachine = machine;
     runs.client.start(command, machine, tree.digest, send).then(
@@ -196,24 +236,19 @@ function RunElsewherePanel({
       <div className="cv-run-elsewhere__head">
         <span className="cv-run-elsewhere__title">{t("runElsewhere.title")}</span>
         {tree && (
-          <span className="cv-run-elsewhere__base" title={tree.origin}>
-            {t("runElsewhere.base", { commit: tree.base.slice(0, 9) })}
-          </span>
+          <WithFacts facts={[{ value: tree.origin, code: true }]}>
+            {(facts) => (
+              <span {...facts} className="cv-run-elsewhere__base">
+                {t("runElsewhere.base", { commit: tree.base.slice(0, 9) })}
+              </span>
+            )}
+          </WithFacts>
         )}
       </div>
-      {!plan.eligible ? (
-        <p className="cv-run-elsewhere__note">{t("runElsewhere.stays", { why: plan.why ?? "" })}</p>
-      ) : plan.machines.length === 0 ? (
-        <p className="cv-run-elsewhere__note">{t("runElsewhere.noMachine")}</p>
-      ) : (
+      {plan.machines.length > 0 && (
         <div className="cv-run-elsewhere__machines" role="radiogroup" aria-label={t("runElsewhere.machine")}>
           {plan.machines.map((m) => (
-            <label
-              key={m.name}
-              className="cv-run-elsewhere__machine"
-              data-checked={m.name === machine || undefined}
-              title={m.ok ? undefined : m.why}
-            >
+            <label key={m.name} className="cv-run-elsewhere__machine" data-checked={m.name === machine || undefined}>
               <input
                 type="radio"
                 aria-label={m.name}
@@ -225,6 +260,8 @@ function RunElsewherePanel({
               />
               <Icon name="machine.remote" size={CHIP_ICON} row fit />
               <span>{m.name}</span>
+              {/* Why it cannot run here, as text: a disabled choice gets no hover (Chief, 2026-11-21). */}
+              {!m.ok && m.why && <span className="cv-run-elsewhere__why">{m.why}</span>}
             </label>
           ))}
         </div>
@@ -284,13 +321,17 @@ function RunElsewherePanel({
       )}
       {run.error && <p className="cv-run-elsewhere__error">{run.error}</p>}
       <div className="cv-run-elsewhere__actions">
-        <DialogButton dialogKey="escape" className="cv-run-elsewhere__cancel" onClick={close}>
+        {/* The design system's buttons, as the chat's other cards (ui/Button.tsx): a ghost Cancel
+            and the one solid action. Escape and Return work from anywhere in the panel (the form),
+            so neither draws a keycap. */}
+        <Button variant="ghost" size="sm" className="cv-run-elsewhere__cancel" onClick={close}>
           {t("runElsewhere.cancel")}
-        </DialogButton>
-        {plan.eligible && machine && (
-          <DialogButton dialogKey="return" type="submit" className="cv-run-elsewhere__run" disabled={!ready}>
+        </Button>
+        {/* Shown only when it can act; a second press while it starts does nothing (`ready`). */}
+        {plan.eligible && machine && tree && (
+          <Button variant="solid" size="sm" type="submit" className="cv-run-elsewhere__run">
             {t("runElsewhere.run", { machine })}
-          </DialogButton>
+          </Button>
         )}
       </div>
     </form>

@@ -32,10 +32,10 @@
 //!
 //! The launch and seed (`terminal_respawn/launch.rs`) and the pre-fill
 //! (`terminal_respawn/prefill.rs`): an agent session's resume runs at the
-//! shell's own empty prompt ("Resume Agents After Restart", on by default)
-//! unless its flags turn approvals off; a resume command a person set, or an
-//! agent resume with approvals off, is typed without Return (#22292); a
-//! command never runs again, and the marker line names it. The manual
+//! shell's own empty prompt ("Resume Agents After Restart", on by default),
+//! through the launcher and with the flags it was started with (`sr2 claude
+//! --resume <id> ...`); a resume command a person set is typed without
+//! Return; a command never runs again, and the marker line names it. The manual
 //! restart of a tab this path leaves dead (`terminal_respawn/manual.rs`,
 //! `restart-tab`) runs the same worker, in the same gate: a frontend restarts
 //! every kept tab of a restored session at its connect, and those launches
@@ -43,12 +43,15 @@
 
 #[cfg(any(unix, windows))]
 pub(super) mod launch;
+pub(crate) mod lazy;
 pub(crate) mod manual;
 #[cfg(any(unix, windows))]
 mod prefill;
 #[cfg(any(unix, windows))]
 mod retry;
 mod supervisor;
+#[cfg(any(unix, windows))]
+mod worker;
 
 use std::time::{Duration, Instant};
 
@@ -81,11 +84,12 @@ const LAUNCH_FAILURES_ENV: &str = "CMUX_TUI_TEST_RESPAWN_LAUNCH_FAILURES";
 const LAUNCH_ERRORS_ENV: &str = "CMUX_TUI_TEST_RESPAWN_LAUNCH_ERRORS";
 
 /// The respawn gate: first respawn attempts take turns in the order they
-/// were scheduled, at most one per CPU at once. A respawn replays its seed
-/// (the previous screen, up to several MB) in the daemon's mirror and in
-/// its new host; after a kill of everything all of them used to start at
-/// once and the visible terminals waited behind the hidden ones for the
-/// CPU (STATUS 5931).
+/// were scheduled, at most one per CPU at once. A terminal the person sees
+/// or asked for does not wait for that line (`terminal_respawn/worker.rs`).
+/// A respawn replays its seed (the previous screen, up to several MB) in
+/// the daemon's mirror and in its new host; after a kill of everything all
+/// of them used to start at once and the visible terminals waited behind
+/// the hidden ones for the CPU (STATUS 5931).
 pub(in crate::mux) fn respawn_gate() -> startup_adoption_gate::StartupAdoptionGate {
     let slots = std::env::var(SLOTS_ENV)
         .ok()
@@ -101,8 +105,9 @@ const RESPAWN_REASONS: &[&str] = &[
     "died_without_exit_status",
     "missing_record",
     "incarnation_mismatch",
-    // A signal that ended the shell while the owner shut down (logout, a
-    // daemon stop): the next owner's start sweep respawns it.
+    // A signal or an exit status that ended the shell while the owner shut
+    // down (logout, a restart, a daemon stop): the next owner's start sweep
+    // respawns it.
     "session_shutdown",
     // A host that ended its shell because no owner served it for the orphan
     // grace, or a SIGTERM reached it while orphaned (cx-3ryj): a host that
@@ -138,6 +143,15 @@ pub(crate) struct TerminalRespawns {
     /// Respawn launches still to fail on purpose with a launch error
     /// (`CMUX_TUI_TEST_RESPAWN_LAUNCH_ERRORS`, debug builds).
     injected_launch_errors: AtomicU64,
+    /// Lazy start (`terminal_respawn/lazy.rs`, `CMUX_TUI_LAZY_START`, on
+    /// by default, `0` turns it off): a lost plain shell of a workspace
+    /// nobody shows is parked, not respawned, and starts on its first need.
+    lazy_start: AtomicBool,
+    /// Never-started lazy tabs by host terminal id (`lazy.rs`): their
+    /// placeholder runtime is placed, and their park is pending or done.
+    lazy_created: Mutex<HashMap<String, lazy::LazyCreated>>,
+    /// One park of a never-started tab at a time (`lazy.rs`).
+    lazy_finish: Mutex<()>,
 }
 
 /// At most this many command argvs are kept; the oldest goes first.
@@ -201,6 +215,9 @@ impl TerminalRespawns {
                     .unwrap_or(0),
             ),
             injected_launch_errors: AtomicU64::new(injected_launch_errors()),
+            lazy_start: AtomicBool::new(lazy::lazy_start_from_env()),
+            lazy_created: Mutex::default(),
+            lazy_finish: Mutex::new(()),
         }
     }
 
@@ -238,6 +255,7 @@ impl TerminalRespawns {
     pub(crate) fn forget_argv(&self, terminal_id: &str) {
         self.argv.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
         self.guard.lock().unwrap_or_else(PoisonError::into_inner).forget(terminal_id);
+        self.lazy_created.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
     }
 
     pub(crate) fn argv(&self, terminal_id: &str) -> Option<Vec<String>> {
@@ -257,6 +275,10 @@ pub(super) enum RespawnDecision {
     Planned(Box<RespawnPlan>),
     /// The terminal used every attempt of the window.
     Exhausted(TerminalPublicId),
+    /// Lazy start: a plain shell of a workspace nobody shows. Its tabs are
+    /// parked (`relaunch.on_show`) and it starts on its first need
+    /// (`terminal_respawn/lazy.rs`).
+    Park(TerminalPublicId),
 }
 
 /// What is left for a respawn worker when its try ends, to do with its turn
@@ -294,6 +316,10 @@ pub(super) struct RespawnPlan {
     /// An explicit user restart (`restart-tab`, `manual.rs`): any end of
     /// the incarnation reopens, not only a host loss.
     pub(super) user_restart: bool,
+    /// A `restart-tab` that is not the restore of a session (`manual.rs`,
+    /// `Mux::restart_dead_tab`): the person asked for this terminal, so it
+    /// does not wait for the respawn gate's line, in a hidden workspace too.
+    pub(super) asked: bool,
     /// The keep-layout rows (`kept_tabs`, `tab-restart-kept-layout-v1`) of
     /// the terminal's tabs when a user restart reopens a kept tab, the
     /// restarted tab's first: the new shell starts in its directory, and once
@@ -344,88 +370,14 @@ impl Mux {
                 self.end_terminal_respawn_exhausted(terminal_id, end, &public_id);
                 return;
             }
+            RespawnDecision::Park(public_id) => {
+                self.park_lazy_restored_terminal(&public_id);
+                return;
+            }
         };
         match self.exit_settles.owner() {
             Some(mux) => Self::spawn_respawn_worker(mux, plan),
             None => self.abandon_terminal_respawn(terminal_id),
-        }
-    }
-
-    /// Start the worker of `plan`, with no lock held. Every respawn runs it:
-    /// the respawn of a lost host, a restart the person or a frontend asked
-    /// for (`restart-tab`, `manual.rs`: Restart Shell Here, and each kept
-    /// tab of a restored session), the shell of an `on_exit` shell terminal,
-    /// and the next try after a failed launch (`retry.rs`).
-    ///
-    /// A restart used to run at once on its own thread, outside the gate. A
-    /// frontend restarts every kept tab at its connect: 170 launches began in
-    /// the same 30 ms, competed with the person's terminal for the CPU, and
-    /// macOS refused some of their PTY opens.
-    #[cfg(any(unix, windows))]
-    pub(super) fn spawn_respawn_worker(mux: Arc<Self>, plan: RespawnPlan) {
-        let terminal_id = plan.terminal_id.clone();
-        // A first attempt takes its place in line here, on the scheduling
-        // thread, so the order is the order of scheduling (the visible
-        // workspace first at a start). A retry after a backoff takes none:
-        // it must not hold the line for its delay.
-        let ticket = plan.delay.is_zero().then(|| mux.respawn_gate.ticket());
-        // A respawn that starts at once is sized into the Kitty budget now:
-        // its reservation then never waits for another respawn's launch.
-        // One after a backoff is not: it would shrink running terminals for
-        // the length of the backoff.
-        let kitty_expectation = plan
-            .delay
-            .is_zero()
-            .then(|| mux.expect_kitty_image_respawn(plan.old_runtime.as_ref(), plan.slot));
-        let gate = mux.respawn_gate.clone();
-        let kind = if plan.user_restart { "restart" } else { "respawn" };
-        let name = format!("terminal-{kind}-{terminal_id}");
-        let worker = Arc::clone(&mux);
-        let spawned = std::thread::Builder::new().name(name).spawn(move || {
-            let mux = worker;
-            let stopping =
-                || mux.shutting_down.load(Ordering::Acquire) || mux.session_shutdown.began();
-            // A terminal the person sees (shown when it took its place,
-            // selected while it waits, or lost while hidden respawns still
-            // wait) takes the next free slot before the hidden ones. It still
-            // takes a slot: the cap bounds it too.
-            let shown_now = || mux.respawn_slot_shown(plan.slot);
-            let turn = match ticket {
-                Some(ticket) => match gate.turn_first_if(ticket, stopping, shown_now) {
-                    Some(turn) => Some(turn),
-                    None => {
-                        mux.abandon_terminal_respawn(&plan.terminal_id);
-                        return;
-                    }
-                },
-                None => None,
-            };
-            let delay = plan.delay.max(mux.terminal_respawns.delay.unwrap_or_default());
-            let after = if mux.wait_respawn_backoff(delay) {
-                mux.run_terminal_respawn(plan)
-            } else {
-                mux.abandon_terminal_respawn(&plan.terminal_id);
-                AfterTurn::Nothing
-            };
-            // The turn and the Kitty expectation are given back here, before
-            // what is left. The wait for the new shell's prompt (10 s and
-            // more, `prefill.rs`) held the turn: the terminals of a restored
-            // session came back a few at a time, each wave a prompt wait
-            // after the one before. The next try of a failed launch takes
-            // its own turn and expectation.
-            drop(turn);
-            drop(kitty_expectation);
-            match after {
-                AfterTurn::Nothing => {}
-                AfterTurn::Prefill(surface, prefill) => prefill.type_on_prompt(&surface),
-                AfterTurn::Again(again) => Self::spawn_respawn_worker(Arc::clone(&mux), *again),
-            }
-        });
-        if let Err(error) = spawned {
-            eprintln!("cmux-tui: no thread to respawn terminal {terminal_id}: {error}");
-            // The plan marked it respawning: take the mark back, so the tab
-            // shows its end and nothing waits on a respawn that never runs.
-            mux.abandon_terminal_respawn(&terminal_id);
         }
     }
 
@@ -524,6 +476,10 @@ impl Mux {
         {
             return None;
         }
+        // Lazy start: a plain shell nobody shows waits for its first need.
+        if self.lazy_restore_parks(registry, state, terminal_id, slot) {
+            return Some(RespawnDecision::Park(public_id));
+        }
         let admitted = self
             .terminal_respawns
             .guard
@@ -556,6 +512,7 @@ impl Mux {
             delay,
             recorded: end.exit().clone(),
             user_restart: false,
+            asked: false,
             kept: Vec::new(),
             failed_launches: 0,
         })))
@@ -614,16 +571,16 @@ impl Mux {
             }
             Err(error) => {
                 eprintln!("cmux-tui: terminal {terminal_id} was not respawned: {error:#}");
-                let lost = TerminalEnd::host_lost(format!(
-                    "{}: {error:#}",
-                    crate::terminal_end::RESPAWN_FAILED_DETAIL
-                ));
                 // No free PTY (a respawn of every terminal after a reboot or a
                 // kill of everything, more than `kern.tty.ptmx_max`): park the
                 // tabs, recorded before the end commit, as PTY reclaim parks
                 // idle shells, so the app starts each one when its workspace
-                // is shown instead of leaving it dead.
+                // is shown instead of leaving it dead. The end names that
+                // cause, so a client can say what the person can do.
                 let no_pty = pty_reclaim::is_pty_exhaustion(&error);
+                let lost = TerminalEnd::host_lost(crate::terminal_end::respawn_failed_detail(
+                    &error, no_pty,
+                ));
                 if no_pty {
                     self.note_pty_exhausted();
                     if !user_restart {
@@ -699,6 +656,9 @@ impl Mux {
         if self.shutting_down.load(Ordering::Acquire) {
             return Ok(None);
         }
+        // Owners that exited before this moment (past the exit grace) are
+        // not resumed; a new shell's prompt may note the lost ones after it.
+        let started_ms = program_resume::now_ms();
         let old_runtime = plan.old_runtime.take();
         // A user restart may replace a runtime whose host still runs (a
         // process end kept by `on_exit` keep keeps its host until the last
@@ -719,8 +679,18 @@ impl Mux {
             .unwrap_or_else(PoisonError::into_inner)
             .terminal_relaunch_record(&plan.terminal_id)?;
         // Its own short registry holds: the rebuild runs with no lock.
-        let seed_source = self.previous_screen(&plan);
-        let launch = self.respawn_launch(&plan, record.as_ref(), seed_source, geometry);
+        // A never-started lazy tab (`lazy.rs`) has no previous screen: its
+        // first shell starts as a new tab's does, with no marker line.
+        let never_started = self.lazy_never_started(&plan.terminal_id);
+        let seed_source = if never_started { None } else { self.previous_screen(&plan) };
+        let program = self.program_resume_candidate(&plan.terminal_id, started_ms);
+        let mut launch =
+            self.respawn_launch(&plan, record.as_ref(), program.as_ref(), seed_source, geometry);
+        if never_started {
+            launch.seed.clear();
+            // From its first start on it is an ordinary terminal.
+            self.forget_lazy_created(&plan.terminal_id);
+        }
         let workspace_key = {
             let mut registry =
                 self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
@@ -838,8 +808,19 @@ impl Mux {
             &plan.terminal_id,
             record.as_ref(),
             crate::user_settings::resume_agents(),
+            program.as_ref().filter(|_| crate::user_settings::resume_agents()),
             freed_last,
         );
+        if let Some(program) = program.as_ref() {
+            let kind = prefill.as_ref().map(|prefill| prefill.kind);
+            eprintln!(
+                "cmux-tui: terminal {} has a program resume record; respawn prefills {kind:?}",
+                plan.terminal_id
+            );
+            if kind == Some(Prefilled::Program) {
+                self.mark_program_resuming(&plan.terminal_id, program.owner_pid);
+            }
+        }
         Ok(Some((surface, prefill)))
     }
 
@@ -847,7 +828,7 @@ impl Mux {
     /// incarnation in one registry + state critical section. False when a
     /// close won.
     #[cfg(any(unix, windows))]
-    fn install_respawned_runtime(
+    pub(super) fn install_respawned_runtime(
         &self,
         plan: &RespawnPlan,
         surface: &Arc<Surface>,
@@ -910,6 +891,8 @@ impl Mux {
         match committed {
             Ok(Some((terminal_revision, resource_revision))) => {
                 state.resource_revision = resource_revision;
+                #[cfg(test)]
+                test_hooks::run_committed_before_route_publish_hook();
                 drop(state);
                 self.emit_terminal_registry_changed(&registry, terminal_revision);
                 Ok(true)
@@ -956,45 +939,5 @@ fn wait_for_old_hosts(root: &Path, terminal_id: &str) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// R-LIFECYCLE S1b: an abandoned respawn changes what keeps an app
-    /// session's owner (server/owner_keepers.rs), so it wakes the terminal
-    /// lifecycle watchers, as the other ends of a respawn do.
-    #[cfg(any(unix, windows))]
-    #[test]
-    fn an_abandoned_respawn_wakes_the_terminal_lifecycle_watchers() {
-        let mux = Mux::new_for_test("test", SurfaceOptions::default());
-        let events = mux.subscribe_terminal_lifecycle();
-        while events.try_recv().is_ok() {}
-        mux.pending_terminals
-            .lock()
-            .unwrap()
-            .insert("term_x".to_string(), ("t1".to_string(), PendingTerminal::Respawning));
-        mux.abandon_terminal_respawn("t1");
-        assert!(!mux.terminal_is_respawning("t1"));
-        assert!(
-            events.try_recv().is_ok(),
-            "an abandoned respawn woke no terminal lifecycle watcher"
-        );
-    }
-
-    #[test]
-    fn a_closed_terminals_argv_is_forgotten_and_the_memory_is_bounded() {
-        let respawns = TerminalRespawns::from_env();
-        let argv = vec!["make".to_string(), "test".to_string()];
-        respawns.remember_argv("t1", &argv);
-        assert_eq!(respawns.argv("t1"), Some(argv.clone()));
-        respawns.forget_argv("t1");
-        assert_eq!(respawns.argv("t1"), None);
-        for index in 0..ARGV_LIMIT + 10 {
-            respawns.remember_argv(&format!("t{index}"), &argv);
-        }
-        assert_eq!(respawns.argv("t0"), None, "the oldest argv was not evicted");
-        assert_eq!(respawns.argv(&format!("t{}", ARGV_LIMIT + 9)), Some(argv));
-        let memory = respawns.argv.lock().unwrap_or_else(PoisonError::into_inner);
-        assert_eq!(memory.by_terminal.len(), ARGV_LIMIT);
-        assert_eq!(memory.order.len(), ARGV_LIMIT);
-    }
-}
+#[path = "terminal_respawn_tests.rs"]
+mod tests;

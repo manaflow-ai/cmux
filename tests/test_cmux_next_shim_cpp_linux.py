@@ -14,6 +14,10 @@ import unittest
 from pathlib import Path
 
 import yaml
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,15 +47,34 @@ class ShimCppLinuxTests(unittest.TestCase):
             with self.subTest(script=script.name):
                 self.assertIn(f"./scripts/cmux-next/{script.name}", runs)
 
+    def test_job_builds_zlib_before_the_cmux_page_test(self) -> None:
+        # 2026-11-29: the cmux-linux runner has no zlib.h; every push run failed at cmux_page_packed.h while the
+        # PR pipeline's shim-cpp step (needs = ["zlib"]) passed.
+        runs = [step.get("run", "") for step in job()["steps"]]
+        zlib = next(i for i, r in enumerate(runs) if '["tools"]["zlib"]' in r)
+        page = next(i for i, r in enumerate(runs) if "test-cmux-page-path-cpp.sh" in r)
+        self.assertLess(zlib, page)
+        self.assertIn('"$GITHUB_ENV"', runs[zlib])
+
     def test_job_runs_on_linux_and_keeps_its_name(self) -> None:
         shim = job()
         self.assertEqual(shim["name"], JOB_NAME)
-        runs_on = shim["runs-on"]
+        runs_on = workflow_jobs.single_runs_on(shim)
         self.assertIn("ubuntu", runs_on)
         self.assertNotIn("macos", runs_on)
         self.assertNotIn("LANE_RUNNER", runs_on)
         steps = "\n".join(step.get("run", "") for step in shim["steps"])
         self.assertNotIn("select-ci-xcode", steps)
+
+    def test_packed_page_test_gets_the_tables_zlib_first(self) -> None:
+        # Run 46278466830: the runner image has no zlib.h, and only the pipeline's shim-cpp step got the
+        # table's zlib tool. This job runs the same tool before the packed-page test.
+        steps = job()["steps"]
+        runs = [step.get("run", "") for step in steps]
+        page = next(i for i, run in enumerate(runs) if "test-cmux-page-path-cpp.sh" in run)
+        tool = next(i for i, run in enumerate(runs) if "['tools']['zlib']" in run)
+        self.assertLess(tool, page)
+        self.assertIn('CI_TOOLS=$CI_TOOLS" >> "$GITHUB_ENV"', runs[tool])
 
 
 if __name__ == "__main__":

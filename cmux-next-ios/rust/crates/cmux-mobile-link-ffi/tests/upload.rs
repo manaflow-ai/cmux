@@ -70,9 +70,12 @@ async fn upload_rig(transport: Transport) -> UploadRig {
             include_loopback: true,
             relay_only: false,
             block_udp: false,
+            proxy_only: false,
+            drop_wireguard: false,
+            force_relay: false,
             video_lane: false,
             webrtc_media: false,
-            ultra_on_cellular: false,
+            ultra: cmux_mobile_link::UltraSetting::Off,
         },
         None,
     )

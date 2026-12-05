@@ -39,7 +39,22 @@ done
 min_minutes="${CMUX_NIGHTLY_NEXT_CONTINUE_MIN_MINUTES:-30}"
 max_age_hours="${CMUX_NIGHTLY_NEXT_CONTINUE_MAX_AGE_HOURS:-6}"
 [[ "$min_minutes" =~ ^[0-9]+$ && "$max_age_hours" =~ ^[0-9]+$ ]] || { echo "error: the limits must be whole numbers" >&2; exit 2; }
-now="${CMUX_NOW_EPOCH:-$(date +%s)}"
+# CMUX_NOW_EPOCH follows scripts/ci/cmux_now_epoch.py's rule, kept here because main has no copy
+# of that file: digits only (leading zeros allowed), 0 to 253402300799 once they are stripped;
+# unset is the real clock; anything else, empty included, exits 2 with the value quoted by
+# printf %q, so a newline in it cannot break the one-line error (tests/test_cmux_now_epoch.py
+# runs both on one table of values).
+if [[ -n "${CMUX_NOW_EPOCH+set}" ]]; then
+  epoch="$CMUX_NOW_EPOCH"
+  while [[ "$epoch" == 0?* ]]; do epoch="${epoch#0}"; done
+  if [[ ! "$epoch" =~ ^[0123456789]{1,12}$ ]] || (( 10#$epoch > 253402300799 )); then
+    printf 'error: CMUX_NOW_EPOCH=%q is not an epoch: whole seconds since 1970 UTC, 0 to 253402300799 (4133980800 is 2101-01-01); unset it for the real clock\n' "$CMUX_NOW_EPOCH" >&2
+    exit 2
+  fi
+  now=$((10#$epoch))
+else
+  now="$(date +%s)"
+fi
 
 if ! runs="$(gh api "repos/$repo/actions/workflows/nightly.yml/runs?branch=nightly-next&per_page=30")"; then
   echo "warning: could not list nightly-next runs; not requesting a continuation" >&2
@@ -61,7 +76,7 @@ if any(r.get("event") == "workflow_dispatch" and age(r) < min_minutes * 60 for r
 for r in runs:
     if r.get("status") == "completed" and age(r) < max_age_hours * 3600:
         print(r["id"])
-' "$now" "$min_minutes" "$max_age_hours" <<<"$runs")" || {
+' "$now" "$min_minutes" "$max_age_hours" < <(printf '%s\n' "$runs"))" || {
   echo "warning: could not read the nightly-next runs; not requesting a continuation" >&2
   exit 0
 }
@@ -83,11 +98,11 @@ import json, sys
 data = json.loads(sys.stdin.read())
 sys.exit(0 if any(a["name"].startswith("cmux-nightly-notarization-recovery-") and not a.get("expired")
                   for a in data.get("artifacts", [])) else 1)
-' <<<"$artifacts"; then
+' < <(printf '%s\n' "$artifacts"); then
     pending="$run_id"
     break
   fi
-done <<<"$plan"
+done < <(printf '%s\n' "$plan")
 
 if [[ -z "$pending" ]]; then
   echo "not requesting: no nightly-next run younger than ${max_age_hours}h holds a pending notarization"

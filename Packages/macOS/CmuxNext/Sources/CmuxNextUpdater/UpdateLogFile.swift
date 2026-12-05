@@ -28,20 +28,13 @@ nonisolated public struct UpdateLogFile: Sendable {
     }
 
     /// `~/Library/Logs/cmux-next/<bundle>-updater.log`, beside the crash reports; nil in a test
-    /// process (`swift test` and XCTest hosts), so no test writes to the person's logs.
+    /// process (``TestProcess``), so no test writes to the person's logs.
     public static func app(bundleIdentifier: String, work: BackgroundWork,
                            process: ProcessInfo = .processInfo) -> UpdateLogFile? {
-        guard !isTestProcess(name: process.processName, environment: process.environment) else { return nil }
+        guard !TestProcess(process).matches else { return nil }
         let bundle = String(bundleIdentifier.map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" })
         let logs = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/cmux-next", directoryHint: .isDirectory)
         return UpdateLogFile(url: logs.appending(path: "\(bundle)-updater.log"), work: work)
-    }
-
-    /// `swift test` runs Swift Testing in `swiftpm-testing-helper` and XCTest in `xctest`; an app
-    /// test host has the XCTest variables (as `AcpmuxEnvironment.isTestProcess`).
-    static func isTestProcess(name: String, environment: [String: String]) -> Bool {
-        ["swiftpm-testing-helper", "xctest"].contains(name)
-            || ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"].contains { environment[$0] != nil }
     }
 
     /// One line, `<ISO 8601 time> [<pid>] <message>`, stamped now and appended after every earlier one.

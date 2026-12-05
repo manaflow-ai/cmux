@@ -71,6 +71,9 @@ public actor MobileHostSupervisor {
     /// it came from: sent on every change, and to each new hostd of that same account only. A hostd
     /// of another account (a sign-in as B after A) gets none of A's requests.
     private var needsYou: (user: String, line: Data)?
+    /// The last `appearance` line (this Mac's theme and wallpaper): the same for every account, sent
+    /// on every change and to each new hostd.
+    private var appearanceLine: Data?
     /// The account the running hostd serves (its launch's user), nil with none running.
     private var processUser: String?
     private let clock: any Clock<Duration>
@@ -93,6 +96,9 @@ public actor MobileHostSupervisor {
     /// hostd's exit status after the owner removed this Mac (`host.rs` `EXIT_REMOVED`).
     static let exitRemoved: Int32 = 78
     static let removedReason = "removed"
+    /// hostd's exit status after the service refused this Mac's device id (`host.rs` `EXIT_NOT_OWNED`).
+    static let exitDeviceIDTaken: Int32 = 79
+    static let deviceIDTakenReason = "device-id-taken"
 
     /// A run up this long (seconds) resets the backoff.
     static let healthyRun: TimeInterval = 60
@@ -288,6 +294,15 @@ public actor MobileHostSupervisor {
         if processUser == user { process?.send(line) }
     }
 
+    /// This Mac's theme and wallpaper (ask-87d30da8e5): kept for each new hostd and sent to the
+    /// running one when it changed. hostd serves it to phones (`appearance.rs`).
+    public func setAppearance(_ appearance: MobileHostAppearance) {
+        let line = MobileHostLaunch.appearanceLine(appearance)
+        guard appearanceLine != line else { return }
+        appearanceLine = line
+        process?.send(line)
+    }
+
     /// Forgets the kept set (the feed's account changed or signed out): no hostd started from now
     /// gets it. Nothing goes to the running hostd: an empty set would close each request on that
     /// account's phones, while the account change itself ends that hostd.
@@ -318,7 +333,22 @@ public actor MobileHostSupervisor {
             // stopped; registering again would undo the removal.
             if state.phase == .removed || reason == Self.removedReason {
                 logger.notice("this Mac was removed from the account's devices; cmux-mobile-host stays stopped")
-                publish { $0.reset(to: .removed) }
+                let stopped = MobileHostStoppedDevice(owner: inputs.launch.userID, deviceID: inputs.launch.deviceID)
+                publish {
+                    $0.reset(to: .removed)
+                    $0.stoppedDevice = stopped
+                }
+                return
+            }
+            // Another account owns the device id hostd registered: restarting with it would be
+            // refused again. The iPhone host renews the id and starts a new hostd.
+            if state.phase == .deviceIDTaken || reason == Self.deviceIDTakenReason {
+                logger.notice("another account owns this Mac's device id; cmux-mobile-host waits for a new one")
+                let refused = MobileHostStoppedDevice(owner: inputs.launch.userID, deviceID: inputs.launch.deviceID)
+                publish {
+                    $0.reset(to: .deviceIDTaken)
+                    $0.stoppedDevice = refused
+                }
                 return
             }
             if Self.resetsBackoff(started: started, online: onlineSince, ended: now()) { backoff.reset() }
@@ -361,6 +391,7 @@ public actor MobileHostSupervisor {
             return "stopped"
         }
         if status == Self.exitRemoved { return Self.removedReason }
+        if status == Self.exitDeviceIDTaken { return Self.deviceIDTakenReason }
         return "cmux-mobile-host exited with status \(status ?? -1)"
     }
 
@@ -437,7 +468,12 @@ public actor MobileHostSupervisor {
             default:
                 let at = now()
                 if case .online = event, onlineSince == nil { onlineSince = at }
-                publish { $0.apply(event, at: at) }
+                let refused = event == .deviceIDTaken || event == .removed
+                    ? MobileHostStoppedDevice(owner: inputs.launch.userID, deviceID: inputs.launch.deviceID) : nil
+                publish {
+                    $0.apply(event, at: at)
+                    if let refused { $0.stoppedDevice = refused }
+                }
                 resolveExposureRequests(for: event)
             }
         }
@@ -449,6 +485,7 @@ public actor MobileHostSupervisor {
         if let devicesLine = devicesForNextHostd() { child.send(devicesLine) }
         if let phoneCredentialsLine { child.send(phoneCredentialsLine) }
         if let line = needsYouForHostd(user: inputs.launch.userID) { child.send(line) }
+        if let appearanceLine { child.send(appearanceLine) }
         await tokens.request()
         await sendAcpmux(child, inputs: inputs)
     }

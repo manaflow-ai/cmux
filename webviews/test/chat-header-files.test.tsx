@@ -1,10 +1,12 @@
 // The chat header's Files button (cx-p4rt): off by default until the tree is styled, so the right-click
 // menu lists it unchecked; checking it puts Files after Changes, a click runs the tree with its mode, and
-// it lights while the App reports the tree open. A chat whose folder is not on this Mac has no Files.
+// it lights while the App reports the tree open. A chat with no folder has no Files; a Cloud chat's opens its
+// machine's tree (cmux#55413).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -24,12 +26,9 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-afterAll(() => {
+afterAll(async () => {
   act(() => root?.unmount());
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+  await teardownDom(saved, { scope });
 });
 
 test("Files is off until added from the right-click menu, then runs and lights like a split", async () => {
@@ -85,8 +84,18 @@ test("Files is off until added from the right-click menu, then runs and lights l
   act(() => applyHostEvent({ kind: "headerState", value: { lit: [HEADER_ACTIONS.files] } }));
   expect(files()?.getAttribute("aria-pressed")).toBe("true");
 
-  // A remote chat's folder is not on this Mac: no Files button, even when added.
+  // A chat with no folder: no Files button, even when added.
   render(false);
   expect(files()).toBeNull();
   act(() => configureQuickActions({}));
+});
+
+test("Files opens the chat's folder on any machine, a Cloud chat's included (cmux#55413)", async () => {
+  const { filesFolder } = await import("../src/agent-session/acpmux/header/chatHeaderToolsModel");
+  expect(filesFolder({ cwd: "/home/cmux/chats/r1" })).toBe("/home/cmux/chats/r1");
+  expect(filesFolder({ cwd: "/Users/me/app" })).toBe("/Users/me/app");
+  expect(filesFolder({ cwd: "/home/peer/app", peer: "my-vm" })).toBeUndefined();
+  expect(filesFolder(undefined)).toBeUndefined();
+  expect(filesFolder({ cwd: "" })).toBeUndefined();
+  expect(filesFolder({ cwd: "relative/dir" })).toBeUndefined();
 });

@@ -3,7 +3,7 @@
 // update cost more as the transcript grew, 1.9x and 2.9x from 50 to 5,000 rows).
 import { expect, test } from "bun:test";
 import { LayeredMap } from "../src/agent-session/acpmux/conversation/layeredMap";
-import { PrefixFlatCache, prefixFlatMap } from "../src/agent-session/acpmux/conversation/prefixFlatMap";
+import { keptPrefix, PrefixFlatCache, prefixFlatMap } from "../src/agent-session/acpmux/conversation/prefixFlatMap";
 import { rowPresence, type RowPresenceHints } from "../src/agent-session/acpmux/conversation/rowPresence";
 import { withoutQuietThoughts } from "../src/agent-session/acpmux/conversation/thoughts";
 import {
@@ -214,12 +214,7 @@ function mixedHistory(count: number): AcpmuxRow[] {
       case 0:
         return row(`u${index}`, { kind: "user", at, text: `prompt ${index}` });
       case 1:
-        return row(`p${index}`, {
-          kind: "plan",
-          at,
-          turnEnded: true,
-          plan: [{ content: "step", status: index % 24 === 1 ? "pending" : "completed" }],
-        } as Partial<AcpmuxRow>);
+        return row(`p${index}`, { kind: "notice", at, text: `note ${index}` } as Partial<AcpmuxRow>);
       case 2:
         return row(`g${index}`, {
           kind: "subagents",
@@ -276,10 +271,7 @@ function readsOnlyTheTail<T>(
     [row("live", { text: "x" })],
     [row("live", { text: "x y" })],
     [row("live", { text: "x y" }), row("call", { kind: "activity", text: undefined, items: [] } as Partial<AcpmuxRow>)],
-    [
-      row("u-new", { kind: "user", text: "next" }),
-      row("p-new", { kind: "plan", plan: [{ content: "a", status: "pending" }] } as Partial<AcpmuxRow>),
-    ],
+    [row("u-new", { kind: "user", text: "next" }), row("p-new", { kind: "notice", text: "a" } as Partial<AcpmuxRow>)],
   ];
   pass([...history.rows, ...tails[0]!]);
   history.reads.count = 0;
@@ -302,7 +294,6 @@ test("the pane's per-snapshot passes read only the rows an update changed", asyn
   const { pendingToolCalls } = await import("../src/agent-session/acpmux/summary/subagentStatusListModel");
   const { heldPairs } = await import("../src/agent-session/acpmux/needsYou/model");
   const { failedRuns } = await import("../src/agent-session/acpmux/sendFailure");
-  const { liveTurnPlan, earlierTurnPlan } = await import("../src/agent-session/acpmux/conversation/turns");
   const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
   const { searchablePendingRows } = await import("../src/agent-session/acpmux/conversation/pendingMessages");
   const { firstReplyCompleted } = await import("../src/agent-session/acpmux/share/shareNudgeModel");
@@ -329,8 +320,6 @@ test("the pane's per-snapshot passes read only the rows an update changed", asyn
     0,
     (runs) => [...runs].map(([id, run]) => [id, run.rowIds]),
   );
-  readsOnlyTheTail("liveTurnPlan", liveTurnPlan, 0, (plan) => plan?.id);
-  readsOnlyTheTail("earlierTurnPlan", earlierTurnPlan, 0, (plan) => plan?.id);
   readsOnlyTheTail("flattenInboxRows", flattenInboxRows, 0, ids);
   readsOnlyTheTail("searchablePendingRows", (rows) => searchablePendingRows(rows, []), 0, ids);
   // Up to the second ended turn, the history's first 22 rows, whatever the chat's length.
@@ -338,11 +327,41 @@ test("the pane's per-snapshot passes read only the rows an update changed", asyn
   // The groups and reports are found from the tail alone; each ended subagent's line is still
   // placed again per update (its group, its agent and the rows right after it: about a dozen
   // fields per group, 333 groups here), never the rows between groups. Grows with groups, not rows.
+  // Each group's compact start line (#42247, runningTray.ts `startedLine`) reads its group's agents
+  // once more per update, so about 14 fields per group (measured 14,028 reads).
   const lines = new Map();
   readsOnlyTheTail(
     "withSubagentLines",
     (rows) => withSubagentLines(rows, lines),
-    333 * 3 * 13,
+    333 * 3 * 15,
     (rows) => rows.map((each) => [each.id, each.kind]),
   );
+});
+
+test("the prefix passes hold no rows of a chat that closed", async () => {
+  // The passes are module state shared by every chat; holding a closed 35,000-row chat's arrays
+  // there kept it in memory until newer passes pushed it out (review of #40592).
+  const { composerRows } = await import("../src/agent-session/acpmux/composer/composerView");
+  const { subagentsIn } = await import("../src/agent-session/acpmux/subagents/subagentRows");
+  const cache = new PrefixFlatCache<AcpmuxRow, string>((each) => [each.id]);
+  const open = (): WeakRef<readonly AcpmuxRow[]>[] => {
+    const first = mixedHistory(2000);
+    const next = [...first, row("live", { text: "x" })];
+    for (const rows of [first, next]) {
+      cache.read(rows);
+      composerRows(rows);
+      subagentsIn(rows);
+      keptPrefix(first, rows);
+    }
+    // The passes reused the first snapshot's work for the next one.
+    expect(cache.read(next).items.length).toBe(next.length);
+    return [new WeakRef(first), new WeakRef(next)];
+  };
+  const closed = [...open(), ...open()];
+  for (let pass = 0; pass < 4; pass += 1) {
+    // A turn of the event loop between collections: a WeakRef holds its target until the job ends.
+    await new Promise((resolve) => setImmediate(resolve));
+    Bun.gc(true);
+  }
+  expect(closed.filter((ref) => ref.deref() !== undefined).length).toBe(0);
 });

@@ -44,15 +44,20 @@ public struct AgentIncoming: Hashable, Sendable, Codable {
     public var unverified: Bool
     /// A person edited it while it waited (acpmux `editedBy`): still the sender's message.
     public var edited: Bool
+    /// The Chief whose turn sent it (acpmux `fromChief`, its participant id, `agent_…`): the
+    /// transcript draws it as the Chief's blue bubble, never the person's own (CMUX-51). Nil for
+    /// every other sender and in older payloads.
+    public var chief: String?
 
     public init(messages: [Message], harness: String? = nil, messageID: String? = nil, raw: String,
-                unverified: Bool = false, edited: Bool = false) {
+                unverified: Bool = false, edited: Bool = false, chief: String? = nil) {
         self.messages = messages
         self.harness = harness
         self.messageID = messageID
         self.raw = raw
         self.unverified = unverified
         self.edited = edited
+        self.chief = chief
     }
 
     /// The card's title: its one sender, or the first three and a count.
@@ -60,6 +65,28 @@ public struct AgentIncoming: Hashable, Sendable, Codable {
         var seen: [String] = []
         for message in messages where !seen.contains(message.sender) { seen.append(message.sender) }
         return seen.count > 3 ? "\(seen.prefix(3).joined(separator: ", ")) +\(seen.count - 3)" : seen.joined(separator: ", ")
+    }
+
+    /// The small capsule after the sender's name, in the card's header or over a Chief's bubble.
+    public enum Tag: Sendable, Equatable {
+        case chief, unverified, agent
+    }
+
+    /// The header's capsule, or nil when the name before it already says it: a Chief named "Chief"
+    /// read "Chief Chief" (Aziz, 2026-12-04: "chief is mentioned twice in the message row, keep it only
+    /// once"), and a sender acpmux could not name reads "Unverified sender", not with "unverified" again.
+    /// Only those two: a Chief's name is acpmux's stamp, and a nameless sender has no name to repeat. An
+    /// agent's chip always shows, since its name can come from the message's own `[from …]` line, and
+    /// the chip is what says it is not the person's (Leo, 2026-11-05).
+    public var tag: Tag? {
+        if chief != nil { return Self.says(messages.first?.sender ?? "", "chief") ? nil : .chief }
+        if unverified { return messages.count == 1 && senders.isEmpty ? nil : .unverified }
+        return .agent
+    }
+
+    /// Whether `name` has `word` as a word of its own, in any case ("Chief", "Leo's chief"; not "mischief").
+    static func says(_ name: String, _ word: String) -> Bool {
+        name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { $0 == word }
     }
 
     /// The one sender every message is from, by its tone key, or nil when two sessions sent them
@@ -81,8 +108,20 @@ extension AgentIncoming {
     public static func parse(text: String, provenance: JSONValue?, client: String? = nil, fromHarness: String? = nil) -> AgentIncoming? {
         var incoming = card(text: text, provenance: provenance, client: client, fromHarness: fromHarness)
         if provenance?["editedBy"] != nil { incoming?.edited = true }
+        if incoming?.unverified == false, incoming?.messages.count == 1 { incoming?.chief = chiefID(provenance) }
         return incoming
     }
+
+    /// The Chief whose turn sent a message (acpmux `prompt_provenance::stamp_chief`): its participant
+    /// id, only on the two kinds acpmux stamps (`agent_message`, `session_message`) and only in the
+    /// id's shape, as the Mac's `incomingMessage.ts` `chiefOf`.
+    static func chiefID(_ provenance: JSONValue?) -> String? {
+        guard ["agent_message", "session_message"].contains(provenance?["kind"]?.stringValue ?? ""),
+              let chief = provenance?["fromChief"]?.nonEmpty, match(chief, chiefPattern) else { return nil }
+        return chief
+    }
+
+    static let chiefPattern = #"^agent_[A-Za-z0-9_-]{1,58}$"#
 
     private static func card(text: String, provenance: JSONValue?, client: String?, fromHarness: String?) -> AgentIncoming? {
         // Only a record acpmux keeps as another agent's has its broker label read: anyone can type
@@ -261,7 +300,7 @@ extension AgentIncoming {
     /// no chat.
     static func senderSession(_ provenance: JSONValue?) -> String? {
         guard let from = provenance?["from"]?.nonEmpty else { return nil }
-        if let chief = provenance?["fromChief"]?.nonEmpty, match(chief, #"^agent_[A-Za-z0-9_-]{1,58}$"#) { return nil }
+        if let chief = provenance?["fromChief"]?.nonEmpty, match(chief, chiefPattern) { return nil }
         switch provenance?["kind"]?.stringValue {
         case "subsession_message", "session_message", "task_result", "lane_report":
             return from.hasPrefix("acp:") ? sessionID(from) : from

@@ -1,0 +1,83 @@
+// DEBUG and Demo builds only: the list rig's apply probe (verify/listperf/).
+#if DEBUG
+import Foundation
+
+/// Tells the list rig each time a live list applies a change to its rows (the Workspaces and Feed
+/// collections), so it can count applies per second and how long a store write waited for one.
+@MainActor
+public final class ListApplyProbe {
+    public static let shared = ListApplyProbe()
+
+    /// Set by the rig; nil (no cost but the check) otherwise.
+    public var onApply: (@MainActor (_ list: String) -> Void)?
+
+    /// The rig scrolls the lists from code, which sets no dragging flag: while it runs, a list
+    /// that moved in the last few frames counts as scrolling.
+    public var codeDrivenScroll = false
+
+    public init() {}
+
+    public func applied(_ list: String) {
+        onApply?(list)
+    }
+
+    /// Named counts the list rig logs once a second and resets (cells configured, heights
+    /// measured, inbox builds and updates, list body passes): what each live tick costs.
+    public private(set) var counts: [String: Int] = [:]
+    /// Set by the rig: the counts are kept only while it measures.
+    public var counting = false
+
+    public func count(_ name: String, _ by: Int = 1) {
+        guard counting else { return }
+        counts[name, default: 0] += by
+    }
+
+    /// The counts so far, then zero.
+    public func takeCounts() -> [String: Int] {
+        defer { counts = [:] }
+        return counts
+    }
+
+    /// Set by the rig: one slow apply's details (the list, its ms and what it did).
+    public var onSlowApply: (@MainActor (_ line: String) -> Void)?
+
+    // MARK: The volatility bench (verify/volatility/)
+
+    /// Set by the volatility bench: each apply pass's main-thread time, in ms.
+    public var onApplyTime: (@MainActor (_ list: String, _ ms: Double) -> Void)?
+
+    /// Set by the stress watch (`ListReaderWatchProbe`): the main-thread ms of a named step of a list
+    /// update (`ws.inbox`, `ws.model`, `ws.cell`), so a long frame says what it spent its time on.
+    public var onPhase: (@MainActor (_ name: String, _ ms: Double) -> Void)?
+
+    /// Runs `body`, and tells `onPhase` how long it took (nothing but the check when unset).
+    public func phase<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
+        guard let onPhase else { return try body() }
+        let started = DispatchTime.now().uptimeNanoseconds
+        defer { onPhase(name, Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000) }
+        return try body()
+    }
+    /// Set by the volatility bench: a structure change (rows came, went or moved) the list showed,
+    /// whether it animated, and whether rows came or went (`membership`) or only moved.
+    public var onStructure: (@MainActor (_ list: String, _ animated: Bool, _ membership: Bool) -> Void)?
+    /// Set by the volatility bench: a reorder held back while the list moves (shown later, at rest).
+    public var onHeld: (@MainActor (_ list: String) -> Void)?
+    /// Set by the volatility bench: rows on screen redrawn in place with a new value, and whether
+    /// the redraw ran inside a UIKit animation.
+    public var onValues: (@MainActor (_ list: String, _ ids: [String], _ animated: Bool) -> Void)?
+
+    /// One row cell on screen and the value it was last filled with (nil: none yet, a placeholder).
+    public struct ShownRow {
+        public var id: String
+        public var value: AnyHashable?
+        public init(id: String, value: AnyHashable?) {
+            self.id = id
+            self.value = value
+        }
+    }
+
+    /// Set by each list that supports the volatility bench: the row cells on screen now, with
+    /// the value each shows (the bench compares it with the store's).
+    public var shownRows: [String: @MainActor () -> [ShownRow]] = [:]
+}
+#endif

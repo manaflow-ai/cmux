@@ -355,15 +355,17 @@ final class MessageCell: UICollectionViewCell {
             UIView.performWithoutAnimation { failedBadge.setUntransformedFrame(frame) }
         }
         if sameRow, badgeWasHidden, !failedBadge.isHidden {
-            // A send failing on this row: the red badge pops in.
+            // A send failing on this row: the red badge pops in (under
+            // Reduce Motion it only fades in, at its full size).
             let pop = CABasicAnimation(keyPath: "transform.scale")
             pop.fromValue = 0.3
             pop.toValue = 1
+            // motion: allow crossfade, the Reduce Motion form
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
             fade.toValue = 1
             let group = CAAnimationGroup()
-            group.animations = [pop, fade]
+            group.animations = UIView.reducesMotion ? [fade] : [pop, fade]
             group.duration = 0.25
             group.timingFunction = CAMediaTimingFunction(name: .easeOut)
             failedBadge.layer.add(group, forKey: "failedPop")
@@ -443,7 +445,7 @@ final class MessageCell: UICollectionViewCell {
         imageTasks.forEach { $0.cancel() }
         imageTasks = []
         while imageViews.count < layout.imageFrames.count {
-            let view = UIImageView()
+            let view = ConversationPhotoView(frame: .zero)
             view.contentMode = .scaleAspectFill
             view.clipsToBounds = true
             view.layer.cornerRadius = ConversationTheme.bubbleCornerRadius
@@ -483,6 +485,7 @@ final class MessageCell: UICollectionViewCell {
             imageTasks.append(Task { @MainActor [weak self, weak view] in
                 let image = await ConversationImageLoader.shared.image(for: attachment, pixelWidth: pixelWidth)
                 guard let self, let view, self.model?.rowID == rowID, !Task.isCancelled else { return }
+                // motion: allow crossfade, the Reduce Motion form
                 UIView.transition(with: view, duration: 0.18, options: .transitionCrossDissolve) {
                     view.image = image
                 }
@@ -560,9 +563,11 @@ final class MessageCell: UICollectionViewCell {
 
     /// Appearing: grows from its center on a critically damped spring
     /// (response 0.52 s) while fading in over 0.25 s; leaving: fades and
-    /// shrinks to 0.9 in 0.1 s.
+    /// shrinks to 0.9 in 0.1 s. Under Reduce Motion only the fades run, at
+    /// full size.
     static func statusAnimation(appearing: Bool) -> CAAnimation {
         let group = CAAnimationGroup()
+        let reducesMotion = UIView.reducesMotion
         if appearing {
             let scale = CASpringAnimation(keyPath: "transform")
             scale.isAdditive = true
@@ -572,22 +577,24 @@ final class MessageCell: UICollectionViewCell {
             scale.fromValue = CATransform3DMakeScale(0.01, 0.01, 1)
             scale.toValue = CATransform3DIdentity
             scale.duration = scale.settlingDuration
+            // motion: allow crossfade, the Reduce Motion form
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
             fade.toValue = 1
             fade.duration = 0.25
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            group.animations = [scale, fade]
-            group.duration = scale.duration
+            group.animations = reducesMotion ? [fade] : [scale, fade]
+            group.duration = reducesMotion ? fade.duration : scale.duration
         } else {
             let scale = CABasicAnimation(keyPath: "transform")
             scale.isAdditive = true
             scale.fromValue = CATransform3DIdentity
             scale.toValue = CATransform3DMakeScale(0.9, 0.9, 1)
+            // motion: allow crossfade, the Reduce Motion form
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 1
             fade.toValue = 0
-            group.animations = [scale, fade]
+            group.animations = reducesMotion ? [fade] : [scale, fade]
             group.duration = 0.1
         }
         return group
@@ -705,6 +712,7 @@ extension MessageCell {
             bubble.strokeColor = nil
             if wasScheduled {
                 bubble.animateFill(from: .clear, duration: 0.3)
+                // motion: allow crossfade, the Reduce Motion form
                 UIView.transition(with: textLabel, duration: 0.3, options: [.transitionCrossDissolve, .allowUserInteraction], animations: nil)
             }
             return
@@ -910,9 +918,11 @@ final class ConversationStartCell: UICollectionViewCell {
     static func text(title: String, subtitle: String, color: UIColor) -> NSAttributedString {
         let centered = NSMutableParagraphStyle()
         centered.alignment = .center
-        let text = NSMutableAttributedString(string: title + "\n", attributes: [
+        let text = NSMutableAttributedString(string: subtitle.isEmpty ? title : title + "\n", attributes: [
             .font: ConversationTheme.timestampBoldFont, .foregroundColor: color, .paragraphStyle: centered,
         ])
+        // A service line without a subtitle (no encryption claim): no lock.
+        guard !subtitle.isEmpty else { return text }
         let lock = UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 8, weight: .bold))!
         let lockAttachment = NSTextAttachment(image: lock.withTintColor(color, renderingMode: .alwaysOriginal))
         // A 9.33 pt tall lock on the baseline at the symbol's own proportions
@@ -1023,6 +1033,37 @@ extension UIView {
     func setUntransformedFrame(_ frame: CGRect) {
         bounds = CGRect(origin: bounds.origin, size: frame.size)
         center = CGPoint(x: frame.midX, y: frame.midY)
+    }
+}
+/// A photo balloon. Until (or unless) its bytes decode it shows a photo glyph on the
+/// placeholder fill, never a blank balloon (I27: a photo whose bytes never came drew as
+/// a tall empty gray bubble).
+final class ConversationPhotoView: UIImageView {
+    private let glyph = UIImageView(image: UIImage(systemName: "photo"))
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        glyph.contentMode = .scaleAspectFit
+        glyph.tintColor = ConversationTheme.secondaryText
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)
+        addSubview(glyph)
+        updateGlyph()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var image: UIImage? {
+        didSet { updateGlyph() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        glyph.frame = CGRect(x: bounds.midX - 20, y: bounds.midY - 20, width: 40, height: 40)
+    }
+
+    private func updateGlyph() {
+        glyph.isHidden = image != nil
     }
 }
 #endif

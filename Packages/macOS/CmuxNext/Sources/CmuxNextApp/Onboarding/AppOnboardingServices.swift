@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextAccounts
 import CmuxNextAgentActivity
+import CmuxNextAgentPane
 import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextBrowserImport
@@ -63,7 +64,8 @@ final class AppOnboardingServices: OnboardingServices {
                 try await cef.importPasswords(rows, into: profile)
             }, primaryPassword: { profile in await FirefoxPrimaryPassword.prompt(profile) })
         }
-        let importer = BrowserImporter(provisioning: AppBrowserProfileProvisioning(profiles: services.browserProfiles), store: owner.importStore,
+        let reader = services.browserDataReader
+        let importer = BrowserImporter(reader: reader, provisioning: AppBrowserProfileProvisioning(profiles: services.browserProfiles), store: owner.importStore,
                                        cookies: cookies, passwords: passwords)
         let summary: ImportSummary
         let endAccess = folderAccess.access(plan)
@@ -78,8 +80,11 @@ final class AppOnboardingServices: OnboardingServices {
         }
         owner.browserImportOffer.importFinished(summary.counts)
         await owner.historySync.reconcile()
-        ImportedTabsOpener.open(summary, services: services)
-        if let engine = summary.searchEngine, let settings = services.settings { await BrowserOmnibarSetting.applyImported(engine.setting(builtIn: BrowserSearchEngine.templates), in: settings) }
+        ImportedTabsOpener.open(await ImportedExtensionsInstaller(reader: reader, folders: cef.importedExtensionFolders, load: cef.loadImportedUnpacked).workspaces(summary), services: services)
+        if let engine = summary.searchEngine, let settings = services.settings,
+           let choice = try? await reader.setting(engine, builtIn: BrowserSearchEngine.templates) {
+            await BrowserOmnibarSetting.applyImported((choice.engine, choice.search, choice.suggest), in: settings)
+        }
         // The app window, not the tool window: closing that with Done would take the offer with it.
         let windows = services.windows
         if let hold { BrowserImportConflictOffer.offer(hold) { windows.active?.window ?? NSApp.mainWindow } }
@@ -107,11 +112,9 @@ final class AppOnboardingServices: OnboardingServices {
     func openExternal(_ url: URL) { NSWorkspace.shared.openInBackground(url) }
     func importFromFiles(into profile: String?) { BrowserFileImport(services: services).run(profile: profile ?? BrowserProfileRecord.defaultID) }
 
-    /// Computer Use Setup's grants (`ComputerUseSetup`, the same state the
-    /// palette action and Settings show). The step shows whenever Computer
-    /// Use may run: off, it says so and Allow turns it on. A DEBUG launch
-    /// with `CMUX_NEXT_ONBOARDING_COMPUTER_USE=mock` gets grants
-    /// `debug.onboarding grant` flips instead.
+    /// Computer Use Setup's grants (`ComputerUseSetup`, the same state the palette action and Settings show). The step
+    /// shows whenever Computer Use may run: off, it says so and Allow turns it on. A DEBUG launch with
+    /// `CMUX_NEXT_ONBOARDING_COMPUTER_USE=mock` gets grants `debug.onboarding grant` flips instead.
     var computerUsePermissions: (any ComputerUsePermissionSource)? {
         // Turned off by policy (DisabledFeatures): no step and no prompts.
         services.registry.disabledFeatures.contains(.computerUse) ? nil : computerUseSource
@@ -123,11 +126,11 @@ final class AppOnboardingServices: OnboardingServices {
     private lazy var computerUseSource: any ComputerUsePermissionSource = {
         #if DEBUG
         if ProcessInfo.processInfo.environment["CMUX_NEXT_ONBOARDING_COMPUTER_USE"] == "mock" {
-            // The NIGHTLY's helper path, so the window and panel show its icon and name when it is installed.
-            let helper = CuaHelperIdentity.installedCandidates(isDevBuild: true).first
-            return MockComputerUsePermissionSource(helperAppURL: helper ?? URL(fileURLWithPath: "/Applications/cmux Computer Use.app"))
+            // This build's cmux Remote, so the window and panel show its icon and name when it is embedded.
+            let remote = ComputerUseRemoteBundle.embedded()?.appURL
+            return MockComputerUsePermissionSource(helperAppURL: remote ?? URL(fileURLWithPath: "/Applications/cmux.app/Contents/Library/cmux Remote.app"))
         }
         #endif
-        return AppComputerUsePermissionSource(setup: services.onboarding.computerUseSetup)
+        return AppComputerUsePermissionSource(setup: services.onboarding.computerUseSetup) { [weak services] in (services?.personInput.backsNow ?? false) || NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled }
     }()
 }

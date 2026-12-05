@@ -35,7 +35,7 @@ The Freestyle path installs the declared Bun dependencies and Playwright browser
 
 The local runner reuses one browser per engine but recycles it when a renderer target crashes or exceeds the 30-second per-attempt case bound (`--case-timeout-ms` changes it). If the replacement also fails, that case is recorded as broken and the rest of the matrix still publishes its screenshots. The local matrix can run base, head and repeat stages as isolated jobs, then compare their complete result files in one read-only job; a timeout in one case cannot erase the other stages.
 
-Use `--record-video` only for a focused motion review run. It records one WebM per case and engine,
+Set `CMUX_GALLERY_RECORD_VIDEO=1` only for a focused motion review run (`undeclared-run.sh` does). It records one WebM per case and engine,
 adds the player to the matrix index, and leaves the ordinary screenshot/diff path unchanged. Video is
 review evidence, not a baseline or a deterministic gate; the gallery play report's frame samples and
 motion metrics are the gate.
@@ -101,7 +101,7 @@ as `readyCpuMs` in Chromium, and the wall time as `readyMs`, which an engine wit
 held to instead). CPU time, not wall time: a play's own waits (a scripted turn's quiet windows) and
 a runner busy with other shards stretch wall time without the state doing more work. A stage that
 never reports ready within the runner's 20 s wait fails as never ready. `ready-budgets.json` holds a default
-and a row for each state slower than it. A state past its budget by half again plus 500 ms is
+and a row for each state slower than it, or for a fast state held tighter than it. A state past its budget by half again plus 500 ms is
 rendered again, and fails only when its fastest run is still past it. A state that beats its row by
 a fifth is printed with the lower value. Rows only go down: download a run's `gallery-health-*`
 artifacts and run `bun ready-budgets.ts --from <dir>` to lower every row the run beat. It never

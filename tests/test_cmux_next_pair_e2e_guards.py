@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Exercise pair-e2e attachment selection without launching the expensive payload leg."""
+
+import importlib.util
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PAIR_E2E = ROOT / "scripts/ci/cmux_next_pair_e2e.py"
+SPEC = importlib.util.spec_from_file_location("cmux_next_pair_e2e", PAIR_E2E)
+PAIR = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PAIR)
+
+
+class PairE2EGuardTests(unittest.TestCase):
+    def test_image_receipts_require_real_optimized_bytes_at_both_destinations(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = str(Path(root).resolve())
+            picked = Path(root, "picked", ".cmux", "attachments", "phone-1", "proof.jpg")
+            sent = Path(root, "sent", ".cmux", "attachments", "phone-1", "proof.jpg")
+            picked.parent.mkdir(parents=True)
+            sent.parent.mkdir(parents=True)
+            picked.write_bytes(b"optimized-image")
+            sent.write_bytes(picked.read_bytes())
+            count = picked.stat().st_size
+            dimensions = subprocess.CompletedProcess([], 0, "pixelWidth: 2048\npixelHeight: 1536\n")
+            with patch.object(PAIR.subprocess, "run", return_value=dimensions):
+                ready = PAIR.attachment_image_ready(root, f"original=100 payload={count} confirmed={count} sent={count} path={picked}")
+                self.assertEqual(ready["bytes"], count)
+                self.assertEqual(ready["width"], 2048)
+                event = f"readback=image-ab123 original=100 destination={root}/sent"
+                self.assertEqual(PAIR.attachment_image_sent(root, event, ready), ready)
+                sent.write_bytes(b"x" * count)
+                with self.assertRaisesRegex(ValueError, "altered"):
+                    PAIR.attachment_image_sent(root, event, ready)
+                with self.assertRaisesRegex(ValueError, "expected destination"):
+                    PAIR.attachment_image_ready(root, f"original=100 payload={count} confirmed={count} sent={count} path={sent}")
+                with self.assertRaisesRegex(ValueError, "byte count"):
+                    PAIR.attachment_image_ready(root, f"original={count} payload={count} confirmed={count} sent={count} path={picked}")
+                with self.assertRaisesRegex(ValueError, "byte count"):
+                    PAIR.attachment_image_ready(root, f"original=100 payload=1 confirmed=1 sent=1 path={picked}")
+                with self.assertRaisesRegex(ValueError, "read-back"):
+                    PAIR.attachment_image_sent(root, event.replace("/sent", "/picked"), ready)
+                with self.assertRaisesRegex(ValueError, "read-back"):
+                    PAIR.attachment_image_sent(root, event, None)
+            dimensions.stdout = "pixelWidth: 4096\npixelHeight: 3072\n"
+            with patch.object(PAIR.subprocess, "run", return_value=dimensions):
+                with self.assertRaisesRegex(ValueError, "dimensions"):
+                    PAIR.attachment_image_ready(root, f"original=100 payload={count} confirmed={count} sent={count} path={picked}")
+
+    def test_connect_timeline_skips_attachment_and_normal_run_records_failure(self):
+        calls = []
+
+        def attach_leg():
+            calls.append("attachment")
+            return False
+
+        self.assertTrue(
+            PAIR.run_attachment_leg(True, True, True, attach_leg),
+            "connect-timeline-only run must not invoke attachment",
+        )
+        self.assertEqual(calls, [])
+        self.assertFalse(
+            PAIR.run_attachment_leg(True, True, False, attach_leg),
+            "ordinary run must fail when attachment leg fails",
+        )
+        self.assertEqual(calls, ["attachment"])
+        self.assertTrue(
+            PAIR.run_attachment_leg(True, False, False, attach_leg),
+            "runs without attachment capability must keep the leg neutral",
+        )
+        self.assertEqual(calls, ["attachment"])
+        self.assertTrue(PAIR.run_attachment_leg(False, True, False, attach_leg))
+        self.assertEqual(calls, ["attachment"])
+        self.assertTrue(PAIR.run_attachment_leg(True, True, False, lambda: True))
+
+
+class OptionsOnce(unittest.TestCase):
+    """Each command-line option is declared once. 2026-12-01: a merge left `--flaps` declared twice, so argparse
+    refused every pair-e2e run at startup ("conflicting option string: --flaps"), the CI job and the always-on
+    ios-live pairs' holds included."""
+
+    def test_every_option_is_declared_once(self):
+        import collections
+        import re
+        text = (ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py").read_text()
+        names = re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)"', text)
+        self.assertIn("--hold", names)
+        twice = sorted(n for n, c in collections.Counter(names).items() if c > 1)
+        self.assertEqual(twice, [], f"declared more than once: {twice}")
+
+    def test_every_launch_into_the_shell_says_setup_is_done(self):
+        # A fresh install starts signed out and drops the plist's setupComplete before the auto-login, so a
+        # launch without the argument opens on setup's intro page and no leg reaches a terminal (2026-12-04).
+        self.assertEqual(PAIR.SETUP_DONE, ["-cmuxMobile.setupComplete", "YES"])
+        source = PAIR_E2E.read_text()
+        # Each `simctl launch` of the phone's own bundle, as one statement (to its closing parenthesis line).
+        missing = []
+        lines = source.splitlines()
+        for i, line in enumerate(lines):
+            if '["launch"' not in line or "com.apple.Preferences" in line:
+                continue
+            statement = line
+            j = i
+            while statement.count("(") > statement.count(")") and j + 1 < len(lines):
+                j += 1
+                statement += lines[j]
+            # Settings > Devices (the pairing legs) and the upload probe need no shell.
+            if '"-cmux-mobile-settings-page"' in statement or "] + args, env=phone_env, check=True" in statement:
+                continue
+            if "SETUP_DONE" not in statement:
+                missing.append(f"line {i + 1}: {line.strip()}")
+        self.assertEqual(missing, [], "launches into the shell without SETUP_DONE")
+
+
+class SharedSessionKept(unittest.TestCase):
+    """An ios-live slot's pair-e2e signs in with the host's one agent session: its teardown must not sign it out
+    (Stack revokes the refresh token, and every slot's phone and the host's pairs lose it)."""
+
+    def test_host_marks_its_session_shared_and_teardown_keeps_it(self):
+        import re
+        host = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        self.assertRegex(host, r'signin_env=\("CMUX_CI_SIGNIN_FILE=\$signin_file" "CMUX_CI_SIGNIN_SHARED=1"\)')
+        text = PAIR_E2E.read_text()
+        teardown = text[text.index("if app and app.poll() is None and (a.hold"):]
+        keep, sign_out = teardown.index("signin_is_shared()"), teardown.index("debug.cloud.end_session")
+        self.assertLess(keep, sign_out)  # the keep branch comes first; end_session only runs without it
+        env = {"CMUX_CI_SIGNIN_FILE": "/x/ios-live/signin/agent.json"}
+        with patch.dict(PAIR.os.environ, {**env, "CMUX_CI_STEP_KEY": "ios-live-1"}, clear=True):
+            self.assertTrue(PAIR.signin_is_shared())  # the host.sh slots run today (no SHARED flag yet)
+        with patch.dict(PAIR.os.environ, {**env, "CMUX_CI_SIGNIN_SHARED": "1"}, clear=True):
+            self.assertTrue(PAIR.signin_is_shared())
+        with patch.dict(PAIR.os.environ, {**env, "CMUX_CI_STEP_KEY": "fleet-abc"}, clear=True):
+            self.assertFalse(PAIR.signin_is_shared())  # a cmux-ci step's own session is signed out as before
+        with patch.dict(PAIR.os.environ, {"CMUX_CI_STEP_KEY": "ios-live-1"}, clear=True):
+            self.assertFalse(PAIR.signin_is_shared())
+        self.assertTrue(re.search(r'if app and app\.poll\(\) is None:\s*\n\s*#[^\n]*\n\s*#[^\n]*\n\s*rpc\("debug\.cloud\.end_session"',
+                                  teardown), "end_session runs only when the app is still up after the keep branch")
+
+
+class TerminalBenchReport(unittest.TestCase):
+    """The terminal bench leg pairs the phone's keys with their echoes hop by hop (TerminalLatencyTrace events)."""
+
+    @staticmethod
+    def event(stage, at, probes=0, size=0, marks=()):
+        return [stage, at, size, probes, list(marks)]
+
+    def test_keys_pair_with_their_echo_at_every_hop(self):
+        e = self.event
+        events = [
+            # key 1 at 10.000: drained, written, received, parsed, main, fed, Ghostty parsed, presented
+            e("drain", 10.0005, 1, 1), e("written", 10.001, 1, 1), e("rx", 10.004), e("parsed", 10.0045, 1, 1),
+            e("main", 10.005, 1, 1), e("fed", 10.009, 1, 1), e("gparsed", 10.0095), e("present", 10.017),
+            # key 2 at 10.300; an unrelated chunk arrives before its echo
+            e("drain", 10.3005, 1, 1), e("written", 10.301, 1, 1), e("rx", 10.302), e("rx", 10.306),
+            e("parsed", 10.3065, 1, 1), e("main", 10.307, 1, 1), e("fed", 10.311, 1, 1), e("gparsed", 10.312),
+            e("present", 10.316),
+        ]
+        rows = PAIR.terminal_bench_keys(events, {"start": 9.9, "end": 10.4, "keys": [10.0, 10.3]})
+        self.assertEqual(rows[0]["present"], 17.0)
+        self.assertEqual(rows[1]["rx"], 6.0)  # the chunk that held the echo, not the earlier one
+        self.assertEqual(rows[1]["present"], 16.0)
+        hops, done = PAIR.terminal_bench_hops(rows, [2.0, 2.0])
+        self.assertEqual(done, 2)
+        self.assertEqual(hops["main -> fed"]["p50"], 4.0)
+        self.assertEqual(hops["total key -> present"]["max"], 17.0)
+        self.assertIn("Mac and link beyond one ping (written -> rx minus ping p50)", hops)
+
+    def test_two_echoes_in_one_batch_pair_with_both_keys(self):
+        e = self.event
+        events = [e("main", 5.05, 2, 2), e("fed", 5.06, 2, 2), e("gparsed", 5.061), e("present", 5.07)]
+        rows = PAIR.terminal_bench_keys(events, {"start": 4.9, "end": 5.2, "keys": [5.0, 5.02]})
+        self.assertEqual([r["present"] for r in rows], [70.0, 50.0])
+
+    def test_frames_time_marks_from_the_macs_print(self):
+        e = self.event
+        offset = 1000.0  # uptime + offset = the Mac's wall clock (one host)
+        events = [
+            e("main", 20.0, size=500), e("fed", 20.010, marks=[1_020_000]), e("gparsed", 20.012), e("present", 20.020),
+            e("main", 20.016, size=500), e("fed", 20.026, marks=[1_020_016, 1_020_017]), e("gparsed", 20.028),
+            e("present", 20.036),
+        ]
+        frames = PAIR.terminal_bench_frames(events, {"start": 19.9, "end": 20.1}, offset)
+        self.assertEqual(frames["frames_printed"], 3)
+        self.assertEqual(frames["frames_presented_distinct"], 2)
+        self.assertEqual(frames["mark_to_fed_ms"]["p50"], 10.0)  # 10, 10 and 9 ms
+        self.assertAlmostEqual(frames["mark_to_present_ms"]["max"], 20.0, places=1)
+        self.assertEqual(frames["bytes"], 1000)
+
+    def test_profiles_come_from_the_trailer(self):
+        with patch.object(PAIR, "commit_trailer", return_value="direct, https,bogus"):
+            self.assertEqual(PAIR.terminal_bench_profiles(), ["direct", "https"])
+        with patch.object(PAIR, "commit_trailer", return_value=""):
+            self.assertEqual(PAIR.terminal_bench_profiles(), [])
+        with patch.object(PAIR, "commit_trailer", return_value="direct/nohold,direct/bogus,turn"):
+            self.assertEqual(PAIR.terminal_bench_profiles(), ["direct/nohold", "turn"])
+        self.assertEqual(PAIR.terminal_bench_args("direct/nohold"), ["-CmuxMobileNoBurstHold"])
+        self.assertEqual(PAIR.terminal_bench_args("https"), ["-cmuxMobile.dev.forceRelay", "YES"])
+
+    def test_report_reads_every_phase(self):
+        e = self.event
+        result = {
+            "epoch_offset": 0, "opened_at": 1.0, "attached_at": 1.2, "path": "wireguard direct", "path_after": "same",
+            "pings": [2.0, 3.0],
+            "phases": [
+                {"name": "resize", "start": 10.0, "end": 11.0, "keys": []},
+                {"name": "reattach", "start": 20.0, "end": 21.0, "keys": [], "attached": 20.05},
+                {"name": "pager-step", "start": 30.0, "end": 31.0, "keys": [30.0]},
+            ],
+            "events": [
+                e("present", 1.25),
+                e("rx", 10.01), e("main", 10.2, size=4_000_000), e("gparsed", 10.4), e("present", 10.41),
+                e("main", 20.04, size=9000), e("gparsed", 20.06), e("present", 20.07),
+                e("main", 30.01), e("gparsed", 30.012), e("present", 30.02),
+            ],
+        }
+        report = PAIR.terminal_bench_report(result)
+        self.assertAlmostEqual(report["attach_ms"], 200.0, places=3)
+        self.assertEqual(report["phases"]["resize"]["bytes"]["p50"], 4_000_000)
+        self.assertAlmostEqual(report["phases"]["resize"]["replay_parsed_ms"]["p50"], 400.0, places=3)
+        self.assertAlmostEqual(report["phases"]["reattach"]["first_present_ms"]["p50"], 70.0, places=3)
+        self.assertAlmostEqual(report["phases"]["pager-step"]["first_frame_ms"]["p50"], 20.0, places=3)
+
+if __name__ == "__main__":
+    unittest.main()

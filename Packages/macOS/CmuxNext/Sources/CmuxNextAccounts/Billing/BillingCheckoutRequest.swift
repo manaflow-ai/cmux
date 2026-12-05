@@ -19,7 +19,9 @@ package nonisolated struct BillingCheckoutRequest: Sendable {
     package let scheme: String?
 
     package init(plan: String, team: String?, scheme: String? = nil) throws {
-        guard ["go", "pro", "max", "team"].contains(plan) else { throw Invalid(description: BillingStrings.badPlan) }
+        guard ["go", "pro", "max", "team", "next_plus", "next_pro", "next_max"].contains(plan) else {
+            throw Invalid(description: BillingStrings.badPlan)
+        }
         let team = team?.trimmingCharacters(in: .whitespacesAndNewlines)
         if plan == "team", team?.isEmpty ?? true { throw Invalid(description: BillingStrings.teamRequired) }
         self.plan = plan

@@ -3,12 +3,15 @@
 # the seeded UI fuzz, or the replay of a saved repro. Run it ON a Tart host, never on a laptop.
 # Agents start it on the fleet with os-matrix.sh (a cmux-ci step of class vm).
 #
-# Usage: vm.sh [--majors 14,15,26,27] [--suite smoke|fuzz|repro|exec|onboarding] [--seed N] [--steps N] [--minutes N]
+# Usage: vm.sh [--majors 14,14.0,15,26,27] [--suite smoke|basics|fuzz|repro|exec|onboarding] [--seed N] [--steps N] [--minutes N]
 #              [--repro NAME | --replay STEPS.jsonl | --probe NAME] [--work DIR] [--results FILE] [--keep-vm] BUILD
 #   BUILD      a cmux-next .app, a .zip with one, or a .dmg (a shipped nightly). The word `nightly`
 #              downloads the NIGHTLY feed's newest DMG (onboarding/nightly.py), `nightly:N` feed build N.
 #   --suite    smoke: smoke.py (launch, window, terminal echo, split, Chromium and WebKit tabs,
-#              Settings, quit; needs a DEV build). fuzz (default): fuzz.py, a feature tour and
+#              Settings, quit; needs a DEV build). basics: basics.py, the person's basic checks of
+#              any build, a shipped nightly included (launch, first-run sheet, Home and Chief,
+#              terminal, browser, Cmd+T omnibar, split, Settings, quit and relaunch restores the
+#              session; public CLI over SSH, keys and OCR'd screenshots over VNC). fuzz (default): fuzz.py, a feature tour and
 #              --steps seeded random steps. repro: fuzz.py --replay repros/NAME.jsonl.
 #              exec: compile probes/NAME.swift (beside this script) on the host with the host's
 #              Xcode (arm64, macOS 14 target, ad hoc signed), copy only the binary into each guest
@@ -71,7 +74,7 @@ fi
 [[ -n "${BUILD:-}" && -e "$BUILD" ]] || { echo "usage: vm.sh [--majors 14,15,26] [--suite smoke|fuzz|repro] BUILD" >&2; exit 2; }
 [[ -z "$PROBE" || "$SUITE" == exec ]] || { echo "--probe needs --suite exec" >&2; exit 2; }
 case "$SUITE" in
-  smoke|fuzz) [[ -z "$REPRO" ]] || { echo "--repro needs --suite repro" >&2; exit 2; } ;;
+  smoke|basics|fuzz) [[ -z "$REPRO" ]] || { echo "--repro needs --suite repro" >&2; exit 2; } ;;
   onboarding) [[ -z "$REPRO" && "$BUILD" == *.dmg ]] || { echo "--suite onboarding needs a .dmg (or nightly)" >&2; exit 2; } ;;
   exec)
     # NAME is a plain name (no separator, no ..), probes/ is a real folder of this runner and
@@ -83,7 +86,7 @@ case "$SUITE" in
     [[ "$REPRO" =~ ^[a-z0-9][a-z0-9-]{0,63}$ && -f "$HERE/repros/$REPRO.jsonl" ]] || {
       echo "--suite repro needs --repro NAME of a file in $HERE/repros (without .jsonl)" >&2; exit 2; }
     REPLAY="$HERE/repros/$REPRO.jsonl" ;;
-  *) echo "--suite must be smoke, fuzz, repro, exec or onboarding" >&2; exit 2 ;;
+  *) echo "--suite must be smoke, basics, fuzz, repro, exec or onboarding" >&2; exit 2 ;;
 esac
 # The results file is created new at the end (O_EXCL): refuse an existing one before the run.
 [[ -z "$RESULTS" || ! -e "$RESULTS" && ! -L "$RESULTS" ]] || { echo "--results $RESULTS exists" >&2; exit 2; }
@@ -103,8 +106,8 @@ SSHB=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ER
 # Run inside the throwaway guest only: the apps macOS opens at first login, which would sit over the run.
 GUEST_QUIT_FIRST_LOGIN_APPS='pkill -x "System Settings" || true; pkill -x Terminal || true'
 
-image_ref() {  # FUZZ_IMAGE_<major> (e.g. ghcr.io/cirruslabs/macos-sonoma-vanilla:14.8.7) overrides the pin
-  local override; override=$(eval "echo \${FUZZ_IMAGE_$1:-}")
+image_ref() {  # FUZZ_IMAGE_<major, dots as _> (FUZZ_IMAGE_14_0=ghcr.io/cirruslabs/macos-sonoma-vanilla:14) overrides the pin
+  local override; override=$(eval "echo \${FUZZ_IMAGE_${1//./_}:-}")
   [[ -n "$override" ]] && { echo "$override"; return; }
   python3 -I -c 'import json,sys
 for i in json.load(open(sys.argv[1]))["images"]:
@@ -156,7 +159,7 @@ print(next((i.get("host_os_min", "") for i in json.load(open(sys.argv[1]))["imag
       --agent "$AGENT_BIN" --nightly-build "${NIGHTLY_BUILD:-}" --out "$out" --ssh-opt=-oPubkeyAuthentication=no \
       --ssh-opt=-oPreferredAuthentications=password,keyboard-interactive --ssh-opt=-oNumberOfPasswordPrompts=1 \
       >"$out/onboarding.log" 2>&1 || echo "onboarding exit $?" >"$out/failure"
-    grep -E '^(ONBOARDING|[a-z_]+ +(ok|FAIL)) ' "$out/onboarding.log" | cut -c1-400 >&2 || true
+    grep -E '^(ONBOARDING|TCC |[a-z_]+ +(ok|FAIL)) ' "$out/onboarding.log" | cut -c1-400 >&2 || true
     return 0
   fi
   scp "${SSHB[@]}" -q "$BUILD_ZIP" "admin@$ip:/Users/admin/build.zip" </dev/null
@@ -171,6 +174,11 @@ print(next((i.get("host_os_min", "") for i in json.load(open(sys.argv[1]))["imag
   if [[ "$SUITE" == smoke ]]; then
     python3 -I "$HERE/smoke.py" "${common[@]}" >"$out/smoke.log" 2>&1 || echo "smoke exit $?" >"$out/failure"
     grep -E '^(SMOKE|[a-z_]+ +(ok|FAIL)) ' "$out/smoke.log" | cut -c1-400 >&2 || true
+    return 0
+  fi
+  if [[ "$SUITE" == basics ]]; then
+    python3 -I "$HERE/basics.py" "${common[@]}" --vmeye "$VMEYE_BIN" >"$out/basics.log" 2>&1 || echo "basics exit $?" >"$out/failure"
+    grep -E '^(BASICS|[a-z_]+ +(ok|FAIL)) ' "$out/basics.log" | cut -c1-400 >&2 || true
     return 0
   fi
   local rargs=(); if [[ -n "$REPLAY" ]]; then rargs=(--replay "$REPLAY"); fi
@@ -256,7 +264,10 @@ unlock_keychain() {  # unlock_keychain OUT
   [[ -n "$(security default-keychain 2>/dev/null)" ]] || {
     echo "no default keychain in this session (Tailscale SSH?); run from an OpenSSH or GUI session" >"$1/failure"; return 1; }
   security show-keychain-info "$KEYCHAIN" >/dev/null 2>&1 && return 0
-  [[ -r "${FUZZ_KEYCHAIN_PASSWORD_FILE:-}" ]] || { echo "login keychain locked; set FUZZ_KEYCHAIN_PASSWORD_FILE" >"$1/failure"; return 1; }
+  # No password file: go on locked. Tart 2.40 on a macOS 27 host boots VMs from a locked-keychain SSH
+  # session (2026-12-02); where Virtualization.framework still needs the key, tart run fails with
+  # "Failed to get current host key" and the major gets no verdict.
+  [[ -r "${FUZZ_KEYCHAIN_PASSWORD_FILE:-}" ]] || { echo "login keychain locked, no FUZZ_KEYCHAIN_PASSWORD_FILE: trying locked" >"$1/keychain-locked"; return 0; }
   security unlock-keychain "$KEYCHAIN" <"$FUZZ_KEYCHAIN_PASSWORD_FILE" >/dev/null 2>&1 || {
     echo "login keychain unlock failed" >"$1/failure"; return 1; }
   RELOCK=1
@@ -267,6 +278,15 @@ relock_keychain() { if [[ "$RELOCK" == 1 ]]; then security lock-keychain "$KEYCH
 # vmeye (OCR and the video) runs on the host and never enters the guest; the agent is copied into the
 # guest as a binary (the pinned images have no Command Line Tools, so no python3).
 VMEYE_BIN="" AGENT_BIN=""
+compile_vmeye() {  # compile_vmeye OUTDIR: the basics suite's OCR (host only, never in the guest)
+  mkdir -p "$1"
+  local dir; dir=$(cd "$HERE/onboarding" && pwd -P)
+  if (cd "$1" && bounded "$PROBE_COMPILE_SECONDS" xcrun swiftc -O -module-cache-path "$1/module-cache" -o "$1/vmeye" "$dir/vmeye.swift") >"$1/compile.log" 2>&1; then
+    VMEYE_BIN="$1/vmeye"
+  else
+    tail -c 3000 "$1/compile.log" >&2; return 1
+  fi
+}
 compile_onboarding() {  # compile_onboarding OUTDIR
   mkdir -p "$1"
   local dir; dir=$(cd "$HERE/onboarding" && pwd -P)
@@ -293,12 +313,18 @@ case "$BUILD" in
 esac
 export BUILD_ZIP
 
-IFS=, read -r -a majors <<<"$MAJORS"
+IFS=, read -r -a majors < <(printf '%s\n' "$MAJORS")
 if [[ "$SUITE" == exec ]] && ! compile_probe "$RUN/probe-bin"; then
   # No probe, no verdict: every major records the compile failure (and boots no VM).
   for major in "${majors[@]}"; do
     mkdir -p "$RUN/$major"; echo "probe $PROBE did not compile (probe-bin/probe-compile.log)" >"$RUN/$major/failure"
     printf '{"suite": "exec", "probe": "%s", "verdict": "NO-VERDICT", "ok": false, "failed_steps": ["compile"]}\n' "$PROBE" >"$RUN/$major/result.json"
+  done
+  majors=()
+fi
+if [[ "$SUITE" == basics ]] && ! compile_vmeye "$RUN/onboarding-bin"; then
+  for major in "${majors[@]}"; do
+    mkdir -p "$RUN/$major"; echo "vmeye did not compile (onboarding-bin/compile.log)" >"$RUN/$major/failure"
   done
   majors=()
 fi
@@ -339,14 +365,15 @@ for m in majors:
     elif suite == "onboarding":
         s = load("result.json")
         verdict = "NO-VERDICT" if not s else ("PASS" if s.get("ok") and not fail else "FAIL")
-        line = "%-4s %-8s onboarding %-10s nightly=%s failed=%s actions=%s/%s findings=%d %s" % (
+        line = "%-4s %-8s onboarding %-10s nightly=%s failed=%s actions=%s/%s findings=%d tcc_grant_prompts=%s %s" % (
             m, s.get("os", "?"), verdict, s.get("nightly_build") or "-", ",".join(s.get("failed_steps", [])) or "-",
-            s.get("person_actions_to_ready", "-"), s.get("reference_actions_to_ready", "-"), len(s.get("findings", [])), fail)
-    elif suite == "smoke":
+            s.get("person_actions_to_ready", "-"), s.get("reference_actions_to_ready", "-"), len(s.get("findings", [])),
+            (s.get("tcc") or {}).get("cmux_grant_prompt_count", "-"), fail)
+    elif suite in ("smoke", "basics"):
         s = load("result.json")
-        verdict = "NO-VERDICT" if not s else ("PASS" if s.get("ok") and not fail else "FAIL")
-        line = "%-4s %-8s smoke %-10s failed=%s crashes=%s hang_reports=%s faults=%s %s" % (
-            m, s.get("os", "?"), verdict, ",".join(s.get("failed_steps", [])) or "-",
+        verdict = "NO-VERDICT" if not s or s.get("no_verdict") else ("PASS" if s.get("ok") and not fail else "FAIL")
+        line = "%-4s %-8s %-6s %-10s failed=%s crashes=%s hang_reports=%s faults=%s %s" % (
+            m, s.get("os", "?"), suite, verdict, ",".join(s.get("failed_steps", [])) or "-",
             s.get("crashes", "-"), s.get("hang_reports", "-"), s.get("faults", "-"), fail)
     else:
         s = load("summary.json")
