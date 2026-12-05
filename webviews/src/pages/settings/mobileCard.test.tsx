@@ -2,7 +2,7 @@
 // host's iPhone card (host lists `iphone`), which follows the host live; Accounts no longer has it.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
-import type { IPhoneHostState } from "./ops";
+import type { IPhoneHostState, IPhoneStandbyState } from "./ops";
 import { installDom } from "./testDom";
 
 const restore = installDom();
@@ -279,41 +279,52 @@ test("signed out, the status row offers Sign In, which runs the app's Sign In", 
   page.unmount();
 });
 
-test("starting cmux from a phone shows its line only while it applies, and the sleep line says a phone cannot wake the Mac", async () => {
+const standbyOff: IPhoneStandbyState = {
+  title: "Starting cmux From Your Phone",
+  line: null,
+  state: null,
+  sleep_title: "When This Mac Sleeps",
+  sleep: "Your phone can't reach or wake this Mac while it's asleep. Wake for network access is off.",
+};
+
+test("the standby line shows only while it applies, and the sleep line says a phone cannot wake the Mac", async () => {
   const page = await renderPage({ path: "/settings/mobile" });
   await act(async () => page.provider.setHost({ ...page.provider.host, iphone: state }));
   await settle();
   let element = card(page.container)!;
-  // Off by default: no standby line, and an older app sends no sleep line.
+  // An older app sends neither line.
   expect(element.querySelector("[data-mobile-standby]")).toBeNull();
   expect(element.querySelector("[data-mobile-sleep]")).toBeNull();
+  // Off by default: the sleep line, but no standby line.
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone: { ...state, standby: standbyOff } }));
+  await settle();
+  element = card(page.container)!;
+  expect(element.querySelector("[data-mobile-standby]")).toBeNull();
+  expect(element.querySelector("[data-mobile-sleep]")!.textContent).toContain("When This Mac Sleeps");
+  const on =
+    "On. When cmux isn't open, your paired phones can start it in the background. Last started from “Aziz's iPhone”.";
   await act(async () =>
     page.provider.setHost({
       ...page.provider.host,
-      iphone: {
-        ...state,
-        standby_title: "Starting cmux From Your Phone",
-        standby: "On. When cmux isn't open, your paired phones can start it in the background. Last started from “Aziz's iPhone”.",
-        standby_state: "on",
-        sleep_title: "When This Mac Sleeps",
-        sleep: "Your phone can't reach or wake this Mac while it's asleep. Wake for network access is off.",
-      },
+      iphone: { ...state, standby: { ...standbyOff, line: on, state: "on" } },
     }),
   );
   await settle();
   element = card(page.container)!;
-  const standby = element.querySelector<HTMLElement>("[data-mobile-standby]")!;
-  expect(standby.dataset.mobileStandby).toBe("on");
-  expect(standby.textContent).toContain("Starting cmux From Your Phone");
-  expect(standby.textContent).toContain("Last started from “Aziz's iPhone”.");
+  const row = element.querySelector<HTMLElement>("[data-mobile-standby]")!;
+  expect(row.dataset.mobileStandby).toBe("on");
+  expect(row.textContent).toContain("Starting cmux From Your Phone");
+  expect(row.textContent).toContain("Last started from “Aziz's iPhone”.");
   expect(element.querySelector("[data-mobile-sleep]")!.textContent).toContain("can't reach or wake this Mac");
+  const waiting = "Waiting for you to allow cmux in System Settings > General > Login Items.";
   await act(async () =>
     page.provider.setHost({
       ...page.provider.host,
-      iphone: { ...state, standby: "Waiting for you to allow cmux in System Settings > General > Login Items.", standby_state: "needs_approval" },
+      iphone: { ...state, standby: { ...standbyOff, line: waiting, state: "needs_approval" } },
     }),
   );
   await settle();
-  expect(card(page.container)!.querySelector<HTMLElement>("[data-mobile-standby]")!.dataset.mobileStandby).toBe("needs_approval");
+  const waitingRow = card(page.container)!.querySelector<HTMLElement>("[data-mobile-standby]")!;
+  expect(waitingRow.dataset.mobileStandby).toBe("needs_approval");
   page.unmount();
 });

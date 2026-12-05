@@ -1,6 +1,8 @@
 import CmuxNextCompat
 import CmuxNextMobile
+import CmuxNextSettings
 @testable import CmuxNextMobileHost
+import CmuxNextWakeups
 import CmuxNextWakeupsTestSupport
 import Foundation
 import Observation
@@ -38,10 +40,10 @@ import Testing
         host.dependencies = .init(executable: nil, baseURL: URL(string: "https://mobile.invalid")!, stackProjectID: "test",
                                   buildSpace: .nightly, stateDirectory: directory, accessToken: { _ in throw CancellationError() },
                                   daemonSocket: { throw CancellationError() }, acpmux: { nil }, fileRoots: { [] },
-                                  computerName: { "Mac" }, standbyDirectory: directory.appendingPathComponent("standby"),
-                                  standbyAgent: login.agent)
+                                  computerName: { "Mac" },
+                                  standby: .init(directory: directory.appendingPathComponent("standby"), agent: login.agent))
         host.setKeepAwake = { _ in }
-        host.wakeForNetworkAccess = { true }
+        host.standby.wakeForNetworkAccess = { true }
         return host
     }
 
@@ -56,31 +58,31 @@ import Testing
         let host = Self.host(login: login, directory: directory)
         defer { host.stop() }
         host.follow(allowed: { switches.allowed })
-        host.followStartFromPhone { switches.startFromPhone }
+        host.standby.follow({ switches.startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        await Self.until { host.standbyApplies == false }
+        await Self.until { host.standby.applies == false }
         #expect(login.calls.isEmpty, "off by default: no login item")
-        #expect(host.pageJSON["standby"] == .null)
+        #expect(host.pageJSON["standby"]?["line"] == .null)
 
         switches.startFromPhone = true
-        await Self.until { host.standbyApplies == true }
+        await Self.until { host.standby.applies == true }
         #expect(login.calls == ["register"])
-        #expect(host.pageJSON["standby_state"] == .string("on"))
-        #expect(host.pageJSON["standby"] == .string(IPhoneHostStrings.standbyOn))
+        #expect(host.pageJSON["standby"]?["state"] == .string("on"))
+        #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyOn))
 
         // Turning iPhone connections off takes the login item away; on again brings it back.
         switches.allowed = false
-        await Self.until { host.standbyApplies == false }
+        await Self.until { host.standby.applies == false }
         #expect(login.calls == ["register", "unregister"])
         switches.allowed = true
-        await Self.until { host.standbyApplies == true }
+        await Self.until { host.standby.applies == true }
         // Signing out takes it away too.
         host.accountChanged(nil)
-        await Self.until { host.standbyApplies == false }
+        await Self.until { host.standby.applies == false }
         #expect(login.calls == ["register", "unregister", "register", "unregister"])
         // A quit leaves it as it is: the helper is what keeps the Mac listed after the app quits.
         host.accountChanged(Self.account)
-        await Self.until { host.standbyApplies == true }
+        await Self.until { host.standby.applies == true }
         host.stop()
         #expect(login.status == .enabled)
     }
@@ -94,55 +96,65 @@ import Testing
         let host = Self.host(login: login, directory: directory)
         defer { host.stop() }
         host.follow(allowed: { switches.allowed })
-        host.followStartFromPhone { switches.startFromPhone }
+        host.standby.follow({ switches.startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        await Self.until { host.standbyApplies == true }
-        #expect(host.pageJSON["standby_state"] == .string("needs_approval"))
-        #expect(host.pageJSON["standby"] == .string(IPhoneHostStrings.standbyNeedsApproval))
+        await Self.until { host.standby.applies == true }
+        #expect(host.pageJSON["standby"]?["state"] == .string("needs_approval"))
+        #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyNeedsApproval))
     }
 
     @Test func theLastWakeIsNamed() {
-        let host = IPhoneHostService(loginKeychain: LoginKeychain())
-        host.standbyApplies = true
-        host.standbyAgentStatus = .on
-        host.applyForTests(.standbyState(MobileHostStandby(state: .on, lastWake: .init(
-            atMs: 1, phoneDeviceId: "p", name: "Aziz's iPhone", result: .starting))))
-        #expect(host.standbyText == "\(IPhoneHostStrings.standbyOn) \(IPhoneHostStrings.standbyLastStarted("Aziz's iPhone"))")
-        host.applyForTests(.standbyState(MobileHostStandby(state: .on, lastWake: .init(
-            atMs: 2, phoneDeviceId: "p", name: "Aziz's iPhone", result: .refused, reason: "stale"))))
-        #expect(host.standbyText == "\(IPhoneHostStrings.standbyOn) \(IPhoneHostStrings.standbyLastRefused("Aziz's iPhone"))")
-        host.applyForTests(.standbyState(MobileHostStandby(state: .failed, reason: "register_failed")))
-        #expect(host.standbyStateName == "failed")
+        let standby = IPhoneHostStandby()
+        standby.applies = true
+        standby.agentStatus = .on
+        let started = MobileHostStandby(state: .on, lastWake: .init(atMs: 1, phoneDeviceId: "p", name: "Aziz's iPhone", result: .starting))
+        #expect(standby.line(reported: started) == "\(IPhoneHostStrings.standbyOn) \(IPhoneHostStrings.standbyLastStarted("Aziz's iPhone"))")
+        let refused = MobileHostStandby(state: .on, lastWake: .init(
+            atMs: 2, phoneDeviceId: "p", name: "Aziz's iPhone", result: .refused, reason: "stale"))
+        #expect(standby.line(reported: refused) == "\(IPhoneHostStrings.standbyOn) \(IPhoneHostStrings.standbyLastRefused("Aziz's iPhone"))")
+        #expect(standby.stateName(reported: MobileHostStandby(state: .failed, reason: "register_failed")) == "failed")
+        #expect(standby.line(reported: MobileHostStandby(state: .failed, reason: "register_failed")) == IPhoneHostStrings.standbyFailed)
+        standby.applies = false
+        #expect(standby.line(reported: started) == nil, "nothing while the setting does not apply")
     }
 
     /// Sleep, said plainly: a phone cannot reach or wake a sleeping Mac; Wake for network access is reported as the Mac has it.
     @Test func theSleepLineIsHonest() {
-        #expect(IPhoneHostService.sleepText(wakeForNetworkAccess: nil) == IPhoneHostStrings.sleepUnreachable)
-        #expect(IPhoneHostService.sleepText(wakeForNetworkAccess: true)
+        #expect(IPhoneHostStandby.sleepText(wakeForNetworkAccess: nil) == IPhoneHostStrings.sleepUnreachable)
+        #expect(IPhoneHostStandby.sleepText(wakeForNetworkAccess: true)
             == "\(IPhoneHostStrings.sleepUnreachable) \(IPhoneHostStrings.sleepWompOn)")
-        #expect(IPhoneHostService.sleepText(wakeForNetworkAccess: false)
+        #expect(IPhoneHostStandby.sleepText(wakeForNetworkAccess: false)
             == "\(IPhoneHostStrings.sleepUnreachable) \(IPhoneHostStrings.sleepWompOff)")
+        let standby = IPhoneHostStandby()
+        standby.wakeForNetworkAccess = { false }
+        #expect(standby.page(allowed: false, reported: nil)["sleep"] == .null, "no sleep line while phones may not connect")
+        #expect(standby.page(allowed: true, reported: nil)["sleep"]
+            == .string("\(IPhoneHostStrings.sleepUnreachable) \(IPhoneHostStrings.sleepWompOff)"))
     }
 
     /// A linked phone holds the Mac awake (with `phone.keepAwakeWhileConnected`), and its last link counts two more minutes.
     @Test func aPhoneLinkCountsTwoMinutesAfterItEnds() async throws {
-        let host = IPhoneHostService(loginKeychain: LoginKeychain())
+        let standby = IPhoneHostStandby()
         let clock = ManualClock()
         var linked: [Bool] = []
-        host.phoneLinkClock = clock
-        host.setPhoneLinked = { linked.append($0) }
-        host.phoneLinksChanged(linked: true)
+        standby.linkGrace = DemandTimer(owner: "test.phoneLinkGrace", clock: clock)
+        standby.setPhoneLinked = { linked.append($0) }
+        standby.phoneLinksChanged(linked: true)
         #expect(linked == [true])
-        host.phoneLinksChanged(linked: false)
+        standby.phoneLinksChanged(linked: false)
         try await clock.waitForSleeper()
         clock.advance(by: .seconds(119))
         #expect(linked == [true])
         // A relink inside the grace keeps the hold with no gap.
-        host.phoneLinksChanged(linked: true)
-        host.phoneLinksChanged(linked: false)
+        standby.phoneLinksChanged(linked: true)
+        standby.phoneLinksChanged(linked: false)
         try await clock.waitForSleeper()
         clock.advance(by: .seconds(120))
         await Self.until { linked.count == 3 }
         #expect(linked == [true, true, false])
+        // Stopping the app lets the Mac sleep at once.
+        standby.phoneLinksChanged(linked: true)
+        standby.stop()
+        #expect(linked == [true, true, false, true, false])
     }
 }

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 import ServiceManagement
 
@@ -49,7 +50,8 @@ public struct MobileStandbyAgent {
     public static func app(bundle: Bundle = .main) -> MobileStandbyAgent {
         MobileStandbyAgent(
             isBundled: {
-                FileManager.default.fileExists(atPath: bundle.bundleURL.appending(path: "Contents/Library/LaunchAgents/\(plistName)").path)
+                let plist = bundle.bundleURL.appending(path: "Contents/Library/LaunchAgents/\(plistName)", directoryHint: .notDirectory)
+                return FileManager.checked.fileExists(atPath: plist.path)
             },
             service: Service(status: { SMAppService.agent(plistName: plistName).status },
                              register: { try SMAppService.agent(plistName: plistName).register() },
