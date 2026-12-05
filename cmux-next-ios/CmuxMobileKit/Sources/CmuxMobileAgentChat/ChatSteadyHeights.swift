@@ -149,15 +149,30 @@ final class ChatSteadyHeights {
                 ChatRowView(row: row, context: context)
                     .id(keepsState ? row.id : "reused")
             }
+            // Measured as it rests: nothing here animates in.
+            .transaction { $0.disablesAnimations = true }
         }
         .margins(.horizontal, 20)
         .margins(.vertical, 0)
-        cell.layoutIfNeeded()
-        cell.contentView.setNeedsLayout()
-        cell.contentView.layoutIfNeeded()
-        let size = cell.contentView.systemLayoutSizeFitting(
-            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        func fit() -> CGSize {
+            cell.layoutIfNeeded()
+            cell.contentView.setNeedsLayout()
+            cell.contentView.layoutIfNeeded()
+            return cell.contentView.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        }
+        var size = fit()
+        // A row that gains a view since the sizer's last measure of its kind (a tool group whose
+        // next call starts: its live line) came back at its height without it, 34 pt short, and
+        // went in at that; measured again it is right (the scroll bench, 2026-12-05). The sizer
+        // is asked until two passes agree.
+        for _ in 0..<2 {
+            let again = fit()
+            if abs(again.height - size.height) < 0.5 { break }
+            ChatPerfSignal.count("chat.sizerSecondPass")
+            size = again
+        }
         measures += 1
         ChatPerfSignal.count("chat.measureMs", (CACurrentMediaTime() - start) * 1000)
         releaseSizersWhenIdle()
