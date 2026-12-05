@@ -42,6 +42,14 @@ const RACY: std::time::Duration = std::time::Duration::from_secs(1);
 /// How long a running task's held lock is taken as held before it is probed again.
 pub(super) const LIVE_FOR: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// How old a look an idle count (`Hub::bg_running_count`: `in_use`, `sessions_at_work`, a chat's
+/// view) may take as current. A folder that is busy never reaches a settled modify time (a task
+/// ends, a segment rolls, a wait starts every few seconds across 25 helper chats), so each of
+/// its looks listed it whole again: 31,000 entries for the busiest chat on Leo's Mac, on every
+/// idle look of every chat (acpmux at 87% of a core, 2026-12-02). A count that is this late sees
+/// a task end or start this much later; a list or an output read never takes it.
+pub(super) const IDLE_FRESH: std::time::Duration = std::time::Duration::from_millis(750);
+
 /// One task's record as the folder's last look found it.
 pub(super) struct BgTask {
     /// The record file's inode (0 where the platform gives none: always read again).
@@ -98,6 +106,8 @@ pub(super) struct BgFolder {
     by_id: HashMap<String, Arc<BgTask>>,
     /// Each task's output segment starts, oldest first.
     segments: HashMap<String, Vec<u64>>,
+    /// When the look was made (none for an empty folder that was never listed).
+    looked: Option<std::time::Instant>,
 }
 
 impl BgFolder {
@@ -159,9 +169,10 @@ fn scan(dir: &Path, prev: Option<&BgFolder>) -> BgFolder {
         None
     };
     let Ok(generation) = super::bg_tasks::bg_generation(dir, false) else {
-        return BgFolder { stamp, ..BgFolder::default() };
+        return BgFolder { stamp, looked: Some(std::time::Instant::now()), ..BgFolder::default() };
     };
-    let mut folder = BgFolder { stamp, ..BgFolder::default() };
+    let mut folder =
+        BgFolder { stamp, looked: Some(std::time::Instant::now()), ..BgFolder::default() };
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(name) = entry.file_name().into_string() else { continue };
         if let Some(id) = name.strip_suffix(".json") {
@@ -199,6 +210,15 @@ pub(crate) struct BgFolders(StdMutex<HashMap<PathBuf, Arc<BgFolder>>>);
 impl BgFolders {
     /// `dir` now: its last look when the folder has not changed since, else a new one. A folder
     /// that is gone (never made, purged) is empty and forgotten.
+    /// [`Self::look`], except a look made within `max_age` stands, with no `stat` either.
+    pub(super) fn look_within(&self, dir: &Path, max_age: std::time::Duration) -> Arc<BgFolder> {
+        let prev = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(dir).cloned();
+        match prev {
+            Some(prev) if prev.looked.is_some_and(|at| at.elapsed() < max_age) => prev,
+            _ => self.look(dir),
+        }
+    }
+
     pub(super) fn look(&self, dir: &Path) -> Arc<BgFolder> {
         let prev = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(dir).cloned();
         let meta = match std::fs::metadata(dir) {
