@@ -11,7 +11,8 @@ import XCTest
 /// `CMUX_MOBILE_DEMO_UPDATE_SECONDS` after it. Each case looks at the screen every quarter second or so,
 /// times each look from that instant, and checks:
 /// - no "Updating…" anywhere but the top toast: not Home's chip over the tab bar (`home.note.updating`),
-///   not Workspaces' subtitle;
+///   not Workspaces' subtitle (each look reads one snapshot of the screen; a stray counts on two looks
+///   in a row, since the toast's text can show a frame before the toast as it comes in);
 /// - the toast waits the shared 10 s bound (`QuietStatusGate.threshold`; it has nothing to tap): no look
 ///   shows it before 9 s, a look between 3 s and 9 s shows nothing, it shows by 13.5 s (the bound and a
 ///   busy host's slack), and it goes once the list answers; a list that answers in 4 s says nothing;
@@ -211,6 +212,10 @@ final class UpdatingToastUITests: XCTestCase {
         var looks = 0
         /// Looks whose snapshot failed.
         var missed = 0
+        /// An "Updating…" outside the toast on the last look, not yet seen twice.
+        var strayFirstSeen: (t: TimeInterval, at: String)?
+        /// Ones seen on a single look only (the toast's text as it comes in).
+        var strayGlimpses = 0
 
         var now: TimeInterval { Date().timeIntervalSince(start) }
 
@@ -243,7 +248,9 @@ final class UpdatingToastUITests: XCTestCase {
             if !shows, toastAt != nil, toastGoneAt == nil { toastGoneAt = t }
             if !shows, quietLookAt == nil, t >= 3, t < UpdatingToastUITests.quietFor { quietLookAt = t }
             // "Updating…" anywhere else: Home's chip, Workspaces' subtitle, a second toast. The toast's
-            // own text is an element inside its frame.
+            // own text is an element inside its frame. As the toast comes in, its text can show a frame
+            // before the toast carries its identifier, so a stray counts only on two looks in a row
+            // (the chip and the subtitle stayed for seconds).
             if strayAt == nil {
                 let toastFrame = toast.map { $0.frame.insetBy(dx: -2, dy: -2) } ?? .null
                 let stray = all.first { element in
@@ -252,9 +259,17 @@ final class UpdatingToastUITests: XCTestCase {
                     return toastFrame.isNull || !toastFrame.contains(CGPoint(x: element.frame.midX, y: element.frame.midY))
                 }
                 if let stray {
-                    strayAt = t
-                    strayWhere = "\(stray.identifier.isEmpty ? "type \(stray.elementType.rawValue)" : stray.identifier) "
+                    let at = "\(stray.identifier.isEmpty ? "type \(stray.elementType.rawValue)" : stray.identifier) "
                         + "\"\(stray.label)\" at y=\(Int(stray.frame.minY))"
+                    if let first = strayFirstSeen {
+                        strayAt = first.t
+                        strayWhere = first.at
+                    } else {
+                        strayFirstSeen = (t, at)
+                    }
+                } else {
+                    if strayFirstSeen != nil { strayGlimpses += 1 }
+                    strayFirstSeen = nil
                 }
             }
             return Look(t: t, rows: rows, toast: toast?.frame)
@@ -268,7 +283,7 @@ final class UpdatingToastUITests: XCTestCase {
         var summary: String {
             let f = UpdatingToastUITests.f
             return "start=\(String(format: "%.3f", start.timeIntervalSince1970)) looks=\(looks) missed=\(missed) first=\(f(firstLookAt)) rows=\(f(rowsAt)) "
-                + "quiet=\(f(quietLookAt)) toast=\(f(toastAt)) gone=\(f(toastGoneAt)) stray=\(f(strayAt)) \(strayWhere ?? "")"
+                + "quiet=\(f(quietLookAt)) toast=\(f(toastAt)) gone=\(f(toastGoneAt)) stray=\(f(strayAt)) \(strayWhere ?? "") glimpses=\(strayGlimpses)"
         }
     }
 
