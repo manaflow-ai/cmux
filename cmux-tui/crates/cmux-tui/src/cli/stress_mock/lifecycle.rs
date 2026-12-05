@@ -107,7 +107,7 @@ pub(super) async fn clear(target: &Target) -> Result<Value, String> {
     let mut state = load_state(target);
     let link = Link::new(target.clone());
     link.first().await?;
-    let (mut closed, mut ended) = (0, 0);
+    let (mut closed, mut ended) = (0_usize, 0_usize);
     // The workspaces, by key: every seat's, terminal's and page's. One that will not close stays
     // listed.
     let keys: Vec<String> = state
