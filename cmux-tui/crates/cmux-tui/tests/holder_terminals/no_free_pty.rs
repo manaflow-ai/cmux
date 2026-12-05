@@ -78,8 +78,9 @@ fn a_new_terminal_that_finds_no_free_pty_keeps_its_tab_names_the_cause_and_start
 fn an_app_tab_with_its_environment_that_finds_no_free_pty_keeps_it_for_its_start() {
     let mut daemon = Daemon::start_with_env(&[
         ("CMUX_TUI_LAZY_START", Path::new("0")),
-        // The workspace's first tab, then the app's tab.
-        (cmux_holder::TEST_OPENPTY_FAILURES_ENV, Path::new("2")),
+        // The workspace's first tab, the app's tab, then the start the move
+        // tries first.
+        (cmux_holder::TEST_OPENPTY_FAILURES_ENV, Path::new("3")),
     ]);
     request(&daemon.socket, json!({"cmd": "new-workspace", "name": "app-tab"}));
     let (pane, _) = pane_named(&daemon.socket, "app-tab");
@@ -98,11 +99,19 @@ fn an_app_tab_with_its_environment_that_finds_no_free_pty_keeps_it_for_its_start
     assert_eq!(tabs.len(), 2, "the app's tab was dropped: {tabs:?}");
     assert_kept_without_pty(&tabs[1]);
 
+    // New Terminal in New Workspace makes the tab, then moves it: the move
+    // tries to start it first, and with still no free PTY takes it dead.
     let surface = tabs[1]["surface"].as_u64().expect("the tab has a surface");
+    request(
+        &daemon.socket,
+        json!({"cmd": "move-tab-to-new-workspace", "surface": surface, "name": "app-tab-moved"}),
+    );
+    assert_kept_without_pty(&tab_named(&daemon.socket, "app-tab-moved"));
+
     request(&daemon.socket, json!({"cmd": "read-screen", "surface": surface}));
-    let (_, tabs) = pane_named(&daemon.socket, "app-tab");
-    assert_eq!(tabs[1]["dead"], false, "the tab did not start once a PTY was free: {tabs:?}");
-    let surface = tabs[1]["surface"].as_u64().expect("the started tab has a surface");
+    let tab = tab_named(&daemon.socket, "app-tab-moved");
+    assert_eq!(tab["dead"], false, "the tab did not start once a PTY was free: {tab}");
+    let surface = tab["surface"].as_u64().expect("the started tab has a surface");
     daemon.track(surface);
     send(
         &daemon.socket,

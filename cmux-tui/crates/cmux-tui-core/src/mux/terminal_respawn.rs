@@ -696,8 +696,6 @@ impl Mux {
                 }
                 launch.options = asked;
             }
-            // From its first start on it is an ordinary terminal.
-            self.forget_lazy_created(&plan.terminal_id);
         }
         let workspace_key = {
             let mut registry =
@@ -754,6 +752,11 @@ impl Mux {
             launch.cell_pixels,
             &launch.seed,
         )?;
+        // From its first start on it is an ordinary terminal; a start that
+        // found no free PTY leaves it never started, with its asked launch.
+        if never_started {
+            self.forget_lazy_created(&plan.terminal_id);
+        }
         let _pending_host_release = PendingTerminalHostRelease(surface.clone());
         let mut forgot_kept = false;
         let activated = match self.install_respawned_runtime(&plan, &surface) {
