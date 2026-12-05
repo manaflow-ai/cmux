@@ -306,6 +306,9 @@ public final class CloudSetup {
     public var loadCloudMachines: (@MainActor () async -> Void)?
     public var readClaudeMachineLogin: (@MainActor (String) async -> Bool)?
     public var readMachineLogin: (@MainActor (String, String) async -> Bool)?
+    /// A start card's Use my GitHub login (`cloud.useMyGitHubLogin` on in the person's own settings), answered with
+    /// whether it counts now; nil with no settings.
+    public var useMyGitHubLogin: (@MainActor () async -> Bool)?
 
     /// Live owner-only status for the machine the app or CLI is about to use.
     public func readyClaudeMachines(machine: String? = nil, environment: String? = nil, name: String? = nil) async -> [String] {

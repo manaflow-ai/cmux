@@ -575,6 +575,15 @@ extension AgentPaneModel {
         return AgentPaneReply.success()
     }
 
+    /// Turns `cloud.useMyGitHubLogin` on for a start card's Use my GitHub login, on its click: a setting only the
+    /// person sets, so never without one (an agent's write is refused too: SettingsSchema `agentRefusedKeys`).
+    /// Answers `{on}`: false when a team or device policy keeps it off, and the card says so instead of retrying.
+    func useMyGitHubLogin() async -> [String: Any] {
+        guard onCloudStartChat != nil, let onUseMyGitHubLogin else { return Self.unsupported("cloud.useMyGitHubLogin") }
+        guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+        return AgentPaneReply.success(["on": await onUseMyGitHubLogin()])
+    }
+
     /// Cloud launch support and credential readiness are independent. Only readiness can be unknown
     /// for an individual supported family.
     /// Only a new chat's page asks for this state.

@@ -781,6 +781,50 @@ test("a needs-GitHub start connects for its repository and retries by itself onc
   expect(retried).toBe(2);
 });
 
+// A needs-GitHub start that did not carry the person's own GitHub login offers Use my GitHub login: on its click the
+// opt-in turns on and the start goes again; a policy that keeps it off says so and nothing retries.
+test("a needs-GitHub start with the login not carried offers Use my GitHub login, which turns it on and retries", async () => {
+  const failed = { ...start, state: "failed" as const, retryable: true, code: "seed.needs_github" };
+  const github = createGitHubPicker(
+    async () => ({ state: "ready", repos_scope: "all" }),
+    () => () => undefined,
+  );
+  for (const githubLogin of [undefined, "carried", "none"] as const)
+    expect(
+      renderToStaticMarkup(
+        <CloudStartView
+          start={{ ...failed, ...(githubLogin ? { githubLogin } : {}) }}
+          onRetry={() => undefined}
+          githubStore={github}
+        />,
+      ),
+    ).not.toContain('data-action="use-my-github-login"');
+  let on = true;
+  let turnedOn = 0;
+  const container = installDom();
+  let retried = 0;
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <CloudStartView
+        start={{ ...failed, githubLogin: "not_carried" }}
+        onRetry={() => void retried++}
+        githubStore={github}
+        onUseMyGitHubLogin={async () => (turnedOn++, on)}
+      />,
+    );
+  });
+  const use = container.querySelector<HTMLButtonElement>('[data-action="use-my-github-login"]');
+  expect(use?.textContent).toBe("Use my GitHub login");
+  expect(use?.title).toBe("Cloud chats will use the GitHub login on this Mac. You can turn this off in Settings.");
+  await act(async () => use?.click());
+  expect([turnedOn, retried]).toEqual([1, 1]);
+  on = false;
+  await act(async () => use?.click());
+  expect([turnedOn, retried]).toEqual([2, 1]);
+  expect(container.querySelector("[data-use-my-github-login]")?.textContent).toBe("Your organization keeps this off.");
+});
+
 test("only a GitHub repository name reaches github.connect", () => {
   expect(githubFullName("manaflow-ai/cmuxterm-hq")).toBe("manaflow-ai/cmuxterm-hq");
   expect(githubFullName("github:acme/api")).toBe("acme/api");
@@ -952,7 +996,7 @@ test("the connection card offers the preserved send on This Mac", async () => {
     ),
   );
   const buttons = [...container.querySelectorAll("button")];
-  expect(buttons.map((button) => button.dataset.action)).toEqual(["addKey", "run-here", "dismiss"]);
+  expect(buttons.map((button) => button.dataset.action)).toEqual(["openSettings", "run-here", "dismiss"]);
   expect(buttons[1]?.textContent).toBe("Run on This Mac");
   expect(container.textContent).toContain(task);
   await act(async () => buttons[1]!.click());

@@ -352,7 +352,7 @@ extension CloudStartChat {
             let rows = keys.currentAgents.compactMap { row in row["agent"]?.stringValue.map { (agent: $0, set: row["set"]?.boolValue == true) } }
             return .init(personal: personal, organization: keys.loaded ? CloudSetup.Snapshot.organization(keys: rows) : nil)
         }
-        services.cloud.setup.gateway = { [weak services] in guard let services else { return nil }; return await gatewayServes(services) }
+        services.cloud.setup.gateway = { [weak services] in guard let services else { return nil }; return await gatewayServes(services) }; services.cloud.setup.useMyGitHubLogin = { [weak services] in guard let settings = services?.settings else { return false }; return await CloudNewWorkspaceSetting.turnOnUseMyGitHubLogin(settings) }
         services.cloud.agentCredentials.readCredentialConnections = { [weak services] in
             let host = services?.agentTabs.host as? AcpmuxHost
             return await host?.readyCloudCredentialConnections()

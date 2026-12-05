@@ -38,6 +38,7 @@ import {
 } from "./cloudPlans";
 import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlanSubscribe";
 import { useGitHubPicker, type GitHubPickerStore, gitHubPickerStore, githubFullName } from "./githubRepos";
+import { postNative } from "./native";
 import "./cloudStart.css";
 import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "./cloudStartViewModel";
 import { CLOUD_SIGN_IN_ANSWERS } from "./cloudSignIn";
@@ -572,6 +573,58 @@ function ConnectGitHubAction({
   );
 }
 
+/// A `seed.needs_github` start that did not carry the person's own GitHub login (the opt-in is off): Use my GitHub login
+/// turns `cloud.useMyGitHubLogin` on in their settings, on this click (`cloud.useMyGitHubLogin`), and the start goes again
+/// with the Mac's `gh` login on the machine. A policy that keeps it off says so, and nothing retries.
+function UseMyGitHubLoginAction({
+  onOn,
+  turnOn = () => postNative<{ on?: unknown }>("cloud.useMyGitHubLogin").then((value) => value?.on === true),
+}: {
+  onOn: () => void;
+  turnOn?: () => Promise<boolean>;
+}) {
+  const t = useT();
+  const [state, setState] = useState<"idle" | "busy" | "off" | "failed">("idle");
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const use = () => {
+    if (state === "busy") return;
+    setState("busy");
+    turnOn().then(
+      (on) => {
+        if (!mounted.current) return;
+        setState(on ? "idle" : "off");
+        if (on) onOn();
+      },
+      () => mounted.current && setState("failed"),
+    );
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="acpmux-cloud-ask__button"
+        data-action="use-my-github-login"
+        title={t("cloudStart.useMyGitHubLoginHint")}
+        disabled={state === "busy"}
+        onClick={use}
+      >
+        {t("cloudStart.useMyGitHubLogin")}
+      </button>
+      {(state === "off" || state === "failed") && (
+        <output className="acpmux-cloud-start__status" data-use-my-github-login={state}>
+          {t(state === "off" ? "cloudStart.useMyGitHubLoginOff" : "cloudStart.useMyGitHubLoginFailed")}
+        </output>
+      )}
+    </>
+  );
+}
+
 /// A failed start's way on when it has no recovery of its own (cloudStartProgress `cloudStartWayOn`): each button only
 /// where App passes its handler, the first filled. Never Retry for a refusal that fails the same way again.
 function WayOnActions({
@@ -654,6 +707,7 @@ export function CloudStartView({
   onSetUpDismiss,
   onOpenNewCloudChat,
   githubStore,
+  onUseMyGitHubLogin,
   planStore,
   planTeamLook = "notice",
   setupStepsLook = "rail",
@@ -690,6 +744,8 @@ export function CloudStartView({
   onOpenNewCloudChat?: () => void;
   /// The GitHub connection Connect GitHub uses (`seed.needs_github`); the page's own when absent (galleries and tests pass theirs).
   githubStore?: GitHubPickerStore;
+  /// Use my GitHub login's call (`cloud.useMyGitHubLogin`, answering whether the opt-in counts now); the host's when absent.
+  onUseMyGitHubLogin?: () => Promise<boolean>;
   /// The pricing card's Subscribe and its wait for the plan (cloudPlanSubscribe.ts); the page's own when absent.
   planStore?: CloudPlanSubscribeStore;
   /// The plan-in-a-team look (galleries compare them); the pane draws `notice`.
@@ -1119,6 +1175,9 @@ export function CloudStartView({
               {...(start.repository ? { repository: start.repository } : {})}
               {...(start.retryable && onRetry ? { onConnected: onRetry } : {})}
             />
+          )}
+          {needsGitHub && start.githubLogin === "not_carried" && start.retryable && onRetry && (
+            <UseMyGitHubLoginAction onOn={onRetry} {...(onUseMyGitHubLogin ? { turnOn: onUseMyGitHubLogin } : {})} />
           )}
           {start.retryable && onRetry && (
             <button

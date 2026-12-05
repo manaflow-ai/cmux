@@ -328,6 +328,7 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
             }
         case "cloud.setupState": self = .cloudPickerSetupState
+        case "cloud.useMyGitHubLogin": self = .cloudUseMyGitHubLogin
         case "cloud.startChat": self = AgentPaneCloudStart(params: params).map(Self.cloudStartChat) ?? .unsupported(method)
         case "cloud.repickChat": self = AgentPaneCloudRepick(params: params).map(Self.cloudRepickChat) ?? .unsupported(method)
         case "cloud.answerStart": self = AgentPaneCloudAnswer(params: params).map(Self.cloudAnswerStart) ?? .unsupported(method)
