@@ -431,7 +431,7 @@ impl Drop for ReaperClaim<'_> {
     }
 }
 
-/// The spawn env a pool key hashes: all of it but the sr2 person mark (`sr2_priority::mark`),
+/// The spawn env a pool key hashes: all of it but the gw person mark (`gateway_priority::mark`),
 /// which says who made the chat, not what the agent runs. Every entry starts as the person's
 /// (`pool_spec_in`), and only the person's chats take a pooled Claude Code, the one harness the
 /// mark changes (`lifecycle.rs` `shaped`). Hashed whole, a chat whose creator was not drafted
@@ -678,7 +678,7 @@ impl Hub {
         if r.profile.kind == crate::config::HarnessKind::ClaudeStdio || family == "claude" {
             draft.session_env = shape.claude_auth.clone();
         }
-        // Pooled entries start as a person's chat (`sr2_priority::mark`, `key_env`).
+        // Pooled entries start as a person's chat (`gateway_priority::mark`, `key_env`).
         draft.created_by = Some(crate::store::CreatedBy {
             kind: crate::store::CreatorKind::Person,
             workspace: shape.workspace_id.clone(),

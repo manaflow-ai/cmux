@@ -42,9 +42,18 @@ fn actions(rule: &str, name: &str) -> Vec<Value> {
     // profile unless `--harness` names another. `session restart` keeps the launch settings.
     let rotate = |extra: &str| format!("sessions rotate {name}{extra}");
     match rule {
-        // The successor runs on the capped profile (claude-sr2, its sr2 `--autocompact`).
+        // The successor runs on the deployment's capped profile (`Gateway::capped_harness`, its
+        // launcher's `--autocompact`); with none named, on the same profile.
         NO_AUTOCOMPACT_CAP => {
-            vec![step("Rotate onto a capped profile", rotate(" --harness claude-sr2"), None)]
+            let capped = crate::model_gateway::get().capped_harness.as_deref();
+            match capped.map(str::trim).filter(|h| !h.is_empty()) {
+                Some(h) => vec![step(
+                    "Rotate onto a capped profile",
+                    rotate(&format!(" --harness {h}")),
+                    None,
+                )],
+                None => vec![step("rotate to a fresh session", rotate(""), None)],
+            }
         }
         // Claude Code's own `/compact`, sent as a prompt (`claude_stdio`: it ends its prompt).
         CONTEXT_TOKENS => vec![

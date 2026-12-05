@@ -459,8 +459,8 @@ fn own_dir(dir: &Path, uid: u32) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 mod accounts;
-#[path = "fleet/remote_sandbox_sr2.rs"]
-mod sr2; // fleet-only-ok: reached only when the person's own harness is the sr2 launcher, as subrouter_plan is for `sr claude proxy`; it runs Claude Code where sr2 hangs
+#[path = "fleet/remote_sandbox_gateway.rs"]
+mod gateway; // fleet-only-ok: reached only when the person's own harness is a model gateway's launcher, as subrouter_plan is for `sr claude proxy`; it runs Claude Code where the launcher hangs
 
 /// Ok when no one but `uid` can write `path` or any folder above it up to
 /// `boundary` (a sticky `boundary` such as `/tmp` excepted when
@@ -900,7 +900,7 @@ fn linux_keeper_args_with_exe(
         }
         out.extend(["--api-port".into(), port.to_string(), "--api-loopback-v4".into()]);
     }
-    // A router on another host (a cloud VM's sr2 :4016): open that port as the
+    // A router on another host (a cloud VM's model gateway): open that port as the
     // macOS profile does; 80 and 443 are open already.
     if let Some((port, false)) = bound.api_port.filter(|(p, _)| !matches!(p, 80 | 443)) {
         out.extend(["--api-remote-port".into(), port.to_string()]);
@@ -1425,9 +1425,9 @@ impl Hub {
             let (program, args, routed) =
                 subrouter_plan(profile, plan.args, claude, route).map_err(refused)?;
             (crate::claude_stdio::SpawnPlan { program, args }, routed)
-        } else if sr2::is_sr2(&profile.argv) {
-            // fleet-only-ok: only an sr2 harness
-            // fleet-only-ok: sr2 blocks before its main in the sandbox (`fleet/remote_sandbox_sr2.rs`).
+        } else if gateway::is_gateway(&profile.argv) {
+            // fleet-only-ok: only a gateway launcher's harness
+            // fleet-only-ok: the launcher blocks before its main in the sandbox (`fleet/remote_sandbox_gateway.rs`).
             let claude = self
                 .config
                 .read()
@@ -1435,11 +1435,11 @@ impl Hub {
                 .harnesses
                 .get("claude")
                 .filter(|c| c.kind == crate::config::HarnessKind::ClaudeStdio)
-                // fleet-only-ok: still the sr2 branch; a `claude` profile that runs sr2 (behind a wrapper too) names no Claude Code.
-                .filter(|c| !sr2::is_sr2(&c.argv))
+                // fleet-only-ok: still the gateway branch; a `claude` profile that runs the launcher (behind a wrapper too) names no Claude Code.
+                .filter(|c| !gateway::is_gateway(&c.argv))
                 .and_then(|c| c.argv.first().cloned());
-            let route = sr2::route(profile); // fleet-only-ok: see the branch above
-            let (program, args, routed) = sr2::sr2_plan(profile, plan.args, claude, route)
+            let route = gateway::route(profile); // fleet-only-ok: see the branch above
+            let (program, args, routed) = gateway::gateway_plan(profile, plan.args, claude, route)
                 .map_err(|why| {
                     self.append(session, "mux", "remote_sandbox", json!({"refused": why}));
                     refused(Refused::Start(why))
@@ -1448,7 +1448,7 @@ impl Hub {
                 session,
                 "mux",
                 "remote_sandbox",
-                json!({"sr2": "claude on the sr2 gateway", "program": program}), // fleet-only-ok: see the branch above
+                json!({"gateway": "claude on the model gateway", "program": program}), // fleet-only-ok: see the branch above
             );
             (crate::claude_stdio::SpawnPlan { program, args }, routed)
         } else {

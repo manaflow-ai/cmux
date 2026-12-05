@@ -6,8 +6,8 @@
 //! An agent chat starts with its profile's command line, so a profile that names
 //! `--autocompact N` (157125 on Leo's machines) compacts there; one that names none gets the
 //! window the cmux settings name, if any ([`crate::harness_limits::claude_autocompact_window`]).
-//! A terminal's `claude` read neither: it got the window only, and under `sr2 claude` not even that, because sr2
-//! prepends its own `--autocompact`, drawn from 380k-420k per launch, and the window yields to
+//! A terminal's `claude` read neither: it got the window only, and under a gateway launcher not
+//! even that, because the launcher prepends its own `--autocompact`, drawn from 380k-420k per launch, and the window yields to
 //! any `--autocompact`. Such a session then re-read about 250k tokens a turn and
 //! compacted only near 386k.
 //!
@@ -66,11 +66,12 @@ fn last_autocompact(argv: &[String]) -> Option<String> {
 }
 
 /// Where in a terminal launch's arguments a launcher, not the person, put an `--autocompact`
-/// value: `sr2 claude` starts Claude with `[--session-id ID] --autocompact N --settings
-/// DIR/settings.json ARGS`, where `DIR` also holds the hook socket it names in
-/// `SR2_CLAUDE2_HOOK_SOCKET`. The index is the value's.
+/// value: a gateway launcher starts Claude with `[--session-id ID] --autocompact N --settings
+/// DIR/settings.json ARGS`, where `DIR` also holds the hook socket it names in the
+/// deployment's `Gateway::hook_socket_env`. The index is the value's.
 pub fn launcher_draw(args: &[String], getenv: impl Fn(&str) -> Option<String>) -> Option<usize> {
-    let socket = getenv("SR2_CLAUDE2_HOOK_SOCKET")?;
+    let env = crate::model_gateway::get().hook_socket_env.as_deref().filter(|e| !e.is_empty())?;
+    let socket = getenv(env)?;
     let dir = Path::new(&socket).parent()?;
     let start = if args.first().is_some_and(|a| a == "--session-id") { 2 } else { 0 };
     let shape = args.get(start).is_some_and(|a| a == "--autocompact")

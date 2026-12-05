@@ -3,7 +3,7 @@
 //! a reserved share of accounts and call slots for the chats Leo talks to
 //! ("I can't even talk to the GUI chats right now because of alleged
 //! overload", 2026-11-23). Interactive: a chat the person made (the app, the
-//! phone) and a coordinator (`claude-sr2-coord`, `interim-coord`, any name
+//! phone) and a coordinator (`claude-gw-coord`, `interim-coord`, any name
 //! ending in `-coord`, or `-coord-old`), and a priority lane: a dictator (a
 //! name containing `dictator`, e.g. `ci-217x-dictator`, whose merges stalled
 //! 14:27Z-17:01Z on 2026-11-23 gateway 503s) or an ask lane (a name starting
@@ -17,7 +17,7 @@
 //! lines already there. A value a profile or login set itself wins.
 //!
 //! Only a request that goes through a gateway carries the header ([`via_gateway`]): a base
-//! URL that is not Anthropic's own API, or the sr/sr2 launcher. A plain Claude Code chat on
+//! URL that is not Anthropic's own API, or the sr/gw launcher. A plain Claude Code chat on
 //! a person's own login sends nothing; until 2026-11-26 every Claude chat of every user sent
 //! it (Leo, 2026-11-26: "identify all the weird opinoinated fleet things we shipped into the
 //! app and remove them").
@@ -129,7 +129,7 @@ pub fn set(env: &mut std::collections::BTreeMap<String, String>, name: &str, for
 
 /// Whether a launch whose final env is `get` reaches a gateway that reads the header: its
 /// `ANTHROPIC_BASE_URL` names a host other than Anthropic's API, or `launcher` (the program
-/// is the sr or sr2 launcher, which adds its own gateway). A direct Anthropic request, the
+/// is the sr or a gateway launcher, which adds its own gateway). A direct Anthropic request, the
 /// default for anyone not on our gateways, is not one.
 pub fn via_gateway(get: impl Fn(&str) -> Option<String>, launcher: bool) -> bool {
     if launcher {

@@ -92,7 +92,7 @@ async fn a_claude_with_no_sign_in_gets_the_model_plane_pair() {
     assert_eq!(pair(&m, &[], false).await, None);
 }
 
-/// The 2026-11-25 cloud-claude-matrix sr2 rows ("Claude is not signed in here ... no model
+/// The 2026-11-25 cloud-claude-matrix gateway rows ("Claude is not signed in here ... no model
 /// route"): the per-home model-plane file kept only the OpenAI pair, so it hid the image's
 /// origin and every Claude with no sign-in launched in own mode with no login.
 #[tokio::test]
@@ -300,7 +300,7 @@ fn team_mode_clears_personal_credentials_and_keeps_a_routes_list() {
 }
 
 /// A person's Cloud chat in team mode carries the priority the hub gave it at spawn: the team's
-/// sr2 pool held a call without one as a lane's, 60 s on a spent pool, then 503 (cloud-journey-prod
+/// gateway held a call without one as a lane's, 60 s on a spent pool, then 503 (cloud-journey-prod
 /// run 46297436549). A personal header still never goes.
 #[test]
 fn team_mode_keeps_the_spawn_priority_line() {

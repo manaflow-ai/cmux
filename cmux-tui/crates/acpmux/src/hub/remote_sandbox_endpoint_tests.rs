@@ -488,7 +488,7 @@ fn linux_wrap_uses_keeper_and_fixed_proxy_shape() {
 }
 
 /// A cloud VM's Claude reaches its router on another tailnet host and a
-/// port other than 80/443 (sr2 :4016). macOS opens that port in Seatbelt;
+/// port other than 80/443 (a gateway on :4016). macOS opens that port in Seatbelt;
 /// the Linux keeper must open it too, or every request 403s inside the
 /// sandbox ("destination denied by network policy").
 #[cfg(target_os = "linux")]

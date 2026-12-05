@@ -329,14 +329,14 @@ fn discovery_gives_claude_no_automatic_fallback() {
     assert!(cfg.defaults.get("claude").is_none_or(|d| d.prefer.is_empty()));
 }
 
-/// Every Claude Code profile reads Claude's store, whatever family it declares (`claude-sr2`),
+/// Every Claude Code profile reads Claude's store, whatever family it declares (`claude-gw`),
 /// so adopt finds its chats there; other profiles keep their family.
 #[test]
 fn a_claude_code_profile_of_its_own_family_reads_the_claude_store() {
-    let mut sr2 = prof(HarnessKind::ClaudeStdio, &["sr2", "claude2"]);
-    sr2.family = Some("claude-sr2".into());
-    assert_eq!(derive_family("claude-sr2", &sr2), "claude-sr2");
-    assert_eq!(store_family("claude-sr2", &sr2), "claude");
+    let mut gw = prof(HarnessKind::ClaudeStdio, &["gw", "claude2"]);
+    gw.family = Some("claude-gw".into());
+    assert_eq!(derive_family("claude-gw", &gw), "claude-gw");
+    assert_eq!(store_family("claude-gw", &gw), "claude");
     assert_eq!(store_family("claude", &prof(HarnessKind::ClaudeStdio, &["claude"])), "claude");
     let codex = prof(HarnessKind::Acp, &["codex-acp"]);
     assert_eq!(store_family("codex", &codex), "codex");

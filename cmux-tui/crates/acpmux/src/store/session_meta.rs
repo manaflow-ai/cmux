@@ -883,7 +883,7 @@ impl SessionMeta {
     ///
     /// Another ACP harness's input (Codex's, Gemini's) counts the cache's reads in it. A record
     /// that never started its agent says nothing of either, and is read by its names: a harness
-    /// named `claude…`, a Claude leaf family (`claude-sr2`), or the `cmux` router's profile
+    /// named `claude…`, a Claude leaf family (`claude-gw`), or the `cmux` router's profile
     /// (family `claude`). Plain family `claude` alone is not one, as opencode on a Claude model
     /// is filed under it with its own usage.
     pub fn input_excludes_cache(&self) -> bool {

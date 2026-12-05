@@ -6,7 +6,7 @@
 //! [`STORM_MS`] it answers a share of the calls to the big model `529 overloaded_error`, with
 //! `Retry-After` and `X-Subrouter-Alternate` (`account` when the gateway's reserved interactive
 //! share could take the call elsewhere, `none` when nothing could), then recovers. The share
-//! follows the call's `X-Subrouter-Priority`, as the SR2 gateway's reserve does: [`PCT_BACKGROUND`]
+//! follows the call's `X-Subrouter-Priority`, as the model gateway's reserve does: [`PCT_BACKGROUND`]
 //! of the background calls, [`PCT_INTERACTIVE`] of the interactive ones. A call to the fallback
 //! model (Sonnet) is not refused: the provider's overload is per model.
 //!
@@ -41,7 +41,7 @@ const DELAYS_MS: [u64; 3] = [10_000 / SCALE, 60_000 / SCALE, 300_000 / SCALE];
 /// Chats in the storm; the first [`INTERACTIVE`] names are interactive.
 const SESSIONS: usize = 24;
 const INTERACTIVE: [&str; 6] =
-    ["claude-sr2-coord", "web-coord", "interim-coord", "ci-217x-dictator", "ask-gui", "ask-ios"];
+    ["claude-gw-coord", "web-coord", "interim-coord", "ci-217x-dictator", "ask-gui", "ask-ios"];
 /// The share of calls to the big model the storm refuses, per priority (percent).
 const PCT_BACKGROUND: u64 = 90;
 const PCT_INTERACTIVE: u64 = 50;

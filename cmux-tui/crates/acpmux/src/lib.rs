@@ -148,6 +148,8 @@ pub mod forum_mcp;
 pub mod frame_compress;
 /// The always-on frame tally of the visible chat (`_acpmux/perf {op:"frames"}`).
 pub mod frame_tally;
+pub mod gateway_labels;
+pub mod gateway_priority;
 pub mod gauges;
 pub mod generic_goal;
 pub mod git_state;
@@ -172,6 +174,7 @@ pub mod journal_replay;
 pub(crate) mod kept_credential;
 pub mod key_check;
 pub mod memory_follow;
+pub mod model_gateway;
 pub mod model_router;
 pub mod parked_wait;
 pub(crate) mod pause_quiet;
@@ -474,8 +477,6 @@ pub mod scorecard_replay;
 mod single_shot_list_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 mod source_scan_smoke;
-pub mod sr2_cost_labels;
-pub mod sr2_priority;
 pub mod ssh_config_hosts;
 pub(crate) mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
