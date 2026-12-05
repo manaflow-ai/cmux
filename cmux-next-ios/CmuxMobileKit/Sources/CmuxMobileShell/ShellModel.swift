@@ -687,6 +687,8 @@ final class ShellModel {
         // and can't make a second workspace.
         let notice = creator.failureNotice(placeholder.id, macName: mac)
             ?? WorkspaceCreationNotice(title: WorkspaceCreationNotice.failedTitle(mac: mac))
+        // retry-prompt-ok: the create already sent itself again for up to a minute; a Retry makes a workspace and
+        // starts a chat on the Mac, which the person may no longer want, so it is theirs to choose.
         let retry = notice.offersRetry ? CmuxMobileToast.Action(String(localized: "Retry")) { [weak self] in
             self?.retryWorkspaceCreation(placeholder.id)
         } : nil

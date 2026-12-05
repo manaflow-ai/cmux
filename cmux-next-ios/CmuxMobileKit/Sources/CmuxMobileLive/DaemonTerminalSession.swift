@@ -1955,6 +1955,14 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// The oldest `send` written and not answered since (the last answer
     /// moves it), nil with none in flight.
     private var inputUnansweredSince: ContinuousClock.Instant?
+    /// The oldest lease renewal (`resize-surface`) sent and not answered, nil with none.
+    private var leaseUnansweredSince: ContinuousClock.Instant?
+    /// Lease renewals sent on this channel and not answered yet.
+    private var leaseInFlight = 0
+    /// The oldest key or lease renewal the Mac has not answered yet.
+    private var unansweredSince: ContinuousClock.Instant? {
+        [inputUnansweredSince, leaseUnansweredSince].compactMap { $0 }.min()
+    }
     /// The liveness check is running (tests).
     var livenessArmed: Bool { liveness != nil }
 
@@ -2009,10 +2017,10 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     // Output proves the Mac-to-phone direction only: a key still
                     // unanswered keeps its own clock (a broken uplink under a
                     // streaming terminal).
-                    if self.inputUnansweredSince == nil { provenAt = at }
+                    if self.unansweredSince == nil { provenAt = at }
                 }
-                let stalled = self.inputUnansweredSince.map { at - max($0, provenAt) >= self.livenessSendWait } ?? false
-                let quiet = self.inputUnansweredSince == nil && at - provenAt >= self.livenessQuietWait
+                let stalled = self.unansweredSince.map { at - max($0, provenAt) >= self.livenessSendWait } ?? false
+                let quiet = self.unansweredSince == nil && at - provenAt >= self.livenessQuietWait
                 guard stalled || quiet else { continue }
                 let timeout = self.livenessPingTimeout
                 let answered = (try? await Self.within(timeout) {
@@ -2120,6 +2128,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private func stopLeaseRefresh() {
         leaseTask?.cancel()
         leaseTask = nil
+        leaseInFlight = 0
+        leaseUnansweredSince = nil
     }
 
     /// Sent at once, not behind the outbox: a request there waits for the
@@ -2130,9 +2140,20 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         guard attached, replacing == nil, claimsSize, sizeClaimed, let client, let size = lastSize else { return }
         guard !outbox.contains(where: { if case .size = $0 { true } else { false } }) else { return }
         let surface = surface
+        // An unanswered renewal starts the liveness check's clock as an unanswered key does:
+        // its answer rides behind this terminal's output, so a renewal still unanswered means
+        // the screen is that far behind the Mac (or the uplink broke). The check then pings
+        // and attaches again, which skips the stale backlog and keeps the claim (T12).
+        leaseInFlight += 1
+        if leaseUnansweredSince == nil { leaseUnansweredSince = .now }
         Task { [weak self] in
-            guard let reply = try? await client.request("resize-surface", params: ["surface": surface, "cols": size.columns, "rows": size.rows]),
-                  Self.claimSuperseded(reply), let self, self.client === client, self.attached, !self.resyncAfterClose else { return }
+            let reply = try? await client.request("resize-surface", params: ["surface": surface, "cols": size.columns, "rows": size.rows])
+            if let self, self.client === client, self.leaseInFlight > 0 {
+                // Answers come in order: the next one in flight is the oldest now.
+                self.leaseInFlight -= 1
+                self.leaseUnansweredSince = self.leaseInFlight == 0 ? nil : .now
+            }
+            guard let reply, Self.claimSuperseded(reply), let self, self.client === client, self.attached, !self.resyncAfterClose else { return }
             // The daemon retired this attach (its stream fell behind) and no longer
             // renews the lease for it: attach again before the lease runs out.
             log.notice("surface \(surface, privacy: .public): lease refresh superseded: attaching again")

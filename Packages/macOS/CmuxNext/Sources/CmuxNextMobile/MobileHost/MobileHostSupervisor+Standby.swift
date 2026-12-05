@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 extension MobileHostSupervisor {
     /// Starting cmux from a phone (`mobile.startFromPhone`, with iPhone connections on and an account

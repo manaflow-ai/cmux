@@ -2,8 +2,10 @@
 import SwiftUI
 import UIKit
 
-/// DEBUG, `-cmux-edge-probe`: what UIKit draws for the scroll edge effects on screen, as an invisible
-/// element `edge.probe` whose accessibility value UI tests read (TopScrollEdgeAuditUITests).
+/// DEBUG, `-cmux-scroll-edge-probe`: what UIKit draws for the scroll edge effects on screen, as an
+/// invisible element `scroll.edge.probe` whose accessibility value UI tests read
+/// (TopScrollEdgeAuditUITests). Not `EdgeSwipeProbe` (`-cmux-edge-probe`, `edge.probe`), which reads
+/// a page's back swipe.
 ///
 /// One line per item, `;`-separated fields, every frame in window points:
 /// - `scroll`: each visible scroll view taller than 80 pt: its class, frame, offset, top inset, and
@@ -16,7 +18,7 @@ import UIKit
 ///
 /// A tap on it hides every top edge effect on screen; the next tap shows them again.
 public final class ScrollEdgeProbe: UIView {
-    public static let enabled = CommandLine.arguments.contains("-cmux-edge-probe")
+    public static let enabled = CommandLine.arguments.contains("-cmux-scroll-edge-probe")
 
     static func install(in window: UIWindow?) {
         guard enabled, let window, !window.subviews.contains(where: { $0 is ScrollEdgeProbe }) else { return }
@@ -24,8 +26,8 @@ public final class ScrollEdgeProbe: UIView {
         let probe = ScrollEdgeProbe(frame: CGRect(x: 60, y: window.bounds.midY, width: 4, height: 4))
         probe.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin]
         probe.isAccessibilityElement = true
-        probe.accessibilityIdentifier = "edge.probe"
-        probe.accessibilityLabel = "Edge probe"
+        probe.accessibilityIdentifier = "scroll.edge.probe"
+        probe.accessibilityLabel = "Scroll edge probe"
         probe.accessibilityTraits = .button
         probe.addGestureRecognizer(UITapGestureRecognizer(target: probe, action: #selector(toggle)))
         window.addSubview(probe)
