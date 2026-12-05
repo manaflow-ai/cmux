@@ -3001,7 +3001,13 @@ export class MockSettingsProvider {
   }
 
   private list(section: string | undefined): ListRow[] {
-    return schema.rows.filter((row) => !section || row.section === section).map((row) => this.row(row.key));
+    // The app's host lists every setting it knows, page-hidden ones too (SettingsController+PageRows.swift), so a
+    // page-hidden key the file sets reaches the page.
+    const hidden = [...this.values.keys()].filter((key) => hostRowsByKey.has(key) && !rowsByKey.has(key));
+    return [
+      ...schema.rows.filter((row) => !section || row.section === section).map((row) => this.row(row.key)),
+      ...hidden.filter((key) => !section || hostRowsByKey.get(key)!.section === section).map((key) => this.row(key)),
+    ];
   }
 
   private snapshot(): SnapshotResult {
@@ -3024,7 +3030,7 @@ export class MockSettingsProvider {
   }
 
   private row(key: string): ListRow {
-    const row = rowsByKey.get(key)!;
+    const row = hostRowsByKey.get(key)!;
     const managed = this.managed.get(key);
     return {
       key,

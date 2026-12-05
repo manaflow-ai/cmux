@@ -84,8 +84,26 @@ let accountSignedIn: boolean | undefined;
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
+/// The host the machine list asks: the app's own, or the one routed in front of it (Cloud v2's,
+/// cloudV2Machines.ts `cloudV2MachinesCall`, which App.tsx routes here and which passes every call through
+/// while Cloud v2 is off).
+let routedHost: Call | undefined;
+
+/// Routes every `cloudMachine.*` call of the page through `call` (undefined: the app's own host again).
+export function routeCloudMachines(call: Call | undefined): void {
+  routedHost = call;
+}
+
+/// The page's host for `cloudMachine.*` calls, for a caller that makes its own (the chat menu's rows).
+export const cloudMachinesHost: Call = (method, params) => (routedHost ?? postNative)(method, params);
+
 /// A row id no acpmux peer name takes (`cloud-machine:` and the machine's id).
 const ROW_PREFIX = "cloud-machine:";
+
+/// The machine list's row id of the account machine `id`.
+export function cloudMachineRowId(id: string): string {
+  return ROW_PREFIX + id;
+}
 const MAX_ROWS = 200;
 
 /// The rows of a `cloudMachine.list` reply; none unless the app holds the signed-in account's list.
@@ -311,14 +329,14 @@ function publishAccount(next: boolean | undefined): void {
 /// Reads the app's list again. A read the app refused clears both snapshots: the previous
 /// account's machines and signed-in state cannot be trusted after it. With no app to ask (outside
 /// the app, or while its bridge reconnects: `native.not_connected`) the list is left as it was.
-export function refreshCloudMachines(call: Call = postNative): Promise<void> {
+export function refreshCloudMachines(call: Call = cloudMachinesHost): Promise<void> {
   return inFlight ?? track(readList(call, false));
 }
 
 /// The plan as the server says it now (`cloudMachine.list {fresh: true}`: the app reads the plan again, past the
 /// minute it keeps an active one), published as any list read is. A Send the last plan would hold, and the pricing
 /// card's read back from checkout, ask this. A refused read, or no app to ask, is `unknown`: it never holds a send.
-export function readCloudPlanFresh(call: Call = postNative): Promise<CloudPlanView> {
+export function readCloudPlanFresh(call: Call = cloudMachinesHost): Promise<CloudPlanView> {
   const read = readList(call, true);
   void track(read);
   return read;
@@ -427,7 +445,7 @@ export const CLOUD_TEAM_CHANGE_EVENT = "cmux-cloud-team-change";
 
 /// Reads the list again on each team change, so the Cloud row and face name the new team at once.
 /// A read already in flight may carry the old team: it is dropped for a fresh one.
-export function followCloudTeamChange(call: Call = postNative, target: EventTarget = window): () => void {
+export function followCloudTeamChange(call: Call = cloudMachinesHost, target: EventTarget = window): () => void {
   const changed = () => {
     generation += 1;
     inFlight = undefined;
@@ -444,7 +462,7 @@ if (typeof window !== "undefined") followCloudTeamChange();
 
 /// Resumes or opens the machine (one click: the app checks the gesture and the machine), then
 /// reads the list again so its new stage shows; a resume shows as starting at once.
-export function runCloudMachine(machine: CloudMachine, call: Call = postNative): Promise<void> {
+export function runCloudMachine(machine: CloudMachine, call: Call = cloudMachinesHost): Promise<void> {
   const method = cloudMachineAction(machine) === "resume" ? "cloudMachine.resume" : "cloudMachine.open";
   // A resume shows at once: the paused row reads Starting… while the app wakes the machine, not
   // Paused · Resume until the next read (a second pick would ask again).
@@ -473,7 +491,10 @@ export type FreshCloudPick = { state: "fresh"; machine: CloudMachine } | { state
 /// A pick of a row from the kept list (lastSeenAt set) never acts on it: one fresh read first
 /// (`{fresh: true}`: the app waits for the server rather than answering the kept list again), then
 /// the machine as that read lists it.
-export async function freshCloudMachine(machine: CloudMachine, call: Call = postNative): Promise<FreshCloudPick> {
+export async function freshCloudMachine(
+  machine: CloudMachine,
+  call: Call = cloudMachinesHost,
+): Promise<FreshCloudPick> {
   await readCloudPlanFresh(call);
   if (lastSeenAt !== undefined) return { state: "unreachable" };
   const listed = machines.find((candidate) => candidate.id === machine.id);
@@ -482,7 +503,7 @@ export async function freshCloudMachine(machine: CloudMachine, call: Call = post
 
 /// Retry over the kept list: one fresh read, resolved once the app answered it (the server's list, or the
 /// kept one again when cmux Cloud is still unreachable).
-export async function retryCloudMachines(call: Call = postNative): Promise<void> {
+export async function retryCloudMachines(call: Call = cloudMachinesHost): Promise<void> {
   await readCloudPlanFresh(call);
 }
 
@@ -498,7 +519,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /// Reads the list until `machine` (as it was when picked) shows another stage, or is gone.
 export async function readUntilMoved(
   machine: CloudMachine,
-  call: Call = postNative,
+  call: Call = cloudMachinesHost,
   wait: (ms: number) => Promise<void> = pause,
 ): Promise<void> {
   // A read already in flight was asked before the action.
