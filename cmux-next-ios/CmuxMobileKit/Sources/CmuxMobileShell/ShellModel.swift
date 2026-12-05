@@ -87,6 +87,7 @@ final class ShellModel {
     /// `comparisonTypeMismatch` when the nested stack joins this path.
     var workspacesPath: [Workspace] = [] {
         didSet {
+            workspacesStackShown.formIntersection(workspacesPath.map(\.id))
             updateInteractiveOpen()
             updateShownMacs()
         }
@@ -99,9 +100,17 @@ final class ShellModel {
     var workspacesSplit = false {
         didSet {
             guard workspacesSplit != oldValue else { return }
+            // The stack is gone; the next one (the next fold) starts having shown nothing.
+            if workspacesSplit { workspacesStackShown.removeAll() }
             updateInteractiveOpen()
         }
     }
+    /// The open workspace pages the phone layout's stack has put on screen, by ID: from a page's
+    /// first appearance until it leaves the path (``workspacesStackShowed(_:)``).
+    @ObservationIgnored private var workspacesStackShown: Set<String> = []
+    /// The stack reads it, so a write it refuses (``workspacesStackWrote(_:)``) hands it the path
+    /// again.
+    private(set) var workspacesStackSync = 0
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
 
@@ -794,6 +803,31 @@ final class ShellModel {
     /// follows the layout an update later.
     func showsTabBar(on tab: RootTab, layout: CmuxMobileLayoutClass) -> Bool {
         tab == .settings || depth(of: tab, split: layout == .wide) == 0
+    }
+
+    /// A workspace page in the phone layout's stack appeared. It counts as shown until it leaves
+    /// the path, not only while it is on screen: a back swipe takes the page off screen before
+    /// SwiftUI writes the shorter path.
+    func workspacesStackShowed(_ id: String) {
+        guard workspacesPath.contains(where: { $0.id == id }) else { return }
+        workspacesStackShown.insert(id)
+    }
+
+    /// The phone layout's stack writes its path here: a back tap or swipe, or the back button's
+    /// menu. The app's own opens and closes set ``workspacesPath`` directly. The person can only
+    /// go back from the page on screen, so a write that drops a top page the stack never showed
+    /// is refused, and the stack is handed the path again. iPhone Duo's fold builds that stack
+    /// with the open workspace already pushed, inside the window's turn. When the turn laid the
+    /// new stack out with only the list in it, before SwiftUI pushed the page, SwiftUI wrote an
+    /// empty path, and the fold ended on the list (about 1 fold in 10).
+    func workspacesStackWrote(_ path: [Workspace]) {
+        if path.count < workspacesPath.count, let top = workspacesPath.last,
+           !workspacesStackShown.contains(top.id) {
+            shellLog.info("the Workspaces stack dropped a page it never showed; kept")
+            workspacesStackSync += 1
+            return
+        }
+        workspacesPath = path
     }
 
     /// The drawer pan only opens from a tab root (stack depth 1).

@@ -73,6 +73,52 @@ import UIKit
         #expect(shell.showsTabBar(on: .workspaces, layout: .wide))
     }
 
+    /// The phone layout's stack never drops a page it has not shown. iPhone Duo's fold builds it
+    /// with the open workspace pushed, and SwiftUI sometimes wrote an empty path before the page
+    /// was ever on screen (about 1 fold in 10). That write is refused and the stack is handed the
+    /// path again. Once the page has shown, going back closes it as before.
+    @Test func theStackNeverDropsAPageItHasNotShown() throws {
+        let shell = makeShell()
+        shell.workspacesSplit = true
+        try openWorkspace(shell)
+        let open = shell.workspacesPath
+        shell.workspacesSplit = false
+        let sync = shell.workspacesStackSync
+        shell.workspacesStackWrote([])
+        #expect(shell.workspacesPath == open, "the fold's stack never showed the page: it stays open")
+        #expect(shell.workspacesStackSync == sync + 1, "the stack is handed the path again")
+        shell.workspacesStackShowed(open[0].id)
+        shell.workspacesStackWrote([])
+        #expect(shell.workspacesPath.isEmpty, "shown, going back closes it")
+    }
+
+    /// On an iPhone a page shows as it is pushed. Going back from it closes it, and going back to
+    /// the list from a page pushed over another closes both, though the one under was never seen.
+    @Test func goingBackFromAShownPageClosesIt() throws {
+        let shell = makeShell()
+        let two = Array(shell.store.workspaces.prefix(2))
+        try #require(two.count == 2)
+        shell.tab = .workspaces
+        shell.workspacesPath = two
+        shell.workspacesStackShowed(two[1].id)
+        shell.workspacesStackWrote([])
+        #expect(shell.workspacesPath.isEmpty)
+        shell.workspacesPath = [two[0]]
+        shell.workspacesStackWrote([])
+        #expect(shell.workspacesPath == [two[0]], "reopened, a page counts as shown only once it appears again")
+    }
+
+    /// What one stack showed counts for nothing in the next: unfolding drops it.
+    @Test func anUnfoldForgetsWhatTheStackShowed() throws {
+        let shell = makeShell()
+        try openWorkspace(shell)
+        shell.workspacesStackShowed(shell.workspacesPath[0].id)
+        shell.workspacesSplit = true
+        shell.workspacesSplit = false
+        shell.workspacesStackWrote([])
+        #expect(shell.workspacesPath.count == 1)
+    }
+
     /// Unfolding never opens the Teams drawer by itself (coder/xum#7431's bug: every fold opened
     /// its drawer over the chat).
     @Test func changingLayoutNeverOpensTheTeamsDrawer() {

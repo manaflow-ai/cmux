@@ -106,11 +106,14 @@ struct WorkspacesScreen: View {
     }
 
     private var stack: some View {
-        @Bindable var shell = shell
-        return NavigationStack(path: $shell.workspacesPath) {
+        // Read here so a write the shell refuses hands the stack its path again.
+        _ = shell.workspacesStackSync
+        let path = Binding(get: { shell.workspacesPath }, set: { shell.workspacesStackWrote($0) })
+        return NavigationStack(path: path) {
             list(selected: nil) { shell.workspacesPath.append($0) }
                 .navigationDestination(for: Workspace.self) { ws in
                     workspace(ws, splitDetail: nil)
+                        .onAppear { shell.workspacesStackShowed(ws.id) }
                 }
                 .toolbar {
                     // WorkspacesList owns the title and the Mac chip row.
