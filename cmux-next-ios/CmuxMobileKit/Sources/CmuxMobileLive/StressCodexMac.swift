@@ -462,7 +462,9 @@ public actor StressCodexMac {
         switch value {
         case .string(let text):
             switch key {
-            case "toolCallId", "permissionId": return .string("\(tag)-\(text)")
+            // A message id too: the same recorded turn is replayed many times, and two turns of a chat
+            // never share a message (rows are named by it).
+            case "toolCallId", "permissionId", "messageId": return .string("\(tag)-\(text)")
             case "sessionId": return .string(sessionID)
             default: return recordedCwd.isEmpty ? value : .string(text.replacingOccurrences(of: recordedCwd, with: cwd))
             }
