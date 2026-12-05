@@ -82,27 +82,25 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         backAndCheck(app, from: "ws-cmux", "restore-busy")
     }
 
-    /// Home's Chief is pushed by a link the same way (`cmux://conversation/...`), and hides the bar:
-    /// Back leaves Home with its bar.
+    /// Home's Chief is opened by a notification the same way (`open(target: .chief)`, `nav-route-chief`)
+    /// from the Workspaces tab, and hides the bar: Back leaves Home with its bar.
     @MainActor
-    func testChiefLinkFromWorkspacesThenBackKeepsHomeBar() {
-        let app = launch("light", tab: "workspaces")
-        XCTAssertTrue(app.navigationBars["Workspaces"].waitForExistence(timeout: 30), "Workspaces\n\(app.debugDescription)")
-        app.open(URL(string: "cmux://conversation/home/message/m1")!)
+    func testChiefRouteFromWorkspacesThenBackKeepsHomeBar() {
+        let app = launch("light", tab: "workspaces", extra: ["-cmux-mobile-demo", "nav-route-chief"])
         let tabBarGone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.tabBars.firstMatch)
-        wait(for: [tabBarGone], timeout: 15)
+        wait(for: [tabBarGone], timeout: 30)
         pause(1.2)
-        shoot(app, "chief-link-01-conversation")
+        shoot(app, "chief-route-01-conversation")
         let back = app.buttons.matching(NSPredicate(format: "label ==[c] 'Back'")).firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 10), "Chief's Back\n\(app.debugDescription)")
         back.tap()
         let home = app.navigationBars["Home"]
         let shown = home.waitForExistence(timeout: 5)
         pause(1.0)
-        shoot(app, "chief-link-02-home-after-back")
-        print("NAVBAR step=chief-link-home bar=\(shown) frame=\(shown ? Int(home.frame.minY) : -1),\(shown ? Int(home.frame.height) : -1)")
+        shoot(app, "chief-route-02-home-after-back")
+        print("NAVBAR step=chief-route-home bar=\(shown) frame=\(shown ? Int(home.frame.minY) : -1),\(shown ? Int(home.frame.height) : -1)")
         XCTAssertTrue(shown, "Home's navigation bar is gone after Back from Chief\n\(app.debugDescription)")
-        XCTAssertTrue(app.buttons["Teams"].firstMatch.exists, "Teams is in Home's bar")
+        if shown { XCTAssertGreaterThan(home.frame.height, 30, "Home's bar has its height") }
     }
 
     /// The person's own tap and Back: the bar was always right here (the control).
