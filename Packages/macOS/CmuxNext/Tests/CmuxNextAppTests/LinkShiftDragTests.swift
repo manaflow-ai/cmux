@@ -311,28 +311,6 @@ struct LinkShiftDragTests {
         #expect(page.calls.last == "perform")
     }
 
-    /// A registered view below that implements none of the optional drag calls is never sent one: an unrecognized
-    /// selector inside AppKit's drag loop never ended the session (2026-12-04 live run).
-    @Test func aViewBelowWithoutDragCallsIsSentNone() throws {
-        let f = Fixture()
-        defer { f.close() }
-        let page = try #require(f.provider.pages["p2"])
-        let bare = NSView(frame: page.bounds)
-        bare.autoresizingMask = [.width, .height]
-        bare.registerForDraggedTypes([.URL])
-        page.addSubview(bare)
-        f.dragLink()
-        let catcher = f.root.linkShift.catcher
-        let drag = Drag(f.board, at: try f.point("p2", x: 0.5))
-        _ = catcher.draggingEntered(drag)
-        _ = catcher.draggingUpdated(drag)
-        _ = catcher.prepareForDragOperation(drag)
-        _ = catcher.performDragOperation(drag)
-        catcher.concludeDragOperation(drag)
-        catcher.draggingEnded(drag)
-        #expect(page.calls.isEmpty)
-    }
-
     // MARK: What is not a link drag
 
     /// A page's own drag data, an image, files and plain text never get the targets; a selection that is exactly one

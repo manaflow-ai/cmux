@@ -66,9 +66,9 @@ final class LinkDragCatcherView: NSView {
         return nil
     }
 
-    /// Whether `view` implements `selector`: the drag destination calls are optional, and a view below that lacks one
-    /// would throw inside AppKit's drag loop, which then never ends the session (2026-12-04 live run: after a drop on
-    /// a terminal the page's link stayed pressed and no later drag started).
+    /// Whether `view` implements `selector`: the drag destination calls are optional (`draggingEnded`,
+    /// `concludeDragOperation` and the rest), and an unrecognized one would throw inside AppKit's drag loop. With these
+    /// checks the 2026-12-04 live run passed; without them a drop through the catcher left the page's drag unended.
     private static func can(_ view: NSView, _ selector: Selector) -> Bool { view.responds(to: selector) }
 
     private func exit(_ view: NSView?, _ info: (any NSDraggingInfo)?) {
