@@ -11,6 +11,9 @@ import type { HarnessRow } from "./ops";
 import "./page.css";
 import "./tailwind.css";
 import { installCatalog } from "./strings";
+import { installKeyProbe } from "./keyProbe";
+
+installKeyProbe();
 
 // The dev server has no locales/*.js: install the full table there. The production bundle drops
 // this branch (NODE_ENV is defined as production), so the 21-locale table never ships inline.
