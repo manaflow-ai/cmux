@@ -2233,11 +2233,17 @@ fn send_prompt(
         )
     };
     let before = if then_wait.is_empty() { "history" } else { "before" };
+    // The history before the send, printed as its section and kept in `$h` for the send's own wait
+    // ([`sent_turn_wait_script`]), which tells the sent turn from it.
+    let read_before = format!(
+        "h=$(\"$c\" acp history {} --json -n 1 2>&1); printf '%s\\n' \"$h\";",
+        shell_quote(session)
+    );
     // The uploaded prompt's file words, when the prompt went to a file.
     let mut uploaded = None;
     let send = if quoted.len() <= INLINE_PROMPT_BYTES {
         format!(
-            "{clock}{GUEST_PRELUDE}echo @@{before}; \"$c\" acp history {sid} --json -n 1 2>&1; echo @@send; \
+            "{clock}{GUEST_PRELUDE}echo @@{before}; {read_before} echo @@send; \
              printf '%s' {quoted} | \"$c\" acp send --no-wait {sid} - 2>&1; x=$?; echo \"@@exit $x\"; \
              {SESSION_CWD}{then_wait}",
             sid = shell_quote(session),
@@ -2266,7 +2272,7 @@ fn send_prompt(
         }
         uploaded = Some(file.clone());
         format!(
-            "{clock}{GUEST_PRELUDE}{file}echo @@{before}; \"$c\" acp history {sid} --json -n 1 2>&1; \
+            "{clock}{GUEST_PRELUDE}{file}echo @@{before}; {read_before} \
              echo @@send; \"$c\" acp send --no-wait {sid} - < \"$f\" 2>&1; x=$?; echo \"@@exit $x\"; \
              rm -f \"$f\"; {SESSION_CWD}{then_wait}",
             sid = shell_quote(session),
