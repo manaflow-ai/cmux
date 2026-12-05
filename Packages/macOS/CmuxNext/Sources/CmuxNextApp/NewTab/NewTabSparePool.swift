@@ -87,8 +87,7 @@ final class NewTabSparePool {
         defer { refills.afterOpen(shown: nil, still: nil) }
         nativeSpare = nil
         host.removeFromSuperview()
-        // One opening at a time: a spare an earlier open took but no pane claimed (its tab closed first) goes.
-        nativeAdoptions = [key: host]
+        nativeAdoptions[key] = host
         return host
     }
 
@@ -259,14 +258,14 @@ final class NewTabSparePool {
             warmedOnce = true
             view.model.whenPainted { Task { @MainActor [weak self] in self?.warmNow() } }
         }
-        opening = (ObjectIdentifier(view), size)
+        if let size { opening[ObjectIdentifier(view)] = size } else { opening.removeValue(forKey: ObjectIdentifier(view)) }
         return (view, window !== target, size.map { abs(view.frame.width - $0.width) > 1 || abs(view.frame.height - $0.height) > 1 } ?? false)
     }
 
-    /// The spare taken last and the size its opening shows it at, when known.
-    private var opening: (view: ObjectIdentifier, size: NSSize?)?
+    /// Spares handed out and the size each opening shows it at, keyed by view identity until claimed or retired.
+    private var opening: [ObjectIdentifier: NSSize] = [:]
     private let covers = AgentPaneSpareCovers(), spareFrames = AgentPaneNewTabSpareFrames()
-    func openingSize(of view: AgentPaneView) -> NSSize? { opening.flatMap { $0.view == ObjectIdentifier(view) ? $0.size : nil } }
+    func openingSize(of view: AgentPaneView) -> NSSize? { opening.removeValue(forKey: ObjectIdentifier(view)) }
     /// A closed new tab page that never became a chat or a terminal: reset to
     /// the spare context (the page remounts its screen) and parked as the
     /// spare, so the close does no teardown and the pool builds nothing (R81).
@@ -276,15 +275,16 @@ final class NewTabSparePool {
 
     func recycle(_ view: AgentPaneView) -> Bool {
         lastRecycleRefusal = refusal(of: view)
-        guard lastRecycleRefusal == nil, returns.arrived(view, in: parking, of: target) else { lastRecycleRefusal = lastRecycleRefusal ?? "not in the window"; return false }
+        guard lastRecycleRefusal == nil else { return false }
+        spareFrames.cancel()
+        if let content = parking.superview { parking.fit(to: targetPaneSize ?? content.bounds.size) }
+        guard returns.arrived(view, in: parking, of: target) else { lastRecycleRefusal = "not in the window"; return false }
+        opening.removeValue(forKey: ObjectIdentifier(view))
         BenchSpans.measure("pool.recycle") {
-            view.clearOmnibarRowTab()
-            view.adoptNewTab(NewTabPage.sparePage(services))
-            slot.parked(view)
-            view.parkOpenTiming()
+            view.clearOmnibarRowTab(); view.adoptNewTab(NewTabPage.sparePage(services)); slot.parked(view); view.parkOpenTiming()
         }
         schedulePrepare()
-        if !refills.isOpening { snapshotParked(view) } // never a capture while an open settles (as `fitParked`)
+        view.redraw.afterNextFrame { [weak self, weak view] in guard let self, let view, !self.refills.isOpening, view.superview === self.parking else { return }; self.snapshotParked(view) }
         scheduleWarm()
         return true
     }
@@ -316,16 +316,11 @@ final class NewTabSparePool {
 
     /// Drops the spare (memory pressure, the last window closing).
     func dropAll() {
-        warm.cancel()
-        spareFrames.cancel()
-        nativeSpare?.removeFromSuperview()
-        nativeSpare = nil
-        preparer.reset()
-        for view in slot.dropAll() {
-            covers.forget(view)
-            view.removeFromSuperview()
-            view.close()
-        }
+        warm.cancel(); spareFrames.cancel(); preparer.reset(); opening.removeAll()
+        nativeSpare?.removeFromSuperview(); nativeSpare = nil
+        for host in nativeAdoptions.values { host.removeFromSuperview() }; nativeAdoptions.removeAll()
+        returns.dropAll(in: parking)
+        for view in slot.dropAll() { covers.forget(view); view.removeFromSuperview(); view.close() }
     }
 
     /// Drops the spare and makes none until ``endHold()`` (the chat renderer recycle: a spare made now would

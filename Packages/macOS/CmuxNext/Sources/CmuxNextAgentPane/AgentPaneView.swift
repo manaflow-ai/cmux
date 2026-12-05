@@ -438,9 +438,8 @@ public final class AgentPaneView: NSView {
         installContextMenu()
         ground.install(in: self); performWithTheme { ground.paint(AgentPaneTheme.pageBackground(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds)) }
         if page == nil {
-            navigation.view = self
-            webView.navigationDelegate = navigation
-            webView.uiDelegate = fileChooser
+            navigation.view = self; webView.navigationDelegate = navigation; webView.uiDelegate = fileChooser
+            performWithTheme { webView.configuration.userContentController.addUserScript(WKUserScript(source: WebTheme(themeTokens).applyScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
             addSubview(webView)
             model.pageStamps.mark("webview_load")
             source.load(into: webView)

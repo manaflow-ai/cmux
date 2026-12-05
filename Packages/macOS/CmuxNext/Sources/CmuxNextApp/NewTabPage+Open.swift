@@ -273,9 +273,10 @@ extension NewTabPage {
             return key
         }
         // Keys typed after Cmd-T wait for the field, as on the web page (NewTabInputCoordinator):
-        // the page needs no handshake, so the hold drains once the field exists.
+        // begin before open so `opened` records the old tab, and acknowledge AFTER `services.pages.open`
+        // switches the pane to the new tab so Cmd-T from an existing native New Tab never drains into it.
         let input = services.keyRouter.newTabInputCoordinator
-        if let token = input.begin(for: pane) { input.acknowledge(token, in: pane.view.window) }
+        let token = input.begin(for: pane)
         if services.pages.provider(.nativeNewTab) == nil {
             // Each tab's view owns its model, made from the pane that shows the tab on its first show.
             services.pages.register(WebPageTab(.nativeNewTab, symbol: "square.grid.2x2", title: Strings.untitledBrowser,
@@ -291,6 +292,7 @@ extension NewTabPage {
         services.pages.reveal(opened, in: pane)
         // Shown in this turn, as the web page's spare is, not on the next presentation frame (skip if `reveal` already showed it).
         if pane.currentTabKey != opened || !pane.view.hostsContent { _ = services.presentation.showNow(pane) }
+        if let token { input.acknowledge(token, in: pane.view.window) }
         if spare != nil {
             // Its field exists already: the keys held since Cmd-T go there now.
             input.didShow(in: pane.view.window)

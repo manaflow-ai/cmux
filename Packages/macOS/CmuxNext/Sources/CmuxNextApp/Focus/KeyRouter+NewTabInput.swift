@@ -315,6 +315,7 @@ final class NewTabInputCoordinator {
         // and they go on first (Cmd-W of a page that never took the keyboard: they are dropped, as at every end).
         if let window, let entry = entry(for: window), !entry.buffer.replaying,
            KeyRouter.isChord(event.modifierFlags), entry.buffer.hasPending {
+            if preservesNewTabHold(for: event, in: window, keyWindow: keyWindow) { return false }
             release(entry, why: "chord")
             return false
         }

@@ -100,7 +100,7 @@ private final class HibernatedSnapshotView: NSView {
         wantsLayer = true
         clipsToBounds = true
         imageView.autoresizingMask = [.width, .height]
-        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.imageScaling = .scaleNone
         imageView.imageAlignment = .alignTopLeft
         imageView.clipsToBounds = true
         imageView.isHidden = true
@@ -133,13 +133,24 @@ private final class HibernatedSnapshotView: NSView {
         }
     }
 
+    override func layout() {
+        super.layout()
+        imageView.frame = bounds
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if !isHiddenOrHasHiddenAncestor, window != nil { refresh() }
+    }
+
     func refresh() {
         guard !isHiddenOrHasHiddenAncestor, let image = source() else {
             clear()
             return
         }
+        let scale = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2, 1)
         imageView.frame = bounds
-        imageView.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        imageView.image = NSImage(cgImage: image, size: NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale))
         imageView.isHidden = false
     }
 

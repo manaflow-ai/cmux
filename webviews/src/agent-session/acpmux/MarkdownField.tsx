@@ -162,8 +162,14 @@ export type MarkdownFieldHandle = {
   /// go. True before the editor is made.
   caretOnEdgeLine(direction: "up" | "down"): boolean;
   /// Rewrites the plain text to `value` as one undoable edit of the changed span, then selects
-  /// `selectionStart...selectionEnd`; fires `onChange`.
-  writeText(value: string, selectionStart: number, selectionEnd: number): void;
+  /// `selectionStart...selectionEnd` honoring `selectionDirection` (`"backward"` puts anchor at end);
+  /// fires `onChange`.
+  writeText(
+    value: string,
+    selectionStart: number,
+    selectionEnd: number,
+    selectionDirection?: "forward" | "backward" | "none",
+  ): void;
   /// Whether the prompt has focus.
   focused(): boolean;
   /// The field's element, through which composition events pass.
@@ -1842,7 +1848,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           if (beyond) return false;
           return current.endOfTextblock(direction);
         },
-        writeText: (value, selectionStart, selectionEnd) => {
+        writeText: (value, selectionStart, selectionEnd, selectionDirection) => {
           const current = view.current;
           if (!current) return;
           refocus.current = null;
@@ -1866,8 +1872,10 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
             if (inserted) tr.insertText(inserted, from, to);
             else tr.delete(from, to);
           }
-          const anchor = plainPosition(tr.doc, selectionStart);
-          const focus = plainPosition(tr.doc, selectionEnd);
+          const startPos = plainPosition(tr.doc, selectionStart);
+          const endPos = plainPosition(tr.doc, selectionEnd);
+          const anchor = selectionDirection === "backward" ? endPos : startPos;
+          const focus = selectionDirection === "backward" ? startPos : endPos;
           tr.setSelection(TextSelection.create(tr.doc, anchor, focus));
           current.dispatch(tr);
         },

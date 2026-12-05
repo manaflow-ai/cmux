@@ -170,3 +170,28 @@ extension KeyRouter {
 }
 
 extension PageInputReadiness: ParkedTypingPage {} // the page that the key router's parked text is typed into
+
+extension NewTabInputCoordinator {
+    private static let newTabChordActions: Set<ActionID> = [
+        "newSurface", "newTab", "newTabPage", "newTab.default", "newTab.ofKind",
+        "newTab.toRight", "newTab.afterCurrent", "newTab.atStart", "newTab.atEnd", "newWindow",
+    ]
+
+    /// True when `event` is a New Tab chord and neither `creationInputCoordinator` nor page
+    /// type-ahead can take currently held keys: keeping the hold intact lets `begin(for:)` /
+    /// `beginIncoming(in:)` transfer the buffered keys cleanly instead of dropping them on release.
+    func preservesNewTabHold(for event: NSEvent, in window: NSWindow, keyWindow: NSWindow?) -> Bool {
+        guard let router, !router.creationInputCoordinator.isHolding(in: window) else { return false }
+        let (controller, kind) = router.focus(for: keyWindow)
+        guard let controller, kind == .content else { return false }
+        let state = controller.focus.state
+        if state.resolved.mayQueueTyping, let pane = state.resolved.pane,
+           controller.content?.paneController(key: pane)?.currentContent?.inputReadiness != nil {
+            return false
+        }
+        guard case .run(let candidate) = router.decide(event, focus: state, keyWindow: kind, facts: router.facts(in: window, controller: controller)) else {
+            return false
+        }
+        return Self.newTabChordActions.contains(candidate.id)
+    }
+}
