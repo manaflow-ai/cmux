@@ -100,7 +100,7 @@ struct NewTabPageAtItsFrameTests {
 
     /// Closes the setup's New Tab page `setup` and returns after a frame, so the row's Cmd-T opens from the tab before it
     /// with no hold left: a page that never paints (this host) keeps its own hold live, and a reused page keeps it too.
-    static func closeSetupPage(_ setup: StripTabID, _ services: AppServices, _ pane: PaneController) async throws {
+    static func closeSetupPage(_ setup: TabID, _ services: AppServices, _ pane: PaneController) async throws {
         pane.close([setup])
         await Self.frame(services)
         try #require(pane.view.paintHold.kept == nil, "setup: a hold keeps a view after the setup page closed")
