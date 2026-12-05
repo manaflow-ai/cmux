@@ -113,6 +113,25 @@ public struct TerminalTabPage: View {
             .onDisappear { host.model.setPageShown(false) }
             .ignoresSafeArea()
             .background(Color.black)
+            // PROOF ONLY (never lands): the page as it was before #74240, the build on Aziz's
+            // iPhone 17 Pro Max on 2026-12-04, its kept frame a SwiftUI overlay over the whole
+            // page, dock included, while the tab was not attached.
+            .overlay {
+                Group {
+                    if model.connectionState.keepsWarmFrame {
+                        TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame, showsPlaceholder: false)
+                            .ignoresSafeArea()
+                            .padding(.bottom, insets.bottom)
+                    } else if !model.connectionState.isAttached || model.coldFrame != nil {
+                        TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame)
+                            .ignoresSafeArea()
+                            .padding(.bottom, insets.bottom)
+                            .transition(.identity)
+                    }
+                }
+                .allowsHitTesting(isInteractive)
+                .accessibilityHidden(!isInteractive)
+            }
             // Not attached, the page as last seen on this phone (or a skeleton for a terminal
             // never opened here) is drawn by the controller under the key row and the composer
             // (`TerminalPageCover`): an overlay here covered them until the attach. No status
