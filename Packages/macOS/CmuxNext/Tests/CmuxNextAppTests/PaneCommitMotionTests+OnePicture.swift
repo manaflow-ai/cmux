@@ -340,8 +340,8 @@ extension PaneCommitMotionTests {
     /// moves of the panes that cut them, and of the pane under), so no point shows two panes. The frame that ends the
     /// motion takes every hole away.
     ///
-    /// Each hole's move has its pane's spring and start (``expectHolesMoveWithTheirPanes(on:_:sourceLocation:)``), also
-    /// for an act before whose move the hole copies.
+    /// Each hole's move has its pane's spring and start (``expectHolesMoveWithTheirPanes(on:_:sourceLocation:)``): the
+    /// second act reuses the first act's masks and adds its moves in the transaction of its panes' moves.
     ///
     /// A split that moves the camera (a new column past the view's edge): the camera moves the panes through their
     /// places on each frame, but not the pane that the close took out, which is in no layout. That pane hides in the
