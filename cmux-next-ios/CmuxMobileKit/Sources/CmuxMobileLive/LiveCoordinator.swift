@@ -301,6 +301,9 @@ public final class LiveCoordinator {
     static let workspacesDeadline: Duration = .seconds(10)
     /// What the Mac's status line says when the list did not come by `workspacesDeadline`.
     static let workspacesLate = "the Mac didn't send its workspaces"
+    /// The list's deadline after each word that cmux on the Mac is still starting (`macStarting`): the Mac
+    /// host's own stall bound (120 s, `daemon_ready.rs` `STALL`) and a margin for the link.
+    static let macStartingDeadline: Duration = .seconds(135)
 
     /// The personal space id for a user (PROTOCOL.md "Personal space").
     public static func personalTeamID(userID: String) -> String { "personal-\(userID)" }
