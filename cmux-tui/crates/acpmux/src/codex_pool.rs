@@ -142,7 +142,7 @@ pub fn serves_unix(program: &str, path: Option<&str>) -> bool {
     if let Some(known) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return *known;
     }
-    // The version first: an older `app-server` (before 0.135) has no `--help` and serves stdio
+    // The version first: an older `app-server` (before 0.131) has no `--help` and serves stdio
     // until the deadline.
     let answer = quick_output(&found, &["--version"]).is_some_and(|v| version_pools(&v))
         && quick_output(&found, &["app-server", "--help"]).is_some_and(|h| h.contains("unix://"));
@@ -151,7 +151,7 @@ pub fn serves_unix(program: &str, path: Option<&str>) -> bool {
 }
 
 /// The first Codex release whose shared app-server the pool can use: it serves `--listen
-/// unix://` (0.135) and unloads a thread no connection subscribes to after
+/// unix://` (0.131) and unloads a thread no connection subscribes to after
 /// `thread_unload_delay_secs` (0.154). Before 0.154 an unsubscribed thread stays loaded until the
 /// server ends, so idle chats would never give their memory back and a chat could not move to
 /// another server (an upgrade's): such a Codex keeps an app-server per chat, as before.

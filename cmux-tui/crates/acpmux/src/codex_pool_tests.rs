@@ -170,11 +170,11 @@ fn only_a_codex_that_listens_on_a_socket_is_pooled() {
     let unix = "--listen <URL>  stdio://, unix://, unix://PATH";
     let new = codex("codex-new", "0.174.0", unix);
     let old = codex("codex-old", "0.130.0", "--listen <URL>  stdio://, ws://IP:PORT");
-    // Listens on a socket but keeps unsubscribed threads loaded (0.135 to 0.153).
+    // Listens on a socket but keeps unsubscribed threads loaded (0.131 to 0.153).
     let no_unload = codex("codex-no-unload", "0.153.0", unix);
     let first = codex("codex-first", "0.154.0", unix);
     let dev = codex("codex-dev", "0.0.0", unix);
-    // Before 0.135, `app-server --help` serves stdio and never ends.
+    // Before 0.131, `app-server --help` serves stdio and never ends.
     let hangs = write(
         "codex-hangs",
         "#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 0.120.0' && exit 0\nexec sleep 30\n",
