@@ -26,19 +26,24 @@ final class ComposerNoticesToastUITests: XCTestCase {
     @MainActor func testAgentConnectionLineIsTheTopToastDark() throws { try agentConnection(dark: true) }
     @MainActor func testAgentRefusedSendIsTheTopToastLight() throws { try agentRefused(dark: false) }
     @MainActor func testAgentRefusedSendIsTheTopToastDark() throws { try agentRefused(dark: true) }
+    /// The largest accessibility text size: the toast grows and stays at the top; the dock stays.
+    @MainActor func testTerminalReconnectLineIsTheTopToastLargestText() throws { try terminalReconnect(dark: false, large: true) }
+    @MainActor func testAgentRefusedSendIsTheTopToastLargestTextDark() throws { try agentRefused(dark: true, large: true) }
 
     // MARK: Terminal
 
     /// "Reconnecting to Demo Mac… · Retry" after the quiet bound; Retry attaches and it goes.
-    @MainActor private func terminalReconnect(dark: Bool) throws {
-        let look = dark ? "dark" : "light"
-        let app = launch("ws-terminal-reattach", dark: dark)
+    @MainActor private func terminalReconnect(dark: Bool, large: Bool = false) throws {
+        let look = (dark ? "dark" : "light") + (large ? "-largest-text" : "")
+        let app = launch("ws-terminal-reattach", dark: dark, large: large)
         defer { app.terminate() }
         let dock = try terminalDock(app, "terminal-reconnect-\(look)")
         let line = app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the reconnect line shows past the quiet bound\n\(app.debugDescription)")
         shot(app, "terminal-reconnect-\(look)-1-showing")
         assertTopToast(app, line, above: dock, "terminal reconnect \(look)")
+        // VoiceOver reads the line's words, as the banner it is.
+        XCTAssertTrue(line.label.contains("Reconnecting to Demo Mac"), "\(look): VoiceOver reads the line: \(line.label)")
         let retry = app.buttons["terminal.retry"].firstMatch
         XCTAssertTrue(retry.exists, "\(look): Retry is the toast's button")
         XCTAssertLessThan(retry.frame.maxY, dock.control.minY, "\(look): Retry sits in the toast, not the dock")
@@ -88,9 +93,9 @@ final class ComposerNoticesToastUITests: XCTestCase {
     }
 
     /// The agent tab's refused send: said at once at the top; a swipe up dismisses it.
-    @MainActor private func agentRefused(dark: Bool) throws {
-        let look = dark ? "dark" : "light"
-        let app = launch("page-notice-agent-error", dark: dark)
+    @MainActor private func agentRefused(dark: Bool, large: Bool = false) throws {
+        let look = (dark ? "dark" : "light") + (large ? "-largest-text" : "")
+        let app = launch("page-notice-agent-error", dark: dark, large: large)
         defer { app.terminate() }
         let note = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Your message is still in the composer")).firstMatch
@@ -173,7 +178,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
 
     // MARK: Launch and frames
 
-    @MainActor private func launch(_ demo: String, dark: Bool, env: [String: String] = [:]) -> XCUIApplication {
+    @MainActor private func launch(_ demo: String, dark: Bool, large: Bool = false, env: [String: String] = [:]) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -181,6 +186,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light",
                                 "-cmux-mobile-demo", demo]
+        if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
         return app
     }
