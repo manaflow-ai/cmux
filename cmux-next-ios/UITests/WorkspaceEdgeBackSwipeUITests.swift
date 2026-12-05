@@ -393,6 +393,7 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
     private static func webSwipe(_ probe: [String: String]) -> String {
         ["Began", "Ended", "Cancelled", "DX", "VX", "Touch", "Others"]
             .map { "webSwipe\($0)=\(probe["webSwipe\($0)"] ?? "-")" }.joined(separator: " ")
+            + " webAttach=\(probe["webAttach"] ?? "-")"
     }
 
     // MARK: Gestures
