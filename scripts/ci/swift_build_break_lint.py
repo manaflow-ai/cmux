@@ -85,7 +85,7 @@ SDK_REEXPORTS = {
     "Cocoa": {"AppKit", "Foundation", "CoreGraphics", "QuartzCore", "Dispatch"},
     "UIKit": {"Foundation", "CoreGraphics", "QuartzCore", "Dispatch"},
     "SwiftUI": {"Foundation", "CoreGraphics", "Observation"},
-    "Foundation": {"CoreGraphics", "Dispatch"},
+    "Foundation": {"CoreGraphics", "Dispatch", "Observation"},  # 11 tip files rely on it (#75058)
     "QuartzCore": {"CoreGraphics"},
     "WebKit": {"AppKit", "Foundation"},
     "OSLog": {"os"},
@@ -459,6 +459,10 @@ def rule_public_uses_internal_import(sf: SwiftFile, module_types, public_types, 
             # only the inheritance clause and generic constraints
             nm = re.match(r"\s*[A-Za-z_]\w*", sig)
             sig = sig[nm.end():] if nm else sig
+            # `@Observable` (the macro) adds a public `Observable` conformance (#74919).
+            lead = re.search(r"((?:@\w+(?:\([^)]*\))?\s+)+)$", sf.text[max(0, m.start() - 300):m.start()])
+            if lead and re.search(r"@Observable\b", lead.group(1)):
+                sig += " : Observable"
         for im in IDENT_RE.finditer(sig):
             name = im.group(1)
             if name in KEYWORDS or name in own or name in generics:
