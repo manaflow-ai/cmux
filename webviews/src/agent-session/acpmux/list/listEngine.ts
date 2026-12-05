@@ -2318,10 +2318,11 @@ export class ListEngine {
       this.window.last !== drawn.window.last ||
       this.behind !== drawn.behind ||
       this.pinned !== drawn.pinned;
-    // The reader's scroll and a commit render before this frame paints. A size report waits for the
-    // next frame: rows mounted inside an observer's callback are reported a frame late anyway.
-    // So does a glide's step, unless it took the view past the rows drawn (a wheel spun fast sums
-    // its notches into one long glide): left to the next frame, this one painted a view with no row.
+    // The reader's scroll and a commit render before this frame paints. A size report and a glide's
+    // step wait for the next frame (rows mounted inside an observer's callback are reported a frame
+    // late anyway), unless the view is past the rows drawn: a wheel spun fast sums its notches into
+    // one long glide, and a size report can be the first to read a scroll's offset. Left to the next
+    // frame, this one painted a view with no row.
     const seen = rowsAcross(layout.geometry, view, view + input.viewHeight);
     const bare = seen.first < drawn.window.first || seen.last > drawn.window.last;
     if (stale && (byReader || this.inCommit || this.growing || bare)) this.publish();

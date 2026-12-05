@@ -1532,13 +1532,15 @@ describe("the reader's move that the page makes for them (moveBy)", () => {
       rig.engine.moveBy(-10_000, glide);
       rig.render();
       rig.advance(50, true);
-      // A row drawn in the view (400 px high, rows of 50). Left to the next frame's render, the step
-      // painted the rows the growth drew for the place before it, views away.
-      const shown = rig.mountedIds().filter((id) => {
+      // The view (400 px high) is full of rows (50 px each, 8 px between them: at most 56 px of gaps).
+      // Left to the next frame's render, the step painted the rows the growth drew for the place
+      // before it, views away.
+      let covered = 0;
+      for (const id of rig.mountedIds()) {
         const y = rig.screenY(id);
-        return y !== undefined && y < 400 && y + 50 > 0;
-      });
-      expect(shown.length).toBeGreaterThan(0);
+        if (y !== undefined) covered += Math.max(0, Math.min(400, y + 50) - Math.max(0, y));
+      }
+      expect(covered).toBeGreaterThanOrEqual(344);
     }
   });
 
