@@ -688,7 +688,7 @@ final class ShellModel {
         // and can't make a second workspace.
         let notice = creator.failureNotice(placeholder.id, macName: mac)
             ?? WorkspaceCreationNotice(title: "Couldn't create a workspace on \(mac)")
-        let retry = notice.offersRetry ? CmuxMobileToast.Action("Retry") { [weak self] in
+        let retry = notice.offersRetry ? CmuxMobileToast.Action(String(localized: "Retry")) { [weak self] in
             self?.retryWorkspaceCreation(placeholder.id)
         } : nil
         toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: notice.title, detail: notice.detail, action: retry)
