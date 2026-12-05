@@ -1195,6 +1195,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// When the last live apply ran (its slides end `structureDuration` later).
     private var lastLiveApply: CFTimeInterval = -.infinity
     private var strayTimer: Timer?
+    /// Since when the give-back has waited for slides to end, and the longest it waits.
+    private var strayWaitSince: CFTimeInterval?
+    private static let strayWaitLimit: CFTimeInterval = 1
     /// Times the list gave back cells a live apply left off screen, and how many (tests, the bench).
     private(set) var strayCulls = 0
     private(set) var strayCellsCulled = 0
@@ -1221,11 +1224,16 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     private func cullStrayCells(now: CFTimeInterval = CACurrentMediaTime()) {
         guard let collectionView, collectionView.window != nil else { return }
-        // A later apply's slides still run: after them.
-        if now - lastLiveApply < Self.structureDuration {
+        // A later apply's slides still run: after them. Applies that keep coming closer than a
+        // slide is long (a busy Mac: more than three changes a second) would put it off for as
+        // long as they last, so the wait has an end; the cells given back are hidden ones, and
+        // the slides are layer animations a layout pass leaves alone.
+        if now - lastLiveApply < Self.structureDuration, now - (strayWaitSince ?? now) < Self.strayWaitLimit {
+            if strayWaitSince == nil { strayWaitSince = now }
             watchForStrayCells()
             return
         }
+        strayWaitSince = nil
         // A list that moves gives its cells back as it goes; nothing is taken from under a finger.
         guard !fingerMoves(collectionView), now - lastScrolled > Self.movingWindow, !applyingRows else { return }
         let bounds = collectionView.bounds
