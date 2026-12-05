@@ -86,6 +86,8 @@ Nothing here has a config of its own. It is the bridge's (`config.ts`, `auth.ts`
 | `CMUX_CLOUD_V2_TEAM` | The team to act in (`--team` for one command). Default: the one the token command names. |
 | `CMUX_BUILD_SPACE` | A dev build's data space, sent as `x-cmux-build-space`. The app sets it for everything it starts. |
 | `CMUX_CLOUD_V2_GITHUB_LOGIN` | `off`: this computer's gh login stays here. |
+| `CMUX_CLOUD_V2_GIT_IDENTITY` | `off`: this computer's git name and email (`git config --global user.name`, `user.email`) stay here; a commit on the machine is then by the GitHub account, when a login was carried. |
+| `CMUX_CLOUD_V2_LOAD_WAIT_MS` | How long opening a chat waits for Cloud before it fails in words (default 20000). |
 | `CMUX_CLOUD_V2_CREDENTIALS_COMMAND` | A JSON argv that prints the agent's model login as `{"env": {"NAME": "value"}, "expires_at": seconds}`. It is sent with a start and again before a follow-up, kept in the backend's memory for the chat and never put on the machine. With none, a command sends the login it runs on itself (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`); a chat started in the app gets the person's Cloud connection from cmux's agent daemon. Sent only to an https backend or this computer. |
 
 In a terminal or agent session of the app, `CMUX_BUILD_SPACE` is already set, so the only thing to name is the

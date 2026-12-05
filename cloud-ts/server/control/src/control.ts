@@ -20,7 +20,7 @@ import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver, MachineOwner } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
-import { refusalFields } from "./refusal.ts";
+import { Refused, refusalFields } from "./refusal.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
 
 export type Subscriber = LiveClient;
@@ -50,6 +50,8 @@ export type ControlOpts = {
   pool: Partial<Record<MachineSize, number>>; // warm machines kept per size
   warmAgents: string; // CLOUD_TS_WARM for new machines, e.g. "claude:1"
   idlePauseMs: number; // pause a non-pooled machine idle this long; 0: never
+  /** How long a request for a thread waits for its machine to dial in before it is refused (default 60 s). */
+  linkWaitMs?: number;
   features?: Feature[];
   env?: Record<string, string | undefined>;
   /** Timers and keep-alive of the host runtime. Default: a long-lived process. */
@@ -418,7 +420,7 @@ export class Control {
     if (!m) return;
     await this.o.driver.destroy(m.providerId, this.ownerOf(m));
     // Whoever waits for this machine's agent to dial in (a thread being placed on it) waits for nothing now.
-    for (const w of this.linkWaiters.get(id) ?? []) w.rej(new Error("the machine was deleted before its agent connected"));
+    for (const w of this.linkWaiters.get(id) ?? []) w.rej(new Refused(MACHINE_DELETED, "the machine was deleted before its agent connected", undefined, 410));
     this.linkWaiters.delete(id);
     this.links.delete(id);
     this.linkSeq.delete(id);
@@ -426,7 +428,18 @@ export class Control {
     for (const [tid, p] of this.pendingStart) if (p.machineId === id) this.pendingStart.delete(tid);
     this.setMachine(m, { state: "deleted" });
     this.machines.delete(id);
+    // Its chats ended with it: each says so, where the person reads it when they open the chat again.
+    for (const t of [...this.threads.values()]) if (t.machineId === id) this.endWithMachine(t);
     this.refillPool();
+  }
+
+  /** The thread's machine is gone: said once in the chat, and the thread is in its end state. */
+  private endWithMachine(t: ThreadInfo) {
+    // Its newest word is this one already: a request that came again is not said twice.
+    const last = this.o.store.events(t.id, Math.max(0, t.lastSeq - 1)).at(-1);
+    if (last?.ev.t === "error" && last.ev.code === MACHINE_DELETED) return;
+    this.append(t.id, { t: "error", message: machineDeleted().message, code: MACHINE_DELETED });
+    this.setThread(t, { status: "error" });
   }
 
   async snapshotMachine(id: string) {
@@ -461,6 +474,8 @@ export class Control {
   waitLink(machineId: string): Promise<Link> {
     const l = this.links.get(machineId);
     if (l) return Promise.resolve(l);
+    // A machine that is gone never dials in: whoever asks is told so, and does not wait for ever.
+    if (!this.machines.has(machineId)) return Promise.reject(machineDeleted());
     return new Promise((res, rej) => {
       const arr = this.linkWaiters.get(machineId) ?? [];
       arr.push({ res, rej });
@@ -890,8 +905,22 @@ export class Control {
   private async threadLink(t: ThreadInfo): Promise<Link> {
     if (!t.machineId) throw new Error("thread has no machine yet");
     const m = this.machines.get(t.machineId);
-    if (m?.state === "paused") await this.resumeMachine(m.id);
-    return this.waitLink(t.machineId);
+    if (!m) {
+      // Deleted (now, or before this control plane said so in the chat): the request is answered, not left waiting.
+      this.endWithMachine(t);
+      throw machineDeleted();
+    }
+    if (m.state === "paused") await this.resumeMachine(m.id);
+    // A machine that never dials in (it did not come back from pause) is an answer too, not a request that never ends.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, rej) => {
+      timer = setTimeout(() => rej(new Refused("cloud_machine_unreachable", "This chat's machine did not answer. Try again in a moment.", { retryable: true }, 503)), this.o.linkWaitMs ?? 60_000);
+    });
+    try {
+      return await Promise.race([this.waitLink(t.machineId), late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** What a machine that no longer holds the thread's session loads it from (after a restart from disk). */
@@ -1073,3 +1102,7 @@ export class Control {
     this.o.store.flush();
   }
 }
+
+/** The code of the end of a chat whose machine was deleted: an `error` event's, and a refused request's. */
+export const MACHINE_DELETED = "cloud_machine_deleted";
+const machineDeleted = () => new Refused(MACHINE_DELETED, "This chat's machine was deleted, and the chat ended with it. Start a new chat to go on.", undefined, 410);

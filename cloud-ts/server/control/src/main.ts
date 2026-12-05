@@ -20,6 +20,8 @@ export type StartOptions = {
   pool?: Partial<Record<MachineSize, number>>;
   warmAgents?: string;
   idlePauseMs?: number;
+  /** How long a request for a thread waits for its machine to dial in (Control `linkWaitMs`). */
+  linkWaitMs?: number;
   development?: boolean;
   apiToken?: string;
   /** Default: the driver the environment asks for (drivers/index.ts); with nothing set, the local driver under dataDir/machines. */
@@ -71,6 +73,7 @@ export async function start(o: StartOptions = {}) {
     idlePauseMs: o.idlePauseMs ?? Number(env.CLOUD_TS_IDLE_PAUSE_MS ?? 5 * 60_000),
     features: o.features ?? FEATURES,
     env,
+    linkWaitMs: o.linkWaitMs,
     linkPingMs: Number(env.CLOUD_TS_LINK_PING_MS ?? 15_000),
     log: o.log,
   });

@@ -142,6 +142,8 @@ export function optionsFromEnv(env: Record<string, string | undefined> = process
     size: (env.CMUX_CLOUD_V2_SIZE || "sm") as MachineSize,
     statePath: join(stateDir, "sessions.json"),
     models: (env.CMUX_CLOUD_V2_MODELS || "").split(",").filter(Boolean),
+    // How long opening a chat waits for Cloud, in ms (bridge.ts `loadWaitMs`; default 20 s).
+    ...(Number(env.CMUX_CLOUD_V2_LOAD_WAIT_MS) > 0 ? { loadWaitMs: Number(env.CMUX_CLOUD_V2_LOAD_WAIT_MS) } : {}),
   };
 }
 

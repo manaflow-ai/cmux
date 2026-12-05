@@ -35,6 +35,7 @@ export interface Plane {
     getThread(id: string): ThreadInfo | undefined;
     listThreads(): ThreadInfo[];
     pauseMachine(id: string): Promise<unknown>;
+    deleteMachine(id: string): Promise<unknown>;
     machineToken(machineId: string): string | undefined;
     events(threadId: string, since?: number): StoredEvent[];
     exec(machineId: string, cmd: string[], cwd?: string): Promise<{ code: number | null; stdout: string; stderr: string }>;

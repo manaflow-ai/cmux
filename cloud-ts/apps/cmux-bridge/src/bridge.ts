@@ -78,6 +78,13 @@ export type BridgeOptions = {
   cancelGraceMs?: number;
   /** How long a pick sent to a running thread waits for the machine to say what is in effect. */
   configWaitMs?: number;
+  /**
+   * How long a chat being opened waits for Cloud (its thread, then its log), and how long a request
+   * that may wake the chat's machine waits (a prompt, a pick). Past it the request fails in words:
+   * cmux gives a start 90 s, and a bridge that waits for ever is a chat that never opens.
+   */
+  loadWaitMs?: number;
+  wakeWaitMs?: number;
   log?: (line: string) => void;
   /** The chats of this computer a move stops and resumes; default cmux's agent daemon (acpmux.ts). */
   localChats?: LocalChats;
@@ -131,6 +138,8 @@ type Turn = {
   stop?: string;
   /** Steers sent as prompts of their own (cmux's shape): each is answered with the turn it rode in. */
   riders: { resolve: (r: Json) => void; reject: (e: Error) => void }[];
+  /** The chat's machine is gone, and the chat said so under this prompt. */
+  gone?: boolean;
   /** Token counts and adapter `_meta` of the turn, for the prompt's result. */
   usage?: Json;
   meta?: Json;
@@ -511,6 +520,16 @@ export class Bridge {
     return undefined;
   }
 
+  /** `p`, or a failure in words when Cloud has not answered within `ms`. */
+  private within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new RpcError(-32603, `Cloud did not answer within ${Math.round(ms / 1000)} s (${what}). Try again.`)), ms);
+    });
+    p.catch(() => {}); // answered after the wait ran out: nobody is left to hear it
+    return Promise.race([p, late]).finally(() => clearTimeout(timer));
+  }
+
   private failure(e: unknown): string {
     return cloudMessage(e, this.o.baseUrl, this.auth.byCommand ? (this.auth.signedOut ? "signed-out" : "account") : "token");
   }
@@ -536,7 +555,10 @@ export class Bridge {
     } else if (key === "effort") s.effort = value as Effort;
     else if (key === "config") s.config = { ...s.config, [configId]: value };
     else s.size = value as MachineSize;
-    if (s.threadId && sent && key !== "size") {
+    // The pick the chat has already (cmux says the mode again whenever it opens a chat): nothing to
+    // send, and no reason to wake a paused machine or to wait on one that is gone.
+    const same = key === "config" ? before.config?.[configId] === value : key !== "size" && key !== "model" ? before[key] === value : key === "model" && before.agent === s.agent && before.model === s.model;
+    if (s.threadId && sent && key !== "size" && !same) {
       // A running thread's pick changes on the machine. What the harness refuses is said, and
       // the picker stays where it was.
       try {
@@ -553,13 +575,13 @@ export class Bridge {
   /** `POST /v1/threads/:id/config`, then the machine's answer: a `config` event, with `error` events for what it refused. */
   private async configure(s: Session, patch: { model?: string; effort?: string; mode?: string; config?: Record<string, string> }) {
     try {
-      if (!s.subscribed) this.subscribe(s, await this.lastSeq(s));
+      if (!s.subscribed) this.subscribe(s, await this.within(this.lastSeq(s), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread"));
       const answered = new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => this.settleConfig(s), this.o.configWaitMs ?? 10_000);
         s.configuring = { resolve, reject, errors: [], timer };
       });
       answered.catch(() => {}); // awaited below; a failure of the call itself comes first
-      await this.client.configure(s.threadId!, patch);
+      await this.within(this.client.configure(s.threadId!, patch), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
       await answered;
     } catch (e) {
       if (s.configuring) clearTimeout(s.configuring.timer);
@@ -718,12 +740,23 @@ export class Bridge {
         if (turn.cancelled) void this.client.cancel(thread.id).catch(() => {});
       } else {
         // Events of earlier turns are already shown: only what follows this prompt is new.
-        if (!s.subscribed) this.subscribe(s, await this.lastSeq(s));
+        if (!s.subscribed) this.subscribe(s, await this.within(this.lastSeq(s), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread"));
         // A control plane that restarted since the start holds no login for this thread: it gets it again first.
         await this.logins.deliver(s.id, s.threadId, s.agent, s.model);
-        await this.client.prompt(s.threadId, text, content.length ? { content } : undefined);
+        await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
       }
     } catch (e) {
+      if (e instanceof CloudError && e.refusal?.code === MACHINE_DELETED) {
+        // The chat's machine was deleted: the chat's answer, in Cloud's words, and the turn ends (the
+        // thread's own `error` event may have said it and ended the turn already).
+        if (!turn.gone) {
+          turn.gone = true;
+          s.turn = turn;
+          this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: e.message } });
+          this.endTurn(s, "end_turn");
+        }
+        return done;
+      }
       s.turn = undefined;
       s.stage = undefined;
       const refusal = this.refusalOf(e);
@@ -815,8 +848,7 @@ export class Bridge {
       if (!rec?.threadId) {
         // Not in this computer's map (or made, but not written down): the control plane knows
         // the thread by the chat's id.
-        const found = await this.client
-          .call<{ threads: ThreadInfo[] }>("GET", `/v1/threads?clientRef=${encodeURIComponent(id)}`)
+        const found = await this.within(this.client.call<{ threads: ThreadInfo[] }>("GET", `/v1/threads?clientRef=${encodeURIComponent(id)}`), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread")
           .then((r) => r.threads[0])
           .catch(() => undefined);
         if (found) {
@@ -837,9 +869,11 @@ export class Bridge {
     }
     if (s.threadId) {
       try {
-        s.thread = await this.client.thread(s.threadId);
+        s.thread = await this.within(this.client.thread(s.threadId), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread");
       } catch (e) {
-        throw new RpcError(-32603, this.failure(e));
+        // A thread Cloud no longer has (deleted, or another account's) is said as that, not as "not found".
+        if (e instanceof CloudError && e.status === 404) throw new RpcError(-32002, "This Cloud chat no longer exists. Start a new chat to go on.");
+        throw e instanceof RpcError ? e : new RpcError(-32603, this.failure(e));
       }
       if (replay || !s.subscribed) {
         const loaded = new Promise<void>((resolve, reject) => {
@@ -848,7 +882,14 @@ export class Bridge {
         s.lastSeq = 0;
         s.tools.clear();
         this.subscribe(s, 0);
-        await loaded;
+        try {
+          await this.within(loaded, this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's log");
+        } catch (e) {
+          // The next open asks again from the start.
+          s.loading = undefined;
+          s.subscribed = false;
+          throw e;
+        }
       }
       // A chat reopened (or cmux restarted) learns again where its thread is.
       this.announce(s);
@@ -1033,6 +1074,17 @@ export class Bridge {
           s.configuring.errors.push(ev.message);
           // A harness with no settings at all sends no `config` event after it.
           if (/no settings to change/.test(ev.message)) this.settleConfig(s);
+          return;
+        }
+        if (ev.code === MACHINE_DELETED) {
+          // The chat ended with its machine. Read again (a chat reopened) it is the chat's last word;
+          // under a prompt it is the prompt's answer, unless the refused request said it first.
+          if (!live) this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ev.message } });
+          else if (s.turn && !s.turn.gone) {
+            s.turn.gone = true;
+            this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ev.message } });
+            this.endTurn(s, "end_turn");
+          }
           return;
         }
         if (s.turn) s.turn.failed = ev.message;
@@ -1356,6 +1408,12 @@ function optionKind(id: string, label: string): string {
   if (/reject|deny|no\b|cancel|decline/.test(k)) return always ? "reject_always" : "reject_once";
   return always ? "allow_always" : "allow_once";
 }
+
+/** The code of the end of a chat whose machine was deleted (server/control `MACHINE_DELETED`). */
+const MACHINE_DELETED = "cloud_machine_deleted";
+/** Defaults of `loadWaitMs` and `wakeWaitMs`. The control plane gives a machine that must wake 60 s twice over. */
+const LOAD_WAIT_MS = 20_000;
+const WAKE_WAIT_MS = 150_000;
 
 function cloudMessage(e: unknown, baseUrl: string, how: "token" | "account" | "signed-out" = "token"): string {
   if (e instanceof CloudError && e.status === 401) {
