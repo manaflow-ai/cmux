@@ -45,7 +45,7 @@ mod restore;
 #[cfg(test)]
 use restore::expected_panes_by_screen;
 use restore::{restore_layout_node_from_known_splits, restore_resource_state};
-mod tree_edit;
+pub(crate) mod tree_edit;
 use tree_edit::{
     active_tree_selection, append_to_auto_layout, clamp_split_ratio, close_pane_delta,
     close_screen_delta, close_surface_delta, close_workspace_delta, collapse_empty_pane,

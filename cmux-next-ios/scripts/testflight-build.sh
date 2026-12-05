@@ -118,6 +118,10 @@ svc_profile_name=${CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_NAME:-cmux Internal Dis
 prod_stack_project=9790718f-14cd-4f7e-824d-eaf527a82b82
 dev_stack_project=454ecd03-1db2-4050-845e-4ce5b0cd9895
 config=TestFlight what_to_test=""
+# CFBundleVersion: all digits (the UTC timestamp every lane but one stamps), or digits.digits: cmux's
+# continuous TestFlight lane (.github/workflows/ios-cmux-testflight.yml) stamps <timestamp>.1, which
+# `latest build` below never counts (all digits only), so those builds never block an App Store upload.
+build_number_re='^[0-9]+(\.[0-9]+)?$'
 
 ref=HEAD marketing="" build_number="" internal_only=false submittable=0 allow_backend_down=0
 unsigned=0 skip_validate=0 upload=0 no_asc=0 from_archive=""
@@ -290,14 +294,15 @@ python3 -I -c 'import sys; op,a,b=sys.argv[1],*(tuple(map(int,x.split("."))) for
     "$floor_op" "$marketing" "$max_marketing" \
   || die "marketing version $marketing $floor_fail $max_marketing, $floor_kind $app_name"
 [[ -n "$build_number" ]] || build_number=$(date -u +%Y%m%d%H%M%S)
-[[ "$build_number" =~ ^[0-9]+$ ]] || die "build number '$build_number' must be digits (the INTERNAL lane uses UTC timestamps)"
-python3 -I -c 'import sys; sys.exit(0 if int(sys.argv[1])>int(sys.argv[2]) else 1)' "$build_number" "$max_build" \
+[[ "$build_number" =~ $build_number_re ]] || die "build number '$build_number' must be digits (the INTERNAL lane uses UTC timestamps), or digits.digits (cmux's TestFlight lane)"
+# Compared part by part, as TestFlight orders them: 20261205031500.1 is above 20261205031500.
+python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(0 if v(sys.argv[1])>v(sys.argv[2]) else 1)' "$build_number" "$max_build" \
   || die "build number $build_number is not above $max_build, the latest $app_name build"
 echo "version $marketing ($build_number); floor $max_marketing ($floor_kind $app_name), latest build $max_build"
 else
   log "App Store Connect: skipped (--no-asc)"
   [[ "$marketing" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "marketing version '$marketing' is not X.Y.Z"
-  [[ "$build_number" =~ ^[0-9]+$ ]] || die "build number '$build_number' must be digits"
+  [[ "$build_number" =~ $build_number_re ]] || die "build number '$build_number' must be digits or digits.digits"
   notes+=("Built with --no-asc: version and build number were not checked against App Store Connect here; --from-archive checks them before upload.")
 fi
 
