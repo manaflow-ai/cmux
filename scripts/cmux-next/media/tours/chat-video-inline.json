@@ -1,5 +1,5 @@
 {
-  "title": "Web video in a chat: a reply that links a PR clip in a sentence keeps its link and shows the clip's first frame below the paragraph, ready to play; a clip from any other site is one compact row with Load (it is fetched only after that click)",
+  "title": "Web video in a chat: a reply that links a PR clip in a sentence keeps its link and shows the clip's first frame below the paragraph, ready to play; a clip from any other site is one compact row with Load (it is fetched only after that click); light, then dark",
   "steps": [
     {
       "title": "chat: a new agent chat",
@@ -51,8 +51,51 @@
       "optional": "the folder may already be trusted"
     },
     {
-      "title": "after: the PR clip shows its first frame under the sentence, the other site is one row with Load",
-      "wait": 8
+      "title": "Light",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "light"
+        }
+      },
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "light: the reply with a PR clip in a sentence and a clip from another site",
+      "wait": 8,
+      "shot": {
+        "name": "light"
+      }
+    },
+    {
+      "title": "Dark",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "dark"
+        }
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "dark: the same reply in dark mode",
+      "wait": 3,
+      "shot": {
+        "name": "dark"
+      }
+    },
+    {
+      "title": "Back to the system appearance",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "system"
+        }
+      },
+      "wait": 1,
+      "shot": false
     }
   ]
 }
