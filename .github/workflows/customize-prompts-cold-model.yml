@@ -42,7 +42,7 @@ env:
 jobs:
   prompts:
     if: github.repository_owner == 'manaflow-ai'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }}
     # Allow the tree publication wait (10 min), GitHub retry budget (60 min), and the stubbed agents (30 min).
     timeout-minutes: 120
     steps:

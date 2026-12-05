@@ -34,7 +34,7 @@ jobs:
   bench:
     name: Benches against nightly baselines (not required)
     # The same label as bench-baselines-nightly.yml: its baselines are recorded per machine class.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }}
     timeout-minutes: 20
     permissions:
       contents: read

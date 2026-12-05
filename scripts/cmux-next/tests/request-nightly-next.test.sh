@@ -1038,7 +1038,7 @@ RUN_ID=123 request --tree-ready "$pending"
 # The tip's own push run, queued with its first job waiting for a runner past
 # CMUX_TREE_RUN_STARVED_MIN (30 min), is no run: it builds no tree, so the tip
 # is not requested as building and the rescue dispatch goes (2026-11-19: 40+
-# feat-cmux-next preflights queued on cmux-gcp-lane-build-x64 since 04:21Z).
+# feat-cmux-next preflights queued on cmux-owned-build-x64 since 04:21Z).
 ago() { python3 -c 'import sys, datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(minutes=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
 echo 1 > "$TMP/gh-runs"
 printf '[{"head_sha":"%s","status":"queued"}]\n' "$pending" > "$TMP/gh-active-runs"

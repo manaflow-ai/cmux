@@ -86,7 +86,7 @@ def runs_on(job: dict) -> str:
 
     Each branch writes its own guard clauses around the labels (feat-cmux-next's fork-PR clause, main's
     vars.CI_OVERFLOW_LINUX, a RUNNER_POOLS allowlist): those are each branch's own. What one workflow must agree on is
-    the labels it lands on: cmux#63743 is 'cmux-linux' against 'cmux-gcp-secret-jit-x64'."""
+    the labels it lands on: cmux#63743 is 'cmux-linux' against 'cmux-owned-ci-x64'."""
     value = job.get("runs-on", "")
     if not isinstance(value, str):
         import yaml  # noqa: PLC0415 - as tests/workflow_jobs.py runs_on

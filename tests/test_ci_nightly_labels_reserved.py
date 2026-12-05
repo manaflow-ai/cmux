@@ -4,7 +4,7 @@
 Leo asked for "ci for linux/related improvements and consolidation (nightlies
 publishing is a consequence)" and, earlier, "why isn't nightly getting priority
 then? on the linux things". The fix gave nightly and release work two reserved
-Linux labels: cmux-gcp-nightly-x64, and cmux-gcp-nightly-jit-x64, which only
+Linux labels: cmux-gcp-nightly-x64, and cmux-owned-nightly-jit-x64, which only
 one-job VMs that are kept warm serve. The reservation holds only while no job a
 pull request or the merge queue starts can route to them.
 
@@ -45,7 +45,10 @@ from test_ci_tui_routes_avoid_nightly_label import LIVE_VARS, _value, route  # n
 import workflow_jobs  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
-RESERVED = ("cmux-gcp-nightly-x64", "cmux-gcp-nightly-jit-x64")
+# GCP is at 0 (Leo, 2026-12-04: "we can just use our own servers"): cmux-gcp-nightly-x64 moved to the shared owned
+# pool, cmux-gcp-nightly-jit-x64 keeps its name on owned one-job runners, and the owned 64-vCPU build label
+# (cmux#72659) is the nightly's too. No PR or merge-queue job may take either.
+RESERVED = ("cmux-owned-nightly-jit-x64", "cmux-owned-build-x64-64vcpu")
 PR_EVENTS = ("pull_request", "pull_request_target", "merge_group")
 UPSTREAM = "manaflow-ai"
 FORK = "someone-else"
@@ -474,17 +477,17 @@ def test_cmux_next_jit_arm_is_push_only() -> None:
 
 
 def test_the_guard_catches_a_leak() -> None:
-    leak = "${{ github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || 'ubuntu-24.04' }}"
+    leak = "${{ github.run_attempt == 1 && 'cmux-owned-build-x64-64vcpu' || 'ubuntu-24.04' }}"
     context = next(c for c in contexts("cmux-next.yml", {"pull_request"}) if c["github.run_attempt"] == 1)
-    assert reserved_in(evaluate(leak, context)) == "cmux-gcp-nightly-x64"
-    assert route(leak, context) == "cmux-gcp-nightly-x64"
+    assert reserved_in(evaluate(leak, context)) == "cmux-owned-build-x64-64vcpu"
+    assert route(leak, context) == "cmux-owned-build-x64-64vcpu"
     on_retry = dict(context, **{"github.run_attempt": 2})
     assert reserved_in(evaluate(leak, on_retry)) is None
     # A whole synthetic workflow: the leak shows up as a finding from the same walk the real workflows take.
     synthetic = yaml.safe_dump({
         "on": {"pull_request": {}},
         "jobs": {"build": {"runs-on": leak, "steps": [{"run": "true"}]},
-                 "list": {"runs-on": ["self-hosted", "cmux-gcp-nightly-jit-x64"], "steps": [{"run": "true"}]},
+                 "list": {"runs-on": ["self-hosted", "cmux-owned-nightly-jit-x64"], "steps": [{"run": "true"}]},
                  "call": {"uses": "./.github/workflows/cmux-tui-build-package.yml",
                           "with": {"windows_runner": "cmux-gcp-nightly-x64"}}},
     })
@@ -498,7 +501,7 @@ def test_the_guard_catches_a_leak() -> None:
     for context in contexts(name, {"pull_request"}):
         findings += _leaks_with(fake, name, context)
     assert any("jobs.build.runs-on -> cmux-gcp-nightly-x64" in f for f in findings), findings[:5]
-    assert any("jobs.list.runs-on -> cmux-gcp-nightly-jit-x64" in f for f in findings), findings[:5]
+    assert any("jobs.list.runs-on -> cmux-owned-nightly-jit-x64" in f for f in findings), findings[:5]
     assert any("jobs.call.with.windows_runner -> cmux-gcp-nightly-x64" in f for f in findings), findings[:5]
     # The input reaches the reusable workflow's Windows jobs.
     assert any("cmux-tui-build-package.yml <- " + name in f for f in findings), findings[:5]

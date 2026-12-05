@@ -14,7 +14,7 @@ on every attempt, event and picker output, takes one of three labels that only t
 except the tail jobs that hold a release key (Sentry, content signing, R2, a GitHub App key, the pr-media terms) and
 whose whole-Mac hold on the trusted signing runner would be long or wait-bound
 (test_nightly_owned_minis_only.HOSTED_TAIL_JOBS): the mini's nightly-only runners are shared and persistent, so these
-take an ephemeral one-job JIT VM (cmux-gcp-nightly-jit-x64) on every attempt, never GitHub-hosted Ubuntu (it starts
+take an ephemeral one-job JIT VM (cmux-owned-nightly-jit-x64) on every attempt, never GitHub-hosted Ubuntu (it starts
 nothing in manaflow-ai; Leo, 2026-11-21: "the ci must flow") and never Blacksmith, and they run only outside the push
 group. republish-nightly-deltas takes the signer only on nightly-next; classic and RC runs take the JIT VM
 (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED), as their release uploads may wait out the rate limit.
@@ -70,7 +70,7 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 # The ephemeral route of a secret-holding job off the mini: the owned one-job JIT VM, never GitHub-hosted.
 EPHEMERAL = JIT_LABEL
 # nightly-tag-permission-probe.yml under any caller but nightly.yml (a standalone repair dispatch).
-REPAIR_JIT = "cmux-gcp-repair-jit-x64"
+REPAIR_JIT = "cmux-owned-repair-jit-x64"
 NIGHTLY_CALLER = "manaflow-ai/cmux/.github/workflows/nightly.yml@refs/heads/nightly-next"
 
 

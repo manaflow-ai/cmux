@@ -181,7 +181,7 @@ def plan(environ: Mapping[str, str]) -> list[str]:
         raise SystemExit("lto=thin needs a Linux target_set (linux, linux-x86_64, linux-aarch64), no packages and an artifact_prefix")
 
     # A leg on LINUX_FAT_RUNNER (an on-demand VM of its own, never a one-shot) keeps it on a retry:
-    # linux_retry_runner (cmux-gcp-nightly-jit-x64) hands a queued job to a one-shot beside busy pool
+    # linux_retry_runner (cmux-owned-build-x64) hands a queued job to a one-shot beside busy pool
     # slots, where the darwin cross leg built cold for 90-103 min against 13-23 min on a bj VM (jobs
     # 141527503601 and 141527532506, attempt 2, 2026-11-29). linux_retry_runner exists to leave a failing
     # pool slot; a fat-runner leg is on none. Detector: tests/test_ci_tui_rerun_leg_rereads_pool.py.

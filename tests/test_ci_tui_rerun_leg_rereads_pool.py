@@ -19,9 +19,9 @@ from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
 CALLER = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 RETRY_MAC = "glaeda-side-std-xcode-26.6"
-RETRY_LINUX = "cmux-gcp-nightly-x64"
+RETRY_LINUX = "cmux-owned-build-x64"
 # The build legs' retry: the nightly's on-demand one-job JIT label, off the spot pool (cmuxterm-hq#36618).
-RETRY_LINUX_BUILD = "cmux-gcp-nightly-jit-x64"
+RETRY_LINUX_BUILD = "cmux-owned-nightly-jit-x64"
 
 
 def runs_on() -> str:
@@ -86,7 +86,7 @@ class BuildLegRunner(unittest.TestCase):
             for attempt in (1, 2, 3):
                 with self.subTest(target=target, attempt=attempt):
                     kw = {"darwin_on_linux": on_linux, "linux_retry": RETRY_LINUX_BUILD, "own_vm": True}
-                    self.assertEqual(label(attempt, "cmux-gcp-build-jit-x64", target, **kw), "cmux-gcp-build-jit-x64")
+                    self.assertEqual(label(attempt, "cmux-owned-build-jit-x64", target, **kw), "cmux-owned-build-jit-x64")
 
     def test_nightly_callers_name_the_reserved_linux_retry_label(self) -> None:
         lines = CALLER.read_text(encoding="utf-8").splitlines()

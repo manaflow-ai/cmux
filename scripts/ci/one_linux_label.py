@@ -13,7 +13,7 @@ the old fleet label) becomes:
 
 A fork repository and a fork pull request never reach an owned host: a fork pull request takes
 GitHub-hosted Ubuntu, a literal (no repository variable picks it). Nightly and release pins
-(`cmux-gcp-nightly-*`, `cmux-gcp-lane-build-x64`, `CI_RELEASE_PIN_SLOT`, the darwin cross build lane, a
+(`cmux-gcp-nightly-*`, `cmux-owned-build-x64`, `CI_RELEASE_PIN_SLOT`, the darwin cross build lane, a
 caller's `inputs.*` override) keep their branch, after the fork branch; only the size fallback goes.
 
 Left unchanged, and printed as exceptions: a line whose comment marks it `ephemeral-required`,
@@ -66,7 +66,7 @@ TRIGGER = re.compile(
 )
 # A branch that pins a run to a named owned host or lane; it keeps its place.
 PIN = re.compile(
-    r"cmux-gcp-nightly|cmux-gcp-lane-build-x64|glaeda-nightly-only|CI_NIGHTLY_MINI|CI_RELEASE_PIN_SLOT"
+    r"cmux-gcp-nightly|cmux-owned-build-x64|glaeda-nightly-only|CI_NIGHTLY_MINI|CI_RELEASE_PIN_SLOT"
     r"|vars\.LINUX_RUNNER_DARWIN_CROSS|vars\.LINUX_BUILD_RUNNER|vars\.CI_\w+_GATEWAY|inputs\.\w+"
     # A live placement's answer (fleet Linux, which now places onto cmux-linux, or an owned Mac or side lane).
     r"|needs\.[\w-]+\.outputs\."
