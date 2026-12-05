@@ -139,7 +139,7 @@ fi
             os.close(descriptor)
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
-                process.communicate(timeout=5)
+            process.communicate(timeout=5)
 
 
 if __name__ == "__main__":
