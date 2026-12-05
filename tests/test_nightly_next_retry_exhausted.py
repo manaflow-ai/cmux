@@ -164,17 +164,23 @@ def retry_calls(next_head: str, tip: str | None, tick_ok: bool = True) -> tuple[
 class RetryBuildsTheTip(unittest.TestCase):
     """Leo, 2026-11-25: "why so long that they didnt publish either tho cuz it's been 5h". Run 45589863477 retried
     92c8d92d9 (its Cargo.toml broken, the tip already fixed) while 6c8931ce2 waited: a failed commit that
-    feat-cmux-next moved past is not retried; main's tick is asked to promote the newest buildable commit."""
+    feat-cmux-next moved past asks main's tick to promote the newest buildable commit. The retry is still dispatched
+    after the ask: its resolve step leaves to a promotion, or builds the commit when the tick promotes nothing (run
+    47119512554 of a036303e9, 2026-12-03: the ask alone stopped the loop for over 2 h)."""
 
     NEWER = "6c8931ce22be5d14b26f4b103b652d764f7ab4cc"
 
     def dispatched_retry(self, calls):
         return [c for c in calls if "nightly_next_loop_retry=" in c]
 
-    def test_moved_tip_asks_the_tick_and_does_not_retry_the_failed_commit(self):
+    def test_moved_tip_asks_the_tick_and_still_dispatches_the_retry(self):
         calls, out = retry_calls(SHA, self.NEWER)
-        self.assertEqual(self.dispatched_retry(calls), [])
-        self.assertTrue(any("nightly-next-tick.yml" in c and "--ref main" in c for c in calls), calls)
+        tick = [i for i, c in enumerate(calls) if "nightly-next-tick.yml" in c and "--ref main" in c]
+        retry = [i for i, c in enumerate(calls) if "nightly_next_loop_retry=1" in c]
+        self.assertEqual(len(tick), 1, calls)
+        self.assertEqual(len(self.dispatched_retry(calls)), 1, calls)
+        self.assertEqual(len(retry), 1, calls)
+        self.assertLess(tick[0], retry[0], calls)  # the tick is asked first, so its promotion can win the slot
         self.assertIn(self.NEWER, out)
 
     def test_failed_commit_still_the_tip_is_retried_as_itself(self):

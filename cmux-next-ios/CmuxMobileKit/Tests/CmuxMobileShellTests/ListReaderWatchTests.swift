@@ -129,6 +129,35 @@ import Testing
         #expect(watch.maxShift == 12)
     }
 
+    @Test func aRowDrawnAFrameBehindItsNewPlaceIsNoShift() {
+        var watch = ListReaderWatch()
+        frames(&watch, 5, .dragging(0))
+        // The finger moves 9 pt; a live apply keeps the offset where it was and the reader's place
+        // in content moves the 9 pt instead. The last committed frame draws it 9 pt short of the new
+        // place, which the next frame draws (stress run p1b-ss7, testUpSlowLive).
+        watch.frame(.dragging(9), offset: 2000, order: order(), reader: "w9", laid: laid(2309), slide: { _ in -9 })
+        #expect(watch.shiftedFrames == 0)
+        #expect(watch.maxShift == 0)
+    }
+
+    @Test func aSlideThatBeganAtTheTopIsNotCountedUntilItCanHaveEnded() {
+        var watch = ListReaderWatch()
+        // At the top a row arrives: the rows on screen slide down to make room (a new row shows at
+        // the top). A finger then takes the list off the top while the slide still runs.
+        for _ in 0..<3 { watch.frame(.still, offset: 0, order: order(), reader: nil, laid: laid(300)) }
+        watch.frame(.moving, offset: 30, order: order(arrived: 1), reader: "w9", laid: laid(350))
+        for _ in 0..<5 {
+            watch.frame(.dragging(0), offset: 30, order: order(arrived: 1), reader: "w9", laid: laid(350), slide: { _ in 30 })
+        }
+        #expect(watch.samples == 5)
+        #expect(watch.shiftedFrames == 0)
+        // Long after the top, a row drawn away from its place counts again.
+        frames(&watch, ListReaderWatch.topFrames, .dragging(0), y: 350, arrived: 1, offset: 30)
+        watch.frame(.dragging(0), offset: 30, order: order(arrived: 1), reader: "w9", laid: laid(350), slide: { _ in 12 })
+        #expect(watch.shiftedFrames == 1)
+        #expect(watch.maxShift == 12)
+    }
+
     @Test func aReaderThatMovesAwayIsNotFollowedAndTheRowAfterItIs() {
         var watch = ListReaderWatch()
         frames(&watch, 5)
@@ -188,6 +217,9 @@ import Testing
         #expect(watch.shiftedFrames == 1)
         #expect(watch.maxShift == 1)
         #expect(watch.summary == "samples=\(watch.samples) dragged=0 shifted=1 maxShift=1.0 above=0")
+        // The UI test's label: the counts, then the worst frame and the frames over the bar.
+        #expect(watch.report.hasPrefix(watch.summary + " worst=n"))
+        #expect(watch.shiftLog.count == 1)
     }
 }
 #endif

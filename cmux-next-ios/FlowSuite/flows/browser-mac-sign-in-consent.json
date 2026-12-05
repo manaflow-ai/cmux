@@ -1,0 +1,31 @@
+{
+  "id": "browser-mac-sign-in-consent",
+  "title": "A Mac's browser page opens on the iPhone by default (Open New Pages: On iPhone) and asks \"Use your sign-in from <Mac>?\" (Allow, Always Allow, Don't Allow) before its first load; the answer is remembered per Mac (Settings > Browser > Sign-ins from Macs: Ask, Always Allow, Never Allow, with none, one and several Macs); with consent the Mac's site-data hand-off sets only that site's cookies and storage in the Mac's own data store, capped at 24 hours; the Mac's switch off says so once, an older Mac says nothing, an incognito tab is refused, and no page falls back to the stream (light and dark)",
+  "source": ["regression:21"],
+  "kit": [
+    "CmuxMobileModelTests/MacSignInsTests",
+    "CmuxMobileWorkspacesTests/MacSignInConsentTests",
+    "CmuxMobileWorkspacesTests/SiteDataHandOffTests",
+    "CmuxMobileWorkspacesTests/BrowserPagePlacementTests"
+  ],
+  "ui": ["BrowserSignInConsentUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacSignIns.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/Settings.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/SiteDataHandOff.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserPagePlacement.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+NativeBrowser.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserDirectory.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/BrowserStreamLink.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/FFIMacLink.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/BrowserSettingsPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/BrowserSignInDemoRoot.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/site_data.rs",
+    "cmux-next-ios/UITests/BrowserSignInConsentUITests.swift"
+  ]
+}
