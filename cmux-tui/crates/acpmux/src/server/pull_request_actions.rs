@@ -319,13 +319,19 @@ async fn review_threads(
     Err(error("pr.review_incomplete", "Review threads exceed the bounded read limit"))
 }
 
+/// Whether [`dispatch`] answers `m`: `server::chats::route` asks this first, so it builds and
+/// boxes this dispatcher's future only for its own methods.
+pub(super) fn owns(m: &str) -> bool {
+    m == method::MUX_PULL_REQUEST_ACTION
+}
+
 pub(super) async fn dispatch(
     hub: &Arc<Hub>,
     conn: &Arc<Conn>,
     m: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
-    if m != method::MUX_PULL_REQUEST_ACTION {
+    if !owns(m) {
         return None;
     }
     // Unlike a local pane, an unproven agent/peer cannot select another chat or borrow its login.

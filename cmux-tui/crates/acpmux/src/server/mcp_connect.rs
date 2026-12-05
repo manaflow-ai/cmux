@@ -8,6 +8,12 @@ use crate::rpc::{RpcError, method};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// Whether [`dispatch`] answers `m`: `server::chats::route` asks this first, so it builds and
+/// boxes this dispatcher's future only for its own methods.
+pub(super) fn owns(m: &str) -> bool {
+    matches!(m, method::MUX_MCP_CONNECT_REQUEST | method::MUX_MCP_CONNECT_ANSWER)
+}
+
 /// The reply to an MCP connect method, or None for any other method.
 pub(super) async fn dispatch(
     hub: &Arc<Hub>,
@@ -15,7 +21,7 @@ pub(super) async fn dispatch(
     m: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
-    if !matches!(m, method::MUX_MCP_CONNECT_REQUEST | method::MUX_MCP_CONNECT_ANSWER) {
+    if !owns(m) {
         return None;
     }
     Some(handle(hub, conn, m, params).await)
