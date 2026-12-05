@@ -1,3 +1,4 @@
+import CmuxMobileModel
 import Foundation
 import os
 
@@ -24,6 +25,21 @@ public struct WorkspaceRowDiskStats: Sendable, Equatable {
 }
 
 public enum WorkspaceRowDisk {
+    /// What keeps the rows on disk.
+    public enum Kind: String, Sendable, CaseIterable {
+        case sqlite, file
+
+        /// The developer switch `workspaces.rowDisk` (SQLite unless it says the file).
+        static var chosen: Kind { Kind(rawValue: DevSwitch.workspacesRowDisk.current()) ?? .sqlite }
+
+        func make(directory: URL?) -> (any WorkspaceRowBacking)? {
+            switch self {
+            case .sqlite: WorkspaceRowTable(directory: directory)
+            case .file: WorkspaceRowFile(directory: directory)
+            }
+        }
+    }
+
     fileprivate static let stats = OSAllocatedUnfairLock(initialState: WorkspaceRowDiskStats())
     public static var current: WorkspaceRowDiskStats { stats.withLock { $0 } }
 
@@ -40,8 +56,9 @@ public enum WorkspaceRowDisk {
 ///
 /// A delta names one row, and the rows a busy Mac names are its few working workspaces. So only
 /// the rows used last stay in memory as parsed objects (`limit` of them, three of the Workspaces
-/// list's pages); every other row waits as JSON in one file and is read back when a delta or a
-/// publication names it, on the projection's actor, never the main one. A row used in the last
+/// list's pages); every other row waits as JSON on disk (`WorkspaceRowBacking`: a SQLite table)
+/// and is read back when a delta or a publication names it, on the projection's actor, never
+/// the main one. A row used in the last
 /// `busySeconds` stays in memory whatever the limit (500 working agents are 500 rows named many
 /// times a second: reading and writing them each time would trade memory for CPU and disk wear),
 /// up to `busyRoom` times the limit. As parsed objects 5,000
@@ -82,20 +99,23 @@ final class WorkspaceRawRows {
     /// Rows in memory that the file also holds as they are (read back and not changed since).
     private var cleanHot = 0
     private var clock: UInt64 = 0
-    private var file: WorkspaceRowFile?
+    private var file: (any WorkspaceRowBacking)?
+    private let disk: WorkspaceRowDisk.Kind
     /// The file refused a write: every row then stays in memory.
     private var diskFailed = false
     private var reported = (memory: 0, disk: 0, bytes: 0)
 
-    /// `directory`: where the file goes (tests); nil is this run's folder in Caches.
+    /// `directory`: where the file goes (tests); nil is this run's folder in Caches. `disk`: what
+    /// keeps the rows there (nil: what the developer switch says).
     init(limit: Int = WorkspaceRawRows.defaultLimit, directory: URL? = nil,
-         busySeconds: TimeInterval = WorkspaceRawRows.defaultBusySeconds,
+         busySeconds: TimeInterval = WorkspaceRawRows.defaultBusySeconds, disk: WorkspaceRowDisk.Kind? = nil,
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.limit = max(1, limit)
         self.directory = directory
+        self.disk = disk ?? .chosen
         self.busySeconds = busySeconds
         self.now = now
-        if directory == nil { WorkspaceRowFile.purgeEarlierRuns() }
+        if directory == nil { WorkspaceRowFolder.purgeEarlierRuns() }
     }
 
     deinit {
@@ -227,7 +247,7 @@ final class WorkspaceRawRows {
     }
 
     private func write(_ records: [(key: String, data: Data)]) -> Bool {
-        if file == nil, !diskFailed { file = WorkspaceRowFile(directory: directory) }
+        if file == nil, !diskFailed { file = disk.make(directory: directory) }
         let began = DispatchTime.now().uptimeNanoseconds
         guard let file, file.write(records) else {
             diskFailed = true
@@ -267,35 +287,30 @@ final class WorkspaceRawRows {
     }
 }
 
-/// One append-only file of records by key; where each record is stays in memory (a key, an
-/// offset and a length a row). A record written again leaves its old bytes behind, and the file is
-/// written afresh once those are most of it.
-final class WorkspaceRowFile {
-    private struct Place {
-        var offset: UInt64
-        var length: Int
-    }
+/// Records on disk by key, for one owner on one thread at a time. A record written again takes
+/// the old one's place.
+protocol WorkspaceRowBacking: AnyObject {
+    /// Records held, and the bytes they take on disk.
+    var count: Int { get }
+    var bytes: Int { get }
+    /// Keeps `records` in one write. False when it did not take them (nothing changed).
+    func write(_ records: [(key: String, data: Data)]) -> Bool
+    func read(_ key: String) -> Data?
+    func remove(_ key: String)
+    func removeAll()
+}
 
-    private let url: URL
-    private var handle: FileHandle
-    private var places: [String: Place] = [:]
-    private var end: UInt64 = 0
-    /// Bytes of the records `places` names.
-    private var live = 0
-
-    /// Left-behind bytes the file may hold before it is written afresh.
-    static let slack = 1 << 20
-
+/// This run's folder for the rows on disk, in Caches; the folders earlier runs left are deleted.
+enum WorkspaceRowFolder {
     private static let run = UUID().uuidString
     private static let purged = OSAllocatedUnfairLock(initialState: false)
-
-    var count: Int { places.count }
-    var bytes: Int { Int(end) }
 
     private static var root: URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         return caches.appending(path: "WorkspaceRows", directoryHint: .isDirectory)
     }
+
+    static var current: URL { root.appending(path: run, directoryHint: .isDirectory) }
 
     /// Deletes the files earlier runs of the app left (one that was killed never deleted its own),
     /// once a run, off the caller's thread: as the first Mac's line is made, whether or not this
@@ -313,10 +328,108 @@ final class WorkspaceRowFile {
             for run in runs where run.lastPathComponent != current { try? FileManager.default.removeItem(at: run) }
         }
     }
+}
+
+/// The rows in one SQLite table by key (`SQLiteFile`), in a database of its own for this run.
+/// A removed record goes with the next write, so a row that changes many times a second while
+/// it is in memory costs the disk nothing.
+final class WorkspaceRowTable: WorkspaceRowBacking {
+    private let url: URL
+    private let database: SQLiteFile
+    /// The keys whose record in the table is the row as it is.
+    private var keys: Set<String> = []
+    /// Keys whose record is no longer the row: deleted with the next write.
+    private var stale: Set<String> = []
+    private(set) var bytes = 0
+
+    var count: Int { keys.count }
+
+    /// Nil when the database cannot be made.
+    init?(directory: URL?) {
+        let folder = directory ?? WorkspaceRowFolder.current
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "\(UUID().uuidString).sqlite")
+        self.url = url
+        guard let database = SQLiteFile(url: url, journal: .scratch),
+              database.run("CREATE TABLE IF NOT EXISTS row(key TEXT PRIMARY KEY, data BLOB NOT NULL)") else {
+            SQLiteFile.remove(at: url)
+            return nil
+        }
+        self.database = database
+    }
+
+    deinit {
+        database.close()
+        SQLiteFile.remove(at: url)
+    }
+
+    func write(_ records: [(key: String, data: Data)]) -> Bool {
+        let done = database.transaction {
+            for key in stale {
+                guard database.run("DELETE FROM row WHERE key = ?", [.text(key)]) else { return false }
+            }
+            for record in records {
+                guard database.run("INSERT OR REPLACE INTO row(key, data) VALUES(?, ?)", [.text(record.key), .blob(record.data)]) else { return false }
+            }
+            return true
+        }
+        guard done else { return false }
+        stale = []
+        for record in records { keys.insert(record.key) }
+        measure()
+        return true
+    }
+
+    func read(_ key: String) -> Data? {
+        guard keys.contains(key) else { return nil }
+        return database.first("SELECT data FROM row WHERE key = ?", [.text(key)]) { $0.blob(0) }
+    }
+
+    func remove(_ key: String) {
+        guard keys.remove(key) != nil else { return }
+        stale.insert(key)
+        if keys.isEmpty { removeAll() }
+    }
+
+    func removeAll() {
+        keys = []
+        stale = []
+        database.run("DELETE FROM row")
+        measure()
+    }
+
+    /// The pages in use (a deleted record's pages are free for the next one, and count nothing).
+    private func measure() {
+        bytes = database.usedBytes
+    }
+}
+
+/// One append-only file of records by key; where each record is stays in memory (a key, an
+/// offset and a length a row). A record written again leaves its old bytes behind, and the file is
+/// written afresh once those are most of it. What kept the rows before the SQLite table: the
+/// developer switch `workspaces.rowDisk` brings it back, to compare the two.
+final class WorkspaceRowFile: WorkspaceRowBacking {
+    private struct Place {
+        var offset: UInt64
+        var length: Int
+    }
+
+    private let url: URL
+    private var handle: FileHandle
+    private var places: [String: Place] = [:]
+    private var end: UInt64 = 0
+    /// Bytes of the records `places` names.
+    private var live = 0
+
+    /// Left-behind bytes the file may hold before it is written afresh.
+    static let slack = 1 << 20
+
+    var count: Int { places.count }
+    var bytes: Int { Int(end) }
 
     /// Nil when the file cannot be made.
     init?(directory: URL?) {
-        let folder = directory ?? Self.root.appending(path: Self.run, directoryHint: .isDirectory)
+        let folder = directory ?? WorkspaceRowFolder.current
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             url = folder.appending(path: "\(UUID().uuidString).rows")

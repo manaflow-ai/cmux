@@ -45,5 +45,6 @@ extension DevSwitches {
         .workspacesFastScrollHold,
         .workspacesLiveCopies,
         .workspacesLiveCull,
+        .workspacesRowDisk,
     ]
 }

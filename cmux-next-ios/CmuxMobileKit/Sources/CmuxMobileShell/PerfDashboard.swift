@@ -119,6 +119,10 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <h2>Bench runs</h2>
 <div class="scroll" id="runs"></div>
 
+<h2>Disk speed <span class="sub" style="font-weight:400">the Macs' rows on disk: the SQLite table the list uses, beside the file it replaced, timed on this phone with 10,000 rows</span></h2>
+<div class="controls"><button id="disk">Run disk test</button><span class="sub num" id="diskstate"></span></div>
+<div class="scroll" id="diskspeed"><div class="empty">Not run yet. It takes a few seconds and does not touch the list.</div></div>
+
 <h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, what the main thread was running when held over 60 ms (stack, innermost first), layout shifts, the list's pages (wall: the scroll reached the end of the rows held before the next page came; top: a status bar tap from another page), memory jumps and warnings, bench starts and stops; newest first</span></h2>
 <div class="scroll" id="events"></div>
 </main>
@@ -147,7 +151,7 @@ const CHARTS = [
   { id: "views", title: "List views", unit: "cells in use or kept for reuse", soft: 30, series: [["listViews", "Views"], ["listHidden", "Kept for reuse"], ["listOff", "Drawing a row off screen"]] },
   { id: "disk", title: "The Macs' rows", unit: "rows", soft: 100, series: [["rawRows", "In memory"], ["diskRows", "On disk"]] },
   { id: "disksize", title: "On disk", unit: "MB", soft: 1, series: [["diskMB", "The Macs' rows"], ["cacheMB", "The list's launch cache"]] },
-  { id: "diskops", title: "Disk activity", unit: "per second", soft: 10, series: [["diskReads", "Rows read back"], ["diskWrites", "Rows written"], ["cacheSaves", "Launch cache saves"]] },
+  { id: "diskops", title: "Disk activity", unit: "per second", soft: 10, series: [["diskReads", "Rows read back"], ["diskWrites", "Rows written"], ["cacheRows", "Launch cache rows written"]] },
   { id: "disktime", title: "Disk time", unit: "ms per second, off the main thread", soft: 10, series: [["diskReadMs", "Reading rows"], ["diskWriteMs", "Writing rows"], ["cacheSaveMs", "Saving the launch cache"]] },
   { id: "diskslow", title: "Slowest row read", unit: "ms, the slowest of each second", soft: 1, series: [["diskSlowestReadMs", "One row from disk"]] },
 ];
@@ -422,6 +426,40 @@ async function post(path) {
 
 $("start").addEventListener("click", () => demo ? null : post(`/api/bench/start?preset=${encodeURIComponent($("preset").value)}&seconds=${$("seconds").value}&scroll=${$("scroll").value}&whole=${$("whole").checked ? 1 : 0}`));
 $("stop").addEventListener("click", () => demo ? null : post("/api/bench/stop"));
+
+function drawDisk(results) {
+  if (!results.length) { $("diskspeed").innerHTML = `<div class="empty">The disk gave no result.</div>`; return; }
+  const title = { sqlite: "SQLite table", file: "Append-only file" };
+  const row = (label, unit, key, digits) => `<tr><td>${label}<div class="sub">${unit}</div></td>${results.map((r) => `<td class="n">${fmt(r[key], digits)}</td>`).join("")}</tr>`;
+  $("diskspeed").innerHTML = `<table><thead><tr><th>${fmt(results[0].rows)} rows of ${fmt(results[0].bytesPerRow)} bytes</th>${results.map((r) => `<th class="n">${esc(title[r.kind] || r.kind)}</th>`).join("")}</tr></thead><tbody>`
+    + row("Write every row", "ms, one write, as a whole list from the Mac", "writeAllMs", 1)
+    + row("Read one row back", "microseconds, the median", "readMedianUs", 1)
+    + row("Read one row back", "microseconds, 95 of 100 are faster", "readP95Us", 1)
+    + row("Read one row back", "microseconds, the slowest", "readSlowestUs", 1)
+    + row("Write rows again", "microseconds a row, 75 at a time", "rewriteUsPerRow", 1)
+    + row("Write rows again", "ms, the slowest batch of 75", "rewriteSlowestBatchMs", 1)
+    + row("On disk", "MB after the test", "megabytesOnDisk", 2)
+    + "</tbody></table>";
+}
+
+$("disk").addEventListener("click", async () => {
+  if (demo) {
+    drawDisk([
+      { kind: "sqlite", rows: 10000, bytesPerRow: 1290, writeAllMs: 96, readMedianUs: 11, readP95Us: 19, readSlowestUs: 140, rewriteUsPerRow: 14, rewriteSlowestBatchMs: 1.8, megabytesOnDisk: 15.9 },
+      { kind: "file", rows: 10000, bytesPerRow: 1290, writeAllMs: 14, readMedianUs: 6, readP95Us: 11, readSlowestUs: 95, rewriteUsPerRow: 2, rewriteSlowestBatchMs: 31, megabytesOnDisk: 13.1 },
+    ]);
+    $("diskstate").textContent = "Simulated numbers: this page has no phone to time.";
+    return;
+  }
+  $("disk").disabled = true;
+  $("diskstate").textContent = "Running…";
+  try {
+    const response = await fetch("/api/disk/bench", { method: "POST", headers: { "X-Cmux-Perf": "1" }, signal: AbortSignal.timeout(120000) });
+    if (response.ok) { drawDisk(await response.json()); $("diskstate").textContent = `Run at ${new Date().toLocaleTimeString("en-GB")}`; }
+    else $("diskstate").textContent = "The phone refused the test.";
+  } catch (error) { $("diskstate").textContent = "Can't reach the phone. Keep the app open and in front."; }
+  $("disk").disabled = false;
+});
 $("range").addEventListener("change", () => { S.range = Number($("range").value); draw(); });
 $("download").addEventListener("click", () => {
   const blob = new Blob([JSON.stringify({ state: S.state, samples: S.samples, events: S.events }, null, 1)], { type: "application/json" });
@@ -447,7 +485,7 @@ function simulate() {
       listLimit: limit, listFrom: from, listScreens: screens, listViews: 18 + busy * 4,
       rawRows: Math.min(rows, 300), diskRows: Math.max(0, rows - 300), diskMB: Math.max(0, rows - 300) * 0.0012, diskReads: busy && i % 7 === 0 ? 4 : 0,
       diskWrites: busy && i % 14 === 0 ? 75 : 0, diskReadMs: busy && i % 7 === 0 ? 0.3 : 0, diskWriteMs: busy && i % 14 === 0 ? 1.1 : 0, diskSlowestReadMs: busy && i % 7 === 0 ? 0.09 : 0,
-      cacheSaves: busy && i % 2 === 0 ? 1 : 0, cacheSaveMs: busy && i % 2 === 0 ? 14 : 0, cacheWrittenKB: busy && i % 2 === 0 ? 610 : 0, cacheMB: 0.31 + busy * 0.3,
+      cacheSaves: busy && i % 2 === 0 ? 1 : 0, cacheRows: busy && i % 2 === 0 ? 38 : 0, cacheSaveMs: busy && i % 2 === 0 ? 14 : 0, cacheWrittenKB: busy && i % 2 === 0 ? 610 : 0, cacheMB: 0.31 + busy * 0.3,
       fps: 60 - busy * (2 + (i % 11 === 0 ? 9 : 0)), hitchMs: busy * (4 + (i % 11 === 0 ? 22 : 0)), worstFrameMs: 17 + busy * (i % 11 === 0 ? 58 : 6), lateFrames: busy,
       stalls: busy && i % 11 === 0 ? 1 : 0, stallMs: busy && i % 11 === 0 ? 46 : 0, thermal: 0, rows, listRows: Math.min(rows, limit) + 3, applies: busy * 8, applyMs: busy * (11 + wave * 3),
       applyMaxMs: busy * 4, cells: busy * 22, measures: busy * 3, inboxWhole: 0, inboxPatch: busy * 8, modelWhole: 0, modelPatch: busy * 8, rowBodies: busy * 22,

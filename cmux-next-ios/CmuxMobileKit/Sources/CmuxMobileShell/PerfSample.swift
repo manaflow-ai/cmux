@@ -65,6 +65,9 @@ struct PerfSample: Codable, Equatable, Sendable {
     var cacheSaveMs: Double = 0
     var cacheWrittenKB: Double = 0
     var cacheMB: Double = 0
+    /// Rows the launch cache's saves wrote this second (changed rows only), and rows they only moved.
+    var cacheRows = 0
+    var cacheMoved = 0
     /// The Workspaces list this second: apply passes, their main-thread ms (sum, max), cells filled,
     /// heights measured by SwiftUI, inbox and list-model builds (whole, patched), row bodies run.
     var applies = 0

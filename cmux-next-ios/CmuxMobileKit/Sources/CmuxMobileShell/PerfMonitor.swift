@@ -288,6 +288,8 @@ final class PerfMonitor: NSObject {
         sample.cacheSaveMs = Self.round1(Double(cache.nanos &- lastCache.nanos) / 1_000_000)
         sample.cacheWrittenKB = Self.round1(Double(max(0, cache.writtenBytes - lastCache.writtenBytes)) / 1024)
         sample.cacheMB = Self.round2(Double(cache.bytesOnDisk) / 1_048_576)
+        sample.cacheRows = max(0, cache.rowsWritten - lastCache.rowsWritten)
+        sample.cacheMoved = max(0, cache.rowsMoved - lastCache.rowsMoved)
         lastCache = cache
         if let places = ListApplyProbe.shared.pageWindow["workspaces"] ?? nil {
             sample.listFrom = places.lowerBound

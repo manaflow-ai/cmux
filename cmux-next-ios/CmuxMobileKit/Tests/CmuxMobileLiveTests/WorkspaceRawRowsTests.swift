@@ -69,7 +69,8 @@ import Testing
     @Test func aRowTheFileCannotGiveBackIsLost() throws {
         let folder = Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let rows = WorkspaceRawRows(limit: 2, directory: folder, busySeconds: 0)
+        // The append-only file: a database keeps pages in memory, and may still answer from them.
+        let rows = WorkspaceRawRows(limit: 2, directory: folder, busySeconds: 0, disk: .file)
         rows.reset(Self.rows(10))
         for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
             try FileHandle(forWritingTo: file).truncate(atOffset: 0)

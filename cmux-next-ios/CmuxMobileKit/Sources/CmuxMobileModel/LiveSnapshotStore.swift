@@ -19,9 +19,9 @@ public struct LiveSnapshot: Equatable, Sendable {
         public var workspaces: [Workspace]
         public var savedAt: Date
         /// How many workspaces the cache holds for the Mac. More than `workspaces.count` while
-        /// only the first screen's rows are read: the rest wait in the Mac's tail file.
+        /// only the first screen's rows are read: the rest wait in the database.
         public var total: Int
-        /// Names the tail file saved with these rows; a tail with another token is not theirs.
+        /// Names the save these rows are of; the rest of another save's rows is not theirs.
         public var tailToken: String?
 
         public init(workspaces: [Workspace], savedAt: Date, total: Int? = nil, tailToken: String? = nil) {
@@ -71,20 +71,23 @@ public struct LiveSnapshot: Equatable, Sendable {
     }
 }
 
-/// The Workspaces cache on disk, per account in Application Support, written off the main thread
-/// (verify/persistence.md). Sign-out removes it all.
+/// The Workspaces cache on disk: one SQLite database per account in Application Support, written
+/// off the main thread (verify/persistence.md). Sign-out removes it all.
 ///
-/// A launch reads only what the first screen shows: each Mac's first rows in list order live in
-/// one small head file, the rest of each Mac's rows in a tail file of its own that is read after
-/// the first frame (`loadRest`). So a Mac with 5,000 workspaces paints as fast as one with 20.
-/// The format is versioned: a head of another version, or one that does not decode, deletes the
-/// account's cache and the launch starts as with none; a tail that does not decode or belongs
-/// to another head is dropped and the head's rows stay. Each Mac keeps at most `maxRowsPerMac`
-/// rows, the last in list order go first.
+/// A row of the database is one workspace: its Mac, its place in the list's order, whether the
+/// first screen shows it, and the workspace itself as JSON. A launch reads only the first
+/// screen's rows (an index names them), so a Mac with 5,000 workspaces paints as fast as one
+/// with 20; the rest is read after the first frame (`loadRest`). A save writes the rows that
+/// changed since the last one and moves the ones that only changed place, in one transaction: a
+/// launch never reads half a save.
+///
+/// The format is versioned (`PRAGMA user_version`): a database of another version, or one that
+/// cannot be read, is deleted and the launch starts as with none. Each Mac keeps at most
+/// `maxRowsPerMac` rows, the last in list order go first.
 public final class LiveSnapshotStore: @unchecked Sendable {
-    /// The on-disk format. Bump it when `Head` or `Tail` change shape: older caches drop themselves.
-    public static let formatVersion = 2
-    /// Rows per Mac in the head file: a tall iPad's first screen, with room for pins.
+    /// The on-disk format. Bump it when the tables or `Head` change shape: older caches drop themselves.
+    public static let formatVersion = 3
+    /// Rows per Mac the first screen reads: a tall iPad's first screen, with room for pins.
     public static let firstScreenRows = 40
     /// Rows per Mac the cache keeps at most.
     public static let maxRowsPerMac = 5_000
@@ -95,26 +98,12 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         public var rows: Int
     }
 
-    private struct Head: Codable {
-        var format: Int
+    /// The space and its Macs, as one JSON value under `head` in the `meta` table.
+    private struct Head: Codable, Equatable {
         var teamID: String
         var teamName: String
         var macs: [MacDevice]
         var linkedMacID: String?
-        var lists: [String: List]
-
-        struct List: Codable {
-            var rows: [Workspace]
-            var total: Int
-            var savedAt: Date
-            var tail: String?
-        }
-    }
-
-    private struct Tail: Codable {
-        var format: Int
-        var token: String
-        var rows: [Workspace]
     }
 
     /// What saving has cost since this store was made, for the performance dashboard: saves, the
@@ -125,8 +114,29 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         public var writtenBytes = 0
         public var nanos: UInt64 = 0
         public var bytesOnDisk = 0
+        /// Rows the saves wrote, and rows they only moved to another place in the list.
+        public var rowsWritten = 0
+        public var rowsMoved = 0
 
         public init() {}
+    }
+
+    /// A row as the database holds it, by what this run's saves wrote: its content's hash (this
+    /// run's, never stored), its place and whether the first screen reads it.
+    private struct Stored {
+        var hash: Int?
+        var place: Int
+        var first: Bool
+    }
+
+    /// An account's open database and what this run knows it holds (on `queue` only).
+    private final class Account {
+        let file: SQLiteFile
+        /// Mac id → row id → the row as stored. A Mac not here was not saved in this run.
+        var rows: [String: [String: Stored]] = [:]
+        var head: Head?
+
+        init(file: SQLiteFile) { self.file = file }
     }
 
     private let directory: URL
@@ -134,6 +144,8 @@ public final class LiveSnapshotStore: @unchecked Sendable {
     private let lock = NSLock()
     private var firstScreenRead: FirstScreenRead?
     private var diskStats = DiskStats()
+    /// On `queue` only.
+    private var accounts: [String: Account] = [:]
 
     public var disk: DiskStats { lock.withLock { diskStats } }
 
@@ -157,30 +169,84 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         directory.appending(path: "account-\(Self.safe(accountID))", directoryHint: .isDirectory)
     }
 
-    private func headFile(_ accountID: String) -> URL { accountDirectory(accountID).appending(path: "head.json") }
+    /// The account's database (public for tests of an unreadable one).
+    public func databaseFile(_ accountID: String) -> URL { accountDirectory(accountID).appending(path: "list.sqlite") }
 
-    private func tailFile(_ accountID: String, macID: String) -> URL {
-        accountDirectory(accountID).appending(path: "tail-\(Self.safe(macID)).json")
+    /// Formats 1 and 2 (JSON files: the whole snapshot in one, then a head and a tail a Mac).
+    /// Not read; deleted when found.
+    private func removeEarlierFormats(_ accountID: String) {
+        let fileManager = FileManager.default
+        let legacy = directory.appending(path: "snapshot-\(Self.safe(accountID)).json")
+        if fileManager.fileExists(atPath: legacy.path) { try? fileManager.removeItem(at: legacy) }
+        let folder = accountDirectory(accountID)
+        guard fileManager.fileExists(atPath: folder.appending(path: "head.json").path) else { return }
+        for name in (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasSuffix(".json") {
+            try? fileManager.removeItem(at: folder.appending(path: name))
+        }
     }
 
-    /// Format 1: the whole snapshot in one file. Not read; deleted when found.
-    private func legacyFile(_ accountID: String) -> URL { directory.appending(path: "snapshot-\(Self.safe(accountID)).json") }
+    private static let schema = [
+        "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value BLOB NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS mac(id TEXT PRIMARY KEY, saved_at REAL NOT NULL, total INTEGER NOT NULL, token TEXT NOT NULL)",
+        """
+        CREATE TABLE IF NOT EXISTS row(mac TEXT NOT NULL, id TEXT NOT NULL, place INTEGER NOT NULL,
+        first INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY(mac, id))
+        """,
+        "CREATE INDEX IF NOT EXISTS row_place ON row(mac, place)",
+        "CREATE INDEX IF NOT EXISTS row_first ON row(mac, place) WHERE first = 1",
+    ]
+
+    /// Forgets the account's cache: its open database (after the writes queued before this), then its files.
+    private func drop(_ accountID: String) {
+        let folder = accountDirectory(accountID)
+        queue.sync {
+            accounts.removeValue(forKey: accountID)?.file.close()
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
 
     /// The cache as the first screen needs it: the space, its Macs and each Mac's first rows in
-    /// list order (`MacWorkspaces.total` says how many the Mac has). Reads one small file.
-    /// Nil when there is no cache, or it is of another version or unreadable (it is then deleted).
+    /// list order (`MacWorkspaces.total` says how many the Mac has). One connection of its own,
+    /// so it never waits for a save. Nil when there is no cache, or it is of another version or
+    /// unreadable (it is then deleted).
     public func loadFirstScreen(accountID: String) -> LiveSnapshot? {
-        let legacy = legacyFile(accountID)
-        if FileManager.default.fileExists(atPath: legacy.path) { try? FileManager.default.removeItem(at: legacy) }
-        guard let data = try? Data(contentsOf: headFile(accountID)) else { return nil }
-        guard let head = try? JSONDecoder().decode(Head.self, from: data), head.format == Self.formatVersion else {
-            try? FileManager.default.removeItem(at: accountDirectory(accountID))
+        removeEarlierFormats(accountID)
+        let url = databaseFile(accountID)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard let file = SQLiteFile(url: url, create: false) else {
+            drop(accountID)
             return nil
         }
-        let lists = head.lists.mapValues {
-            LiveSnapshot.MacWorkspaces(workspaces: $0.rows, savedAt: $0.savedAt, total: $0.total, tailToken: $0.tail)
+        var bytes = 0
+        let head = file.version == Self.formatVersion
+            ? file.first("SELECT value FROM meta WHERE key = 'head'") { $0.blob(0) }.flatMap { data -> Head? in
+                bytes += data.count
+                return try? JSONDecoder().decode(Head.self, from: data)
+            } : nil
+        guard let head else {
+            file.close()
+            drop(accountID)
+            return nil
         }
-        lock.withLock { firstScreenRead = FirstScreenRead(bytes: data.count, rows: lists.values.reduce(0) { $0 + $1.workspaces.count }) }
+        var lists: [String: LiveSnapshot.MacWorkspaces] = [:]
+        file.each("SELECT id, saved_at, total, token FROM mac") { row in
+            lists[row.text(0)] = LiveSnapshot.MacWorkspaces(workspaces: [], savedAt: Date(timeIntervalSinceReferenceDate: row.real(1)),
+                                                             total: row.int(2), tailToken: row.text(3))
+        }
+        let decoder = JSONDecoder()
+        var rows = 0
+        for macID in Array(lists.keys) {
+            var first: [Workspace] = []
+            file.each("SELECT body FROM row WHERE mac = ? AND first = 1 ORDER BY place", [.text(macID)]) { row in
+                let data = row.blob(0)
+                bytes += data.count
+                if let workspace = try? decoder.decode(Workspace.self, from: data) { first.append(workspace) }
+            }
+            rows += first.count
+            lists[macID]?.workspaces = first
+        }
+        file.close()
+        lock.withLock { firstScreenRead = FirstScreenRead(bytes: bytes, rows: rows) }
         // The cache's size, for the dashboard: measured after the first frame's work, off this thread.
         let folder = accountDirectory(accountID)
         queue.async { [self] in
@@ -192,9 +258,9 @@ public final class LiveSnapshotStore: @unchecked Sendable {
     }
 
     /// The rest of each Mac whose rows `snapshot` holds only the first screen of, read off the
-    /// main thread: the Mac's whole cached list, first rows first. A Mac whose tail is gone,
-    /// unreadable or another head's keeps its first rows, as a whole list of those. An unreadable
-    /// tail is deleted; another head's (a save since `snapshot` was read) is left for that head.
+    /// main thread: the Mac's whole cached list, first rows first. A Mac saved again since
+    /// `snapshot` was read (another token) keeps its first rows, as a whole list of those: the
+    /// rows now stored are that save's.
     public func loadRest(_ snapshot: LiveSnapshot, accountID: String) async -> [String: LiveSnapshot.MacWorkspaces] {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume(returning: self.readRest(snapshot, accountID: accountID)) }
@@ -203,16 +269,13 @@ public final class LiveSnapshotStore: @unchecked Sendable {
 
     private func readRest(_ snapshot: LiveSnapshot, accountID: String) -> [String: LiveSnapshot.MacWorkspaces] {
         var result: [String: LiveSnapshot.MacWorkspaces] = [:]
+        let file = account(accountID, create: false)?.file
+        let decoder = JSONDecoder()
         for (macID, list) in snapshot.workspaces where !list.isComplete {
-            let url = tailFile(accountID, macID: macID)
             var rows = list.workspaces
-            if let data = try? Data(contentsOf: url) {
-                if let tail = try? JSONDecoder().decode(Tail.self, from: data), tail.format == Self.formatVersion {
-                    // Another token: a newer save's tail, named by the head now on disk. Not ours; it stays.
-                    if tail.token == list.tailToken { rows += tail.rows }
-                } else {
-                    // Unreadable or another format (writes are atomic): nothing will read it.
-                    try? FileManager.default.removeItem(at: url)
+            if let file, file.first("SELECT token FROM mac WHERE id = ?", [.text(macID)], { $0.text(0) }) == list.tailToken {
+                file.each("SELECT body FROM row WHERE mac = ? AND first = 0 ORDER BY place", [.text(macID)]) { row in
+                    if let workspace = try? decoder.decode(Workspace.self, from: row.blob(0)) { rows.append(workspace) }
                 }
             }
             result[macID] = LiveSnapshot.MacWorkspaces(workspaces: rows, savedAt: list.savedAt, tailToken: list.tailToken)
@@ -228,84 +291,147 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         return snapshot
     }
 
-    /// Saves `snapshot` off the main thread. A Mac whose rows are all here is written again
-    /// (its first screen in the head, the rest in its tail); one that holds only its first
-    /// screen (read at launch, its Mac not answered since) keeps the tail it has.
+    /// Saves `snapshot` off the main thread. A Mac whose rows are all here has its changed rows
+    /// written; one that holds only its first screen (read at launch, its Mac not answered
+    /// since) keeps the rows it has.
     public func save(_ snapshot: LiveSnapshot, accountID: String) {
         queue.async { self.write(snapshot, accountID: accountID) }
     }
 
-    private func write(_ snapshot: LiveSnapshot, accountID: String) {
-        let began = DispatchTime.now().uptimeNanoseconds
-        var written = 0
-        let folder = accountDirectory(accountID)
+    /// The account's open database, made (with its tables) when it is not there and `create`.
+    /// One of another version is deleted first. On `queue`.
+    private func account(_ accountID: String, create: Bool) -> Account? {
+        if let open = accounts[accountID] { return open }
+        let url = databaseFile(accountID)
         let fileManager = FileManager.default
-        defer {
-            let onDisk = Self.size(of: folder)
-            let took = DispatchTime.now().uptimeNanoseconds - began, bytes = written
-            lock.withLock {
-                diskStats.saves += 1
-                diskStats.writtenBytes += bytes
-                diskStats.nanos += took
-                diskStats.bytesOnDisk = onDisk
-            }
+        if !fileManager.fileExists(atPath: url.path) {
+            guard create else { return nil }
+            try? fileManager.createDirectory(at: accountDirectory(accountID), withIntermediateDirectories: true)
         }
-        try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-        var lists: [String: Head.List] = [:]
-        var tails: Set<String> = []
-        for (macID, list) in snapshot.workspaces {
-            let tailURL = tailFile(accountID, macID: macID)
-            guard list.isComplete else {
-                lists[macID] = Head.List(rows: list.workspaces, total: list.total, savedAt: list.savedAt, tail: list.tailToken)
-                tails.insert(tailURL.lastPathComponent)
-                continue
-            }
-            let ordered = Array(LiveSnapshot.listOrder(list.workspaces).prefix(Self.maxRowsPerMac))
-            let (head, rest) = Self.split(ordered)
-            var token: String?
-            if !rest.isEmpty {
-                let next = UUID().uuidString
-                // The tail goes first: a head is never on disk before the tail it names.
-                if let data = try? encoder.encode(Tail(format: Self.formatVersion, token: next, rows: rest)),
-                   (try? data.write(to: tailURL, options: options)) != nil {
-                    written += data.count
-                    token = next
-                    tails.insert(tailURL.lastPathComponent)
+        for attempt in 0..<2 {
+            guard let file = SQLiteFile(url: url, create: create) else { return nil }
+            let version = file.version
+            if version == Self.formatVersion || (version == 0 && create) {
+                if Self.schema.allSatisfy({ file.run($0) }) {
+                    if version == 0 { file.version = Self.formatVersion }
+                    let account = Account(file: file)
+                    accounts[accountID] = account
+                    return account
                 }
             }
-            // Without its tail the head says it is the whole list (`total` = its rows).
-            lists[macID] = Head.List(rows: head, total: token == nil ? head.count : ordered.count, savedAt: list.savedAt, tail: token)
+            // Another version, or not a database: nothing will read it.
+            file.close()
+            SQLiteFile.remove(at: url)
+            guard create, attempt == 0 else { return nil }
         }
-        let head = Head(format: Self.formatVersion, teamID: snapshot.teamID, teamName: snapshot.teamName, macs: snapshot.macs,
-                        linkedMacID: snapshot.linkedMacID, lists: lists)
-        guard let data = try? encoder.encode(head) else { return }
-        try? data.write(to: headFile(accountID), options: options)
-        written += data.count
-        // Tails of Macs no longer listed, and of lists saved again without one.
-        for name in (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []
-        where name.hasPrefix("tail-") && !tails.contains(name) {
-            try? fileManager.removeItem(at: folder.appending(path: name))
+        return nil
+    }
+
+    private func write(_ snapshot: LiveSnapshot, accountID: String) {
+        removeEarlierFormats(accountID)
+        let began = DispatchTime.now().uptimeNanoseconds
+        var written = 0, rowsWritten = 0, rowsMoved = 0
+        let folder = accountDirectory(accountID)
+        defer {
+            let onDisk = Self.size(of: folder)
+            let took = DispatchTime.now().uptimeNanoseconds - began
+            lock.withLock {
+                diskStats.saves += 1
+                diskStats.writtenBytes += written
+                diskStats.nanos += took
+                diskStats.bytesOnDisk = onDisk
+                diskStats.rowsWritten += rowsWritten
+                diskStats.rowsMoved += rowsMoved
+            }
+        }
+        guard let account = account(accountID, create: true) else { return }
+        let file = account.file
+        let encoder = JSONEncoder()
+        var known = account.rows
+        let head = Head(teamID: snapshot.teamID, teamName: snapshot.teamName, macs: snapshot.macs, linkedMacID: snapshot.linkedMacID)
+        let saved = file.transaction {
+            if head != account.head {
+                guard let data = try? encoder.encode(head),
+                      file.run("INSERT OR REPLACE INTO meta(key, value) VALUES('head', ?)", [.blob(data)]) else { return false }
+                written += data.count
+            }
+            var listed: Set<String> = []
+            file.each("SELECT id FROM mac") { listed.insert($0.text(0)) }
+            for macID in listed where snapshot.workspaces[macID] == nil {
+                guard file.run("DELETE FROM mac WHERE id = ?", [.text(macID)]),
+                      file.run("DELETE FROM row WHERE mac = ?", [.text(macID)]) else { return false }
+                known[macID] = nil
+            }
+            for (macID, list) in snapshot.workspaces {
+                guard list.isComplete else {
+                    // Only its first screen is here: its rows stay as its last save left them (a
+                    // Mac the database does not list has none to keep).
+                    guard !listed.contains(macID) || file.run("UPDATE mac SET saved_at = ?, total = ? WHERE id = ?",
+                                                              [.real(list.savedAt.timeIntervalSinceReferenceDate), .int(list.total), .text(macID)])
+                    else { return false }
+                    continue
+                }
+                let ordered = Array(LiveSnapshot.listOrder(list.workspaces).prefix(Self.maxRowsPerMac))
+                let first = Self.firstScreen(ordered)
+                var stored = known[macID] ?? [:]
+                if known[macID] == nil {
+                    // Not saved in this run: what an earlier run left is there, its content unknown.
+                    file.each("SELECT id, place, first FROM row WHERE mac = ?", [.text(macID)]) { row in
+                        stored[row.text(0)] = Stored(hash: nil, place: row.int(1), first: row.int(2) != 0)
+                    }
+                }
+                var next: [String: Stored] = [:]
+                next.reserveCapacity(ordered.count)
+                for (place, row) in ordered.enumerated() {
+                    let now = Stored(hash: row.hashValue, place: place, first: first.contains(place))
+                    // The same id twice in one Mac's list: the first one is the row.
+                    guard next[row.id] == nil else { continue }
+                    next[row.id] = now
+                    let old = stored[row.id]
+                    if let old, old.hash == now.hash {
+                        guard old.place != now.place || old.first != now.first else { continue }
+                        guard file.run("UPDATE row SET place = ?, first = ? WHERE mac = ? AND id = ?",
+                                       [.int(place), .int(now.first ? 1 : 0), .text(macID), .text(row.id)]) else { return false }
+                        rowsMoved += 1
+                    } else {
+                        guard let data = try? encoder.encode(row),
+                              file.run("INSERT OR REPLACE INTO row(mac, id, place, first, body) VALUES(?, ?, ?, ?, ?)",
+                                       [.text(macID), .text(row.id), .int(place), .int(now.first ? 1 : 0), .blob(data)]) else { return false }
+                        written += data.count
+                        rowsWritten += 1
+                    }
+                }
+                for id in stored.keys where next[id] == nil {
+                    guard file.run("DELETE FROM row WHERE mac = ? AND id = ?", [.text(macID), .text(id)]) else { return false }
+                }
+                guard file.run("INSERT OR REPLACE INTO mac(id, saved_at, total, token) VALUES(?, ?, ?, ?)",
+                               [.text(macID), .real(list.savedAt.timeIntervalSinceReferenceDate), .int(next.count),
+                                .text(UUID().uuidString)]) else { return false }
+                known[macID] = next
+            }
+            return true
+        }
+        if saved {
+            account.rows = known
+            account.head = head
+        } else {
+            // What the database holds is no longer known: the next save looks, and writes every row.
+            account.rows = [:]
+            account.head = nil
+            rowsWritten = 0
+            rowsMoved = 0
+            written = 0
         }
     }
 
-    /// `ordered` (list order) cut into what the head keeps and the rest. The head keeps the
-    /// first `firstScreenRows` rows of the list as a cached Mac shows it (pins first) and of an
-    /// offline Mac's fold (newest first, pins among the rest), so either list's first screen
-    /// is in the head. Rows keep their list order in both parts.
-    static func split(_ ordered: [Workspace]) -> (head: [Workspace], rest: [Workspace]) {
-        guard ordered.count > firstScreenRows else { return (ordered, []) }
+    /// The places in `ordered` (list order) the first screen reads: the first `firstScreenRows`
+    /// rows of the list as a cached Mac shows it (pins first) and of an offline Mac's fold (newest
+    /// first, pins among the rest), so either list's first screen is read at launch.
+    static func firstScreen(_ ordered: [Workspace]) -> Set<Int> {
+        guard ordered.count > firstScreenRows else { return Set(ordered.indices) }
         var keep = Set(0..<firstScreenRows)
         keep.formUnion(LiveSnapshot.newestFirst(Array(ordered.indices), ordered).prefix(firstScreenRows))
-        var head: [Workspace] = []
-        var rest: [Workspace] = []
-        head.reserveCapacity(keep.count)
-        rest.reserveCapacity(ordered.count - keep.count)
-        for (index, row) in ordered.enumerated() {
-            if keep.contains(index) { head.append(row) } else { rest.append(row) }
-        }
-        return (head, rest)
+        return keep
     }
 
     /// The bytes of the files in `folder`.
@@ -324,6 +450,10 @@ public final class LiveSnapshotStore: @unchecked Sendable {
 
     public func removeAll() {
         let directory = directory
-        queue.async { try? FileManager.default.removeItem(at: directory) }
+        queue.async { [self] in
+            for account in accounts.values { account.file.close() }
+            accounts = [:]
+            try? FileManager.default.removeItem(at: directory)
+        }
     }
 }

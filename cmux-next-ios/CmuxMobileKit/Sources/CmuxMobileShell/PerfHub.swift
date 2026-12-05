@@ -1,6 +1,7 @@
 // DEBUG and Demo builds only: the performance tools' wiring (Settings > Developer > Performance).
 #if os(iOS) && DEBUG
 import CmuxMobileAgentChat
+import CmuxMobileLive
 import CmuxMobileModel
 import UIKit
 
@@ -249,6 +250,10 @@ final class PerfHub {
         case ("POST", "/api/bench/stop"):
             await stop()
             return Self.encoded(state())
+        case ("POST", "/api/disk/bench"):
+            // Both ways of keeping the Macs' rows on disk, timed on this device, off the main thread.
+            let results = await WorkspaceRowDiskBench.run(rows: request.query["rows"].flatMap(Int.init) ?? 10_000)
+            return Self.encoded(results)
         default:
             return .status(404, "not found")
         }
