@@ -162,6 +162,16 @@ struct StripPaging: Equatable {
         return widths[i] + (widths[j] - widths[i]) * t
     }
 
+    /// Where the last chip (New Tab) starts in the strip's own coordinates while the row sits at
+    /// offset `x`: in its place once the row brings it in, and until then held at the trailing
+    /// edge with `peek` points of it in view (Aziz, 2026-12-04: "ensure that a part of it is always
+    /// visible"), never over the chip in the middle. The chips before it slide under it.
+    func heldLastStart(offset x: CGFloat, peek: CGFloat) -> CGFloat? {
+        guard let start = starts.last else { return nil }
+        let middleEnd = anchor + highlightWidth(position: position(offset: x)) / 2
+        return min(start - x, max(viewport - peek, middleEnd + 2))
+    }
+
     /// The row's full width.
     var contentWidth: CGFloat {
         guard let start = starts.last, let width = widths.last else { return leadingPad + trailingPad }

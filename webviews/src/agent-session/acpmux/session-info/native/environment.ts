@@ -59,6 +59,8 @@ export type EnvironmentInput = {
   machineMenu?: readonly MachineMenuEntry[];
   /// The machine's name on screen (useMachineName: never a raw id); the raw id goes to the row's tooltip.
   machineTitle?: string;
+  /// The machine row's tooltip when it is not the machine's raw name: a Cloud v2 machine's id.
+  machineHelp?: string;
   /// A Cloud chat's machine card (useMachineCard's `model` and `wake`), the composer chip's own data.
   machineCard?: { model: MachineCardModel; wake?: () => void };
 };
@@ -233,7 +235,11 @@ export function environmentSection(
     id: "machine",
     symbol: MACHINE_SYMBOLS[machine.kind],
     title: title ?? "—",
-    ...(title && machine.name && title !== machine.name ? { help: machine.name } : {}),
+    ...(input.machineHelp
+      ? { help: input.machineHelp }
+      : title && machine.name && title !== machine.name
+        ? { help: machine.name }
+        : {}),
     trailing: t(
       machine.kind === "local" ? "composer.envLocal" : machine.kind === "ssh" ? "composer.envSSH" : "composer.cloud",
     ),
