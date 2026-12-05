@@ -6,7 +6,7 @@ import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
 import { chatMachine, chatPlace } from "./chatMachine";
-import { isCloudV2Chat } from "./cloudV2";
+import { cloudV2On, isCloudV2Chat } from "./cloudV2";
 import { MachineChip } from "./machine/MachineChip";
 import React, {
   useCallback,
@@ -2832,6 +2832,7 @@ function ComposerFrame({
       {...(snapshot.peerLinks ? { peerLinks: snapshot.peerLinks } : {})}
       {...(onRefreshMachines ? { onRefreshMachines } : {})}
       {...(runMode ? { runMode } : {})}
+      cloudV2={cloudV2On(snapshot.catalog)}
       environments={environments}
       {...(onComputer ? { onComputer } : {})}
       {...(onRepick ? { onRepick } : {})}

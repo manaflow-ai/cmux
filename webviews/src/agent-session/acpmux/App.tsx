@@ -217,7 +217,7 @@ import {
   readOnlyHarness,
 } from "./folderContinuation";
 import type { BrowseRequest } from "./browseProject";
-import { cloudRepositoryPick } from "./sourcePickerModel";
+import { cloudRepositoryPick, cloudV2ChipFolder } from "./sourcePickerModel";
 import { noteHandedBack, onHandedBackRecorded, wasRecorded } from "./handedBack";
 import { handBackQuotes, quoteIntoComposer, replayHeldForComposer, restoreComposerDraft } from "./composerRestore";
 import {
@@ -4869,6 +4869,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // The person's own pick first, as itself: a folder of this Mac, never its GitHub origin.
     // A GitHub checkout picked as a folder goes as itself too (cmux#55104); one made for a picked repository (`checkedOutGitHub`) stays that repository, cloned on Cloud (cmux#53226).
     (cwd !== undefined && cwd === pickedProject.current && checkedOutGitHub?.cwd !== cwd ? cwd : undefined) ??
+    // Cloud v2: the draft's folder of this Mac goes as itself however it came to be the draft's (a pick the page
+    // no longer holds, the tab's own project): the bridge serves it as it is read, so nothing is copied up front.
+    (checkedOutGitHub?.cwd !== cwd ? cloudV2ChipFolder(cloudV2On(catalogRef.current), cwd) : undefined) ??
     cloudRepositoryPick(
       cwd,
       checkedOutGitHub?.cwd === cwd
