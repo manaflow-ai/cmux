@@ -60,8 +60,9 @@ struct AgentPaneLocalStartAnyFolderTests {
         return error
     }
 
-    private func forwardedCwd(_ pane: Pane, id: Int) -> String? {
-        let frame = pane.server.peers.first?.frames.last { $0.contains("session/new") && $0.contains(#""id":\#(id)"#) }
+    /// The cwd of the last `session/new` that reached acpmux (the relay renumbers request ids, so not by `id`).
+    private func forwardedCwd(_ pane: Pane, id _: Int) -> String? {
+        let frame = pane.server.peers.first?.frames.last { $0.contains("session/new") }
         let object = frame.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
         return (object?["params"] as? [String: Any])?["cwd"] as? String
     }
