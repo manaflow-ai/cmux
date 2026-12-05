@@ -1,4 +1,5 @@
 import { seedLastPicks } from "./lastPick";
+import { readStartAs, type ChatStartPick } from "./chatStartPick";
 import { seedCloudLastPick } from "./cloudLastPick";
 import { seedNewChatModes } from "./newChatMode";
 import type { AcpmuxSnapshot } from "./model";
@@ -113,6 +114,8 @@ export type NewTabHost = {
   suggestionOrder?: SuggestionOrder;
   /// Where the new chat starts as the app knows it (AgentPaneNewTabStart); drawn on the first frame, replaced by the store's answer only if different.
   start?: NewTabStart;
+  /// The chat a split left (Cmd+D, Cmd+Shift+D; AgentPaneNewTab `startAs`, chatStartPick.ts): the page starts on its agent, model and place.
+  startAs?: ChatStartPick;
 };
 
 /// A new chat's start: its folder, or none with Choose Folder… offered.
@@ -160,6 +163,7 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
   const template = parseNewTabTemplate(object.template);
   const order = suggestionOrder(object.suggestionOrder);
   const start = readNewTabStart(object.start);
+  const startAs = readStartAs(object.startAs);
   return {
     hotkeys,
     initialKind,
@@ -196,6 +200,7 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
     ...(object.allChats === false ? { allChats: false as const } : {}),
     ...(order ? { suggestionOrder: order } : {}),
     ...(start ? { start } : {}),
+    ...(startAs ? { startAs } : {}),
   };
 }
 

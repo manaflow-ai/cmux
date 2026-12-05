@@ -122,6 +122,8 @@ on:
       - scripts/cmux-next/base-autofix-compile-gate.sh
       - scripts/cmux-next/base-autofix-land.sh
       - scripts/cmux-next/base-autofix-repair.sh
+      - scripts/cmux-next/check-objc-selectors.py
+      - scripts/cmux-next/objc-selector-table.json
       - scripts/cmux-next/base-autofix-settings-exports.sh
       - scripts/cmux-next/base-autofix-action-exports.sh
       - scripts/cmux-next/base_autofix_pushed_exports.py
@@ -158,11 +160,16 @@ on:
       - scripts/ios-ffi-bindings.sh
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/ci/apt-retry.sh
+      - scripts/ci/clippy-base-seed.sh
       - scripts/ci/cmux_next_media_runner.py
       - scripts/ci/init-submodule.sh
       - scripts/ci/machine-channel-warm-target.sh
+      - scripts/ci/pool-token-pick.sh
+      - scripts/ci/pool-warm-target.sh
       - scripts/ci/reset-stale-submodules.sh
       - scripts/ci/toolchain-r2.sh
+      - scripts/cmux-next/autofix-clippy.sh
       - scripts/cmux-next/build-optchat-inspector-web.sh
       - scripts/cmux-next/build-web-bundles.sh
       - scripts/cmux-next/judge-action-exports.sh
@@ -309,10 +316,30 @@ jobs:
       # Another run's Mac job is queued or running: this run leaves its exports to it.
       mac_busy: ${{ steps.busy.outputs.mac_busy }}
       mac_busy_run: ${{ steps.busy.outputs.mac_busy_run }}
+      # A super call the ObjC selector table has no row for (check-objc-selectors.py "probe needed"): the objc-probe
+      # job asks a Mac's runtime and the autofix job records the answers.
+      objc_probe: ${{ steps.objc.outputs.probe }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+
+      # A teammate's pull request runs no agent gate (scripts/ci/pr_author.py; Leo, 2026-11-29: "for everybody else,
+      # just keep shit normal"), so one that adds a `super` call merges without its table row and the base's
+      # crash-class rules go red until someone probes on a Mac by hand: 41 h red from #58297 and #72918
+      # (2026-12-01/02), four fix lanes. The base heals it here instead. Under a second, Linux only.
+      - name: Super calls the ObjC selector table lacks
+        id: objc
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="$(python3 -I scripts/cmux-next/check-objc-selectors.py 2>&1)"
+          if grep -q ': probe needed; ' <<<"$out"; then
+            grep ': probe needed; ' <<<"$out"
+            echo "probe=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "probe=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Changed areas
         id: areas
@@ -523,7 +550,8 @@ jobs:
     needs: [action-areas, pushed-exports]
     if: >-
       ${{ !cancelled() && !failure() && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) && needs.action-areas.result == 'success' && needs.pushed-exports.result == 'success' && (needs.action-areas.outputs.actions == 'true' && needs.action-areas.outputs.mac_busy != 'true' && needs.pushed-exports.outputs.deferred != 'true' && needs.pushed-exports.outputs.hit != 'true' && (vars.CMUX_ACTION_EXPORTS_LINUX || 'on') != '0') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 30
     container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
@@ -598,9 +626,11 @@ jobs:
         timeout-minutes: 3
         run: |
           home="$RUNNER_TEMP/acpmux-home"
-          [[ -d "$home" ]] || exit 0
-          acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
-          [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          # The delete runs on every path: the job-home guard credits only a delete bash surely runs.
+          if [[ -d "$home" ]]; then
+            acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
+            [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          fi
           rm -rf "$home"
 
       - name: Keep the fresh action exports for pull requests on that commit
@@ -706,9 +736,11 @@ jobs:
         timeout-minutes: 3
         run: |
           home="$RUNNER_TEMP/acpmux-home"
-          [[ -d "$home" ]] || exit 0
-          acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
-          [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          # The delete runs on every path: the job-home guard credits only a delete bash surely runs.
+          if [[ -d "$home" ]]; then
+            acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
+            [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          fi
           rm -rf "$home"
 
   action-exports:
@@ -1065,8 +1097,8 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            # Updates and installs again when the mirror is mid-sync (tests/test_ci_workflow_apt_mirror_sync.py).
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Init the ghostty-next submodule for clippy
@@ -1191,6 +1223,7 @@ jobs:
           grep -qx 'locks=true' <<<"$areas" && flags+=(--locks)
           grep -qx 'sdk=true' <<<"$areas" && flags+=(--api-compat)
           grep -qx 'acpmuxir=true' <<<"$areas" && flags+=(--acpmux-ir)
+          grep -qx 'clirequests=true' <<<"$areas" && flags+=(--cli-requests)
           grep -qx 'phoneapi=true' <<<"$areas" && flags+=(--phone-api)
           grep -qx 'iosffi=true' <<<"$areas" && flags+=(--ios-ffi)
           printf '%s\n' ${flags[@]+"${flags[@]}"} > "$out/cargo.flags"
@@ -1209,8 +1242,8 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            # Updates and installs again when the mirror is mid-sync (tests/test_ci_workflow_apt_mirror_sync.py).
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Init the ghostty-next submodule for the cargo repairs
@@ -1374,11 +1407,53 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/cmux-next/publish-bot-head-tree.sh feat-cmux-next 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # This Mac's Objective-C runtime answers for the keys the selector table lacks
+  # (check-objc-selectors.py --probe --answers-out: about 7 s, Python and the system frameworks only, no Xcode,
+  # no logged-in session). The autofix job records them on the newest tip (base-autofix-repair.sh,
+  # OBJC_PROBE_ANSWERS). Runs only when action-areas found a "probe needed" super call, on the packed Mac lane
+  # labels like any other light Mac job, never a whole Mac.
+  objc-probe:
+    name: ObjC selector probe (Mac)
+    needs: [action-areas]
+    if: >-
+      ${{ !cancelled() && needs.action-areas.outputs.objc_probe == 'true' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Clear stale git locks (self-hosted reused workspace)
+        shell: bash
+        run: rm -f "${GITHUB_WORKSPACE:-$PWD}/.git/index.lock" 2>/dev/null || true
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: |
+            Packages/macOS/CmuxNext/Sources
+            scripts/cmux-next/check-objc-selectors.py
+            scripts/cmux-next/objc-selector-table.json
+          sparse-checkout-cone-mode: false
+
+      - name: Probe the keys the table lacks
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/objc-probe"
+          python3 -I scripts/cmux-next/check-objc-selectors.py --probe --answers-out "$RUNNER_TEMP/objc-probe/answers.json"
+          cat "$RUNNER_TEMP/objc-probe/answers.json"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: objc-probe
+          path: ${{ runner.temp }}/objc-probe/answers.json
+          retention-days: 3
+
   autofix:
     name: autofix feat-cmux-next
     # The other repairs still run when the webviews formatting or the Mac
     # action exports job fails or is skipped.
-    needs: [window, push-preflight, action-areas, webviews-fmt, clippy-fix, cargo-repairs, action-exports-linux, settings-exports-linux, action-exports, pushed-exports]
+    needs: [window, push-preflight, action-areas, webviews-fmt, clippy-fix, cargo-repairs, action-exports-linux, settings-exports-linux, action-exports, pushed-exports, objc-probe]
     if: >-
       ${{ !cancelled() && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     # A running repair finishes and lands on whatever feat-cmux-next is by then
@@ -1567,6 +1642,14 @@ jobs:
           name: cargo-repairs
           path: ${{ runner.temp }}/cargo-repairs
 
+      - name: Download the ObjC selector probe's answers
+        if: needs.objc-probe.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: objc-probe
+          path: ${{ runner.temp }}/objc-probe
+
       - name: Download the webviews formatting patch
         if: needs.webviews-fmt.result == 'success'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1633,6 +1716,8 @@ jobs:
           # The cargo-repairs job's locks, ABI surfaces, acpmux bless, phone API and FFI bindings, made on a warm target.
           CARGO_REPAIRS_DIR: ${{ runner.temp }}/cargo-repairs
           WEBVIEWS_PATCH: ${{ runner.temp }}/webviews-fmt/webviews-fmt.patch
+          # The objc-probe job's answers for the keys the selector table lacks.
+          OBJC_PROBE_ANSWERS: ${{ runner.temp }}/objc-probe/answers.json
         run: |
           set -euo pipefail
           scripts/cmux-next/base-autofix-repair.sh "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/autofix.txt"
@@ -1794,6 +1879,8 @@ jobs:
           ACTIONS_MADE_AT: ${{ needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.made_at || needs.action-exports-linux.outputs.actions_made_at || needs.action-exports.outputs.actions_made_at }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CMUX_BASE_AUTOFIX_REPAIR: scripts/cmux-next/base-autofix-repair.sh
+          # The repair on a moved tip records the probe's answers there too (they are per key, not per commit).
+          OBJC_PROBE_ANSWERS: ${{ runner.temp }}/objc-probe/answers.json
         run: |
           set -euo pipefail
           if [[ "$ENABLED" != true ]]; then

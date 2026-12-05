@@ -21,6 +21,9 @@ import UiShellShootKit
                          keeping: { ScreenShareUiScene.show("screen-share-picker") }),
             UiShellScene(name: "screen-share-grant", module: "CmuxNextBrowser",
                          keeping: { ScreenShareUiScene.show("screen-share-grant") }),
+            // A page's location read by the helper: the page's question and each notice.
+            UiShellScene(name: "page-location", module: "CmuxNextBrowser",
+                         keeping: { ScreenShareUiScene.show("page-location") }),
         ]
         #else
         []

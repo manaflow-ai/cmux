@@ -143,7 +143,7 @@ main() {
   # (ACTIONS_MADE_AT; the CI target graph job makes none and has no bun), and none was held.
   exports_landed() { # <held so far>
     [[ -n "$actions_made_at" ]] || return 1
-    ! grep -qE "$action_exports" <<<"$1"
+    ! grep -qE "$action_exports" < <(printf '%s\n' "$1")
   }
 
   # Swift the repair rewrote (the namespace lint's rewrites, base-autofix.sh 1f') is code the app
@@ -179,14 +179,14 @@ main() {
     while IFS= read -r path; do
       entry="$(git ls-tree HEAD -- "$path")"
       if [[ -n "$entry" ]]; then
-        GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "$(awk '{print $1 "," $3}' <<<"${entry%%$'\t'*}"),$path"
+        GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "$(awk '{print $1 "," $3}' < <(printf '%s\n' "${entry%%$'\t'*}")),$path"
       else
         GIT_INDEX_FILE="$idx" git update-index --force-remove -- "$path"
       fi
-    done <<<"$paths"
+    done < <(printf '%s\n' "$paths")
     tree="$(GIT_INDEX_FILE="$idx" git write-tree)"
     commit="$(git commit-tree "$tree" -p "$on" -m "chore(next): base autofix at ${on:0:12} (Swift rewrites, for a pull request)" \
-      -m "$(sed 's/^/- namespace rewrite in /' <<<"$paths")" \
+      -m "$(sed 's/^/- namespace rewrite in /' < <(printf '%s\n' "$paths"))" \
       -m "scripts/cmux-next/base-autofix-land.sh: ${RUN_URL:-} could not compile these, so they wait for this pull request's CI instead of landing on $branch.")"
     # The same rewrite again (every base push makes it while it waits) leaves the branch, and its CI, alone.
     if ! previous="$(remote_refs . "$remote" "refs/heads/$sources_branch")"; then
@@ -194,10 +194,10 @@ main() {
       sources_left+="$paths"$'\n'
       return 0
     fi
-    previous="$(cut -f1 <<<"$previous")"
+    previous="$(cut -f1 < <(printf '%s\n' "$previous"))"
     if [[ -n "$previous" ]] && git fetch --no-recurse-submodules --quiet --no-tags "$remote" "$previous" 2>/dev/null \
-      && [[ "$(git diff --name-only "$previous^" "$previous" 2>/dev/null)" == "$(sort <<<"$paths")" ]] \
-      && mapfile -t path_list <<<"$paths" && git diff --quiet "$previous" "$commit" -- "${path_list[@]}"; then
+      && [[ "$(git diff --name-only "$previous^" "$previous" 2>/dev/null)" == "$(sort < <(printf '%s\n' "$paths"))" ]] \
+      && mapfile -t path_list < <(printf '%s\n' "$paths") && git diff --quiet "$previous" "$commit" -- "${path_list[@]}"; then
       echo "The Swift rewrites already wait on $sources_branch (${previous:0:12}) for their pull request's compile."
       return 0
     fi
@@ -239,7 +239,7 @@ main() {
       --title "chore(next): base autofix Swift rewrites" \
       --body "The base autofix rewrote these Swift files (the namespace lint's safe rewrites) and could not compile them, so they wait here for this pull request's CI instead of landing on $branch (8f33d7030473 broke the Release compile that way). Made by ${RUN_URL:-the base autofix}; a newer run replaces the head.
 
-$(sed 's/^/- /' <<<"$paths")
+$(sed 's/^/- /' < <(printf '%s\n' "$paths"))
 
 ## Changelog
 
@@ -304,12 +304,12 @@ none" >/dev/null; then
       else
         git rm --quiet --cached -- "$path" && rm -f -- "$path"
       fi
-    done <<<"$paths"
+    done < <(printf '%s\n' "$paths")
     if git diff --cached --quiet "$on"; then
       git reset --quiet --hard "$on"
       return 1
     fi
-    git commit --quiet --amend --file=- <<<"$message"  # keeps the repair's own subject
+    git commit --quiet --amend --file=- < <(printf '%s\n' "$message")  # keeps the repair's own subject
   }
 
   push() { # <base> [<settings made at>] [<action exports made at>] -> the push's status; its held files in $work/held
@@ -370,7 +370,7 @@ none" >/dev/null; then
       judged="$base"
       if [[ -n "$settings_made_at" ]]; then
         judged="$settings_made_at"
-        grep -qE "$settings_exports" <<<"$held"$'\n'"$waits" && judged=""
+        grep -qE "$settings_exports" < <(printf '%s\n' "$held"$'\n'"$waits") && judged=""
       fi
       # Exports this run made and none held: the tip holds them, as made at SETTINGS_MADE_AT, or as
       # progress past a move of their inputs (base-autofix-push.sh), and what is built from them is made
@@ -388,7 +388,7 @@ none" >/dev/null; then
     again=""
     while IFS= read -r path; do
       if remade "$path"; then again+="$path"$'\n'; else waits+="$path"$'\n'; fi
-    done <<<"$held"
+    done < <(printf '%s\n' "$held")
     if [[ -z "$again" ]]; then
       hand_off  # every held file waits for the run the move started (or was refused: red)
     fi
@@ -439,7 +439,7 @@ none" >/dev/null; then
         || grep -qxF "skipped (frozen): $path" "$work/repair.txt"; then
         refused+="$path"$'\n'
       fi
-    done <<<"$again"
+    done < <(printf '%s\n' "$again")
     # A submodule the job initialized (ghostty-next, for cargo clippy --fix) stays at the commit it
     # was checked out at, so a tip that moved its gitlink shows it modified: a repair never writes a
     # gitlink, and staging it would undo that move on the branch.

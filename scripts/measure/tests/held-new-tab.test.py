@@ -218,6 +218,8 @@ class World:
             return {"base_s": self.base, "duration_ms": (at - self.base) * 1000 + 50}
         if method == "debug.new_tab":
             return {"openings": ["no record"] if self.faults.get("opens_are_no_records") else list(self.openings)}
+        if method == "debug.cef":  # the mode a run with letter cases launches in (CMUX_IN_TREE_PAGES=0)
+            return {"in_tree": self.faults.get("in_tree", "off")}
         return {}
 
     # The take of a row, as the child process of the signpost recorder makes it: the keys, then the 2 files.
@@ -1152,6 +1154,12 @@ class Rows(Case):
         self.assertEqual(calls, [(world.rpc, 2, 5.0, len(world.openings))])
         self.assertGreater(len(world.openings), 0)
         self.assertEqual(len(report["rows"]), 4)  # the rows are the rows of a run with no letter case
+
+    def test_an_app_in_tree_runs_no_letter_case(self):
+        # The cases key the page's own window, which an app with in-tree pages on has not: they are not run.
+        report, calls = self.letters(World(in_tree="on"), letter_cases=2)
+        self.assertEqual((calls, report["in_tree"]), ([], {"in_tree_requested": "off", "in_tree": "on"}))
+        self.assertIn("in_tree='on'", report["letter_cases"]["not_run"])
 
     def test_no_letter_case_with_no_option(self):
         report, calls = self.letters(World())

@@ -822,8 +822,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "bdf68bbcfc21f8a6d8500708cf72336b761fd4e50884c7e8bb93cb411a43b10a",
-      "size": 88605
+      "sha256": "54bf306e378fb69e8cdb823b2fa0de8c22554de541db5388f3aa6b8ca3febe92",
+      "size": 88853
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1552,8 +1552,8 @@
     },
     {
       "path": "GeneratedCmuxClient.java",
-      "sha256": "f64a96f3fed11c4f8bb80812338aa20e8599b33b250691d5eec863d408132432",
-      "size": 75664
+      "sha256": "9ea08f4397a846ba18ded0e899f705fc509e976b11e7e7bb796e178928e9d20b",
+      "size": 75940
     },
     {
       "path": "GetBlobRequest.java",
@@ -2361,6 +2361,21 @@
       "size": 5246
     },
     {
+      "path": "ProgramResumeRecord.java",
+      "sha256": "a0c53030ba5b4c88edfbd4a9966a258c1995b7608393d30d408ec0010a9e238f",
+      "size": 7074
+    },
+    {
+      "path": "ProgramResumeRecordsRequest.java",
+      "sha256": "d678fcaa43eafd8c18638366caf38b2d12a8245b7744330ff05d198239e7c080",
+      "size": 2144
+    },
+    {
+      "path": "ProgramResumeRecordsResult.java",
+      "sha256": "551f4fc012f7875d1a57059db8c500f494613caf00b1923dd545b7bfd9926719",
+      "size": 2168
+    },
+    {
       "path": "ProgramStatusChangedEvent.java",
       "sha256": "ec1da65619b7ac404903a2d01a4956044778b77f285658144799a8f090acfd4b",
       "size": 3280
@@ -2372,7 +2387,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "46bd561bc3efbff6599936218f7b88b79bb12ece9bad0c489b6a4d1d319ca6c8",
+      "sha256": "9a06b8b512a1a0947befd93797c00558b055099142100ddfb2ca2e8a2c7e6095",
       "size": 8753
     },
     {
@@ -3787,8 +3802,8 @@
     },
     {
       "path": "UpdateFrontendBrowserTabRequest.java",
-      "sha256": "3d025370f0f1753024c90089bc8adcd611eebfafb916097e5ac7f083ab0673dc",
-      "size": 5521
+      "sha256": "5bd18b830bac4c4cd8552c3de68ddb8fc14923d809e737e8c096c73fbbf89c59",
+      "size": 6310
     },
     {
       "path": "UpdatePersonalGroupRequest.java",
@@ -3977,7 +3992,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a",
+  "ir_sha256": "92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

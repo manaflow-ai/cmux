@@ -75,7 +75,7 @@ if [[ -n "${IN_SLOT:-}" ]]; then
   # With no start time in the answer (an older reading), it counts to now as before.
   if slot="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
       --jq '[(.jobs[] | select(.name == "resolve-nightly-cmux-tui-client") | .completed_at), (.jobs[] | select(.name == "nightly-next-one" and .started_at != null) | .started_at)] | join(" ")' 2>/dev/null)"; then
-    read -r ended admitted _ <<<"$slot" || true
+    read -r ended admitted _ < <(printf '%s\n' "$slot") || true
     waited=""
     if [[ -n "${admitted:-}" ]]; then waited="$(minutes_between "$ended" "$admitted" || true)"; else waited="$(minutes_since "${ended:-}" || true)"; fi
     if [[ "$waited" =~ ^-?[0-9]+$ ]] && (( waited >= ${YIELD_STALE_MINUTES:-5} )); then
@@ -156,7 +156,7 @@ newer_marked() {
   shas="$(gh_bounded api "repos/$REPOSITORY/compare/$TIP_SHA...$tip" \
     --jq 'select(.status == "ahead" and .ahead_by == (.commits | length)) | .commits[].sha' 2>/dev/null)" || return 0
   [[ -n "$shas" ]] || return 0
-  (( $(wc -l <<<"$shas") <= ${NEWER_CHECK_MAX:-60} )) || return 0
+  (( $(wc -l < <(printf '%s\n' "$shas")) <= ${NEWER_CHECK_MAX:-60} )) || return 0
   deadline=$(( $(date -u +%s) + ${NEWER_CHECK_SECONDS:-90} ))
   # Newest first: the tick promotes the newest buildable commit, and markers are written for a window from the tip.
   while IFS= read -r sha; do
@@ -176,7 +176,7 @@ newer_marked() {
       1) ;;
       *) return 0 ;;
     esac
-  done < <(awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' <<<"$shas")
+  done < <(awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' < <(printf '%s\n' "$shas"))
   # A last read that ended past the bound is not a clean answer: leave as before.
   (( $(date -u +%s) <= deadline )) || return 0
   echo none

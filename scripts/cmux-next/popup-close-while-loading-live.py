@@ -9,7 +9,9 @@ then loaded from scratch (count changed, typed search gone). Chrome keeps the op
 
 Each round: a real click in page A runs window.open('/slow/b.html') (page B answers after 1.2 s), Cmd-W after
 DELAY seconds, then A must keep its document (`window.__boot`, typed text, not `document.wasDiscarded`).
-`--record` takes real window shots after Cmd-W. GUI host with cua-driver only (cmux-lawrence-2). Exits 1 on a failure.
+`--record` takes real full-display shots (CuaDriver's own Screen Recording grant) from just before the click to
+3 s after Cmd-W, and reads a patch inside page A's screen area in each. GUI host with cua-driver only
+(cmux-lawrence-2). Exits 1 on a failure.
 """
 import argparse, functools, glob, http.server, json, os, plistlib, socket, subprocess, sys, tempfile, threading, time
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
@@ -26,8 +28,6 @@ parser.add_argument("--record", action="store_true")
 parser.add_argument("--delays", default="0.15,0.4,0.9,2.0", help="seconds from the click to Cmd-W, one round each")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
-if opts.record and not os.environ.get("NX_CAPTURE"):  # noqa
-    sys.exit("--record needs $NX_CAPTURE (an nx-remote GUI job on cmux-lawrence-2)")
 SOCKET = os.environ.get("NX_APP_SOCKET") or f"/tmp/cmux-debug-{opts.tag}.sock"
 CUA = os.path.expanduser("~/.local/bin/cua-driver")
 failures = []
@@ -131,20 +131,99 @@ def tabs():
     return reply.get("tabs") or [] if isinstance(reply, dict) else []
 
 
-def page_origin():
-    geo = js("JSON.stringify([window.screenX, window.screenY, window.outerHeight - window.innerHeight])")
-    x, y, top = json.loads(geo) if geo else (0, 0, 0)
-    return x, y + top
+def page_area(tab):
+    """Page `tab`'s area on screen, in points: (x, y, width, height); None when the page does not answer."""
+    geo = js("JSON.stringify([window.screenX, window.screenY, window.outerHeight - window.innerHeight, "
+             "window.innerWidth, window.innerHeight])", tab)
+    if not geo:
+        return None
+    x, y, top, w, h = json.loads(geo)
+    return x, y + top, w, h
 
 
-def real_click_element(element_id):
-    rect = js(f"JSON.stringify(document.getElementById('{element_id}').getBoundingClientRect())")
-    r = json.loads(rect) if rect else {"x": 0, "y": 0, "width": 0, "height": 0}
-    ox, oy = page_origin()
-    x, y = ox + r["x"] + r["width"] / 2, oy + r["y"] + r["height"] / 2
-    cua("bring_to_front", {"pid": app.pid})
+def screen_windows():
+    """On-screen windows, front to back (CGWindowListCopyWindowInfo): pid, owner, layer, alpha, bounds in points."""
+    import ctypes, ctypes.util
+    cf, cg, vp = ctypes.CDLL(ctypes.util.find_library("CoreFoundation")), ctypes.CDLL(ctypes.util.find_library("CoreGraphics")), ctypes.c_void_p
+    cg.CGWindowListCopyWindowInfo.restype, cg.CGWindowListCopyWindowInfo.argtypes = vp, [ctypes.c_uint32, ctypes.c_uint32]
+    cf.CFArrayGetCount.restype, cf.CFArrayGetCount.argtypes = ctypes.c_long, [vp]
+    cf.CFArrayGetValueAtIndex.restype, cf.CFArrayGetValueAtIndex.argtypes = vp, [vp, ctypes.c_long]
+    cf.CFDictionaryGetValue.restype, cf.CFDictionaryGetValue.argtypes = vp, [vp, vp]
+    cf.CFStringCreateWithCString.restype, cf.CFStringCreateWithCString.argtypes = vp, [vp, ctypes.c_char_p, ctypes.c_uint32]
+    cf.CFNumberGetValue.restype, cf.CFNumberGetValue.argtypes = ctypes.c_bool, [vp, ctypes.c_int, vp]
+    cf.CFStringGetCString.restype, cf.CFStringGetCString.argtypes = ctypes.c_bool, [vp, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+    cf.CFRelease.argtypes = [vp]
+    key = lambda name: cf.CFStringCreateWithCString(None, name.encode(), 0x08000100)
+    def num(d, name, default=0.0):
+        v = cf.CFDictionaryGetValue(d, key(name))
+        out = ctypes.c_double()
+        return out.value if v and cf.CFNumberGetValue(v, 13, ctypes.byref(out)) else default
+    def text(d, name):
+        v, buf = cf.CFDictionaryGetValue(d, key(name)), ctypes.create_string_buffer(512)
+        return buf.value.decode(errors="replace") if v and cf.CFStringGetCString(v, buf, 512, 0x08000100) else ""
+    rows, info = [], cg.CGWindowListCopyWindowInfo(1 | 16, 0)  # on screen only, no desktop elements
+    for i in range(cf.CFArrayGetCount(info) if info else 0):
+        d = cf.CFArrayGetValueAtIndex(info, i)
+        b = cf.CFDictionaryGetValue(d, key("kCGWindowBounds"))
+        rows.append({"pid": int(num(d, "kCGWindowOwnerPID")), "owner": text(d, "kCGWindowOwnerName"),
+                     "id": int(num(d, "kCGWindowNumber")), "layer": int(num(d, "kCGWindowLayer")),
+                     "alpha": num(d, "kCGWindowAlpha", 1.0),
+                     "bounds": [num(b, k) for k in ("X", "Y", "Width", "Height")] if b else [0, 0, 0, 0]})
+    if info:
+        cf.CFRelease(info)
+    return rows
+
+
+def window_on_top_at(x, y):
+    """The window a click at (x, y) points reaches: the frontmost visible one there (menu bar and status layers aside)."""
+    for w in screen_windows():
+        bx, by, bw, bh = w["bounds"]
+        # Notification Center keeps a display-sized window that passes clicks through outside its banners.
+        if w["owner"] == "Notification Center" and bw * bh >= 1000 * 600:
+            continue
+        if 0 <= w["layer"] < 24 and w["alpha"] > 0 and bx <= x < bx + bw and by <= y < by + bh:
+            return w
+    return None
+
+
+def bring_app_front():
+    """Asks CuaDriver to make the test app's largest window the focused, frontmost one."""
+    mine = [w for w in screen_windows() if w["pid"] == app.pid and w["layer"] == 0]
+    window = max(mine, key=lambda w: w["bounds"][2] * w["bounds"][3])["id"] if mine else None
+    return cua("bring_to_front", {"pid": app.pid, **({"window_id": window} if window else {})})
+
+
+def real_click_element(element_id, tab):
+    """A real click (CuaDriver) on an element of page `tab`; False when the page did not give its place."""
+    rect, area = js(f"JSON.stringify(document.getElementById('{element_id}').getBoundingClientRect())", tab), page_area(tab)
+    if not rect or not area:
+        print(f"real click on #{element_id}: page gave no place (rect {rect!r}, area {area!r})", flush=True)
+        return False
+    r = json.loads(rect)
+    front = bring_app_front()
+    # A real click goes to whatever window is on top there: never into another app (on cmux-lawrence-2, 2026-12-02,
+    # a cmux NIGHTLY window and a system memory dialog covered the test app, and the clicks went into the NIGHTLY).
+    # The first point inside the element that the test app's window owns (a dialog can cover part of it).
+    top = None
+    for fx in (0.5, 0.8, 0.9, 0.2, 0.1):
+        x, y = area[0] + r["x"] + r["width"] * fx, area[1] + r["y"] + r["height"] / 2
+        top = window_on_top_at(x, y)
+        if top and top["pid"] == app.pid:
+            break
+    if not top or top["pid"] != app.pid:
+        print(f"real click on #{element_id} at ({x:.0f}, {y:.0f}): NOT SENT, the window on top there is "
+              f"{(top or {}).get('owner')!r} pid {(top or {}).get('pid')} (front: {json.dumps(front)[:160]})", flush=True)
+        return False
     reply = cua("click", {"x": round(x * SCALE), "y": round(y * SCALE), "scope": "desktop"})
-    print(f"real click on #{element_id} at ({x:.0f}, {y:.0f}):", (reply.get("summary") or json.dumps(reply))[:120], flush=True)
+    print(f"real click on #{element_id} at ({x:.0f}, {y:.0f}):", (reply.get("summary") or json.dumps(reply))[:120],
+          "| front:", (front.get("summary") or json.dumps(front))[:80], flush=True)
+    return True
+
+
+def desktop_shot(path):
+    """The whole display, in screen pixels, through CuaDriver (its own Screen Recording grant)."""
+    reply = cua("get_desktop_state", {"screenshot_out_file": path})
+    return os.path.exists(path) and os.path.getsize(path) > 0, reply
 
 
 def same_document(before, after, what):
@@ -157,16 +236,16 @@ def same_document(before, after, what):
     check(after.get("typed") == before.get("typed"), f"{what}: the typed text stays ({after.get('typed')!r})")
 
 
-def frame_page(path):
-    """Which page a window shot shows in its page area (A, B, C), else "other" (blank, gray): one pixel, the mean
-    of a patch low and right in the window, through `sips` (every Mac has it)."""
+def frame_page(path, area):
+    """Which page a display shot shows in page A's screen area `area` (points: x, y, width, height): A, B, C, else
+    "other" (blank, gray). One pixel, the mean of a patch low and right in that area (plain page background on each
+    test page), through `sips` (every Mac has it)."""
     scratch = tempfile.mkdtemp(prefix="frame-")
     try:
-        size = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", path], capture_output=True, text=True).stdout.split()
-        w, h = int(size[size.index("pixelWidth:") + 1]), int(size[size.index("pixelHeight:") + 1])
+        x, y, w, h = (round(v * SCALE) for v in area)
         crop, out = os.path.join(scratch, "c.png"), os.path.join(scratch, "p.bmp")
-        # Two calls: sips refuses a crop and a resample in one.
-        subprocess.run(["sips", "-c", str(h // 10), str(w // 5), "--cropOffset", str(h * 3 // 4), str(w * 7 // 10),
+        # Two calls: sips refuses a crop and a resample in one. sips -c takes height, width; --cropOffset y, x.
+        subprocess.run(["sips", "-c", str(h // 10), str(w // 5), "--cropOffset", str(y + h * 3 // 4), str(x + w * 7 // 10),
                         path, "--out", crop], capture_output=True)
         subprocess.run(["sips", "-z", "1", "1", "-s", "format", "bmp", crop, "--out", out], capture_output=True)
         data = open(out, "rb").read()
@@ -183,10 +262,11 @@ def frame_page(path):
 
 
 class CloseShots:
-    """Real shots of the app's window, one after another, from just before Cmd-W (`$NX_CAPTURE shot --pid`)."""
+    """Real full-display shots, one after another, from just before the click until `seconds` later (CuaDriver)."""
 
-    def __init__(self, folder, seconds):
-        self.folder, self.seconds, self.rows, self.t0 = folder, seconds, [], None
+    def __init__(self, folder, seconds, area):
+        self.folder, self.seconds, self.area, self.rows = folder, seconds, area, []
+        self.stop_at = None  # set at Cmd-W: the shots go on until 3 s after it
         os.makedirs(folder, exist_ok=True)
         self.thread = threading.Thread(target=self.run, daemon=True)
 
@@ -195,43 +275,21 @@ class CloseShots:
         self.thread.start()
         until(lambda: len(self.rows) >= 1 and "ready", 5)
 
-    @staticmethod
-    def main_window():
-        """The app's largest on-screen window: a plain `shot --pid` takes the first one listed, a thin strip at times."""
-        try:
-            out = subprocess.run(["bash", os.environ["NX_CAPTURE"], "windows", "--pid", str(app.pid)],
-                                 capture_output=True, text=True, timeout=20).stdout
-            result = json.loads(out).get("result") or {}
-            windows = (result.get("structuredContent") or {}).get("windows") or []
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            return None
-        def area(w):
-            b = w.get("bounds") or w.get("frame") or w
-            return float(b.get("width") or b.get("w") or 0) * float(b.get("height") or b.get("h") or 0)
-        windows = [w for w in windows if w.get("is_on_screen", True)] or windows
-        return max(windows, key=area).get("window_id") if windows else None
-
     def run(self):
-        index, window = 0, self.main_window()
-        # The page draws in Chromium's own child window: compose every on-screen window of the app into one shot.
-        target = ["--with-popups"] + (["--window-id", str(window)] if window else [])
-        with open(os.path.join(self.folder, "windows.json"), "w") as f:
-            f.write(subprocess.run(["bash", os.environ["NX_CAPTURE"], "windows", "--all-layers", "--pid", str(app.pid)],
-                                   capture_output=True, text=True, timeout=20).stdout)
-        while time.monotonic() - self.began < self.seconds:
+        index = 0
+        while time.monotonic() < (self.stop_at or self.began + self.seconds):
             path = os.path.join(self.folder, f"shot-{index:03d}.png")
             begun = time.monotonic()
-            subprocess.run(["bash", os.environ["NX_CAPTURE"], "shot", "--pid", str(app.pid), *target, "--out", path],
-                           capture_output=True, timeout=10)
-            if os.path.exists(path):
+            ok, _ = desktop_shot(path)
+            if ok:
                 self.rows.append((begun, time.monotonic(), path))
             index += 1
 
     def check(self, close_sent):
-        self.thread.join(timeout=self.seconds + 15)
+        self.thread.join(timeout=max(0.0, (self.stop_at or self.began + self.seconds) - time.monotonic()) + 15)
         lines, late = [], []
         for begun, ended, path in self.rows:
-            page, rgb = frame_page(path)
+            page, rgb = frame_page(path, self.area)
             at, to = (begun - close_sent) * 1000, (ended - close_sent) * 1000
             lines.append(f"{at:+8.0f} .. {to:+8.0f} ms  {page:5}  #%02x%02x%02x  {os.path.basename(path)}" % rgb)
             if at >= SHOW_BUDGET_MS and page not in ("A", "empty"):
@@ -240,7 +298,7 @@ class CloseShots:
             f.write("\n".join(lines) + "\n")
         print("close shots (ms from Cmd-W, page):\n  " + "\n  ".join(lines), flush=True)
         if lines and all("empty" in line for line in lines):
-            print("shots unusable: every capture is transparent (no pixels of the window); the page checks above stand", flush=True)
+            check(False, "popup closed: every display shot is transparent (no pixels): no picture evidence")
             return
         after = [r for r in self.rows if (r[0] - close_sent) * 1000 >= SHOW_BUDGET_MS]
         check(len(after) >= 3, f"popup closed: {len(after)} real shots after {SHOW_BUDGET_MS} ms")
@@ -328,10 +386,16 @@ try:
         before = read_a(tab_a)
         safe_print(what, "A before", before, flush=True)
         count = len(tabs())
+        area = page_area(tab_a)
+        # Shots from just before the click to 3 s after Cmd-W: what the pane shows while B opens, and after the close.
+        shots = CloseShots(os.path.join(opts.out, f"round{index + 1}-shots"), 30.0, area) if opts.record and area else None
+        if shots:
+            shots.start()
         # The click's point comes from the page's own screen place, which can lag a window move: up to 3 clicks.
-        opened = None
+        opened, clicked = None, time.monotonic()
         for attempt in range(3):
-            real_click_element("open")
+            if not real_click_element("open", tab_a):
+                continue
             clicked = time.monotonic()
             opened = until(lambda: len(tabs()) > count and "opened", 4)
             if opened:
@@ -339,12 +403,16 @@ try:
         safe_print(f"  new tab after {(time.monotonic() - clicked) * 1000:.0f} ms" if opened else "  no new tab", flush=True)
         check(bool(opened), f"{what}: the click opens page B's tab")
         if not opened:
+            # What was on the display instead (a window over the app, a dialog): the reason the click opened nothing.
+            ok, _ = desktop_shot(os.path.join(opts.out, f"round{index + 1}-missed-click.png"))
+            safe_print(f"  display shot of the missed click: {ok}", flush=True)
+            if shots:
+                shots.thread.join(timeout=shots.seconds + 15)
             continue  # no Cmd-W: it would close page A itself
         until(lambda: time.monotonic() - clicked >= delay and "due", delay + 1)
-        shots = CloseShots(os.path.join(opts.out, f"round{index + 1}-shots"), 3.0) if opts.record else None
-        if shots:
-            shots.start()
         close_sent = time.monotonic()
+        if shots:
+            shots.stop_at = close_sent + 3.0
         key("w", ["command"])
         check(bool(until(lambda: title() == "page-a", 20)), f"{what}: page A shows again")
         until(lambda: None, 3.0)  # a reload would land in this time
@@ -356,12 +424,11 @@ try:
         pages = rpc("debug.cef_pages")
         with open(os.path.join(opts.out, f"round{index + 1}-pages.json"), "w") as f:
             json.dump(pages, f, indent=1)
-        # The closed tab's page must be gone: a page B left in Chromium is the active tab of the pane's window,
-        # so the pane shows it in page A's place (A's own page reads as kept, hidden behind it).
-        # A and B share a site; `debug.cef_pages` gives an origin without its port: one page of it (A) must be left.
-        site = "http://127.0.0.1"
-        left = [p for p in (pages or {}).get("pages") or [] if str(p.get("origin", "")).rstrip("/") == site]
-        check(len(left) == 1, f"{what}: the closed tab's page B is gone ({len(left)} pages of the site: {json.dumps(left)[:300]})")
+        # The closed tab must be gone: its page left in Chromium is the active tab of the pane's window, so the pane
+        # shows it in page A's place. Counted by tabs: an app of the same tag restores tabs of earlier runs (the
+        # same site, another port), and `debug.cef_pages` gives an origin without its port.
+        left = tabs()
+        check(len(left) == count, f"{what}: the closed tab is gone ({len(left)} tabs, {count} before the click)")
         if shots:
             shots.check(close_sent)
     with open(os.path.join(opts.out, "crashes.json"), "w") as f:

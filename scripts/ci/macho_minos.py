@@ -22,9 +22,11 @@ process before main.
       The floor defaults to the outer bundle's LSMinimumSystemVersion.
       exit 0 = every file loads on the floor, 1 = offenders, 2 = usage error.
 
-  macho_minos.py exports --out FILE
-      Run ON a macOS of the floor's major version (a CI runner): write the
-      floor export list FILE from the live system libraries (dyld_info).
+  macho_minos.py exports --out FILE [--libraries NAMES]
+      Run ON a macOS of the floor's major version (a VM of that major): write
+      the floor export list FILE from the live system libraries (dyld_info).
+      NAMES (from `macho_minos.py libraries` on the build Mac) adds the newer
+      SDK's Swift-exporting libraries to the ones the floor's own SDK names.
 
 FLOOR EXPORTS. The compiler weak-links (or refuses) an API newer than the
 deployment target only when the SDK says so. The SDK's Swift interfaces do not
@@ -36,9 +38,12 @@ check compares the binary's strong Swift imports from /usr/lib and /System with
 what the floor really exports: macos-floor/swift-exports-<major>.bin beside this
 script, the 40-bit BLAKE2b hashes of every Swift symbol exported by that macOS's
 Swift libraries and Swift-exporting frameworks (made by `exports` on that OS).
-The list for the floor's major is used, else the oldest newer one: CI has no
-macOS 14 runner, so swift-exports-15.bin (macOS 15.7.4) stands in for the 14.0
-floor and catches every symbol newer than macOS 15, not one new in 15 itself.
+The list for the floor's major is used, else the oldest newer one.
+swift-exports-14.bin was made on macOS 14.8.7 in a Tart VM (CI has no macOS 14
+runner), with the macOS 27 SDK's library names (`exports --libraries`): it is the
+14.0 floor's list. swift-exports-15.bin (macOS 15.7.4) stood in for it before
+2026-12-02 and caught only symbols newer than macOS 15, not one new in 15 itself
+(RangeSet's moveSubranges, for one).
 Membership is checked against the union of all libraries (a symbol that moved
 to a re-exported library still counts). A weak import is fine: it is what
 `if #available` produces.
@@ -417,10 +422,14 @@ def swift_libraries(sdk: Path) -> list[str]:
     return sorted(names)
 
 
-def write_floor_exports(out: Path) -> int:
-    """Hash every Swift export of this OS's Swift libraries (dyld_info reads the shared cache) into OUT."""
+def write_floor_exports(out: Path, extra_libraries: list[str] | None = None) -> int:
+    """Hash every Swift export of this OS's Swift libraries (dyld_info reads the shared cache) into OUT.
+
+    The libraries are those the OS's own SDK names, plus extra_libraries: the install names of the SDK
+    the app is built with (`libraries` on the build Mac), so a framework that only a newer SDK lists
+    as exporting Swift is still read on the older OS (it exports nothing there, or less)."""
     sdk = Path(subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], check=True, capture_output=True, text=True).stdout.strip())
-    libs = swift_libraries(sdk)
+    libs = sorted(set(swift_libraries(sdk)) | set(extra_libraries or []))
     hashes, present = set(), 0
     for lib in libs:
         run = subprocess.run(["dyld_info", "-exports", lib], capture_output=True, text=True)
@@ -447,9 +456,17 @@ def main(argv: list[str]) -> int:
     p_scan.add_argument("--exports-dir", type=Path, default=FLOOR_DIR, help="where swift-exports-<major>.bin lives")
     p_exports = sub.add_parser("exports")
     p_exports.add_argument("--out", type=Path, required=True)
+    p_exports.add_argument("--libraries", type=Path,
+                           help="a file of extra install names, one a line (the output of `libraries` on the build Mac)")
+    sub.add_parser("libraries", help="print the install names of this Mac's SDK Swift libraries (for exports --libraries)")
     args = parser.parse_args(argv)
+    if args.command == "libraries":
+        sdk = Path(subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], check=True, capture_output=True, text=True).stdout.strip())
+        print("\n".join(swift_libraries(sdk)))
+        return 0
     if args.command == "exports":
-        return write_floor_exports(args.out)
+        extra = [l.strip() for l in args.libraries.read_text().splitlines() if l.strip()] if args.libraries else []
+        return write_floor_exports(args.out, extra)
     if not args.app.is_dir():
         print(f"error: {args.app} is not a bundle directory", file=sys.stderr)
         return 2

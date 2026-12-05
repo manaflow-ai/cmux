@@ -16,6 +16,8 @@ mod display_pick;
 pub(crate) mod frame_port;
 mod input;
 mod keys;
+#[cfg(feature = "browser-capture")]
+pub(crate) mod location;
 #[cfg(feature = "bench")]
 pub(crate) mod observe;
 pub(crate) mod pasteboard;

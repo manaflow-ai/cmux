@@ -141,7 +141,7 @@ final class FocusEffectApplier: FocusEffectApplying {
             // An agent page in Chromium shows in a child window: it takes the keys like a Chromium page.
             if let page = TabContent.agent(view).childWindowTab { return focusPage(page, in: window) }
             blurChildWindowPage()
-            if !responder(of: window, isInside: view) { FocusRoute(.system, "focus model: browser page").moveKeyboard(in: window, to: view.webView) }
+            if !responder(of: window, isInside: view) { FocusRoute(.system, "focus model: browser page").moveKeyboard(in: window, to: view.focusTarget) }
         case .page(let pane, let tab):
             guard case .page(let view)? = presented(pane: pane, tab: tab) else { return }
             // A page in Chromium shows in a child window: it takes the keys like a Chromium browser tab.
@@ -213,6 +213,7 @@ final class FocusEffectApplier: FocusEffectApplying {
             inTreePage = page
             if !responder(of: window, isInside: page.contentView) { setPageFocus(page, true) }
         case .childWindow:
+            dropInTreeFocusAsk() // an in-tree page focused before keeps no ask (no-op with in-tree pages off)
             // The page the person left for a creation keeps no keys while it is on its way: this window takes them now (P0 INVERSE-KEY).
             if controller.services.keyRouter.creationInputCoordinator.keepsKeysFromLeftPage(controller.focus.state, in: window) { return blurChildWindowPage() }
             // Chromium's page is a child window. Its focus is sticky: while
@@ -469,6 +470,8 @@ final class FocusEffectApplier: FocusEffectApplying {
 
     /// The CEF page this window focused, for `debug.focus`.
     var focusedChildWindowPageID: String? { (pageFocus.page as? any BrowserTab)?.id.rawValue }
+    /// Tests: the in-tree page this window focused last, whose kept focus ask is still live.
+    var focusedInTreePageID: String? { inTreePage?.id.rawValue }
     /// Tests: a click into this window returned the keys while the page stayed focused.
     func noteOwnerClickReturnedKeys() { pageFocus.noteClickReturnedKeys() }
 

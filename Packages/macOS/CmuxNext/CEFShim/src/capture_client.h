@@ -16,9 +16,11 @@
 //   a use count on each surface while it is handed on (the worker's contract,
 //   src/mac/frame_port.rs).
 // - Consent: a fresh 32-byte key per worker, given in hello. Each capture start
-//   carries HMAC-SHA256(key, "cmux-capture-v1\n{kind}\n{source}\n{grant}\n
-//   {browser}\n{origin}\n{not_after_ms}"), minted here only for a capture the
-//   person allowed, valid for 60 s and once.
+//   and each page's location session carries HMAC-SHA256(key, "cmux-capture-v1\n
+//   {kind}\n{source}\n{grant}\n{browser}\n{origin}\n{not_after_ms}"), minted
+//   here only for what the person allowed, valid for 60 s and once.
+// - Location (src/browser_location.rs): a site's session opens with the consent of the
+//   person's Allow (kind and source "location"); the worker runs CoreLocation while one is open.
 #pragma once
 
 #include <IOSurface/IOSurfaceRef.h>
@@ -45,8 +47,8 @@ struct FrameInfo {
 
 // One minted consent: what a `start` line carries.
 struct Consent {
-  std::string kind;    // "display" or "window"
-  std::string source;  // "display:<id>", "window:<id>"
+  std::string kind;    // "display", "window" or "location"
+  std::string source;  // "display:<id>", "window:<id>", "location"
   std::string grant;   // 32 lowercase hex digits, single use
   int64_t browser = 0;
   std::string origin;
@@ -94,13 +96,26 @@ class Client {
   pid_t pid() const { return pid_; }
 
   // A consent for one capture of `source` (of `kind`, "display" or "window") the person allowed
-  // `origin` in `browser`: a fresh grant, valid kConsentLifetimeMs.
+  // `origin` in `browser`, or for its location session (both "location"): a fresh grant, valid
+  // kConsentLifetimeMs.
   Consent Mint(const std::string& kind, const std::string& source, int64_t browser, const std::string& origin) const;
   // Writes one line (a JSON object; the newline is added). False when the channel is closed.
   bool Send(const std::string& line);
   // {"start":...} for `consent` as stream `id`.
   bool Start(uint64_t id, const Consent& consent, int fps, int max_width);
   bool Stop(uint64_t id);
+  // {"location_open":...}: the location session of `consent.origin`, the site the person allowed in
+  // `consent.browser`, as request `id` (location_sessions.h keeps them). The worker answers
+  // {"location":{"status":..,"services":..}}, or {"location_refused":{"id":..,"browser":..}}.
+  bool OpenLocation(uint64_t id, const Consent& consent);
+  // Ends `origin`'s session; the worker stops CoreLocation with the last one.
+  bool CloseLocation(const std::string& origin);
+  // Chromium watches (best accuracy when `high_accuracy`), or stops watching. Positions come as
+  // {"position":{...}}, failures as {"location_error":{"code":..,"message":..}}.
+  bool WatchLocation(bool high_accuracy);
+  bool UnwatchLocation();
+  // macOS's location prompt for the helper (only while it never asked; only with a session open).
+  bool RequestLocationPermission();
 
  private:
   Client() = default;

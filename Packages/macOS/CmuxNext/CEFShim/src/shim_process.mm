@@ -340,6 +340,10 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(external_capture_frame, "cmux_external_capture_frame");
   CMUX_BIND(external_capture_error, "cmux_external_capture_error");
   CMUX_BIND(browser_stop_capture, "cmux_browser_stop_capture");
+  CMUX_BIND(set_geolocation_handler, "cmux_set_geolocation_handler");
+  CMUX_BIND(geolocation_permission, "cmux_geolocation_permission");
+  CMUX_BIND(geolocation_position, "cmux_geolocation_position");
+  CMUX_BIND(geolocation_error, "cmux_geolocation_error");
   CMUX_BIND(password_list, "cmux_password_list");
   CMUX_BIND(password_remove, "cmux_password_remove");
   CMUX_BIND(password_exception_remove, "cmux_password_exception_remove");
@@ -368,6 +372,7 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(browser_set_in_tree_hosting, "cmux_browser_set_in_tree_hosting");
   CMUX_BIND(browser_in_tree_content_view, "cmux_browser_in_tree_content_view");
   CMUX_BIND(browser_in_tree_widget_drawing, "cmux_browser_in_tree_widget_drawing");
+  CMUX_BIND(browser_in_tree_draw_now, "cmux_browser_in_tree_draw_now");
 #undef CMUX_BIND
 }
 
@@ -538,9 +543,13 @@ int cmux_shim_initialize(const char* framework_dir, const char* main_bundle_path
   for (const char* const* it = switch_list; it && *it; ++it) {
     switches.emplace_back(*it);
   }
+  // Pages' location from the helper: every Allow of a capture kind is applied once, so the next use asks
+  // the host again (and the shim mints that use's consent).
+  if (LocationInHelper()) switches.emplace_back("cmux-capture-grants-once");
   CefMainArgs args(0, nullptr);
-  // The fork reads its capture handler when Chromium starts.
+  // The fork reads its capture and location handlers when Chromium starts.
   InstallExternalCapture();
+  InstallExternalLocation();
   if (!CefInitialize(args, settings, MakeApp(std::move(switches)), nullptr)) {
     return 0;
   }
@@ -604,6 +613,7 @@ void cmux_shim_shutdown(void) {
   // Download callbacks hold Chromium objects: release them first.
   ForgetDownloads();
   ForgetPermissionPrompts();
+  ForgetLocation();
   ForgetCaptures();
   StopDeferredPageRequests();
   CefShutdown();

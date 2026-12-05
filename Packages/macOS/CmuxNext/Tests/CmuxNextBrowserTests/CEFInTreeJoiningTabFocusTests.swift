@@ -28,7 +28,7 @@ import Testing
 /// container's bottom subview, and a tab that joins with activate replaces it there right after its OnAfterCreated.
 /// The cmux window judges each keyboard move with the in-tree gate as `ShellWindow.makeFirstResponder` does
 /// (``CEFInTreeFirstLoadFocusTests/CmuxWindow``).
-@MainActor @Suite(.serialized, .closesItsWindows) struct CEFInTreeJoiningTabFocusTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesHeld) struct CEFInTreeJoiningTabFocusTests {
     typealias KeyView = CEFInTreeFirstLoadFocusTests.KeyView
     typealias CmuxWindow = CEFInTreeFirstLoadFocusTests.CmuxWindow
 

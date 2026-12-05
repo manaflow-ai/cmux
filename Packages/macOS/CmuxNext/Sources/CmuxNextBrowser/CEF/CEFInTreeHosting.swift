@@ -10,10 +10,13 @@ struct CEFInTreeCalls {
         static let setInTreeHosting = "cmux_shim_browser_set_in_tree_hosting"
         static let contentView = "cmux_shim_browser_in_tree_content_view"
         static let widgetDrawing = "cmux_shim_browser_in_tree_widget_drawing"
+        static let drawNow = "cmux_shim_browser_in_tree_draw_now"
     }
 
     /// The first fork API with the in-tree calls.
     nonisolated static let forkAPI: Int32 = 39
+    /// The first fork API with ``drawNow``.
+    nonisolated static let drawNowForkAPI: Int32 = 40
 
     /// Puts the page into `container` (its `WebContentsViewCocoa` as the container's bottom subview) and returns the
     /// page's view; nil when the fork refused. A nil container ends it.
@@ -25,16 +28,22 @@ struct CEFInTreeCalls {
     /// The window resize fence (``CEFLayerHosting/Fork/resizeFence``), nil when the engine lacks it.
     let resizeFence: ((_ browser: Int32, _ port: mach_port_t, _ timeoutMs: Int32,
                        _ done: @escaping @MainActor (Bool) -> Void) -> Bool)?
+    /// Fork API 40 (``drawNowForkAPI``, `cmux_browser_in_tree_draw_now`): after a layout gave the page a new size, its
+    /// compositor's frame at that size starts now instead of at its next BeginFrame. Never waits: 1 it began one, 0 it
+    /// declined (a frame unacked, nothing to commit), -1 not in tree. Nil below fork API 40.
+    let drawNow: ((_ browser: Int32) -> Int32)?
 
     init(setInTreeHosting: @escaping (_ browser: Int32, _ container: NSView?) -> NSView?,
          contentView: @escaping (_ browser: Int32) -> NSView?,
          widgetDrawing: @escaping (_ browser: Int32) -> Int32 = { _ in 0 },
          resizeFence: ((_ browser: Int32, _ port: mach_port_t, _ timeoutMs: Int32,
-                        _ done: @escaping @MainActor (Bool) -> Void) -> Bool)? = nil) {
+                        _ done: @escaping @MainActor (Bool) -> Void) -> Bool)? = nil,
+         drawNow: ((_ browser: Int32) -> Int32)? = nil) {
         self.setInTreeHosting = setInTreeHosting
         self.contentView = contentView
         self.widgetDrawing = widgetDrawing
         self.resizeFence = resizeFence
+        self.drawNow = drawNow
     }
 
     /// The shim's calls; nil without a shim, below fork API 39, or when a symbol is missing.
@@ -49,6 +58,7 @@ struct CEFInTreeCalls {
         contentView = { browser in view(browser).map { Unmanaged<NSView>.fromOpaque($0).takeUnretainedValue() } }
         widgetDrawing = { browser in drawing?(browser) ?? -1 }
         resizeFence = CEFLayerHosting.Fork(shim: shim, apiVersion: apiVersion)?.resizeFence
+        drawNow = apiVersion >= Self.drawNowForkAPI ? shim.browserInTreeDrawNow.map { call in { call($0) } } : nil
     }
 
     /// Whether an engine can host pages in the tree, and why not.
@@ -76,10 +86,13 @@ final class CEFInTreeHosting {
     weak var view: CEFHostView?
     /// The page container, made on the first request and kept for the host's life.
     private(set) var container: CEFInTreePageView?
-    /// The page's view as the fork returned it (its `WebContentsViewCocoa`); nil while not in tree.
-    private(set) var page: NSView?
+    /// The page's view as the fork returned it (its `WebContentsViewCocoa`); nil while not in tree, and then the container
+    /// covers nothing (``willPresent(browser:)``).
+    private(set) var page: NSView? {
+        didSet { if page == nil { container?.cover(nil) } }
+    }
     private(set) var browser: Int32?
-    private var calls: CEFInTreeCalls?
+    private(set) var calls: CEFInTreeCalls?
     private var retryArmed = false
     private var scheduled = false
     /// The fork refused this host's page twice: the page went back to its own window (layer hosting).
@@ -108,6 +121,11 @@ final class CEFInTreeHosting {
     /// Whether the page is in the tree now.
     var isInTree: Bool { page != nil }
 
+    /// Whether in-tree hosting owns the page window: from ``pageWindowCreated(browser:calls:)`` (before its request
+    /// runs, and through a refusal's retry) until a fallback or ``stop()``. The fork never orders an owned page window
+    /// in over the host view (``CEFHostView/cmuxHoldsPageWindow()``).
+    var holdsPageWindow: Bool { calls != nil }
+
     /// A new page window over the view; `calls` nil: the engine has no in-tree calls.
     /// - Returns: Whether in-tree hosting owns this page window (the caller then gives layer hosting no fork).
     @discardableResult
@@ -125,6 +143,8 @@ final class CEFInTreeHosting {
     /// A tab of the page window shows: an armed retry runs; a page whose content view left the container (a tab
     /// activation moved Chromium's contents view) is put back.
     func pageShown(browser: Int32) { // perf-hot: 10ms tab-switch (every Chromium tab show)
+        // First, before any return: the presented tab's page shows, so a cover of the page before it ends.
+        container?.cover(nil)
         guard let calls else { return }
         let shownBefore = self.browser
         self.browser = browser
@@ -272,9 +292,18 @@ final class CEFInTreeHosting {
     /// last frame until it comes. Before this every resize joined: each divider drag frame held the window's commit for
     /// every page's frame (the user's recording: the window at about 28 of 60 frames a second, defects.md 8), and the
     /// full screen transitions held theirs (defects.md 5, 6).
+    ///
+    /// Then the page's frame at the new size starts in this step (``drawNow(browser:)``), after any fence join, so the
+    /// frame a fence waits for is the one the call starts.
     func pageViewResized() { // perf-hot: 0.05ms cef-geometry (each in-tree page, each motion frame)
         // The page's drawing layer follows its view exactly in the fork (cef#48 one window, `cmux_in_tree_display`).
         guard page != nil, let browser else { return }
+        joinResizeFence(browser: browser)
+        drawNow(browser: browser)
+    }
+
+    /// The window resize fence's join for this page's resize (``pageViewResized()``); off unless `CMUX_CEF_RESIZE_FENCE=1`.
+    private func joinResizeFence(browser: Int32) {
         guard let fence = calls?.resizeFence, let view, let window = view.window,
               let layer = view.layer else { return }
         let windowSize = window.frame.size
@@ -288,6 +317,21 @@ final class CEFInTreeHosting {
         resizeFences.join(window: window, layer: layer, timeoutMs: timeout, refreshMs: refreshMs) { port, done in
             fence(browser, port, timeout, done)
         }
+    }
+
+    /// Page catch-up lever 1 (fork API 40, ``CEFInTreeCalls/drawNow``): the step that gave the page its new size asks
+    /// its compositor for the frame at that size now, in the step, instead of at the compositor's next BeginFrame,
+    /// which waited behind the rest of a window step (the page 46 ms behind its pane at p50, 169 ms at p95, on the
+    /// other Mac's window-edge drags). The fork's call never waits: its compositor is single-threaded on this thread
+    /// (it declines any other), sends its frame to viz asynchronously, and declines (0) while a frame is unacked, so
+    /// with the GPU process stopped one frame at most is in flight and every later step goes on at once. Nothing
+    /// retries a declined call. The resize log's `draw_now` line has the call's time and result per page.
+    private func drawNow(browser: Int32) { // perf-hot: 0.05ms cef-geometry (each in-tree page, each resize step)
+        guard let draw = calls?.drawNow else { return }
+        let start = DispatchTime.now().uptimeNanoseconds
+        let result = draw(browser)
+        let ms = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
+        ResizeStepTimes.note("draw_now", ms: ms, detail: " acted=\(result) browser=\(browser)")
     }
 
     /// How long a page resize holds the window's commit for the page's frame (``pageViewResized()``), in ms; nil holds
@@ -366,6 +410,11 @@ final class CEFInTreeHosting {
 }
 
 extension CEFHostView {
+    /// Read by the fork (`-cmuxHoldsPageWindow`, cef#82) on each window-path update: never order the page window in
+    /// while in-tree hosting holds it (an empty page window showed for a frame at each page creation, as the request
+    /// runs at the end of that turn, and when in-tree hosting ended). An engine without cef#82 never asks.
+    @objc func cmuxHoldsPageWindow() -> Bool { inTree.holdsPageWindow }
+
     /// A new page window over this view (a pane's Chromium window, a docked DevTools): in the tree when in-tree pages
     /// are on and the engine has the calls (no layer hosting, detached hosting or resize sync for it), else hosted in
     /// the window's layers as before. A page the fork refuses twice goes back to layer hosting.
@@ -378,6 +427,8 @@ extension CEFHostView {
         inTree.fallBack = { [weak self] in
             guard let self else { return }
             self.layerHosting.pageWindowCreated(browser: self.inTree.browser ?? browser, fork: fork)
+            // The fork kept the page window out while in-tree hosting held it (`cmuxHoldsPageWindow`): it shows now.
+            self.postGeometryChange()
         }
     }
 }

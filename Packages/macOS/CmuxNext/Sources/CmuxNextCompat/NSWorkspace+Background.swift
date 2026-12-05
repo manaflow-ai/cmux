@@ -10,24 +10,69 @@ public import AppKit
 /// dispatch queue instead (not the cooperative pool, whose threads must not block). CmuxNext opens and reveals only through them
 /// (scripts/cmux-next/check-concurrency.sh enforces it).
 ///
-/// In a test process none of them reaches another app (``ExternalOpens``).
+/// In a test process none of them reaches another app (``ExternalOpens``). That includes the opens that name their
+/// app and the app launches below, which LaunchServices answers asynchronously: check-concurrency.sh keeps every
+/// `open(_:withApplicationAt:configuration:)`, `open(_:configuration:)` and `openApplication(at:configuration:)` here.
 extension NSWorkspace {
     /// Opens `url` in its default app; `completion` runs on the main actor with whether it opened.
     public func openInBackground(_ url: URL, completion: (@MainActor @Sendable (Bool) -> Void)? = nil) {
         if ExternalOpens.refusedHere {
-            ExternalOpens.sayRefused("open", url)
-            guard let completion else { return }
-            // task-owner: one main-actor hop to report the refused open; nothing to cancel
-            Task { @MainActor in completion(false) }
+            ExternalOpens.sayRefused("open \(url.absoluteString) in another app")
+            ExternalOpens.answer(completion, false)
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {
             // The only sanctioned synchronous open (check-concurrency: workspace opens).
             let opened = NSWorkspace.shared.open(url)
-            guard let completion else { return }
-            // task-owner: one main-actor hop to report the open; nothing to cancel
-            Task { @MainActor in completion(opened) }
+            ExternalOpens.answer(completion, opened)
         }
+    }
+
+    /// Opens `urls` with the app at `app` (Open With, an editor, a browser the person picked). LaunchServices answers
+    /// asynchronously, so nothing waits; `completion` runs on the main actor with whether the app opened them.
+    /// Returns false, without asking LaunchServices, in a test process (``ExternalOpens``); true once the open is
+    /// asked for.
+    @discardableResult
+    public func openInBackground(_ urls: [URL], withApplicationAt app: URL,
+                                 configuration: OpenConfiguration = OpenConfiguration(),
+                                 completion: (@MainActor @Sendable (Bool) -> Void)? = nil) -> Bool {
+        if ExternalOpens.refusedHere {
+            for url in urls { ExternalOpens.sayRefused("open \(url.absoluteString) with \(app.path)") }
+            ExternalOpens.answer(completion, false)
+            return false
+        }
+        // The sanctioned open with a named app (check-concurrency: workspace app opens).
+        open(urls, withApplicationAt: app, configuration: configuration) { _, error in
+            ExternalOpens.answer(completion, error == nil)
+        }
+        return true
+    }
+
+    /// ``openInBackground(_:withApplicationAt:configuration:completion:)``, awaited: true when the app opened `urls`;
+    /// false when it did not, or in a test process.
+    public func openAwaitingResult(_ urls: [URL], withApplicationAt app: URL,
+                                   configuration: OpenConfiguration = OpenConfiguration()) async -> Bool {
+        await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            openInBackground(urls, withApplicationAt: app, configuration: configuration) { done.resume(returning: $0) }
+        }
+    }
+
+    /// Launches the app at `app`, or brings it forward when it runs, with `configuration`'s arguments and options.
+    /// LaunchServices answers asynchronously; `completion` runs on the main actor with whether it launched. Returns
+    /// false, without asking LaunchServices, in a test process (``ExternalOpens``); true once the launch is asked for.
+    @discardableResult
+    public func openApplicationInBackground(at app: URL, configuration: OpenConfiguration = OpenConfiguration(),
+                                            completion: (@MainActor @Sendable (Bool) -> Void)? = nil) -> Bool {
+        if ExternalOpens.refusedHere {
+            ExternalOpens.sayRefused("launch \(app.path)")
+            ExternalOpens.answer(completion, false)
+            return false
+        }
+        // The sanctioned app launch (check-concurrency: workspace app opens).
+        openApplication(at: app, configuration: configuration) { _, error in
+            ExternalOpens.answer(completion, error == nil)
+        }
+        return true
     }
 
     /// Opens `url` in its default app and brings that app to the front: for an open the person
@@ -38,7 +83,7 @@ extension NSWorkspace {
     @MainActor @discardableResult
     public func openInForeground(_ url: URL) -> Bool {
         if ExternalOpens.refusedHere {
-            ExternalOpens.sayRefused("open", url)
+            ExternalOpens.sayRefused("open \(url.absoluteString) in another app")
             return false
         }
         guard let app = urlForApplication(toOpen: url) else { return false }
@@ -54,7 +99,7 @@ extension NSWorkspace {
     /// Selects `urls` in a Finder window.
     public func revealInBackground(_ urls: [URL]) {
         if ExternalOpens.refusedHere {
-            for url in urls { ExternalOpens.sayRefused("reveal", url) }
+            for url in urls { ExternalOpens.sayRefused("reveal \(url.absoluteString) in another app") }
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -70,24 +115,22 @@ extension NSWorkspace {
 /// a CI Mac whose screen is captured, the window stayed until someone closed it. A test passes its own opener
 /// (a recorder) where it checks what opens; a test that forgets gets "not opened" and a line on stderr naming
 /// the URL. The app itself is unchanged.
-public nonisolated enum ExternalOpens {
-    /// This process's answer, read once.
-    public static let refusedHere: Bool = {
-        let process = ProcessInfo.processInfo
-        return refuses(processName: process.processName, environment: process.environment)
-    }()
-
-    /// `swift test` runs Swift Testing in `swiftpm-testing-helper` and XCTest in `xctest`; an app test host has
-    /// the XCTest variables (as `AcpmuxEnvironment.isTestProcess` and `UpdateLogFile.isTestProcess`).
-    static func refuses(processName: String, environment: [String: String]) -> Bool {
-        ["swiftpm-testing-helper", "xctest"].contains(processName)
-            || ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"].contains { environment[$0] != nil }
-    }
+public nonisolated struct ExternalOpens {
+    public nonisolated init() {}
+    /// This process's answer, read once: the shared test-process rule (``TestProcess``).
+    public static let refusedHere: Bool = TestProcess.isCurrent
 
     /// Says on stderr (the test log) what was not opened, so the test that asked can be found.
-    static func sayRefused(_ verb: String, _ url: URL) {
-        let line = "cmux: a test process does not \(verb) \(url.absoluteString) in another app; pass the code under test an opener of its own\n"
+    static func sayRefused(_ what: String) {
+        let line = "cmux: a test process does not \(what); pass the code under test an opener of its own\n"
         FileHandle.standardError.write(Data(line.utf8))
+    }
+
+    /// Reports an open's outcome to `completion` on the main actor.
+    static func answer(_ completion: (@MainActor @Sendable (Bool) -> Void)?, _ opened: Bool) {
+        guard let completion else { return }
+        // task-owner: one main-actor hop to report the open; nothing to cancel
+        Task { @MainActor in completion(opened) }
     }
 }
 #endif

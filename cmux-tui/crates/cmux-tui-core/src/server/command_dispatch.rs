@@ -408,6 +408,9 @@ fn dispatch_command(
         Command::TerminalCommandContext { surface, intent } => {
             cmd_terminals::terminal_command_context(mux, surface, intent)
         }
+        Command::ProgramResumeRecords { terminal_id } => {
+            cmd_terminals::program_resume_records(mux, terminal_id)
+        }
         Command::TerminalResumeCommand { surface, terminal_id, command } => {
             cmd_terminals::terminal_resume_command(mux, surface, terminal_id, command)
         }

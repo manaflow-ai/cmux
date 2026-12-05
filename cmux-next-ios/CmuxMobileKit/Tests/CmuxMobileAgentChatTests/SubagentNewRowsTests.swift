@@ -80,6 +80,34 @@ import UIKit
         unseen.update(rows: [Self.message("b"), Self.message("c")], following: false)
         #expect(unseen.count == 1)
     }
+
+    static func call(_ id: String) -> ACPToolCall { ACPToolCall(id: id, title: "Edit a.swift", kind: .edit, status: .inProgress) }
+
+    /// #72315 review (P1): the newest row was a running call (`c-X`) that ended as an edit (`e-X`);
+    /// the count looked for `c-X`, never found it again, and froze. Red on base: the count stays 0.
+    @Test func aNewestCallThatEndsAsAnEditKeepsCounting() {
+        var unseen = SubagentUnseen()
+        unseen.update(rows: [Self.message("a"), .tool(Self.call("x"))], following: false)
+        unseen.update(rows: [Self.message("a"), .edit(Self.call("x"))], following: false)
+        #expect(unseen.count == 0, "the call that became an edit is the row the reader saw")
+        unseen.update(rows: [Self.message("a"), .edit(Self.call("x")), Self.message("b")], following: false)
+        #expect(unseen.count == 1, "a row after the edit counts")
+        unseen.update(rows: [Self.message("a"), .edit(Self.call("x")), Self.message("b"), Self.message("c")], following: false)
+        #expect(unseen.count == 2)
+    }
+
+    /// The newest row seen is gone some other way (replaced by a row with another id): the rows seen
+    /// before it place it, and the count keeps moving. Red on base: frozen at 0.
+    @Test func aReplacedNewestRowIsPlacedByTheRowsBeforeIt() {
+        var unseen = SubagentUnseen()
+        unseen.update(rows: [Self.message("a"), Self.message("b"), .question("q1")], following: false)
+        unseen.update(rows: [Self.message("a"), Self.message("b"), Self.message("answer")], following: false)
+        #expect(unseen.count == 0, "the row in the seen row's place is not new")
+        unseen.update(rows: [Self.message("a"), Self.message("b"), Self.message("answer"), Self.message("c")], following: false)
+        #expect(unseen.count == 1, "rows after it count")
+        unseen.update(rows: [Self.message("b"), Self.message("answer"), Self.message("c"), Self.message("d")], following: false)
+        #expect(unseen.count == 2, "re-keyed on the row now in its place, so the top leaving moves nothing")
+    }
 }
 
 /// The pill on a live transcript host: counted while the reader is away, the jump puts them on the

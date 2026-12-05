@@ -15,7 +15,7 @@ import Testing
 /// (as for a background tab's page, which only lived in the never-displayed headless window), so the tests read the
 /// layers' own `actions`; a page that never entered the container is the control.
 @MainActor
-@Suite(.serialized) struct CEFInTreeTabShowTests {
+@Suite(.serialized, .inTreePagesHeld) struct CEFInTreeTabShowTests {
     /// Blocks waiting for the end of the run-loop turn.
     final class Turn {
         private var blocks: [@MainActor @Sendable () -> Void] = []

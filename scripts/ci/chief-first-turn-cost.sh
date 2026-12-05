@@ -193,9 +193,11 @@ else
 fi
 
 status=0
+# No GitHub workflow runs this script: agents run it by hand on the fleet. Without real=1 the route is the local stand-in.
+route_env=(--env "ANTHROPIC_BASE_URL=$base_url" --env "ANTHROPIC_API_KEY=$api_key")  # no-llm-ok: not run by CI; stand-in unless real=1 by hand
 HOME="$work/home" python3 Native/OptChat/optchat-chief/measure/chief_driver.py --scenario "$scenario" --only "$only" \
   --out "$work/run" --bins "$work/bin" --turn-timeout 600 \
-  --env "ANTHROPIC_BASE_URL=$base_url" --env "ANTHROPIC_API_KEY=$api_key" \
+  "${route_env[@]}" \
   --env "CLAUDE_CONFIG_DIR=$work/home/.claude" --env "DISABLE_AUTOUPDATER=1" > "$work/driver.log" 2>&1 7<&- &
 driver_pid=$!
 wait "$driver_pid" || status=$?

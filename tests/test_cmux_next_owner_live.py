@@ -17,6 +17,13 @@ import types
 import unittest
 from pathlib import Path
 from unittest import mock
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -504,13 +511,9 @@ class Route(unittest.TestCase):
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
             lines = guardrails.owner_route(repo, [own], (rows, None), "host-a/coordinator")
         self.assertEqual(len(lines), 1, lines)
-        self.assertIn("acpmux daemon is held by host-a/coordinator (cmux-4f gone; the coordinator)", lines[0])
-        # The coordinator stands in: one notice an area a UTC day, asking for a holder, not one per push.
-        (to, area, key, text), = sent
-        self.assertEqual((to, area), ("host-a/coordinator", "acpmux daemon"))
-        self.assertRegex(key, r"^day \d{4}-\d\d-\d\d$")
-        self.assertIn("has no live holder", text)
-        self.assertIn("cmux-tui/crates/acpmux/src/lib.rs", text)
+        self.assertIn("acpmux daemon has no live holder (cmux-4f gone; the coordinator); you own this push, nobody told", lines[0])
+        # No live holder: the coordinator standing in hears nothing, the pushing lane owns its push.
+        self.assertEqual(sent, [])
         # A session tagged with the area's name holds it too (guardrails passes the area to holder()).
         sent.clear()
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
