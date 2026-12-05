@@ -1,3 +1,4 @@
+import QuartzCore
 import XCTest
 
 /// Every tap on the + at the top of a workspace page opens the New Tab menu (Aziz, 2026-12-04, on a
@@ -116,11 +117,13 @@ final class NewTabPlusTapUITests: XCTestCase {
             }
             let before = value(strip)
             let touches = makeStrokes(moment, delay: delay, plus: plus, screen: screen, strip: stripFrame, app: app, n: n)
-            let sent = Touches.play(touches)
+            let gap = Touches.playInTurn(touches)
+            let sent = gap != nil
             let menu = newTabMenu(app)
             let opened = sent && menu.waitForExistence(timeout: 3)
             let after = value(strip)
             let row = "\(n) \(moment.rawValue) +\(delay)s: \(opened ? "menu" : sent ? "MISS" : "NOT SENT") "
+                + "(the + went down \(gap.map { String(format: "%.2f", $0) } ?? "-") s after the touch before it lifted) "
                 + "| before [\(before)] | after [\(after)]"
             rows.append(row)
             note(kind, n, row)
@@ -300,11 +303,34 @@ final class NewTabPlusTapUITests: XCTestCase {
     }
 }
 
-/// Touches at exact points and offsets, sent in one record through the device's event synthesizer, as
+/// Touches at exact points and offsets, sent through the device's event synthesizer, as
 /// `XCUIElement.pinch(withScale:velocity:)` sends its own (XCTest's `XCSynthesizedEventRecord` and
 /// `XCPointerEventPath`, reached by name: XCUIAutomation has no public call for it). XCTest's own taps
 /// wait for the app to go idle first, so a tap never lands while the row or the page still moves.
 private enum Touches {
+    /// Each stroke as its own record, the next one sent when its offset comes (counted from the
+    /// first record's start): one record of several strokes delivered a later tap only some of the
+    /// time (a tap after one that closed a popover or the tab grid never reached the strip, 1.5 s
+    /// later). Returns how long after the second-to-last stroke lifted the last one went down,
+    /// or nil when a record failed.
+    @MainActor
+    static func playInTurn(_ strokes: [Stroke]) -> Double? {
+        let start = CACurrentMediaTime()
+        var lastLift = start
+        var gap = 0.0
+        for (i, stroke) in strokes.enumerated() {
+            guard let first = stroke.points.first, let last = stroke.points.last else { return nil }
+            let wait = start + first.1 - CACurrentMediaTime()
+            if wait > 0.005 { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "offset")], timeout: wait) }
+            let down = CACurrentMediaTime()
+            if i > 0 { gap = down - lastLift }
+            let shifted = Stroke(points: stroke.points.map { ($0.0, $0.1 - first.1) })
+            guard play([shifted]) else { return nil }
+            lastLift = down + (last.1 - first.1)
+        }
+        return gap
+    }
+
     /// One finger: down at the first point, through the rest, up at the last point's offset.
     struct Stroke {
         var points: [(CGPoint, Double)]

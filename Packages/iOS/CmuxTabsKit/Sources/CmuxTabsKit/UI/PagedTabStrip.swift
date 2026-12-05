@@ -126,6 +126,11 @@ struct PagedTabStrip: View {
     /// strip saw it at all.
     @State private var touches = 0
     @State private var touchNote = ""
+    /// How far the last touch's own lift time (`DragGesture.Value.time`) was behind the clock when
+    /// the strip handled it, in ms: the guards compare the two.
+    @State private var touchLag = 0
+    /// What the last chip button's own action did (`tapChip` with no `wasActive`).
+    @State private var buttonNote = "-"
     @State private var tapCancels = 0
     /// True while `chipTap` follows a touch; SwiftUI resets it when that touch is cancelled.
     @GestureState private var tapLive = false
@@ -350,7 +355,7 @@ struct PagedTabStrip: View {
         // and the active tab's pane.
         .accessibilityValue("\(trace); \(abs(x - p.offset(activeIndex)) < 0.5 ? "centered" : "off") \(activeIndex) of \(shown.count)"
                             + "; in \(activePane)"
-                            + "; touch \(touches) \(touchNote); tap cancels \(tapCancels)"
+                            + "; touch \(touches) \(touchNote), lag \(touchLag) ms; button \(buttonNote); tap cancels \(tapCancels)"
                             + "; new tab menu \(newTabMenu == nil ? "off" : menuArrived ? "on" : "waiting")"
                             + (quick.map { "; quick \($0.mode.rawValue): \($0.state.trace)" } ?? ""))
     }
@@ -436,6 +441,7 @@ struct PagedTabStrip: View {
             .onEnded { v in
                 let began = tapStart ?? v.time
                 let held = v.time.timeIntervalSince(began)
+                touchLag = Int((Date().timeIntervalSince(v.time) * 1000).rounded())
                 let down = tapDown
                 tapStart = nil
                 tapDown = nil
@@ -752,7 +758,7 @@ struct PagedTabStrip: View {
         let m = theme.metrics
         let isActive = entry.id == activeID
         Button {
-            tapChip(entry, index: index)
+            buttonNote = "\(index): " + tapChip(entry, index: index)
         } label: {
             HStack(spacing: m.stripChipIconGap) {
                 switch entry {
