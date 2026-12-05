@@ -11,10 +11,10 @@ import { type ComposerAttachment, type DroppedKind, inlineCopyId } from "./attac
 import {
   composerCopy,
   forgetCopy,
-  immediateCopyHtml,
   pastePlan,
   pastesPlaced,
   writeComposerCopy,
+  immediateCopyHtml,
 } from "./composer/composerCopy";
 import { stagesComposerCopy } from "./composer/composerCopyStage";
 import { useInlineAttachments } from "./composer/inlineAttachments";
@@ -22,7 +22,8 @@ import { AttachmentStrip } from "./composer/attachmentIntake";
 import { attachStripSize } from "./composer/attachStrip.experiment";
 import { experimentArm } from "../../experiments/experiment";
 import { backspacedAttachment, type MadeFile, type PendingAttachment } from "./composer/attachmentIntakeModel";
-import { isPasteAsPlainTextKey, usePastedChips } from "./composer/pastedChips";
+import { usePastedChips } from "./composer/pastedChips";
+import { markPlainPaste } from "./composer/plainPaste";
 import { ComposerFoot } from "./ComposerFoot";
 import { useComposerSettings } from "./composerSettings";
 import { lookRowInBox } from "./composerLook";
@@ -84,6 +85,8 @@ export type ComposerBoxProps = {
   /// attached at once), so a paste right after it counts it. Unset, the box keeps its own.
   attachmentsRef?: RefObject<ComposerAttachment[]>;
   attachError?: string;
+  /// Chips after the attachments that are not attachments: the draft's annotations chip.
+  trailingChips?: React.ReactNode;
   /// Codex's attachments say they go as files (AttachmentStrip).
   codex?: boolean;
   onRemoveAttachment(id: string): void;
@@ -173,6 +176,7 @@ export function ComposerBox({
   setAttachments,
   attachmentsRef,
   attachError,
+  trailingChips,
   codex = false,
   onRemoveAttachment,
   onCancelAttachment,
@@ -247,14 +251,12 @@ export function ComposerBox({
     () => keepsTextNow.current.keeps,
     () => keepsTextNow.current.refused?.(),
   );
-  const plainPaste = useRef(pastedChips.plainPaste);
   // The latest of each, written as the render commits: every reader is a handler or an effect, and a
   // write during render keeps the box out of the React Compiler (each key then re-creates every child's
   // props).
   useInsertionEffect(() => {
     if (!attachmentsRef) ownAttachments.current = attachments;
     keepsTextNow.current = { keeps: pasteKeepsText, refused: onPasteRefused };
-    plainPaste.current = pastedChips.plainPaste;
   });
   const inline = useInlineAttachments({
     field: prompt,
@@ -280,10 +282,8 @@ export function ComposerBox({
   useImperativeHandle(
     handle,
     () => ({
-      plainPaste: () => {
-        plainPaste.current();
-        prompt.current?.plainPaste();
-      },
+      // The prompt menu's Paste as Plain Text: its paste, through the host, goes in plain (plainPaste.ts).
+      plainPaste: () => markPlainPaste(document),
       place: (chips, kind) => inline.place(chips, kind, atStart.current),
       sent: (ids) => {
         inline.sent(ids);
@@ -446,11 +446,10 @@ export function ComposerBox({
       if (pastedChips.expanding.current) return false;
       return onBeforeInput?.(data, state) ?? false;
     },
-    // ui-allow: the prompt field's own editing keys (⌘⇧V's paste stays text), before the host's.
+    // ui-allow: the prompt field's own editing keys, before the host's.
     onKeyDown: (event) => {
       // Every key belongs to the input method while it composes.
       const composing = event.isComposing || event.keyCode === 229;
-      if (!composing && isPasteAsPlainTextKey(event)) pastedChips.plainPaste();
       // Delete over the whole draft takes the strip's attachments with its text.
       if (
         !composing &&
@@ -513,6 +512,7 @@ export function ComposerBox({
               }
             : {})}
           {...(attachError ? { error: attachError } : {})}
+          trailing={trailingChips}
           codex={codex}
           onRemove={(id) => {
             inline.remove(id);

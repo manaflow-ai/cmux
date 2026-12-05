@@ -22,6 +22,9 @@ import {
 export type StreamClientOpts = {
   baseUrl: string; // http(s)://host
   token?: string;
+  /** The team to act in and a dev build's data space, as `?team=` and `?space=` (index.ts ClientOpts). */
+  team?: string;
+  space?: string;
   /** Extra query string for the socket URL (a page passes location.search). */
   query?: string;
   /** Redial after a drop (default true). */
@@ -54,6 +57,8 @@ export class StreamClient {
     const u = new URL("/v1/live", this.o.baseUrl.replace(/^http/, "ws"));
     for (const [k, v] of new URLSearchParams(this.o.query ?? "")) u.searchParams.set(k, v);
     if (this.o.token) u.searchParams.set("token", this.o.token);
+    if (this.o.team) u.searchParams.set("team", this.o.team);
+    if (this.o.space) u.searchParams.set("space", this.o.space);
     const ws = new WebSocket(u);
     ws.binaryType = "arraybuffer";
     this.ws = ws;

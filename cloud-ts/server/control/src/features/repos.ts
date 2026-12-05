@@ -52,6 +52,20 @@ export function resolveRepo(spec: RepoSpec | null | undefined, env: Record<strin
   return { url: template.replace("{owner}", spec.owner).replace("{name}", spec.name), owner: spec.owner, name: spec.name, ref };
 }
 
+/**
+ * Where a repository is checked out under the machine's home, when the deployment says (`CLOUD_TS_REPO_DIR`, with
+ * `{owner}` and `{name}`): a host whose machines may already hold the checkout (an image or a snapshot made with
+ * it at `work/{name}`) names that folder, so a thread uses the one that is there instead of cloning a second.
+ * Unset, or a repository without the part the template names: the agent's default (`repos/<owner>/<name>`).
+ */
+export function repoDir(repo: ResolvedRepo, env: Record<string, string | undefined>): string | undefined {
+  const template = env.CLOUD_TS_REPO_DIR;
+  if (!template) return undefined;
+  if ((template.includes("{owner}") && !NAME_OK.test(repo.owner)) || !NAME_OK.test(repo.name)) return undefined;
+  const dir = template.replace("{owner}", repo.owner).replace("{name}", repo.name);
+  return /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(dir) && !dir.split("/").some((p) => p === "." || p === "..") ? dir : undefined;
+}
+
 // ---- credentials (the contract is in packages/protocol/src/ext/repo.ts) ----
 
 export type GitCredential = { token: string; username?: string };
@@ -88,6 +102,8 @@ export function ensureOnMachine(
   o: { cred?: GitCredential | null; update?: boolean; mode?: RepoCloneMode } = {},
 ): Promise<RepoEnsureResult> {
   const body: RepoEnsureRequest = { url: repo.url, ref: repo.ref, token: o.cred?.token, username: o.cred?.username, update: o.update, mode: o.mode };
+  const dir = repoDir(repo, ctx.env);
+  if (dir) body.dir = dir;
   return ctx.requestMachine<RepoEnsureResult>(machineId, REPO_NS, "ensure", body, CLONE_TIMEOUT_MS);
 }
 

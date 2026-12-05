@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture asks and chat names, not shipped UI.
 // The header's Needs you list (needsYou/NeedsYou.tsx, needsYou.css), restyled after Leo 2026-10-21
-// ("styling is shit on the top right bit"): the shared popup glass with native list metrics. These
+// ("styling is bad on the top right bit"): the shared popup glass with native list metrics. These
 // hold the shape: no pin glyph in the title, the ask in two lines at most, the kind as plain text
 // (no chip), and Go to source and Ask about this as plain icon tools that show on hover and on
 // keyboard focus, never bordered buttons, never only reachable by pointer.

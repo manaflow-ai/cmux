@@ -239,10 +239,14 @@ class Envs {
       e.name = name;
     }
     if (b.repo !== undefined) {
-      try {
-        e.repo = resolveRepo(b.repo, this.ctx.env);
-      } catch (err) {
-        throw new BadRequest((err as Error).message);
+      if (b.repo === null) {
+        e.repo = { url: "", owner: "", name: "" };
+      } else {
+        try {
+          e.repo = resolveRepo(b.repo, this.ctx.env);
+        } catch (err) {
+          throw new BadRequest((err as Error).message);
+        }
       }
     }
     if (b.setup !== undefined) {
@@ -254,6 +258,18 @@ class Envs {
       for (const [k, v] of Object.entries(b.env))
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || typeof v !== "string") throw new BadRequest(`env.${k} must be a string with a valid name`);
       e.env = { ...b.env };
+    }
+    if (b.setEnv !== undefined) {
+      if (!b.setEnv || typeof b.setEnv !== "object" || Array.isArray(b.setEnv)) throw new BadRequest("setEnv must be an object of strings");
+      for (const [k, v] of Object.entries(b.setEnv))
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || typeof v !== "string") throw new BadRequest(`setEnv.${k} must be a string with a valid name`);
+      e.env = { ...e.env, ...b.setEnv };
+    }
+    if (b.removeEnv !== undefined) {
+      if (!Array.isArray(b.removeEnv) || b.removeEnv.some((k) => typeof k !== "string")) throw new BadRequest("removeEnv must be an array of variable names");
+      const next = { ...e.env };
+      for (const k of b.removeEnv) delete next[k];
+      e.env = next;
     }
     if (b.gitToken !== undefined) {
       if (b.gitToken !== null && typeof b.gitToken !== "string") throw new BadRequest("gitToken must be a string or null");
@@ -294,12 +310,13 @@ class Envs {
     };
     this.active.set(e.id, b);
     this.saveBuild(b);
-    void this.runBuild(b, structuredClone(e));
+    this.ctx.waitUntil(this.runBuild(b, structuredClone(e))); // the build outlives its request: stay in memory for it
     return b;
   }
 
   /** On a thread start: build when there is no snapshot or it is stale, unless that just failed. */
   autoBuild(e: Env) {
+    if (!e.repo.url) return;
     if (this.active.has(e.id)) return;
     const stale = this.staleness(e);
     if (e.snapshot && !stale) return;
@@ -355,7 +372,7 @@ class Envs {
       const old = cur.snapshot;
       cur.snapshot = { id: snapshotId, specHash: b.specHash, builtAt: Date.now(), head: res.head, buildId: b.id };
       this.save(cur);
-      if (old) void this.deleteSnapshot(old.id);
+      if (old) this.ctx.waitUntil(this.deleteSnapshot(old.id));
       this.step(b, "ready");
     } catch (err) {
       b.error = (err as Error).message;
@@ -367,7 +384,7 @@ class Envs {
       const cur = this.get(e.id);
       // The definition changed while this build ran: its snapshot is already stale.
       if (cur && b.status === "ready" && specHash(cur) !== b.specHash) this.startBuild(cur, "spec");
-      void this.refillSpares(e.id);
+      this.ctx.waitUntil(this.refillSpares(e.id));
     }
   }
 
@@ -434,7 +451,7 @@ class Envs {
       if (!m || m.state !== "ready" || !control.isLinked(m.id)) continue;
       sql.run("DELETE FROM env_spares WHERE machine_id = ?", m.id);
       control.updateMachine(m.id, { keep: false, name: `env-${e.name}-${m.id.slice(2, 8)}`, teamId, lastActiveAt: Date.now() });
-      void this.refillSpares(e.id);
+      this.ctx.waitUntil(this.refillSpares(e.id));
       return m.id;
     }
     return null;
@@ -478,11 +495,15 @@ class Envs {
     if (!e) throw new Error(`no environment ${req.environmentId}`);
     ctx.sql.run("INSERT OR REPLACE INTO env_threads (thread_id, env_id) VALUES (?, ?)", thread.id, e.id);
     const hash = specHash(e);
+    const token = req.gitToken ?? e.gitToken;
+    const env = this.sessionEnv(e, token);
+    if (!e.repo.url) {
+      if (e.setup.trim()) await this.setupOnce(e, hash, machine.id, ".", env);
+      return { env: Object.keys(env).length ? env : undefined };
+    }
     const fromSnapshot = machine.environmentId === e.id;
     const repo: ResolvedRepo = { ...e.repo, ref: req.repo?.ref ?? e.repo.ref };
-    const token = req.gitToken ?? e.gitToken;
     const cred = await gitCredential(ctx, { url: repo.url, teamId: thread.teamId ?? null, userId: thread.createdBy ?? null, sessionId: thread.sessionId }, token);
-    const env = this.sessionEnv(e, token);
     const noteId = `env-${thread.id}`;
     const title = `Environment ${e.name}`;
     note(ctx, thread.id, noteId, title, "running", fromSnapshot ? "from its snapshot" : "setting up on this machine");
@@ -595,13 +616,12 @@ function routes(ctx: FeatureCtx): Routes {
       };
       try {
         if (b.name === undefined) throw new BadRequest("name is required");
-        if (b.repo === undefined) throw new BadRequest("repo is required");
         envs.apply(e, b, rc.principal);
       } catch (err) {
         return bad(err);
       }
       envs.save(e);
-      if (b.build !== false) envs.startBuild(e, "create");
+      if (b.build !== false && e.repo.url) envs.startBuild(e, "create");
       return json({ environment: envs.info(e) });
     },
 
@@ -623,8 +643,8 @@ function routes(ctx: FeatureCtx): Routes {
       envs.save(e);
       // A changed definition makes the snapshot stale: rebuild now. A build that is already
       // running finishes first; its snapshot is stale too, so another follows it.
-      if (b.build !== false && specHash(e) !== before) envs.startBuild(e, "spec");
-      void envs.refillSpares(e.id);
+      if (b.build !== false && e.repo.url && specHash(e) !== before) envs.startBuild(e, "spec");
+      ctx.waitUntil(envs.refillSpares(e.id));
       return json({ environment: envs.info(e) });
     },
 
@@ -657,8 +677,6 @@ function routes(ctx: FeatureCtx): Routes {
 
 export const environments: Feature = {
   name: "environments",
-  // Bun only: a build is one long in-memory job (boot, clone, setup, snapshot) that a memory drop would lose.
-  runtimes: ["bun"],
   init: (ctx) => of(ctx).recover(),
   routes,
   placeThread: async (req, principal, ctx) => (req.environmentId ? of(ctx).place(req as RepoThreadRequest, principal) : null),
