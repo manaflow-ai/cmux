@@ -177,32 +177,50 @@ public struct WorkspaceCreationNotice: Hashable, Sendable {
     public static func make(mac: String, message: String, error: WorkspaceCreationError?,
                             taskPlace: WorkspaceCreator.RefusedTaskPlace?) -> WorkspaceCreationNotice {
         switch taskPlace {
-        case .composer: return WorkspaceCreationNotice(title: "Couldn't start the task on \(mac). It's back in New Task.")
-        case .drafts: return WorkspaceCreationNotice(title: "Couldn't start the task on \(mac). It's saved in Drafts.")
+        case .composer:
+            return WorkspaceCreationNotice(title: String(localized: "mobile.workspaceCreation.task.composer",
+                defaultValue: "Couldn't start the task on \(mac). It's back in New Task.", bundle: .module))
+        case .drafts:
+            return WorkspaceCreationNotice(title: String(localized: "mobile.workspaceCreation.task.drafts",
+                defaultValue: "Couldn't start the task on \(mac). It's saved in Drafts.", bundle: .module))
         case .mayHaveStarted:
-            return WorkspaceCreationNotice(title: "The task may have started on \(mac). Check its workspaces before starting it again.")
+            return WorkspaceCreationNotice(title: String(localized: "mobile.workspaceCreation.task.mayHaveStarted",
+                defaultValue: "The task may have started on \(mac). Check its workspaces before starting it again.", bundle: .module))
         case nil: break
         }
-        let title = "Couldn't create a workspace on \(mac)"
+        let title = failedTitle(mac: mac)
         let retrySafe = error?.retrySafe == true
         let lowered = message.lowercased()
         let kind = error?.kind ?? (busyMarkers.contains { lowered.contains($0) } ? .macBusy : nil)
         switch kind {
         case .lostConnection:
-            return WorkspaceCreationNotice(title: title, detail: "The connection to \(mac) dropped before it answered.",
-                                           offersRetry: retrySafe)
+            return WorkspaceCreationNotice(title: title, detail: String(localized: "mobile.workspaceCreation.lostConnection",
+                defaultValue: "The connection to \(mac) dropped before it answered.", bundle: .module), offersRetry: retrySafe)
         case .notConnected:
-            return WorkspaceCreationNotice(title: title, detail: "This iPhone isn't connected to \(mac) right now.",
-                                           offersRetry: retrySafe)
+            return WorkspaceCreationNotice(title: title, detail: String(localized: "mobile.workspaceCreation.notConnected",
+                defaultValue: "This iPhone isn't connected to \(mac) right now.", bundle: .module), offersRetry: retrySafe)
         case .macBusy:
-            return WorkspaceCreationNotice(title: title, detail: "\(mac) was busy and didn't make it.", offersRetry: retrySafe)
+            return WorkspaceCreationNotice(title: title, detail: String(localized: "mobile.workspaceCreation.macBusy",
+                defaultValue: "\(mac) was busy and didn't make it.", bundle: .module), offersRetry: retrySafe)
         case nil:
             break
         }
         // The Mac's own words: written for the person, said as is; else said only when they read
         // as a sentence (never a code or a dump).
-        let reason = error?.isForPerson == true ? message : (UserFacingError.isProse(message) ? "\(mac) said: \(message)" : nil)
+        let said = String(localized: "mobile.workspaceCreation.macSaid", defaultValue: "\(mac) said: \(message)", bundle: .module)
+        let reason = error?.isForPerson == true ? message : (UserFacingError.isProse(message) ? said : nil)
         return WorkspaceCreationNotice(title: title, detail: reason, offersRetry: false)
+    }
+
+    /// The first line of every failed new workspace on `mac` (its name).
+    public static func failedTitle(mac: String) -> String {
+        String(localized: "mobile.workspaceCreation.failed", defaultValue: "Couldn't create a workspace on \(mac)", bundle: .module)
+    }
+
+    /// Retry tapped, but the creation it would send again is gone (the Mac isn't linked now).
+    public static var retryUnavailable: String {
+        String(localized: "mobile.workspaceCreation.retryUnavailable",
+               defaultValue: "Couldn't retry: the Mac isn't connected", bundle: .module)
     }
 }
 
@@ -1395,9 +1413,9 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         if let kind = failNextKind {
             failNextKind = nil
             let message = switch kind {
-            case .macBusy: "The Mac was busy and didn't make it. Try again."
-            case .notConnected: "This iPhone isn't connected to the Mac right now. Try again."
-            case .lostConnection: "The connection to the Mac dropped before it answered. Try again."
+            case .macBusy: "The Mac was busy and didn't make it."
+            case .notConnected: "This iPhone isn't connected to the Mac right now."
+            case .lostConnection: "The connection to the Mac dropped before it answered."
             }
             throw WorkspaceCreationError(message, isForPerson: true, kind: kind, retrySafe: true)
         }

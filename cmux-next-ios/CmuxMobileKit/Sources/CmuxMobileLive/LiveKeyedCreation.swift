@@ -66,15 +66,16 @@ extension LiveWorkspaceCreationBackend {
         return link.code != DaemonClient.replyTimeout
     }
 
-    /// The person's words for a create that never got its answer.
-    nonisolated static func failure(_ send: KeyedSendFailure, keyed: Bool) -> WorkspaceCreationError {
+    /// The person's words for a create that never got its answer; `retrySafe`: sending it again
+    /// can't make a second workspace.
+    nonisolated static func failure(_ send: KeyedSendFailure, retrySafe: Bool) -> WorkspaceCreationError {
         switch send {
         case .lostConnection:
-            WorkspaceCreationError("The connection to the Mac dropped before it answered. Try again.", isForPerson: true,
-                                   kind: .lostConnection, retrySafe: keyed)
+            WorkspaceCreationError("The connection to the Mac dropped before it answered.", isForPerson: true,
+                                   kind: .lostConnection, retrySafe: retrySafe)
         case .busy:
-            WorkspaceCreationError("The Mac was busy and didn't make it. Try again.", isForPerson: true,
-                                   kind: .macBusy, retrySafe: true)
+            WorkspaceCreationError("The Mac was busy and didn't make it.", isForPerson: true,
+                                   kind: .macBusy, retrySafe: retrySafe)
         }
     }
 
@@ -103,7 +104,7 @@ extension LiveWorkspaceCreationBackend {
         var pause = Duration.milliseconds(500)
         while true {
             do {
-                return try WorkspaceSync.check(await client.request(cmd, params: Self.wire(params)))
+                return try WorkspaceSync.check(await client.request(cmd, params: Self.wire(params), deadline: creationReplyDeadline))
             } catch let error as DaemonReplyError where Self.isBusy(error) {
                 creationLog.notice("\(cmd, privacy: .public): the Mac was busy (\(error.message, privacy: .public)); asking again")
                 guard ContinuousClock.now + pause < deadline else { throw KeyedSendFailure.busy(error.message) }
@@ -118,8 +119,13 @@ extension LiveWorkspaceCreationBackend {
                 // Not the Mac's answer: the link (a closed channel, a reply after its deadline).
                 creationLog.notice("\(cmd, privacy: .public): no answer (\(String(describing: error), privacy: .public))")
                 guard resend, ContinuousClock.now < deadline else { throw KeyedSendFailure.lostConnection }
-                let stillBound = sync.daemon === client && canCreate(on: macID) && !Self.channelEnded(error)
-                guard let next = stillBound ? client : await boundClient(on: macID, replacing: client, until: deadline) else {
+                // A channel that ended is waited out for the next one. An answer that only came late
+                // leaves its channel standing: once the link is up again (the relay went quiet and
+                // came back on the same channel), the same channel takes the resend.
+                let ended = Self.channelEnded(error)
+                let stillBound = sync.daemon === client && canCreate(on: macID) && !ended
+                guard let next = stillBound ? client
+                        : await boundClient(on: macID, replacing: ended ? client : nil, until: deadline) else {
                     throw KeyedSendFailure.lostConnection
                 }
                 creationLog.notice("\(cmd, privacy: .public): sending it again, keyed")
@@ -142,6 +148,8 @@ extension LiveWorkspaceCreationBackend {
         var keyed = true
         // The workspace the Mac may hold once a create was sent: settled if the answers are lost.
         var sent: String?
+        // An older Mac's unkeyed workspace, once its create answered.
+        var unkeyedMade: String?
         do {
             var data: [String: Any]
             sent = key
@@ -170,7 +178,7 @@ extension LiveWorkspaceCreationBackend {
             guard let id = data["workspace"] as? Int, let made = data["key"] as? String else {
                 throw WorkspaceCreationError("The Mac didn't say which workspace it created")
             }
-            if keyed { sent = made }
+            if keyed { sent = made } else { unkeyedMade = made }
             var tabParams: [String: any Sendable] = ["workspace": id, "agent_session": agentSession]
             if keyed {
                 tabParams["origin"] = Self.creationOrigin
@@ -186,14 +194,43 @@ extension LiveWorkspaceCreationBackend {
                 _ = try? await client.request("close-workspace", params: ["key": made])
                 throw refusal
             }
-            creationKeys[creationKey] = nil
+            // The creation's key stays until its workspace is listed (``finishCreation(_:)``): a
+            // Retry after a lost list sends the key that made it, never one whose workspace closed.
             return (made, (tab["data"] as? [String: Any])?["surface"] as? Int)
-        } catch let lost as KeyedSendFailure {
-            // The Mac may hold the workspace with no tab: Retry finishes it; else it goes once the
-            // link is back.
-            if lost == .lostConnection, let sent { settleLater(creationKey, key: sent, macID: macID) }
-            throw Self.failure(lost, keyed: keyed)
+        } catch let failed as KeyedSendFailure {
+            let retrySafe: Bool
+            if keyed {
+                // The Mac may hold the workspace with no tab (its answer lost, or a tab the busy
+                // Mac never made): Retry finishes it with the same keys; else it goes once the
+                // link is back.
+                if let sent { settleLater(creationKey, key: sent, macID: macID) }
+                retrySafe = true
+            } else if case .busy = failed {
+                // An older Mac, unkeyed: a busy answer applied nothing, and a workspace its create
+                // made with no tab is closed now, so a Retry makes the only one.
+                if let unkeyedMade {
+                    retrySafe = await closeEmpty(unkeyedMade, on: client)
+                } else {
+                    retrySafe = true
+                }
+            } else {
+                // Unkeyed and its answer lost: the Mac may hold it, and a Retry would make another.
+                retrySafe = false
+            }
+            throw Self.failure(failed, retrySafe: retrySafe)
         }
+    }
+
+    /// Closes the workspace `key` that a create left with no tab; whether the Mac said it did.
+    func closeEmpty(_ key: String, on client: DaemonClient) async -> Bool {
+        guard let reply = try? await client.request("close-workspace", params: ["key": key]) else { return false }
+        return (try? WorkspaceSync.check(reply)) != nil
+    }
+
+    /// A creation whose workspace the Mac listed: a Retry has nothing left to finish.
+    func finishCreation(_ creationKey: String) {
+        creationKeys[creationKey] = nil
+        startedChats[creationKey] = nil
     }
 
     /// The new workspace `key` as the Mac lists it, listing again (on the link that comes back)
@@ -212,7 +249,7 @@ extension LiveWorkspaceCreationBackend {
                 // that is up, a few times.
                 failures += 1
                 guard failures < 3, await boundClient(on: macID, until: deadline) != nil else {
-                    throw Self.failure(.lostConnection, keyed: true)
+                    throw Self.failure(.lostConnection, retrySafe: true)
                 }
             }
         }

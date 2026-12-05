@@ -52,8 +52,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Stack bottom <= the chrome's resting line (safe area or toolbar).
     private var stackRestingLimit: NSLayoutConstraint!
     private var tuiTop: NSLayoutConstraint!
-    /// Embedded: the status bar strip, registered as the top scroll edge container.
-    private let topShelf = UIView()
+    /// Embedded: the strip under TabsKit's top bar, the top scroll edge's container, which shapes the
+    /// system's edge to the bar (`TopBarEdgeShelf`).
+    private let topShelf = TopBarEdgeShelf()
     /// Embedded on iOS 26: the system draws no top scroll edge effect for a
     /// bare container (iOS 27 does), so a gradient fades the scrollback
     /// under the status bar instead.
@@ -448,10 +449,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
         scrollView.delegate = self
         scrollView.contentInsetAdjustmentBehavior = .never
+        // The indicator's insets are the whole of its track (`layoutTerminal`): no safe area on top.
+        scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         scrollView.keyboardDismissMode = .interactive
         scrollView.alwaysBounceVertical = true
         scrollView.indicatorStyle = .white
         scrollView.backgroundColor = .clear
+        // Under TabsKit's bar (`.embedded`) on iOS 27, `topShelf` makes the top one `.automatic`.
         scrollView.topEdgeEffect.style = .soft
         scrollView.bottomEdgeEffect.style = .soft
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -626,13 +630,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         case .embedded:
             stackRestingLimit = bottomStack.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor)
             tuiTop = tuiClip.topAnchor.constraint(equalTo: view.topAnchor)
-            topShelf.isUserInteractionEnabled = false
+            topShelf.scrollView = scrollView
             topShelf.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(topShelf)
-            let topEdge = UIScrollEdgeElementContainerInteraction()
-            topEdge.scrollView = scrollView
-            topEdge.edge = .top
-            topShelf.addInteraction(topEdge)
             if #unavailable(iOS 27) {
                 statusScrim.isUserInteractionEnabled = false
                 statusScrim.translatesAutoresizingMaskIntoConstraints = false
@@ -2474,10 +2474,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             updateDocument()
         }
         let insets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+        // The scroll indicator runs from the toolbar's bottom edge to the composer stack's top edge
+        // (`ScrollIndicatorEdges`, T28): a pinned grid's letterbox is the content's own. Every pass.
+        scrollView.runVerticalIndicator(chromeBottom: chromeTop, composerTop: bottomStack.frame.minY)
         if scrollView.contentInset != insets {
             let previousOffset = scrollView.contentOffset.y
             scrollView.contentInset = insets
-            scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
             if following || dragPinsToComposer, !model.isTUI {
                 // Rides the keyboard: the offset changes inside the keyboard's
                 // animation; the surface covers both ends of it.
@@ -4331,6 +4333,9 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         case .changed, .ended:
             tuiPanX = hostLayout.clampPan(tuiPanStartX - pan.translation(in: tuiClip).x)
             applyTUIPlacement()
+            #if DEBUG
+            EdgeSwipeProbe.set("tuiPanX", "\(Int(tuiPanX.rounded()))")
+            #endif
         default:
             break
         }
@@ -4514,6 +4519,18 @@ final class FlingAnimator {
         }
         scrollView.contentOffset.y = y
         if abs(velocity) < 8 { stop() }
+    }
+}
+
+/// What the DEBUG scroll indicator probe measures the thumb against: the toolbar's bottom edge and
+/// the composer stack's top edge as drawn (`ScrollIndicatorEdges`).
+extension TerminalViewController: ScrollIndicatorEdgesSource {
+    var indicatorScrollView: UIScrollView? { scrollView }
+
+    func indicatorEdges(in window: UIWindow) -> (chromeBottom: CGFloat, composerTop: CGFloat)? {
+        guard view.window === window, bottomStack.window === window, !bottomStack.isHidden else { return nil }
+        let probe = MobileKeyboardProbe()
+        return (probe.onScreen(view, in: window).minY + chromeTop, probe.onScreen(bottomStack, in: window).minY)
     }
 }
 #endif

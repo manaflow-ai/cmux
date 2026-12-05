@@ -2252,6 +2252,15 @@ RULES = (
          "// still-renderer-allow: <why this picture holds no UIKit-drawn view and needs nothing from the app's environment>",
          line_rule(r"\bImageRenderer\s*(<[^>]*>)?\s*\(", "still-renderer-allow:"),
          scope=IOS_SOURCES),
+    Rule("still-spinner", "An indeterminate `ProgressView()` in the iPhone app",
+         "it is UIKit's moving spinner: a tab's frozen preview (the dock's stills, the tab grid's card pictures) "
+         "cannot draw it at rest, and the zoomed-out grid showed each running spinner as a yellow square with a red "
+         "prohibited sign (Aziz, 2026-12-04: a running subagent's dots, the Working row and the system loading icon)",
+         "use `CmuxSpinner` (the app's one spinner family), which draws its frame at rest in a still "
+         "(`cmuxMobileStill()`, `cmuxSpinnerDrawsStill`); a view of your own that moves reads `cmuxMobileDrawsStill`",
+         "// still-spinner-allow: <why this view is never drawn into a tab's preview>",
+         line_rule(r"\bProgressView\s*\(\s*\)", "still-spinner-allow:"),
+         scope=IOS_SOURCES),
     Rule("plus-button", "A + button drawn by hand (the pack's `.actionAdd`, an SF Symbol `plus`, or the bare + path)",
          "every + is the tab bar's New Tab + (Lawrence 2026-11-15: \"make the new tab plus button the standard for all "
          "plus buttons (abstract it into a component)\"): a hand-built one drifts in size, weight, ink and hover "

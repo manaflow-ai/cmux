@@ -686,7 +686,9 @@ final class ShellModel {
         // Why, in plain words (WorkspaceCreationNotice), and Retry when a second try can work
         // and can't make a second workspace.
         let notice = creator.failureNotice(placeholder.id, macName: mac)
-            ?? WorkspaceCreationNotice(title: "Couldn't create a workspace on \(mac)")
+            ?? WorkspaceCreationNotice(title: WorkspaceCreationNotice.failedTitle(mac: mac))
+        // retry-prompt-ok: the create already sent itself again for up to a minute; a Retry makes a workspace and
+        // starts a chat on the Mac, which the person may no longer want, so it is theirs to choose.
         let retry = notice.offersRetry ? CmuxMobileToast.Action(String(localized: "Retry")) { [weak self] in
             self?.retryWorkspaceCreation(placeholder.id)
         } : nil
@@ -699,7 +701,7 @@ final class ShellModel {
     /// Mac answers with the workspace a first try made), its row back and opened.
     private func retryWorkspaceCreation(_ placeholderID: String) {
         guard let placeholder = creator.retry(placeholderID) else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't retry: the Mac isn't connected")
+            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: WorkspaceCreationNotice.retryUnavailable)
             return
         }
         show(workspace: placeholder)

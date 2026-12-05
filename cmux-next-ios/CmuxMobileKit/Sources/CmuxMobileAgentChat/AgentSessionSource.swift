@@ -26,7 +26,10 @@ public struct AgentSessionSummary: Hashable, Sendable, Identifiable {
 
     /// The harness as people name it ("Claude", "Codex", "OpenCode"), never a raw id: the
     /// composer's model menu nests the models under it, as the Mac's does.
-    public var harnessDisplayName: String {
+    public var harnessDisplayName: String { Self.displayName(harness: harness) }
+
+    /// The harness `harness` (an acpmux harness id) as people name it.
+    public static func displayName(harness: String) -> String {
         switch harness.lowercased() {
         case "claude": "Claude"
         case "claude-cr": "Claude (CodeRouter)"
@@ -133,6 +136,11 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case historyLoading(Bool)
     case modelsAvailable([ACPModelInfo], current: String?)
     case modesAvailable([ACPMode], current: String?)
+    /// A chat that has not started yet (an agent tab no one sent a message in): its picker shows
+    /// the Mac's choices for `harness` (the acpmux harness id the first message starts), from the
+    /// models, modes and options events that follow. `loading`: the Mac has not answered yet, so
+    /// the picker shows it loads; `harness` nil and not loading: the Mac offers none.
+    case newChatPicker(harness: String?, loading: Bool)
     /// Whether this phone's Full-access setting on the Mac covers it (acpmux `initialize`
     /// `_meta.acpmux.fullAccess`, read on each connection; false after acpmux refuses it).
     case fullAccess(Bool)
@@ -472,18 +480,26 @@ public final class StartingAgentSource: AgentSessionSource {
 /// the chat, the waiting prompts come back to the composer with the Mac's reason
 /// (``giveBack(reason:)``), as a failed start on the Mac's New Tab page keeps its draft: never a
 /// queue that waits for good (I17).
+///
+/// Its composer's picker shows the Mac's choices for the chat's harness at once (`picker`, the
+/// same read as an unbound tab's, ``NewChatPicker``); its picks go to the Mac's chat before the
+/// waiting prompts (``NewChatPicker/pickIntents``).
 @MainActor
 public final class PendingTabAgentSource: AgentSessionSource {
     public let summary: AgentSessionSummary
     /// A prompt sent before the Mac's chat exists.
     public var onPrompt: (@MainActor (_ text: String, _ attachments: [AgentAttachment]) -> Void)?
+    /// The composer's picker with the Mac's choices, when the app can read them.
+    public let picker: NewChatPicker?
     private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
     private var queued = 0
     /// The prompts waiting for the Mac's chat, in order.
     private var held: [(text: String, attachments: [AgentAttachment], promptID: String)] = []
 
-    public init(summary: AgentSessionSummary) {
+    public init(summary: AgentSessionSummary, picker: NewChatPicker? = nil) {
         self.summary = summary
+        self.picker = picker
+        picker?.onChange = { [weak self] events in self?.emit(.batch(events)) }
     }
 
     isolated deinit {
@@ -497,10 +513,17 @@ public final class PendingTabAgentSource: AgentSessionSource {
     public func events() -> AsyncStream<AgentSessionEvent> {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
         continuations.append(continuation)
+        picker?.start()
+        if let events = picker?.events { continuation.yield(.batch(events)) }
         return stream
     }
 
+    private func emit(_ event: AgentSessionEvent) {
+        for continuation in continuations { continuation.yield(event) }
+    }
+
     public func send(_ intent: AgentClientIntent) {
+        if picker?.pick(intent) == true { return }
         guard case .prompt(let text, let attachments, _, let promptID, _) = intent else { return }
         held.append((text, attachments, promptID))
         let event = AgentSessionEvent.queued(text: text, promptId: promptID, position: queued)

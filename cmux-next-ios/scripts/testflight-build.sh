@@ -119,8 +119,9 @@ prod_stack_project=9790718f-14cd-4f7e-824d-eaf527a82b82
 dev_stack_project=454ecd03-1db2-4050-845e-4ce5b0cd9895
 config=TestFlight what_to_test=""
 # CFBundleVersion: all digits (the UTC timestamp every lane but one stamps), or digits.digits: cmux's
-# continuous TestFlight lane (.github/workflows/ios-cmux-testflight.yml) stamps <timestamp>.1, which
-# `latest build` below never counts (all digits only), so those builds never block an App Store upload.
+# continuous TestFlight lane (.github/workflows/ios-cmux-testflight.yml) stamps <timestamp>.1 in its own
+# version train. An all-digit build floors on every all-digit build of the record, so this lane's builds never
+# block an App Store upload; a digits.digits build floors on its own train only (below, `latest build`).
 build_number_re='^[0-9]+(\.[0-9]+)?$'
 
 ref=HEAD marketing="" build_number="" internal_only=false submittable=0 allow_backend_down=0
@@ -282,11 +283,6 @@ d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]
 v=[tuple(map(int,x["attributes"]["version"].split("."))) for x in d["data"]]
 print(".".join(map(str,max(v))) if v else "0")')
 fi
-max_build=$(asc_ builds list --app "$app_id" --paginate --output json | json '
-import json,sys
-d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
-v=[int(x["attributes"]["version"]) for x in d if x["attributes"]["version"].isdigit()]
-print(max(v) if v else 0)')
 [[ -n "$marketing" ]] || marketing=$(config_setting MARKETING_VERSION)
 [[ -n "$marketing" ]] || marketing=$(awk '/^    MARKETING_VERSION:/{print $2; exit}' <<<"$project_yml")
 [[ "$marketing" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "marketing version '$marketing' is not X.Y.Z"
@@ -295,9 +291,27 @@ python3 -I -c 'import sys; op,a,b=sys.argv[1],*(tuple(map(int,x.split("."))) for
   || die "marketing version $marketing $floor_fail $max_marketing, $floor_kind $app_name"
 [[ -n "$build_number" ]] || build_number=$(date -u +%Y%m%d%H%M%S)
 [[ "$build_number" =~ $build_number_re ]] || die "build number '$build_number' must be digits (the INTERNAL lane uses UTC timestamps), or digits.digits (cmux's TestFlight lane)"
+if [[ "$build_number" == *.* ]]; then
+  # cmux's TestFlight lane: above every build of its own version train, the order App Store Connect keeps.
+  # Another lane's upload to another train never refuses it: run 47481054744 stamped 20261205045428.1 for
+  # 1.0.1, then App Review's 20261205045900 (1.0.0) landed before its upload and the record-wide floor refused it.
+  build_scope="$app_name build of version $marketing"
+  max_build=$(asc_ builds list --app "$app_id" --version "$marketing" --processing-state all --paginate --output json | json '
+import json,re,sys
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
+v=[tuple(map(int,x["attributes"]["version"].split("."))) for x in d if re.fullmatch(r"[0-9]+(\.[0-9]+)*",x["attributes"]["version"])]
+print(".".join(map(str,max(v))) if v else 0)')
+else
+  build_scope="$app_name build"
+  max_build=$(asc_ builds list --app "$app_id" --paginate --output json | json '
+import json,sys
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
+v=[int(x["attributes"]["version"]) for x in d if x["attributes"]["version"].isdigit()]
+print(max(v) if v else 0)')
+fi
 # Compared part by part, as TestFlight orders them: 20261205031500.1 is above 20261205031500.
 python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(0 if v(sys.argv[1])>v(sys.argv[2]) else 1)' "$build_number" "$max_build" \
-  || die "build number $build_number is not above $max_build, the latest $app_name build"
+  || die "build number $build_number is not above $max_build, the latest $build_scope"
 echo "version $marketing ($build_number); floor $max_marketing ($floor_kind $app_name), latest build $max_build"
 else
   log "App Store Connect: skipped (--no-asc)"
