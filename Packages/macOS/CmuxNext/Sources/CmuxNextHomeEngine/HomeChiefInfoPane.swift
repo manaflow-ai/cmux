@@ -57,3 +57,10 @@ final class HomeChiefActionCircle: HomeChiefCardButton {
         }
     }
 }
+
+/// An SF Symbol glyph in the profile's groups (Coming Soon's computer): its frame is what it draws. A plain NSImageView
+/// reports the symbol's alignment insets, so a stack measured the glyph shorter than it draws (19 of 31.5 pt) and the
+/// glyph ran over the top of its group.
+final class HomeChiefGlyphView: NSImageView {
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+}
