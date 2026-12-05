@@ -239,4 +239,32 @@ import Testing
             #expect(frame.minY * 2 == (frame.minY * 2).rounded(), "\(preset) \(name): the box is off the pixel grid at \(frame.minY)")
         }
     }
+
+    /// The Annotate Page pointer and the star beside it are one height of ink (Lucas 2026-12-05: "make this click icon
+    /// a bit smaller"): drawn at the star's side, the pointer stood about 2 px taller than the star.
+    @Test(arguments: DensityPreset.allCases)
+    func theAnnotatePointerIsAsTallAsTheStar(preset: DensityPreset) throws {
+        let design = DesignSettings.shared
+        let saved = design.densityTokens
+        defer { design.densityTokens = saved }
+        design.densityTokens = preset.tokens
+        _ = NSApplication.shared
+        let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com")))
+        let chrome = BrowserChromeView(tab: tab)
+        chrome.frame = NSRect(x: 0, y: 0, width: 1200, height: 500)
+        window.contentView = chrome
+        let bar = chrome.addressBar
+        bar.starButton.state = .off
+        bar.setAnnotatePage(available: true, on: false)
+        bar.updateStarVisibility()
+        chrome.layoutSubtreeIfNeeded()
+        try #require(!bar.starButton.isHidden && !bar.annotateButton.isHidden, "setup: the star and the pointer show")
+        let star = try #require(try SidebarRowGlyphOpticalSizeTests.inkBox(bar.starButton))
+        let pointer = try #require(try SidebarRowGlyphOpticalSizeTests.inkBox(bar.annotateButton))
+        // Ink is measured on a 2x bitmap, and each glyph's side snaps to half points: within a point.
+        #expect(abs(pointer.height - star.height) <= 1, "\(preset): the pointer's ink is \(pointer.height) pt tall, the star's \(star.height)")
+    }
 }
