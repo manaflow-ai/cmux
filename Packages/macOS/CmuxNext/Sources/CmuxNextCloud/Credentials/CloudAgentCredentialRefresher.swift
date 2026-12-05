@@ -2,13 +2,15 @@ public import CmuxNextDaemon
 import CmuxNextWakeups
 public import Foundation
 
-/// Keeps live Cloud agents on fresh subscription access tokens while this app runs. About ``lead`` before
-/// the token an agent runs on expires, it reads the connection's credential again (this Mac's
-/// acpmux refreshes it) and pushes the new token to every machine session with a live agent on that
+/// Keeps live Cloud agents on fresh subscription access tokens while this app runs. Once half the
+/// life of the token an agent runs on is spent (and at the latest ``lead`` before it expires), it reads
+/// the connection's credential again (this Mac's acpmux refreshes a machine's token at half its
+/// lifetime) and pushes the new token to every machine session with a live agent on that
 /// connection (`agent-session-credentials` -> the machine acpmux's `agent/credentials.update`, which
 /// restarts the agent on it and resumes its thread). One read per connection serves
 /// all of its agents. A read or push that fails is tried again after ``retry``; an agent whose chat
-/// is gone is dropped. A refused sign-in stops the timer and notifies the chat.
+/// is gone is dropped. A refused sign-in stops the timer and notifies the chat. So a machine always holds
+/// a token with at least half its life left: a Cloud chat keeps running that long with this Mac off.
 ///
 /// Each connection's deadline is a ``DemandTimer`` on the injected clock; the wall-clock expiry is
 /// read through `now`.
@@ -31,12 +33,12 @@ public final class CloudAgentCredentialRefresher {
     public typealias Read = @MainActor (_ connectionID: String) async throws -> CloudAgentCredential
 
     /// How long before an agent's token expires a fresh one is pushed.
-    public static let lead: Duration = .seconds(600)
+    public nonisolated static let lead: Duration = .seconds(600)
     /// How long after a failed read or push it is tried again.
-    public static let retry: Duration = .seconds(60)
+    public nonisolated static let retry: Duration = .seconds(60)
     /// How long past its token's expiry an agent no push reached is still tried (a Mac that slept,
     /// a machine that was down); then it is dropped, as its chat no longer runs on that token.
-    public static let giveUp: Duration = .seconds(86_400)
+    public nonisolated static let giveUp: Duration = .seconds(86_400)
 
     private struct Agent {
         let instance: String?
@@ -45,6 +47,15 @@ public final class CloudAgentCredentialRefresher {
         let onReauth: @MainActor () -> Void
         /// The expiry of the token its machine has now.
         var delivered: Date
+        /// When that token reached its machine.
+        var since: Date
+
+        /// When a fresh token is read for it: half the life it was delivered with spent, and at
+        /// the latest ``lead`` before it expires.
+        var due: Date {
+            delivered.addingTimeInterval(-max(Double(CloudAgentCredentialRefresher.lead.components.seconds),
+                                              delivered.timeIntervalSince(since) / 2))
+        }
     }
 
     private let read: Read
@@ -65,7 +76,7 @@ public final class CloudAgentCredentialRefresher {
                       replace: Replace? = nil, push: @escaping Push) -> UUID? {
         guard credential.refreshes, let expires = credential.expiresAt else { return nil }
         let id = UUID()
-        agents[credential.connectionID, default: [:]][id] = Agent(instance: credential.instance, push: push, replace: replace, onReauth: onReauth, delivered: expires)
+        agents[credential.connectionID, default: [:]][id] = Agent(instance: credential.instance, push: push, replace: replace, onReauth: onReauth, delivered: expires, since: now())
         if !refreshing.contains(credential.connectionID) { schedule(credential.connectionID, after: nil) }
         return id
     }
@@ -86,13 +97,13 @@ public final class CloudAgentCredentialRefresher {
         timers.removeValue(forKey: connection)?.cancel()
     }
 
-    /// The next refresh of `connection`: when its soonest agent's token is ``lead`` from expiry, or
-    /// `after` from now when that is later (a retry).
+    /// The next refresh of `connection`: when its soonest agent is ``Agent/due``, or `after` from now
+    /// when that is later (a retry).
     private func schedule(_ connection: String, after floor: Duration?) {
-        guard let group = agents[connection], let soonest = group.values.map(\.delivered).min() else {
+        guard let group = agents[connection], let soonest = group.values.map(\.due).min() else {
             return stop(connection)
         }
-        let due = soonest.timeIntervalSince(now()) - Double(Self.lead.components.seconds)
+        let due = soonest.timeIntervalSince(now())
         let wait = max(.seconds(max(due, 0)), floor ?? .zero)
         let timer = timers[connection] ?? DemandTimer(owner: "cloud.agentCredentials.refresh", clock: clock)
         timers[connection] = timer
@@ -105,8 +116,8 @@ public final class CloudAgentCredentialRefresher {
         defer { refreshing.remove(connection) }
         let stale = now().addingTimeInterval(-Double(Self.giveUp.components.seconds))
         agents[connection] = agents[connection]?.filter { $0.value.delivered > stale }
-        let cutoff = now().addingTimeInterval(Double(Self.lead.components.seconds))
-        let due = (agents[connection] ?? [:]).filter { $0.value.delivered <= cutoff }
+        let cutoff = now()
+        let due = (agents[connection] ?? [:]).filter { $0.value.due <= cutoff }
         if agents[connection]?.isEmpty ?? true { return stop(connection) }
         guard !due.isEmpty else { return schedule(connection, after: nil) }
         let fresh: CloudAgentCredential
@@ -128,15 +139,19 @@ public final class CloudAgentCredentialRefresher {
                 continue
             }
             guard let expires = fresh.expiresAt, expires > agent.delivered else {
-                // This Mac's acpmux gave no newer token yet.
-                retry = true
+                // This Mac's acpmux gave no newer token yet: wait for the last ``lead``, then try
+                // every ``retry``.
+                agents[connection]?[id]?.since = agent.delivered
+                if agent.delivered.timeIntervalSince(cutoff) <= Double(Self.lead.components.seconds) { retry = true }
                 continue
             }
             let outcome: PushOutcome
             if let replace = agent.replace { outcome = await replace(fresh) }
             else { outcome = await agent.push(fresh.env) }
             switch outcome {
-            case .delivered: agents[connection]?[id]?.delivered = expires
+            case .delivered:
+                agents[connection]?[id]?.delivered = expires
+                agents[connection]?[id]?.since = cutoff
             case .failed: retry = true
             case .gone: agents[connection]?[id] = nil
             }
