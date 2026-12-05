@@ -22,7 +22,7 @@ digest in images.json. A tag that boots a later point release is listed as "tag 
 | 14.8 | 14.8 (23J21) | PASS | PASS | PASS | |
 | 14.8.3 | 14.8.3 (23J220) | PASS | PASS | PASS | |
 | 14.8.7 | 14.8.7 (23J520) | PASS | PASS | PASS | |
-| 15.0 tag | 15.0.1 (24A348) | PASS | PASS (updater off); first: FAIL new_launch | FAIL canary end (first run) | first run's shot: "Update Ready, nightly 4733687" card, title typed into the composer; rerun below |
+| 15.0 tag | 15.0.1 (24A348) | PASS | PASS (updater off); first: FAIL new_launch | PASS (updater off: 220 steps, both canaries); first: FAIL canary end | first run's shot: "Update Ready, nightly 4733687" card, title typed into the composer |
 | 15.1 tag | 15.1.1 | PASS | FAIL (aws-m4pro-5); PASS (ultra2) | PASS | |
 | 15.1.1 | 15.1.1 (24B91) | PASS | PASS | PASS | |
 | 15.2 tag | 15.3.1 (24D70) | PASS | PASS (updater off); first: FAIL new_launch | PASS | updater swapped the build (fixed at cause) |
@@ -90,7 +90,11 @@ same amount (wallpaper, Dock, and the tour's own state); no surface is blank on 
   bundle's CFBundleVersion must still be the build under test (upgrade checks it only after its swap).
 - Proof on aws-m4pro-6, 2026-12-05: upgrade and basics PASS on 14.5, 15.0, 15.2, 15.3.2 and 15.6, and upgrade PASS
   on 26.5, every one with `same_build` PASS. Before the fix, each of the first five failed new_launch.
+- The 15.0 fuzz with the updater off: PASS (220 steps, 0 crashes, 0 hangs, both canaries ran). The first run's
+  canary end failed with the update card on screen.
 - Not a cmux bug: a person's cmux updates as designed. The harness must pin the build it judges.
+- Seen once, not chased: on the 26.5 fuzz rerun a system dialog asked to install the command line developer tools
+  for `xcrun` (the vanilla image has none). Which step started it is not known (the fuzz shoots every 50 steps).
 
 ### 26.5 hang flag (v3 fuzz): one slow ping, not reproduced
 
