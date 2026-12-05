@@ -6,11 +6,12 @@ public import CoreGraphics
 /// divider's leading side changes, like dragging the trailing edge of that one pane.
 ///
 /// Built from the drag's start; ``targets(delta:)`` is pure, so every frame derives from the start
-/// and nothing drifts.
-public nonisolated struct PushResize: Hashable, Sendable {
+/// and nothing drifts. The math runs in cmux-layout-reducer (`split_geometry.rs`, ops
+/// `layout_geometry_push_resize` and `layout_geometry_push_targets`).
+public nonisolated struct PushResize: Codable, Hashable, Sendable {
     /// A horizontal split on the path from the column's tree root to the dragged divider, with its
     /// leading child's extent and its room at the start.
-    public struct Ancestor: Hashable, Sendable {
+    public struct Ancestor: Codable, Hashable, Sendable {
         public var split: SplitID
         public var leading: CGFloat
         public var available: CGFloat
@@ -34,51 +35,30 @@ public nonisolated struct PushResize: Hashable, Sendable {
     /// strip (a vertical divider) or the column is docked.
     public init?(split: SplitID, column: LayoutColumn, columnWidth: CGFloat, dividers: [DividerGeometry], viewport: CGFloat,
                  gap: CGFloat, dividerThickness: CGFloat) {
-        guard column.dock == nil, let tree = column.trees.first(where: { $0.node(for: split) != nil }),
-              let path = tree.horizontalPath(to: split), !path.isEmpty else { return nil }
-        let frames = Dictionary(dividers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var ancestors: [Ancestor] = []
-        for step in path {
-            guard let divider = frames[step.split] else { return nil }
-            ancestors.append(Ancestor(split: step.split, leading: divider.frame.minX - divider.container.minX,
-                                      available: max(1, divider.container.width - dividerThickness), growsLeading: step.growsLeading))
+        struct Divider: Encodable { var id: SplitID, frame, container: SplitWire.Rect, minimumA: Double }
+        struct Request: Encodable {
+            var split: SplitID, column: ColumnID, docked: Bool, trees: [SplitNode], columnWidth: Double, dividers: [Divider]
+            var viewport, gap, dividerThickness: Double
         }
-        guard let dragged = frames[split] else { return nil }
-        self.column = column.id
-        self.columnWidth = columnWidth
-        self.ancestors = ancestors
-        let narrowest = ColumnStripGeometry.pixelWidth(fraction: ColumnWidthPreset.widthRange.lowerBound, viewportWidth: viewport, gap: gap)
-        let widest = ColumnStripGeometry.pixelWidth(fraction: ColumnWidthPreset.widthRange.upperBound, viewportWidth: viewport, gap: gap)
-        minimumDelta = min(0, max(dragged.minimumA - (dragged.frame.minX - dragged.container.minX), narrowest - columnWidth))
-        maximumDelta = max(0, widest - columnWidth)
-        self.viewport = viewport
-        self.gap = gap
+        let request = Request(split: split, column: column.id, docked: column.dock != nil, trees: column.trees,
+                              columnWidth: Double(columnWidth),
+                              dividers: dividers.map { Divider(id: $0.id, frame: SplitWire.Rect($0.frame),
+                                                               container: SplitWire.Rect($0.container), minimumA: Double($0.minimumA)) },
+                              viewport: Double(viewport), gap: Double(gap), dividerThickness: Double(dividerThickness))
+        guard let start: PushResize? = LayoutRules.call("layout_geometry_push_resize", request), let start else { return nil }
+        self = start
     }
 
     /// The column's width and every ancestor's ratio with the divider `delta` points from its start.
     public func targets(delta: CGFloat) -> [DividerDragValue] {
-        let delta = min(max(delta, minimumDelta), maximumDelta)
-        let width = ColumnStripGeometry.fraction(forPixelWidth: columnWidth + delta, viewportWidth: viewport, gap: gap)
-        return [.width(column, width)] + ancestors.map { step in
-            let leading = step.leading + (step.growsLeading ? delta : 0)
-            let ratio = Double(leading / (step.available + delta))
-            return .ratio(step.split, min(max(ratio, SplitRatio.range.lowerBound), SplitRatio.range.upperBound))
+        struct Request: Encodable { var push: PushResize, delta: Double }
+        struct Ratio: Decodable { var split: SplitID, ratio: Double }
+        struct Width: Decodable { var column: ColumnID, width: Double }
+        struct Value: Decodable { var ratio: Ratio?, width: Width? }
+        let values: [Value]? = LayoutRules.call("layout_geometry_push_targets", Request(push: self, delta: Double(delta)))
+        return (values ?? []).compactMap { value in
+            if let ratio = value.ratio { return .ratio(ratio.split, ratio.ratio) }
+            return value.width.map { .width($0.column, $0.width) }
         }
-    }
-}
-
-extension SplitNode {
-    /// The horizontal splits from this node down to `split` (`split` last), each with whether
-    /// `split` is the node itself or lies in its leading child. Nil when `split` is not in this
-    /// tree or splits vertically; a vertical split on the way is passed through (both its children
-    /// span the column's full width).
-    nonisolated func horizontalPath(to split: SplitID) -> [(split: SplitID, growsLeading: Bool)]? {
-        guard case let .split(id, axis, _, a, b) = self else { return nil }
-        if id == split { return axis == .horizontal ? [(id, true)] : nil }
-        for (child, leading) in [(a, true), (b, false)] {
-            guard let rest = child.horizontalPath(to: split) else { continue }
-            return axis == .horizontal ? [(id, leading)] + rest : rest
-        }
-        return nil
     }
 }
