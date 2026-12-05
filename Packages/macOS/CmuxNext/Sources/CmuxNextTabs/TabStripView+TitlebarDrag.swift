@@ -39,7 +39,19 @@ extension TabStripView: TitlebarPressDeciding {
     /// Room past + and its chooser while the strip is the window's titlebar, on top of the end gap: a crowded top row
     /// still leaves the window a grab area after the chevron, 50 pt to the window's edge at Default (end gap included).
     /// A lower strip keeps only its end gap.
-    var titlebarTrailingRoom: CGFloat { actsAsTitlebar ? Metrics.scale(41).rounded() : 0 }
+    /// Only the pane at the window's trailing edge keeps it (Leo 2026-12-04: a middle pane's room sat blank between + and its
+    /// buttons, beside tabs already faded and cut); a middle pane's row still moves the window from its gaps.
+    var titlebarTrailingRoom: CGFloat {
+        guard actsAsTitlebar else { return 0 }
+        return Self.keepsTitlebarTrailingRoom(paneMaxX: superview.map { $0.convert($0.bounds, to: nil).maxX },
+                                              windowWidth: window?.contentView?.bounds.width) ? Metrics.scale(41).rounded() : 0
+    }
+
+    /// The pane ends at the window's trailing edge (or its place is not known yet).
+    static func keepsTitlebarTrailingRoom(paneMaxX: CGFloat?, windowWidth: CGFloat?) -> Bool {
+        guard let paneMaxX, let windowWidth else { return true }
+        return paneMaxX >= windowWidth - 1
+    }
 
     /// A press in `pane`'s tab row past this strip (its subview), in room the row keeps for buttons that do not show
     /// now. While the strip is the titlebar that room is empty strip space, so the press moves the window, as in

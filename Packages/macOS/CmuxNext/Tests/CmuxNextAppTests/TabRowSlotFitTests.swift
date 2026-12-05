@@ -12,4 +12,8 @@ import Testing
     @Test func crowdedToolbarBesidePageToolsShrinksToo() { #expect(TabRowSlotFit.toolbar(slot: 28, tools: 110, shown: 8, rowNeed: 20) == 8) }
     @Test func fractionalShownWidthRoundsUp() { #expect(TabRowSlotFit.toolbar(slot: 20, tools: 110, shown: 7.5, rowNeed: 0) == 8) }
     @Test func roomyToolbarKeepsItsRoom() { #expect(TabRowSlotFit.toolbar(slot: 110, tools: 110, shown: 8, rowNeed: 0) == 110) }
+    // Leo 2026-12-04: a middle pane's titlebar room sat blank between + and its buttons.
+    @Test func middlePaneDropsTitlebarRoom() { #expect(!TabStripView.keepsTitlebarTrailingRoom(paneMaxX: 600, windowWidth: 1400)) }
+    @Test func trailingPaneKeepsTitlebarRoom() { #expect(TabStripView.keepsTitlebarTrailingRoom(paneMaxX: 1400, windowWidth: 1400)) }
+    @Test func unplacedPaneKeepsTitlebarRoom() { #expect(TabStripView.keepsTitlebarTrailingRoom(paneMaxX: nil, windowWidth: 1400)) }
 }
