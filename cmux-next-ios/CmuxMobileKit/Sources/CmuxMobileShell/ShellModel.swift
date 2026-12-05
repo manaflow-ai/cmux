@@ -410,8 +410,10 @@ final class ShellModel {
     /// Shows `workspace`'s page on Workspaces, on the tab its open asked for (a link, a tapped
     /// notification, a Feed event, Open in New Workspace, a new task): one change of the path.
     /// A page that is up is replaced in place and built again (`workspacePage`): the destination
-    /// keeps its screen state at the same place in the path, so without a new identity the same
-    /// workspace stayed on its old tab and another one kept the old workspace's tabs.
+    /// keeps its screen state at the same place in the path, so without a new identity another
+    /// workspace kept the old workspace's tabs. The workspace whose page is up never comes here
+    /// from a link, a notification or the Feed: ``showWorkspacePage(_:tabID:)`` selects its tab on
+    /// that page, since a second build of it would share its terminals' hosts and size claims.
     ///
     /// Never empty the path and push the page on the next turn: that push landed during the pop's
     /// transition, and the stack kept an empty page under UIKit's Back while the path stayed
@@ -468,10 +470,10 @@ final class ShellModel {
             toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "That workspace is no longer open")
             return
         }
-        store.requestOpen(tabID: item.tabID, in: workspace.id)
         store.markSeen(workspace.id)
-        // Its page may be up already, on the tab it had: built again on this tab.
-        present(workspace: workspace)
+        tab = .workspaces
+        // Its page already up selects the tab in place (ShellModel+NotificationRoute.swift).
+        showWorkspacePage(workspace, tabID: item.tabID)
         if let live, store.teams.flatMap(\.macs).contains(where: { $0.id == workspace.macID && $0.isOnline }) {
             live.select(macID: workspace.macID)
         }

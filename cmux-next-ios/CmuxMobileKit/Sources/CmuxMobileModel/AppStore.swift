@@ -438,6 +438,31 @@ public final class AppStore {
         requestedTabByWorkspace[workspaceID] = nil
     }
 
+    /// Tabs a link or a tapped notification shows on its workspace's screen that is already up,
+    /// per workspace, until that screen takes them (`takeShownTab`). Never saved.
+    public private(set) var shownTabByWorkspace: [String: String] = [:]
+
+    /// Shows `tabID` on `workspaceID`'s screen that is up now, in place: that screen selects it
+    /// (`WorkspaceTabsSource`), and no second screen of the workspace is built. Also a request
+    /// (`requestOpen`), so a screen not built yet opens on it.
+    public func showInPlace(tabID: String, in workspaceID: String) {
+        requestOpen(tabID: tabID, in: workspaceID)
+        let workspaceID = resolvedWorkspaceID(workspaceID)
+        if shownTabByWorkspace[workspaceID] != tabID { shownTabByWorkspace[workspaceID] = tabID }
+    }
+
+    /// The tab a link asked the workspace's screen that is up to show (`showInPlace`), if any.
+    public func shownTab(in workspaceID: String) -> String? {
+        shownTabByWorkspace[resolvedWorkspaceID(workspaceID)]
+    }
+
+    /// Consumes the in-place request once the screen shows the tab.
+    public func takeShownTab(_ workspaceID: String) {
+        let workspaceID = resolvedWorkspaceID(workspaceID)
+        guard shownTabByWorkspace[workspaceID] != nil else { return }
+        shownTabByWorkspace[workspaceID] = nil
+    }
+
     /// When this device last opened each workspace (this session): "Done"
     /// stays cleared until the workspace has newer activity.
     public private(set) var seenAt: [String: Date] = [:]

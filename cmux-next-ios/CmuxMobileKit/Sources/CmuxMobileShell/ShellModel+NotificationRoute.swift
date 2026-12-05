@@ -139,16 +139,34 @@ extension ShellModel {
             }
         case .workspace(let id, let tabID):
             guard let workspace = store.workspace(id: id) else { return }
-            if let tabID { store.requestOpen(tabID: tabID, in: workspace.id) }
             store.markSeen(workspace.id)
-            // A workspace page may be up (this one, maybe on another tab, or another
-            // workspace's): it is built again with this page, in the same change.
-            present(workspace: workspace)
+            tab = .workspaces
+            showWorkspacePage(workspace, tabID: tabID)
         case .workspaces:
             tab = .workspaces
             workspacesPath = []
         case .wait, .feed:
             tab = routeFallbackTab
+        }
+    }
+
+    /// Shows `workspace`'s page on Workspaces, at `tabID` when one is named (a link, a tapped
+    /// notification, a Feed item), as `WorkspacePageStep` decides from the pages in the stack.
+    /// Its page already up selects the tab in place: a second page of it would share its
+    /// terminals' hosts and size claims, and the first one's teardown would end them.
+    func showWorkspacePage(_ workspace: Workspace, tabID: String?) {
+        // Each page by the id the store resolves it to: a new workspace's page keeps its
+        // placeholder's id once the Mac made it.
+        let stack = workspacesPath.map { store.workspace(id: $0.id)?.id ?? $0.id }
+        switch WorkspacePageStep.decide(stack: stack, opening: workspace.id) {
+        case .inPlace(let keep):
+            if workspacesPath.count > keep { workspacesPath.removeSubrange(keep...) }
+            if let tabID { store.showInPlace(tabID: tabID, in: workspace.id) }
+        case .push, .replace:
+            if let tabID { store.requestOpen(tabID: tabID, in: workspace.id) }
+            // No page up, or another workspace's: this page goes in the path in the same change,
+            // built new over the old one (`present`).
+            present(workspace: workspace)
         }
     }
 

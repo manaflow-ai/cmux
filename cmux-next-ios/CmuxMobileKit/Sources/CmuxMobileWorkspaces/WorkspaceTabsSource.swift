@@ -182,6 +182,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // `init` already opened on the requested tab: the next open starts where this screen is left.
         store.takeRequestedTab(workspaceID)
         _ = store.takeFocusOnOpen(workspaceID)
+        if !watchingLinkedTabs {
+            watchingLinkedTabs = true
+            watchLinkedTabs()
+        }
         #if DEBUG
         runNewTabProbe()
         #endif
@@ -314,8 +318,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if openingTabID != opening { openingTabID = opening }
         // A request that arrives while the screen is up is taken here only when the tab on screen
         // is gone (a new workspace's placeholder tab became the Mac's real one). Otherwise it is
-        // for the next screen of this workspace (a notification or Feed item rebuilds the page),
-        // which opens on it and takes it in `opened()`.
+        // for the next screen of this workspace, which opens on it and takes it in `opened()`. A
+        // link or notification to this workspace while this screen is up never builds that next
+        // screen: it comes as `AppStore.showInPlace` (`showLinkedTab`).
         if hasAppeared, let published, let opening, store.requestedTabByWorkspace[published.id] == opening,
            !published.tabs.contains(where: { $0.id == selectedTabID }) {
             selectedTabID = opening
@@ -620,6 +625,46 @@ public final class WorkspaceTabsSource: TabsDataSource {
         store.noteOpened(tabID: id, in: workspaceID)
         if heldTranscriptTab != nil { holdActiveTranscript(true) }
         CmuxMobileTheme.standard.haptics.selection()
+    }
+
+    /// Watches for a link or a tapped notification to a tab of this workspace while this screen
+    /// is up (`AppStore.showInPlace`), from its first appearance until it goes.
+    @ObservationIgnored private var watchingLinkedTabs = false
+
+    private func watchLinkedTabs() {
+        let linked = withObservationTracking { store.shownTab(in: workspaceID) } onChange: { [weak self] in
+            // Outside the change, and outside any view update: showing the tab writes state the screen reads.
+            Task { @MainActor [weak self] in self?.watchLinkedTabs() }
+        }
+        if let linked { showLinkedTab(linked) }
+    }
+
+    /// A link or a tapped notification to a tab of this workspace while this screen is up: the
+    /// tab shows here, in place, as the palette's Go to Tab shows one, with nothing of the
+    /// workspace's own over it (the grid, a pushed page, a sheet). The shell never builds a second
+    /// screen of this workspace for it (`WorkspacePageStep`): that screen would share this one's
+    /// terminal hosts and size claims, and this one's teardown would end them.
+    func showLinkedTab(_ id: String) {
+        store.takeShownTab(workspaceID)
+        // Shown here: the next screen of this workspace opens where this one is left.
+        store.takeRequestedTab(workspaceID)
+        if workspaceTab(id) == nil { refreshTabs() }
+        guard workspaceTab(id) != nil else { return }
+        if route != nil { route = nil }
+        if showsAgentChats { showsAgentChats = false }
+        if palette != nil { palette = nil }
+        if choosingAgent { choosingAgent = false }
+        if showingScreenSharing { showingScreenSharing = false }
+        if renamingTab != nil { renamingTab = nil }
+        if forkingTab != nil { forkingTab = nil }
+        if selectedTabID != id {
+            ConnectTimeline.shared.event("tab_activate", detail: id)
+            selectedTabID = id
+            if heldTranscriptTab != nil { holdActiveTranscript(true) }
+        }
+        store.noteOpened(tabID: id, in: workspaceID)
+        // The screen leaves the grid for it (`WorkspaceScreen`).
+        openedTab = id
     }
 
     /// Closes the tab on the Mac, then here. TabsKit keeps the card hidden
