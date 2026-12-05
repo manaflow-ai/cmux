@@ -104,6 +104,8 @@ private struct TerminalFindField: UIViewRepresentable {
         field.adjustsFontForContentSizeCategory = true
         field.placeholder = String(localized: "Find")
         field.returnKeyType = .search
+        // As the terminal's and the composer's: the keyboard does not turn light under the bar.
+        field.keyboardAppearance = .dark
         field.enablesReturnKeyAutomatically = false
         field.autocorrectionType = .no
         field.autocapitalizationType = .none
