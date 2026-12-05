@@ -254,9 +254,11 @@ final class ShellModel {
         }
         // `-cmux-mobile-lose-next-create`: the next workspace's link drops before the Mac answers
         // and doesn't come back in time, as a live keyed create ends (its toast offers Retry);
-        // `-cmux-mobile-busy-next-create`: the Mac was busy.
+        // `-cmux-mobile-busy-next-create`: the Mac was busy; `-cmux-mobile-unreachable-next-create`:
+        // no link to the Mac came in the creation's wait.
         if CommandLine.arguments.contains("-cmux-mobile-lose-next-create") { mock.failNextKind = .lostConnection }
         if CommandLine.arguments.contains("-cmux-mobile-busy-next-create") { mock.failNextKind = .macBusy }
+        if CommandLine.arguments.contains("-cmux-mobile-unreachable-next-create") { mock.failNextKind = .notConnected }
         // `-cmux-mobile-task-delivery not-sent|uncertain|refused`: the next task doesn't reach its agent.
         switch UserDefaults.standard.string(forKey: "cmux-mobile-task-delivery") {
         case "not-sent": mock.taskFailure = .notSent("Not connected to the Mac")

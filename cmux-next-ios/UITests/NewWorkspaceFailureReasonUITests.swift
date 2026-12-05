@@ -5,7 +5,8 @@ import XCTest
 /// this error", the toast "Couldn't create a workspace on Aziz's MacBook Pro (NIGHTLY)" with no
 /// reason and nothing to do). Mock data: `-cmux-mobile-lose-next-create` loses the next create's
 /// link as a live keyed create ends after its waits; `-cmux-mobile-busy-next-create` finds the Mac
-/// busy; `-cmux-mobile-refuse-next-create` is the Mac's own refusal (no Retry).
+/// busy; `-cmux-mobile-unreachable-next-create` has no link in the create's wait;
+/// `-cmux-mobile-refuse-next-create` is the Mac's own refusal (no Retry).
 final class NewWorkspaceFailureReasonUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -38,6 +39,19 @@ final class NewWorkspaceFailureReasonUITests: XCTestCase {
             tapNewWorkspace(app)
             expectToast(app, detail: "was busy and didn't make it", "\(look): the busy Mac is said")
             attach(app, "3-busy-toast-\(look)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testNoLinkToTheMacSaysSoWithRetry() {
+        for look in Self.looks {
+            let app = launch(["-cmux-mobile-unreachable-next-create"], look: look)
+            tapNewWorkspace(app)
+            expectToast(app, detail: "isn't connected to", "\(look): no link is said")
+            XCTAssertTrue(app.descendants(matching: .any)["toast.action"].waitForExistence(timeout: 5),
+                          "\(look): Retry is offered\n\(app.debugDescription)")
+            attach(app, "5-not-connected-toast-\(look)")
             app.terminate()
         }
     }
