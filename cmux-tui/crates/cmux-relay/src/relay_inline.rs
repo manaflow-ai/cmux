@@ -179,7 +179,7 @@ impl Relay {
                 }
                 control = self.read_authenticated_control(reader, peer) => {
                     match control? {
-                        RelayControl::Ping { nonce } => {
+                        RelayControl::Ping { nonce, .. } => {
                             if peer.is_silently_expired() {
                                 return Err(ConnectionEnd::Failed(RelayError::policy(
                                     "lease-expired",
