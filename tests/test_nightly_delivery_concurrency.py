@@ -47,6 +47,10 @@ SHARED_NIGHTLY_GROUPS = {
     "await-release-surface-ack": "nightly-next-promote-ack",
     "publish-nightly": "release-publish-",
     "republish-nightly-deltas": "release-",
+    # The macOS VM matrix checks a build and builds nothing; its runs share the VM host's image cache and disk floor.
+    # A newer run's pending matrix job replacing an older one only withholds the older build (its waits fail closed);
+    # the newer build is the one checked, so no backlog of stale checks builds up on the one host.
+    "macos-matrix-nightly": "macos-matrix-vm-host",
 }
 
 

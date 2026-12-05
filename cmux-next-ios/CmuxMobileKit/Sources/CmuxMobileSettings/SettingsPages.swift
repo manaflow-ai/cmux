@@ -3,6 +3,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileOnboarding
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -285,7 +286,7 @@ struct TeamPage: View {
         }
         .settingsPage(LocalizedStringKey(team.name))
         .task(id: team.id) { await loadMembers() }
-        .refreshable { await loadMembers() }
+        .cmuxRefreshable { await loadMembers() }
     }
 
     private func loadMembers() async {
@@ -338,14 +339,6 @@ struct TerminalPage: View {
                 .accessibilityIdentifier("settings.terminalJumpToBottom")
             } footer: {
                 Text("Shows a Jump to bottom button above the composer when you scroll up. Full-screen apps such as vim never show it.")
-            }
-            Section {
-                Toggle(isOn: $settings.terminalChatToggle) {
-                    SettingsLabel("Terminal and Chat Toggle", symbol: "arrow.left.arrow.right")
-                }
-                .accessibilityIdentifier("settings.terminalChatToggle")
-            } footer: {
-                Text("Adds Show Chat and Show Terminal to a Claude Code or Codex tab's menu when both views can open. Still in progress.")
             }
             Section {
                 Toggle(isOn: $settings.wrapCode) { SettingsLabel("Wrap code and diff lines", symbol: "text.word.spacing") }
@@ -509,31 +502,54 @@ struct NotificationsPage: View {
     }
 }
 
-/// Settings → Transport: how this iPhone reaches your Macs. DEBUG and Demo
-/// builds add the Relay only developer switch.
+/// Settings → Connection: the path each connected Mac's link rides now (``LinkReportSection``), and how
+/// this iPhone reaches your Macs. DEBUG and Demo builds add the Relay only developer switch.
 struct TransportPage: View {
+    /// The page's title and its Settings row's: "Connection" (TransportKind's note on the words).
+    static var title: String {
+        String(localized: "mobile.settings.connection", defaultValue: "Connection", bundle: .module)
+    }
+
     let settings: SettingsStore
     let store: AppStore
     /// Whether the service has a relay (nil: not known yet).
     let relayAvailable: Bool?
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    /// Whether this iPhone is on a tailnet now (``TailscaleStatus``), checked while the page shows.
+    @State private var tailscaleUp = TailscaleStatus.isConnected
     #if DEBUG
     @AppStorage(DeveloperOptions.relayOnlyKey) private var relayOnly = false
     @AppStorage(DeveloperOptions.blockUDPKey) private var blockUDP = false
+    @AppStorage(DeveloperOptions.forceRelayKey) private var forceRelay = false
+    @AppStorage(DeveloperOptions.proxyOnlyKey) private var proxyOnly = false
+    @AppStorage(DeveloperOptions.dropWireGuardKey) private var dropWireGuard = false
     @AppStorage(DeveloperOptions.browserVideoOnChannelKey) private var browserVideoOnChannel = false
     #endif
 
     var body: some View {
         @Bindable var settings = settings
         List {
+            // Each connected Mac's path, round trip and keystroke echo; absent with no Mac linked.
+            LinkReportSection(store: store)
             Section {
-                ForEach(TransportKind.allCases) { kind in
+                // No WebRTC while it is hidden for v1 (UnfinishedFeature.webrtcTransport).
+                ForEach(TransportKind.offered()) { kind in
                     Button {
                         guard settings.transport != kind else { return }
                         settings.transport = kind
                         theme.haptics.selection()
                     } label: {
                         HStack(spacing: 12) {
-                            UnbrokenText(kind.pickerTitle).foregroundStyle(theme.colors.label)
+                            VStack(alignment: .leading, spacing: 2) {
+                                UnbrokenText(kind.pickerTitle).foregroundStyle(theme.colors.label)
+                                if let detail = kind.pickerDetail {
+                                    Text(detail)
+                                        .font(theme.type.meta)
+                                        .foregroundStyle(theme.colors.label2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
                             Spacer(minLength: 8)
                             Image(systemName: "checkmark")
                                 .font(.body.weight(.semibold))
@@ -553,6 +569,9 @@ struct TransportPage: View {
                 } else {
                     Text("Switching reconnects to your Macs.")
                 }
+            }
+            if settings.transport == .tailscale {
+                tailscaleSection(fallback: $settings.tailscaleFallback)
             }
             Section {
                 Picker(selection: $settings.ultra) {
@@ -601,6 +620,19 @@ struct TransportPage: View {
                 }
                 .disabled(relayAvailable == false && !blockUDP)
                 .accessibilityIdentifier("settings.transport.blockUDP")
+                // The last resort on its own: cmux's WebSocket relay over HTTPS, at the next connection.
+                Toggle(isOn: $forceRelay) {
+                    Text("Relay via cmux (HTTPS) only")
+                }
+                .accessibilityIdentifier("settings.transport.forceRelay")
+                Toggle(isOn: $proxyOnly) {
+                    Text("Proxy only")
+                }
+                .accessibilityIdentifier("settings.transport.proxyOnly")
+                Toggle(isOn: $dropWireGuard) {
+                    Text("Drop WireGuard")
+                }
+                .accessibilityIdentifier("settings.transport.dropWireGuard")
                 Toggle(isOn: $browserVideoOnChannel) {
                     Text("Browser video on channel")
                 }
@@ -610,7 +642,71 @@ struct TransportPage: View {
             }
             #endif
         }
-        .settingsPage("Transport")
+        .settingsPage(LocalizedStringKey(Self.title))
+        // The link reports the Connection section shows, read once a second only while this page shows.
+        .task { await store.followLinkReports() }
+        .task(id: settings.transport) {
+            // The Tailscale app connects and disconnects outside cmux: keep the row current.
+            guard settings.transport == .tailscale else { return }
+            while !Task.isCancelled {
+                tailscaleUp = TailscaleStatus.isConnected
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { tailscaleUp = TailscaleStatus.isConnected }
+        }
+    }
+
+    /// Tailscale only: whether this iPhone is on a tailnet, a way to fix it, and the fallback.
+    @ViewBuilder
+    private func tailscaleSection(fallback: Binding<Bool>) -> some View {
+        Section {
+            HStack(spacing: 12) {
+                Text("Tailscale")
+                    .foregroundStyle(theme.colors.label)
+                Spacer(minLength: 8)
+                Text(tailscaleUp ? "Connected" : "Not connected")
+                    .foregroundStyle(tailscaleUp ? theme.colors.label2 : theme.colors.danger)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("settings.transport.tailscale.status")
+            if !tailscaleUp {
+                Button {
+                    openURL(TailscaleStatus.appURL) { opened in
+                        if !opened { openURL(TailscaleStatus.appStoreURL) }
+                    }
+                } label: {
+                    // The iOS "open another app" row: accent-tinted words, the leave-the-app arrow at the end.
+                    HStack(spacing: 12) {
+                        Text("Open Tailscale")
+                        Spacer(minLength: 8)
+                        Image(systemName: "arrow.up.forward.app")
+                            .imageScale(.medium)
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(theme.colors.accent)
+                    .contentShape(.rect)
+                }
+                .accessibilityIdentifier("settings.transport.tailscale.open")
+            }
+            Toggle(isOn: fallback) {
+                Text(verbatim: String(localized: "mobile.transport.tailscale.fallback", defaultValue: "Fall back to built-in", bundle: .module))
+            }
+            .accessibilityIdentifier("settings.transport.tailscale.fallback")
+        } header: {
+            Text("Tailscale")
+        } footer: {
+            if tailscaleUp {
+                Text(verbatim: String(localized: "mobile.transport.tailscale.footerUp",
+                                      defaultValue: "Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to built-in on, a Mac that isn't on your tailnet is reached the built-in way instead.",
+                                      bundle: .module))
+            } else {
+                Text(verbatim: String(localized: "mobile.transport.tailscale.footerDown",
+                                      defaultValue: "Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to built-in is on.",
+                                      bundle: .module))
+            }
+        }
     }
 
 }
@@ -646,6 +742,9 @@ struct TransportDetails: View {
             #if DEBUG
             if explainsDeveloperOptions {
                 Text("Relay only forces TURN. Block UDP uses TURN over TLS for WireGuard; WebRTC is unchanged. Both reconnect immediately.")
+                    .font(theme.type.meta)
+                    .foregroundStyle(theme.colors.label2)
+                Text("Proxy only blocks UDP and lets TURN over TLS out only through the system's proxy. Drop WireGuard drops WireGuard over UDP while STUN still answers, as a firewall that inspects packets. Both apply at the next connection.")
                     .font(theme.type.meta)
                     .foregroundStyle(theme.colors.label2)
                 Text("Browser video on channel skips the media lane at the next connection.")
@@ -714,21 +813,23 @@ struct Acknowledgement: Sendable {
         self.url = URL(string: url)!
     }
 
-    static let groups: [Group] = [
+    static var groups: [Group] { [
         Group(title: "Terminal", items: [
             Acknowledgement("Ghostty", "MIT", "Terminal emulation and rendering", "https://github.com/ghostty-org/ghostty"),
         ]),
+        // Uses say what each library does for the built-in connection, in the words the Connection
+        // page uses, never WireGuard/tunnel/VPN (App Review, 2026-12-05: TransportKind's note).
         Group(title: "Connection", items: [
             Acknowledgement("webrtc-rs", "MIT or Apache 2.0", "WebRTC data channels to your Mac", "https://github.com/webrtc-rs/webrtc"),
-            Acknowledgement("BoringTun", "BSD 3-Clause", "WireGuard® protocol", "https://github.com/cloudflare/boringtun"),
-            Acknowledgement("smoltcp", "0BSD", "TCP/IP inside the WireGuard tunnel", "https://github.com/smoltcp-rs/smoltcp"),
+            Acknowledgement("BoringTun", "BSD 3-Clause", "Built-in connection protocol", "https://github.com/cloudflare/boringtun"),
+            Acknowledgement("smoltcp", "0BSD", "TCP/IP for the built-in connection", "https://github.com/smoltcp-rs/smoltcp"),
             Acknowledgement("x25519-dalek", "BSD 3-Clause", "Key exchange", "https://github.com/dalek-cryptography/curve25519-dalek"),
             Acknowledgement("rustls", "Apache 2.0, ISC or MIT", "TLS", "https://github.com/rustls/rustls"),
             Acknowledgement("ring", "Apache 2.0 and ISC", "Cryptography", "https://github.com/briansmith/ring"),
             Acknowledgement("Tokio", "MIT", "Asynchronous runtime", "https://github.com/tokio-rs/tokio"),
             Acknowledgement("reqwest", "MIT or Apache 2.0", "HTTP client", "https://github.com/seanmonstar/reqwest"),
             Acknowledgement("tokio-tungstenite", "MIT", "WebSockets", "https://github.com/snapview/tokio-tungstenite"),
-            Acknowledgement("ip_network", "BSD 2-Clause", "Tunnel addressing", "https://github.com/JakubOnderka/ip_network"),
+            Acknowledgement("ip_network", "BSD 2-Clause", "Network addressing", "https://github.com/JakubOnderka/ip_network"),
             Acknowledgement("Serde", "MIT or Apache 2.0", "Serialization", "https://github.com/serde-rs/serde"),
             Acknowledgement("UniFFI", "MPL 2.0", "Swift bindings for the connection library", "https://github.com/mozilla/uniffi-rs"),
         ]),
@@ -738,10 +839,11 @@ struct Acknowledgement: Sendable {
             Acknowledgement("swift-asn1", "Apache 2.0", "Used by swift-crypto", "https://github.com/apple/swift-asn1"),
         ]),
         Group(title: "Rendering", items: [
-            Acknowledgement("marked", "MIT", "Markdown in the Feed", "https://github.com/markedjs/marked"),
+            Acknowledgement("marked", "MIT", FeedGate.isEnabled() ? LocalizedStringResource("Markdown in the Feed") : LocalizedStringResource("Markdown"), "https://github.com/markedjs/marked"),
             Acknowledgement("Temml", "MIT", "Math", "https://github.com/ronkok/Temml"),
             Acknowledgement("highlight.js", "BSD 3-Clause", "Code highlighting", "https://github.com/highlightjs/highlight.js"),
+            Acknowledgement("Geist", "SIL OFL 1.1", "The welcome screen's wordmark", "https://github.com/vercel/geist-font"),
         ]),
-    ]
+    ] }
 }
 #endif

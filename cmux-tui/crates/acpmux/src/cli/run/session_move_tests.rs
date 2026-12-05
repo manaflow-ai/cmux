@@ -556,14 +556,9 @@ fn auto_passes_over_a_host_without_the_chats_harness() {
         0,
         "claude-sr2",
         |_| 0,
-        |t| {
-            Ok(if t.name == "fs-lane" {
-                with(Some(&["claude"]))
-            } else {
-                with(Some(&["claude", "claude-sr2"]))
-            })
-        },
+        |t| Ok(if t.name == "fs-lane" { with(Some(&["codex"])) } else { with(Some(&["claude"])) }),
     );
+    // A host with only `claude` takes a chat of another Claude profile: it lands on `claude` there.
     assert_eq!(w.pick.unwrap().name, "gcp-lane");
     assert_eq!(w.skipped.len(), 1);
     assert_eq!(w.skipped[0].0, "fs-lane");
@@ -586,6 +581,7 @@ fn about_reads_the_targets_harness_ids() {
     assert_eq!(r.disk_free, Some(1024 * 1024));
     assert_eq!(r.harnesses.as_deref(), Some(&["claude".to_owned(), "claude-sr2".to_owned()][..]));
     assert!(r.lacks("claude-sr2").is_none());
+    assert!(r.lacks("claude-work").is_none(), "the target's `claude` runs it");
     assert!(r.lacks("codex").unwrap().contains("not configured there"));
     let old = parse_about("/home/cmux\n{\"socket\":\"/s\"}\n1024\n").unwrap();
     assert!(old.harnesses.is_none() && old.lacks("claude-sr2").is_none());

@@ -44,8 +44,8 @@ ghostty_zig_version_is_compatible() {
   local actual_major actual_minor actual_patch actual_extra
   local required_major required_minor required_patch required_extra
 
-  IFS=. read -r actual_major actual_minor actual_patch actual_extra <<< "$actual_core"
-  IFS=. read -r required_major required_minor required_patch required_extra <<< "$required_core"
+  IFS=. read -r actual_major actual_minor actual_patch actual_extra < <(printf '%s\n' "$actual_core")
+  IFS=. read -r required_major required_minor required_patch required_extra < <(printf '%s\n' "$required_core")
 
   if [[ -n "${actual_extra:-}" || -n "${required_extra:-}" ]] ||
      [[ ! "$actual_major" =~ ^[0-9]+$ || ! "$actual_minor" =~ ^[0-9]+$ || ! "$actual_patch" =~ ^[0-9]+$ ]] ||

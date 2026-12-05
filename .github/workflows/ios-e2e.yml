@@ -506,6 +506,13 @@ jobs:
           # (backend-env.sh hosts, the release below), never by MagicDNS.
           args: --accept-dns=false
 
+      # --accept-dns=false is not enough on macOS: the action itself sets the
+      # runner's DNS to 100.100.100.100 when the tailnet has MagicDNS, and that
+      # resolver then answers no public name (files.cmux.com unreadable, runs
+      # 46986922167 and 47142737742 stuck in the same-tree wait and cancelled).
+      - name: Give the runner back its own DNS
+        run: ./scripts/ci/macos-tailnet-keep-dns.sh
+
       - name: Point the apps at this run's backend
         run: |
           set -euo pipefail

@@ -29,7 +29,7 @@ case "${1:-}" in
       || echo "::warning title=cmux-tui prefetch::could not start; Bundle the cmux-tui client downloads it"
     ;;
   run)
-    read -r -a candidates <<<"$TREE_CANDIDATES"
+    read -r -a candidates < <(printf '%s\n' "$TREE_CANDIDATES")
     commit="$(scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${candidates[@]}")"
     exec ./scripts/install-cmux-tui-client.sh "$scratch" \
       --arch "$client_arch" \

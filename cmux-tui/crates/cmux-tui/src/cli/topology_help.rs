@@ -259,7 +259,7 @@ USAGE
   cmux terminal <selector> screen wait --pattern <regex> [--new] [--timeout-ms <n>]
   cmux terminal <selector> state read
   cmux terminal <selector> history read|clear
-  cmux terminal <selector> output read [--after <offset>] [--max-bytes <n>]
+  cmux terminal <selector> output read [--after <offset>|end] [--max-bytes <n>]
   cmux terminal <selector> copy [--mode screen|selection|scrollback] [--unwrap] [--details]
   cmux terminal <selector> process show
   cmux terminal <selector> process wait [--timeout-ms <n>]
