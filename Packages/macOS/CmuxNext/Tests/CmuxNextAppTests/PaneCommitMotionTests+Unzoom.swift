@@ -115,8 +115,10 @@ extension PaneCommitMotionTests {
         #expect(Set(lastLayer.animationKeys() ?? []) == [PaneCommitMotion.endOpacityKey],
                 "the last frame should carry only the render-server end opacity step: \(lastLayer.animationKeys() ?? [])")
         // One picture at each point: the content under the last frame has its new size, and in a see-through window the
-        // last frame's ground is clear, so that content's new text showed through its old text.
-        #expect(unzoom.picture.layer?.animation(forKey: PaneLastFrameView.coverKey) != nil,
+        // last frame's ground is clear, so that content's new text showed through its old text. The motion hides the
+        // giver's layer and gives it back with a step at the motion's end, on the render server.
+        let giver = try #require(unzoom.picture.layer, "SETUP: the content that gives the last frame has no layer")
+        #expect(giver.opacity == 0 && giver.animation(forKey: PaneCommitMotion.endOpacityKey) != nil,
                 "the content that gave the last frame shows under it while the last frame shows")
 
         let dim = try #require(Dim.dim(harness), "the frame that shows the unzoom shows no dim over the other panes")
@@ -142,7 +144,7 @@ extension PaneCommitMotionTests {
         #expect(Double(ticks) * Self.dt <= Self.unzoom.time + 2 * Self.dt,
                 "the unzoom's motion ended \(Double(ticks) * Self.dt) s after the frame that began it; an unzoom's time is \(Self.unzoom.time) s")
         #expect(Self.lastFrames(on: screen).isEmpty && last.superview == nil, "the frame that ends the motion still shows the pane's last frame")
-        #expect(unzoom.picture.layer?.animation(forKey: PaneLastFrameView.coverKey) == nil,
+        #expect(giver.opacity == 1 && giver.animation(forKey: PaneCommitMotion.endOpacityKey) == nil,
                 "the content that gave the last frame does not show again in the frame that takes the last frame away")
         #expect(layer.zPosition == 0, "after the motion's end the pane's layer is still above the others: \(layer.zPosition)")
         #expect(unzoom.picture.asked.count == 1, "the motion asked for the last frame on a frame: \(unzoom.picture.asked.count) times")
@@ -171,7 +173,8 @@ extension PaneCommitMotionTests {
         _ = harness.root.advanceFrame(Self.dt)
         let left = unzoom.host.subviews.filter { $0.identifier?.rawValue == PaneCommitMotion.lastFrameName }
         #expect(Self.lastFrames(on: screen).isEmpty && left.isEmpty, "the frame that shows the second act still shows the pane's old picture")
-        #expect(unzoom.picture.layer?.animation(forKey: PaneLastFrameView.coverKey) == nil,
+        let giver = try #require(unzoom.picture.layer, "SETUP: the content that gave the last frame has no layer")
+        #expect(giver.opacity == 1 && giver.animation(forKey: PaneCommitMotion.endOpacityKey) == nil,
                 "the frame that shows the second act hides the content that gave the old picture")
         #expect(Self.places(after, on: screen), "the frame that shows the second act does not have its panes at their places: \(Self.hosts(of: screen).mapValues(\.frame))")
         for _ in 0..<Commit.frames { _ = harness.root.advanceFrame(Self.dt) }
@@ -193,11 +196,4 @@ extension PaneCommitMotionTests {
         #expect((unzoom.host.layer?.zPosition ?? 0) == 0, "the pane's layer is above the others with no move")
         #expect(Dim.dim(harness) != nil, "the frame that shows the unzoom shows no dim over the other panes")
     }
-}
-
-extension PaneLastFrameView {
-    /// The key of the step that hid the content under an unzoom's last frame in an earlier design of the motion. The
-    /// motion now hides that content with its layer's opacity and an end step (`PaneCommitMotion.closeOver`), so no
-    /// animation has this key: the expectations that read it say what that design asked of the frame.
-    static let coverKey = "pane.commit.lastFrame.cover"
 }
