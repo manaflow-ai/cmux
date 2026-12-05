@@ -22,6 +22,7 @@ mod layout;
 mod live_code;
 mod local_server;
 mod machine_agent;
+mod feedback;
 mod menu;
 mod notification_banners;
 mod pairing;
@@ -64,6 +65,7 @@ pub(crate) use layout::LayoutMessages;
 pub(crate) use live_code::LiveCodeMessages;
 pub(crate) use local_server::LocalServerMessages;
 pub(crate) use machine_agent::MachineAgentMessages;
+pub(crate) use feedback::FeedbackMessages;
 pub(crate) use menu::MenuMessages;
 pub(crate) use notification_banners::NotificationBannersMessages;
 pub(crate) use pairing::PairingMessages;
@@ -169,6 +171,7 @@ pub(crate) struct Catalog {
     pub attach: AttachMessages,
     pub attention: AttentionMessages,
     pub notification_banners: NotificationBannersMessages,
+    pub feedback: FeedbackMessages,
     pub cli_connection: CliConnectionMessages,
     pub sidebar: SidebarMessages,
     pub agent_wrapper: AgentWrapperMessages,
@@ -233,6 +236,7 @@ static ENGLISH: Catalog = Catalog {
     attach: attach::ENGLISH,
     attention: attention::ENGLISH,
     notification_banners: notification_banners::ENGLISH,
+    feedback: feedback::ENGLISH,
     cli_connection: cli_connection::ENGLISH,
     sidebar: sidebar::ENGLISH,
 };
@@ -274,6 +278,7 @@ static JAPANESE: Catalog = Catalog {
     attach: attach::JAPANESE,
     attention: attention::JAPANESE,
     notification_banners: notification_banners::JAPANESE,
+    feedback: feedback::JAPANESE,
     cli_connection: cli_connection::JAPANESE,
     sidebar: sidebar::JAPANESE,
 };

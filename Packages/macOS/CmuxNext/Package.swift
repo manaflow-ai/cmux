@@ -698,8 +698,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
                 "CmuxNextCompat",
+                "CmuxNextControl",
                 "CmuxNextDesign",
                 "CmuxNextIcons",
+                "CmuxNextSettings",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
             ],
             resources: [
@@ -709,7 +711,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         .testTarget(
             name: "CmuxNextFeedbackTests",
-            dependencies: ["CmuxNextFeedback"],
+            dependencies: ["CmuxNextControl", "CmuxNextFeedback", "CmuxNextSettings"],
             swiftSettings: uiSwiftSettings
         ),
         // Stash (a native OneTab, cx-rws36): Save and Close, and the Stashed Tabs page's restore and delete, on this Mac's daemon.

@@ -1449,8 +1449,10 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextCompat",
+        "CmuxNextControl",
         "CmuxNextDesign",
-        "CmuxNextIcons"
+        "CmuxNextIcons",
+        "CmuxNextSettings"
       ],
       "packages": [
         "CmuxEgress"
@@ -1460,7 +1462,9 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextFeedbackTests",
       "targets": [
-        "CmuxNextFeedback"
+        "CmuxNextControl",
+        "CmuxNextFeedback",
+        "CmuxNextSettings"
       ],
       "packages": [],
       "reads": []
