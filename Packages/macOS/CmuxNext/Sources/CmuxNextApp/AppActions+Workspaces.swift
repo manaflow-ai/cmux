@@ -122,11 +122,12 @@ extension AppActions {
         return RefusalStrings.homeKeepsItsName
     }
 
-    /// The window whose sidebar lists `workspace`'s row: the window that owns it, else the active one.
+    /// The window whose sidebar lists `workspace`'s row: the window the person acts in (`actingWindow`), else the window that
+    /// owns it (a guest row the acting window's sidebar has not drawn yet hides no owner's row), else the active one.
     static func renameRowWindow(_ workspace: WorkspaceModel, _ services: AppServices) -> WindowController? {
         let windows = services.windows
-        let owner = windows.actingWindow(for: workspace.id).flatMap(windows.controller(for:))
-        return [owner, windows.active].compactMap { $0 }.first { $0.sidebar.model.workspace(SidebarWorkspaceID(workspace.id)) != nil }
+        let listing = [windows.actingWindow(for: workspace.id), windows.registry.owner(ofWorkspace: workspace.id)].compactMap { $0.flatMap(windows.controller(for:)) }
+        return (listing + [windows.active].compactMap { $0 }).first { $0.sidebar.model.workspace(SidebarWorkspaceID(workspace.id)) != nil }
     }
 
     /// New workspace (`WorkspaceSpawn` arguments: the New Tab page for a
