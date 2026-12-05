@@ -4,7 +4,9 @@ name: cmux-next media
 # a pull request on demand, posted in the `tour` part of the PR's status
 # comment (scripts/cmux-next/media/publish.py).
 # The tour builds the merge base and head as separate tagged dev apps on an
-# owned Mac's gui runner, launches each, drives them through the bundled cmux CLI
+# owned Mac's GUI session, which the CI controller grants (`cmux-mac` plus
+# `cmux-gui-ready`, CI v2 step 9, hq#49042: a console carrier with a granted
+# CuaDriver, one display job per GUI user session, never a whole Mac), launches each, drives them through the bundled cmux CLI
 # (scripts/cmux-next/media/tour.py), and captures every affected step. Path
 # mapping selects New Tab, agent-pane, or core interactions from the changed
 # files. Tours are data in scripts/cmux-next/media/tours.
@@ -148,6 +150,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/cmux_next_media_runner.py
+            scripts/ci/mac_grants.py
             scripts/ci/pr_runner_pool.py
             scripts/ci/github_spend.py
             scripts/ci/deadline_http.py
@@ -315,7 +318,9 @@ jobs:
             echo "held=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Pick an owned gui runner
+      # The tour's labels for the CI controller's grant (cmux_next_media_runner.py grant_runs_on()): no
+      # runner is picked here; the controller places it on a free GUI session.
+      - name: Ask for a GUI session grant
         id: pick
         if: ${{ steps.decide.outputs.wanted == 'true' && steps.hold.outputs.held != 'true' }}
         env:
@@ -338,20 +343,13 @@ jobs:
             force=(--force-mac)
           fi
           python3 scripts/ci/cmux_next_media_runner.py --same-repo "$SAME_REPO" \
-            --paths-file "$RUNNER_TEMP/changed-paths.txt" "${force[@]}" | tee "$RUNNER_TEMP/pick.txt"
-          # No Xcode has gui or session runners: a nightly fails loud with the operator command (a pull
-          # request's comment carries it as the reason, so its route still hands the tour off).
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] && grep -q '^runs_on=$' "$RUNNER_TEMP/pick.txt" \
-              && grep -q 'set-owned-slots.sh' "$RUNNER_TEMP/pick.txt"; then
-            echo "::error title=media tour::$(sed -n 's/^reason=//p' "$RUNNER_TEMP/pick.txt")"
-            exit 1
-          fi
+            --paths-file "$RUNNER_TEMP/changed-paths.txt" "${force[@]}"
 
   tour:
     name: Tour the app
     needs: route
     if: ${{ needs.route.outputs.runs_on != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.route.outputs.runs_on }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(needs.route.outputs.runs_on) }}
     # Cold, a tour builds base and head from scratch: the base alone took
     # 35 min to reach its web bundles (job 115856352658). A tour builds in the
     # slot it claims on the Mac, so it reuses that slot's warm DerivedData
