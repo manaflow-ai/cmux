@@ -154,8 +154,9 @@ public nonisolated struct KeyBindingDefaults {
     /// viewer's own Back / Forward and do nothing elsewhere (`BrowserChordTable.browserOnlyActions`).
     /// Opt-Cmd-[ / ] stay Previous / Next Space (``spaceAliases``).
     ///
-    /// Ctrl-- / Ctrl-Shift-- (VS Code's Go Back / Forward, the catalog keys before Opt-Cmd-, /
-    /// Opt-Cmd-.) stay everywhere but a focused terminal, where Ctrl-_ is readline/emacs undo.
+    /// Ctrl-- / Ctrl-Shift-- (VS Code's Go Back / Forward) are not among them either (Lawrence 2026-12-04:
+    /// "global focus history back and forth should not have ctrl +/- shortcuts"): they reach the focused
+    /// terminal, page or field. The list is empty; it stays the one home of a history alias.
     /// The catalog keys Opt-Cmd-, / Opt-Cmd-. run the titlebar's Back / Forward in every pane, a web
     /// page and a terminal included (Lawrence 2026-11-07: "we need a new shortcut for back and forth
     /// by default for top left one not browser one").

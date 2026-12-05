@@ -86,11 +86,12 @@ import Testing
         }
     }
 
-    /// Ctrl-- (VS Code's Go Back) still works outside a terminal. Cmd-[ / Cmd-] are no Go Back /
-    /// Go Forward keys any more (Lawrence 2026-12-02; cmux-action-catalog tests/history_keys.rs).
-    @Test func ctrlMinusStillGoesBackOutsideATerminal() throws {
+    /// Ctrl-- is never Go Back in a terminal (readline undo). Ctrl-- / Ctrl-Shift-- are no Go Back / Go
+    /// Forward keys anywhere since Lawrence 2026-12-04 ("global focus history back and forth should not have
+    /// ctrl +/- shortcuts"; cmux-action-catalog tests/history_keys.rs). This file asserts only what holds on
+    /// either app FFI pin; the pane-wide assertion comes with the re-pin (step B).
+    @Test func ctrlMinusNeverGoesBackInATerminal() throws {
         let ctrlMinus = try Self.key("\u{1F}", "-", [.control], 27)
-        #expect(Self.decision(ctrlMinus, in: 4).contains("focusHistoryBack"))
         #expect(!Self.decision(ctrlMinus, in: 2).contains("focusHistoryBack"), "Ctrl-- must stay readline undo in a terminal")
     }
 }

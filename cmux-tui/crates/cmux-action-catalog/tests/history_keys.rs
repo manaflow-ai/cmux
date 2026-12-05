@@ -6,9 +6,12 @@
 //! - Cmd-[ / Cmd-] never run them: Cmd-[ jumped to another workspace from a terminal or a chat
 //!   (7756faca26b, cx-442, 2026-10-11). The keys stay a web page's and the Markdown viewer's own
 //!   Back / Forward (Chrome and Safari's), which need that page to have the keyboard.
+//! - Ctrl-- / Ctrl-Shift-- (and Ctrl-= / Ctrl-Shift-=) are no history keys (Lawrence 2026-12-04:
+//!   "global focus history back and forth should not have ctrl +/- shortcuts"). No other default
+//!   takes them either: they go to the focused terminal, page or text field.
 //! - Opt-Cmd-[ / Opt-Cmd-] stay Previous / Next Space (spaces-overhaul-DESIGN.md "Keys"), so they
 //!   are not history keys too. In the code editor (Monaco) they are Fold / Unfold.
-use cmux_action_catalog::{Binding, CMD, OPT, actions, bindings, find};
+use cmux_action_catalog::{Binding, CMD, CTRL, OPT, SHIFT, actions, bindings, find};
 
 const HISTORY: &[&str] =
     &["focusHistoryBack", "focusHistoryForward", "focusHistoryLast", "focusHistoryBackSession"];
@@ -80,5 +83,16 @@ fn opt_cmd_brackets_stay_previous_and_next_space() {
             on_key.iter().all(|(id, _)| !HISTORY.contains(id)),
             "Opt-Cmd-{key} is {space}, so it is no history key: {on_key:?}"
         );
+    }
+}
+
+#[test]
+fn control_minus_and_equal_are_no_default_keys() {
+    for key in ["-", "=", "_", "+"] {
+        for modifiers in [CTRL, CTRL | SHIFT] {
+            let on_key = defaults_on(key, modifiers);
+            let shift = if modifiers & SHIFT != 0 { "Shift-" } else { "" };
+            assert!(on_key.is_empty(), "Ctrl-{shift}{key} is a default key: {on_key:?}");
+        }
     }
 }

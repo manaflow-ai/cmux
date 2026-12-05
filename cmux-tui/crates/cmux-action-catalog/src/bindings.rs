@@ -61,15 +61,15 @@ pub static PANE_FOCUS_ALIASES: &[Binding] = &[
     Binding { keys: &[Shortcut { key: "l", modifiers: CTRL | CMD }], command: "focusRight", argument: None, arguments: &[], when: None, source: "default" },
 ];
 
-/// Go Back / Go Forward's keys beside their catalog Opt-Cmd-, / Opt-Cmd-. (Lawrence 2026-12-02:
-/// "get rid of cmd[] shortcuts for navigating history, only allow cmd opt <>"). Cmd-[ / Cmd-] are
-/// not here: they are a web page's and the Markdown viewer's own Back / Forward, and do nothing
-/// elsewhere. Opt-Cmd-[ / ] are Previous / Next Space ([`SPACE_ALIASES`]).
+/// Go Back / Go Forward have only their catalog keys, Opt-Cmd-, / Opt-Cmd-. (Lawrence 2026-12-02:
+/// "get rid of cmd[] shortcuts for navigating history, only allow cmd opt <>"; 2026-12-04: "global
+/// focus history back and forth should not have ctrl +/- shortcuts"). Cmd-[ / Cmd-] are not here:
+/// they are a web page's and the Markdown viewer's own Back / Forward, and do nothing elsewhere.
+/// Ctrl-- / Ctrl-Shift-- are not here either: they go to the focused terminal, page or field.
+/// Opt-Cmd-[ / ] are Previous / Next Space ([`SPACE_ALIASES`]). The list stays (empty) so a
+/// history alias has one home, and the app's binding table keeps its shape.
 #[rustfmt::skip]
-pub static FOCUS_HISTORY_ALIASES: &[Binding] = &[
-    Binding { keys: &[Shortcut { key: "-", modifiers: CTRL }], command: "focusHistoryBack", argument: None, arguments: &[], when: Some("surfaceKind != terminal"), source: "default" },
-    Binding { keys: &[Shortcut { key: "-", modifiers: CTRL | SHIFT }], command: "focusHistoryForward", argument: None, arguments: &[], when: Some("surfaceKind != terminal"), source: "default" },
-];
+pub static FOCUS_HISTORY_ALIASES: &[Binding] = &[];
 
 #[rustfmt::skip]
 pub static ZOOM_ALIASES: &[Binding] = &[

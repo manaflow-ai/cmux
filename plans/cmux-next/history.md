@@ -121,14 +121,17 @@ one cursor.
 
 | Action (id kept as the cmux.json key) | Title | Default | Tier |
 | --- | --- | --- | --- |
-| `focusHistoryBack` | Go Back | Ctrl-- | 1 (navigation) |
-| `focusHistoryForward` | Go Forward | Ctrl-Shift-- | 1 |
+| `focusHistoryBack` | Go Back | Opt-Cmd-, | 1 (navigation) |
+| `focusHistoryForward` | Go Forward | Opt-Cmd-. | 1 |
 | `focusHistoryLast` | Go to Last Location | none | 1 |
 | `focusHistoryBackSession` | Go Back One Session | none | 1 (4.2d) |
 | `recentlyFocused` | Location History… | none | palette page |
 
-Chord choice. Ctrl-- and Ctrl-Shift-- follow the VS Code navigation pair,
-while Ctrl-Cmd arrows remain available for pane resize. Both keys run
+Chord choice (history; superseded 2026-12-04). Go Back / Go Forward first took Ctrl-- and
+Ctrl-Shift-- (the VS Code navigation pair); Lawrence removed them on 2026-12-04 ("global focus
+history back and forth should not have ctrl +/- shortcuts"), so those keys reach the focused
+terminal, page or field everywhere. The original rationale: Ctrl-- and Ctrl-Shift-- followed the
+VS Code navigation pair, while Ctrl-Cmd arrows remained available for pane resize. Both keys ran
 everywhere except a focused terminal (`when: surfaceKind != terminal`,
 KeyBindingDefaults.yieldsToTerminal), so Ctrl-_ (readline/emacs undo) and Ctrl--
 reach terminal programs (PANE-FOCUS-RESIZE-KEYS-AND-GHOSTTY-KEYBINDS amendment 3). Checked against macOS,
@@ -230,8 +233,8 @@ navigations. Back leaves the chat to what the tab showed before it (New
 Tab), else falls to the trail; with neither it is disabled.
 
 Every entry point runs the same two actions, `focusHistoryBack` and
-`focusHistoryForward`: the titlebar arrows, Opt-Cmd-, / Opt-Cmd-., Ctrl-- /
-Ctrl-Shift-- (a browser page keeps `browserBack` on Cmd-[), the
+`focusHistoryForward`: the titlebar arrows, Opt-Cmd-, / Opt-Cmd-. (a browser
+page keeps `browserBack` on Cmd-[), the
 mouse side buttons and a swipe over a page, and a page's own crumb ("<
 Discover"). The arrows are enabled exactly when one level has somewhere to
 go, and re-read on every page navigation, focus settle and top page
@@ -259,7 +262,7 @@ Rules:
 2. The filter is pure: `LocationTrail.back(isAvailable:)` gets `isAvailable && inScope(entry, current, scope)`.
    Property tests: an out-of-scope entry is never returned; changing scope never changes `entries`.
 3. One pair of actions for every entry point: `focusHistoryBack` / `focusHistoryForward` (titlebar
-   buttons, Ctrl-- / Ctrl-Shift--, palette, CLI `history back|forward`, MCP). No new bindings.
+   buttons, Opt-Cmd-, / Opt-Cmd-., palette, CLI `history back|forward`, MCP). No new bindings.
 4. Long press or right-click on a titlebar button lists the in-scope entries before (Back) or after
    (Forward) the cursor, newest nearest, with title and workspace; choosing one runs
    `history.goTo {index}` (new action, same execution path as Back, origin user).
@@ -315,7 +318,7 @@ direction `backSession`); the app binds what the table lists.
 
 | Old | New |
 | --- | --- |
-| `focusHistoryBack` / `Forward` "Focus Back/Forward", Cmd-[ / Cmd-], unbuilt | Go Back / Go Forward on the trail, Ctrl-- / Ctrl-Shift-- |
+| `focusHistoryBack` / `Forward` "Focus Back/Forward", Cmd-[ / Cmd-], unbuilt | Go Back / Go Forward on the trail, Opt-Cmd-, / Opt-Cmd-. (Ctrl-- / Ctrl-Shift-- until 2026-12-04) |
 | `focusHistoryLast` "Focus Last", unbuilt | Go to Last Location: toggles between the current and the previous entry (Alt-Tab for locations) |
 | `recentlyFocused` "Recently Focused…", unbuilt | Location History… (palette page of the trail) |
 | `recentlyClosed` "Recently Closed…", unavailable | Recently Closed… (palette page of the closed-items log) |
@@ -430,7 +433,7 @@ Page visits have exactly one writer. The steps, in order:
 
 ## 9. Status (2026-10-01)
 
-Built: the location trail with Go Back / Go Forward (Ctrl-- / Ctrl-Shift--)
+Built: the location trail with Go Back / Go Forward (then Ctrl-- / Ctrl-Shift--; Opt-Cmd-, / Opt-Cmd-. since 2026-11-07, the Ctrl keys gone 2026-12-04)
 and its app wiring test; Cmd-[ / Cmd-] only in browser contexts, consumed
 elsewhere (focus.md section 5); durable page visits per browser profile
 (a reload of a tab its connection found already there, or of a tab this
