@@ -171,6 +171,42 @@ import Testing
         #expect(bottom <= demo.fieldTop + 0.5, "the newest bubble (\(id)) ends at \(bottom), under the message box (top \(demo.fieldTop))")
     }
 
+    /// The clip's first and last frames: under "3 Replies", a Chief bubble ("Starting a new agent on it...") drew
+    /// under the message box. That message is a thread reply (optchat 61194, `reply_to` 61193): the Chief's turn
+    /// streamed it in the transcript, then posted it in the thread under the turn's key, and the stream's row stayed
+    /// in the transcript past its last row. With the thread closed, no transcript row shows the reply and no row
+    /// starts under the message box.
+    @Test func aStreamedReplyPostedInAThreadLeavesNoRowInTheTranscript() async throws {
+        let r = try await HomeChatRig(history: 6)
+        defer { r.stop() }
+        let ask = "\(HomeChatRig.tag) make one PR with everything and tell me what to verify"
+        await r.send(ask)
+        await HomeChatRig.until { [store = r.store] in
+            store.transcript(for: HomeChatRig.conversation).contains { $0.plainText == ask && $0.messageID != nil }
+        }
+        let root = try #require(r.store.transcript(for: HomeChatRig.conversation).first { $0.plainText == ask }?.messageID)
+        for _ in 0..<4 { r.frame() }
+        let words = "\(HomeChatRig.tag) Starting a new agent on it: it merges every open PR from your prompts into one draft PR."
+        let turn = IdempotencyKey("turn:optchat:61194:1")
+        r.delta(turn.rawValue, seq: 0, words)
+        for _ in 0..<4 { r.frame() }
+        #expect(r.bubbles().contains(words), "the turn streams in the transcript")
+        #expect(await r.post([.text(words)], key: turn, threadRoot: root))
+        for _ in 0..<8 { r.frame() }
+        let demo = try #require(r.view.controller.demo)
+        #expect(!demo.threadOpen)
+        #expect(r.view.controller.store?.state.ui.streams.isEmpty == true, "the turn's stream ended")
+        var stray: [String] = [], under: [String] = []
+        for case let cell as RowCell in demo.collection.visibleCells where !cell.isHidden && cell.alphaValue > 0 {
+            guard let spec = cell.spec, case let .part(p) = spec.kind else { continue }
+            let body = cell.convert(RowDraw.bodyRect(spec), to: demo)
+            if case let .text(t, _) = p.part, t == words { stray.append("\(spec.key) at y \(body.minY)") }
+            if body.minY >= demo.fieldTop { under.append("\(spec.key) at y \(body.minY)") }
+        }
+        #expect(stray.isEmpty, "the thread reply draws in the transcript: \(stray)")
+        #expect(under.isEmpty, "rows start under the message box (top \(demo.fieldTop)): \(under)")
+    }
+
     /// The pane as drawn, the transcript and then the open thread, into `.build/long-thread-root-shots/` (the
     /// before and after pictures of CMUX-2276: a fleet or GUI-host step returns them with `--artifact`).
     @Test func theTranscriptAndTheOpenThreadRenderToTheShots() async throws {
