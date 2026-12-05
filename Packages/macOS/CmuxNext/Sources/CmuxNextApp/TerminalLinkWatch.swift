@@ -30,12 +30,15 @@ final class TerminalLinkWatch {
     /// a reconnect never repeats an old view's folder onto a reused surface.
     private var directory: String?
     private var stopped = false
+    /// The terminal runs on this Mac, so this Mac's PTY table is its own.
+    private let local: Bool
 
     // cx-qxxu: released with its terminal, which Cmd-T's New Tab page can withdraw while its
     // action runs; a main-actor deinit's hop traps there (cx-t7hu).
     nonisolated deinit {}
 
-    init(store: DaemonStore, surface: SurfaceID, io: DaemonTerminalIO, session: TerminalSession) {
+    init(store: DaemonStore, surface: SurfaceID, io: DaemonTerminalIO, session: TerminalSession, local: Bool = false) {
+        self.local = local
         self.store = store
         self.surface = surface
         self.io = io
@@ -113,6 +116,9 @@ final class TerminalLinkWatch {
         let tab = store?.tab(surface: surface)
         let loss = (tab?.dead ?? false) ? Self.hostLoss(tab?.end) : nil
         session?.hostLossCause = loss == nil ? nil : tab?.end?.cause.map(Self.hostLossCause)
+        // This Mac ran out of PTYs: the notice in the terminal says how many of them cmux's terminals hold.
+        session?.noFreePtyCmuxTerminals = loss == .restartFailedNoFreeTerminal && local
+            ? store?.liveTabs.count(where: { $0.kind == .pty && !$0.dead }) : nil
         session?.hostLoss = loss
     }
 

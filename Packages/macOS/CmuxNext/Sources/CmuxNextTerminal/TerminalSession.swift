@@ -70,6 +70,13 @@ public final class TerminalSession {
         didSet { if hostLoss != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause) } }
     }
 
+    /// How many terminals cmux has open on this Mac, set by the App before ``hostLoss`` turns to
+    /// `.restartFailedNoFreeTerminal` for a terminal of this Mac (nil: another machine's), so the notice in the
+    /// terminal can say how much of the full PTY table is cmux's.
+    public var noFreePtyCmuxTerminals: Int? {
+        didSet { if noFreePtyCmuxTerminals != oldValue { view.noFreePtyCmuxTerminals = noFreePtyCmuxTerminals } }
+    }
+
     /// What the lost host left as evidence (who signalled it, whether it had
     /// panicked), shown after the reason. Set it before `hostLoss`.
     public var hostLossCause: TerminalHostLossCause? {
