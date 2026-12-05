@@ -116,6 +116,10 @@ public struct RootView: View {
     public var body: some View {
         ZStack {
             theme.colors.bg.color.ignoresSafeArea()
+            #if DEBUG
+            // `-cmux-scroll-edge-probe`: the scroll edge effects on screen, for UI tests.
+            if ScrollEdgeProbe.enabled { ScrollEdgeProbeAnchor().frame(width: 1, height: 1).accessibilityHidden(true) }
+            #endif
             if launchFinished {
                 Group {
                     switch destination {
@@ -556,6 +560,9 @@ public struct RootView: View {
             accountUserID = nil
         }
         store.resetForSignOut()
+        // Every Mac's sign-ins on this iPhone (their pages' web data) and every Mac's choice go.
+        // task-owner: one removal per sign-out; nothing waits on it
+        Task { await MacSignIns.shared.forgetAll() }
         // The chats loaded in this launch go too: the next background would save them again.
         AgentSessionDirectory.shared.removeAll()
         // A shared thumbnail cache can still hold this account's file

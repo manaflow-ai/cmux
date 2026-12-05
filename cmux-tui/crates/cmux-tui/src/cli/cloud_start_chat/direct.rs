@@ -967,6 +967,13 @@ pub(in crate::cli) fn run_if_requested(args: &[String]) -> Option<i32> {
     if Route::choose(&global, |key| std::env::var(key).ok()) != Route::Direct {
         return None;
     }
+    // Cloud v1 is off: Cloud is cloud-ts (2026-12-04).
+    if super::CLOUD_V1_OFF && verb == "resume-machine" {
+        eprintln!(
+            "cmux cloud resume-machine is not available: Cloud chats start from the chat composer"
+        );
+        return Some(1);
+    }
     let mut api = match Api::from_env(|key| std::env::var(key).ok()) {
         Ok(api) => api,
         Err(error) => return Some(super::super::wire::print_local_error(&error, global.output, 2)),

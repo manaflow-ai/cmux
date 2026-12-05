@@ -151,8 +151,8 @@ extension NewTabPage {
         // The page closes one frame after the new tab shows, so the frame that builds the
         // terminal surface does not also pay for the page (R81: 17.8 ms frames at 120 Hz).
         // A page beside a lone chat, the main pane: the pick takes the page's place, then the chat docks left and the
-        // pick's pane is the column on its right, as for a link (Leo 2026-10-30: "not to fucking open it up in the
-        // main fucking pane").
+        // pick's pane is the column on its right, as for a link (Leo 2026-10-30: "not to open it up in the
+        // main pane").
         let docksChat = !keep && !request.inPlace && Self.docksChat(pane) // the create buttons dock nothing either
         let close: @MainActor (SurfaceID) -> Void = { [weak pane] surface in
             guard !keep else { return }
@@ -164,7 +164,7 @@ extension NewTabPage {
         // `newTab.picksFollowLinks` off keeps it in the page's place, like a browser's new tab (Leo 2026-10-20), as do the page's create buttons (`inPlace`)
         // and a browser pick, a navigation (Lawrence 2026-11-11: `navigatesInPlace`; Option-Return's `beside` opens where links go).
         // A page in the chat dock, the main pane: the pick opens in the strip beside it, whatever else the dock
-        // holds (Leo 2026-10-30: "not to fucking open it up in the main fucking pane"). A setup action's `keep`
+        // holds (Leo 2026-10-30: "not to open it up in the main pane"). A setup action's `keep`
         // (Log In, Update, Open in Terminal) goes there too and leaves the page or chat in place.
         if ChatColumnPlacement.pagePick(from: pane) != nil,
            case .beside(let closesPage) = ChatColumnPlacement.DockPick.resolve(hasStrip: true, keep: keep) {

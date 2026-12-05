@@ -58,7 +58,7 @@ export function senderAbout(
 /// A sender's name as its line shows it beside its machine: a peer's chat comes named
 /// `<machine>/<name>` (acpmux hub/peers.rs), and the line names the machine after the name already,
 /// so the name drops that prefix: "merge-timeout · lane-vm-01", never "lane-vm-01/merge-timeout ·
-/// lane-vm-01" (Leo, 2026-11-02, on that line: "wtf these tool call spacing things are still weird").
+/// lane-vm-01" (Leo, 2026-11-02, on that line: "these tool call spacing things are still weird").
 export function senderLabel(name: string, host: string | undefined): string {
   const prefix = host ? `${host}/` : "";
   return prefix && name.toLowerCase().startsWith(prefix.toLowerCase()) && name.length > prefix.length

@@ -37,7 +37,7 @@ pub const LAUNCH_ACTIVATION_PROTOCOL_VERSION: u16 = 4;
 /// protocol bump would turn the feature off for every peer still on this version, and refuse PTY
 /// custody outright, so an update would drop the live sessions it should adopt (hq RFD draft
 /// `compat-rules-capabilities`, rules 2 and 7; Leo, 2026-11-29: "ok well we need to add better
-/// gracefulness for all our various version changes like how rex laid out their designs and shit").
+/// gracefulness for all our various version changes like how rex laid out their designs and stuff").
 pub const TERMINAL_METADATA_PROTOCOL_VERSION: u16 = 4;
 /// Receipted input (`InputAck`) and a nonzero input `request_id`.
 pub const INPUT_ACK_PROTOCOL_VERSION: u16 = 4;

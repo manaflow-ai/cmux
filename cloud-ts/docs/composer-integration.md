@@ -305,6 +305,14 @@ acpmux's socket themselves. No Rust changed.
 | `cloud_policy` | `here`, `auto`, `cloud` | The chat's placement policy. |
 | `cloud_github` | `status`, `connect`, `carry`, `forget`, `device` | The GitHub card's calls. |
 | `cloud_environment`, `cloud_snapshot`, `cloud_repo`, `cloud_env` | an id, an id, `owner/name`, a JSON object | Picks of the start, before the first prompt. |
+| `cloud_machine` | `<machine id>` or `<machine id>:/folder` | A pick of the start: the chat runs on that machine of the person's (woken first if it sleeps), in that folder on it. With a folder, nothing of this computer is brought. |
+| `cloud_machines` | `list`, `resume:<id>`, `pause:<id>`, `delete:<id>` | The composer's machine list and the chat menu's Resume, Pause and Delete Machine. The answer's `_meta["cmux.cloud"].machines.machines` is the list after the action: `{id, name, stage, size: {cpu, memoryMb, diskMb}, folders}` in the stages cmux's list draws. A chat started in no folder is told the list unasked, as it is told the repository picker. |
+
+The page answers its own `cloudMachine.*` host calls from these while Cloud v2 is on
+(`webviews/src/agent-session/acpmux/cloudV2Machines.ts`), so the machine list, the machine card and the chat
+menu are the ones the current Cloud has. A file attached to a prompt is a link to a path on this computer; the
+bridge reads it (5 MB a file, 16 MB a prompt) and sends it as a file part. A file that is not text reaches a
+harness only when it takes embedded context; the machine does not yet write an attachment to its disk.
 
 A move answers at once and runs on. `_meta["cmux.cloud"].move` is `{ state: "moving" | "returning" | "done" |
 "failed", to, code, message, files, backupRef, skipped }`; `moved` is `{ chatId, local, place, policy }`.

@@ -112,7 +112,7 @@ Tests: `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PaneCloseMotionTests.swif
 
 - A column's only pane leaves with its column in the key's turn too (Leo 2026-10-25: "it's weird
   how closing the right pane seems be like... waiting for the right tab's closing animation to PLAY
-  before closing...? we should never block shit on the tab animation"). It used to wait for the
+  before closing...? we should never block stuff on the tab animation"). It used to wait for the
   daemon's tree, so the emptied column showed its strip's tab close (`ui.animations.newTab`, on by
   default since) before it left. `LayoutModel.removingColumn(at:from:)` shows the columns as
   cmux-tui leaves them (`project_layout_columns`: a lone column is the screen's tree, a lone pinned

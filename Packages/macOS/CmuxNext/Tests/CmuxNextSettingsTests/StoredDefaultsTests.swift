@@ -216,7 +216,7 @@ import Testing
         #expect(try await settings.file.value(at: ChromeStyleSetting.configPath) == .string("flat-sidebar-line"))
     }
 
-    /// The toggle `updates.automatic` replaced (Leo 2026-11-22: "maybe too many settings and bullshit that
+    /// The toggle `updates.automatic` replaced (Leo 2026-11-22: "maybe too many settings and nonsense that
     /// can be consolidated"); files written before still carry it, and it still answers for the choice.
     static let oldDownloadPath = ["updates", "downloadAutomatically"]
 
