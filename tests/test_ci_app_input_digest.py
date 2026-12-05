@@ -17,7 +17,7 @@ ENV = git_fixture_env.fixture_env({**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AU
 BASE = {
     ".github/workflows/nightly.yml": "run: scripts/ci/nightly-steps/a.sh\nrun: scripts/ci/helper.py\n",
     "scripts/ci/nightly-steps/a.sh": "echo a\n",
-    "scripts/ci/helper.py": "import other_helper.py\n",
+    "scripts/ci/helper.py": "import other_helper\n",
     "scripts/ci/other_helper.py": "x\n",
     "scripts/ci/unrelated.py": "u\n",
     ".github/workflows/lint.yml": "l\n",
@@ -75,13 +75,66 @@ class DigestTest(unittest.TestCase):
         for rel in ("docs/guide.md", "tests/test_x.py", "web/page.tsx", "README.md",
                     ".github/workflows/lint.yml", "scripts/ci/unrelated.py"):
             with self.subTest(rel):
-                self.assertSame({rel: f"edit {self.n}\n"})
+                self.assertSame({rel: f"# edit {self.n}\n"})
 
     def test_inputs_change_digest(self):
         for rel in ("Sources/App.swift", "cmux-tui/src/main.rs", ".github/workflows/nightly.yml",
                     "scripts/ci/nightly-steps/a.sh", "scripts/ci/helper.py", "scripts/ci/other_helper.py"):
             with self.subTest(rel):
-                self.assertChanged({rel: f"edit {self.n}\n"})
+                self.assertChanged({rel: f"# edit {self.n}\n"})
+
+    def test_bundled_prose_and_checkout_attributes_are_inputs(self):
+        for rel in ("THIRD_PARTY_LICENSES.md", ".gitattributes",
+                    "skills/cmux-computer-use/AGENTS.md",
+                    "skills/cmux-computer-use/CLAUDE.md",
+                    "scripts/ci/.gitattributes",
+                    "web/data/model-catalog/snapshot.json",
+                    "web/services/upstreamError.ts"):
+            with self.subTest(rel):
+                self.assertChanged({rel: "# changed\n"})
+        self.assertSame({"skills/other/AGENTS.md": "# unrelated\n"})
+
+    def test_transitive_script_and_python_package_imports(self):
+        self.change({
+            "scripts/ci/nightly-steps/a.sh": "bash scripts/cmux-next/bridge.sh\n",
+            "scripts/cmux-next/bridge.sh": "python3 scripts/ci/entry.py\n",
+            "scripts/ci/entry.py": "from localpkg import inner\n",
+            "scripts/ci/localpkg/__init__.py": "# package\n",
+            "scripts/ci/localpkg/inner.py": "value = 1\n",
+            "scripts/ci/localpkg/unused.py": "value = 1\n",
+        })
+        self.assertChanged({"scripts/ci/localpkg/__init__.py": "# initializer\n"})
+        self.assertChanged({"scripts/ci/localpkg/inner.py": "value = 2\n"})
+        self.assertSame({"scripts/ci/localpkg/unused.py": "value = 2\n"})
+        self.assertSame({"scripts/ci/unrelated.py": "# unrelated\n"})
+
+    def test_unavailable_closure_blob_cannot_return_digest(self):
+        oid = self.git("rev-parse", "HEAD:scripts/ci/helper.py")
+        (self.repo / ".git" / "objects" / oid[:2] / oid[2:]).unlink()
+        result = subprocess.run([sys.executable, "-I", str(SCRIPT)], cwd=self.repo, env=ENV,
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("unavailable CI input blob", result.stderr)
+
+    def test_failed_blob_session_allows_next_read(self):
+        self.change({"scripts/ci/large.py": "#" * 2_000_001})
+        large = self.git("rev-parse", "HEAD:scripts/ci/large.py")
+        small = self.git("rev-parse", "HEAD:scripts/ci/helper.py")
+        program = """
+import runpy
+import sys
+read = runpy.run_path(sys.argv[1])["read_blob"]
+try:
+    read(sys.argv[2])
+except ValueError as e:
+    assert "exceeds closure scan limit" in str(e), e
+else:
+    raise AssertionError("oversized blob accepted")
+assert read(sys.argv[3]) == b"import other_helper\\n"
+"""
+        subprocess.run([sys.executable, "-I", "-c", program, str(SCRIPT), large, small],
+                       cwd=self.repo, env=ENV, check=True, capture_output=True, timeout=30)
 
     def test_new_unknown_path_is_an_input(self):
         self.assertChanged({"Newdir/thing.bin": "x\n"})
