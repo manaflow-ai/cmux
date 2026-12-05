@@ -12,6 +12,7 @@
 /// The list is what the bridge tells a chat in no folder unasked (as the repository picker is read,
 /// cloudV2GitHub.ts): opening a menu has no press to spend on an ask. An action is a press, and asks.
 /// Off (no `cloud-v2` harness), every call goes to the app as before.
+import { isCloudChatFolder } from "./folderlessCloud";
 import type { CloudFolder } from "./sourcePickerModel";
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -86,7 +87,7 @@ export function cloudV2MachineFolders(
   return machines
     .filter((machine) => machine.stage !== "failed")
     .flatMap((machine) =>
-      machine.folders.map((path) => ({
+      machine.folders.filter(offered).map((path) => ({
         id: path,
         label: label(path),
         peer: rowId(machine.id),
@@ -94,6 +95,13 @@ export function cloudV2MachineFolders(
         stage: machine.stage,
       })),
     );
+}
+
+/// A folder on a machine worth offering: never a folderless chat's own fresh folder (`~/chats/<chat>`), nor
+/// a folder of this Mac brought for one chat (`~/chats/folders/<id>/<name>`: a projected one is served from this
+/// Mac for that chat alone, and the Mac's own folder is the pick for another).
+function offered(path: string): boolean {
+  return !isCloudChatFolder(path) && !/\/chats\/folders\//.test(path);
 }
 
 /// The machine a new Cloud v2 chat starts on, picked in the machine list, and the folder on it if one was picked.

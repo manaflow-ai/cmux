@@ -119,7 +119,12 @@ test("Resume, Pause and Delete of a v2 machine ask the bridge; Delete asks the p
 
 test("Add project's Folder on a Cloud machine lists each v2 machine's folders under its row", () => {
   const rows = cloudV2MachineRows(
-    meta([paint, { ...sleeper, folders: ["/srv/app"] }, { ...sleeper, id: "m_3", stage: "failed", folders: ["/x"] }]),
+    meta([
+      // A folderless chat's own folder and a folder brought from this Mac are no projects of the machine.
+      { ...paint, folders: ["/home/ubuntu/chats/chat_1", "/home/ubuntu/paint", "/home/ubuntu/chats/folders/s_1/hq"] },
+      { ...sleeper, folders: ["/srv/app"] },
+      { ...sleeper, id: "m_3", stage: "failed", folders: ["/x"] },
+    ]),
   )!;
   expect(
     cloudV2MachineFolders(
