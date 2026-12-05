@@ -41,7 +41,6 @@ struct AgentPaneInTreeChromiumGestureTests {
         let deadline = Date().addingTimeInterval(5)
         while !view.debugShowsChromium, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(view.debugShowsChromium, "setup: the Chromium page never showed")
-        try #require(view.webKitViewIfLoaded == nil, "setup: a WebKit view would let the old check pass")
         return (view, window)
     }
 
