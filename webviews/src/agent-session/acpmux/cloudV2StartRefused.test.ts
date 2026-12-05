@@ -160,6 +160,8 @@ test("once a model is connected the late card is a plain Retry, and still draws 
   const connected = cloudV2RefusedConnected(refused)!;
   expect(connected).toMatchObject({ state: "failed", code: "cloud_start_failed", task: "Reply READY" });
   expect(connected.cloudSetup).toBeUndefined();
+  // v15: the card read "The Cloud machine didn't start. Try again." although nothing had failed.
+  expect(connected.message).toBe("Claude is connected. Retry to start this chat in Cloud.");
   expect(cloudStartWayOn(connected)).toEqual(["retry", "run-here"]);
   // The bridge still says the first refusal on the chat: the card stays in place of its words.
   const summary = { harness: "cloud-v2", cloudV2: { refusal: SETUP } };
