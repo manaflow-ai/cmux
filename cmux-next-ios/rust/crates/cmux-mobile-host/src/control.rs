@@ -34,6 +34,13 @@
 //!   look (window style, glass, fonts, chat colors), the whole state each time it changes
 //!   (`appearance.rs`).
 //!
+//! - `{"type":"going_offline","reason":"quit|sleep|connections_off|signed_out"}`: the app is
+//!   about to let hostd go for that reason (cmux quits, the Mac goes to sleep, the person turned
+//!   iPhone connections off, or signed out). hostd says so on its signaling socket and answers
+//!   `went_offline` once the service kept it (or could not), within [`crate::host::OFFLINE_WAIT`],
+//!   so phones say why this Mac is offline (cmux-next-ios/PROTOCOL.md "Why a Mac is offline"). After
+//!   `sleep` the socket sends no application ping; a wake (`network_changed`) opens a new one.
+//!
 //! End of stdin means the app is gone: the process exits.
 //!
 //! stdout carries one JSON event per line for the app (logs go to stderr);
@@ -119,6 +126,47 @@ pub type AcpmuxEndpoint = Option<(String, Option<String>)>;
 
 static ENABLED: OnceLock<bool> = OnceLock::new();
 static DROPS: OnceLock<broadcast::Sender<String>> = OnceLock::new();
+/// `going_offline` lines on their way to the host loop (`host::run`).
+static OFFLINE: OnceLock<broadcast::Sender<OfflineReason>> = OnceLock::new();
+
+/// Why the app lets hostd go (`going_offline`, cmux-next-ios/PROTOCOL.md "Why a Mac is offline").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OfflineReason {
+    /// cmux quits.
+    Quit,
+    /// The Mac goes to sleep: the signaling socket stays half open while it sleeps.
+    Sleep,
+    /// The person turned Settings > Mobile > Allow iPhone Connections off.
+    ConnectionsOff,
+    /// The person signs out of cmux on this Mac.
+    SignedOut,
+}
+
+impl OfflineReason {
+    /// The word on the signaling socket ([`cmux_mobile_link::signaling::OFFLINE_REASONS`]).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Quit => "quit",
+            Self::Sleep => "sleep",
+            Self::ConnectionsOff => "connections_off",
+            Self::SignedOut => "signed_out",
+        }
+    }
+}
+
+/// The host loop's `going_offline` requests (`host::run` subscribes once, at its start).
+pub fn going_offline_requests() -> broadcast::Receiver<OfflineReason> {
+    OFFLINE.get_or_init(|| broadcast::channel(8).0).subscribe()
+}
+
+/// The app's `going_offline`: to the host loop, which says it on the signaling socket and answers
+/// `went_offline`; with no host loop running yet (no socket to say it on), `went_offline` at once.
+pub fn going_offline(reason: OfflineReason) {
+    if OFFLINE.get_or_init(|| broadcast::channel(8).0).send(reason).is_err() {
+        emit(&Event::WentOffline { reason, noted: false });
+    }
+}
 static PHONE_CREDENTIALS: std::sync::Mutex<Option<std::collections::HashMap<String, Secret>>> =
     std::sync::Mutex::new(None);
 
@@ -335,6 +383,11 @@ pub enum Inbound {
         request: u64,
         reason: String,
     },
+    /// The app is about to let hostd go for `reason` (cmux-next-ios/PROTOCOL.md "Why a Mac is
+    /// offline"); answered with `went_offline`.
+    GoingOffline {
+        reason: OfflineReason,
+    },
 }
 
 impl Inbound {
@@ -463,6 +516,13 @@ pub enum Event {
         session_id: String,
         allowed: bool,
         reason: String,
+    },
+    /// The answer to `going_offline`: `noted` when the service kept the reason (phones see it once
+    /// the socket closes, at once for `sleep`); false when hostd had no socket, the service is
+    /// older or did not answer within [`crate::host::OFFLINE_WAIT`]. The app may let hostd go now.
+    WentOffline {
+        reason: OfflineReason,
+        noted: bool,
     },
 }
 
@@ -613,6 +673,7 @@ pub fn spawn_stdin_reader() -> Supplied {
                 Some(Inbound::SiteDataFailed { request, reason }) => {
                     crate::site_data::answer(request, Err(reason));
                 }
+                Some(Inbound::GoingOffline { reason }) => going_offline(reason),
                 None => tracing::warn!("ignoring an unknown control line"),
             }
         }
@@ -763,6 +824,22 @@ mod tests {
             Some(Inbound::BrowserGone { tab: "s4".into() })
         );
         assert_eq!(Inbound::parse(r#"{"type":"network_changed"}"#), Some(Inbound::NetworkChanged));
+        for (word, reason) in [
+            ("quit", OfflineReason::Quit),
+            ("sleep", OfflineReason::Sleep),
+            ("connections_off", OfflineReason::ConnectionsOff),
+            ("signed_out", OfflineReason::SignedOut),
+        ] {
+            assert_eq!(
+                Inbound::parse(&format!(r#"{{"type":"going_offline","reason":"{word}"}}"#)),
+                Some(Inbound::GoingOffline { reason })
+            );
+            // The word hostd says on the socket is the word the service keeps.
+            assert_eq!(reason.as_str(), word);
+            assert!(cmux_mobile_link::signaling::OFFLINE_REASONS.contains(&word));
+        }
+        assert_eq!(Inbound::parse(r#"{"type":"going_offline","reason":"lunch"}"#), None);
+        assert_eq!(Inbound::parse(r#"{"type":"going_offline"}"#), None);
         assert_eq!(
             Inbound::parse(
                 r#"{"type":"cloud_links","request":7,"links":[{"machine_id":"m","team_id":"t","name":"Cloud","socket":"/tmp/s","owner":true}]}"#
@@ -871,6 +948,11 @@ mod tests {
             r#"{"type":"phone_up","session_id":"s","phone_device_id":"p","transport":"wireguard","path":"turn-tls"}"#
         );
         assert_eq!(serde_json::to_string(&Event::NeedToken).unwrap(), r#"{"type":"need_token"}"#);
+        assert_eq!(
+            serde_json::to_string(&Event::WentOffline { reason: OfflineReason::ConnectionsOff, noted: true })
+                .unwrap(),
+            r#"{"type":"went_offline","reason":"connections_off","noted":true}"#
+        );
         let request = |registered_at_ms| Event::PairRequest {
             phone_device_id: "p".into(),
             name: "n".into(),

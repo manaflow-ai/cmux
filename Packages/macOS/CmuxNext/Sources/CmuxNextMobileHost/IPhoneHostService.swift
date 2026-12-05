@@ -191,8 +191,8 @@ public final class IPhoneHostService {
     /// This Mac's theme and wallpaper for the phones (`followAppearance(of:)`).
     @ObservationIgnored var followingAppearance: Task<Void, Never>?
     @ObservationIgnored private var pairingWatch: Task<Void, Never>?
-    /// App-lifetime wake observer; released on stop or deinit.
-    @ObservationIgnored private var wakeObserver: MainActorObservation?
+    /// App-lifetime sleep and wake observers (``IPhoneHostOffline/observePower(_:_:)``); released on stop or deinit.
+    @ObservationIgnored private var powerObservers: [MainActorObservation] = []
     /// The one reconcile in flight; each waits for the previous one.
     @ObservationIgnored private var applying: Task<Void, Never>?
     @ObservationIgnored private var watching: Task<Void, Never>?
@@ -245,8 +245,8 @@ public final class IPhoneHostService {
     @ObservationIgnored private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.iphone")
 
     /// A host that runs nothing until it is wired and an account with the setting on arrives.
-    /// `appearance`: the scope whose theme and wallpaper the phones get (the app's; ask-87d30da8e5).
-    public init(loginKeychain: LoginKeychain, pairedStore: MobileHostPairedStore? = nil, appearance: ThemeScope? = nil) {
+    /// `appearance`: the scope whose theme and wallpaper the phones get (the app's; ask-87d30da8e5); `workspace`: where the Mac's sleep and wake are posted.
+    public init(loginKeychain: LoginKeychain, pairedStore: MobileHostPairedStore? = nil, appearance: ThemeScope? = nil, workspace: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         self.loginKeychain = loginKeychain
         let pairedStore = pairedStore ?? MobileHostPairedStore(loginKeychain: loginKeychain)
         self.pairedStore = pairedStore
@@ -259,11 +259,11 @@ public final class IPhoneHostService {
                 answerHeldPairRequests()
             }
         }
-        wakeObserver = MainActorObservation(NSWorkspace.didWakeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
+        powerObservers = IPhoneHostOffline.observePower(workspace) { [weak self] asleep in
             guard let self, allowed, account != nil, !removed else { return }
             let supervisor = supervisor
-            // task-owner: one control-line write per wake; ends after the actor hop.
-            Task { await supervisor.networkChanged() }
+            // task-owner: one control line per sleep or wake; a sleep's answer waits at most MobileHostSupervisor.offlineWait.
+            Task { if asleep { await supervisor.goingOffline(.sleep) } else { await supervisor.networkChanged() } }
         }
         let states = supervisor.states
         // task-owner: lives as long as the app; follows the supervisor's state stream
@@ -484,7 +484,7 @@ public final class IPhoneHostService {
 
     /// hostd reported the removal: remember it (across relaunches) and forget the device id.
     private func recordRemoval() {
-        if let dependencies, let key = running, let owner = Self.owner(of: key),
+        if let dependencies, let key = running, let owner = IPhoneHostOffline.owner(of: key),
            let stopped = state.stoppedDevice, stopped.owner != owner {
             // An older account's hostd, still running after a switch, was removed: that account's id
             // goes (only that exact id), and this account's own start and keep-awake carry on.
@@ -495,7 +495,7 @@ public final class IPhoneHostService {
         }
         removed = true
         setKeepAwake(false)
-        guard let dependencies, let key = running, let owner = Self.owner(of: key) else { return }
+        guard let dependencies, let key = running, let owner = IPhoneHostOffline.owner(of: key) else { return }
         resolvedDevice = nil
         do {
             try MobileHostRemovalMarker(directory: dependencies.stateDirectory)
@@ -508,7 +508,7 @@ public final class IPhoneHostService {
     /// The service refused this account's device id (another account registered it, say an id an
     /// older build kept for whoever signed in first): forget it and start hostd with a new one.
     private func renewDeviceID() {
-        guard let dependencies, let key = running, let owner = Self.owner(of: key) else { return }
+        guard let dependencies, let key = running, let owner = IPhoneHostOffline.owner(of: key) else { return }
         // An older account's hostd, still running after a switch, was refused with this account's
         // token: that says nothing about this account's id. This account's own start follows.
         guard let refused = state.stoppedDevice, refused.owner == owner else { return }
@@ -532,11 +532,6 @@ public final class IPhoneHostService {
             self.running = nil
             self.reconcile()
         }
-    }
-
-    /// The account (Stack user id) of a running key (`<user> NUL <team>`).
-    static func owner(of key: String) -> String? {
-        key.split(separator: "\u{0}", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The person allowed iPhone connections again after a removal (Settings > Mobile >
@@ -570,10 +565,13 @@ public final class IPhoneHostService {
         refreshPhones()
     }
 
+    /// The decided quit: phones hear that cmux is not open (bounded by ``MobileHostSupervisor/offlineWait``); ``stop()`` follows.
+    public func quitting() async { await supervisor.goingOffline(.quit) }
+
     /// App quit: hostd ends with the app (closing its stdin ends it too). Called only from
     /// `applicationWillTerminate`; the quit awaited the paired list's saves before it (``pairedSavesDrained()``).
     public func stop() {
-        wakeObserver = nil
+        powerObservers = []
         setKeepAwake(false)
         running = nil
         following?.cancel()
@@ -654,6 +652,7 @@ public final class IPhoneHostService {
         guard key != running || (key == nil && waitingOnIdentity) else { return }
         identityRetry?.cancel()
         identityRetry = nil
+        let farewell = IPhoneHostOffline.farewell(running: running, allowed: allowed, account: account) // said before hostd stops or is replaced
         running = key
         hostIdle = false
         updateKeepAwake()
@@ -668,6 +667,7 @@ public final class IPhoneHostService {
         // task-owner: stored in `applying`; each reconcile awaits the one before it
         applying = Task { [weak self, logger, loginKeychain] in
             await previous?.value
+            if let farewell { await supervisor.goingOffline(farewell) }
             guard let want, let dependencies else {
                 await supervisor.stop(phase: .off)
                 if allowed, self?.account == nil { await supervisor.show(.unavailable(IPhoneHostStrings.signedOut)) }
