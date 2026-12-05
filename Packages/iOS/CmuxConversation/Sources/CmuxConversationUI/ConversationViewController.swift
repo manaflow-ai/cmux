@@ -648,8 +648,14 @@ public final class ConversationViewController: UIViewController {
         if old.top != top { layout.invalidateLayout() }
         let offsetBefore = collectionView.contentOffset.y
         defer { decelerationFill.contentShifted(by: collectionView.contentOffset.y - offsetBefore) }
-        if !collectionView.isTracking, hasPositionedInitially {
-            if isPinnedToBottom {
+        // The keyboard's own hide after a finger let go of it (a flick down the transcript, or a
+        // release partway): UIKit starts that animation before it ends the pan, so the transcript
+        // still reads as tracking in this pass, yet the finger no longer moves the keyboard. The
+        // content rides the composer in that animation, from where the finger left it (as the
+        // agent chat's `ChatKeyboardDock` does); a drag's own frames come with no animation.
+        let keyboardLetGo = collectionView.isTracking && UIView.inheritedAnimationDuration > 0 && bottom != old.bottom
+        if !collectionView.isTracking || keyboardLetGo, hasPositionedInitially {
+            if isPinnedToBottom, !keyboardLetGo {
                 // Inside the keyboard's animation, so the newest message
                 // rides the keyboard with the composer, frame by frame.
                 collectionView.contentOffset = bottomOffset

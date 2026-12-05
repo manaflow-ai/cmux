@@ -1533,8 +1533,9 @@ export async function waitForSpareReady(api: Api, machine: string, budgetMs = 12
  * The app's machine choice for a Cloud chat (`cmux link start-chat plan`, cmux-tui start_chat_cli/pick.rs), asked as
  * a person's second chat from the same Mac workspace is. Leo: "then you have your claude or chatgpt or gemini go on
  * there. and then new chats the user starts would use that existing login": the first chat, with no machine yet, gets a
- * new one (`machine: null`); the second chat reuses that machine, the one holding the login, as the App lists it
- * (theirs, running, connected), never a new one per chat; a retry of the first chat's own send keeps its machine. The
+ * new one (`machine: null`); the second chat gets its own new machine even with the first listed (theirs, running,
+ * connected): since #68875 (Leo, 2026-11-29: "never reuse any machines ... always make new ones") a new send never reuses
+ * one, and the login follows through the credential copy; a retry of the first chat's own send keeps its machine. The
  * plan runs on a ledger of its own, sends no credential and so asks the platform nothing.
  */
 export async function secondChatPlan(cmux: string, account: string, first: { id: string; title: string }): Promise<string> {
@@ -1566,8 +1567,8 @@ export async function secondChatPlan(cmux: string, account: string, first: { id:
     const retry = await plan(firstKey, [listed]);
     if (retry.machine !== first.id) throw new Error(`a retry of the first chat's send went to ${retry.machine ?? "a new machine"}, not its own ${first.id}`);
     const two = await plan(secondKey, [listed]);
-    if (two.machine !== first.id) throw new Error(`the second chat went to ${two.machine ?? `a new machine (${two.new_name ?? "unnamed"})`}, not the machine holding the login ${first.id}`);
-    return `second chat: the same machine ${first.id}, which holds the login; a retry of the first send keeps ${first.id}`;
+    if (two.machine !== null) throw new Error(`the second chat reused ${two.machine}; a new chat makes its own machine (pick.rs, #68875)`);
+    return `second chat: a new machine (${two.new_name ?? "unnamed"}), never ${first.id}; a retry of the first send keeps ${first.id}`;
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
   }
@@ -9779,11 +9780,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     J.skip("handoff (agent move)", "headless agent move requires a local session daemon socket; the Cloud guest session has no local source socket");
 
     // The person's second chat from the same Mac workspace reuses the machine that holds their login.
-    if (cmux) await J.step("second chat reuses the signed-in VM", async () => {
+    if (cmux) await J.step("second chat makes its own VM", async () => {
       const value = await secondChatPlan(cmux, `${user.id ?? user.user?.id ?? "user"}/`, { id: created.id, title: String(created.name ?? created.title ?? created.id) });
       return { value: null, detail: value };
     }).catch(() => undefined);
-    else J.skip("second chat reuses the signed-in VM", "--cmux is required for the app's start-chat plan");
+    else J.skip("second chat makes its own VM", "--cmux is required for the app's start-chat plan");
     // --idle-pause SECONDS: the pause a person never asks for. The machine's idle policy is set short, nothing is sent,
     // and the platform must pause it on its own from the VM's activity reports (team policy cloud.idlePause); then
     // the person's next message, with no start asked, must wake it and get a reply.
