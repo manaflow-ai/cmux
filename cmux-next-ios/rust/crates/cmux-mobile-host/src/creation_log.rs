@@ -82,11 +82,12 @@ fn error_of(answer: &Value) -> (String, String) {
 }
 
 fn bounded(reason: String) -> String {
-    let reason = reason.replace(['\n', '\r'], " ");
-    match reason.char_indices().nth(MAX_REASON) {
-        Some((cut, _)) => format!("{}…", &reason[..cut]),
-        None => reason,
+    let mut line: String =
+        reason.chars().take(MAX_REASON).map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+    if reason.chars().nth(MAX_REASON).is_some() {
+        line.push('…');
     }
+    line
 }
 
 /// hostd refused `request` with `answer` (its refusal line): logged for every command.
