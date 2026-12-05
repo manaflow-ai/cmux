@@ -93,6 +93,7 @@ SWIFT_INPUTS = (
     "scripts/cmux-next/check-release-compile.sh", "scripts/cmux-next/lib/*", "scripts/ci/xcode-pins.txt",
     "scripts/select-ci-xcode.sh", "scripts/ci/nightly_pr_build.py", "scripts/ci/job_input_fingerprint.py",
     "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/swiftpm-binary-module-guard.sh",
+    "scripts/ci/lib/compile-output-cache.sh", "scripts/ci/timeout.sh",
     "scripts/ci/cmux_next_route.py", WORKFLOW,
 )
 
