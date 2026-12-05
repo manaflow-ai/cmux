@@ -1,9 +1,9 @@
 // The composer card and the permission cards draw one quiet hairline and no glass (hq#1957, the
 // border hunt). #20303 gave the card an inset text-color rim that ignored appearance.borders = none,
 // and the permission cards a .5px border:
-//   - each keeps one thin Liquid Glass-like rim (Leo: don't strip it to zero): the composer card's
-//     resting edge is the --acpmux-composer-edge hairline (one inset layer), a permission card's a
-//     .5px border (no inset layer);
+//   - the composer card is borderless by default (#60450): no inset ring, its depth instead; under
+//     Increase Contrast its resting edge is the --acpmux-composer-edge hairline (one inset layer). A
+//     permission card keeps a .5px border (no inset layer);
 //   - under appearance.borders = none (`data-borders="none"` on the root) neither surface draws
 //     a visible edge at rest: every inset layer and border is clear.
 // Their drop shadows are the shared elevation scale's, which subtle-elevation.test.ts owns; this
@@ -80,8 +80,13 @@ await requireBrowserLane("composer-edges.test.ts", async () => {
   const url = (entry: string, variant: string) =>
     `http://127.0.0.1:${(vite!.httpServer!.address() as { port: number }).port}${galleryFrame(entry, { variant })}`;
 
-  const open = async (entry: string, variant: string, ready: string): Promise<Page> => {
-    const page = await browser!.newPage({ viewport: { width: 720, height: 420 } });
+  const open = async (
+    entry: string,
+    variant: string,
+    ready: string,
+    contrast: "more" | "no-preference" = "no-preference",
+  ): Promise<Page> => {
+    const page = await browser!.newPage({ viewport: { width: 720, height: 420 }, contrast });
     for (;;) {
       try {
         await page.goto(url(entry, variant));
@@ -141,16 +146,34 @@ await requireBrowserLane("composer-edges.test.ts", async () => {
     });
   }
 
-  test("composer card: one hairline edge by default", async () => {
-    const page = await open("agent-pane.composer-row", "claude-auto", ".acpmux-composer-box");
+  // The chat's composer is borderless by default (#60450, 31f529fef30; Lucas 2026-11-26: "remove the
+  // border from the agent chat, and make it have a shadow instead"): no ring and no light rim, only its
+  // depth. Increase Contrast keeps the one hairline ring (composerStates.css, BORDERLESS COMPOSER).
+  const rings = async (contrast: "more" | "no-preference") => {
+    const page = await open("agent-pane.composer-row", "claude-auto", ".acpmux-composer-box", contrast);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    // The card's box-shadow eases between looks (#51652): read the look it rests in.
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((animation) => animation instanceof CSSTransition)
+          .map((animation) => animation.finished.catch(() => undefined)),
+      ),
+    );
     const measured = await page.evaluate(edges, ".acpmux-composer-box");
     await page.close();
     // The ring is the crisp inset layer with a spread. The glass's light rim (#24593, composerStates.css
     // --acpmux-composer-rim) adds a top and a bottom line with no spread: lighting, not an edge.
-    const rims = measured.shadows.filter((layer) => layer.inset && layer.ring);
-    expect(rims).toHaveLength(1);
-    expect(rims[0]!.alpha).toBeGreaterThan(0);
+    return measured.shadows.filter((layer) => layer.inset && layer.ring && layer.alpha > 0);
+  };
+
+  test("composer card: borderless by default, no ring", async () => {
+    expect(await rings("no-preference")).toEqual([]);
+  });
+
+  test("composer card: one hairline edge under Increase Contrast", async () => {
+    expect(await rings("more")).toHaveLength(1);
   });
 
   test("permission card: one .5px hairline by default", async () => {
