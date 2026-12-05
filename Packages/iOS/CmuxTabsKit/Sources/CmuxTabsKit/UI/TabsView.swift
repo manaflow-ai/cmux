@@ -151,7 +151,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var gridBottom: CGFloat = 0
     private var gridSafeTop: CGFloat { max(safeTop, gridTop) }
     private var gridSafeBottom: CGFloat { max(safeBottom, gridBottom) }
-    @State private var overviewPosition = ScrollPosition(y: 0)
+    /// The grid's scroll position. At the top by edge, not by point: the grid's scroll view
+    /// has the bars' bands as insets (`OverviewLayout.topEdgeBand`), and a point is the scroll
+    /// view's raw content offset (`gridPositionY`).
+    @State private var overviewPosition = ScrollPosition(edge: .top)
     @State private var menuExpanded = false
     @State private var menuContent = false
     /// The page menu's rows, built when the menu opens (CMUX-15). Built in `body`, every
@@ -218,10 +221,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
             pageLayer
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
-                // The grid's bottom bar stays on top of it: a page zooming into
-                // a card that reaches the bar covered (+) and the count
-                // (cmux-next re-audit 3 #11).
-                .mask { BarCutout(bar: overviewLayout.barRect, shown: overviewShown) }
+                // Into the grid's bars it fades as the scroll edge softens the grid's own cards:
+                // the active card scrolled under the top row or the bottom bar goes soft like its
+                // neighbours, and a page zooming into a card that reaches the bar leaves (+) and
+                // the count on top (cmux-next re-audit 3 #11). A cut-out band here drew a hard
+                // line through the active card at the bar (Aziz, 2026-12-05).
+                .mask { PageEdgeFade(layout: overviewLayout, shown: overviewShown) }
 
             if chrome.editing {
                 source.editingBackground(addressEditing)
@@ -823,10 +828,17 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()
             t.disablesAnimations = true
-            withTransaction(t) { overviewPosition = ScrollPosition(y: offset) }
+            withTransaction(t) { overviewPosition = ScrollPosition(y: gridPositionY(offset, layout: grid)) }
             // The zoom aims at the new slot from its first frame.
             gridScroll.offset = offset
         }
+    }
+
+    /// The grid's scroll position for `offset` (the layout's, 0 at the top): a position's point
+    /// is the scroll view's raw content offset, which starts at minus its top inset (the top
+    /// bar's band, plus anything the reading saw beyond it).
+    private func gridPositionY(_ offset: CGFloat, layout: OverviewLayout) -> CGFloat {
+        offset - layout.topEdgeBand - gridScroll.insetTop
     }
 
     /// Tabs button: page -> grid, or reverse a zoom that is heading to the page.
@@ -1462,22 +1474,15 @@ struct DormantGate<Content: View>: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.dormant && rhs.dormant }
 }
 
-/// A mask showing everything but the grid's bottom bar, as far as the
-/// bar's controls have faded in (`shown`, 0 on the page, 1 on the grid).
-struct BarCutout: View {
-    var bar: CGRect
+/// The live page's mask: all of it on the page; toward the grid (`shown`, 0 on the page, 1 on
+/// the grid) it fades into the top row and the bottom bar (`OverviewLayout.pageAlpha`).
+struct PageEdgeFade: View {
+    var layout: OverviewLayout
     var shown: Double
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Rectangle()
-            Rectangle()
-                .frame(width: bar.width, height: bar.height + 16)
-                .offset(x: bar.minX, y: bar.minY - 8)
-                .opacity(min(1, max(0, shown)))
-                .blendMode(.destinationOut)
-        }
-        .compositingGroup()
+        LinearGradient(stops: layout.pageFadeStops(shown: shown).map { Gradient.Stop(color: .black.opacity($0.alpha), location: $0.location) },
+                       startPoint: .top, endPoint: .bottom)
     }
 }
 #endif
