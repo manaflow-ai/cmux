@@ -9221,7 +9221,7 @@
       },
       "help" : {
         "key" : "settings.tabs.verticalTabs.help",
-        "text" : "Tabs in a list beside the panes. A tab bar's menu changes one workspace."
+        "text" : "Tabs in a list beside the panes, in every workspace."
       },
       "kept_on_reset_all" : false,
       "key" : "tabs.verticalTabs",
