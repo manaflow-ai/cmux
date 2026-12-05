@@ -442,6 +442,7 @@ cloud.addFolderLive
 cloud.agentMemory.follow
 cloud.agentsStartWithoutAsking
 cloud.autoCloud
+cloud.backend
 cloud.defaultImage
 cloud.defaultMachineSize
 cloud.newWorkspaceFolder
