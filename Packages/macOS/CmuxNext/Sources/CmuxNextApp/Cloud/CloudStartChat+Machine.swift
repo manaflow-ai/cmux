@@ -194,6 +194,10 @@ extension CloudStartChat {
 /// Send adopts): the folder's copy onto the reserved machine and the early agent prewarm for the Send's chat workspace.
 typealias CloudComposePrep = CloudComposePrepLedger<AgentPaneCloudComposePrep>
 
+/// A prep's copy the machine's disk cannot hold: the prep gives up and the Send copies (and asks) as before. Not nested in
+/// `copy`: a type cannot nest in a function of a generic type's extension.
+private struct CloudComposePrepDeclined: Error {}
+
 extension CloudComposePrepLedger where Agent == AgentPaneCloudComposePrep {
     /// How long a prep waits for its machine's link before giving up (the Send then copies as before).
     static var connectWait: Duration { .seconds(90) }
@@ -243,11 +247,10 @@ extension CloudComposePrepLedger where Agent == AgentPaneCloudComposePrep {
         var start = AgentPaneCloudStart(task: "", cwd: folderPath, key: job.copyKey)
         start.uploadRoot = job.intent.uploadRoot
         guard start.uploads(folder) else { return nil } // the pane's check, read again as the Send reads it
-        struct Declined: Error {}
         do {
             let copy = try await CloudStartChat(services: services).copyFolder(
                 folder, key: job.copyKey, account: account, to: session, cli: CloudMoveCLI(binary: binary, timeout: services.cloud.move.timeout),
-                declined: { _ in Declined() }, failed: { $0 }) { _ in }
+                declined: { _ in CloudComposePrepDeclined() }, failed: { $0 }) { _ in }
             return copy.0.ok ? Copied(chat: copy.1.chat, trusted: copy.1.sourceTrusted) : nil
         } catch {
             log.info("cloud compose prep: copy not made (\(String(describing: type(of: error)), privacy: .public)); the Send copies")
