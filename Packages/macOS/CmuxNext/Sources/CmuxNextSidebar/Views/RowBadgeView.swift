@@ -29,7 +29,7 @@ final class RowBadgeView: NSView {
     /// Every mark but a dot (the spinner, the red warning, the yellow needs-you marks) draws in one
     /// 14 pt box centered in its cell, so the marks read at one size on one column. Leo 2026-11-01:
     /// "a bigger red warn symbol", like ChatGPT (the 14 pt box draws the info ring at about 13 pt),
-    /// then "and every icon is still fucking small". The cell, its center and the row's spacing
+    /// then "and every icon is still small". The cell, its center and the row's spacing
     /// stay fixed; every dot, blue or yellow, paints `SidebarStyle.statusDotSize` (Lawrence msg 19696).
     static var markSide: CGFloat { SidebarStyle.statusMarkSide }
     /// A working or loading spinner draws smaller than the other marks: the row's status glyph size

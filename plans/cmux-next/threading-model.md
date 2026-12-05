@@ -274,7 +274,9 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   is read on `com.cmuxterm.app.next.run-marker` when the run marker is written). v229 (2026-10-30): the busy watchdog's
   window end on main stalled it 1,261 ms in `proc_pidinfo`.
 - Launch and misc: `cmux-next resource bundle warm-up`, `cmux-next launch warm-up`, `cmux.updates.network`,
-  `cmux.home.fixture.video`
+  `cmux.home.fixture.video`, `com.cmux.onboarding.audio` (`OnboardingSoundEngine`, user-initiated, serial: brings up
+  and tears down `AVAudioEngine` and adjusts mixer volume off the main thread while immersive onboarding is open;
+  one engine lifecycle at a time, so no back-pressure)
 - Unnamed today (base debt; name and list them when you touch them): the URLSession delegate
   `OperationQueue`s in AcpmuxPaneSocket.swift, AgentChatPullRequestReader.swift,
   URLSessionChromiumRuntimeDownloader.swift and HomePromisedFiles.swift, and WebKitSetupGate.swift's
