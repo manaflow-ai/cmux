@@ -118,9 +118,15 @@ def post_mouse(x, y, kinds):
     cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
     cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, P, ctypes.c_uint32]
     cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+    cg.CGEventSetIntegerValueField.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int64]
     cg.CFRelease.argtypes = [ctypes.c_void_p]
     for kind, hold in kinds:
         e = cg.CGEventCreateMouseEvent(None, kind, P(x, y), 0)
+        # A posted event carries the poster's pid (kCGEventSourceUnixProcessID, field 41), and the chat counts only
+        # the HID system's (pid 0) as the person's (AgentPanePersonInput). The proof stands in for the person's hand,
+        # so it asks for pid 0; `posted_pid` in results.json records what the app saw (debug.agent_pane gesture_state).
+        if PERSON_PID:
+            cg.CGEventSetIntegerValueField(e, 41, 0)
         cg.CGEventPost(0, e)
         cg.CFRelease(e)
         time.sleep(hold)  # human-like press interval for the window server, not app synchronization
@@ -214,6 +220,7 @@ def opens(url):
 
 
 app = recorder = INSTANCE = PAGE_OFFSET = None
+PERSON_PID = True
 try:
     open(CONFIG, "w").write("{}\n")
     if os.path.exists(SOCKET):
@@ -273,7 +280,8 @@ try:
     point = screen_point(f'a[href="{HEADING}"]', pane)
     if point:
         click(*point)
-        check(wait(lambda: opens(HEADING), 10), "a click on the heading link opens it", opened())
+        check(wait(lambda: opens(HEADING), 10), "a click on the heading link opens it",
+              {"opened": opened(), "gesture": rpc("debug.agent_pane", {"action": "gesture_state", "pane": pane})})
     shot("1-heading")
 
     # card: rest on the plain link, then Open in its hover card.
