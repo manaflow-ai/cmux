@@ -70,7 +70,9 @@ struct LaunchRestoreTrackerPileTests {
         let calls = 20_000
         for _ in 0..<calls {
             try await router.workQueue.run(method: "test.write", deadline: .now + .seconds(10)) {}
-            _ = await router.handle(ControlRequest(method: "system.ping"))
+            // A read of the stale snapshot, as the CLI's `system.identify` makes; `system.ping` reads no snapshot
+            // (`readingNoSnapshot`), so a ping builds nothing.
+            _ = await router.handle(ControlRequest(method: "system.identify"))
         }
         try #require(publisher.builds - builds >= calls / 2, "\(publisher.builds - builds) builds for \(calls) CLI calls: the fixture does not build per read")
 
