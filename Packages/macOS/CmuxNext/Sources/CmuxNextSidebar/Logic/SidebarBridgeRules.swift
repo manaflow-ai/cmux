@@ -313,3 +313,39 @@ private nonisolated struct LinkReply: Decodable {
 
     enum CodingKeys: String, CodingKey { case link, reconnectsOnUse = "reconnects_on_use" }
 }
+
+/// The machine-header rules answered once per distinct input (RFD 0226 migration row 5). Each sections pass asked Rust
+/// once per machine for its header; the inputs are a few words and flags and the rules are pure, so after the first pass
+/// a pass asks Rust none. The app's machine registry owns one and passes it to every header it builds.
+public nonisolated final class SidebarHeaderCache: Sendable {
+    let replies = RustReplyCache<Request, Answer>()
+    let rules = SidebarBridgeRules()
+
+    public init() {}
+
+    /// ``SidebarBridgeRules/machineStatus(kind:connection:live:compatibility:startupUnavailable:)``, cached.
+    public func machineStatus(kind: SidebarMachine.Kind, connection: String, live: Bool, compatibility: String?,
+                              startupUnavailable: Bool) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
+        replies.reply(.machine(kind: kind.rawValue, connection: connection, live: live, compatibility: compatibility, startupUnavailable: startupUnavailable)) {
+            rules.machineStatus(kind: kind, connection: connection, live: live, compatibility: compatibility, startupUnavailable: startupUnavailable).map(Answer.init)
+        }?.tuple
+    }
+
+    /// ``SidebarBridgeRules/sshStatus(link:updateOffered:compatibilityKnown:)``, cached.
+    public func sshStatus(link: SidebarMachine.Status, updateOffered: Bool, compatibilityKnown: Bool) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
+        replies.reply(.ssh(link: link.rawValue, updateOffered: updateOffered, compatibilityKnown: compatibilityKnown)) {
+            rules.sshStatus(link: link, updateOffered: updateOffered, compatibilityKnown: compatibilityKnown).map(Answer.init)
+        }?.tuple
+    }
+
+    enum Request: Hashable, Sendable {
+        case machine(kind: String, connection: String, live: Bool, compatibility: String?, startupUnavailable: Bool)
+        case ssh(link: String, updateOffered: Bool, compatibilityKnown: Bool)
+    }
+
+    struct Answer: Sendable {
+        let status: SidebarMachine.Status, compatibilityDetail: Bool
+        init(_ header: (status: SidebarMachine.Status, compatibilityDetail: Bool)) { (status, compatibilityDetail) = header }
+        var tuple: (status: SidebarMachine.Status, compatibilityDetail: Bool) { (status, compatibilityDetail) }
+    }
+}
