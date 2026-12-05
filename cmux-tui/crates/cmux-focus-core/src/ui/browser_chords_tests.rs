@@ -23,14 +23,13 @@ fn device_and_function_bits_do_not_count() {
 }
 
 #[test]
-fn a_browser_only_chord_maps_to_its_page_history_action() {
+fn a_browser_only_chord_is_only_the_page_back_and_forward_keys() {
     let chords = BrowserOnlyChords {
         back: Some(Shortcut::command("[")),
         forward: Some(Shortcut::command("]")),
     };
     assert!(is_browser_only_chord(&typed(&["["], COMMAND), &chords));
-    assert_eq!(page_history_action(&typed(&["]"], COMMAND), &chords), Some("focusHistoryForward"));
-    assert_eq!(page_history_action(&typed(&["["], COMMAND), &chords), Some("focusHistoryBack"));
-    assert_eq!(page_history_action(&typed(&["r"], COMMAND), &chords), None);
+    assert!(is_browser_only_chord(&typed(&["]"], COMMAND), &chords));
+    assert!(!is_browser_only_chord(&typed(&["r"], COMMAND), &chords));
     assert!(!is_browser_only_chord(&typed(&["["], COMMAND), &BrowserOnlyChords::default()));
 }

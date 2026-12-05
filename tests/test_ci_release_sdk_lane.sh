@@ -38,16 +38,18 @@ require_job_contains \
 require_job_contains \
   "$RELEASE_FILE" \
   "build-sign-notarize" \
-  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-26'\'' || github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned && fromJSON(needs.pick-sign-runner.outputs.owned) || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || '\''blacksmith-6vcpu-macos-26'\'' }}' \
-  "release must sign+notarize on the picker's owned Mac or Blacksmith macOS 26 label (scripts/ci/signing_runner.py, held whole and guarded by tests/test_ci_signing_owned_mac.py), else a literal Blacksmith label, never a raw repository variable"
+  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-26'\'' || github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned && fromJSON(needs.pick-sign-runner.outputs.owned) || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || '\''cmux-mac'\'' }}' \
+  "release must sign+notarize on the picker's owned Mac or Blacksmith macOS 26 label (scripts/ci/signing_runner.py, held whole and guarded by tests/test_ci_signing_owned_mac.py), else the literal own-branch Mac label cmux-mac (#68244 retired the Blacksmith literal; tests/test_ci_runs_on_live_set.py), never a raw repository variable"
 
 release_section="$(job_section "$CI_FILE" "release-build")"
+# The macOS 26 fallback is the declared pool (fromJSON(vars.RUNNER_POOLS).macos_26); #68244 retired the
+# blacksmith-6vcpu-macos-26 literal this list used to pin.
 for needle in \
   "github.event.pull_request.head.repo.full_name != github.repository" \
   "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)" \
   "contains(inputs.pr_owned_jobs, ' release-build ')" \
   "vars.MACOS_RUNNER_26" \
-  "blacksmith-6vcpu-macos-26"; do
+  "fromJSON(vars.RUNNER_POOLS).macos_26"; do
   if [[ "$release_section" != *"$needle"* ]]; then
     echo "FAIL: CI release-build must use the trusted fork gate, owned side lane, and macOS 26 fallback" >&2
     exit 1
@@ -85,10 +87,12 @@ swift_package_section="$(job_section "$CI_FILE" "swift-package-tests")"
 # ' swift-package ' on an owned Mac, which the
 # picker does only for a run that builds no helper (package_lane_owned()),
 # and the opt-in build-fleet gateway (hq#794), also only without the helper.
+# The last fallback is GitHub's macos-15 image (marked ephemeral-required) since
+# #68244 retired the blacksmith-6vcpu-macos-15 literal (#70115).
 for needle in \
   "github.event.pull_request.head.repo.full_name != github.repository" \
   "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)" \
-  "blacksmith-6vcpu-macos-15" \
+  "vars.MACOS_RUNNER_DUAL_XCODE || 'macos-15')" \
   "vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY" \
   "contains(inputs.pr_owned_jobs, ' swift-package ')" \
   "vars.MACOS_RUNNER_DUAL_XCODE"; do

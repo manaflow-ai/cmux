@@ -42,7 +42,7 @@ enum Geist: String, Sendable {
     }
 }
 
-/// The welcome's top section ("Glide"): the cmux wordmark and the tagline.
+/// The welcome's top section ("Glide"): the cmux wordmark.
 ///
 /// A block cursor in the chevron's gradient blinks in the middle of the
 /// screen, types "cmux" in Geist SemiBold with the typed line kept centered,
@@ -73,112 +73,99 @@ struct WelcomeGlide: View {
         let ink = word.path.boundingRect
         let width = lockupWordX + ink.maxX
         let height = chevronHeight
-        let taglineAt = rhythm.moveAt + 0.45
         // As the cursor lands, the icon's own chevron (its pixels, glow
         // included) comes in over the drawn one, which matches it exactly.
         let landAt = rhythm.moveAt + flight
         let landed = IntroEase.out(IntroEase.seg(t, landAt - 0.04, landAt + 0.22))
-        VStack(spacing: 22) {
-            Canvas { context, size in
-                typealias E = IntroEase
-                let scale = size.width / width
-                context.scaleBy(x: scale, y: scale)
-                let baseline = (height + xh) / 2
-                let label = GraphicsContext.Shading.color(theme.colors.label.color)
-                let blockWidth = xh * 0.6, blockHeight = xh * 1.2
+        Canvas { context, size in
+            typealias E = IntroEase
+            let scale = size.width / width
+            context.scaleBy(x: scale, y: scale)
+            let baseline = (height + xh) / 2
+            let label = GraphicsContext.Shading.color(theme.colors.label.color)
+            let blockWidth = xh * 0.6, blockHeight = xh * 1.2
 
-                // Typing: one letter per 0.1 s; the cursor steps after each,
-                // measured from the word's left edge.
-                let typedAt = word.glyphs.indices.map { rhythm.typeStart + 0.1 * Double($0) }
-                let step = xh * 0.1
-                var cursorOffset: CGFloat = 0
-                for (glyph, at) in zip(word.glyphs, typedAt) {
-                    let p = CGFloat(E.outQuint(E.seg(t, at, at + 0.08)))
-                    cursorOffset += (glyph.x + glyph.advance + step - cursorOffset) * p
-                }
-                let m = E.inOut(E.seg(t, rhythm.moveAt, rhythm.moveAt + flight))
-
-                // The typed line's ink (first letter, or the cursor alone before
-                // it, to the cursor's right edge) is centered in the canvas, then
-                // slides into the lockup with the cursor.
-                let lineLeft = min(ink.minX, cursorOffset)
-                let typingWordX = (width - lineLeft - cursorOffset - blockWidth) / 2
-                let wordX = typingWordX + (lockupWordX - typingWordX) * CGFloat(m)
-
-                // The cursor, drawn first: on its way home it passes behind the
-                // letters, which stay crisp over it.
-                if t >= rhythm.onAt, !rhythm.isOff(t), landed < 1 {
-                    // A block a little taller than the x-height, where typing left it.
-                    let block = CGRect(x: typingWordX + cursorOffset, y: baseline + xh * 0.1 - blockHeight,
-                                       width: blockWidth, height: blockHeight)
-                    // Eight points each, in the same order, so the block bends into
-                    // the arrow: its right side becomes the tip, its left side the notch.
-                    let from: [CGPoint] = [
-                        CGPoint(x: block.minX, y: block.minY), CGPoint(x: block.maxX, y: block.minY),
-                        CGPoint(x: block.maxX, y: block.midY), CGPoint(x: block.maxX, y: block.maxY),
-                        CGPoint(x: block.minX, y: block.maxY), CGPoint(x: block.minX, y: block.minY + (1 - Chevron.bottomArm) * blockHeight),
-                        CGPoint(x: block.minX, y: block.midY), CGPoint(x: block.minX, y: block.minY + Chevron.topArm * blockHeight),
-                    ]
-                    // The chevron's six corners plus its outer edges' midpoints,
-                    // in the block's order (its right side becomes the tip, its
-                    // left side the notch).
-                    let c = Chevron.corners(at: .zero, height: chevronHeight)
-                    let to = [c[0], CGPoint(x: (c[0].x + c[1].x) / 2, y: (c[0].y + c[1].y) / 2), c[1],
-                              CGPoint(x: (c[1].x + c[2].x) / 2, y: (c[1].y + c[2].y) / 2), c[2], c[3], c[4], c[5]]
-                    // A shallow arc on the way.
-                    let lift = -CGFloat(sin(Double.pi * m)) * xh * 0.35
-                    var shape = Path()
-                    shape.addLines(zip(from, to).map { a, b in
-                        CGPoint(x: a.x + (b.x - a.x) * CGFloat(m), y: a.y + (b.y - a.y) * CGFloat(m) + lift)
-                    })
-                    shape.closeSubpath()
-                    let box = shape.boundingRect
-                    context.fill(shape, with: Chevron.shading(from: box.minX, to: box.maxX))
-                }
-
-                for (glyph, at) in zip(word.glyphs, typedAt) {
-                    let shown = E.out(E.seg(t, at, at + 0.1))
-                    guard shown > 0 else { continue }
-                    var letter = context
-                    letter.opacity = shown
-                    letter.fill(glyph.path.applying(CGAffineTransform(translationX: wordX, y: baseline)), with: label)
-                }
+            // Typing: one letter per 0.1 s; the cursor steps after each,
+            // measured from the word's left edge.
+            let typedAt = word.glyphs.indices.map { rhythm.typeStart + 0.1 * Double($0) }
+            let step = xh * 0.1
+            var cursorOffset: CGFloat = 0
+            for (glyph, at) in zip(word.glyphs, typedAt) {
+                let p = CGFloat(E.outQuint(E.seg(t, at, at + 0.08)))
+                cursorOffset += (glyph.x + glyph.advance + step - cursorOffset) * p
             }
-            .aspectRatio(width / height, contentMode: .fit)
-            .overlay(alignment: .topLeading) {
-                // In the tree from the first frame, transparent until the landing:
-                // the icon's asset lookup, decode and upload happen while the word
-                // types, not in the frame its crossfade starts (made there, a
-                // first run held that frame for 168 ms and skipped the crossfade).
-                GeometryReader { proxy in
-                    // The canvas's points per unit. The chevron lands at its
-                    // top left, `chevronHeight` tall; CmuxLogoMark (the launch
-                    // screen's view) draws the icon layer with its solid
-                    // chevron that tall, centered, glow around it.
-                    let unit = proxy.size.width / width
-                    CmuxLogoMark(chevronHeight: chevronHeight * unit)
-                        .position(x: chevronWidth / 2 * unit, y: chevronHeight / 2 * unit)
-                        .opacity(landed)
-                }
-                .allowsHitTesting(false)
-            }
-            .frame(maxWidth: 292)
-            .padding(.horizontal, 40)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: "cmux"))
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("welcome.wordmark")
+            let m = E.inOut(E.seg(t, rhythm.moveAt, rhythm.moveAt + flight))
 
-            Text("Your Macs, in your pocket")
-                .font(Geist.regular.font(size: 17, relativeTo: .body))
-                // `legal`, not `label2`: label2 is 3.4:1 on white (fails WCAG AA
-                // for 17 pt text); legal is 5.6:1 in light, label2's 6.2:1 in dark.
-                .foregroundStyle(theme.colors.legal)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, theme.metrics.sideMargin)
-                .opacity(IntroEase.out(IntroEase.seg(t, taglineAt, taglineAt + 0.3)))
+            // The typed line's ink (first letter, or the cursor alone before
+            // it, to the cursor's right edge) is centered in the canvas, then
+            // slides into the lockup with the cursor.
+            let lineLeft = min(ink.minX, cursorOffset)
+            let typingWordX = (width - lineLeft - cursorOffset - blockWidth) / 2
+            let wordX = typingWordX + (lockupWordX - typingWordX) * CGFloat(m)
+
+            // The cursor, drawn first: on its way home it passes behind the
+            // letters, which stay crisp over it.
+            if t >= rhythm.onAt, !rhythm.isOff(t), landed < 1 {
+                // A block a little taller than the x-height, where typing left it.
+                let block = CGRect(x: typingWordX + cursorOffset, y: baseline + xh * 0.1 - blockHeight,
+                                   width: blockWidth, height: blockHeight)
+                // Eight points each, in the same order, so the block bends into
+                // the arrow: its right side becomes the tip, its left side the notch.
+                let from: [CGPoint] = [
+                    CGPoint(x: block.minX, y: block.minY), CGPoint(x: block.maxX, y: block.minY),
+                    CGPoint(x: block.maxX, y: block.midY), CGPoint(x: block.maxX, y: block.maxY),
+                    CGPoint(x: block.minX, y: block.maxY), CGPoint(x: block.minX, y: block.minY + (1 - Chevron.bottomArm) * blockHeight),
+                    CGPoint(x: block.minX, y: block.midY), CGPoint(x: block.minX, y: block.minY + Chevron.topArm * blockHeight),
+                ]
+                // The chevron's six corners plus its outer edges' midpoints,
+                // in the block's order (its right side becomes the tip, its
+                // left side the notch).
+                let c = Chevron.corners(at: .zero, height: chevronHeight)
+                let to = [c[0], CGPoint(x: (c[0].x + c[1].x) / 2, y: (c[0].y + c[1].y) / 2), c[1],
+                          CGPoint(x: (c[1].x + c[2].x) / 2, y: (c[1].y + c[2].y) / 2), c[2], c[3], c[4], c[5]]
+                // A shallow arc on the way.
+                let lift = -CGFloat(sin(Double.pi * m)) * xh * 0.35
+                var shape = Path()
+                shape.addLines(zip(from, to).map { a, b in
+                    CGPoint(x: a.x + (b.x - a.x) * CGFloat(m), y: a.y + (b.y - a.y) * CGFloat(m) + lift)
+                })
+                shape.closeSubpath()
+                let box = shape.boundingRect
+                context.fill(shape, with: Chevron.shading(from: box.minX, to: box.maxX))
+            }
+
+            for (glyph, at) in zip(word.glyphs, typedAt) {
+                let shown = E.out(E.seg(t, at, at + 0.1))
+                guard shown > 0 else { continue }
+                var letter = context
+                letter.opacity = shown
+                letter.fill(glyph.path.applying(CGAffineTransform(translationX: wordX, y: baseline)), with: label)
+            }
         }
+        .aspectRatio(width / height, contentMode: .fit)
+        .overlay(alignment: .topLeading) {
+            // In the tree from the first frame, transparent until the landing:
+            // the icon's asset lookup, decode and upload happen while the word
+            // types, not in the frame its crossfade starts (made there, a
+            // first run held that frame for 168 ms and skipped the crossfade).
+            GeometryReader { proxy in
+                // The canvas's points per unit. The chevron lands at its
+                // top left, `chevronHeight` tall; CmuxLogoMark (the launch
+                // screen's view) draws the icon layer with its solid
+                // chevron that tall, centered, glow around it.
+                let unit = proxy.size.width / width
+                CmuxLogoMark(chevronHeight: chevronHeight * unit)
+                    .position(x: chevronWidth / 2 * unit, y: chevronHeight / 2 * unit)
+                    .opacity(landed)
+            }
+            .allowsHitTesting(false)
+        }
+        .frame(maxWidth: 292)
+        .padding(.horizontal, 40)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: "cmux"))
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("welcome.wordmark")
     }
 }
 

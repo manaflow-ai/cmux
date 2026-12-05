@@ -202,3 +202,11 @@ final class CEFResizeFenceDone {
     nonisolated init(_ block: @escaping @MainActor (Bool) -> Void) { self.block = block }
     func run(_ presented: Bool) { block(presented) }
 }
+
+extension CEFLayerHosting {
+    /// Whether `environment` turns the resize fence on (``resizeFenceAllowed`` reads the process's): only
+    /// `CMUX_CEF_RESIZE_FENCE=1`. Unset (the default) or any other value leaves it off.
+    nonisolated static func resizeFenceOn(in environment: [String: String]) -> Bool {
+        environment["CMUX_CEF_RESIZE_FENCE"] == "1"
+    }
+}

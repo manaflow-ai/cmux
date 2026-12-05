@@ -31,6 +31,8 @@ on:
       - .github/cloud-prod-test-sweep/request
       - .github/workflows/cloud-prod-test-sweep.yml
       - scripts/cmux-next/cloud-test-sweep.ts
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - scripts/ci/toolchain-r2.sh
 
 permissions:
   contents: read

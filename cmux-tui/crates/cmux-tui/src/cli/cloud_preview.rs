@@ -126,32 +126,39 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn action_params(command: &Command) -> Value {
-    let mut arguments = json!({"operation": match command.ask.operation {
-        PreviewOperation::List => "list",
-        PreviewOperation::Url => "url",
-        PreviewOperation::Share => "share",
-    }});
+    let mut arguments = serde_json::Map::new();
+    arguments.insert(
+        "operation".to_owned(),
+        json!(match command.ask.operation {
+            PreviewOperation::List => "list",
+            PreviewOperation::Url => "url",
+            PreviewOperation::Share => "share",
+        }),
+    );
     if let Some(port) = command.ask.port {
-        arguments["port"] = json!(port);
+        arguments.insert("port".to_owned(), json!(port));
     }
     if let Some(audience) = &command.ask.audience {
-        arguments["audience"] = json!(match audience {
-            ShareAudience::Link => "link",
-            ShareAudience::Team => "team",
-            ShareAudience::User(_) => "user",
-        });
+        arguments.insert(
+            "audience".to_owned(),
+            json!(match audience {
+                ShareAudience::Link => "link",
+                ShareAudience::Team => "team",
+                ShareAudience::User(_) => "user",
+            }),
+        );
         if let ShareAudience::User(user) = audience {
-            arguments["user_id"] = json!(user);
+            arguments.insert("user_id".to_owned(), json!(user));
         }
     }
-    let mut params = Value::Object(super::app::action_run_params(
+    let mut params = super::app::action_run_params(
         "cloudPreview",
         super::app::ActionName::Any,
         super::app::action_origin(),
-    ));
-    params["target"] = json!(command.target);
-    params["args"] = arguments;
-    params
+    );
+    params.insert("target".to_owned(), json!(command.target));
+    params.insert("args".to_owned(), Value::Object(arguments));
+    Value::Object(params)
 }
 
 fn local_error(message: impl Into<String>) -> Value {

@@ -603,6 +603,14 @@ impl HolderService {
                 }
                 continue;
             }
+            // Its shell died with the old holder (a reboot ends both): a new
+            // holder that is not its parent could only report an unobserved
+            // end, a process end that ends the tab. A host loss respawns it.
+            if shell_gone(terminal.pid) {
+                terminal.sink.forget_adoption();
+                terminal.sink.lose_shell_gone();
+                continue;
+            }
             let adoption =
                 terminal.adoption(link.takes_rings(), super::terminal::ADOPT_PROLOGUE_MAX_BYTES);
             let sink = terminal.sink.clone() as Arc<dyn TerminalSink>;
@@ -804,3 +812,42 @@ fn parse_hex(hex: &str) -> Option<[u8; 32]> {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+/// Whether the shell `pid` is gone: no such process, or a zombie no new
+/// holder can adopt. A pid reused by another process reads as alive; the
+/// adoption then ends it as before (an unobserved end).
+pub(super) fn shell_gone(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 only checks that the process exists.
+    let missing = unsafe { libc::kill(pid, 0) } != 0
+        && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    missing || zombie(pid)
+}
+
+#[cfg(target_os = "linux")]
+fn zombie(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().is_some_and(|stat| {
+        stat.rfind(')')
+            .and_then(|close| stat.get(close + 1..))
+            .is_some_and(|rest| rest.trim_start().starts_with('Z'))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn zombie(pid: i32) -> bool {
+    // SAFETY: proc_bsdinfo is plain old data; all-zero is valid.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let Ok(size) = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()) else { return false };
+    // SAFETY: `info` is a writable buffer of `size` bytes for this flavor.
+    let written =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    // SZOMB (sys/proc.h).
+    written == size && info.pbi_status == 5
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn zombie(_pid: i32) -> bool {
+    false
+}

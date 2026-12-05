@@ -20,7 +20,7 @@ fn ops_answer() {
         "resize"
     );
     let run = call("cloud_launch_session_request", json!({"agent": "claude", "name": "box"}));
-    assert_eq!(run["command"], "cmux cloud start-session --name 'box' --agent claude");
+    assert_eq!(run["command"], "cmux cloud start-session --name box --agent claude");
     assert_eq!(
         call("cloud_launch_session_request", json!({"agent": "X"}))["invalid"],
         "agent_invalid"
@@ -32,7 +32,7 @@ fn ops_answer() {
     assert!(call("cloud_launch_facts", json!({}))["planRequiredCode"].is_string());
     assert_eq!(
         call("cloud_launch_session_command", json!({"machineId": "m", "agent": "codex"}))["command"],
-        "cmux cloud start-session --target machine:'m' --agent codex"
+        "cmux cloud start-session --target machine:m --agent codex"
     );
     assert_eq!(respond(b"cloud_launch_nope", b"{}"), Err(ERR_INVALID));
     assert_eq!(respond(b"cloud_launch_gate", b"nope"), Err(ERR_INVALID));

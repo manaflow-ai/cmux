@@ -29,7 +29,9 @@ queue age) p50/p95/max over the events the layout took, and the commits the boun
   terminal  (default) the terminal that newColumn made: the layout's own window path.
   chromium  a Chromium page opened in that pane (openBrowser.chromium on a local page); the events go to the
             page's own child window (`debug.mouse` scroll with `target: "page"`), the layout's page-window
-            route. Before any number, `debug.cef` must show no unavailable state and no WebKit fallback, or
+            route. That route exists only with in-tree pages off (on by default), so a chromium run launches
+            with them off (CMUX_IN_TREE_PAGES=0, in_tree_mode.py) and fails when the app reports another mode.
+            Before any number, `debug.cef` must show no unavailable state and no WebKit fallback, or
             the run fails. Command rounds only: under `none` a plain scroll over a page is the page's by
             design, so there is no base pan there; compare with a terminal run's Command row. The page
             scroll calls the layout and the page view directly, so NSApp/NSWindow.sendEvent and the other
@@ -52,6 +54,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from bench_launch import BenchApp  # noqa: E402
 from state_wait import StateWaitTimeout, wait_stable  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 parser.add_argument("--dry-run", action="store_true", help="check the calls against the real signatures; launch nothing")
@@ -368,10 +371,16 @@ def main():
         return dry_run()
     os.makedirs(opts.out, exist_ok=True)
     report = {"runs": [], "summary": [], "problems": []}
+    if opts.target == "chromium":
+        in_tree_mode.apply("off")  # the page-window route (see --target); BenchApp passes it to the app
     app = BenchApp(opts.app, out=opts.out, window=(40, 40, 1600, 1000))
     stress_module = load_stress()
     try:
         app.launch(timeout=180)
+        if opts.target == "chromium":
+            in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(app.rpc))
+            if in_tree_problem:
+                raise RuntimeError(in_tree_problem)
         session = Session(app, stress_module)
         for name in opts.sessions.split(","):
             if name == "stress":

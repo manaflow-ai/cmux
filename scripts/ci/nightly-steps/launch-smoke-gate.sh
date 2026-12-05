@@ -169,8 +169,10 @@ if silent:
     case "$soak" in
       0) printf '\nacpmux soak: pass (restarts over chats with history, every chat at once, mixed load).\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}" ;;
       1)
-        echo "::error title=nightly-next acpmux soak::the bundled acpmux stopped answering under the soak (a hung call or a runtime stall; $dir/acpmux-soak/report.json); this build is not published"
-        printf '\nacpmux soak: **stall**. See acpmux-soak/report.json and the stack files beside it.\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+        # The runner's temp folder, report.json and the stack files in it, goes at the job's end: the step log
+        # above (the soak's summary JSON and its evidence) is the copy anyone reads later.
+        echo "::error title=nightly-next acpmux soak::the bundled acpmux stopped answering under the soak (a hung call or a runtime stall; this step's log above has the hung calls and the evidence the soak kept: the daemon's threads at a hang, its own stall captures, daemon.log's tail); this build is not published"
+        printf '\nacpmux soak: **stall**. The hung calls and the evidence (the daemon threads at a hang, its stall captures, the tail of daemon.log) are in the launch smoke step log.\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
         exit 1 ;;
       *)
         echo "::warning title=nightly-next acpmux soak::the acpmux soak could not run (exit $soak); the build is not held"

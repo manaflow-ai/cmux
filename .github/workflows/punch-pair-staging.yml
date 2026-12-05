@@ -148,3 +148,4 @@ jobs:
           path: |
             ${{ runner.temp }}/punch-pair/punch-pair.json
             ${{ runner.temp }}/punch-pair/punch-lines.txt
+          retention-days: 3  # retention-class: report

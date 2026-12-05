@@ -534,14 +534,14 @@ public final class TerminalSurfaceView: NSView {
         // send, a 120 Hz refresh is 8.3 ms). Sent only when the size showed (STATUS 14461), the program redrew after its
         // frame was on screen, and every drawn-ahead frame showed the program's picture of the previous grid, clipped or
         // banded at the new edge (diag 2b50b18e, cmux21, macOS 26, 1x 120 Hz, px-keys-held-2-s1r: 35 of 37 judged edge
-        // frames). A retarget can leave one such grid unshown; the next refresh sends the grid it asks for. Elsewhere it
-        // is the grid the view's committed bounds fit (a split's, close's or zoom's spring holds its grid to the landing),
-        // and the landing calls this again with the new bounds (``frameDidLand()``). A divider drag follows the same rule
-        // as a key resize (RESIZE P0 12, m55): its grid goes with the size asked, and the presenter holds that size's
-        // frame for the program's redraw (``programHoldTicks``). It went only once its size showed (cmux-ad m29), so the
-        // program redrew a refresh after the divider and every drag frame showed its previous picture clipped.
+        // frames). A retarget can leave one such grid unshown; the next refresh sends the grid it asks for. A divider drag
+        // and a pane's split, close, zoom or unzoom move (one final size from its first frame,
+        // ``TerminalFramePresenter/ridesCommitMotion(_:)``) send it the same way (RESIZE P0 12, m55; Aziz, 2026-12-01).
+        // They sent it only once the size showed, so the program redrew after its frame was on screen (a drag's frames
+        // showed its previous picture clipped, cmux-ad m29; a zoom's the screen a program cleared, 60 to 90 ms in).
+        // Elsewhere it is the grid the committed bounds fit; the landing calls this again (``frameDidLand()``).
         let keyResize = followsKeyResize
-        let asksGrid = keyResize || isFollowingResizeGesture
+        let asksGrid = keyResize || isFollowingResizeGesture || TerminalFramePresenter.ridesCommitMotion(self)
         let reported = asksGrid ? Self.grid(fitting: size) : shownGrid(on: surface, fallback: size)
         guard let desired = reported else { return publish(size: size, grid: nil) }
         publish(size: size, grid: desired)

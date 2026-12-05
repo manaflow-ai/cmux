@@ -12,7 +12,7 @@ import Testing
 ///
 /// The stand-in page window answers what AppKit answered for the occluded child (`own*`) and carries the fork's
 /// embedded flag; the stand-in parent is the cmux window, visible on the active Space unless a test says otherwise.
-@MainActor @Suite struct ChromiumPageWindowVisibilityTests {
+@MainActor @Suite(.inTreePagesOff) struct ChromiumPageWindowVisibilityTests {
     class StandInPageWindow: NSWindow {
         var embedded = true
         var ownOcclusion: NSWindow.OcclusionState = []

@@ -1464,8 +1464,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             Hub::presence_live_loop(weak.clone())
         });
     }
-    // Claude and Codex desktop sessions listed as chats, while `agents.desktopBridge.enabled`
-    // (`hub/desktop_bridge.rs`).
+    // Claude and Codex desktop sessions listed as chats, unless `agents.desktopSessions.enabled`
+    // is false (`hub/desktop_bridge.rs`).
     crate::supervise::restarting("desktop bridge", &hub.fatal, move || {
         Hub::desktop_bridge_loop(weak.clone())
     });

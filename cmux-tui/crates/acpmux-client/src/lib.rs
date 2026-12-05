@@ -2308,7 +2308,7 @@ pub mod tokio_driver {
         W: AsyncWrite + Unpin,
     {
         client.connected();
-        let mut buf = [0_u8; 16 * 1024];
+        let mut buf = vec![0_u8; 16 * 1024]; // On the heap, never in this future (#73990).
         let mut pending = Vec::new();
         loop {
             while let Some(bytes) = client.take_send() {
