@@ -379,6 +379,13 @@ fn connect(options: &Options) -> Result<UnixStream, String> {
     if let Ok(stream) = UnixStream::connect(&options.socket) {
         return Ok(stream);
     }
+    if let Some(gone) = gone_link(&options.socket) {
+        return Err(format!(
+            "the cmux app that {} points at is gone (quit or relaunching); retry once it is back. \
+             Never switch the person's window to reach a cmux tab.",
+            gone.display()
+        ));
+    }
     if daemon_owns(&options.socket) {
         return wait_for(&options.socket).map_err(|()| {
             format!(
@@ -407,12 +414,39 @@ fn connect(options: &Options) -> Result<UnixStream, String> {
         .map_err(|()| format!("the browser host did not start on {}", options.socket.display()))
 }
 
-/// The daemon's terminals name its host socket in `CMUX_BROWSER_HOST_SOCKET`
-/// next to `CMUX_TUI_SOCKET`.
+/// A socket a cmux daemon owns: its terminals name it (`CMUX_BROWSER_HOST_SOCKET`
+/// next to `CMUX_TUI_SOCKET`), or it is the host of the daemon this client
+/// names (a Chief's agents: `CMUX_TUI_SOCKET` is a link to the app's daemon).
+/// A host started here on it would take it from the daemon's host, which
+/// the app's provider dials; before, such an agent started a host of its own
+/// with no app on another path, and every `cef` session failed (2026-12-04).
 fn daemon_owns(socket: &std::path::Path) -> bool {
-    let named = std::env::var_os("CMUX_BROWSER_HOST_SOCKET").filter(|p| !p.is_empty());
-    let in_daemon = std::env::var_os("CMUX_TUI_SOCKET").is_some_and(|p| !p.is_empty());
-    in_daemon && named.is_some_and(|named| std::path::Path::new(&named) == socket)
+    use cmux_tui_platform::browser_host_socket::{Source, resolve_current};
+    let in_daemon = ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|p| !p.is_empty()));
+    match resolve_current() {
+        (resolved, Source::Daemon(_)) => resolved == socket,
+        (resolved, Source::Named) => in_daemon && resolved == socket,
+        (_, Source::Default) => false,
+    }
+}
+
+/// The daemon link (a Chief's `state/app-daemon.sock`) whose host is
+/// `socket`, when the link dangles: its app quit or is relaunching, so no
+/// host will answer there until the app is back.
+fn gone_link(socket: &std::path::Path) -> Option<PathBuf> {
+    use cmux_tui_platform::browser_host_socket::{Source, daemon_target, resolve_current};
+    match resolve_current() {
+        (resolved, Source::Daemon(daemon))
+            if resolved == socket
+                && std::fs::symlink_metadata(&daemon).is_ok_and(|m| m.file_type().is_symlink())
+                && !daemon_target(&daemon).exists() =>
+        {
+            Some(daemon)
+        }
+        _ => None,
+    }
 }
 
 /// Connects within 10 seconds (a host that is starting).

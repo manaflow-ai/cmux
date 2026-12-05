@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { newId } from "@cloud-ts/protocol";
@@ -6,6 +6,7 @@ import {
   GITHUB_ENV,
   GITHUB_NS,
   GITHUB_TOKEN_USER,
+  type GitIdentity,
   type GithubAccessDetail,
   type GithubAccount,
   type GithubAccountInfo,
@@ -16,6 +17,7 @@ import {
   type GithubTokenError,
   type GithubTokenRequest,
   type GithubTokenResult,
+  cleanGitIdentity,
   parseRepoPath,
 } from "@cloud-ts/protocol/ext/github";
 import type { MachineApi, MachineExt } from "./types.ts";
@@ -43,7 +45,7 @@ const LOGIN_CACHE_MS = 5 * 60_000; // a carried login has no expiry: re-check wi
 const ASK_TIMEOUT_MS = 30_000;
 const HELPER = "git-credential-cloud-ts";
 
-export type GithubPaths = { dir: string; binDir: string; helper: string; gh: string; sock: string; ghConfigDir: string };
+export type GithubPaths = { dir: string; binDir: string; helper: string; gh: string; sock: string; ghConfigDir: string; gitConfig: string };
 
 export function githubPaths(home: string): GithubPaths {
   const dir = join(home, ".cloud-ts", "github");
@@ -51,7 +53,7 @@ export function githubPaths(home: string): GithubPaths {
   let sock = join(dir, "agent.sock");
   // A unix socket path is limited to about 100 bytes.
   if (Buffer.byteLength(sock) > 96) sock = join(tmpdir(), `cloud-ts-gh-${Bun.hash(home).toString(36)}.sock`);
-  return { dir, binDir, helper: join(binDir, HELPER), gh: join(binDir, "gh"), sock, ghConfigDir: join(home, ".config", "gh") };
+  return { dir, binDir, helper: join(binDir, HELPER), gh: join(binDir, "gh"), sock, ghConfigDir: join(home, ".config", "gh"), gitConfig: join(dir, "gitconfig") };
 }
 
 /** The marker beside hosts.yml that says this process wrote it (so it may replace and delete it). */
@@ -138,7 +140,8 @@ for a in "$@"; do
   prev="$a"
 done
 if [ -z "$repo" ]; then
-  url=$(git remote get-url origin 2>/dev/null)
+  # The remote as written: "git remote get-url" answers with a proxy's address when the machine rewrites GitHub's.
+  url=$(git config --get remote.origin.url 2>/dev/null)
   case "$url" in
     https://github.com/*) repo=\${url#https://github.com/} ;;
     git@github.com:*) repo=\${url#git@github.com:} ;;
@@ -187,14 +190,17 @@ export function installGithubWiring(home: string, env: Record<string, string | u
   env.GH_CONFIG_DIR = p.ghConfigDir;
   // git reads GIT_CONFIG_KEY_<n>/VALUE_<n> after every config file, so this helper runs after
   // any the machine already has: a credential the person set up themselves wins.
-  const helper = /^[\w./-]+$/.test(p.helper) ? p.helper : shQuote(p.helper);
+  const helper = helperCommand(p);
   let n = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
   const already = Array.from({ length: n }, (_, i) => env[`GIT_CONFIG_VALUE_${i}`]).includes(helper);
   if (!already) {
+    if (!existsSync(p.gitConfig)) writeFileSync(p.gitConfig, "");
     for (const [k, v] of [
       [`credential.${githubOrigin(env).origin}.helper`, helper],
       [`credential.${githubOrigin(env).origin}.useHttpPath`, "true"],
       ["credential.helper", `${helper} --hosts`],
+      // Last, and a file: what `wireGitProxies` writes there later reaches a process that is already running.
+      ["include.path", p.gitConfig],
     ] as const) {
       env[`GIT_CONFIG_KEY_${n}`] = k;
       env[`GIT_CONFIG_VALUE_${n}`] = v;
@@ -202,7 +208,138 @@ export function installGithubWiring(home: string, env: Record<string, string | u
     }
     env.GIT_CONFIG_COUNT = String(n);
   }
+  wireGitProxies(home, env);
   return p;
+}
+
+const helperCommand = (p: GithubPaths) => (/^[\w./-]+$/.test(p.helper) ? p.helper : shQuote(p.helper));
+
+/**
+ * A git proxy of the machine itself: its image rewrites GitHub's URL to a loopback one for fetches (a git cache),
+ * `url.http://127.0.0.1:<port>/<prefix>.insteadOf = https://github.com/`. git then asks for a credential for the
+ * proxy's URL, not GitHub's, so the helper above is never asked and a private repo fails as "Repository not found".
+ */
+export type GitProxy = { origin: string; protocol: string; host: string; prefix: string; helpers: string[] };
+
+let proxies: GitProxy[] = [];
+
+const LOOPBACK = /^(127(\.\d{1,3}){3}|localhost|\[::1\])$/;
+
+/** The machine's own git config, without what this process adds through the environment. */
+function plainGit(home: string, env: Record<string, string | undefined>, args: string[]): string[] {
+  const clean: Record<string, string | undefined> = { ...env, HOME: home, GIT_TERMINAL_PROMPT: "0" };
+  for (const k of Object.keys(clean)) if (/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/.test(k)) delete clean[k];
+  try {
+    const r = Bun.spawnSync(["git", "config", ...args], { env: clean as Record<string, string>, cwd: existsSync(home) ? home : "/", stdout: "pipe", stderr: "ignore" });
+    if (r.exitCode !== 0) return [];
+    const lines = r.stdout.toString().split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    return lines;
+  } catch {
+    return [];
+  }
+}
+
+/** The loopback proxies the machine's git config puts in front of GitHub, each with the helpers the machine gives it. */
+export function findGitProxies(home: string, env: Record<string, string | undefined> = process.env): GitProxy[] {
+  const want = `${githubOrigin(env).origin}/`;
+  const out: GitProxy[] = [];
+  for (const line of plainGit(home, env, ["--get-regexp", "^url\\..*\\.insteadof$"])) {
+    const m = /^url\.(\S+)\.insteadof (.*)$/i.exec(line);
+    if (!m || m[2] !== want) continue;
+    let u: URL;
+    try {
+      u = new URL(m[1]!);
+    } catch {
+      continue;
+    }
+    if (!/^https?:$/.test(u.protocol) || !LOOPBACK.test(u.hostname) || u.username || u.password) continue;
+    const prefix = u.pathname.replace(/^\/+/, "");
+    if ((prefix && !prefix.endsWith("/")) || !/^[\w./-]*$/.test(prefix) || out.some((p) => p.origin === u.origin)) continue;
+    const all = plainGit(home, env, ["--get-all", `credential.${u.origin}.helper`]);
+    out.push({ origin: u.origin, protocol: u.protocol.replace(/:$/, ""), host: u.host.toLowerCase(), prefix, helpers: all.slice(all.lastIndexOf("") + 1).filter(Boolean) });
+  }
+  return out;
+}
+
+const gitValue = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+
+/**
+ * Points git's credential question for each such proxy at the helper first, then at the machine's own helpers (so a
+ * public repo still passes with no login). Written to the file the environment includes, so it can be run again
+ * when the proxy appears after this process started. Returns the proxies.
+ */
+export function wireGitProxies(home: string, env: Record<string, string | undefined> = process.env): GitProxy[] {
+  const p = githubPaths(home);
+  const found = findGitProxies(home, env);
+  let text = "";
+  for (const x of found) {
+    text += `[credential ${gitValue(x.origin)}]\n\thelper =\n\thelper = ${gitValue(helperCommand(p))}\n`;
+    for (const h of x.helpers) text += `\thelper = ${gitValue(h)}\n`;
+    text += "\tuseHttpPath = true\n";
+  }
+  try {
+    let have = "";
+    try {
+      have = readFileSync(p.gitConfig, "utf8");
+    } catch {}
+    if (have !== text) {
+      mkdirSync(p.dir, { recursive: true });
+      const tmp = `${p.gitConfig}.${process.pid}.tmp`;
+      writeFileSync(tmp, text);
+      renameSync(tmp, p.gitConfig);
+    }
+  } catch (e) {
+    process.stderr.write(`[machine] github: git proxy wiring: ${(e as Error).message}\n`);
+  }
+  proxies = found;
+  return found;
+}
+
+/**
+ * The person's git name and email into the machine user's global git config (`<home>/.gitconfig`), so a commit
+ * made here is theirs. Field by field: written where the config has none, or still has what this wrote before
+ * (the person changed it on their computer). A value the person set on the machine themselves is left alone.
+ * What this wrote is remembered beside the GitHub wiring. Returns the fields it wrote.
+ */
+export function applyGitIdentity(home: string, identity: GitIdentity | undefined): Array<"name" | "email"> {
+  if (!identity) return [];
+  const env = { ...process.env, HOME: home, GIT_TERMINAL_PROMPT: "0" };
+  for (const k of Object.keys(env)) if (/^GIT_CONFIG_/.test(k) || k === "XDG_CONFIG_HOME") delete (env as Record<string, string | undefined>)[k];
+  const git = (args: string[]) => {
+    try {
+      const r = Bun.spawnSync(["git", "config", "--global", ...args], { env, stdout: "pipe", stderr: "ignore" });
+      return { ok: r.exitCode === 0, out: r.stdout.toString().replace(/\r?\n$/, "") };
+    } catch {
+      return { ok: false, out: "" };
+    }
+  };
+  const mark = join(githubPaths(home).dir, "identity.json");
+  let wrote: GitIdentity = {};
+  try {
+    wrote = cleanGitIdentity(JSON.parse(readFileSync(mark, "utf8"))) ?? {};
+  } catch {}
+  const done: Array<"name" | "email"> = [];
+  for (const field of ["name", "email"] as const) {
+    const want = identity[field];
+    if (!want) continue;
+    const has = git(["--get", `user.${field}`]).out;
+    if (has === want) {
+      // Already theirs: remembered as ours only when this wrote it.
+      continue;
+    }
+    if (has && has !== wrote[field]) continue; // the person's own, set here
+    if (!git([`user.${field}`, want]).ok) continue;
+    wrote[field] = want;
+    done.push(field);
+  }
+  if (done.length) {
+    try {
+      mkdirSync(githubPaths(home).dir, { recursive: true });
+      writeFileSync(mark, `${JSON.stringify(wrote)}\n`, { mode: 0o600 });
+    } catch {}
+  }
+  return done;
 }
 
 // Only the machine agent wires itself; a test or tool that imports this file does not.
@@ -259,6 +396,7 @@ class GithubExt implements MachineExt {
   private api: MachineApi | null = null;
   /** The person's gh accounts by session; the last one synced is what gh has. */
   private accounts = new Map<string, { accounts: GithubAccount[]; at: number }>();
+  private rewire: Timer | null = null;
 
   init(api: MachineApi) {
     this.api = api;
@@ -279,6 +417,17 @@ class GithubExt implements MachineExt {
         },
       });
       chmodSync(this.paths.sock, 0o600);
+      // The image writes its proxy's git config when the proxy listens, which can be after this process started.
+      let runs = 0;
+      this.rewire = setInterval(() => {
+        wireGitProxies(api.home);
+        if (++runs === 20 && this.rewire) {
+          clearInterval(this.rewire);
+          this.rewire = setInterval(() => wireGitProxies(api.home), 60_000);
+          this.rewire.unref?.();
+        }
+      }, 3_000);
+      this.rewire.unref?.();
     } catch (e) {
       // The machine still works without it; git and gh then fall back to what the machine has.
       process.stderr.write(`[machine] github wiring failed: ${(e as Error).message}\n`);
@@ -301,15 +450,34 @@ class GithubExt implements MachineExt {
         .map(([k, v]) => [k, v!] as const),
     );
     const gh = githubOrigin();
-    if (attrs.get("protocol") !== gh.protocol || attrs.get("host")?.toLowerCase() !== gh.host) return "";
-    const repo = parseRepoPath(attrs.get("path"));
+    let path = attrs.get("path");
+    // The machine's own git proxy in front of GitHub asks for the same repo under its own URL.
+    let proxied = false;
+    if (attrs.get("protocol") !== gh.protocol || attrs.get("host")?.toLowerCase() !== gh.host) {
+      const via = proxies.find((x) => x.protocol === attrs.get("protocol") && x.host === attrs.get("host")?.toLowerCase() && (path ?? "").startsWith(x.prefix));
+      if (!via) return "";
+      path = path!.slice(via.prefix.length);
+      proxied = true;
+    }
+    const repo = parseRepoPath(path);
     if (op === "erase") {
       // git says the credential was refused: never hand that one out again.
       this.cache.delete(`${sessionId ?? ""}|${repo ?? ""}`);
       return "";
     }
     if (op !== "get") return "";
-    const c = await this.credential(repo, sessionId);
+    let c: GithubTokenResult;
+    try {
+      c = await this.credential(repo, sessionId);
+    } catch (e) {
+      // Nothing from the control plane (git ran outside the chat's folder, or no App covers the repo): the account
+      // gh already has on this machine. Through the proxy, else nothing: its own helper serves a public repo.
+      const mine = this.current().filter((a) => a.host === gh.host);
+      const a = mine.find((x) => x.active) ?? mine[0];
+      if (a) return `username=${GITHUB_TOKEN_USER}\npassword=${a.token}\n`;
+      if (proxied) return "";
+      throw e;
+    }
     const expiry = c.expiresAt ? `password_expiry_utc=${Math.floor(c.expiresAt / 1000)}\n` : "";
     return `username=${GITHUB_TOKEN_USER}\npassword=${c.token}\n${expiry}`;
   }
@@ -440,6 +608,11 @@ class GithubExt implements MachineExt {
         );
         this.accounts.set(b.sessionId, { accounts: ok, at: Date.now() });
         this.writeGh();
+        wireGitProxies(api.home);
+        return;
+      }
+      case "identity": {
+        applyGitIdentity(api.home, cleanGitIdentity(msg.body));
         return;
       }
       case "seal": {
@@ -451,6 +624,7 @@ class GithubExt implements MachineExt {
       }
       case "status": {
         const p = this.paths ?? githubPaths(api.home);
+        wireGitProxies(api.home);
         const accounts: GithubAccountInfo[] = this.current().map(({ host, user, active }) => ({ host, user, active }));
         const body: GithubMachineStatus = { installed: !!this.server, binDir: p.binDir, sock: p.sock, cached: this.cache.size, ghConfigDir: p.ghConfigDir, accounts };
         return api.reply(msg, body);
@@ -461,6 +635,7 @@ class GithubExt implements MachineExt {
   }
 
   shutdown() {
+    if (this.rewire) clearInterval(this.rewire);
     void this.server?.stop(true);
     if (this.paths) rmSync(this.paths.sock, { force: true });
     for (const w of this.pending.values()) clearTimeout(w.timer);

@@ -16,8 +16,15 @@ import type {
   ModelUsageResponse,
   ModelUsageRow,
   ModelUsageTotals,
+  ModelLoginNeeded,
 } from "@cloud-ts/protocol/ext/model-route";
-import { MODEL_ROUTE_ACCOUNT_TOKEN, MODEL_ROUTE_NS, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import {
+  MODEL_ROUTE_ACCOUNT_TOKEN,
+  MODEL_ROUTE_NS,
+  MODEL_ROUTE_THREAD_HEADER,
+  MODEL_LOGIN_EVENT,
+  MODEL_LOGIN_NEEDED_CODE,
+} from "@cloud-ts/protocol/ext/model-route";
 import { visibleTo } from "../control.ts";
 import type { SqlValue } from "../sql.ts";
 import { UsageMeter, type Usage } from "./model-route/meter.ts";
@@ -52,6 +59,8 @@ import type { Feature, FeatureCtx, RouteHandler, Routes } from "./types.ts";
 //   CLOUD_TS_MODEL_ROUTE          auto (default): route a family when the platform has a credential for it; on: always; off
 //   CLOUD_TS_MODEL_ROUTE_URL      public http(s) base of this control plane as machines reach it
 //   CLOUD_TS_MODEL_ROUTE_TTL_MS   route token lease (default 1 h), renewed while the machine is in use
+//   CLOUD_TS_MODEL_LOGIN_WAIT_MS  how long a model call of a thread on the person's own login waits for that login
+//                                 to be sent again when it is not held (default 20 s; 0: no wait)
 //   CLOUD_TS_ANTHROPIC_API_KEY | CLOUD_TS_ANTHROPIC_AUTH_TOKEN, CLOUD_TS_OPENAI_API_KEY    platform credentials
 //   CLOUD_TS_ANTHROPIC_UPSTREAM, CLOUD_TS_OPENAI_UPSTREAM, CLOUD_TS_CHATGPT_UPSTREAM       upstream bases (tests, gateways)
 //   CLOUD_TS_INCLUDED_UPSTREAM    the cmux platform's model router, https://<platform>/v1/inference (unset or off: none)
@@ -117,6 +126,9 @@ export function modelRoute(): ModelRouteFeature {
   const renewedAt = new Map<string, number>(); // machineId -> last lease renewal
   const accounts = new Map<string, AccountToken>(); // person (userId, "" for the local admin) -> cmux account token, memory only
   const resumeTokens = new Map<string, string>(); // machineId -> the token a resumed session is given (memory only)
+  const loginWaiters = new Map<string, Set<() => void>>(); // threadId -> model calls waiting for its login
+  const askedAt = new Map<string, number>(); // threadId -> when its login was last asked for on the thread
+  const failedAt = new Map<string, number>(); // threadId -> when a turn of it was last ended for want of a login
 
   const mode = () => ctx.env.CLOUD_TS_MODEL_ROUTE ?? "auto";
   const included = () => includedUpstream(ctx.env);
@@ -230,6 +242,9 @@ export function modelRoute(): ModelRouteFeature {
     const kept: OwnCreds = { creds: { ...own.get(threadId)?.creds, ...creds }, expiresAt: typeof c.expiresAt === "number" ? c.expiresAt : null, usedAt: Date.now() };
     own.set(threadId, kept);
     ownStore?.put(threadId, kept);
+    askedAt.delete(threadId);
+    failedAt.delete(threadId);
+    for (const go of loginWaiters.get(threadId) ?? []) go();
     for (const f of families) {
       pinned.add(`${threadId}:${f}`);
       ctx.sql.run("INSERT OR IGNORE INTO model_route_own (thread_id, family) VALUES (?, ?)", threadId, f);
@@ -247,12 +262,15 @@ export function modelRoute(): ModelRouteFeature {
    * (control plane restarted) or expired, the request fails with a clear error instead of
    * quietly billing the platform's key.
    */
-  const resolve = (family: ModelFamily, thread: ThreadInfo | null): { cred: Credential; source: Source } | { error: string } => {
+  const resolve = (
+    family: ModelFamily,
+    thread: ThreadInfo | null,
+  ): { cred: Credential; source: Source } | { error: string; need?: ModelLoginNeeded["reason"] } => {
     if (thread && pinned.has(`${thread.id}:${family}`)) {
       const o = own.get(thread.id);
       const cred = o?.creds[family];
-      if (!o || !cred) return { error: "This chat runs on your own model login, and the control plane no longer holds it. Send it again to continue." };
-      if (o.expiresAt !== null && o.expiresAt < Date.now()) return { error: "Your model login for this chat has expired. Send a fresh one to continue." };
+      if (!o || !cred) return { error: "This chat runs on your own model login, and the control plane no longer holds it. Send it again to continue.", need: "missing" };
+      if (o.expiresAt !== null && o.expiresAt < Date.now()) return { error: "Your model login for this chat has expired. Send a fresh one to continue.", need: "expired" };
       o.usedAt = Date.now();
       return { cred, source: "own" };
     }
@@ -264,6 +282,56 @@ export function modelRoute(): ModelRouteFeature {
     }
     const cred = platform[family];
     return cred ? { cred, source: "platform" } : { error: "No model credential is set up for this chat." };
+  };
+
+  const loginWaitMs = () => {
+    const n = Number(ctx.env.CLOUD_TS_MODEL_LOGIN_WAIT_MS);
+    return ctx.env.CLOUD_TS_MODEL_LOGIN_WAIT_MS !== undefined && Number.isFinite(n) && n >= 0 ? n : 20_000;
+  };
+  /** Says on the thread that its login is needed (at most every few seconds), for a client that holds it to send. */
+  const askLogin = (thread: ThreadInfo, family: ModelFamily, reason: ModelLoginNeeded["reason"]) => {
+    const now = Date.now();
+    if (now - (askedAt.get(thread.id) ?? 0) < 5000) return;
+    askedAt.set(thread.id, now);
+    const data: ModelLoginNeeded = { state: "needed", family, reason };
+    ctx.control.append(thread.id, { t: "raw", kind: MODEL_LOGIN_EVENT, data });
+  };
+  /**
+   * The thread's login is not held: ask for it on the thread and wait for it. Resolves true when one arrived.
+   * Every call of the thread waits on the same ask; a call the agent gave up on stops waiting.
+   */
+  const awaitLogin = (thread: ThreadInfo, family: ModelFamily, reason: ModelLoginNeeded["reason"], signal: AbortSignal): Promise<boolean> => {
+    const ms = loginWaitMs();
+    // A turn of this thread was just ended for want of the login: its later calls are not held again.
+    if (!ms || Date.now() - (failedAt.get(thread.id) ?? 0) < 60_000) return Promise.resolve(false);
+    askLogin(thread, family, reason);
+    return new Promise<boolean>((res) => {
+      let set = loginWaiters.get(thread.id);
+      if (!set) loginWaiters.set(thread.id, (set = new Set()));
+      const end = (got: boolean) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", lost);
+        set!.delete(go);
+        if (!set!.size) loginWaiters.delete(thread.id);
+        res(got);
+      };
+      const go = () => end(true);
+      const lost = () => end(false);
+      const timer = setTimeout(lost, ms);
+      signal.addEventListener("abort", lost);
+      set.add(go);
+    });
+  };
+  /**
+   * No login came (or the provider refused the one held): the turn ends with the reason and a code a client acts
+   * on, instead of the agent sitting at its own sign-in until someone gives up on it. Once per turn.
+   */
+  const failLogin = (thread: ThreadInfo, family: ModelFamily, reason: ModelLoginNeeded["reason"], message: string) => {
+    const now = Date.now();
+    if (now - (failedAt.get(thread.id) ?? 0) < 60_000) return;
+    failedAt.set(thread.id, now);
+    ctx.control.append(thread.id, { t: "error", message, code: MODEL_LOGIN_NEEDED_CODE, details: { family, reason } });
+    ctx.control.cancel(thread.id);
   };
 
   /**
@@ -338,8 +406,21 @@ export function modelRoute(): ModelRouteFeature {
       if (typeof machine === "string")
         return routeError(family, 401, "authentication_error", machine === "expired" ? "The model route token has expired." : "A valid model route token is required.");
       const thread = attribute(req, machine.id);
-      const r = resolve(family, thread);
+      let r = resolve(family, thread);
+      // The person's own login is not here (this plane restarted, or it ran out): a client that holds it is asked
+      // on the thread, and the call waits for it rather than failing the agent's turn.
+      if ("error" in r && r.need && thread) {
+        // Stay in memory while it waits (edge): the login arrives on another request.
+        const waiting = awaitLogin(thread, family, r.need, req.signal);
+        ctx.waitUntil(waiting);
+        if (await waiting) r = resolve(family, thread);
+        if ("error" in r) {
+          if (!req.signal.aborted) failLogin(thread, family, r.need ?? "missing", r.error);
+          return routeError(family, 401, "authentication_error", r.error);
+        }
+      }
       if ("error" in r) return routeError(family, 401, "authentication_error", r.error);
+      const { cred, source } = r;
       // A model call can be silent for longer than the server's idle timeout (thinking, a long tool-free answer).
       rc.setIdleTimeout?.(0);
 
@@ -354,14 +435,14 @@ export function modelRoute(): ModelRouteFeature {
       req.signal.addEventListener("abort", onAbort);
       const done = (status: number, outcome: UsageRecord["outcome"], usage: Usage | null, ttfbMs: number | null) => {
         req.signal.removeEventListener("abort", onAbort);
-        if (api.metered) record({ machine, thread, api, credential: r.source, status, outcome, usage, ttfbMs, durationMs: performance.now() - t0 });
+        if (api.metered) record({ machine, thread, api, credential: source, status, outcome, usage, ttfbMs, durationMs: performance.now() - t0 });
       };
 
       let up: Response;
       try {
-        up = await fetch(upstreamUrl(ctx.env, r.cred, api.path, rc.url.search), {
+        up = await fetch(upstreamUrl(ctx.env, cred, api.path, rc.url.search), {
           method: req.method,
-          headers: upstreamHeaders(req.headers, r.cred),
+          headers: upstreamHeaders(req.headers, cred),
           body,
           signal: abort.signal,
           redirect: "manual",
@@ -374,6 +455,8 @@ export function modelRoute(): ModelRouteFeature {
       }
       const ttfbMs = performance.now() - t0;
       const headers = downstreamHeaders(up.headers);
+      // The provider refused the person's own login: said on the thread, so a client can send a fresh one.
+      if (up.status === 401 && source === "own" && thread) askLogin(thread, family, "rejected");
       if (!up.body || !api.metered) {
         done(up.status, up.ok ? "ok" : "error", null, ttfbMs);
         return new Response(up.body, { status: up.status, headers });

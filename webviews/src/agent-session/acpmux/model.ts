@@ -1507,6 +1507,10 @@ export type AcpmuxSnapshot = {
     /// Watched Claude/Codex desktop session acpmux delivers replies into (`bridgedWatch`): replies
     /// go to the app, taking nothing over.
     bridged?: boolean;
+    /// A terminal holds this chat's own conversation (`heldByTerminal`): one process at a time runs it, so the
+    /// chat takes no reply until it takes the conversation back (Switch to Chat, a reply, or the terminal's
+    /// agent ending).
+    held?: boolean;
     /// Chat handed to a cmux terminal (`terminalWatch`): both are live views of one session, so
     /// the chat takes prompts (into the terminal's harness) with no View Only banner.
     terminal?: boolean;
@@ -1893,6 +1897,9 @@ const META_ROW_PT = gridLength("transcript-action-control");
 const metaRow = () => META_ROW_PT * chromeScale;
 /// A reply footer's line: its 32 buttons (transcriptGrid.ts `TRANSCRIPT_FOOTER_CONTROL`).
 const footerRow = () => TRANSCRIPT_FOOTER_CONTROL * chromeScale;
+/// A prompt's response annotations chip row over its bubble (UserBubble.tsx, annotations.css): the
+/// 32 chip and its 8 gap.
+const annotationChipRow = () => 40 * chromeScale;
 /// Connect GitHub card above a footer: its line and button, in the failure card's padding.
 const GITHUB_CONNECT_CARD = 56;
 const MESSAGE_GAP = 0;
@@ -3527,6 +3534,14 @@ function measuredRowHeight(
       : height + TURN_GAP - (row.kind === "activity" || isLineRow(row) ? TOOL_RUN_BOTTOM : MESSAGE_GAP);
   // A task's result is one 26px line, however long its prompt (offer/SuggestedTasks.tsx).
   if (row.received) return finish(metaRow());
+  // A prompt sent with response annotations draws its words alone, under the annotations' chip.
+  if (row.kind === "user" && row.text && parseAnnotatedPrompt(row.text)) {
+    const words = withoutAnnotationsRow(row);
+    return (
+      measuredRowHeight(words, width, cache, beforeFooter, lastTurn, sessionId, continuation, actions) +
+      annotationChipRow()
+    );
+  }
   // A turn's footer carries its answer's text for Copy (conversation/turns.ts); it draws one line.
   if (row.kind === "turnSummary") {
     if (isOverlayFooter(row)) return 0;
@@ -4888,6 +4903,7 @@ import { receivedLook } from "./conversation/receivedLook";
 import { MESSAGE_PREVIEW_LINE_PT, messageLineLook } from "./conversation/messageLineLook";
 import { ROW_METRIC } from "./rowMetric";
 import { replyHeight } from "./replyHeight";
+import { parseAnnotatedPrompt, withoutAnnotationsRow } from "./annotations/annotationModel";
 import { isDiagram, isUnlabeledLang } from "./conversation/codeShape";
 import type { SurgeHold } from "./conversation/surgeHold";
 

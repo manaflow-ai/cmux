@@ -7,6 +7,7 @@ import SwiftUI
 import UIKit
 import WebKit
 import CmuxMobileBrowserStream
+import CmuxMobileDesign
 import CmuxTabsKit
 
 /// One browser tab's `WKWebView` and the state the tab toolbar shows. The
@@ -535,17 +536,23 @@ struct BrowserPage: UIViewRepresentable {
         if web.scrollView.contentOffset != offset { web.scrollView.contentOffset = offset }
         context.coordinator.attach(web.scrollView)
         // The page runs up under the top bar and fades into it through the web view's own scroll
-        // edge effect, as Safari's does: the strip of the container under the bar is the edge's
-        // element container (no drawn band; Aziz, 2026-12-03).
+        // edge effect: the strip of the container under the bar is the edge's element container
+        // (no drawn band; Aziz, 2026-12-03), which on iOS 27 gives the edge the automatic style.
         web.scrollView.topEdgeEffect.style = .soft
-        context.coordinator.shelf.isUserInteractionEnabled = false
+        context.coordinator.shelf.scrollView = web.scrollView
         context.coordinator.shelf.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
         context.coordinator.shelf.autoresizingMask = [.flexibleWidth]
         container.addSubview(context.coordinator.shelf)
-        let edge = UIScrollEdgeElementContainerInteraction()
-        edge.scrollView = web.scrollView
-        edge.edge = .top
-        context.coordinator.shelf.addInteraction(edge)
+        #if DEBUG
+        // `-cmux-edge-probe`: the page's own back swipe through its history, as
+        // WorkspaceEdgeBackSwipeUITests reads it (`webSwipe*`), and each time the page is put in
+        // a new container (`webAttach`: a move out of the window cancels its gestures).
+        EdgeSwipeProbe.count("webAttach")
+        EdgeSwipeProbe.observeTouches(on: web)
+        for recognizer in web.gestureRecognizers ?? [] where recognizer is UIScreenEdgePanGestureRecognizer {
+            EdgeSwipeProbe.watchStates(recognizer, as: "webSwipe")
+        }
+        #endif
         return container
     }
 
@@ -567,8 +574,8 @@ struct BrowserPage: UIViewRepresentable {
     @MainActor
     final class Coordinator {
         var report: (@MainActor (CGFloat) -> Void)?
-        /// The area under the top bar: the web view's top scroll edge element container.
-        let shelf = UIView()
+        /// The area under the top bar: the web view's top scroll edge container (`TopBarEdgeShelf`).
+        let shelf = TopBarEdgeShelf()
         private var observation: NSKeyValueObservation?
         private var last: CGFloat = 0
 
