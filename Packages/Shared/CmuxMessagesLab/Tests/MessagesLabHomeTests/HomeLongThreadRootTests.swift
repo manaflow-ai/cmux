@@ -178,12 +178,16 @@ import Testing
             let blank = reached.filter { light(rows, $0.top, $0.top + lh) < 40 }.map { $0.n }
             #expect(!reached.isEmpty && blank.isEmpty,
                     "\(step): the expanded root draws no text at \(blank.count) of the \(reached.count) lines the scroll reaches (first: \(blank.prefix(6)))")
-            // A tile draws whole (16 lines): past a tile and its overflow from the reach, no line draws.
-            let pad = CGFloat(TiledBubble.linesPerTile + 1) * lh + TiledBubble.overflow
-            let far = lines.filter { $0.top > reach.upperBound + pad || $0.top + lh < reach.lowerBound - pad }
-            let drawn = far.filter { light(rows, $0.top, $0.top + lh) >= 40 }.map { $0.n }
-            #expect(!far.isEmpty && drawn.isEmpty, "\(step): the copy draws \(drawn.count) of the \(far.count) lines far out of the scroll's reach (first: \(drawn.prefix(6)))")
-            if !open { #expect(reached.first?.n == 1, "scrolled to the top, the reach starts at line \(reached.first?.n ?? 0)") }
+            // The first draw: a tile draws whole (16 lines), and past a tile and its overflow from the reach no line draws.
+            // (After the scroll only the reach is drawn again: the lines drawn at the open keep their pixels.)
+            if open {
+                let pad = CGFloat(TiledBubble.linesPerTile + 1) * lh + TiledBubble.overflow
+                let far = lines.filter { $0.top > reach.upperBound + pad || $0.top + lh < reach.lowerBound - pad }
+                let drawn = far.filter { light(rows, $0.top, $0.top + lh) >= 40 }.map { $0.n }
+                #expect(!far.isEmpty && drawn.isEmpty, "\(step): the copy draws \(drawn.count) of the \(far.count) lines far out of the scroll's reach (first: \(drawn.prefix(6)))")
+            } else {
+                #expect(reached.first?.n == 1, "scrolled to the top, the reach starts at line \(reached.first?.n ?? 0)")
+            }
         }
     }
 
