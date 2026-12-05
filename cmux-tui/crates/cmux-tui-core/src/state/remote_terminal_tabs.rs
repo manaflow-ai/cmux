@@ -13,6 +13,7 @@ use crate::Actor;
 use serde_json::Map;
 
 use crate::Surface;
+use crate::mux::TabSplit;
 use crate::mux::*;
 use crate::resource::BrowserPublicId;
 use crate::resource::TerminalPublicId;
@@ -72,6 +73,21 @@ impl Mux {
         record: RemoteTerminalRecord,
         size: Option<(u16, u16)>,
     ) -> anyhow::Result<Arc<Surface>> {
+        self.new_remote_terminal_tab_placed_as(actor, pane, record, size, None)
+    }
+
+    /// [`Self::new_remote_terminal_tab_as`], or with `split`
+    /// (`remote-terminal-tab-split-v1`) the only tab of a new pane split from
+    /// `split.pane`, made in the split's one commit, so the source pane never
+    /// lists it.
+    pub(crate) fn new_remote_terminal_tab_placed_as(
+        self: &Arc<Self>,
+        actor: &Actor,
+        pane: Option<PaneId>,
+        record: RemoteTerminalRecord,
+        size: Option<(u16, u16)>,
+        split: Option<TabSplit>,
+    ) -> anyhow::Result<Arc<Surface>> {
         record.validate()?;
         let browser_id = BrowserPublicId::random()?;
         let title = record.display_title();
@@ -95,13 +111,11 @@ impl Mux {
             "frontend_browser_id".to_string(),
             Value::String(browser_id.as_str().to_string()),
         )]);
-        let created = self.new_browser_tab_with_fields_as(
-            actor,
-            REMOTE_TERMINAL_TAB_URL.to_string(),
-            pane,
-            size,
-            fields,
-        );
+        let url = REMOTE_TERMINAL_TAB_URL.to_string();
+        let created = match split {
+            Some(split) => self.split_tab_pane_with_fields_as(actor, split, url, fields, size),
+            None => self.new_browser_tab_with_fields_as(actor, url, pane, size, fields),
+        };
         match created {
             Ok(surface) => {
                 if let Some(runtime) = surface.as_browser()

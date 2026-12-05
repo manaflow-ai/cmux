@@ -45,14 +45,6 @@ extension CloudFrontedChats {
         return pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : nil
     }
 
-    static func openOnCloud(_ kind: RightColumnPlacement.Kind, pane: PaneModel, invocation: ActionInvocation, namesPlace: Bool = false, cwd: String? = nil, typing: String? = nil, url: URL? = nil, split: SplitDirection? = nil, services: AppServices) -> Bool {
-        let named = invocation.target?.kind == .tab ? pane.tabs.first { $0.id == invocation.target?.id } : nil
-        let byPerson = invocation.origin == .user, placed = namesPlace || (invocation.besideCaller && !(kind == .browser && invocation.besideTakesFocus))
-        let controller = services.paneController(for: pane), page = named == nil ? controller?.stripModel.selectedID?.rawValue : nil
-        guard let target = cloudChat(shownBy: named ?? shownTab(of: pane, services: services), byPerson: byPerson, namesPlace: placed, services: services) ?? cloudChat(showingPage: page, byPerson: byPerson, namesPlace: placed, services: services) else { return false }
-        return openOnCloud(kind, chat: target, in: controller, cwd: cwd, typing: typing, url: url, split: split, services: services)
-    }
-
     /// Opens `kind` on `chat`'s Cloud machine; returns false when the caller should keep the pane's own local route.
     static func openOnCloud(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, in source: PaneController? = nil, cwd: String? = nil, typing: String? = nil, url: URL? = nil, split: SplitDirection? = nil, onOpened: (@MainActor () -> Void)? = nil, services: AppServices) -> Bool {
         if kind == .browser, !CloudChatFocus.routesBrowserScheme(url?.scheme) { return false }

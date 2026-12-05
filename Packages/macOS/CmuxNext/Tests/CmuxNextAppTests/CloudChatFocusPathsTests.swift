@@ -17,12 +17,16 @@ import Testing
 @MainActor @Suite(.serialized)
 struct CloudChatFocusPathsTests {
     struct Opened: Equatable { var kind: RightColumnPlacement.Kind; var machine: String; var key: String; var typing: String? }
+    /// A person's terminal or browser made on the machine where this Mac's own rule placed it (CloudTool): the pane it
+    /// lands in or splits, and the split's side (nil: a tab in that pane).
+    struct Placed: Equatable { var kind: RightColumnPlacement.Kind; var machine: String; var key: String; var pane: String; var split: String? }
 
     /// This Mac's pane showing Mac tab `mac-1`, which shows Cloud chat `chat-1` of a Cloud machine in place; every open on
     /// the machine is recorded in `opened` instead of reaching it.
     @MainActor final class Fixture {
         let services: AppServices, session: CloudMachineSession, pane: PaneModel
         var opened: [Opened] = []
+        var placed: [Placed] = []
         init() throws {
             services = MachineIconTests.services()
             AppActions.bind(services)
@@ -39,25 +43,37 @@ struct CloudChatFocusPathsTests {
             services.agentTabs.frontedChats.openToolOverride = { [unowned self] browser, chat, _, typing in
                 opened.append(Opened(kind: browser ? .browser : .terminal, machine: chat.machine, key: chat.key, typing: typing)); return true
             }
+            services.agentTabs.frontedChats.placedToolOverride = { [unowned self] browser, chat, pane, split in
+                placed.append(Placed(kind: browser ? .browser : .terminal, machine: chat.machine, key: chat.key, pane: pane, split: split)); return true
+            }
         }
         func on(_ kind: RightColumnPlacement.Kind, typing: String? = nil) -> [Opened] { [Opened(kind: kind, machine: session.machineID, key: "chat-1", typing: typing)] }
+        /// Made on the chat's machine in the fixture's pane: a tab (`split` nil) or the split on side `split`.
+        func here(_ kind: RightColumnPlacement.Kind, split: String? = nil, key: String = "chat-1") -> [Placed] {
+            [Placed(kind: kind, machine: session.machineID, key: key, pane: pane.id, split: split)]
+        }
         func perform(_ id: ActionID, origin: ActionOrigin = .user) {
             _ = services.registry.capturingRefusal { _ = services.registry.perform(id, invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.id), origin: origin)) }
         }
     }
 
-    /// New Terminal (`newSurface`): the pane toolbar's >_ button, its key, the palette and the menu bar.
-    @Test func newTerminalOpensOnTheChatsMachine() throws {
+    /// New Terminal (`newSurface`): the pane toolbar's >_ button, Ctrl-`, the palette and the menu bar. On the chat's
+    /// machine, placed as from a chat on this Mac: a tab in the chat's own pane, never a split carved beside it (the chat
+    /// header's Terminal route, which these keys took before and which split right or left by the column it read).
+    @Test func newTerminalOpensOnTheChatsMachineWhereALocalChatsWould() throws {
         let f = try Fixture()
         f.perform("newSurface")
-        #expect(f.opened == f.on(.terminal))
+        #expect(f.placed == f.here(.terminal))
+        #expect(f.opened.isEmpty, "not the chat header's beside-the-chat route")
     }
 
-    /// New Browser (`openBrowser`): the pane toolbar's globe, Cmd-Shift-L, the palette and the menu bar.
-    @Test func newBrowserOpensTheChatsMachineDesktop() throws {
+    /// New Browser (`openBrowser`): the pane toolbar's globe, Cmd-Shift-L, the palette and the menu bar: a browser bound
+    /// to the chat's machine, a tab in the chat's own pane as from a chat on this Mac.
+    @Test func newBrowserOpensOnTheChatsMachineWhereALocalChatsWould() throws {
         let f = try Fixture()
         f.perform("openBrowser")
-        #expect(f.opened == f.on(.browser))
+        #expect(f.placed == f.here(.browser))
+        #expect(f.opened.isEmpty, "not the chat header's beside-the-chat route")
     }
 
     /// The pane toolbar's buttons themselves (the screenshot's >_ and globe) run those actions on the pane.
@@ -69,26 +85,46 @@ struct CloudChatFocusPathsTests {
             toolbar.view.onPerform?("newSurface")
             toolbar.view.onPerform?("openBrowser")
         }
-        #expect(f.opened == f.on(.terminal) + f.on(.browser))
+        #expect(f.placed == f.here(.terminal) + f.here(.browser))
     }
 
     /// Split Left and Split Up, and Split Right or Down where no New Tab page opens (a pane not shown): a terminal on the
-    /// machine, never a split here.
-    @Test(arguments: ["splitRight", "splitDown", "splitLeft", "splitUp"])
-    func terminalSplitsOpenATerminalOnTheChatsMachine(_ id: String) throws {
+    /// machine in the split a local one makes, on the side the key names.
+    @Test(arguments: [("splitRight", "right"), ("splitDown", "down"), ("splitLeft", "left"), ("splitUp", "up")])
+    func terminalSplitsOpenATerminalOnTheChatsMachine(_ id: String, _ side: String) throws {
         let f = try Fixture()
         f.perform(ActionID(rawValue: id))
-        #expect(f.opened == f.on(.terminal))
+        #expect(f.placed == f.here(.terminal, split: side))
+        #expect(f.opened.isEmpty)
     }
 
-    /// The chat header's Terminal (Split Right or Down asking for a terminal): still a terminal on the machine.
-    @Test(arguments: ["splitRight", "splitDown"])
-    func theHeadersTerminalOpensOnTheChatsMachine(_ id: String) throws {
+    /// The chat header's Terminal (Split Right or Down asking for a terminal): still a terminal on the machine, in that split.
+    @Test(arguments: [("splitRight", "right"), ("splitDown", "down")])
+    func theHeadersTerminalOpensOnTheChatsMachine(_ id: String, _ side: String) throws {
         let f = try Fixture()
         var invocation = ActionInvocation(target: ActionTargetRef(kind: .pane, id: f.pane.id), origin: .user)
         invocation.opensTerminal = true
         _ = f.services.registry.capturingRefusal { _ = f.services.registry.perform(ActionID(rawValue: id), invocation: invocation) }
-        #expect(f.opened == f.on(.terminal))
+        #expect(f.placed == f.here(.terminal, split: side))
+    }
+
+    /// Cmd-D and Cmd-Shift-D on a Cloud machine's terminal (a remote-terminal tab on this Mac): one split of its pane on
+    /// the side the key names, its terminal on that machine, as a local terminal's Cmd-D (no tab made in the pane first,
+    /// RemoteTerminalService.openTerminal's one `new-remote-terminal-tab {split}`); Ctrl-` a tab in that pane.
+    @Test(arguments: [("splitRight", "right"), ("splitDown", "down"), ("splitLeft", "left"), ("splitUp", "up"), ("newSurface", nil)])
+    func aCloudTerminalsKeysSplitOrTabLikeALocalTerminals(_ id: String, _ side: String?) throws {
+        let f = try Fixture()
+        f.session.daemon.store.noteHandshake(DaemonIdentity(capabilities: [], registryID: "vm-sess-keys", generation: "vm-gen"))
+        var remote = TabSnapshot(surface: SurfaceID(rawValue: 3), tabResourceID: "rt-keys", kind: .remoteTerminal)
+        remote.remote = RemoteTerminalRef(sessionID: "vm-sess-keys", terminalID: TerminalID(rawValue: "00000000000000000000000000000002"), sessionName: "vm")
+        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [remote])])
+        f.services.machines.local.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: "ws-mac", name: "Mac", screens: [screen])]))
+        let pane = try #require(f.services.machines.local.store.workspaces.first?.screens.first?.panes.first)
+        _ = f.services.registry.capturingRefusal {
+            _ = f.services.registry.perform(ActionID(rawValue: id), invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.id), origin: .user))
+        }
+        #expect(f.placed == [Placed(kind: .terminal, machine: f.session.machineID, key: "", pane: pane.id, split: side)])
+        #expect(f.opened.isEmpty)
     }
 
     /// Cmd-D and Cmd-Shift-D from a Mac tab showing a Cloud chat open the New Tab page, as from any chat (Austin,
@@ -117,12 +153,34 @@ struct CloudChatFocusPathsTests {
         #expect(f.opened.isEmpty)
     }
 
-    /// Split Browser Right / Down: the machine's desktop.
-    @Test(arguments: ["splitBrowserRight", "splitBrowserDown"])
-    func splitBrowsersOpenTheChatsMachineDesktop(_ id: String) throws {
+    /// Split Browser Right / Down: a browser bound to the chat's machine in the split a local browser's takes (the one
+    /// tool-split rule), on the side the key names, never the chat header's route beside the chat.
+    @Test(arguments: [("splitBrowserRight", "right"), ("splitBrowserDown", "down")])
+    func splitBrowsersOpenOnTheChatsMachineInTheirSplit(_ id: String, _ side: String) throws {
         let f = try Fixture()
         f.perform(ActionID(rawValue: id))
-        #expect(f.opened == f.on(.browser))
+        #expect(f.placed == f.here(.browser, split: side))
+        #expect(f.opened.isEmpty)
+    }
+
+    /// The chat header's Preview (an agent's browser beside its chat, taking the focus) from a Cloud chat shown here: the
+    /// tab a local chat's Preview opens beside it, its page bound to the chat's machine, never this Mac's localhost.
+    @Test func theHeadersPreviewOpensOnTheChatsMachine() async throws {
+        _ = NSApplication.shared
+        let f = try Fixture()
+        // Shown in a window: the Preview opens beside the chat in its shown pane (TabLifecycle.newBrowser's `beside`).
+        f.services.windows.ordersWindowsIn = false
+        let store = f.services.machines.local.store
+        if let identity = store.identity { store.connectionState = .connected(identity) }
+        let window = try #require(f.services.windows.openWindow(workspaces: ["ws-mac"], frame: CGRect(x: 200, y: 200, width: 1100, height: 720)))
+        defer { window.teardown(); window.window?.close() }
+        for _ in 0..<200 where f.services.paneController(for: f.pane) == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(f.services.paneController(for: f.pane) != nil, "the window never showed the chat's pane")
+        var invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: "mac-1"), origin: .user)
+        invocation.besideCaller = true
+        invocation.besideTakesFocus = true
+        _ = f.services.registry.capturingRefusal { _ = f.services.registry.perform("openBrowser", invocation: invocation) }
+        #expect(f.placed == f.here(.browser))
     }
 
     /// The New Tab page opened from the chat: its Terminal pick runs or types its text on the machine, its Browser pick
@@ -202,10 +260,10 @@ struct CloudChatFocusPathsTests {
         _ = f.services.registry.capturingRefusal {
             _ = f.services.registry.perform("openBrowser", invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: f.pane.id), arguments: ["engine": .string("webkit")], origin: .user))
         }
-        #expect(f.opened.isEmpty)
+        #expect(f.opened.isEmpty && f.placed.isEmpty)
         f.services.agentTabs.frontedChats.gone(AgentTabKey(machine: f.services.machines.local.machineID, key: "mac-1"))
         f.perform("newSurface")
         f.perform("splitDown")
-        #expect(f.opened.isEmpty)
+        #expect(f.opened.isEmpty && f.placed.isEmpty)
     }
 }

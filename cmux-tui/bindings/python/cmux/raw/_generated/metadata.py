@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '5c08ee70b73b7355443928772373c3954daec0c32981a0a298819b93db287a4b'
+IR_SHA256 = '2974b49984e2f1192de418a89ef1be735cc1bb94a69452fcaf95f74c1c407f48'
 
 
 @dataclass(frozen=True)
@@ -2506,6 +2506,7 @@ COMMANDS = {
             'rows': CommandFieldMetadata(None, None),
             'session_id': CommandFieldMetadata(None, None),
             'session_name': CommandFieldMetadata(None, None),
+            'split': CommandFieldMetadata(None, 'remote-terminal-tab-split-v1'),
             'terminal_id': CommandFieldMetadata(None, None),
             'title': CommandFieldMetadata(None, None),
         },

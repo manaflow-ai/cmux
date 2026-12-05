@@ -276,6 +276,11 @@
       "`remote-terminal` with `remote` (data-model.md 1.2b, 1.4, 1.5), and",
       "`terminal_resource_id` in the `set-terminal-keep` result."
     ]},
+    {"case": "remoteTerminalTabSplit", "wire": "remote-terminal-tab-split-v1", "tier": "optional", "doc": [
+      "`new-remote-terminal-tab {pane, split}`: a remote-terminal tab (a Cloud machine's terminal) in a",
+      "new split, in one daemon commit and one `pane-added` delta (Cmd-D on a Cloud terminal never",
+      "shows the tab in its pane first)."
+    ]},
     {"case": "dockColumns", "wire": "dock-columns-v1", "tier": "optional", "doc": [
       "Docked columns: `set-column-dock` and `columns[].dock`",
       "(plans/cmux-next/dock-column.md)."

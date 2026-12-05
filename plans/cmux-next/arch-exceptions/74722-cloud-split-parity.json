@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-04",
+  "row": "app_lines",
+  "allow": 279,
+  "why": "Cloud panes take the local split/open path (cmux#74722). Ctrl-`, Shift-Cmd-L, Cmd-D, Shift-Cmd-D, Split Browser and New Pane (Auto Layout) from a Cloud tab used a separate route (the chat header's beside-the-chat split, or a remote-terminal tab made in the pane and then moved). They now decide the Cloud machine first (CloudTool, a new App file of 96 source lines) and reuse the App-only placement code they share with local opens: TabLifecycle.newTerminal/newBrowser, ChatColumnPlacement, PanePlacementRouting, PaneHandlers.split's Rust plan, toolSplit and AgentBesidePlacement. Only the created content differs. That wiring is App-only today (AppActionContext, PaneController, AppServices), so it cannot move to CmuxNextCloud without the Handlers' <Domain>ActionHost split (architecture-refactor-DESIGN.md B4/B5). TabLifecycle's close and dock helpers moved verbatim to TabLifecycle+Close/+Dock (import lines counted) to keep TabLifecycle.swift under its god-file ceiling. The one-commit split itself is daemon Rust (remote-terminal-tab-split-v1). The reviewed head differs only by a later test-only change (the Preview test waits for its window's panes, at the reviewer's suggestion) and this file. Removal: CloudTool and the Cloud branches move with Cloud to CmuxNextCloud behind a CloudActionHost (B4), and TabLifecycle/PaneHandlers with the Handlers split (B5).",
+  "author": "cloud-split-parity lane (claude opus 5.5, #74722)",
+  "owner": "Cloud chats lane (cmux#57249 / #74722)",
+  "receipt": "Review (independent reviewer, claude opus 5.5 subagent): SHIP at ffdf8116bd3a1d7362a6d8f3c1bce5a35f624a0b",
+  "expiry": "2027-02-28"
+}

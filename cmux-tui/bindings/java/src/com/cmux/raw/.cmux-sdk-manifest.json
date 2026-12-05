@@ -822,8 +822,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "54bf306e378fb69e8cdb823b2fa0de8c22554de541db5388f3aa6b8ca3febe92",
-      "size": 88853
+      "sha256": "fb220eff332e0e92371b8dc52245ff6effb058b0a8e4aee215669fe9824dbc35",
+      "size": 88910
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -2152,8 +2152,8 @@
     },
     {
       "path": "NewRemoteTerminalTabRequest.java",
-      "sha256": "89af0a2bece5bdf93b597aa9ca789fb2be84345402036198ce5f64e977d637bb",
-      "size": 6187
+      "sha256": "fdcdbd2c12c6647a724306e79788ed06ca3ece8af238cdc0b41bb748f8617f56",
+      "size": 7032
     },
     {
       "path": "NewRowRequest.java",
@@ -2387,7 +2387,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "9c81d7a1efb5bef442cd284d88a39bfb58c9d72c71c7cbef07c4b70576153e35",
+      "sha256": "b49d23bc43baadd26826efb2188012355ca0c323ca5fd5be14d538b37da0042d",
       "size": 8753
     },
     {
@@ -3992,7 +3992,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "5c08ee70b73b7355443928772373c3954daec0c32981a0a298819b93db287a4b",
+  "ir_sha256": "2974b49984e2f1192de418a89ef1be735cc1bb94a69452fcaf95f74c1c407f48",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2
