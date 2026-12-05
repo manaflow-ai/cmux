@@ -47,7 +47,7 @@ fn fake_gh(dir: &Path, graphql: &Value) -> (Ctx, PathBuf) {
     .unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let state = dir.join("state");
-    (Ctx { dir: state, gh: gh.into_os_string() }, calls)
+    (Ctx { dir: state, gh: gh.into_os_string(), land: None }, calls)
 }
 
 #[test]

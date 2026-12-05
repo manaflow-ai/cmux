@@ -81,7 +81,7 @@ comments(first: 20) {{ nodes {{ author {{ login }} body url }} }} }} }} }} }} }}
 
 /// The context the hub and the CLI read with: pr-wait's folder and the `gh` on PATH.
 pub fn ctx() -> Result<Ctx, String> {
-    Ok(Ctx { dir: pr_wait::state_dir().map_err(|e| e.to_string())?, gh: "gh".into() })
+    Ok(Ctx { dir: pr_wait::state_dir().map_err(|e| e.to_string())?, gh: "gh".into(), land: None })
 }
 
 /// `OWNER/REPO` of `cwd`'s origin.
