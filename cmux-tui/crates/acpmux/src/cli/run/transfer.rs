@@ -92,6 +92,43 @@ fn history_later_turns() -> Option<u64> {
     std::env::var("ACPMUX_MOVE_HISTORY_LATER").ok()?.trim().parse().ok().filter(|turns| *turns > 0)
 }
 
+/// Whether a history-later move leaves the history on the source for the target to fetch the
+/// first time it is read (`hub/transfer_history_jit.rs`): `ACPMUX_MOVE_HISTORY_JIT=1`, beside
+/// `ACPMUX_MOVE_HISTORY_LATER`. Unset, the history follows the chat at once, as before. Leo,
+/// 2026-11-29: "we can load it on demand. It's like just-in-time type stuff."
+fn history_jit() -> bool {
+    std::env::var("ACPMUX_MOVE_HISTORY_JIT").is_ok_and(|v| matches!(v.trim(), "1" | "true"))
+}
+
+/// After the commit of a history-later move, with [`history_jit`] on and a target that lists
+/// `transfer-history-jit-v1`: the target notes where the source's daemon is, and fetches the
+/// history from it the first time a read reaches it. Only a source this client reaches by its
+/// socket is named: the target is then on the same machine as it, or reaches it the same way.
+/// `None`: the history follows now (`history_follows`).
+async fn history_on_demand(
+    src: &mut MoveEnd<'_>,
+    dst: &mut MoveEnd<'_>,
+    dst_init: &Value,
+    id: &str,
+    through: u64,
+) -> Option<Value> {
+    let caps = "/_meta/acpmux/capabilities";
+    if !history_jit() || !live::lists(dst_init, caps, crate::capabilities::TRANSFER_HISTORY_JIT) {
+        return None;
+    }
+    let Some(Reach::Socket { path }) = src.reach() else { return None };
+    let ask = json!({"sessionId": id, "throughSeq": through, "source": {"socket": path}});
+    match dst.request("_acpmux/transfer_history_jit", ask).await {
+        Ok(_) => Some(json!({"arrived": false, "jit": true, "throughSeq": through})),
+        Err(e) => {
+            eprintln!(
+                "acpmux: the target cannot fetch the history on demand ({e:#}); it follows now"
+            );
+            None
+        }
+    }
+}
+
 /// Freezes the chat `id` on `src` and makes its bundle (`_acpmux/transfer_begin`). `watch` is
 /// the target as the source's watch reaches it if the move's client goes away
 /// (`{socket}`, or `{socket, ssh}` for a daemon on another machine, `hub/transfer_watch.rs`).
@@ -640,7 +677,17 @@ async fn finish_noted(
     // The chat runs on the target now. Its history follows; a failure leaves it on the source,
     // whose copy keeps the log, and the chat on the target awaiting it.
     let mut moved = moved;
-    if let Some(through) = begun.history_after {
+    if let Some(through) = begun.history_after
+        && let Some(followed) = history_on_demand(src, dst, dst_init, id, through).await
+    {
+        // Just in time (`hub/transfer_history_jit.rs`): nothing more is copied now; the target
+        // fetches the history from the source the first time it is read.
+        eprintln!(
+            "acpmux: move {transfer_id}: history through seq {through} stays on the source; \
+             the target fetches it the first time it is read"
+        );
+        moved.set("historyFollowed", followed);
+    } else if let Some(through) = begun.history_after {
         // Usable from the commit, fully here once the history arrived: a driver reads both
         // (`historyFollowed`), and the chat says each in one line (`hub/transfer_history.rs`).
         let started = std::time::Instant::now();

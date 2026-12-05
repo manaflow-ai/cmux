@@ -487,6 +487,7 @@ TOOL_IN_FLIGHT = "tool_in_flight"
 PRECOPY = "transfer-precopy-v1"
 LIVE = "transfer-live-v1"
 HISTORY_LATER = "transfer-history-later-v1"
+HISTORY_JIT = "transfer-history-jit-v1"
 SMALL_ROUND = 8 << 20   # transfer_live.rs SMALL_ROUND
 MAX_ROUNDS = 6          # transfer_live.rs MAX_ROUNDS
 
@@ -590,7 +591,7 @@ def history_follows(src: Rpc, dst: Rpc, sid: str, through: int) -> dict:
 
 
 def move(src: Rpc, dst: Rpc, sid: str, cwd: str, interrupt: bool, dst_sock: str, later: int = 0,
-         on_commit=None) -> dict:
+         on_commit=None, jit_src_sock: str | None = None) -> dict:
     """cli/run/transfer.rs `move_chat` on this branch: pre-copy when both daemons can (with
     `later` turns, the history follows), then the begin, with `begin_move_live`'s retry for a tool
     in flight, the receive seeded from the stage, the freeze's pages, finish and commit."""
@@ -640,7 +641,14 @@ def move(src: Rpc, dst: Rpc, sid: str, cwd: str, interrupt: bool, dst_sock: str,
     ms = lambda a, b: round((b - a) * 1000, 1)
     tsid = finished.get("sessionId", sid)
     follow = None
-    if staged and staged["historyLater"]:
+    jit = bool(jit_src_sock and staged and staged["historyLater"]
+               and lists(dst.init, ["_meta", "acpmux", "capabilities"], HISTORY_JIT))
+    if jit:
+        # As the client does with ACPMUX_MOVE_HISTORY_JIT=1 (cli/run/transfer.rs
+        # `history_on_demand`): nothing follows; the target fetches the history on its first read.
+        dst.call("_acpmux/transfer_history_jit", {"sessionId": tsid, "throughSeq": staged["afterSeq"],
+                                                  "source": {"socket": jit_src_sock}})
+    elif staged and staged["historyLater"]:
         # As the client does: the chat runs on the target now; its history follows meanwhile.
         follow = {"done": threading.Event()}
 
@@ -662,7 +670,7 @@ def move(src: Rpc, dst: Rpc, sid: str, cwd: str, interrupt: bool, dst_sock: str,
         "total_ms": ms(t0, t_end),
         # cli/run/transfer.rs's own freeze line: frozenMs before the begin answered + to the finish.
         "freeze_client_ms": round(int(begin.get("frozenMs") or 0) + (t_finished - t_begun) * 1000, 1),
-        "continues": begin.get("continues"), "target_session": tsid,
+        "continues": begin.get("continues"), "target_session": tsid, "history_jit": jit,
         "_t_finished": t_finished, "_follow": follow,
     }
     r.update({k: v for k, v in info.items() if k != "precopy_ms"})
@@ -817,7 +825,8 @@ def run_move(kind: str, args, scratch: str, log) -> dict:
                 writer = fifo_writer(fifo)
                 if not writer["opened"].wait(300):
                     raise TimeoutError("step 2's Bash call never started")
-        r = move(src.rpc, dst.rpc, sid, dst_cwd, interrupt, dst.daemon.sock, later)
+        r = move(src.rpc, dst.rpc, sid, dst_cwd, interrupt, dst.daemon.sock, later,
+                 jit_src_sock=src.daemon.sock if args.history_jit else None)
         # The source's stale model request and blocked step end now; nothing on the source runs on.
         src.stand.release.set()
         if kind == "interrupt":
@@ -899,7 +908,13 @@ def main():
                     help="ACPMUX_MOVE_HISTORY_LATER on both daemons and the bench's client: the freeze "
                          "carries the chat's last TURNS turns, the history before them follows the move "
                          "(hub/transfer_history.rs); 0 (default) pre-copies the whole history first")
+    ap.add_argument("--history-jit", action="store_true",
+                    help="with --history-later: nothing follows the move; the target fetches the history "
+                         "from the source the first time a read reaches it (hub/transfer_history_jit.rs). "
+                         "old_history_read_ms is then that first read, fetch included")
     args = ap.parse_args()
+    if args.history_jit and not args.history_later:
+        ap.error("--history-jit needs --history-later")
     moves = [kind.strip() for kind in args.moves.split(",")]
     if any(kind not in ("idle", "turn", "interrupt") for kind in moves):
         ap.error("--moves accepts a comma-separated list of idle, turn, interrupt")

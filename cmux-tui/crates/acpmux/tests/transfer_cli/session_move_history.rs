@@ -39,6 +39,16 @@ fn records(events: &[Value]) -> Vec<(u64, String, Value)> {
 /// A chat of `TURNS` long turns and a short last one on a daemon with `source_vars`, moved to one
 /// with `target_vars` by `acpmux session move` with `ACPMUX_MOVE_HISTORY_LATER=1`.
 async fn moved(tag: &str, source_vars: &[(&str, &str)], target_vars: &[(&str, &str)]) -> Moved {
+    moved_with(tag, source_vars, target_vars, &[]).await
+}
+
+/// [`moved`], with `client_vars` set on the `session move` client.
+async fn moved_with(
+    tag: &str,
+    source_vars: &[(&str, &str)],
+    target_vars: &[(&str, &str)],
+    client_vars: &[(&str, &str)],
+) -> Moved {
     let policy = "approve-all";
     let target = Daemon::with_env(&format!("{tag}t"), None, json!({}), target_vars, policy).await;
     let source =
@@ -65,6 +75,7 @@ async fn moved(tag: &str, source_vars: &[(&str, &str)], target_vars: &[(&str, &s
         .env("ACPMUX_HOME", &source.home)
         .env("ACPMUX_SOCKET", &source.socket)
         .env("ACPMUX_MOVE_HISTORY_LATER", "1")
+        .envs(client_vars.iter().copied())
         .kill_on_drop(true);
     let out = tokio::time::timeout(Duration::from_secs(90), command.output())
         .await
@@ -176,4 +187,43 @@ async fn a_history_later_move_from_an_older_source_moves_whole() {
     assert!(!moved.stderr.contains("history arrived"), "{}", moved.stderr);
     let there = whole_on_the_target(&moved).await;
     assert!(history_arrived(&there).is_none(), "no history followed");
+}
+
+const JIT: &str = "transfer-history-jit-v1";
+
+/// With `ACPMUX_MOVE_HISTORY_JIT=1` nothing follows the commit (Leo, 2026-11-29: "we can load it
+/// on demand. It's like just-in-time type stuff."): the target holds the tail, its newest page
+/// fetches nothing, and the first read before the tail fetches the history from the source,
+/// after which the log is the source's, record for record.
+#[tokio::test]
+async fn a_jit_move_fetches_the_history_on_the_first_read_that_reaches_it() {
+    let moved = moved_with("hlj", &[], &[], &[("ACPMUX_MOVE_HISTORY_JIT", "1")]).await;
+    assert!(!moved.stderr.contains("history arrived"), "{}", moved.stderr);
+    assert!(moved.stderr.contains("fetches it the first time it is read"), "{}", moved.stderr);
+    let mut dst = Rpc::connect(&moved.target.socket).await;
+    let info = dst.call("_acpmux/info", json!({"sessionId": moved.id})).await;
+    assert!(info.get("historyFollowing").is_some(), "the history waits: {info}");
+    // The newest page reads the tail only: nothing is fetched.
+    let last = moved.before.last().unwrap()["seq"].as_u64().unwrap();
+    let newest = dst
+        .call("_acpmux/events", json!({"sessionId": moved.id, "beforeSeq": last + 1, "limit": 2}))
+        .await;
+    assert_eq!(newest["events"].as_array().unwrap().len(), 2, "{newest}");
+    let info = dst.call("_acpmux/info", json!({"sessionId": moved.id})).await;
+    assert!(info.get("historyFollowing").is_some(), "a tail read fetched the history: {info}");
+    // The first whole read fetches it, and reads it.
+    let there = whole_on_the_target(&moved).await;
+    let arrived = history_arrived(&there).expect("the target fetched the history");
+    assert!(arrived["msg"]["throughSeq"].as_u64().unwrap() > 0, "{arrived}");
+    let info = dst.call("_acpmux/info", json!({"sessionId": moved.id})).await;
+    assert!(info.get("historyFollowing").is_none(), "{info}");
+}
+
+/// JIT asked of a target that does not serve it: the history follows at once, as history-later.
+#[tokio::test]
+async fn a_jit_move_to_a_target_without_it_sends_the_history_now() {
+    let moved = moved_with("hlk", &[], &[(HIDE, JIT)], &[("ACPMUX_MOVE_HISTORY_JIT", "1")]).await;
+    assert!(moved.stderr.contains("history arrived"), "{}", moved.stderr);
+    let there = whole_on_the_target(&moved).await;
+    assert!(history_arrived(&there).is_some(), "the history followed");
 }
