@@ -35,7 +35,7 @@ enum FocusResponderClassifier {
                 if case .terminal(let entry)? = pane.currentContent, isText(view), view.isDescendant(of: entry.session.view) {
                     return .textField
                 }
-                return .content(pane: pane.paneKey)
+                return isText(view) && pane.view.rowField.shownOwnRow.map(view.isDescendant(of:)) == true ? .textField : .content(pane: pane.paneKey) // the pane's own address field (compact layout): a text input over the pane
             }
         }
         return isText(view) ? .textField : .windowOrNone
