@@ -208,6 +208,7 @@
     "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLinkFFILinuxTests/**",
     ".github/workflows/ios-link-ffi-linux.yml",
     "scripts/ci/ios_link_ffi_inputs_key.py",
+    "cmux-tui/crates/cmux-action-catalog/**",
     "cmux-tui/crates/cmux-agent-pane-policy/**",
     "cmux-tui/crates/cmux-auto-session/**",
     "cmux-tui/crates/cmux-braid-carrier/**",
@@ -223,9 +224,12 @@
     "cmux-tui/crates/cmux-egress/**",
     "cmux-tui/crates/cmux-felt/**",
     "cmux-tui/crates/cmux-follow-cam/**",
+    "cmux-tui/crates/cmux-layout-reducer/**",
     "cmux-tui/crates/cmux-local-url/**",
     "cmux-tui/crates/cmux-mobile-core/**",
     "cmux-tui/crates/cmux-mobile-last-place/**",
+    "cmux-tui/crates/cmux-mobile-workspaces-list/**",
+    "cmux-tui/crates/cmux-motion/**",
     "cmux-tui/crates/cmux-process/**",
     "cmux-tui/crates/cmux-proxy/**",
     "cmux-tui/crates/cmux-rd-core/**",
@@ -265,6 +269,7 @@
     "cmux-next-ios/rust/crates/cmux-mobile-auto/**",
     "cmux-next-ios/rust/crates/cmux-mobile-link/**",
     "cmux-next-ios/rust/crates/cmux-mobile-tailnet/**",
+    "cmux-tui/crates/cmux-action-catalog/**",
     "cmux-tui/crates/cmux-agent-pane-policy/**",
     "cmux-tui/crates/cmux-auto-session/**",
     "cmux-tui/crates/cmux-braid-carrier/**",
@@ -280,9 +285,12 @@
     "cmux-tui/crates/cmux-egress/**",
     "cmux-tui/crates/cmux-felt/**",
     "cmux-tui/crates/cmux-follow-cam/**",
+    "cmux-tui/crates/cmux-layout-reducer/**",
     "cmux-tui/crates/cmux-local-url/**",
     "cmux-tui/crates/cmux-mobile-core/**",
     "cmux-tui/crates/cmux-mobile-last-place/**",
+    "cmux-tui/crates/cmux-mobile-workspaces-list/**",
+    "cmux-tui/crates/cmux-motion/**",
     "cmux-tui/crates/cmux-process/**",
     "cmux-tui/crates/cmux-proxy/**",
     "cmux-tui/crates/cmux-rd-core/**",
@@ -311,6 +319,22 @@
    "affects_why": "The linkage receipt (RFD 0051 route 2) breaks when the FFI surface, the checked-in binding, the kit manifest's Linux module, these tests, the script, the toolchain, or any crate the FFI compiles change. The crate globs are cmux-mobile-link-ffi's path dependencies, transitively (46 crates of the two workspaces): tests/test_ci_ios_link_ffi_route.py FfiClosureCovered reads them from the Cargo.toml files and fails when one is missing, so a new dependency cannot fall out. Before, a change deeper than the FFI crate was left to the feat-cmux-next push run: cmux#65536 added a field to cmux-cloud-handlers' Hint, the FFI's struct literal stopped compiling (E0063), and 140 of the last 200 push runs were cancelled by the next push (2026-11-28T13:25..22:02Z), so the break reached the screen-share pair probe (cmuxterm-hq run 46180386087, viewer.install.ffi) before any check named it; cmux#65651 fixed the literal. The job takes a median 9.5 min (the push runs that finished), so a pull request touching one of these crates pays that once at landing.",
    "land_affected": true,
    "land_affected_why": "uniffi folds every exported item's doc comment into its checksum, so any edit to the FFI crate, even a comment, needs the binding regenerated, and only this job regenerates it and diffs it against the checked-in CmuxMobileLinkFFI.swift. Before this, the affected landing tier routed it off (the hourly full tier ran it after the merge): cmux#62170 changed a doc comment in pane_filter.rs and hand-edited the binding, its router run 46093023059 skipped this job, and Swift to Rust FFI on Linux, the Mac FFI seed and the iOS verdict seed stayed red on feat-cmux-next until cmux#64446 regenerated it. It starts only when a changed file is in `affects` (the crate, the binding, the build script, the kit manifest), so a stale binding is red on the PR it came from."
+  },
+  "ios-source-scanners-linux.yml": {
+   "draft": true,
+   "draft_why": "Every pull request head that touches the iPhone app, draft or ready, not only the land tier: the scanners take about a minute on one Linux runner, and #74050 merged banned copy because CmuxMobileKit's tests run only after the merge (#72470). Without draft a ready head before land is on the cheap tier and this would start only at land.",
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "cmux-next-ios/**",
+    ".github/workflows/ios-source-scanners-linux.yml"
+   ],
+   "paths_why": "The scanners read the kit's Sources and the app target (cmux-next-ios/CmuxMobileKit/Sources, cmux-next-ios/App) and live in cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests; the whole folder keeps the filter simple, a docs-only change skips it.",
+   "skip_docs_only": true
   },
   "cmux-next-compile-preflight.yml": {
    "types": [
@@ -786,6 +810,17 @@
     ".github/workflows/cloud-ops-served-by-platform.yml"
    ],
    "affects_why": "cloud_ops_served_by_platform.py reads the client's Cloud ops from the catalog, the cmux/cloud app manifest and hand-written op constants in cmux-tui Rust, and compares them with cmux-platform main; a change touching none of those inputs names no new op."
+  },
+  "cmux-next-guards.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review",
+    "labeled"
+   ],
+   "skip_docs_only": true,
+   "tier_why": "Every guards job runs only on a full-tier head (full-ci, the land handoff, or a base other than feat-cmux-next): on a cheap head all 21 skipped, so the router starts it only on the full tier and a cheap head creates one skipped caller entry instead of 21."
   }
  }
 }

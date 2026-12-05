@@ -314,12 +314,6 @@ _POOL_READ_WHY = ("its secretless Linux jobs read vars.RUNNER_POOLS.linux (cmux#
                   "on a live Linux member; the queue janitor re-runs a job queued on a dead one, and no owned Mac is "
                   "involved for the rescue to move")
 UNRESCUED_WORKFLOW_PATHS = {
-    ".github/workflows/cloud-composer-journey.yml":
-        "takes no owned pool while Blacksmith macOS is on: pick-runner runs e2e_runner_pool.py with --owned 0 and "
-        "keeps only a Blacksmith macOS 26 label, because the journey job holds a Stack account pair; a re-run takes "
-        "the declared macos_26 pool, and the scheduled dispatcher on main starts the next run. With "
-        "CI_BLACKSMITH_MACOS off (note-350) the journey takes the owned side label, and its timeout clears a "
-        "stuck job for that next run",
     ".github/workflows/punch-pair-staging.yml":
         "a manual feat-cmux-next measurement (RFD 0223 rows 5 and 8, workflow_dispatch only, nothing gates on it): "
         "its one pair job takes the owned side label only while CI_BLACKSMITH_MACOS is off (note-350) and the "

@@ -77,10 +77,11 @@ class PlanTests(unittest.TestCase):
                   "Packages/macOS/CmuxNext/Sources/CmuxNextActions/MenuBarMenuBuilder.swift",
                   "Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionCatalog.xcstrings"):
             p = w.plan([f])
-            self.assertEqual((p["swift"], p["needs_build"]), (["action-menus"], []), f)
+            self.assertEqual((p["swift"], p["needs_build"]), (["action-menus", "menu-bar"], []), f)
         self.assertEqual(w.HEAVY_SCENES["action-menus"], "cmux-ui-actions")
+        self.assertEqual(w.HEAVY_SCENES["menu-bar"], "cmux-ui-actions")
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiActionsHost/UiActionsHostMain.swift"])["swift"],
-                         ["action-menus"])
+                         ["action-menus", "menu-bar"])
 
     def test_the_accounts_module_shoots_its_section_host(self):
         for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Views/AccountRowView.swift",

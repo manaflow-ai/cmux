@@ -160,6 +160,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_check_team_hosts.py
 
+      # No LLM is called in CI/CD (Lawrence, 2026-12-03): no claude -p, codex exec, LLM action, model key or model
+      # host in a workflow, composite action or CI script. A test that needs an agent talks to the model stub.
+      - name: No language-model call in CI/CD
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/ci/check_no_llm_in_ci.py
+
       # A `use` re-export wider than its item (rustc E0364/E0365) stops the crate compiling. cmux#67401 merged one
       # (`pub(super) use chat_name::ChatName` of a `pub(super)` struct) and cmux-tui was red on feat-cmux-next until
       # #67967. Source text only, no build: seconds.
@@ -527,6 +533,10 @@ jobs:
       - name: Validate pr router areas
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_router_areas.py
+
+      - name: Validate the iPhone source scanners route (advisory, every cmux-next-ios head)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_source_scanners_route.py
 
       - name: Validate repo scripts run after checkout
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1732,6 +1742,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_archive_inputs.py
 
+      - name: Validate cmux's (com.cmux.app) TestFlight lane version, build number and hand-off
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_cmux_testflight.py
+
       - name: Validate the iPhone YOLO stack
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_yolo.py
@@ -2195,6 +2209,14 @@ jobs:
       - name: Validate registered ios rust merge compile
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_rust_merge_compile.py
+
+      - name: Validate registered ios release stubs
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_release_stubs.py
+
+      - name: Validate registered testflight build checkers
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_testflight_build_checkers.py
 
       - name: Validate registered mirror checkout keeps credentials
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2718,6 +2740,10 @@ jobs:
       - name: Validate iOS live lease history log
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_lease_log.py
+
+      - name: Validate iOS live build slots and FFI cache folder
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_build_slots.py
 
       - name: Validate opaque App Store screenshots
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}

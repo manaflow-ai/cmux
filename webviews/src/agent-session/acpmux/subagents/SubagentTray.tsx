@@ -537,7 +537,7 @@ export const SubagentTray = memo(function SubagentTray({
   if (since !== runStart) setRunStart(since);
   // A header over several items: no time (`none`, each line has its own), the longest still-running
   // item's (`running`), or the run's (`run`, before). Leo, 2026-11-22, on "… 5 stopped 1h 23m 25s":
-  // "what the fuck are you timing man" (trayHeadClock.experiment.ts).
+  // "what are you timing man" (trayHeadClock.experiment.ts).
   const leadStart = leading[0] === undefined ? undefined : itemStart(leading[0]);
   const itemsSince = headClock === "run" ? since : headClock === "running" ? leadStart : undefined;
   const ordered = useMemo(() => attentionFirst(items, finished, waiting), [items, finished, waiting]);
@@ -630,8 +630,8 @@ export const SubagentTray = memo(function SubagentTray({
   // the line's own time; its words slide to the counts and its muted step narrows on the same clock;
   // the line grows in under it on the shared fold.
   // The `tally` arm counts a lone running item like several: its mark and 1, no step words swapping
-  // in (Leo, 2026-11-23: "just like how the "running a command" is inherently bullshit, and the
-  // swap-in animation for it is even more additional bullshit"). Only one with nothing left to count
+  // in (Leo, 2026-11-23: "just like how the "running a command" is inherently nonsense, and the
+  // swap-in animation for it is even more additional nonsense"). Only one with nothing left to count
   // keeps its own head.
   // The `summary` arm (default) counts as tally does, in words while they fit (HeadSummary.tsx).
   const summaryHead = (foldHead === "summary" || groupsHead) && headParts.length > 0;
@@ -852,7 +852,7 @@ export const SubagentTray = memo(function SubagentTray({
       data-look={look}
       data-row={row}
       // Nothing runs: the ended lines sit over the composer in the settled surface, joined to its top as
-      // one glass (Leo, 2026-10-31: "why is this still so ass").
+      // one glass (Leo, 2026-10-31: "why is this still so bad").
       data-settled={items.length === 0 || undefined}
       // A headed tray keeps its own settled surface: slightly lighter or darker glass plus a hairline rim
       // (Leo, 2026-11-01: "you can't just have it be the exact same glass as the background").
@@ -2044,7 +2044,7 @@ function HeadKinds({
       {parts.map((part, index) => (
         // A kind and its separator are one unit, so a kind that does not fit drops whole onto the hidden
         // second line (subagents.css; Leo, 2026-11-22: "this should not be cutting off so harshly like this.
-        // we basically never want that kinda shit").
+        // we basically never want that kinda stuff").
         <span key={part.key} className="acpmux-running-tray__kind-unit">
           {!tally && index > 0 && <span className="acpmux-running-tray__kind-sep">{separator}</span>}
           <HeadKind t={t} part={part} chatHarness={chatHarness} faced={faces !== undefined} tally={tally} />

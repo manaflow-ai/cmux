@@ -1,7 +1,7 @@
 //! Lane death watch: a session on a peer that died tells the session that started it, once.
 //!
 //! Leo: "well we just need to move over to using our stuff. start feeling more nih syndrome
-//! because we genuinley have good-ass shit." The fleet found dead lanes with a Python pass every
+//! because we genuinley have good stuff." The fleet found dead lanes with a Python pass every
 //! five minutes on one host (leo-workspace `tools/lane_deaths.py`), which read every host's
 //! session list, decided which lanes were dead and sent their coordinator a line. Over the week
 //! to 2026-11-26 it saw 23 deaths a median 63 minutes after they happened. Each daemon already

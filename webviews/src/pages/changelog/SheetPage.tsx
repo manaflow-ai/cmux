@@ -626,7 +626,7 @@ function firstParagraph(text: string): string | undefined {
 
 /** Each app area's symbol from the app's own SF Symbol set (settings/icons.tsx: 16 pt grid, 1.3
     stroke, never filled), so What's New, the Updated popover and Settings draw one family. Leo
-    2026-11-14 on the popover's blobby cloud and its blank Other: "theese are kinda crappy looking
+    2026-11-14 on the popover's blobby cloud and its blank Other: "theese are kinda poor looking
     icons and stuff". Every area has one, Other included (test/updatedNotesIcons.test.tsx). */
 export const AREA_SYMBOLS: Record<AreaKey | "other", string> = {
   sidebar: "sidebar.left",

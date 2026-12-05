@@ -116,6 +116,10 @@ public struct RootView: View {
     public var body: some View {
         ZStack {
             theme.colors.bg.color.ignoresSafeArea()
+            #if DEBUG
+            // `-cmux-scroll-edge-probe`: the scroll edge effects on screen, for UI tests.
+            if ScrollEdgeProbe.enabled { ScrollEdgeProbeAnchor().frame(width: 1, height: 1).accessibilityHidden(true) }
+            #endif
             if launchFinished {
                 Group {
                     switch destination {
@@ -236,6 +240,14 @@ public struct RootView: View {
             }
             // The hand-off's --no-auth proof (DogfoodReadiness): this launch resolved signed out.
             if !auth.isSignedIn, !auth.isMock { DogfoodReadiness(auth: auth).writeSignedOut(apiBase: auth.apiBaseURL) }
+            // A second link opened by the app itself a while after launch (pair-e2e's start-on-send:
+            // the first message once the tab's chat is open). `simctl openurl` of a custom scheme on a
+            // running app stops at the system's "Open in cmux?" alert, which no driver here can answer.
+            let env = ProcessInfo.processInfo.environment
+            if let text = env["CMUX_MOBILE_THEN_OPEN_URL"], let url = URL(string: text), let then = OpenedURL(url: url) {
+                try? await Task.sleep(for: .seconds(Double(env["CMUX_MOBILE_THEN_AFTER_S"] ?? "") ?? 20))
+                if !Task.isCancelled { open(then) }
+            }
             #endif
         }
         // Signed in (or out): live data and the team list follow the account.
@@ -283,6 +295,8 @@ public struct RootView: View {
                 MachineInviteSheet(invite: invite) { machineInvite = nil }
             }
         }
+        // Over every page: the terminals give their sizes back to their Macs (ShellModel).
+        .onChange(of: machineInvite != nil) { _, shown in shellModel.current?.machineInviteShown = shown }
         .onChange(of: auth.teamList.phase, initial: true) { _, _ in planSetup() }
         .onChange(of: asksNotifications) { _, _ in planSetup() }
         .task(id: auth.isSignedIn) {
@@ -311,6 +325,14 @@ public struct RootView: View {
             log.notice("dev switch: \(String(describing: outcome), privacy: .public)")
             #else
             _ = command
+            #endif
+        case .devChatSend(let text):
+            // The open chat types it and sends it through its own composer (AgentChatScreen `run`).
+            #if DEBUG
+            log.notice("dev chat send: \(text.count, privacy: .public) characters")
+            DemoDirector.shared.post(.chatSend(text))
+            #else
+            _ = text
             #endif
         }
     }
@@ -538,6 +560,9 @@ public struct RootView: View {
             accountUserID = nil
         }
         store.resetForSignOut()
+        // Every Mac's sign-ins on this iPhone (their pages' web data) and every Mac's choice go.
+        // task-owner: one removal per sign-out; nothing waits on it
+        Task { await MacSignIns.shared.forgetAll() }
         // The chats loaded in this launch go too: the next background would save them again.
         AgentSessionDirectory.shared.removeAll()
         // A shared thumbnail cache can still hold this account's file
@@ -577,6 +602,8 @@ public struct RootView: View {
                 }
                 reviewDemoChief = true
             }
+            // The demo Mac's Chief answers in the phone, as its terminals do (no Cloud, no Mac, no AI).
+            ChiefSources.shared.useReviewDemo(macName: store.teams.first?.macs.first?.name ?? "MacBook Pro")
             planSetup()
             return
         }
