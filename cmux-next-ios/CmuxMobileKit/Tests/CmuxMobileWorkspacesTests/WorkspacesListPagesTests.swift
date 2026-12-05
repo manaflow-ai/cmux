@@ -7,12 +7,13 @@ import Testing
 import UIKit
 @testable import CmuxMobileWorkspaces
 
-/// The Workspaces list shows its workspaces a page at a time (`WorkspacesListPages`): 100, and 100
-/// more each time the list nears its end. A page counts workspaces, the ones inside a collapsed
-/// group too. With every workspace in the list, a change to which rows exist cost about 80 ms at
-/// 2,000 rows on an iPhone 16 Plus (2026-12-04).
+/// The Workspaces list shows a window of its workspaces (`WorkspacesListPages`): a few pages of 100
+/// around what is on screen. A page counts workspaces, the ones inside a collapsed group too. The
+/// next page comes in near the window's end, the page before near its start, and a page far from
+/// the screen goes: with every workspace in the list, a change to which rows exist cost about
+/// 80 ms at 2,000 rows on an iPhone 16 Plus (2026-12-04).
 @MainActor
-@Suite struct WorkspacesListPagesTests {
+@Suite(.serialized) struct WorkspacesListPagesTests {
     private func workspaces(_ count: Int, _ prefix: String = "w") -> [Workspace] {
         (0..<count).map { Workspace(id: "\(prefix)\($0)", macID: "mac-1", title: "\(prefix)\($0)", directory: "~", tabs: [], lastActivityAt: Date()) }
     }
@@ -20,77 +21,132 @@ import UIKit
     // MARK: What a page counts
 
     /// The calls change the pages, so each is made outside its `#expect`.
-    private func opens(_ pages: inout WorkspacesListPages, _ count: Int) -> Bool { pages.opens(count) }
-    private func taken(_ pages: inout WorkspacesListPages, _ count: Int) -> Int { pages.take(workspaces(count)).count }
+    private func header(_ pages: inout WorkspacesListPages, _ count: Int) -> Bool { pages.header(count) }
+    private func collapsed(_ pages: inout WorkspacesListPages, _ count: Int) -> Bool { pages.collapsed(count) }
+    private func taken(_ pages: inout WorkspacesListPages, _ count: Int) -> [String] { pages.take(workspaces(count)).map(\.id) }
 
     @Test func aPageIsAHundredWorkspacesAndTheRestAreLeftOut() {
         var pages = WorkspacesListPages(limit: WorkspacesListPages.size)
-        let (opened, shown) = (opens(&pages, 250), taken(&pages, 250))
-        #expect(opened)
-        #expect(shown == 100)
+        let (titled, shown) = (header(&pages, 250), taken(&pages, 250))
+        #expect(titled)
+        #expect(shown.count == 100)
         #expect(pages.cut)
         // Nothing shows after the cut, not even a header with no rows: the list ends there.
-        let (after, rows) = (opens(&pages, 0), taken(&pages, 3))
+        let (after, rows) = (header(&pages, 0), taken(&pages, 3))
         #expect(!after)
-        #expect(rows == 0)
+        #expect(rows.isEmpty)
+    }
+
+    @Test func aWindowFurtherDownPassesOverTheWorkspacesBeforeIt() {
+        var pages = WorkspacesListPages(window: 200..<400)
+        // A run of 30 before the window: no header, no rows.
+        let (early, none) = (header(&pages, 30), taken(&pages, 30))
+        #expect(!early)
+        #expect(none.isEmpty)
+        // A run of 500 that started before the window: its rows 170 to 369 show, without the
+        // header (the page its first row is on holds it), and the workspace after them is left out.
+        let (inside, shown) = (header(&pages, 500), taken(&pages, 500))
+        #expect(!inside)
+        #expect(shown.first == "w170")
+        #expect(shown.last == "w369")
+        #expect(shown.count == 200)
+        #expect(pages.cut)
+    }
+
+    @Test func aRunThatStartsInsideTheWindowShowsItsHeader() {
+        var pages = WorkspacesListPages(window: 100..<300)
+        let before = taken(&pages, 100)
+        #expect(before.isEmpty)
+        // The next run starts at the window's first place: header and rows.
+        let (titled, shown) = (header(&pages, 40), taken(&pages, 40))
+        #expect(titled)
+        #expect(shown.count == 40)
+        #expect(!pages.cut)
     }
 
     @Test func aCollapsedGroupCountsEveryWorkspaceInItThoughNoneDraws() {
         var pages = WorkspacesListPages(limit: WorkspacesListPages.size)
         let first = taken(&pages, 30)
-        #expect(first == 30)
+        #expect(first.count == 30)
         // A collapsed group of 60: its header alone draws, and 60 of the page are spent.
-        let group = opens(&pages, 60)
-        pages.count(60)
+        let group = collapsed(&pages, 60)
         #expect(group)
         #expect(pages.left == 10)
         #expect(!pages.cut)
         let rest = taken(&pages, 40)
-        #expect(rest == 10)
+        #expect(rest.count == 10)
         #expect(pages.cut)
     }
 
     @Test func aCollapsedGroupLargerThanThePageEndsItWithoutACut() {
         var pages = WorkspacesListPages(limit: WorkspacesListPages.size)
-        let group = opens(&pages, 180)
-        pages.count(180)
+        let group = collapsed(&pages, 180)
         #expect(group)
         // Its header showed all of it; the next workspace is the one left out.
         #expect(pages.left == 0)
         #expect(!pages.cut)
         // A group with no workspace costs nothing and still shows, then a run with rows does not.
-        let (empty, next) = (opens(&pages, 0), opens(&pages, 5))
+        let (empty, next) = (collapsed(&pages, 0), header(&pages, 5))
         #expect(empty)
         #expect(!next)
         #expect(pages.cut)
     }
 
+    /// A window wholly inside a long collapsed group still draws something: the group's header.
+    @Test func aCollapsedGroupDrawsWhereverItReachesIntoTheWindow() {
+        var inside = WorkspacesListPages(window: 300..<600)
+        let rows = taken(&inside, 50)
+        let within = collapsed(&inside, 1000)
+        #expect(rows.isEmpty)
+        #expect(within)
+        #expect(inside.left == 0)
+        // And not where it ends before the window.
+        var after = WorkspacesListPages(window: 300..<600)
+        let earlier = collapsed(&after, 200)
+        #expect(!earlier)
+        #expect(after.skip == 100)
+        #expect(after.left == 300)
+    }
+
     @Test func aRunStartsOnlyWhereThereIsRoomForItsFirstRow() {
         var pages = WorkspacesListPages(limit: WorkspacesListPages.size)
         let shown = taken(&pages, 100)
-        #expect(shown == 100)
+        #expect(shown.count == 100)
         // The page is full and nothing was left out yet: a header never draws over no rows.
         #expect(!pages.cut)
-        let next = opens(&pages, 12)
+        let next = header(&pages, 12)
         #expect(!next)
         #expect(pages.cut)
     }
 
-    @Test func noLimitShowsEveryWorkspace() {
-        var pages = WorkspacesListPages(limit: nil)
-        let (opened, shown) = (opens(&pages, 12_000), taken(&pages, 12_000))
-        #expect(opened)
-        #expect(shown == 12_000)
+    @Test func noWindowShowsEveryWorkspace() {
+        var pages = WorkspacesListPages(window: nil)
+        let (titled, shown) = (header(&pages, 12_000), taken(&pages, 12_000))
+        #expect(titled)
+        #expect(shown.count == 12_000)
         #expect(!pages.cut)
+        #expect(pages.breaks.isEmpty)
     }
 
-    @Test func revealingAWorkspaceShowsThePagesThroughIt() {
+    @Test func eachLaterPageInTheWindowIsMarkedByItsFirstRow() {
+        var pages = WorkspacesListPages(window: 100..<400)
+        // Rows at places 100 to 399, told in order; a collapsed group hides places 195 to 204.
+        for place in 100..<400 where !(195..<205).contains(place) { pages.mark("r\(place)", at: place) }
+        // Page 2 starts inside the group: its first row is the first one after it.
+        #expect(pages.breaks == ["r205", "r300"])
+    }
+
+    @Test func thePageOfAWorkspaceAndTheWindowAsItMoves() {
         let runs = [workspaces(3, "n"), workspaces(0), workspaces(150, "a"), workspaces(200, "b")]
-        #expect(WorkspacesListPages.limit(toShow: "n2", in: runs) == 100)
-        #expect(WorkspacesListPages.limit(toShow: "a96", in: runs) == 100)
-        #expect(WorkspacesListPages.limit(toShow: "a97", in: runs) == 200)
-        #expect(WorkspacesListPages.limit(toShow: "b199", in: runs) == 400)
-        #expect(WorkspacesListPages.limit(toShow: "gone", in: runs) == nil)
+        #expect(WorkspacesListPages.page(of: "n2", in: runs) == 0)
+        #expect(WorkspacesListPages.page(of: "a96", in: runs) == 0)
+        #expect(WorkspacesListPages.page(of: "a97", in: runs) == 1)
+        #expect(WorkspacesListPages.page(of: "b199", in: runs) == 3)
+        #expect(WorkspacesListPages.page(of: "gone", in: runs) == nil)
+        #expect(WorkspacesListPages.moved(0..<1, start: 0, end: 1) == 0..<2)
+        #expect(WorkspacesListPages.moved(0..<3, start: 1, end: 1) == 1..<4)
+        #expect(WorkspacesListPages.moved(0..<1, start: -1, end: -1) == 0..<1)
+        #expect(WorkspacesListPages.moved(4..<6, start: 1, end: -1) == 5..<6)
     }
 
     // MARK: When the list asks
@@ -104,7 +160,7 @@ import UIKit
     }
 
     private final class Asked {
-        var limits: [Int] = []
+        var pages: [Range<Int>] = []
     }
 
     private func host() -> Host {
@@ -127,17 +183,23 @@ import UIKit
             menu: { _, _ in nil },
             swipe: { _, _ in nil },
             refresh: nil,
-            page: { asked.limits.append($0) }
+            page: { asked.pages.append($0) }
         )
         return Host(window: window, list: list, view: view, actions: actions, asked: asked)
     }
 
-    /// The list's model with `rows` rows, as its pages built it: asked for `limit` workspaces, and
-    /// `more` when some were left out.
-    private func show(_ host: Host, rows: Int, limit: Int?, more: Bool) {
-        var model = WorkspacesApplyPerFrameTests.model(rows)
-        model.pageLimit = limit
+    /// The list's model as its pages built it: the rows at `places` (w0, w1, ...), the window of
+    /// `pages`, `more` when workspaces after them were left out, and each later page's first row.
+    private func show(_ host: Host, places: Range<Int>, pages: Range<Int>?, more: Bool) {
+        var model = WorkspacesListModel()
+        let ids = places.map { WorkspacesListModel.rowID("w\($0)") }
+        model.sections = [ListSectionIDs(id: "recent", items: ids)]
+        for (id, place) in zip(ids, places) { model.items[id] = WorkspacesApplyPerFrameTests.row(place) }
+        model.pageWindow = pages
         model.hasMore = more
+        if let pages {
+            model.pageBreaks = pages.dropFirst().map { WorkspacesListModel.rowID("w\($0 * WorkspacesListPages.size)") }.filter { model.items[$0] != nil }
+        }
         host.list.update(model: model, actions: host.actions, animated: false, membershipKey: 0)
         turn()
         host.view.layoutIfNeeded()
@@ -148,81 +210,126 @@ import UIKit
         RunLoop.current.run(until: Date().addingTimeInterval(0.02))
     }
 
+    /// Scrolls so `screens` screens of rows are left under the visible area.
+    private func scroll(_ host: Host, toLeaveBelow screens: CGFloat) {
+        host.view.contentOffset.y = host.view.contentSize.height - host.view.bounds.height * (1 + screens)
+        host.view.layoutIfNeeded()
+        turn()
+    }
+
+    /// Where row `place` is on screen (its top against the list's offset).
+    private func onScreen(_ host: Host, _ place: Int) -> CGFloat? {
+        guard let source = host.view.dataSource as? UICollectionViewDiffableDataSource<String, String>,
+              let path = source.indexPath(for: WorkspacesListModel.rowID("w\(place)")),
+              let frame = host.view.layoutAttributesForItem(at: path)?.frame else { return nil }
+        return frame.minY - host.view.contentOffset.y
+    }
+
     @Test func aFullPageAtTheTopAsksForNothing() {
         let host = host()
         defer { host.window.isHidden = true }
-        show(host, rows: 100, limit: 100, more: true)
-        #expect(host.asked.limits.isEmpty)
+        show(host, places: 0..<100, pages: 0..<1, more: true)
+        #expect(host.asked.pages.isEmpty)
     }
 
     @Test func nearTheEndTheListAsksForTheNextPageOnce() {
         let host = host()
         defer { host.window.isHidden = true }
-        show(host, rows: 100, limit: 100, more: true)
-        let end = host.view.contentSize.height - host.view.bounds.height
-        host.view.contentOffset.y = end - host.view.bounds.height
-        host.view.layoutIfNeeded()
-        turn()
-        #expect(host.asked.limits == [200])
+        show(host, places: 0..<100, pages: 0..<1, more: true)
+        scroll(host, toLeaveBelow: 1)
+        #expect(host.asked.pages == [0..<2])
         // The same model, scrolled further: it asked already.
-        host.view.contentOffset.y = end
-        host.view.layoutIfNeeded()
-        turn()
-        #expect(host.asked.limits == [200])
-        // The next page came: the end is far again, and the page after is asked for only near it.
-        show(host, rows: 200, limit: 200, more: true)
-        #expect(host.asked.limits == [200])
+        scroll(host, toLeaveBelow: 0)
+        #expect(host.asked.pages == [0..<2])
     }
 
     @Test func aListWithNothingLeftOutAsksForNothingAtItsEnd() {
         let host = host()
         defer { host.window.isHidden = true }
-        show(host, rows: 60, limit: 100, more: false)
-        host.view.contentOffset.y = host.view.contentSize.height - host.view.bounds.height
-        host.view.layoutIfNeeded()
-        turn()
-        #expect(host.asked.limits.isEmpty)
+        show(host, places: 0..<60, pages: 0..<1, more: false)
+        scroll(host, toLeaveBelow: 0)
+        #expect(host.asked.pages.isEmpty)
     }
 
-    /// A page of collapsed groups draws a few headers: the list fills its screen by asking on, and
-    /// never goes back under what filled it.
+    /// A page of collapsed groups draws a few headers: the list fills its screen by asking on.
     @Test func aPageThatDoesNotFillTheScreenAsksOnFromTheTop() {
         let host = host()
         defer { host.window.isHidden = true }
-        show(host, rows: 4, limit: 100, more: true)
-        #expect(host.asked.limits == [200])
-        show(host, rows: 8, limit: 200, more: true)
-        #expect(host.asked.limits == [200, 300])
-        show(host, rows: 150, limit: 300, more: true)
-        // Filled, at rest at the top: 300 is what fills the screen here, so nothing is given back.
-        host.list.askForPages(ended: true)
-        turn()
-        #expect(host.asked.limits == [200, 300])
+        show(host, places: 0..<4, pages: 0..<1, more: true)
+        #expect(host.asked.pages == [0..<2])
+        show(host, places: 0..<8, pages: 0..<2, more: true)
+        #expect(host.asked.pages == [0..<2, 0..<3])
     }
 
-    @Test func atRestAtTheTopTheListGoesBackToItsFirstPage() {
+    /// Back near the top, the second page starts far under the screen: it goes.
+    @Test func aPageFarBelowTheScreenIsGivenUp() {
         let host = host()
         defer { host.window.isHidden = true }
-        show(host, rows: 100, limit: 100, more: true)
-        host.view.contentOffset.y = host.view.contentSize.height - host.view.bounds.height
-        host.view.layoutIfNeeded()
-        turn()
-        show(host, rows: 200, limit: 200, more: true)
-        #expect(host.asked.limits == [200])
-        // Back at the top, the scroll ended: the second page's rows, far under the screen, go.
-        host.view.contentOffset.y = -host.view.adjustedContentInset.top
-        host.list.scrollViewDidEndDecelerating(host.view)
-        turn()
-        #expect(host.asked.limits == [200, 100])
+        show(host, places: 0..<200, pages: 0..<2, more: true)
+        #expect(host.asked.pages == [0..<1])
+    }
+
+    /// Deep in the list: the next page comes in and the first one, wholly far above, goes in the
+    /// same ask, so the list never holds more than the pages around the screen.
+    @Test func scrollingDownTheWindowSlidesDown() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 0..<100, pages: 0..<1, more: true)
+        scroll(host, toLeaveBelow: 1)
+        #expect(host.asked.pages == [0..<2])
+        // The second page came in under the screen: nothing more to ask where the list is.
+        show(host, places: 0..<200, pages: 0..<2, more: true)
+        #expect(host.asked.pages == [0..<2])
+        scroll(host, toLeaveBelow: 1)
+        #expect(host.asked.pages == [0..<2, 1..<3])
+    }
+
+    /// Scrolled back up to the start of a window further down: the page before comes in, and the
+    /// last one, far below, goes.
+    @Test func scrollingUpTheWindowSlidesUp() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 200..<400, pages: 2..<4, more: true)
+        #expect(host.asked.pages == [1..<3])
+    }
+
+    /// The page before comes in above the rows on screen, at the top of a window further down:
+    /// the row being read stays where it is.
+    @Test func aPageComingInAboveKeepsTheRowsOnScreenInPlace() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 100..<200, pages: 1..<2, more: true)
+        let before = try #require(onScreen(host, 100))
+        show(host, places: 0..<200, pages: 0..<2, more: true)
+        let after = try #require(onScreen(host, 100))
+        #expect(abs(after - before) <= 0.5)
+        #expect(host.view.contentOffset.y > host.view.bounds.height)
+    }
+
+    /// A page going above the rows on screen leaves the row being read where it is.
+    @Test func aPageGoingAboveKeepsTheRowsOnScreenInPlace() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 0..<200, pages: 0..<2, more: true)
+        scroll(host, toLeaveBelow: 2.5)
+        let source = try #require(host.view.dataSource as? UICollectionViewDiffableDataSource<String, String>)
+        let top = host.view.contentOffset.y + host.view.adjustedContentInset.top
+        let reader = try #require(host.view.indexPathsForVisibleItems.sorted().first { path in
+            (host.view.layoutAttributesForItem(at: path)?.frame.midY ?? 0) > top
+        }.flatMap { source.itemIdentifier(for: $0) })
+        let place = try #require(Int(reader.dropFirst("ws.w".count)))
+        #expect(place > 100)
+        let before = try #require(onScreen(host, place))
+        show(host, places: 100..<200, pages: 1..<2, more: true)
+        let after = try #require(onScreen(host, place))
+        #expect(abs(after - before) <= 0.5)
     }
 
     @Test func aListWithNoPagesNeverAsks() {
         let host = host()
         defer { host.window.isHidden = true }
-        show(host, rows: 4, limit: nil, more: false)
-        host.list.askForPages(ended: true)
-        turn()
-        #expect(host.asked.limits.isEmpty)
+        show(host, places: 0..<4, pages: nil, more: false)
+        #expect(host.asked.pages.isEmpty)
     }
 }
 #endif

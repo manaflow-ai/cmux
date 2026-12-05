@@ -140,7 +140,8 @@ const CHARTS = [
   { id: "apply", title: "List apply time", unit: "ms of main thread per second", soft: 20, series: [["applyMs", "Apply time"]] },
   { id: "churn", title: "List changes", unit: "per second", soft: 10, series: [["applies", "List applies"], ["writes", "Store writes (bench)"], ["cells", "Cells filled"]] },
   { id: "wait", title: "Change to screen", unit: "ms, p95 (bench)", soft: 100, limit: 250, series: [["writeToApplyP95", "Wait for the list"]] },
-  { id: "rows", title: "Workspaces", unit: "rows", soft: 100, series: [["rows", "In the store"], ["listRows", "Rows in the list"], ["listLimit", "The list's pages (workspaces at most)"]] },
+  { id: "rows", title: "Workspaces", unit: "rows", soft: 100, series: [["rows", "In the store"], ["listRows", "Rows in the list"], ["listLimit", "The list's window (workspaces at most)"]] },
+  { id: "from", title: "List window", unit: "place of its first workspace", soft: 100, series: [["listFrom", "Window starts at"]] },
   { id: "pos", title: "List position", unit: "screens from the top", soft: 5, series: [["listScreens", "Scrolled"]] },
   { id: "views", title: "List views", unit: "cells in use or kept for reuse", soft: 30, series: [["listViews", "Views"]] },
 ];
@@ -308,7 +309,7 @@ function drawTiles(view) {
     tile("Frames", fmt(last.fps), "fps", `longest frame ${fmt(last.worstFrameMs)} ms`),
     tile("Late-frame time", fmt(last.hitchMs, 1), "ms/s", `avg ${fmt(hitch, 1)} · bar 10`),
     tile("Layout shifts", shiftText, "", !shown.length ? "Workspaces list not on screen" : shifts === 0 ? "the row being read never moved by itself" : `worst ${fmt(worst, 1)} pt · bar 0.5`),
-    tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}${last.listLimit ? ` · shows ${fmt(Math.min(last.listLimit, last.rows))}` : ""}`),
+    tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}${last.listLimit ? ` · holds ${fmt(Math.min(last.listLimit, last.rows))}` : ""}`),
     tile("List work", fmt(last.applyMs, 1), "ms/s", `${fmt(last.applies)} applies · ${fmt(last.cells)} cells`),
     tile("Thermal", last.thermal >= 2 ? `<span class="bad">✕ ${THERMAL[last.thermal]}</span>` : `<span class="ok">✓ ${THERMAL[last.thermal] || "Nominal"}</span>`, "", "the phone's thermal state"),
   ].join("");
@@ -434,16 +435,18 @@ function simulate() {
     const t = now - i, bench = i < 200 && (i > 80 || demoMode === "running") ? "aziz-1" : "", busy = bench ? 1 : 0, wave = Math.sin(i / 9);
     mem += busy ? 0.25 : -0.05; if (bench && rows < 545) rows = 545; if (!bench && i <= 80) rows = 96; if (bench) rows += i % 3 === 0 ? 1 : 0;
     const shift = bench && (i === 150 || i === 121) ? (i === 150 ? 3.5 : 1) : 0;
-    const limit = bench ? (i > 160 ? 100 : i > 130 ? 200 : i > 100 ? 300 : 100) : 100, screens = bench ? (i > 160 ? 0.4 : i > 130 ? 9 : i > 100 ? 21 : 0) : 0;
+    const limit = bench ? (i > 160 ? 100 : i > 150 ? 200 : i > 100 ? 300 : 100) : 100, from = bench && i > 100 && i <= 140 ? (i > 120 ? 100 : 200) : 0, screens = bench ? (i > 160 ? 0.4 : i > 100 ? 9 : 0) : 0;
     samples.push({ seq: 301 - i, t, cpu: 6 + busy * 48 + wave * 5 + (i % 17 === 0 ? 30 : 0), cpuMain: 4 + busy * 31 + wave * 4, memMB: mem, availMB: 2900 - mem, heapMB: mem * 0.42,
-      listLimit: limit, listScreens: screens, listViews: 18 + busy * 4,
+      listLimit: limit, listFrom: from, listScreens: screens, listViews: 18 + busy * 4,
       fps: 60 - busy * (2 + (i % 11 === 0 ? 9 : 0)), hitchMs: busy * (4 + (i % 11 === 0 ? 22 : 0)), worstFrameMs: 17 + busy * (i % 11 === 0 ? 58 : 6), lateFrames: busy,
       stalls: busy && i % 11 === 0 ? 1 : 0, stallMs: busy && i % 11 === 0 ? 46 : 0, thermal: 0, rows, listRows: Math.min(rows, limit) + 3, applies: busy * 8, applyMs: busy * (11 + wave * 3),
       applyMaxMs: busy * 4, cells: busy * 22, measures: busy * 3, inboxWhole: 0, inboxPatch: busy * 8, modelWhole: 0, modelPatch: busy * 8, rowBodies: busy * 22,
       shifts: shift ? 1 : 0, maxShift: shift, listShown: true, moving: i % 20 < 8 ? 0.6 : 0, bench, writes: busy * 80, writeToApplyP95: busy * (60 + wave * 20) });
     if (shift) events.push({ seq: events.length + 1, t, kind: "shift", value: shift, detail: "at rest: row rig-ws-41 moved without the finger" });
-    if (bench && (i === 160 || i === 130)) events.push({ seq: events.length + 1, t, kind: "page", value: i === 160 ? 200 : 300, detail: `more: the list shows up to ${i === 160 ? 200 : 300} of ${rows} workspaces` });
-    if (bench && i === 100) events.push({ seq: events.length + 1, t, kind: "page", value: 100, detail: `back to the first: the list shows up to 100 of ${rows} workspaces` });
+    if (bench && i === 160) events.push({ seq: events.length + 1, t, kind: "page", value: 200, detail: `next page: the list holds workspaces 1 to 200 of ${rows}` });
+    if (bench && i === 140) events.push({ seq: events.length + 1, t, kind: "page", value: 300, detail: `next page: the list holds workspaces 101 to 400 of ${rows}` });
+    if (bench && i === 120) events.push({ seq: events.length + 1, t, kind: "page", value: 300, detail: `next page: the list holds workspaces 201 to 500 of ${rows}` });
+    if (bench && i === 100) events.push({ seq: events.length + 1, t, kind: "page", value: 100, detail: `page before: the list holds workspaces 1 to 100 of ${rows}` });
     if (busy && i % 11 === 0) events.push({ seq: events.length + 1, t, kind: "stall", value: 46, detail: "at rest [ot 41 ms, apply 5 ms]" });
     if (busy && i % 44 === 0) events.push({ seq: events.length + 1, t, kind: "stack", value: 118, detail: "swift_retain (libswiftCore.dylib) ← Array.append (libswiftCore.dylib) ← WorkspaceInbox.patch(_:) ← WorkspacesListController.apply(_:)" });
   }

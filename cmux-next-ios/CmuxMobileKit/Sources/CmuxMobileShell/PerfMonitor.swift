@@ -98,14 +98,15 @@ final class PerfMonitor: NSObject {
         }
 
         // The list's pages: each time it shows more workspaces, or its first page again.
-        ListApplyProbe.shared.onPage = { [weak self] list, limit, more in
+        ListApplyProbe.shared.onPage = { [weak self] list, places, more in
             guard list == "workspaces", let self else { return }
-            let before = listLimit
-            listLimit = limit
-            guard before != limit else { return }
+            let before = listPlaces
+            listPlaces = places
+            guard before != places else { return }
             let rows = store?.workspaces.count ?? 0
-            event("page", value: Double(limit), detail: (limit > before ? "more: " : "back to the first: ")
-                + "the list shows up to \(limit) of \(rows) workspaces" + (more ? "" : " (all of them)"))
+            let how = before.map { places.upperBound > $0.upperBound ? "next page" : places.lowerBound < $0.lowerBound ? "page before" : "page given up" } ?? "first"
+            event("page", value: Double(places.count), detail: "\(how): the list holds workspaces \(places.lowerBound + 1) to \(places.upperBound) of \(rows)"
+                + (more ? "" : " (through the last)"))
         }
 
         // What the main thread was running each time it was held (`PerfStallSampler`).
@@ -166,8 +167,8 @@ final class PerfMonitor: NSObject {
         event("stall", value: ms, detail: "\(place) [\(parts)]")
     }
 
-    /// Workspaces the list's pages show at most (`ListApplyProbe.onPage`; 0 before the first).
-    private var listLimit = 0
+    /// The places of the workspaces the list's pages show (`ListApplyProbe.onPage`; nil before the first).
+    private var listPlaces: Range<Int>?
 
     private func noteShift(_ shift: CGFloat, detail: String) {
         shifts += 1
@@ -233,7 +234,10 @@ final class PerfMonitor: NSObject {
                 sample.listScreens = Self.round1(Double((list.contentOffset.y + list.adjustedContentInset.top) / list.bounds.height))
             }
         }
-        sample.listLimit = ListApplyProbe.shared.pageLimit["workspaces"] ?? 0
+        if let places = ListApplyProbe.shared.pageWindow["workspaces"] ?? nil {
+            sample.listFrom = places.lowerBound
+            sample.listLimit = places.count
+        }
         sample.applies = applies
         sample.applyMs = Self.round1(applyMs)
         sample.applyMaxMs = Self.round1(applyMaxMs)

@@ -34,8 +34,10 @@ struct PerfSample: Codable, Equatable, Sendable {
     /// Workspaces in the store, and rows the Workspaces list holds.
     var rows = 0
     var listRows = 0
-    /// Workspaces the list's pages show at most (0: no paging), how far the list is scrolled (in
-    /// screens from its top), and the views the list holds (cells in use and kept for reuse).
+    /// The list's window of pages: the place of its first workspace and how many it holds at
+    /// most (0: no paging). How far the list is scrolled (in screens from the window's top), and
+    /// the views the list holds (cells in use and kept for reuse).
+    var listFrom = 0
     var listLimit = 0
     var listScreens: Double = 0
     var listViews = 0
