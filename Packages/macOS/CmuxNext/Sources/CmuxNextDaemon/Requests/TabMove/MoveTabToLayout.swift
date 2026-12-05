@@ -12,12 +12,15 @@ public struct MoveTabToSplitKeepingFocusRequest: DaemonRequest {
     public var edge: PaneEdge
     public var ratio: Double?
     public var keepFocus = true
+    public var sizing: SplitSizingPolicy?
     public var transaction: ClientTransactionID?
-    public init(surface: SurfaceID, pane: PaneID, edge: PaneEdge, ratio: Double? = nil, transaction: ClientTransactionID? = nil) {
+    public init(surface: SurfaceID, pane: PaneID, edge: PaneEdge, ratio: Double? = nil, sizing: SplitSizingPolicy? = nil,
+                transaction: ClientTransactionID? = nil) {
         self.surface = surface
         self.pane = pane
         self.edge = edge
         self.ratio = ratio
+        self.sizing = sizing
         self.transaction = transaction
     }
 }

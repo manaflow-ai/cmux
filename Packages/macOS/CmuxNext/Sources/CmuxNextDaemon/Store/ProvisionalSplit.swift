@@ -169,27 +169,37 @@ import Foundation
         }
         let around = provisional.around
         let before = provisional.before
+        let equalizesEven = around == nil && provisional.sizing == .even
         // Around a split, only the tree that holds it takes the new pane (cmux-tui `split_around`); the screen's compat
         // tree beside its columns may not name it.
-        guard let layout = split(screen.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before)
+        guard var layout = split(screen.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before)
             ?? (around != nil && !screen.columns.isEmpty ? screen.layout : nil) else { return nil }
+        if equalizesEven && screen.columns.isEmpty {
+            layout = ProvisionalSplitEqualizer.equalizeChain(in: layout, containing: leaf, direction: direction)
+        }
         // The target's column tree (and row tree) take the split too; a tree the split cannot
         // reach leaves the intent unapplied, as cmux-tui would refuse it.
         var reached = true
         let columns = screen.columns.map { column -> ColumnSnapshot in
             guard column.layout.paneIDs.contains(target) else { return column }
             var column = column
-            guard let tree = split(column.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before) else {
+            guard var tree = split(column.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before) else {
                 reached = false
                 return column
+            }
+            if equalizesEven && column.rows.isEmpty {
+                tree = ProvisionalSplitEqualizer.equalizeChain(in: tree, containing: leaf, direction: direction)
             }
             column.layout = tree
             column.rows = column.rows.map { row -> RowSnapshot in
                 guard row.layout.paneIDs.contains(target) else { return row }
                 var row = row
-                guard let rowTree = split(row.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before) else {
+                guard var rowTree = split(row.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before) else {
                     reached = false
                     return row
+                }
+                if equalizesEven {
+                    rowTree = ProvisionalSplitEqualizer.equalizeChain(in: rowTree, containing: leaf, direction: direction)
                 }
                 row.layout = rowTree
                 return row
