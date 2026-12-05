@@ -67,9 +67,9 @@ async function render(text: string, found: readonly string[] | "nothing") {
   );
   for (let pass = 0; pass < 10; pass++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   const links = () =>
-    [...element.querySelectorAll<HTMLAnchorElement>(".cv-assistant a[href^='https://github.com/']")].map((a) =>
-      a.getAttribute("href"),
-    );
+    [...element.querySelectorAll<HTMLAnchorElement>("a[href^='https://github.com/']")]
+      .filter((a) => !a.closest(".cv-user"))
+      .map((a) => a.getAttribute("href"));
   return { asked, links };
 }
 

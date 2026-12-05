@@ -108,7 +108,8 @@ export const repositoryOf = (href: string) => /^https:\/\/github\.com\/([^/]+\/[
 export function candidateRepositories(first: string | undefined, rest: readonly (string | undefined)[]): string[] {
   const out: string[] = [];
   for (const repo of [first, ...rest]) {
-    if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || repo === "-/-") continue;
+    // GitHub's owner and name shapes (githubReferences.ts): no `.`, `..` or `-` first.
+    if (!repo || !/^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9_][\w.-]*$/.test(repo)) continue;
     if (out.length >= MAX_REPOS) break;
     if (!out.some((kept) => kept.toLowerCase() === repo.toLowerCase())) out.push(repo);
   }
