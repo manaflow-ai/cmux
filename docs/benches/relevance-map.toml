@@ -260,7 +260,7 @@ goals = ["local-chat-replies"]
 [[area]]
 name = "acpmux daemon (send, watch, list)"
 paths = ["cmux-tui/crates/acpmux"]
-benches = ["v2", "icount", "turn_overhead", "acpmux-watch-bytes", "agent-turn", "daemon-latency", "coord-sim", "session-benches", "AcpmuxChatRowsBench"]
+benches = ["v2", "icount", "turn_overhead", "acpmux-watch-bytes", "agent-turn", "daemon-latency", "coord-sim", "session-benches", "AcpmuxChatRowsBench", "chief-startup"]
 tests = [
   "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux",
   "cargo bench --manifest-path cmux-tui/Cargo.toml --profile gate -p acpmux --bench icount --locked -- check",

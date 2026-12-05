@@ -83,7 +83,7 @@ pub fn turn_tags(
     title: Option<&str>,
 ) -> BTreeMap<String, String> {
     use cmux_chief::rules::{CHIEF_DISPLAY_NAME, CHILDREN_TAG, LABEL_TAG};
-    let mut tags = chief_tags(home_id, "turn");
+    let mut tags = chief_tags(home_id, TURN_ROLE);
     let label = title
         .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|t| !t.is_empty())
@@ -1340,6 +1340,9 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
     if is_compactor(spec) {
         meta["throwaway"] = json!(true);
     }
+    if is_turn(spec) {
+        meta["tags"][PRIORITY_TAG] = json!(INTERACTIVE);
+    }
     if let Some(condition) = &spec.stop_condition {
         meta[STOP_CONDITION] = json!(condition);
     }
@@ -1357,6 +1360,25 @@ pub const STOP_CONDITION: &str = "stopCondition";
 /// before the key ignores it (an unknown `_meta.acpmux` key is not refused on `session/new`).
 fn is_compactor(spec: &SessionSpec) -> bool {
     spec.tags.get(CHIEF_ROLE_TAG).map(String::as_str) == Some(COMPACTOR_ROLE)
+}
+
+/// A turn's `cmux.chief.role`.
+pub const TURN_ROLE: &str = "turn";
+
+/// acpmux's `_meta.acpmux.tags` key a `session/new` asks its gateway class with (acpmux
+/// `subrouter_priority::asked_tag`), and the class a turn asks for.
+const PRIORITY_TAG: &str = "priority";
+const INTERACTIVE: &str = "interactive";
+
+/// A turn's session: it answers the person's message, so it asks acpmux for the interactive
+/// class at create (`_meta.acpmux.tags.priority`), the class a composer chat gets. acpmux fixes
+/// the class at the first spawn, which `session/new` runs before it answers (so before the
+/// `_acpmux/tag` call after it), and the Chief host's socket create proves no person: so a turn
+/// named `optchat-<home>-<n>` ran `background` (acpmux's Chief rule matches only a session
+/// named `chief`). On 2026-12-04 02:06-02:22 three turns in a row each waited 300 s on the sr2
+/// gateway's "429 Background budget spent" and were cut, while composer chats went on.
+fn is_turn(spec: &SessionSpec) -> bool {
+    spec.tags.get(CHIEF_ROLE_TAG).map(String::as_str) == Some(TURN_ROLE)
 }
 
 /// The Chief's own sessions on this machine (its turns, which answer a person's message, and the

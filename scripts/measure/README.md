@@ -1,5 +1,21 @@
 # Measurement harnesses
 
+## Chief versus composer startup
+
+`chief-vs-composer-start.py ab --harness claude-sr2 --paths chief,composer,chief-legacy`
+compares current and legacy ACP launch metadata with the composer's prewarmed start.
+Use `--harness antigravity` for Agy; omit `--model` and `--effort` to use its defaults.
+`chief-turn,chief-turn-interactive` compare the creation metadata of Chief's own turns;
+they do not include Chief context construction or rendering. `--timeout` bounds each
+probe, including prewarm. The probe makes real model calls and prints their session IDs.
+Purge only those sessions after saving the output.
+
+`ttft_ms` is create to first nonempty text or thinking chunk. `first_text_ms` is create
+to visible text; absent output stays null. Composer prewarm is reported separately,
+outside that clock. Import JSONL with `scripts/bench/cmux-bench chief-startup --import LOG
+--build local --host anywhere`. Keep harness/model/effort and cold/warm pool state with
+any reported comparison. Regression coverage runs in `scripts/measure/tests/run-all.sh`.
+
 ## Cold inbox deadline receipt
 
 `cold-batch-runtime-receipt.py` checks a sanitized private-daemon capture after
