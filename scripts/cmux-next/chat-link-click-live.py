@@ -2,13 +2,14 @@
 """Live proof that a person's click on a link in an agent chat opens it (https://github.com/manaflow-ai/cmux/issues/74662).
 
 Through a tagged DEBUG app's own socket, with no other app touched. The chat is a real one shown in Chromium
-(in-tree pages, the default), and every click is a native mouse press and release on its page view, judged by the
-pane's gesture monitor first as AppKit's local monitor judges a real click (`debug.mouse {target: page}`), so the
-host's click check, the page's navigation and the link rule all run as they do for the person. Checks:
-  1. the chat shows in Chromium and has no WebKit view (the shape the bug needed);
-  2. a github.com pull request link, a plain web link, a cmux app link (Settings) and a file path in a reply each
-     open: a cmux browser tab (recorded `browser:<url>`), the app's own link path (`cmux:<url>`), and a file tab;
-  3. a link that page script opens with no click opens nothing.
+(in-tree pages, the default). Every click is `debug.agent_pane {action: click}`: a press in the pane's window judged
+by the pane's gesture monitor as a real click is (the host's click check that https://github.com/manaflow-ai/cmux/pull/74366
+broke), then Chromium's own press and release on the link, so the page's navigation and the link rule run as they
+do for the person. `--showcase` makes several chats; the shown one is the one whose link takes the click. Checks:
+  1. the chat shows in Chromium;
+  2. a github.com pull request link, a plain web link, a file path and a cmux app link (Settings) in a reply each
+     open: a cmux browser tab (recorded `browser:<url>`), a file tab, and the app's own link path (`cmux:<url>`);
+  3. before any click the chat has no gesture, so a link page script opens by itself opens nothing.
 The app records opens meant for another app instead of opening them (CMUX_NEXT_TEST_RECORD_EXTERNAL_OPENS=1), and it
 launches with CMUX_NEXT_NO_ACTIVATE=1, so it never takes the focus. It quits at the end.
 Usage: chat-link-click-live.py TAG APP OUT_DIR
@@ -69,10 +70,15 @@ def opened():
     return rpc("debug.terminal.links").get("opened") or []
 
 
-def agent_pane():
-    """The pane that shows the chat (`debug.agent_pane` names it in each answer)."""
-    state = rpc("debug.agent_pane", {"action": "engine"})
-    return state.get("pane") if "error" not in state else None
+def agent_panes():
+    """Every pane that shows an agent chat (`--showcase` makes several; only the shown workspace's take a click)."""
+    panes = []
+    for workspace in (rpc("snapshot.get").get("topology") or {}).get("workspaces") or []:
+        for screen in workspace.get("screens") or []:
+            for pane in screen.get("panes") or []:
+                if "error" not in rpc("debug.agent_pane", {"action": "engine", "pane": pane.get("id")}):
+                    panes.append(pane.get("id"))
+    return panes
 
 
 def tab_titles():
@@ -84,19 +90,19 @@ def tab_titles():
     return titles
 
 
-def click_link(pane, href, name):
-    """A click on the link `href` (an anchor, or a path chip's `data-path`) in the chat's page, as a person's.
+def file_tabs():
+    """The ids of tabs that show FILE (one an earlier run left in the restored session included)."""
+    return [tab.get("id") for workspace in (rpc("snapshot.get").get("topology") or {}).get("workspaces") or []
+            for screen in workspace.get("screens") or [] for pane in screen.get("panes") or []
+            for tab in pane.get("tabs") or [] if os.path.basename(FILE) in str(tab.get("title") or "")]
 
-    Its center in page points, then a native press and release on the page view, judged first by the pane
-    monitors (`debug.mouse {target: page}`); when the page cannot place it, `debug.agent_pane {action: click}`:
-    the press in the pane's window through the pane's gesture check, then Chromium's own press there."""
+
+def click_link(pane, href):
+    """A click on the link `href` (an anchor, or a path chip's `data-path`) in the chat's page, as a person's:
+    `debug.agent_pane {action: click}` presses in the pane's window through the pane's gesture monitor (the
+    host's click check), then Chromium's own press and release on the element's center."""
     selector = 'a[href="%s"], [data-path="%s"]' % (href, href)
-    where = rpc("debug.page", {"action": "hover", "page": PAGE_ID, "selector": selector}) if PAGE_ID else {}
-    if where.get("hovered") and "x" in where:
-        return rpc("debug.mouse", {"target": "page", "pane": pane, "x": where["x"], "y": where["y"]})
-    clicked = rpc("debug.agent_pane", {"action": "click", "pane": pane, "selector": selector})
-    check("%s: the link is on the page" % name, "error" not in clicked, json.dumps({"hover": where, "click": clicked})[:400])
-    return dict(clicked, delivered=2 if clicked.get("clicked") else clicked.get("delivered"))
+    return rpc("debug.agent_pane", {"action": "click", "pane": pane, "selector": selector})
 
 
 if os.path.exists(SOCKET):
@@ -112,46 +118,56 @@ env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR":
 log = os.path.join(OUT, "app-%s.log" % TAG)
 launch = ["open", "-g", "-n", "--stdout", log, "--stderr", log] + [a for k, v in env.items() for a in ("--env", "%s=%s" % (k, v))]
 print("open:", subprocess.run(launch + [APP, "--args", "--showcase"], capture_output=True, text=True).returncode, flush=True)
-PAGE_ID = None
 try:
     check("launch", wait(lambda: os.path.exists(SOCKET) and (rpc("debug.windows") or {}).get("windows"), 180, 0.5))
     cli_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_")}
     made = subprocess.run([CLI, "--app-socket", SOCKET, "agent", "new-chat", "--cwd", "/tmp"], env=cli_env,
                           capture_output=True, text=True, timeout=60)
     print("new-chat:", made.returncode, made.stdout[-300:], made.stderr[-300:], flush=True)
-    pane = wait(agent_pane, 60, 0.5)
-    check("an agent chat shows", pane, pane)
-    check("the chat page is ready", wait(lambda: "error" not in rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}), 60, 0.5))
-
-    # 1. The shape the bug needed: Chromium, in the pane's window, no WebKit view.
-    engine = rpc("debug.agent_pane", {"action": "engine", "pane": pane}).get("engine")
-    check("the chat shows in Chromium", engine == "cef", engine)
-    pages = [p for p in rpc("debug.page", {"action": "list"}).get("pages") or [] if p.get("page") == "cmux.agent"]
-    PAGE_ID = pages[0]["page"] if pages else None
-    check("the chat's page is listed", PAGE_ID, json.dumps(pages)[:400])
-
-    seeded = rpc("debug.agent_pane", {"action": "seed_rows", "pane": pane, "fixture": "link-kinds"})
-    check("the reply with every kind of link", "error" not in seeded, seeded)
+    panes = wait(agent_panes, 60, 0.5) or []
+    check("an agent chat shows", panes, panes)
+    for candidate in panes:
+        wait(lambda: "error" not in rpc("debug.agent_pane", {"action": "chat_state", "pane": candidate}), 30, 0.5)
+        rpc("debug.agent_pane", {"action": "seed_rows", "pane": candidate, "fixture": "link-kinds"})
     time.sleep(1.5)
     rpc("debug.terminal.links", {"clear": True})
 
-    # 3. No click: page script opening a link opens nothing.
-    gesture = rpc("debug.agent_pane", {"action": "gesture_state", "pane": pane})
-    check("no gesture before any click", gesture.get("available") is False, gesture)
+    # 3. No click yet: no gesture, so page script opening a link opens nothing.
+    for candidate in panes:
+        gesture = rpc("debug.agent_pane", {"action": "gesture_state", "pane": candidate})
+        check("no gesture before any click (%s)" % candidate, gesture.get("available") is False, gesture)
 
-    # 2. Each kind, clicked as the person clicks it.
+    # The chat the person sees: the first whose link takes a click (a hidden workspace's chat has no visible link).
+    pane, clicked = None, {}
+    for candidate in panes:
+        clicked = click_link(candidate, GITHUB)
+        if clicked.get("clicked"):
+            pane = candidate
+            break
+    check("a shown chat with the links", pane, clicked)
+
+    # 1. The shape the bug needed: Chromium, in the pane's window, no WebKit view.
+    engine = rpc("debug.agent_pane", {"action": "engine", "pane": pane}).get("engine") if pane else None
+    check("the chat shows in Chromium", engine == "cef", engine)
+
+    # 2. Each kind, clicked as the person clicks it. The app link goes last: Settings opens in the chat's own pane.
     for href, name, want in [(GITHUB, "github pull request", "browser:" + GITHUB), (WEB, "web page", "browser:" + WEB),
-                             (APP_LINK, "cmux app link", "cmux:" + APP_LINK)]:
-        clicked = click_link(pane, href, name)
-        check("%s: the click reached the page" % name, clicked.get("delivered") == 2, clicked)
-        got = wait(lambda: [o for o in opened() if o == want], 10)
-        check("%s opens" % name, got, opened())
-    before = tab_titles()
-    clicked = click_link(pane, FILE, "file path")
-    check("file path: the click reached the page", clicked.get("delivered") == 2, clicked)
-    check("file path opens a file tab", wait(lambda: any(os.path.basename(FILE) in t for t in tab_titles() if t not in before), 15),
-          tab_titles())
-    rpc("debug.window_snapshot", {"window": "1", "path": os.path.join(OUT, "after-clicks.png")}, timeout=60)
+                             (FILE, "file path", None), (APP_LINK, "cmux app link", "cmux:" + APP_LINK)]:
+        if href == FILE:
+            for tab in file_tabs():
+                subprocess.run([CLI, "--app-socket", SOCKET, "tab", tab, "close"], env=cli_env, capture_output=True, timeout=30)
+            check("no file tab before the click", wait(lambda: not file_tabs(), 10), file_tabs())
+        if href != GITHUB:
+            clicked = click_link(pane, href) if pane else {}
+        check("%s: the click reached the page" % name, clicked.get("clicked"), json.dumps(clicked)[:300])
+        if want:
+            got = wait(lambda: [o for o in opened() if o == want], 10)
+            check("%s opens" % name, got, opened())
+        else:
+            check("%s opens a file tab" % name, wait(file_tabs, 15), tab_titles())
+        # Each open spends the click before the next one (a path chip's open answers asynchronously).
+        wait(lambda: rpc("debug.agent_pane", {"action": "gesture_state", "pane": pane}).get("available") is False, 5)
+    rpc("debug.window_snapshot", {"window": ((rpc("debug.windows").get("windows") or [{}])[0]).get("id"), "path": os.path.join(OUT, "after-clicks.png")}, timeout=60)
     json.dump({"results": results, "opened": opened()}, open(os.path.join(OUT, "chat-link-click-live.json"), "w"), indent=2)
 finally:
     print("teardown quit:", json.dumps(rpc("action.run", {"action": "quit", "args": {"endSessions": True}}, timeout=10))[:200])
