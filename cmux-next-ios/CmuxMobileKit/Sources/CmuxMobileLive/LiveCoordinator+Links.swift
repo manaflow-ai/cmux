@@ -1368,7 +1368,34 @@ extension LiveCoordinator {
             do { try await clock.sleep(for: wait) } catch { return }
             guard let self, let session else { return }
             self.updateTerminalsOffline(session)
+            // The redial quiet (``reconnectQuiet``) ends on the same bound: the header line and
+            // the banner say it now if the link is still down.
+            self.updateLinkStatus()
+            self.updateBanner(session)
         }
+    }
+
+    /// How long a redial of a Mac this phone was linked to shows nothing: no "Reconnecting…"
+    /// banner, and its header keeps "Connected". The bound after which its terminals say it is
+    /// offline (``LinkMachine/Phase/offlineAfter``, T-LIFE-13), so every surface turns at
+    /// once. A redial lands well within it (a dial takes 0.1 to 0.6 s; a standby that answers
+    /// again, 1.25 s), and a phone back from minutes away showed "Reconnecting…" then
+    /// "Connected" on every return (ios-link-stability; hq handbook
+    /// connection-state-with-no-action-or-bound.md). A banner with an action (Retry, Sign in)
+    /// is never held.
+    nonisolated static let reconnectQuiet: Duration = LinkMachine.Phase.offlineAfter
+
+    /// Whether `session`'s link is redialing a Mac it was connected to, down less than
+    /// ``reconnectQuiet``.
+    func inReconnectQuiet(_ session: MacSession, now: ContinuousClock.Instant) -> Bool {
+        guard session.link.phase.isRedialing, let macID = session.link.target?.macID, connectedMacIDs.contains(macID),
+              let down = session.linkDownSince.map({ now - $0 }) else { return false }
+        return down < Self.reconnectQuiet
+    }
+
+    private func updateLinkStatus() {
+        let status = statusLines()
+        if status != store.macLinkStatus { store.macLinkStatus = status }
     }
 
     /// One line per linked Mac for its section header and Settings.
@@ -1381,8 +1408,11 @@ extension LiveCoordinator {
             // (``QuietStatusGate/threshold``); before that the line is the usual one.
             let quietOver = session.linkDownSince.map { now - $0 >= QuietStatusGate.threshold } ?? false
             let block = quietOver ? session.link.networkBlock : nil
-            guard let line = session.link.phase.statusLine(macName: target.name, media: session.link.media,
-                                                           block: block) else { continue }
+            // A redial of a Mac this phone was linked to keeps its last line for ``reconnectQuiet``.
+            let phase: LinkMachine.Phase = inReconnectQuiet(session, now: now)
+                ? .connected(session.link.transport, .noPath, rttMillis: nil) : session.link.phase
+            guard let line = phase.statusLine(macName: target.name, media: session.link.media,
+                                              block: block) else { continue }
             // Keep the section header actionable and calm. Raw acpmux/daemon
             // failures belong in diagnostics, never in the normal status line.
             status[target.macID] = session.outdated ? "\(line) · Update cmux on this Mac" : line
@@ -1410,8 +1440,11 @@ extension LiveCoordinator {
         updateMacState(session)
         workspacesLinkBack(session)
         updateTerminalsOffline(session)
-        let status = statusLines()
-        if status != store.macLinkStatus { store.macLinkStatus = status }
+        updateLinkStatus()
+        updateBanner(session)
+    }
+
+    private func updateBanner(_ session: MacSession) {
         // The banner speaks for the focused Mac only: another Mac's link
         // shows in its own section header.
         guard session === focused else { return }
@@ -1441,14 +1474,22 @@ extension LiveCoordinator {
             if attempt == 1, !everConnected {
                 banner = .connecting(to: name, identity: session.macID)
             } else {
-                banner = .reconnecting(to: name, identity: session.macID)
+                banner = quietReconnecting(.reconnecting(to: name, identity: session.macID), session)
             }
         case .waiting(let transport, let attempt, let reason, _):
-            banner = Self.waitingBanner(
+            banner = quietReconnecting(Self.waitingBanner(
                 macName: name, transport: transport, reason: reason, attempt: attempt,
                 wasConnected: session.link.target.map { connectedMacIDs.contains($0.macID) } ?? false,
-                relayAvailable: relayAvailable, identity: session.macID, why: offlineWhy(session.macID))
+                relayAvailable: relayAvailable, identity: session.macID, why: offlineWhy(session.macID)), session)
         }
+    }
+
+    /// `next`, or nothing while a redial of a Mac this phone was linked to is in its quiet
+    /// (``reconnectQuiet``) and `next` has no action: the "Connected" that would follow it is
+    /// not shown either.
+    private func quietReconnecting(_ next: ConnectionBannerState, _ session: MacSession) -> ConnectionBannerState? {
+        guard !next.offersRetry, inReconnectQuiet(session, now: instants.now()) else { return next }
+        return nil
     }
 
     /// The banner's words for an offline Mac that said why it went (``MacOfflineReason``), else nil ("Offline").

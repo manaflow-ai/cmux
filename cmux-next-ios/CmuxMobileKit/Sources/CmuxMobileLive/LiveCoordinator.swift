@@ -221,6 +221,9 @@ public final class LiveCoordinator {
     @ObservationIgnored let instants: ClockInstants
     @ObservationIgnored private var presence: PresenceListener?
     @ObservationIgnored private var isBackgrounded = false
+    /// When the scene last went to the background, on ``instants`` (the production clock is
+    /// `ContinuousClock`, which counts the time iOS kept the process suspended).
+    @ObservationIgnored private var backgroundedAt: ContinuousClock.Instant?
     /// Major connectivity incidents of a cmux team account, for the team's Slack (PROTOCOL.md
     /// "Connectivity incidents"); idle for everyone else.
     @ObservationIgnored let incidents: ConnectivityIncidentReporter
@@ -1315,6 +1318,7 @@ public final class LiveCoordinator {
     /// Keep background work usable, but do not trust these links after suspension.
     public func background() {
         isBackgrounded = true
+        backgroundedAt = instants.now()
         incidents.appActive(false)
         for session in sessions.values { session.link.send(.background) }
         discovery.pause()
@@ -1332,8 +1336,16 @@ public final class LiveCoordinator {
         await incidents.signOut()
     }
 
-    /// App foreground: immediately replace stale links and refresh presence.
+    /// App foreground: keep the links a short suspension left alive, replace stale ones (the old
+    /// link kept beside the redial), refresh presence.
     public func foreground() {
+        let away = backgroundedAt.map { instants.now() - $0 }
+        backgroundedAt = nil
+        foreground(after: away)
+    }
+
+    /// `away` is how long the app was in the background; nil (unknown) redials every link.
+    func foreground(after away: Duration?) {
         isBackgrounded = false
         incidents.appActive(true)
         log.info("foreground: \(String(describing: self.link.phase), privacy: .public)")
@@ -1345,7 +1357,8 @@ public final class LiveCoordinator {
         presence?.backgrounded = false
         presence?.kick()
         discovery.resume()
-        for session in sessions.values { session.link.send(.resume) }
+        // How long the app was away decides whether a link is kept (LinkMachine.shortSuspend).
+        for session in sessions.values { session.link.send(away.map { .resumed(after: $0) } ?? .resume) }
     }
 
 }
