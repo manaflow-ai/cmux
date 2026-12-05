@@ -11,14 +11,28 @@ public import Observation
 /// titles stay live sidebar labels, and a workspace title or user name stops
 /// automatic updates.
 ///
-/// Event-driven, nothing polls: one observation of which workspaces are shown
-/// (the list, never a workspace's fields), and one per workspace of its name,
+/// Event-driven: one membership observation per daemon, and one per workspace of its name,
 /// front chat's title, the setting and the variant. A change to one workspace
 /// plans that workspace alone, so its cost does not grow with the workspaces
 /// shown (perf-speed-of-light.md I1, I2). Process-wide, so two windows
 /// showing one workspace send one rename. A rename changes no focus or selection.
 @Observable @MainActor
 public final class WorkspaceAutoNamer {
+    /// One machine's store. Store identity changes when that machine is replaced.
+    public nonisolated struct Source: Sendable, Equatable {
+        public let machineID: String
+        public let store: DaemonStore
+
+        public init(machineID: String, store: DaemonStore) {
+            self.machineID = machineID
+            self.store = store
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.machineID == rhs.machineID && lhs.store === rhs.store
+        }
+    }
+
     /// The identity and name state read immediately before an automatic rename.
     /// A target is supplied by the App so the naming module never conflates a
     /// workspace with a machine header or routes a remote row to the local daemon.
@@ -156,16 +170,22 @@ public final class WorkspaceAutoNamer {
         self.rename = rename
     }
 
-    /// Follows the stores until the task is cancelled; the app runs it for its lifetime.
-    /// The list is observed for membership; each workspace has its own observation,
-    /// started when it is first listed and stopped when it leaves the list.
+    /// Follows the list and its workspaces until the task is cancelled.
     public func run() async {
+        await run(updates: ObservationStream({ ObservationTrigger(self.workspaces()) })) { $0.value }
+    }
+
+    func run<Update: Sendable>(updates: ObservationStream<Update>, listedWorkspaces: (Update) -> [Shown]) async {
         var watches: [Slot: (shown: Shown, task: Task<Void, Never>)] = [:]
-        defer { for watch in watches.values { watch.task.cancel() } }
-        for await trigger in ObservationStream({ ObservationTrigger(self.workspaces()) }) {
-            list(trigger.value)
+        defer {
+            list([])
+            for watch in watches.values { watch.task.cancel() }
+        }
+        for await update in updates {
+            let listedWorkspaces = listedWorkspaces(update)
+            list(listedWorkspaces)
             var next: [Slot: (shown: Shown, task: Task<Void, Never>)] = [:]
-            for listed in trigger.value where next[listed.slot] == nil {
+            for listed in listedWorkspaces where next[listed.slot] == nil {
                 let slot = listed.slot
                 if let watch = watches.removeValue(forKey: slot) {
                     if watch.shown.isSame(as: listed) { next[slot] = watch; continue }
@@ -190,13 +210,17 @@ public final class WorkspaceAutoNamer {
         }
     }
 
-    /// Records the listed workspaces; a workspace no longer listed keeps no submission or retry mark.
+    /// Submissions and retry marks belong to a particular workspace model and daemon generation.
     private func list(_ listed: [Shown]) {
         var bySlot: [Slot: Shown] = [:]
         for item in listed where bySlot[item.slot] == nil { bySlot[item.slot] = item }
+        func isCurrent(_ slot: Slot) -> Bool {
+            guard let previous = shown[slot], let current = bySlot[slot] else { return false }
+            return current.isSame(as: previous)
+        }
+        submitted = submitted.filter { isCurrent($0.key) }
+        retries = retries.filter { isCurrent($0.key) }
         shown = bySlot
-        submitted = submitted.filter { bySlot[$0.key] != nil }
-        retries = retries.filter { bySlot[$0.key] != nil }
     }
 
     /// The renames the rule asks for now, across every listed workspace (one plan
