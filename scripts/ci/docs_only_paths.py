@@ -245,7 +245,8 @@ def gate_condition() -> str:
     of one over the 300-file limit; any other label event skips with no runner."""
     labels = json.dumps(list(LABEL_OPT_INS), separators=(",", ":"))
     over = f"github.event.pull_request.changed_files > {PATHS_FILTER_LIMIT}"
-    return ("${{ ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || "
+    return ("${{ (((github.event.action != 'labeled' && github.event.action != 'unlabeled') && "
+            f"(vars.CI_CONTROLLER_DOCS_FALLBACK_GATE != '1' || {over})) || "
             f"(contains(fromJSON('{labels}'), github.event.label.name) && (github.event.action == 'labeled' || "
             + over + "))) && " + label_guard() + " }}")
 

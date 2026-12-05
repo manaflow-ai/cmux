@@ -662,8 +662,8 @@ fn start_waits(hub: &Hub, name: &str) -> usize {
         .count()
 }
 
-/// Leo, 2026-10-31: "I TSHOULDN'T FUCKING MATTER IF MY COMPUTER IS LOADED" / "I SHOULD BE ALWAYS
-/// ABLE TO SATRT NEW FUCKGN CHATS". On a host at load ~390 the person's new chats failed with "no
+/// Leo, 2026-10-31: "I tshouldn't matter if my computer is loaded" / "I should be always
+/// able to satrt new chats". On a host at load ~390 the person's new chats failed with "no
 /// harness session within 90s". The person's start has no deadline: past `agentStartTimeoutMs` it
 /// keeps waiting and says so (`agent_start_waiting`), and the chat starts once its agent answers.
 #[tokio::test]

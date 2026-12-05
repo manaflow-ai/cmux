@@ -88,6 +88,39 @@ pub(crate) fn offer_egress(egress: BorrowedFd<'_>) {
     *OFFERED_EGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(egress);
 }
 
+/// Bind a web listener again in place of the dead one at `bound` (`server/ws_listener_health.rs`),
+/// as one step under the offer's lock, so a take-over (`hand`, `offered_tcp`) never finds the copy
+/// gone and the address not yet bound again. The copies kept of the dead listener (this offer and
+/// a restart exec's, `handoff.rs`) are closed first, so the kernel socket is closed and its address
+/// free; `bind` runs; the new listener is kept in their place when there were copies (now, or at
+/// an earlier attempt: `restore`). Returns the bind's result and whether copies were closed now.
+pub(crate) fn replace_ws<L: AsFd>(
+    bound: std::net::SocketAddr,
+    restore: bool,
+    bind: impl FnOnce() -> io::Result<L>,
+) -> (io::Result<L>, bool) {
+    let mut offered = OFFERED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let matches = |fd: &OwnedFd| crate::server::ws_listener_local_addr(fd.as_fd()) == Some(bound);
+    let mut closed = false;
+    if let Some((_, ws)) = offered.as_mut()
+        && ws.as_ref().is_some_and(matches)
+    {
+        *ws = None;
+        closed = true;
+    }
+    closed |= super::handoff::replace_ws_copy(bound, None);
+    let bound_again = bind();
+    if let (Ok(listener), true) = (&bound_again, restore || closed) {
+        if let Some((_, ws)) = offered.as_mut()
+            && ws.is_none()
+        {
+            *ws = listener.as_fd().try_clone_to_owned().ok();
+        }
+        super::handoff::replace_ws_copy(bound, Some(listener.as_fd()));
+    }
+    (bound_again, closed)
+}
+
 /// A re-bound unix socket replaces the copy kept to hand over (`daemon/socket_rebind.rs`).
 pub(crate) fn offer_unix(unix: BorrowedFd<'_>) {
     let Ok(unix) = unix.try_clone_to_owned() else { return };
@@ -355,6 +388,12 @@ impl Side {
         };
         stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(SIDE_WITHIN))?;
+        // macOS reads the peer pid (and takes a read timeout) only while the sender's end is open:
+        // once it closed, both fail (ENOTCONN, EINVAL). `hand` keeps its end open when asked for
+        // the connections too, as every take-over start asks, until `hand_connections` late in
+        // its stop. This start binds as before when that end is closed first: a sender that is
+        // not asked for connections (a daemon from before `handConnections`), or a stop that
+        // reaches `hand_connections` before this thread runs (a stall of milliseconds here).
         if from.is_some() && peer_pid(&stream) != from {
             return Err(io::Error::other("the handover came from another process"));
         }
