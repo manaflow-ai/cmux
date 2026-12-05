@@ -38,7 +38,15 @@ public final class LaunchPageDeferral {
     private func showWaiting() {
         let shows = waiting
         waiting.removeAll()
-        for entry in shows { entry.show() }
-        mark("pages.created")
+        guard !shows.isEmpty, let gate else { return }
+        mark("launch.deferred_pages_resume")
+        let last = shows.index(before: shows.endIndex)
+        let steps: [@MainActor () -> Void] = shows.enumerated().map { index, entry in
+            { [weak self] in
+                entry.show()
+                if index == last { self?.mark("pages.created") }
+            }
+        }
+        gate.afterOpen(steps)
     }
 }
