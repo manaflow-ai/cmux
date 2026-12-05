@@ -471,6 +471,10 @@ path = "tests/test_nightly_stop_if_publish_doomed.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_tree_marker_cutoff.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_tree_source_marker.py"
 lane = "manual"
 reason = "Portable source-contract test; run python3 tests/test_nightly_tree_source_marker.py through cmux-ci when tree observations change. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."

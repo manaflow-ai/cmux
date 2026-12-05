@@ -1934,6 +1934,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_component_fallbacks.py
 
+      - name: Validate registered nightly tree marker cutoff
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_tree_marker_cutoff.py
+
       - name: Validate registered nightly git token env
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_git_token_env.py
