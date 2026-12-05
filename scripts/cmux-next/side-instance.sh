@@ -46,11 +46,19 @@
 #                                   (its terminal daemon and helpers outlive the app otherwise)
 #   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)"), and
 #                                   the copy's bundled CLI at the copy: CMUX_SOCKET_PATH (its control socket) and
-#                                   CMUX_BUNDLE_ID, with the caller's acpmux names unset (FOREIGN_CLI_KEYS). Eval it
+#                                   CMUX_BUNDLE_ID and CMUX_TAG (its build key, so the CLI derives the copy's
+#                                   ~/.acpmux/builds home), with the caller's acpmux names unset (FOREIGN_CLI_KEYS). Eval it
 #                                   before driving the copy's `cmux`, from bash or a Python child
 #   side-instance.sh cli-env NAME   only those CLI exports and unsets (eval "$(... cli-env NAME)")
 #   side-instance.sh cli NAME -- ARGS...
 #                                   run the copy's bundled `cmux` with that environment
+#   side-instance.sh agents-ready NAME [--timeout S]
+#                                   fail fast unless the copy's bundled CLI, under cli-env, reaches the copy's acpmux: the
+#                                   app answers `agent.acpmux` and that daemon lists models (`app health`), and the
+#                                   daemon the CLI itself dials answers (`acp daemon status`). Waits up to S seconds
+#                                   (default 120) for a just-launched copy's daemon. Exit 1: the copy's app or its
+#                                   acpmux failed (the product's); exit 2: the app's acpmux answers but the CLI dials
+#                                   another daemon (the caller's environment); each names the failed check
 #   side-instance.sh path NAME      the copy's .app
 #   side-instance.sh socket NAME    the copy's control socket (CMUX_NEXT_SOCKET_PATH in its LSEnvironment), for
 #                                   `cmux --app-socket` and hot-verify.py: NAME/control.sock, or
@@ -153,6 +161,10 @@ cli_env() {
   printf 'unset %s\n' "${FOREIGN_CLI_KEYS[*]}"
   [[ -n "$bundle" ]] && printf 'export CMUX_BUNDLE_ID=%q\n' "$bundle"
   [[ -n "$sock" ]] && printf 'export CMUX_SOCKET_PATH=%q\n' "$sock"
+  # The copy's build key, so its CLI derives the copy's ~/.acpmux/builds home.
+  local tag
+  tag="$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$copy/Contents/Info.plist" 2>/dev/null || true)"
+  if [[ -n "$tag" ]]; then printf 'export CMUX_TAG=%q\n' "$tag"; else echo "unset CMUX_TAG"; fi
   return 0
 }
 # True when the recorded pid is still that copy's process.
@@ -230,9 +242,10 @@ clear_state() {
 # so the app keeps its session there: CmuxAuthRuntime FallbackTokenStore), never another build's: a copy
 # never reuses the NIGHTLY's session (skills/cmux-dev-workflow/references/dev-build-spaces.md).
 kept="$root/.kept-sign-in/$name"
-# BUNDLE: set the identity's credentials.json files aside in $kept, with the bundle id they belong to.
+# BUNDLE: set the identity's credentials.json files (and the copy's config/cmux-next.json, e.g. Cloud
+# toggle and AutoCloud settings) aside in $kept, with the bundle id they belong to.
 keep_sign_in() {
-  local bundle="$1" base rel file
+  local bundle="$1" base rel file kept_any=""
   [[ "$bundle" == *.side-"$name"-* ]] || die "unexpected bundle id $bundle"
   rm -rf "$kept"
   for base in "$HOME/Library/Application Support/cmux-next/$bundle" "$HOME/Library/Application Support/cmux/$bundle"; do
@@ -241,25 +254,42 @@ keep_sign_in() {
       rel="${file#"$HOME/"}"
       (umask 077; mkdir -p "$kept/files/$(dirname "$rel")")
       cp -p "$file" "$kept/files/$rel"
+      kept_any=1
     done < <(find "$base" -name credentials.json -type f -print0)
   done
-  if [[ -d "$kept/files" ]]; then
+  if [[ -f "$dir/config/cmux-next.json" ]]; then
+    (umask 077; mkdir -p "$kept/config")
+    cp -p "$dir/config/cmux-next.json" "$kept/config/cmux-next.json"
+    kept_any=1
+  fi
+  if [[ -n "$kept_any" ]]; then
     chmod 700 "$root/.kept-sign-in" "$kept"
     printf '%s\n' "$bundle" >"$kept/bundle"
-    echo "$name: kept its sign-in for its next make"
+    if [[ -d "$kept/files" ]]; then
+      echo "$name: kept its sign-in for its next make"
+    else
+      echo "$name: kept its settings for its next make"
+    fi
   fi
 }
-# BUNDLE: put a kept session back when it belongs to BUNDLE; a kept session never goes to another identity.
+# BUNDLE: put a kept session (and config/cmux-next.json) back when it belongs to BUNDLE; never to another identity.
 restore_sign_in() {
   local bundle="$1" file rel
   [[ -f "$kept/bundle" ]] || { rm -rf "$kept"; return 0; }
   if [[ "$(cat "$kept/bundle")" == "$bundle" ]]; then
-    while IFS= read -r -d '' file; do
-      rel="${file#"$kept/files/"}"
-      (umask 077; mkdir -p "$HOME/$(dirname "$rel")")
-      cp -p "$file" "$HOME/$rel"
-    done < <(find "$kept/files" -type f -print0)
-    echo "$name: signed in as before (its own session, kept from its last copy)"
+    if [[ -d "$kept/files" ]]; then
+      while IFS= read -r -d '' file; do
+        rel="${file#"$kept/files/"}"
+        (umask 077; mkdir -p "$HOME/$(dirname "$rel")")
+        cp -p "$file" "$HOME/$rel"
+      done < <(find "$kept/files" -type f -print0)
+      echo "$name: signed in as before (its own session, kept from its last copy)"
+    fi
+    if [[ -f "$kept/config/cmux-next.json" ]]; then
+      mkdir -p "$dir/config"
+      cp -p "$kept/config/cmux-next.json" "$dir/config/cmux-next.json"
+      echo "$name: kept its settings from its last copy"
+    fi
   fi
   rm -rf "$kept"
 }
@@ -708,6 +738,57 @@ PY
     copy="$(app_of)"
     eval "$(cli_env)"
     exec "$copy/Contents/Resources/bin/cmux" "$@"
+    ;;
+  agents-ready)
+    timeout=120
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --timeout) [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--timeout needs seconds"; timeout="$2"; shift 2 ;;
+        *) usage 1 ;;
+      esac
+    done
+    copy="$(app_of)"
+    cli="$copy/Contents/Resources/bin/cmux"
+    [[ -x "$cli" ]] || die "$name: no bundled CLI at $cli"
+    exports="$("$0" cli-env "$name")" || exit 1
+    eval "$exports"
+    deadline=$(( SECONDS + timeout ))
+    why="" code=1
+    while :; do
+      # app + models: the app names its acpmux and that daemon answers. The other checks (relay, terminal)
+      # are not this question.
+      health="$("$cli" app health --json 2>&1)" || true
+      why="$(printf '%s' "$health" | python3 -c '
+import json, sys
+text = sys.stdin.read()
+try:
+    body = json.loads(text)
+except ValueError:
+    print("app health: " + (text.strip()[-300:] or "no answer")); sys.exit()
+for key in ("result", "data"):
+    if isinstance(body, dict) and "checks" not in body and isinstance(body.get(key), dict):
+        body = body[key]
+checks = {c.get("name"): c for c in (body.get("checks") or []) if isinstance(c, dict)} if isinstance(body, dict) else {}
+bad = []
+for n in ("app", "models"):
+    c = checks.get(n)
+    if c is None:
+        bad.append(n + ": not reported")
+    elif not c.get("ok"):
+        bad.append("{}: {} {}".format(n, c.get("reason"), str(c.get("detail") or "")[:200]).strip())
+print("; ".join(bad))
+')"
+      code=1
+      if [[ -z "$why" ]]; then
+        code=2
+        status="$("$cli" acp --json daemon status 2>&1)" && { echo "$name: agents ready (the app's acpmux lists models; the CLI's daemon answers)"; exit 0; }
+        why="acp daemon status (the daemon this CLI dials): $(printf %s "$status" | tail -c 300)"
+      fi
+      (( SECONDS < deadline )) || break
+      /bin/sleep 3
+    done
+    echo "side-instance: $name: agents not ready after ${timeout} s: $why (CMUX_SOCKET_PATH=$CMUX_SOCKET_PATH CMUX_BUNDLE_ID=$CMUX_BUNDLE_ID; side-instance.sh logs $name names its logs)" >&2
+    exit "$code"
     ;;
   socket)
     app_of >/dev/null

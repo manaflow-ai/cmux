@@ -105,8 +105,8 @@ public final class AgentTranscriptCache: @unchecked Sendable {
     /// small head file (at most ``firstScreenBytes``) read in this turn, as the Workspaces cache's
     /// head is (`LiveSnapshotStore.loadFirstScreen`). The head says `earlier` when the kept copy
     /// holds more; ``load(_:)`` reads that off the main thread. Nil when nothing is kept, or it was
-    /// kept before head files. Leo, 2026-11-14: "i also want all our connectivity stuff to shut the
-    /// f*** up and load faster/percievably load faster".
+    /// kept before head files. Leo, 2026-11-14: "i also want all our connectivity stuff to be
+    /// quiet and load faster/percievably load faster".
     @MainActor public func firstScreen(_ key: String) -> AgentTranscriptEntry? {
         if let held = cached(key) { return held }
         if let lastHead, lastHead.key == key { return lastHead.entry }
@@ -254,8 +254,14 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         return Array(records[first...])
     }
 
+    /// A prompt record: where a turn starts, so where a page or a kept copy may begin. A message
+    /// steered into a running turn (`msg.steer`) is a `user_message` too, and starts none; nor does
+    /// acpmux's next attempt at a cut turn (`_meta.provenance.kind` `auto_resume`,
+    /// hub/auto_resume.rs), which continues the turn before it: a page that began there drew the
+    /// attempt's instructions as the person's message, a turn apart from the one it continues.
     static func isPrompt(_ record: JSONValue) -> Bool {
-        record["kind"]?.stringValue == "user_message" && record["msg"]?["steer"] != .bool(true)
+        guard record["kind"]?.stringValue == "user_message", let msg = record["msg"] else { return false }
+        return msg["steer"] != .bool(true) && msg["_meta"]?["provenance"]?["kind"]?.stringValue != "auto_resume"
     }
 
     func file(for key: String) -> URL {

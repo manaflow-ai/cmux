@@ -1,3 +1,4 @@
+import { browserSignInNeeded, noteBrowserChatRefusal, subscribeBrowserSignIn } from "../browserDevice";
 import { chatOpenRefusal } from "../chatUnavailable";
 import { registerViewBridge } from "./viewBridges";
 import { startDevMotionAudit } from "../devMotionAudit";
@@ -17,7 +18,7 @@ import {
 } from "../direct";
 import { observeHostTail } from "../tailCache";
 import { failedRowOf, failedRowTrustRetry } from "../failedRowTrustRetry";
-import { postNative } from "../native";
+import { postNative, hasNativeHost } from "../native";
 import { resendToastAvoidance } from "../toastAvoidance";
 import { NativeError } from "../nativeError";
 import { errorMessage, isStartCancelled, knownRefusalText, startCancelled } from "../transportErrors";
@@ -55,9 +56,6 @@ import { paneContext } from "../paneContext";
 import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
 import { reloadModelCatalog } from "../modelCatalogHost";
 import { type HarnessSwitch, lastOfferedModel, type SwitchPort, type SwitchView } from "../harnessSwitch";
-import { cloudLastPick } from "../cloudLastPick";
-import { lastPick } from "../lastPick";
-import { newChatModeFor } from "../newChatMode";
 import type { NewChatPrewarm } from "../newChatPrewarm";
 import type { CloudTypingPrewarm } from "../cloudTypingPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
@@ -138,6 +136,7 @@ import { FALLBACK_LINK_SCHEME, setLinkScheme } from "../links";
 import { lastCodeBlock } from "../conversation/lastCodeBlock";
 import { transcriptSelectionAttachment } from "../transcriptSelection";
 import { setHeaderState } from "../header/headerState";
+import { TERMINAL_SWITCH_ACTION } from "../header/terminalMoveRow";
 import { setTabRow } from "../header/tabRow";
 import {
   draftMessage as subagentDraftMessage,
@@ -199,6 +198,7 @@ import { planBuildTarget } from "../permissions/planBuild";
 import { forkFirstOffer } from "../direct/permissions";
 import { type PaneSurface, readSurface } from "../paneSurface";
 import { designSelectionChips, designSelectionRemovals } from "../designSelection";
+import { receiveViewerAnnotation } from "../annotations/viewerAnnotationBridge";
 import { setFloatingState } from "../floatingState";
 import { type FailedRun, failedSendText } from "../sendFailure";
 import type { clientWaiter } from "../lostPrompt";
@@ -234,7 +234,7 @@ import {
   sendGestureParam,
   type SentFrom,
 } from "./sendHost";
-import { fetchScrollAnchor, postScrollAnchor } from "./scrollAnchorHost";
+import { postScrollAnchor, openingAnchor } from "./scrollAnchorHost";
 import { readWake } from "./wake";
 import { togglePlace, togglePromptRow } from "../conversation/togglePlace";
 import { putToggleDraft, takeToggleDraft, toggleDraft } from "../conversation/toggleDraft";
@@ -738,6 +738,8 @@ export function paneSnapshotEffect({
           "nextBookmarkedPrompt",
           // Search Files… (palette; no default key, Cmd-P is native Go to): opens the composer file search.
           "searchFiles",
+          // Show Verbose Transcript (palette): the chat on screen goes to Verbose and back (chatDetailChoice.ts).
+          "toggleVerboseTranscript",
         ].includes(name)
       ) {
         window.dispatchEvent(new CustomEvent(`cmux-acpmux-${name}`));
@@ -885,6 +887,9 @@ export function paneSnapshotEffect({
       const removals = designSelectionRemovals(selection);
       if (removals.length) composerHandle.current?.detach(removals);
       for (const chip of designSelectionChips(selection)) composerHandle.current?.attach(chip);
+    },
+    annotations(change) {
+      receiveViewerAnnotation(change);
     },
   };
   // In a shared pane document this chat's host events reach its bridge by view (viewBridges.ts);
@@ -1244,6 +1249,9 @@ export function paneSnapshotEffect({
         /// The subagent this tab's last page showed (AgentPaneShownSubagent.swift), for a fresh page.
         subagentPane?: unknown;
         wake?: unknown;
+        /// Where the reader left the chat in this tab (AgentPaneHandshake `place`): read with no
+        /// host round trip (scrollAnchorHost.ts `openingAnchor`).
+        place?: unknown;
         chooseFolder?: boolean;
         folderNeeded?: { reason?: unknown };
         pastTurns?: unknown;
@@ -1406,7 +1414,7 @@ export function paneSnapshotEffect({
           ? { sessionId: host.sessionId, ...woken }
           : woken === null
             ? undefined
-            : await fetchScrollAnchor(host.sessionId);
+            : await openingAnchor(host.sessionId, host.place);
         if (cancelled) return;
         setScrollAnchor(anchor);
       }
@@ -1601,6 +1609,19 @@ export function paneSnapshotEffect({
       // A reader scrolled far up keeps the rows in view and the screens under them (direct.ts `shedNewerHeld`).
       client.readerView = () => transcriptInView.current?.();
       client.toastSink = (text, kind) => (kind === "error" ? notices.failed(text) : notices.transient(text));
+      // A chat whose conversation a terminal holds asks the app for it back (direct.ts `takeOver`): the app's
+      // Toggle Terminal and Chat, run from that terminal.
+      // Outside the app no terminal holds one, and acpmux's own take over stays.
+      if (hasNativeHost()) {
+        client.heldTakeBack = (session) =>
+          callNative("action.run", { id: TERMINAL_SWITCH_ACTION, session, mode: "chat" });
+        // A chat that follows a terminal of this app (Claude Code, Codex) takes over the same way: asked at the
+        // take over, as the App walks every machine's agents for the answer.
+        client.terminalRunsHere = () =>
+          callNative("pane.tabState", { terminalSwitch: true }).then(
+            (state) => (state as { terminalRuns?: unknown } | null)?.terminalRuns === true,
+          );
+      }
       connectedClients.connected(client);
       // connect() may deliver its first snapshot before returning; associate it only after the client binding exists (avoids a TDZ read).
       if (snapshotRef.current)
@@ -2314,34 +2335,10 @@ export function paneSnapshotEffect({
                     ),
                   )
                 : {};
-            // Remembered effort, Fast and mode from the selected chat carry into the new start
-            // without overriding anything explicitly picked on this page (`defaultMode`/`defaultOptions`).
-            const origin = snapshotRef.current?.origin;
-            const onOwnerCloud = origin === "remote" && snapshotRef.current?.ownerCloud === true;
-            const onLocal = origin !== "remote" && origin !== "peer";
-            const remembered = onOwnerCloud ? cloudLastPick() : onLocal ? lastPick(folder) : undefined;
-            const matchedRemembered = remembered?.harness === String(harness) ? remembered : undefined;
-            const rememberedFast =
-              matchedRemembered && "fast" in matchedRemembered && typeof matchedRemembered.fast === "string"
-                ? matchedRemembered.fast
-                : undefined;
-            const defaultOptions: Record<string, string> = {
-              ...(matchedRemembered?.effort && matchedRemembered.effort !== start?.effort
-                ? { [HELD_EFFORT_ID]: matchedRemembered.effort }
-                : {}),
-              ...(rememberedFast ? { [HELD_FAST_ID]: rememberedFast } : {}),
-            };
-            const defaultMode = onOwnerCloud
-              ? newChatModeFor("cloud", String(harness))
-              : onLocal
-                ? newChatModeFor("local", String(harness))
-                : undefined;
             return harnessSwitch.switchTo(String(harness), chosen, {
               deferred: deferred === true,
               ...(picked ? { model: picked } : {}),
               ...(Object.keys(held).length > 0 ? { options: held } : {}),
-              ...(defaultMode ? { defaultMode } : {}),
-              ...(Object.keys(defaultOptions).length > 0 ? { defaultOptions } : {}),
             });
           }
           harnessSwitch.cancel();
@@ -2829,7 +2826,7 @@ export function paneSnapshotEffect({
         // Switch to another harness's model in a started chat (forkHold.ts, the composer's send with
         // a held pick; the chat menu's Continue In… and `/continue`). Leo 2026-11-11: "if i
         // switch to a different model in a chat, it should just be able to seamlesly within the
-        // same pane do stuff and stop asking so much bullshit ... across any and all conditions of
+        // same pane do stuff and stop asking so much nonsense ... across any and all conditions of
         // workspaces/folders/models/provides/harnesses". acpmux forks the chat onto that harness and
         // model (history by reference, carried with the first prompt); this pane opens the fork in
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
@@ -3016,12 +3013,12 @@ export function paneSnapshotEffect({
       switchPort = {
         turnRunning: () => client.turnRunning(),
         shown: () => client.shownSession(),
-        create: async (harness, cwd, model) => {
+        create: async (harness, cwd, model, noProject) => {
           // After a Trust answer, the waiting switch runs again with its prompts (trust route,
           // direct.ts; harnessSwitch.resumeAfterTrust).
           const again = () => harnessSwitch.resumeAfterTrust();
           const sessionId = await client
-            .startSession(harness, cwd, undefined, again, false, model)
+            .startSession(harness, cwd, undefined, again, noProject === true, model)
             .catch((error: unknown) => {
               setBlockedHarness(harnessBlock(error));
               throw error;
@@ -3201,6 +3198,8 @@ export function paneSnapshotEffect({
       if (!cancelled) {
         acpWire.lifecycle("handshake failed", { message: String(error) });
         const refusal = chatOpenRefusal(error);
+        // A browser with no device signs in (BrowserSignIn.tsx) instead of reading a refusal.
+        noteBrowserChatRefusal(refusal);
         if (requestedSession && refusal) {
           stopHostTail?.();
           stopHostTail = undefined;
@@ -3336,6 +3335,11 @@ export function paneSnapshotEffect({
   };
   for (const name of HOST_WAKE_EVENTS.document) document.addEventListener(name, wake);
   for (const name of HOST_WAKE_EVENTS.window) window.addEventListener(name, wake);
+  // A browser that just signed in connects now, not at the retry loop's next tick.
+  const unwatchSignIn = subscribeBrowserSignIn(() => {
+    if (cancelled || directClient.current || browserSignInNeeded() !== undefined) return;
+    retryHost.current?.();
+  });
   // A send held for the link asks now, also in a pane resting out of sight (`restUntilShown`).
   const unsubscribeHeldSends = sendsHeldForHost.subscribe(() => {
     if (!sendsHeldForHost.get() || cancelled || connecting || !stopped || directClient.current) return;
@@ -3355,6 +3359,7 @@ export function paneSnapshotEffect({
     unregisterViewBridge?.();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
+    unwatchSignIn();
     unsubscribeHeldSends();
     window.removeEventListener(NEW_TAB_CLOSE_EVENT, discardUnsent);
     harnessSwitch.disconnect();

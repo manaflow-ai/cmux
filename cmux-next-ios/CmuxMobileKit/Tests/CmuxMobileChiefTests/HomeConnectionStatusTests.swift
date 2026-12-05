@@ -1,3 +1,4 @@
+import CmuxMobileModel
 import Testing
 @testable import CmuxMobileChief
 
@@ -26,6 +27,40 @@ import Testing
         #expect(empty.title == "Studio is offline")
         #expect(empty.symbol == "moon.zzz")
         #expect(!empty.canRetry)
+    }
+
+    /// I37: Home's offline Mac says what Workspaces says (one ``MacOfflineCopy``).
+    @Test func anOfflineMacSaysWhatWorkspacesSays() throws {
+        let empty = try #require(HomeConnectionStatus.make(linkDown: true, macOnline: false, failed: false, retrying: false, macName: "Studio")?.empty)
+        let copy = MacOfflineCopy(macName: "Studio", shows: .conversations)
+        #expect(empty.title == copy.title)
+        #expect(empty.message == copy.message)
+        #expect(empty.symbol == MacOfflineCopy.symbol)
+        #expect(!empty.canRetry)
+    }
+
+    /// A Mac that said why it went offline: Home says why, in Workspaces' words for that Mac, with
+    /// the reason's glyph (the moon only for a Mac that said it sleeps).
+    @Test func anOfflineMacSaysWhyAsWorkspacesDoes() throws {
+        for reason in MacOfflineReason.allCases {
+            let status = try #require(HomeConnectionStatus.make(linkDown: true, macOnline: false, failed: false, retrying: false,
+                                                                macName: "Studio", macOfflineReason: reason))
+            #expect(status.kind == .macOffline)
+            let empty = try #require(status.empty)
+            let copy = MacOfflineCopy(macName: "Studio", shows: .conversations, reason: reason)
+            #expect(empty.title == copy.title)
+            #expect(empty.message == copy.message)
+            #expect(empty.symbol == reason.symbol)
+            #expect(!empty.canRetry)
+        }
+        let quit = try #require(HomeConnectionStatus.make(linkDown: true, macOnline: false, failed: false, retrying: false,
+                                                          macName: "Studio", macOfflineReason: .quit)?.empty)
+        #expect(quit.title == "cmux isn't open on Studio")
+        #expect(quit.message == "Open cmux on Studio to use it from here.")
+        // A reason never turns an online Mac's dropped link into "offline".
+        let online = try #require(HomeConnectionStatus.make(linkDown: true, macOnline: true, failed: false, retrying: false,
+                                                            macName: "Studio", macOfflineReason: .quit))
+        #expect(online.kind == .unreachable)
     }
 
     @Test func aFailedReadSaysItInWorkspacesWords() throws {

@@ -78,6 +78,8 @@ const COMMANDS: &[&str] = &[
     "agent-transfer-commit",
     "agent-transfer-abort",
     "agent-transfer-source",
+    "agent-transfer-info",
+    "agent-transfer-preflight",
     "agent-inventory",
     "agent-inventory-refresh",
     "agent-inventory-watch",

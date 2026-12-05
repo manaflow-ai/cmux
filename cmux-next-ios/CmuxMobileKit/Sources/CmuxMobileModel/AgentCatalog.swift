@@ -2,7 +2,7 @@ import Foundation
 
 /// What a new agent chat starts with. Both nil is the Mac's choice, as the Mac's
 /// New Agent Chat: its default agent and that agent's default model.
-public struct AgentChatStart: Hashable, Sendable {
+public struct AgentChatStart: Hashable, Sendable, Codable {
     /// The acpmux harness id (`claude`, `claude-cr`), or nil for the Mac's default.
     public var harness: String?
     /// The model id, or nil for the harness's default model.
@@ -166,43 +166,20 @@ public struct AgentHarnessChoice: Identifiable, Hashable, Sendable, Codable {
     }
 
     /// The effort levels `model` (nil: the agent's default model) takes: the model's own list,
-    /// else its effort option's; named as its chats name them. With neither, the start model
-    /// still takes the Mac's start effort (`start.effort`), so the effort the chat is set to is
-    /// named before the first send, also when `start.model` is absent (Leo, 2026-11-22: "it
-    /// shouldnt just show plain opus 5.5 if it's going to go to medium by default").
+    /// else its effort option's; named as its chats name them.
     public func efforts(model: String?) -> [AgentSettingChoice] {
         let listed = self.model(model ?? offeredDefaultModel)?.efforts ?? []
-        guard !listed.isEmpty else {
-            if let options = effortOption?.choices, !options.isEmpty { return options }
-            guard let startEffort, startsOn(model) else { return [] }
-            return [AgentSettingChoice(id: startEffort, name: AgentSettingChoice.name(for: startEffort))]
-        }
+        guard !listed.isEmpty else { return effortOption?.choices ?? [] }
         return listed.map { level in
             effortOption?.choices.first { $0.id == level } ?? AgentSettingChoice(id: level, name: AgentSettingChoice.name(for: level))
         }
     }
 
-    /// The level a chat on `model` starts at, among the levels it takes: on the start model the
-    /// Mac's start effort (`start.effort`: its saved pick, else the model's default), else the
-    /// model's default; on another model its default, else the start effort. Nil only when the
-    /// Mac named none of them for this model.
+    /// The level a chat on `model` starts at: the model's default, else the agent's start effort.
     public func defaultEffort(model: String?) -> String? {
+        let level = self.model(model ?? offeredDefaultModel)?.defaultEffort ?? startEffort
         let offered = efforts(model: model)
-        let taken: (String?) -> String? = { level in
-            guard let level, offered.contains(where: { $0.id == level }) else { return nil }
-            return level
-        }
-        let own = self.model(model ?? offeredDefaultModel)?.defaultEffort
-        return startsOn(model) ? taken(startEffort) ?? taken(own) : taken(own) ?? taken(startEffort)
-    }
-
-    /// Whether `model` (nil: the agent's default) is the model a new chat starts on (acpmux
-    /// `start.model`, an alias naming its release); nil is, also when the Mac named no model
-    /// (a profile that passes its own model to the agent).
-    public func startsOn(_ model: String?) -> Bool {
-        guard let model else { return true }
-        guard let defaultModel else { return false }
-        return (self.model(model)?.id ?? model) == (self.model(defaultModel)?.id ?? defaultModel)
+        return offered.contains { $0.id == level } ? level : nil
     }
 
     public var canStart: Bool { unavailableReason == nil }
@@ -259,8 +236,10 @@ public struct AgentCatalog: Hashable, Sendable, Codable {
         guard let harness = start.harness.map({ harness($0) }) ?? defaultChoice, harness.canStart else { return nil }
         guard let model = start.model, model != "default" else {
             // Default on a named agent: the Mac's own pick for that agent (in `folder`, else
-            // anywhere), so a phone's chat runs the model the Mac's chats do (full verify D4).
+            // anywhere, else the model last picked on it, cmux#74125), so a phone's chat runs the
+            // model the Mac's chats do (full verify D4).
             let picked = lastPicks?.picks(in: folder).first { $0.harness == harness.id }?.model
+                ?? lastPicks?.harnesses[harness.id]
             return (harness, picked.flatMap { $0 == harness.defaultModel || $0 == "default" ? nil : $0 })
         }
         guard model != harness.defaultModel else { return (harness, nil) }
@@ -300,11 +279,15 @@ public struct AgentLastPicks: Hashable, Sendable, Codable {
     public var global: Pick?
     /// Keyed by absolute folder.
     public var folders: [String: Pick]
+    /// The model last picked on each harness, keyed by harness (cmux#74125): an agent picked here
+    /// starts on it even after another agent was picked on the Mac since.
+    public var harnesses: [String: String]
 
-    public init(lastAgent: String? = nil, global: Pick? = nil, folders: [String: Pick] = [:]) {
+    public init(lastAgent: String? = nil, global: Pick? = nil, folders: [String: Pick] = [:], harnesses: [String: String] = [:]) {
         self.lastAgent = lastAgent
         self.global = global
         self.folders = folders
+        self.harnesses = harnesses
     }
 
     /// The pick in `folder`, then the pick anywhere, then the agent picked last.

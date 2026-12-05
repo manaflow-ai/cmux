@@ -44,6 +44,7 @@ fn stamp(mux: &Mux, client: u64, fields: &Map<String, Value>) -> Result<(), &'st
         return Err("carrier_role.already_stamped");
     }
     record.native_vm_kind = Some(role);
+    record.capabilities.remove(ATTACH_FRAMES_CAPABILITY);
     Ok(())
 }
 

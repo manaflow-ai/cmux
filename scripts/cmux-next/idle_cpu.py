@@ -1032,7 +1032,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                              "new run's")
     parser.add_argument("--wake-trace", type=int, default=0,
                         help="after the windows: the app's own wakeup ledger over them (debug.wakeups), its main run "
-                             "loop timers, and a System Trace of this many seconds (1-15; capped in size and "
+                             "loop timers, and a System Trace of this many seconds (1-40; capped in size and "
                              "refused below 30 GiB free, thread_wakes.record) naming each app thread's wakeups")
     parser.add_argument("--wake-trace-target", default="app", choices=WAKE_TRACE_TARGETS,
                         help="with --wake-trace: whose threads the System Trace names: the app (default) or the "
@@ -1057,8 +1057,9 @@ def check_args(args: argparse.Namespace) -> None:
         parser.error("--host-load must be 0 to 64 loops")
     if args.cef_trace != 0 and not 30 <= args.cef_trace <= 600:
         parser.error("--cef-trace must be 0 (off) or 30 to 600 seconds")
-    if not 0 <= args.wake_trace <= 15:
-        parser.error("--wake-trace must be 0 (off) to 15 seconds")
+    import thread_wakes
+    if not 0 <= args.wake_trace <= thread_wakes.MAX_SECONDS:
+        parser.error(f"--wake-trace must be 0 (off) to {thread_wakes.MAX_SECONDS} seconds")
     if (args.windows < 1 or args.window <= 0 or args.minutes < 0 or args.chats < 0 or args.history < 0
             or not math.isfinite(args.writers) or not math.isfinite(args.window) or not math.isfinite(args.minutes)
             or args.writers < 0 or args.history_prompt_kb < 0 or (args.writers > 0 and args.history <= 0)):

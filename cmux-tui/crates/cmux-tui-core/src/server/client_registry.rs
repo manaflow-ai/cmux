@@ -714,9 +714,9 @@ impl ClientRegistry {
             record.kind = Some(clamp_client_label(kind));
         }
         if let Some(capabilities) = capabilities {
-            // Binary frames only where every byte reaches the client as written: a local Unix
-            // socket. A WebSocket writes text messages and the remote entry's bridges cut lines.
-            let byte_clean = matches!(record.transport, ClientTransport::Unix);
+            let byte_clean = matches!(record.transport, ClientTransport::Unix)
+                && record.native_vm_kind.is_none()
+                && record.owner_phone.is_none();
             record.capabilities.extend(capabilities.into_iter().filter(|capability| {
                 (byte_clean && capability == super::ATTACH_FRAMES_CAPABILITY)
                     || capability == GUARDED_BROWSER_POINTER_CAPABILITY
@@ -1229,6 +1229,9 @@ fn agent_session_presence(capability: &str) -> bool {
     {
         capability == agent_session_attach::AGENT_SESSION_PRESENCE_CAPABILITY
             || capability == agent_session_attach::AGENT_SESSION_SHARE_EVENTS_CAPABILITY
+            // The app hears a Cloud chat's host calls (agent_session_host_call.rs). Unlisted, its
+            // opt-in was dropped here and every call answered `host_call.no_app` (cmux#66086).
+            || capability == agent_session_attach::AGENT_SESSION_HOST_CALL_CAPABILITY
     }
     #[cfg(not(unix))]
     {

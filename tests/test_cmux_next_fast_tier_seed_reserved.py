@@ -1,4 +1,4 @@
-"""A queued fast-tier seed holds its Blacksmith label against pull request placements.
+"""A queued fast-tier seed holds its macOS label against pull request placements.
 
 cmux-next-fast-tier-seed.yml's job seeds the cache every PR's fast tier restores. On 2026-11-28 seed run
 46139555693 queued 65 minutes on blacksmith-6vcpu-macos-26 behind PR jobs while those PRs built cold.
@@ -56,7 +56,7 @@ class FastTierSeedReservesItsLabel(unittest.TestCase):
 
     def test_the_seed_runs_on_the_label_it_reserves(self):
         # #68244 retired every blacksmith-* runs-on label (.github/live-runner-labels.txt, Leo 2026-11-29: "generally
-        # don't keep teh bullshit labels around anymore anywhere"): the seed's matrix now names the shared Mac runners
+        # don't keep teh nonsense labels around anymore anywhere"): the seed's matrix now names the shared Mac runners
         # per pool, and no blacksmith label it could hold is left for a pull request job to take.
         workflow = yaml.safe_load((ROOT / SEED).read_text())
         runners = {pool["runner"] for pool in json.loads(workflow["jobs"]["due"]["env"]["SEED_POOLS"])}

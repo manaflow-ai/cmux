@@ -36,7 +36,7 @@
 // formula; beside it the bench prints FLOOR, each marginal +- 2 standard errors and the interval the ratio lies in
 // (ladderRatio.ts ratioInterval), and a row sim_ladder.AXIS.METRIC.ratio_ci (p50 its low end, p95 its high end).
 // sim_ladder.ratio_max is the worst; cmuxterm-hq's NOW reads it as benches.rows[key=sim_ladder_marginal_ratio_max].
-//   bun bench/sim-ladder.bench.ts [--axes chats,tabs] [--rungs 10,50,100] [--sessions 3000] [--rows 120]
+//   bun bench/sim-ladder.bench.ts [--axes chats,tabs,workspaces] [--rungs 10,50,100] [--sessions 3000] [--rows 120]
 //     [--window 5000] [--settle 20000] [--rate 20] [--gc-cycles 3] [--cycle-cap 300000] [--freeze] [--json out.json]
 // Hidden means Chromium's own hidden state (CEF's WasHidden: no frames, no compositor, visibilityState "hidden"), not a
 // script override: each added page is a tab, loaded in front and then put behind the focused chat, of a Chrome this bench
@@ -75,7 +75,8 @@ const flag = (name: string) => {
   const at = argv.indexOf(name);
   return at >= 0 ? argv[at + 1] : undefined;
 };
-const AXES = (flag("--axes") ?? "chats,tabs").split(",") as ("chats" | "tabs")[];
+type Axis = "chats" | "tabs" | "workspaces";
+const AXES = (flag("--axes") ?? "chats,tabs").split(",") as Axis[];
 // 10/50/100: both spans (40, 50 items) let a shared runner resolve a per-item CPU cost. With 1/10/100 the low span (9
 // items) read under the noise and a real 0.6 ms/s per tab read 1.2-1.3.
 const parseRungs = (list: string) =>
@@ -89,7 +90,14 @@ const RUNGS = parseRungs(flag("--rungs") ?? "10,50,100");
 const AXIS_RUNGS = {
   chats: parseRungs(flag("--chats-rungs") ?? RUNGS.join(",")),
   tabs: parseRungs(flag("--tabs-rungs") ?? RUNGS.join(",")),
+  workspaces: parseRungs(flag("--workspaces-rungs") ?? "10,50,200"),
 };
+// --axes workspaces: each workspace is one chat and WORKSPACE_TABS browser tabs beside it. Past WORKSPACE_LIVE the least
+// recently opened workspace's pages close, as the app tears down a parked workspace past ParkedWorkspaceBudget.standard
+// (capacity 32, CmuxNextBridge/ParkedWorkspaceBudget.swift): goal sim-fidelity-flat-ladder-500-tabs asks 200 workspaces
+// stay flat, which holds only while that budget does.
+const WORKSPACE_TABS = Number(flag("--workspace-tabs") ?? 2);
+const WORKSPACE_LIVE = Number(flag("--workspace-live") ?? 32);
 // --row-prefix NAME: the PERF_ROW prefix (default sim_ladder). The 500-tab ladder (web-ui-suite.ts sim-ladder-500)
 // publishes as sim_ladder_500.*, its own series, so neither ladder's rows rebase the other's.
 const ROW = flag("--row-prefix") ?? "sim_ladder";
@@ -201,7 +209,7 @@ const DIR = flag("--dir") ?? path.resolve(import.meta.dir, "..");
 const PROMPT = ".acpmux-composer-prompt[contenteditable='true'], .acpmux-composer-prompt [contenteditable='true']";
 const VERSION = 6;
 if (
-  [RUNGS, AXIS_RUNGS.chats, AXIS_RUNGS.tabs].some(
+  [RUNGS, AXIS_RUNGS.chats, AXIS_RUNGS.tabs, AXIS_RUNGS.workspaces].some(
     (rungs) => rungs.length !== 3 || rungs.some((n) => !Number.isInteger(n) || n < 1) || new Set(rungs).size !== 3,
   )
 ) {
@@ -965,7 +973,7 @@ type Mix = { chats: number; visible: number; tabs: number; hogs: number; streamM
 // replay-under-load.bench.ts publishes as renderer_main_busy_pct (NOW's renderer-main-busy goal).
 type Scene = { sample: Sample; agentRssMB: number; mainBusyPct: number | null; churn: boolean };
 
-async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undefined> {
+async function runAxis(axis: Axis, mix?: Mix): Promise<Scene | undefined> {
   // This axis's rungs (--tabs-rungs, --chats-rungs); the fidelity mode's mix ignores them.
   const RUNGS = AXIS_RUNGS[axis];
   const chrome = await launchChrome();
@@ -1026,7 +1034,9 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
       });
     const url = `http://127.0.0.1:${port}/?mock`;
     const focused = context.pages()[0] ?? (await context.newPage());
-    await focused.goto(url);
+    // The first load waits on Vite's cold compile (App.tsx is over 500 KB), which on a loaded host outlasts the
+    // 30 s default goto timeout; later pages hit Vite's cache.
+    await focused.goto(url, { timeout: 180_000 });
     await focused.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, {
       timeout: 60_000,
     });
@@ -1060,7 +1070,25 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
       )[0];
     const hasChurn = await focused.evaluate(() => typeof (window as any).cmuxAcpmuxDebug.sessionChurn === "function");
     report.churn = hasChurn;
-    const add = async (index: number, kind: "chats" | "tabs" = axis) => {
+    // The open workspaces, oldest first: each one's items (its chat, then its tabs).
+    const workspaces: Item[][] = [];
+    const add = async (index: number, kind: Axis = axis): Promise<void> => {
+      if (kind === "workspaces") {
+        const first = items.length;
+        await add(index, "chats");
+        // Tab sites past any the tabs axis uses: each workspace's tabs are their own sites, so their own renderers.
+        for (let t = 0; t < WORKSPACE_TABS; t += 1) await add(100_000 + index * WORKSPACE_TABS + t, "tabs");
+        workspaces.push(items.slice(first));
+        while (workspaces.length > WORKSPACE_LIVE) {
+          const gone = workspaces.shift()!;
+          for (const item of gone) {
+            items.splice(items.indexOf(item), 1);
+            await item.cdp.detach().catch(() => undefined);
+            await item.page.close();
+          }
+        }
+        return;
+      }
       let page: Page;
       if (kind === "chats") {
         // Same site, so --process-per-site keeps it in the focused chat's renderer.
@@ -1189,7 +1217,7 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
       startChurn(RATE);
       const capMs = cycleBudgetMs - (RUNGS.length - 1 - i) * CYCLE_CAP_MS;
       lastTraceMs = 0;
-      samples[rung] = await measure(rootPid, items, focused, browserCdp, axis === "chats", capMs, rung, RUNGS);
+      samples[rung] = await measure(rootPid, items, focused, browserCdp, axis !== "tabs", capMs, rung, RUNGS);
       cycleBudgetMs -= Math.min(lastTraceMs, capMs);
       loadMs[`${axis}.${rung}`] = lastLoadMs;
       ses[rung] = lastSe;
@@ -1248,7 +1276,7 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
       `SIM-LADDER ${axis} ${metric} ${values.join(" / ")} | per item ${low.toFixed(2)} then ${high.toFixed(2)} | ratio ${ratio}` +
         (ci
           ? ` | per item +-${SIGMAS} se ${ci.low.toFixed(2)} +- ${(SIGMAS * ci.lowSe).toFixed(2)} then ${ci.high.toFixed(2)} +- ${(SIGMAS * ci.highSe).toFixed(2)}, floor ${ci.floor}, ratio in ${r2(ci.lo)} .. ${r2(ci.hi)}`
-          : axis === "chats" && (metric === "cpu_window_ms_per_s" || metric === "script_ms_per_s")
+          : axis !== "tabs" && (metric === "cpu_window_ms_per_s" || metric === "script_ms_per_s")
             ? ` | ratio in ? (whole gc cycles ${RUNGS.map((rung) => cycleCounts[rung] ?? 0).join(" / ")}, under ${MIN_CYCLES} at a rung)`
             : ""),
     );

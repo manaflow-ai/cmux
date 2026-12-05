@@ -166,8 +166,11 @@ def run_policy(event, ref, message, dispatch_daemon_tests="", extra=None):
         subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", message], check=True)
         output = os.path.join(tmp, "github-output")
         open(output, "w").close()
+        # HEAD_MESSAGE is the push event's head_commit.message: the step reads the trailer from it, not git
+        # (its sparse checkout has no .git, #69325).
         env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": output,
-               "EVENT_NAME": event, "REF": ref, "DISPATCH_DAEMON_TESTS": dispatch_daemon_tests})
+               "EVENT_NAME": event, "REF": ref, "DISPATCH_DAEMON_TESTS": dispatch_daemon_tests,
+               "HEAD_MESSAGE": message})
         head = subprocess.run(["git", "-C", tmp, "rev-parse", "HEAD"], check=True, capture_output=True,
                               text=True).stdout.strip()
         for name, value in (extra or {}).items():
@@ -215,6 +218,10 @@ def main():
     for event, ref, message, want, why in cases:
         got = run_policy(event, ref, message)
         _check(got == want, f"{why}: {event} {ref} -> {got!r}, want {want!r}")
+    # run_policy sets HEAD_MESSAGE as the step's env does; without that line a lane push loses its opt-in.
+    policy_env = next(step for step in jobs()["tree-preflight"]["steps"] if step.get("id") == "daemon-policy").get("env", {})
+    _check(policy_env.get("HEAD_MESSAGE") == "${{ github.event.head_commit.message }}",
+           f"the daemon-policy step reads the trailer from the push event's head message ({policy_env.get('HEAD_MESSAGE')!r})")
     # A tree-only dispatch (the hot verify rust look) skips them; an explicit true, or a push, does not read it.
     for event, flag, want, why in [
         ("workflow_dispatch", "false", "false", "a tree-only dispatch (daemon_tests=false) skips the daemon tests"),

@@ -7,6 +7,7 @@ import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextPages
+import CmuxNextSettings
 import CmuxNextSidebar
 import CmuxNextTabs
 
@@ -37,7 +38,8 @@ final class AgentPageChats {
     var sandboxRun: (@MainActor (String, String?, String, Bool) async -> [String: Any])?
     /// The signed-in person's platform environment API, through the existing install mint and Rust transport.
     var cloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?, cloudSnapshotList: (@MainActor (AgentPaneCloudSnapshotRequest) async -> [String: Any])?, cloudSpareWarm: (@MainActor (AgentPaneCloudSpareWarmRequest) -> Void)?
-    var cloudReservation: (@MainActor (AgentPaneCloudReservationRequest) async -> [String: Any])?
+    var cloudReservation: (@MainActor (AgentPaneView?, AgentPaneCloudReservationRequest) async -> [String: Any])?
+    var cloudFolderPrewarm: (@MainActor (String) -> Void)?
     /// A new chat's first send in Cloud (``CloudStartChat``), one runner for every page, given the pane that sent.
     var cloudStart: (@MainActor (AgentPaneView?, AgentPaneCloudStart) async -> [String: Any])?, cloudSendGesture: (@MainActor (AgentPaneView?) -> Void)?
     /// The app's Cloud account sign-in, awaited by an inline first-send recovery card, and whether it is signed in now.
@@ -115,7 +117,15 @@ final class AgentPageChats {
         view.model.onSandboxRun = sandboxRun
         view.model.sendIsIncognito = { [weak self, weak view] in view.flatMap { self?.runNotices?.sendIsIncognito($0) } ?? true }
         view.model.onCloudEnvironment = cloudEnvironment; view.model.onCloudSnapshotList = cloudSnapshotList; view.model.onCloudSpareWarm = cloudSpareWarm
-        view.model.onCloudReservation = cloudReservation; let sendGesture = cloudSendGesture; view.model.onCloudSendGesture = { @MainActor [weak view] () -> Void in sendGesture?(view) } // typed out: Xcode 26.6 could not type the `map` form
+        if let run = cloudReservation {
+            view.model.onCloudReservation = { @MainActor [weak view] (request: AgentPaneCloudReservationRequest) async -> [String: Any] in
+                await run(view, request)
+            }
+        } else {
+            view.model.onCloudReservation = nil
+        }
+        view.model.onCloudFolderChanged = cloudFolderPrewarm
+        let sendGesture = cloudSendGesture; view.model.onCloudSendGesture = { @MainActor [weak view] () -> Void in sendGesture?(view) } // typed out: Xcode 26.6 could not type the `map` form
         if let run = handoffTurn {
             view.model.onCloudHandoffTurn = { @MainActor [weak view] (session: String) async -> [String: Any] in
                 await run(view, session)
@@ -173,22 +183,34 @@ final class AgentPageChats {
         }
         tabs.pageChats.cloudRepick = CloudStartChat.repickRunner(tabs, services: services)
         tabs.pageChats.gitHub = .live(CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity)) { LinkRouter.shared.openGitHubConnect($0) }
-        let openLeaseGate = AgentPaneCloudReservationRequest.OpenLeaseGate(); tabs.pageChats.cloudReservation = { [weak services] request in
+        let warmFolder: @MainActor (String) -> Void = { [weak services] folder in
+            guard let services, !services.registry.disabledFeatures.contains(.cloud), services.cloud.mayCallCloud, services.cloud.isSignedIn,
+                  !AgentPaneGitHubFolder.isRepository(folder),
+                  AgentPaneCloudFolderRefusal.written(folder, home: NSHomeDirectory()) == nil else { return }
+            services.cloud.folderPrewarm.warm(folder: folder) { [weak services] size in
+                guard let services,
+                      services.settings.flatMap({ CloudNewWorkspaceSetting().defaultMachineShape(in: $0.snapshot.root) }) == nil else { return }
+                CloudStartChat.warmSpare(services, size: size)
+            }
+        }
+        tabs.pageChats.cloudFolderPrewarm = warmFolder
+        let openLeaseGate = AgentPaneCloudReservationRequest.OpenLeaseGate(); tabs.pageChats.cloudReservation = { [weak tabs, weak services] view, request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
-            if !request.release, services.cloud.mayCallCloud { CloudStartChat.warmSpare(services); Task { await services.cloud.capability.prefetch(services.cloud.installIdentity) } } // never awaited (task-owner: fire and forget): Send's gesture ticket waits only on the reserve; the pre-approval while they type
-            return await request.run(allowed: !services.registry.disabledFeatures.contains(.cloud) && services.cloud.mayCallCloud, binary: services.cloud.move.cli,
+            if !request.release, services.cloud.mayCallCloud, services.cloud.isSignedIn {
+                CloudStartChat.warmSpare(services)
+                Task { await services.cloud.capability.prefetch(services.cloud.installIdentity) } // never awaited (task-owner: fire and forget): Send's gesture ticket waits only on the reserve
+                if let folder = view?.model.composerFolder ?? CloudStartChat.localTab(view, tabs, services)?.cwd {
+                    warmFolder(folder)
+                }
+            }
+            return await request.run(allowed: !services.registry.disabledFeatures.contains(.cloud) && services.cloud.mayCallCloud && services.cloud.isSignedIn, binary: services.cloud.move.cli,
                                      configuration: services.cloud.configuration, auth: services.cloud.auth, openLeaseGate: openLeaseGate, install: { try await services.cloud.installIdentity.installToken() }) { [weak services] in services?.cloud.spareReadiness.prime($0, dials: true) } // no login copy onto the reserve's machine (its agents reach models through its edge); keyed, linked and dialed before Send
         }
         tabs.pageChats.cloudEnvironment = { [weak services] request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
-            return await request.run(
-                allowed: !services.registry.disabledFeatures.contains(.cloud) && services.cloud.mayCallCloud,
-                connection: services.machines.local.connection, platform: services.cloud.configuration.artifactsAPIBaseURL()) {
-                    let team = try await services.cloud.auth.accessTokenTeam(requested: nil)
-                    return (try await services.cloud.installIdentity.accessToken(team: team)).accessToken
-                }
+            return await services.cloudPlatformAccess.run(request)
         }
-        tabs.pageChats.cloudSnapshotList = { [weak services] request in await CloudStartOptions.listReply(request, refusal: services.map { $0.registry.disabledFeatures.contains(.cloud) || !$0.cloud.mayCallCloud ? "cloud_disabled" : $0.cloud.isSignedIn ? nil : "not_signed_in" } ?? "cloud_disabled", list: { try await services?.cloud.appOps("cloud.snapshot.list", .object($0), nil, .script) ?? .null }) { (($0 as? CloudAppOpFailure)?.code, CloudStrings.errorText($0)) } }; tabs.pageChats.cloudSpareWarm = { [weak services] request in if let services { CloudStartChat.warmSpare(services, size: request.size) } } // the composer's Cloud options' snapshots and size pre-warm
+        tabs.pageChats.cloudSnapshotList = { [weak services] request in await CloudStartOptions.listReply(request, refusal: services.map { $0.registry.disabledFeatures.contains(.cloud) || !$0.cloud.mayCallCloud ? "cloud_disabled" : $0.cloud.isSignedIn ? nil : "not_signed_in" } ?? "cloud_disabled", activeTeam: services?.cloud.auth.teamID, appOps: services?.cloud.appOps ?? CloudStartOptions.noAppOps, teamOps: { team in services.map { CloudPersonCreate.ops($0.cloud.sessionCall(team: team), after: {}) } ?? CloudStartOptions.noAppOps }) { (($0 as? CloudAppOpFailure)?.code, CloudStrings.errorText($0)) } }; tabs.pageChats.cloudSpareWarm = { [weak services] request in if let services { CloudStartChat.warmSpare(services, size: request.size) } } // the composer's Cloud options' snapshots and size pre-warm
         notices.start()
         let handoffs = HandoffNotices(services: services)
         tabs.pageChats.handoffNotices = handoffs
@@ -238,4 +260,10 @@ final class AgentPageChats {
             AgentPaneDeviceChat(key: $0.id, harness: $0.harness, title: $0.title, updatedAt: $0.updatedAt)
         }
     }
+}
+
+extension AppServices {
+    /// The signed-in team's platform calls (``CloudPlatformAccess``) for the composer's and Settings' Cloud environments
+    /// and vault: refused, with nothing sent, while Cloud is off or not signed in.
+    @MainActor var cloudPlatformAccess: CloudPlatformAccess { CloudPlatformAccess(allowed: { [weak self] in self.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.cloud.mayCallCloud && $0.cloud.isSignedIn } ?? false }, connection: { [weak self] in self?.machines.local.connection }, platform: { [weak self] in self?.cloud.configuration.artifactsAPIBaseURL() }, accessToken: { [weak self] in guard let cloud = self?.cloud else { throw DaemonError.notConnected }; return try await cloud.installIdentity.accessToken(team: try await cloud.auth.accessTokenTeam(requested: nil)).accessToken }) }
 }

@@ -31,7 +31,7 @@ name: PR body checks
 # Capture: a pull request that changes native app UI shows a real capture of it in its description
 # (what `cmux-ci capture` prints, the media-tour label, or a `No capture: <why>` line); a capture or
 # media-tour label also requires body proof that the after image was viewed and judged. It only warns
-# and never fails (Leo, 2026-10-31: "WE DONT NEED F***ING SCREENSHOTS JUST LET ME TRY THE STUFF OUT").
+# and never fails (Leo, 2026-10-31: "We dont need screenshots just let me try the stuff out").
 #
 # Design spec: a pull request that changes a UI surface's files cites the surface's design spec
 # (.github/design-surfaces.json; 2026-10-28: #26071 replaced the model picker's harness tabs and nobody
@@ -100,6 +100,7 @@ jobs:
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt
+            ci/shell-guard-reads.txt
             scripts/ci/ci_steps.py
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py

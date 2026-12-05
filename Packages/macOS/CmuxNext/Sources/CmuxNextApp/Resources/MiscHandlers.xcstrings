@@ -8843,137 +8843,6 @@
         }
       }
     },
-    "handlers.misc.reactGrabFailed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "React Grab could not load on this page."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このページでは React Grab を読み込めませんでした。"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "تعذّر تحميل React Grab في هذه الصفحة."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "React Grab se nije mogao učitati na ovoj stranici."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "React Grab kunne ikke indlæses på denne side."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "React Grab konnte auf dieser Seite nicht geladen werden."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "React Grab no se pudo cargar en esta página."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "React Grab n’a pas pu se charger sur cette page."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Impossibile caricare React Grab in questa pagina."
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "React Grab មិនអាចផ្ទុកនៅលើទំព័រនេះបានទេ។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "이 페이지에서 React Grab을 불러올 수 없습니다."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "React Grab kunne ikke lastes inn på denne siden."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Nie udało się załadować React Grab na tej stronie."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Não foi possível carregar o React Grab nesta página."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Не удалось загрузить React Grab на этой странице."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ไม่สามารถโหลด React Grab ในหน้านี้ได้"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "React Grab bu sayfada yüklenemedi."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Не вдалося завантажити React Grab на цій сторінці."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Không thể tải React Grab trên trang này."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "无法在此页面上加载 React Grab。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "無法在此頁面上載入 React Grab。"
-          }
-        }
-      }
-    },
     "handlers.findWork.title": {
       "extractionState": "manual",
       "localizations": {
@@ -10763,127 +10632,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only Claude Code and Codex sessions can open as a chat."
+            "value": "Only Claude Code, Codex and Antigravity sessions can open as a chat."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يمكن فتح جلسات Claude Code وCodex فقط كمحادثة."
+            "value": "يمكن فتح جلسات Claude Code وCodex وAntigravity فقط كمحادثة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Samo Claude Code i Codex sesije se mogu otvoriti kao chat."
+            "value": "Samo Claude Code, Codex i Antigravity sesije se mogu otvoriti kao chat."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kun Claude Code- og Codex-sessioner kan åbnes som chat."
+            "value": "Kun Claude Code-, Codex- og Antigravity-sessioner kan åbnes som chat."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nur Claude Code- und Codex-Sitzungen lassen sich als Chat öffnen."
+            "value": "Nur Sitzungen von Claude Code, Codex und Antigravity lassen sich als Chat öffnen."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Solo las sesiones de Claude Code y Codex se pueden abrir como chat."
+            "value": "Solo las sesiones de Claude Code, Codex y Antigravity se pueden abrir como chat."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Seules les sessions Claude Code et Codex peuvent s’ouvrir comme discussion."
+            "value": "Seules les sessions Claude Code, Codex et Antigravity peuvent s’ouvrir comme chat."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Solo le sessioni di Claude Code e Codex possono essere aperte come chat."
+            "value": "Solo le sessioni di Claude Code, Codex e Antigravity possono essere aperte come chat."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "チャットとして開けるのは Claude Code と Codex のセッションだけです。"
+            "value": "チャットとして開けるのは Claude Code、Codex、Antigravity のセッションだけです。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មានតែវគ្គ Claude Code និង Codex ប៉ុណ្ណោះដែលអាចបើកជាការជជែកបាន។"
+            "value": "មានតែវគ្គ Claude Code, Codex និង Antigravity ប៉ុណ្ណោះដែលអាចបើកជាការជជែកបាន។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Code 및 Codex 세션만 채팅으로 열 수 있습니다."
+            "value": "Claude Code, Codex 및 Antigravity 세션만 채팅으로 열 수 있습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bare Claude Code- og Codex-økter kan åpnes som chat."
+            "value": "Bare Claude Code-, Codex- og Antigravity-økter kan åpnes som chat."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jako czat można otworzyć tylko sesje Claude Code i Codex."
+            "value": "Jako czat można otworzyć tylko sesje Claude Code, Codex i Antigravity."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Somente sessões do Claude Code e do Codex podem ser abertas como chat."
+            "value": "Somente sessões do Claude Code, do Codex e do Antigravity podem ser abertas como chat."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Как чат можно открыть только сеансы Claude Code и Codex."
+            "value": "Как чат можно открыть только сеансы Claude Code, Codex и Antigravity."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เปิดเป็นแชตได้เฉพาะเซสชัน Claude Code และ Codex เท่านั้น"
+            "value": "เปิดเป็นแชตได้เฉพาะเซสชัน Claude Code, Codex และ Antigravity เท่านั้น"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Yalnızca Claude Code ve Codex oturumları sohbet olarak açılabilir."
+            "value": "Yalnızca Claude Code, Codex ve Antigravity oturumları sohbet olarak açılabilir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Як чат можна відкрити лише сеанси Claude Code і Codex."
+            "value": "Як чат можна відкрити лише сеанси Claude Code, Codex і Antigravity."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chỉ các phiên Claude Code và Codex mới có thể mở dưới dạng trò chuyện."
+            "value": "Chỉ các phiên Claude Code, Codex và Antigravity mới có thể mở dưới dạng trò chuyện."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "只有 Claude Code 和 Codex 会话可以作为聊天打开。"
+            "value": "只有 Claude Code、Codex 和 Antigravity 会话可以作为聊天打开。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "只有 Claude Code 與 Codex 工作階段可以作為聊天開啟。"
+            "value": "只有 Claude Code、Codex 與 Antigravity 工作階段可以作為聊天開啟。"
           }
         }
       }
@@ -17054,6 +16923,137 @@
         }
       }
     },
+    "handlers.computerUse.noCallingChat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux cannot find the chat session that started this Computer Use session."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Computer Use セッションを開始したチャットセッションが見つかりません。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يستطيع cmux العثور على جلسة الدردشة التي بدأت جلسة استخدام الكمبيوتر هذه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ne može pronaći chat sesiju koja je pokrenula ovu Computer Use sesiju."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kan ikke finde den chatsession, der startede denne Computer Use-session."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux findet die Chat-Sitzung nicht, die diese Computer-Use-Sitzung gestartet hat."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux no encuentra la sesión de chat que inició esta sesión de Computer Use."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ne trouve pas la session de chat qui a lancé cette session Computer Use."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux non trova la sessione di chat che ha avviato questa sessione Computer Use."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux រកមិនឃើញវគ្គជជែកដែលបានចាប់ផ្តើមវគ្គ Computer Use នេះទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 이 Computer Use 세션을 시작한 채팅 세션을 찾을 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux finner ikke chatøkten som startet denne Computer Use-økten."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nie może znaleźć sesji czatu, która uruchomiła tę sesję Computer Use."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux não encontra a sessão de chat que iniciou esta sessão do Computer Use."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не может найти сеанс чата, который запустил этот сеанс Computer Use."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ไม่พบเซสชันแชทที่เริ่มเซสชัน Computer Use นี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux bu Computer Use oturumunu başlatan sohbet oturumunu bulamıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не може знайти сеанс чату, який запустив цей сеанс Computer Use."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux không tìm thấy phiên trò chuyện đã bắt đầu phiên Computer Use này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 找不到启动此 Computer Use 会话的聊天会话。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 找不到啟動此 Computer Use 工作階段的聊天工作階段。"
+          }
+        }
+      }
+    },
     "handlers.computerUse.noCallingTerminal": {
       "extractionState": "manual",
       "localizations": {
@@ -20066,6 +20066,1578 @@
           "stringUnit": {
             "state": "translated",
             "value": "聊天已在分頁 %@ 中開啟，但 cmux 無法顯示它。"
+          }
+        }
+      }
+    },
+    "handlers.misc.failed.terminalChatNoAgentProcess": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux could not find the agent in the terminal. Quit it there, then switch again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على cmux العثور على الوكيل في الطرفية. أنهِه هناك ثم بدّل مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux nije pronašao agenta u terminalu. Zatvorite ga tamo, pa prebacite ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux kunne ikke finde agenten i terminalen. Afslut den der, og skift igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux konnte den Agenten im Terminal nicht finden. Beende ihn dort und wechsle dann erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux no encontró el agente en el terminal. Ciérralo allí y vuelve a cambiar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux n’a pas trouvé l’agent dans le terminal. Quittez-le là-bas, puis basculez à nouveau."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux non ha trovato l’agente nel terminale. Chiudilo lì, poi passa di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux はターミナル内のエージェントを見つけられませんでした。ターミナルで終了してから、もう一度切り替えてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux រកមិនឃើញភ្នាក់ងារនៅក្នុងទែមីណាល់ទេ។ សូមបិទវានៅទីនោះ រួចប្ដូរម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux가 터미널에서 에이전트를 찾지 못했습니다. 터미널에서 종료한 다음 다시 전환하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux fant ikke agenten i terminalen. Avslutt den der, og bytt igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux nie znalazł agenta w terminalu. Zakończ go tam, a potem przełącz ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cmux não encontrou o agente no terminal. Encerre-o lá e alterne novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux не нашёл агента в терминале. Завершите его там и переключитесь снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux ไม่พบเอเจนต์ในเทอร์มินัล ออกจากเอเจนต์ที่นั่น แล้วสลับอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux terminaldeki ajanı bulamadı. Onu orada kapatın, sonra yeniden geçiş yapın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux не знайшов агента в терміналі. Завершіть його там, а потім перемкніться знову."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux không tìm thấy tác tử trong terminal. Hãy thoát nó ở đó rồi chuyển lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 在终端中找不到代理。请在那里退出它，然后再切换。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 在終端機中找不到代理。請在那裡結束它，然後再切換。"
+          }
+        }
+      }
+    },
+    "handlers.misc.terminalChat.cutsTurn.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent is still working in the terminal. Its conversation runs in one place at a time, so the switch stops the turn. Its work so far stays."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال الوكيل يعمل في الطرفية. تعمل محادثته في مكان واحد فقط في كل مرة، لذلك يوقف التبديل الدور. يبقى العمل الذي أنجزه حتى الآن في المحادثة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent još radi u terminalu. Njegov razgovor radi samo na jednom mjestu istovremeno, pa prebacivanje zaustavlja potez. Posao koji je dosad uradio ostaje u razgovoru."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten arbejder stadig i terminalen. Dens samtale kører kun ét sted ad gangen, så skiftet stopper turen. Det arbejde, den har udført indtil nu, bliver i samtalen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent arbeitet noch im Terminal. Seine Konversation läuft immer nur an einem Ort, daher stoppt der Wechsel den Zug. Die bisherige Arbeit bleibt in der Konversation."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El agente sigue trabajando en el terminal. Su conversación se ejecuta en un solo lugar a la vez, así que el cambio detiene el turno. El trabajo hecho hasta ahora se conserva en la conversación."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agent travaille encore dans le terminal. Sa conversation ne s’exécute qu’à un seul endroit à la fois, donc le changement arrête le tour. Le travail déjà fait reste dans la conversation."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agente sta ancora lavorando nel terminale. La sua conversazione è in esecuzione in un solo posto alla volta, quindi il passaggio interrompe il turno. Il lavoro svolto finora resta nella conversazione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントはまだターミナルで作業中です。会話は一度に 1 か所でしか実行できないため、切り替えるとこのターンは停止します。これまでの作業は会話に残ります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារនៅតែកំពុងធ្វើការនៅក្នុងទែមីណាល់។ ការសន្ទនារបស់វាដំណើរការបានតែកន្លែងមួយក្នុងពេលតែមួយ ដូច្នេះការប្ដូរនឹងបញ្ឈប់វេននេះ។ ការងារដែលវាបានធ្វើរហូតមកដល់ពេលនេះនៅតែមានក្នុងការសន្ទនា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트가 아직 터미널에서 작업 중입니다. 대화는 한 번에 한 곳에서만 실행되므로 전환하면 이 차례가 중지됩니다. 지금까지 한 작업은 대화에 남습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten jobber fortsatt i terminalen. Samtalen kjører bare ett sted om gangen, så byttet stopper turen. Arbeidet den har gjort så langt, blir i samtalen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent wciąż pracuje w terminalu. Jego rozmowa działa tylko w jednym miejscu naraz, więc przełączenie zatrzyma turę. Wykonana dotąd praca zostaje w rozmowie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente ainda está trabalhando no terminal. A conversa dele é executada em um só lugar por vez, então a alternância interrompe o turno. O trabalho feito até agora permanece na conversa."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент ещё работает в терминале. Его разговор выполняется только в одном месте одновременно, поэтому переключение остановит ход. Выполненная работа останется в разговоре."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เอเจนต์ยังทำงานอยู่ในเทอร์มินัล การสนทนาของเอเจนต์ทำงานได้ครั้งละที่เดียว การสลับจึงหยุดรอบนี้ งานที่ทำไปแล้วจะยังอยู่ในการสนทนา"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajan terminalde hâlâ çalışıyor. Konuşması aynı anda yalnızca tek bir yerde çalışır, bu yüzden geçiş sırayı durdurur. Şimdiye kadar yaptığı iş konuşmada kalır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент ще працює в терміналі. Його розмова виконується лише в одному місці водночас, тому перемикання зупинить хід. Виконана досі робота залишиться в розмові."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác tử vẫn đang làm việc trong terminal. Cuộc hội thoại của nó chỉ chạy ở một nơi tại một thời điểm, nên việc chuyển sẽ dừng lượt này. Phần việc đã làm cho đến giờ vẫn nằm trong cuộc hội thoại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理仍在终端中工作。它的对话一次只能在一处运行，因此切换会停止此回合。它目前完成的工作会保留在对话中。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理仍在終端機中工作。它的對話一次只能在一處執行，因此切換會停止此回合。它目前完成的工作會保留在對話中。"
+          }
+        }
+      }
+    },
+    "handlers.misc.terminalChat.cutsTurn.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop this turn and switch to chat?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إيقاف هذا الدور والتبديل إلى المحادثة؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaustaviti ovaj potez i prebaciti na chat?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop denne tur og skift til chat?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diesen Zug stoppen und zum Chat wechseln?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Detener este turno y cambiar al chat?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrêter ce tour et passer au chat ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrompere questo turno e passare alla chat?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このターンを停止してチャットに切り替えますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បញ្ឈប់វេននេះ ហើយប្ដូរទៅការជជែក?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 차례를 중지하고 채팅으로 전환할까요?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stoppe denne turen og bytte til chat?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatrzymać tę turę i przełączyć na czat?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interromper este turno e alternar para o chat?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остановить этот ход и переключиться на чат?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หยุดรอบนี้แล้วสลับไปที่แชตหรือไม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu sıra durdurulup sohbete geçilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зупинити цей хід і перемкнутися на чат?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dừng lượt này và chuyển sang trò chuyện?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止此回合并切换到聊天？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止此回合並切換到聊天？"
+          }
+        }
+      }
+    },
+    "handlers.misc.terminalChat.stopAndSwitch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop and Switch"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إيقاف وتبديل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaustavi i prebaci"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop og skift"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stoppen und wechseln"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detener y cambiar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrêter et basculer"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrompi e passa"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止して切り替え"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បញ្ឈប់ ហើយប្ដូរ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "중지 후 전환"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopp og bytt"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatrzymaj i przełącz"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interromper e alternar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остановить и переключиться"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หยุดแล้วสลับ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Durdur ve Geç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зупинити й перемкнутися"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dừng và chuyển"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止并切换"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止並切換"
+          }
+        }
+      }
+    },
+    "handlers.misc.terminalChat.stopsWork.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This chat runs work in the background, such as a process or a subagent. That work stops when the conversation moves to a terminal."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تشغّل هذه المحادثة عملًا في الخلفية، مثل عملية أو وكيل فرعي. يتوقف هذا العمل عند انتقالها إلى طرفية."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj chat izvršava posao u pozadini, kao što je proces ili podagent. Taj posao se zaustavlja kada razgovor pređe u terminal."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne chat kører arbejde i baggrunden, for eksempel en proces eller en underagent. Det arbejde stopper, når samtalen flytter til en terminal."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Chat führt Arbeit im Hintergrund aus, etwa einen Prozess oder einen Subagenten. Diese Arbeit stoppt, wenn die Konversation in ein Terminal wechselt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este chat ejecuta trabajo en segundo plano, como un proceso o un subagente. Ese trabajo se detiene cuando la conversación pasa a un terminal."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce chat exécute du travail en arrière-plan, comme un processus ou un sous-agent. Ce travail s’arrête quand la conversation passe dans un terminal."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questa chat esegue lavoro in background, come un processo o un subagente. Quel lavoro si ferma quando la conversazione passa a un terminale."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このチャットは、プロセスやサブエージェントなどの作業をバックグラウンドで実行しています。会話がターミナルに移ると、その作業は停止します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការជជែកនេះដំណើរការការងារនៅផ្ទៃខាងក្រោយ ដូចជាដំណើរការមួយ ឬភ្នាក់ងាររង។ ការងារនោះនឹងឈប់ នៅពេលការសន្ទនាផ្លាស់ទៅទែមីណាល់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 채팅은 프로세스나 하위 에이전트 같은 작업을 백그라운드에서 실행 중입니다. 대화가 터미널로 옮겨지면 해당 작업이 중지됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne chatten kjører arbeid i bakgrunnen, for eksempel en prosess eller en underagent. Det arbeidet stopper når samtalen flyttes til en terminal."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten czat wykonuje pracę w tle, na przykład proces lub podagenta. Ta praca zatrzyma się, gdy rozmowa przejdzie do terminala."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este chat executa trabalho em segundo plano, como um processo ou um subagente. Esse trabalho para quando a conversa passa para um terminal."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот чат выполняет работу в фоне, например процесс или субагента. Эта работа остановится, когда разговор перейдёт в терминал."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แชตนี้กำลังทำงานอยู่เบื้องหลัง เช่น โปรเซสหรือเอเจนต์ย่อย งานนั้นจะหยุดเมื่อการสนทนาย้ายไปที่เทอร์มินัล"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu sohbet arka planda bir işlem veya alt ajan gibi işler çalıştırıyor. Konuşma bir terminale taşındığında bu işler durur."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей чат виконує роботу у фоні, наприклад процес або субагента. Ця робота зупиниться, коли розмова перейде в термінал."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cuộc trò chuyện này đang chạy công việc trong nền, chẳng hạn một tiến trình hoặc một tác tử phụ. Công việc đó sẽ dừng khi cuộc hội thoại chuyển sang terminal."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此聊天正在后台运行工作，例如进程或子代理。对话移到终端时，这些工作会停止。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此聊天正在背景執行工作，例如程序或子代理。對話移到終端機時，這些工作會停止。"
+          }
+        }
+      }
+    },
+    "handlers.misc.terminalChat.stopsWork.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop background work and switch to terminal?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إيقاف العمل في الخلفية والتبديل إلى الطرفية؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaustaviti posao u pozadini i prebaciti na terminal?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop baggrundsarbejde og skift til terminal?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hintergrundarbeit stoppen und zum Terminal wechseln?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Detener el trabajo en segundo plano y cambiar al terminal?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrêter le travail en arrière-plan et passer au terminal ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrompere il lavoro in background e passare al terminale?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックグラウンドの作業を停止してターミナルに切り替えますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បញ្ឈប់ការងារផ្ទៃខាងក្រោយ ហើយប្ដូរទៅទែមីណាល់?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "백그라운드 작업을 중지하고 터미널로 전환할까요?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stoppe bakgrunnsarbeid og bytte til terminal?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatrzymać pracę w tle i przełączyć na terminal?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interromper o trabalho em segundo plano e alternar para o terminal?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остановить фоновую работу и переключиться на терминал?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หยุดงานเบื้องหลังแล้วสลับไปที่เทอร์มินัลหรือไม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arka plandaki iş durdurulup terminale geçilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зупинити фонову роботу й перемкнутися на термінал?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dừng công việc trong nền và chuyển sang terminal?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止后台工作并切换到终端？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止背景工作並切換到終端機？"
+          }
+        }
+      }
+    },
+    "handlers.misc.failed.terminalChatAgentStillRuns": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent in the terminal did not stop. Quit it there, then switch again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يتوقف الوكيل في الطرفية. أنهِه هناك ثم بدّل مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent u terminalu se nije zaustavio. Zatvorite ga tamo, pa prebacite ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten i terminalen stoppede ikke. Afslut den der, og skift igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent im Terminal wurde nicht beendet. Beende ihn dort und wechsle dann erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El agente del terminal no se detuvo. Ciérralo allí y vuelve a cambiar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agent dans le terminal ne s’est pas arrêté. Quittez-le là-bas, puis basculez à nouveau."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agente nel terminale non si è fermato. Chiudilo lì, poi passa di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル内のエージェントが停止しませんでした。ターミナルで終了してから、もう一度切り替えてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារនៅក្នុងទែមីណាល់មិនបានឈប់ទេ។ សូមបិទវានៅទីនោះ រួចប្ដូរម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "터미널의 에이전트가 중지되지 않았습니다. 터미널에서 종료한 다음 다시 전환하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten i terminalen stoppet ikke. Avslutt den der, og bytt igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent w terminalu nie zatrzymał się. Zakończ go tam, a potem przełącz ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente no terminal não parou. Encerre-o lá e alterne novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент в терминале не остановился. Завершите его там и переключитесь снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เอเจนต์ในเทอร์มินัลยังไม่หยุด ออกจากเอเจนต์ที่นั่น แล้วสลับอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminaldeki ajan durmadı. Onu orada kapatın, sonra yeniden geçiş yapın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент у терміналі не зупинився. Завершіть його там, а потім перемкніться знову."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác tử trong terminal chưa dừng. Hãy thoát nó ở đó rồi chuyển lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端中的代理没有停止。请在那里退出它，然后再切换。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終端機中的代理沒有停止。請在那裡結束它，然後再切換。"
+          }
+        }
+      }
+    },
+    "handlers.misc.failed.terminalChatRunsElsewhere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation still runs in another program. Quit it there, then switch again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا تزال هذه المحادثة تعمل في برنامج آخر. أنهِها هناك ثم بدّل مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj razgovor još radi u drugom programu. Zatvorite ga tamo, pa prebacite ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne samtale kører stadig i et andet program. Afslut den der, og skift igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Konversation läuft noch in einem anderen Programm. Beende sie dort und wechsle dann erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta conversación sigue ejecutándose en otro programa. Ciérrala allí y vuelve a cambiar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette conversation s’exécute encore dans un autre programme. Quittez-la là-bas, puis basculez à nouveau."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questa conversazione è ancora in esecuzione in un altro programma. Chiudila lì, poi passa di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話はまだ別のプログラムで実行中です。そちらで終了してから、もう一度切り替えてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការសន្ទនានេះនៅតែដំណើរការក្នុងកម្មវិធីផ្សេង។ សូមបិទវានៅទីនោះ រួចប្ដូរម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 대화는 아직 다른 프로그램에서 실행 중입니다. 그곳에서 종료한 다음 다시 전환하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne samtalen kjører fortsatt i et annet program. Avslutt den der, og bytt igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta rozmowa nadal działa w innym programie. Zakończ ją tam, a potem przełącz ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta conversa ainda está em execução em outro programa. Encerre-a lá e alterne novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот разговор всё ещё выполняется в другой программе. Завершите его там и переключитесь снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การสนทนานี้ยังทำงานอยู่ในโปรแกรมอื่น ออกจากโปรแกรมนั้น แล้วสลับอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu konuşma hâlâ başka bir programda çalışıyor. Onu orada kapatın, sonra yeniden geçiş yapın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ця розмова ще виконується в іншій програмі. Завершіть її там, а потім перемкніться знову."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cuộc hội thoại này vẫn đang chạy trong một chương trình khác. Hãy thoát nó ở đó rồi chuyển lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此对话仍在另一个程序中运行。请在那里退出它，然后再切换。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此對話仍在另一個程式中執行。請在那裡結束它，然後再切換。"
+          }
+        }
+      }
+    },
+    "handlers.misc.failed.terminalChatTakeOverFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The chat could not take the conversation from the terminal."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر استعادة المحادثة من الطرفية."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat nije mogao preuzeti razgovor iz terminala."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chatten kunne ikke overtage samtalen fra terminalen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Chat konnte die Konversation nicht vom Terminal übernehmen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El chat no pudo tomar la conversación del terminal."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le chat n’a pas pu reprendre la conversation du terminal."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La chat non è riuscita a prendere la conversazione dal terminale."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャットはターミナルから会話を引き継げませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការជជែកមិនអាចយកការសន្ទនាពីទែមីណាល់បានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "채팅이 터미널에서 대화를 가져오지 못했습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chatten kunne ikke ta over samtalen fra terminalen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Czat nie mógł przejąć rozmowy z terminala."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O chat não conseguiu assumir a conversa do terminal."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чат не смог забрать разговор из терминала."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แชตไม่สามารถรับการสนทนาจากเทอร์มินัลได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sohbet, konuşmayı terminalden alamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чат не зміг забрати розмову з термінала."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cuộc trò chuyện không thể nhận cuộc hội thoại từ terminal."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聊天无法从终端接管对话。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聊天無法從終端機接管對話。"
+          }
+        }
+      }
+    },
+    "handlers.misc.terminalChat.endsWork.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop background work and switch to chat?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إيقاف العمل في الخلفية والتبديل إلى المحادثة؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaustaviti posao u pozadini i prebaciti na chat?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop baggrundsarbejde og skift til chat?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hintergrundarbeit stoppen und zum Chat wechseln?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Detener el trabajo en segundo plano y cambiar al chat?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrêter le travail en arrière-plan et passer au chat ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrompere il lavoro in background e passare alla chat?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックグラウンドの作業を停止してチャットに切り替えますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បញ្ឈប់ការងារផ្ទៃខាងក្រោយ ហើយប្ដូរទៅការជជែក?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "백그라운드 작업을 중지하고 채팅으로 전환할까요?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stoppe bakgrunnsarbeid og bytte til chat?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatrzymać pracę w tle i przełączyć na czat?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interromper o trabalho em segundo plano e alternar para o chat?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остановить фоновую работу и переключиться на чат?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หยุดงานเบื้องหลังแล้วสลับไปที่แชตหรือไม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arka plandaki iş durdurulup sohbete geçilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зупинити фонову роботу й перемкнутися на чат?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dừng công việc trong nền và chuyển sang trò chuyện?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止后台工作并切换到聊天？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止背景工作並切換到聊天？"
+          }
+        }
+      }
+    },
+    "handlers.misc.terminalChat.endsWork.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent in the terminal still runs a process it started. The switch ends the agent, and that process can stop with it."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال الوكيل في الطرفية يشغّل عملية بدأها. ينهي التبديل الوكيل، وقد تتوقف تلك العملية معه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent u terminalu još izvršava proces koji je pokrenuo. Prebacivanje završava agenta, a taj proces se može zaustaviti s njim."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten i terminalen kører stadig en proces, den har startet. Skiftet afslutter agenten, og den proces kan stoppe sammen med den."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent im Terminal führt noch einen Prozess aus, den er gestartet hat. Der Wechsel beendet den Agenten, und dieser Prozess kann mit ihm enden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El agente del terminal aún ejecuta un proceso que inició. El cambio finaliza el agente, y ese proceso puede detenerse con él."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agent dans le terminal exécute encore un processus qu’il a lancé. Le changement met fin à l’agent, et ce processus peut s’arrêter avec lui."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agente nel terminale esegue ancora un processo che ha avviato. Il passaggio termina l’agente, e quel processo può fermarsi con lui."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル内のエージェントは、自分が開始したプロセスをまだ実行しています。切り替えるとエージェントが終了し、そのプロセスも一緒に停止することがあります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារនៅក្នុងទែមីណាល់នៅតែដំណើរការដំណើរការមួយដែលវាបានចាប់ផ្ដើម។ ការប្ដូរនឹងបញ្ចប់ភ្នាក់ងារ ហើយដំណើរការនោះអាចឈប់ជាមួយវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "터미널의 에이전트가 자신이 시작한 프로세스를 아직 실행 중입니다. 전환하면 에이전트가 종료되고 해당 프로세스도 함께 중지될 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten i terminalen kjører fortsatt en prosess den har startet. Byttet avslutter agenten, og den prosessen kan stoppe sammen med den."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent w terminalu nadal wykonuje proces, który uruchomił. Przełączenie zakończy agenta, a ten proces może zatrzymać się razem z nim."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente no terminal ainda executa um processo que ele iniciou. A alternância encerra o agente, e esse processo pode parar com ele."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент в терминале всё ещё выполняет запущенный им процесс. Переключение завершит агента, и этот процесс может остановиться вместе с ним."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เอเจนต์ในเทอร์มินัลยังเรียกใช้โปรเซสที่เอเจนต์เริ่มไว้ การสลับจะจบการทำงานของเอเจนต์ และโปรเซสนั้นอาจหยุดไปด้วย"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminaldeki ajan, başlattığı bir işlemi hâlâ çalıştırıyor. Geçiş ajanı sonlandırır ve o işlem de onunla birlikte durabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент у терміналі ще виконує процес, який він запустив. Перемикання завершить агента, і цей процес може зупинитися разом із ним."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác tử trong terminal vẫn đang chạy một tiến trình do nó khởi động. Việc chuyển sẽ kết thúc tác tử, và tiến trình đó có thể dừng theo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端中的代理仍在运行它启动的进程。切换会结束代理，该进程可能随之停止。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終端機中的代理仍在執行它啟動的程序。切換會結束代理，該程序可能隨之停止。"
+          }
+        }
+      }
+    },
+    "handlers.misc.failed.terminalChatWorksBelow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent in the terminal still runs work in the background. Quit it there, then switch again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال الوكيل في الطرفية يشغّل عملًا في الخلفية. أنهِه هناك ثم بدّل مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent u terminalu još izvršava posao u pozadini. Zatvorite ga tamo, pa prebacite ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten i terminalen kører stadig arbejde i baggrunden. Afslut den der, og skift igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent im Terminal führt noch Arbeit im Hintergrund aus. Beende ihn dort und wechsle dann erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El agente del terminal aún ejecuta trabajo en segundo plano. Ciérralo allí y vuelve a cambiar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agent dans le terminal exécute encore du travail en arrière-plan. Quittez-le là-bas, puis basculez à nouveau."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agente nel terminale esegue ancora lavoro in background. Chiudilo lì, poi passa di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル内のエージェントはまだバックグラウンドで作業を実行しています。ターミナルで終了してから、もう一度切り替えてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារនៅក្នុងទែមីណាល់នៅតែដំណើរការការងារនៅផ្ទៃខាងក្រោយ។ សូមបិទវានៅទីនោះ រួចប្ដូរម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "터미널의 에이전트가 아직 백그라운드에서 작업을 실행 중입니다. 터미널에서 종료한 다음 다시 전환하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten i terminalen kjører fortsatt arbeid i bakgrunnen. Avslutt den der, og bytt igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent w terminalu nadal wykonuje pracę w tle. Zakończ go tam, a potem przełącz ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente no terminal ainda executa trabalho em segundo plano. Encerre-o lá e alterne novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент в терминале всё ещё выполняет работу в фоне. Завершите его там и переключитесь снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เอเจนต์ในเทอร์มินัลยังทำงานอยู่เบื้องหลัง ออกจากเอเจนต์ที่นั่น แล้วสลับอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminaldeki ajan arka planda hâlâ iş çalıştırıyor. Onu orada kapatın, sonra yeniden geçiş yapın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент у терміналі ще виконує роботу у фоні. Завершіть його там, а потім перемкніться знову."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác tử trong terminal vẫn đang chạy công việc trong nền. Hãy thoát nó ở đó rồi chuyển lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端中的代理仍在后台运行工作。请在那里退出它，然后再切换。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終端機中的代理仍在背景執行工作。請在那裡結束它，然後再切換。"
           }
         }
       }

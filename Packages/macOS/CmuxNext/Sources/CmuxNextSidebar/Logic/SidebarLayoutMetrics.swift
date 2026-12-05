@@ -177,7 +177,8 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     /// The session tree's chat history (`SidebarChatHistoryState`): Pinned above the workspaces,
     /// Earlier under them. Nil (the tree off, or a filter) draws neither.
     public var chatHistory: SidebarChatHistoryState?
-    /// The Done fold: workspaces marked Done fold into a "Done (N)" row at the end of their list.
+    /// The Done fold: workspaces marked Done fold into a "Done (N)" row at the end of their list. Off in the app
+    /// (`SidebarModel.foldsDone`): a Done workspace keeps its place.
     public var foldsDone = false
     /// Settled chats (`sidebar.settleFinished`, `SidebarSettlePlanner`): these rows fold into a "Settled (N)" row at the
     /// end of their list, before the Done row. Empty (the setting off, the default) draws every row in place.
