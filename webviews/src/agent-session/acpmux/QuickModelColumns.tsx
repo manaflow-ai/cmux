@@ -1214,7 +1214,13 @@ function Columns({
   // No route bound on the chat's own harness: show the sign-in acpmux reports (SR2, subscription, API key), never a "CLI login" a launcher harness lacks (cmux#63167).
   // Only while the chat is known to be on its default: routes read with none bound (or none to read, a Cloud chat), and no account picked in this opening, whose agent has not reported yet.
   const onDefault = !account || (!!accounts.list && !accounts.list.active && !accounts.picked);
-  const signIn = onChatTab && !activeAccount && onDefault ? signInName(menu.signIn) : undefined;
+  // A Cloud start runs on its Cloud connection (`menu.cloud`), never on this Mac's sign-in.
+  const cloudAccount = menu.cloud && owner ? menu.cloud.accounts[owner.id] : undefined;
+  const signIn = menu.cloud
+    ? cloudAccount?.name
+    : onChatTab && !activeAccount && onDefault
+      ? signInName(menu.signIn)
+      : undefined;
   const authNote = auth ? authText(auth.verdict, t) : undefined;
   // Scope the chat's auth verdict to the harness it actually names, so an expired login on default
   // `claude` never paints onto `claude-sr2` or another tab.
@@ -1236,7 +1242,8 @@ function Columns({
       ? faceOf(activeAccount, t("picker.harnessLogin"))
       : signIn
         ? faceOf(undefined, signIn)
-        : (routeFace ?? faceOf(undefined, t("picker.harnessLogin")));
+        : (routeFace ??
+          (menu.cloud && owner ? { id: owner.id, name: owner.name } : faceOf(undefined, t("picker.harnessLogin"))));
   const ownerName = ownerTab?.name ?? owner?.name ?? "";
   // The tab's brand mark when its routes are other products (Gemini for Antigravity, Lucas 2026-11-25), else the route's own.
   const badge = ownerTab?.mark ?? owner?.mark ?? owner?.id;
@@ -1248,7 +1255,7 @@ function Columns({
     ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
     : onChatTab && activeAccount
       ? activeAccount.name
-      : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
+      : (signIn ?? ((hasOtherRoutes || menu.cloud) && owner ? owner.name : login));
   // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
   const faceDetail = signedOut
@@ -1271,12 +1278,21 @@ function Columns({
   const appAccounts = useChatAccounts();
   const addAccount = account?.accounts.add ?? appAccounts?.add;
   const addFamily = (onChatTab ? accounts.list?.family : undefined) ?? owner?.accountFamily;
-  const canAdd = !!addAccount && !!addFamily;
+  // On Cloud an account is a Cloud connection: Add account… opens Settings > Cloud models for it, never
+  // this Mac's own sign-in sheet.
+  const cloudAdd = menu.cloud?.add;
+  const canAdd = menu.cloud ? !!cloudAdd && !!owner : !!addAccount && !!addFamily;
   const [adding, setAdding] = useState<{ family: string; apiKey: boolean; harness: string; name: string }>();
   // The sign-ins the sheet runs: this Mac's (a chat elsewhere has none; its card signs in there).
   const accountSignIn = account?.accounts.signIn ?? appAccounts?.signIn;
   const accountLogIn = account?.accounts.logIn ?? appAccounts?.logIn;
   const openAdd = () => {
+    if (menu.cloud) {
+      if (!owner || !cloudAdd) return;
+      close();
+      cloudAdd(owner.id);
+      return;
+    }
     if (!addFamily) return;
     close();
     setAdding({

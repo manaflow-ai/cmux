@@ -19,12 +19,15 @@ public final class NewTabChoiceMemory {
     private static let startedProjectKey = "newTab.startedProject"
     private static let cloudStartedProjectKey = "newTab.cloudStartedProject"
     @ObservationIgnored private let defaults: UserDefaults
+    /// This Mac's home, which a remembered folder must not lie in another user's home beside (``AgentPaneRememberedPick/isThisMacsFolder(_:home:)``).
+    @ObservationIgnored private let home: String
     /// Bumped by each remembered pick, so an observer (the iPhone host's sync of the last
     /// picks to acpmux) reads ``agent`` and ``picks`` again.
     public private(set) var revision = 0
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = .standard, home: String = NSHomeDirectory()) {
         self.defaults = defaults
+        self.home = home
     }
 
     public var agent: String? {
@@ -45,7 +48,10 @@ public final class NewTabChoiceMemory {
     /// chats agents, the CLI or the socket make never do.
     public var startedProject: String? {
         _ = revision
-        return defaults.string(forKey: Self.startedProjectKey).flatMap { $0.hasPrefix("/") ? $0 : nil }
+        // A remote machine's folder an older build kept here (a Cloud chat's `/Users/cmux/…`) is no start for this Mac.
+        return defaults.string(forKey: Self.startedProjectKey).flatMap {
+            $0.hasPrefix("/") && AgentPaneRememberedPick.isThisMacsFolder($0, home: home) ? $0 : nil
+        }
     }
 
     /// The agent, model and level the person last picked for Cloud (``AgentPaneLastPicks/cloud``).
@@ -58,7 +64,9 @@ public final class NewTabChoiceMemory {
     /// `cloudStarted`): a page with Cloud picked starts there, apart from This Mac's ``startedProject`` (cmux#53226).
     public var cloudStartedProject: String? {
         _ = revision
-        return defaults.string(forKey: Self.cloudStartedProjectKey).flatMap { AgentPaneRememberedPick.isCloudPick($0) ? $0 : nil }
+        return defaults.string(forKey: Self.cloudStartedProjectKey).flatMap {
+            AgentPaneRememberedPick.isCloudPick($0) && AgentPaneRememberedPick.isThisMacsFolder($0, home: home) ? $0 : nil
+        }
     }
 
     /// A value the page should never send (empty, too long) is ignored. Every agent pick, also on its

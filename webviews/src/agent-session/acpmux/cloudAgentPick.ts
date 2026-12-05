@@ -22,6 +22,8 @@ import { useSyncExternalStore } from "react";
 import { CLOUD_DEFAULT_AGENT, cloudStartAgent } from "./harnessModes";
 import { isDefaultChoice } from "./defaultChoice";
 import { clearCloudLastPick, cloudLastPick, rememberCloudPick, useCloudLastPick } from "./cloudLastPick";
+import type { CloudServed } from "./cloudServed";
+import { cloudAgentFor, cloudLaunchAgent } from "./targetAvailability";
 
 /// `effort`: the level picked for it (cmux#59716), which the Cloud send carries; it stays with the
 /// agent across a model pick, and a pick of another agent drops it.
@@ -34,6 +36,23 @@ const listeners = new Set<() => void>();
 
 function emit() {
   for (const listener of listeners) listener();
+}
+
+/// `pick` as a Cloud machine runs it (targetAvailability.ts `cloudAgentFor`): unchanged for an agent Cloud
+/// runs; this Mac's launch profile of one (`claude-sr2`) is its base agent with the same model and level;
+/// any other agent Cloud does not run is the machine's default, with none of the other's model or level.
+/// Every pick the chips draw is read through this, whoever wrote it (a split from a chat on this Mac, a
+/// handoff, Cloud's remembered pick, an older build's), so the chip, its picker and the send never name an
+/// agent the target lacks.
+/// `served`: the host's answer (cloudServed.ts); null when it gave none, so the machine's own agents are
+/// what runs (the picker then lists only those); undefined when the reader does not know (a send that
+/// read no chips): only a launch profile is mapped, as a Cloud send maps it anyway.
+export function cloudRunnablePick(pick: CloudAgentPick, served: CloudServed | null | undefined): CloudAgentPick {
+  const harness =
+    served === undefined ? cloudLaunchAgent(pick.harness) : cloudAgentFor(pick.harness, served ?? undefined);
+  if (harness === pick.harness) return pick;
+  if (harness === cloudLaunchAgent(pick.harness)) return { ...pick, harness };
+  return { harness, ...(pick.handed ? { handed: true as const } : {}) };
 }
 
 /// Cloud's remembered pick (cloudLastPick.ts): the next Cloud page's, kept for the run and by the app.
@@ -53,8 +72,10 @@ function remember(pick: CloudAgentPick): void {
  * pick of the same agent with no level keeps the level already held (or remembered) for it. `remember`
  * false (a split's start from the chat it left, chatStartPick.ts) holds it for this page only: Cloud's
  * remembered pick, the next New Tab's, stays. */
-export function holdCloudAgentPick(pick: CloudAgentPick, options?: { remember?: boolean }): void {
-  if (!pick.harness) return;
+export function holdCloudAgentPick(asked: CloudAgentPick, options?: { remember?: boolean }): void {
+  if (!asked.harness) return;
+  // A launch profile of this Mac's is held as the agent the machine runs (`claude-sr2` as `claude`).
+  const pick = { ...asked, harness: cloudLaunchAgent(asked.harness) };
   const before = held ?? shown ?? rememberedCloudAgentPick();
   const effort = pick.effort ?? (before?.harness === pick.harness ? before.effort : undefined);
   held = {
@@ -87,8 +108,9 @@ export function dropCloudAgentPickForAdoption(): void {
  * remembered) model, else `model`, the one the chips show for it, so a level picked alone never drops the
  * shown model. A level is a Cloud pick like the model: this Mac starts no chat for it (cmux#59716: a level
  * picked on a New Tab with Cloud started this Mac's own agent, and the chips showed that agent). */
-export function holdCloudAgentEffort(harness: string | undefined, effort: string, model?: string): void {
-  if (!harness || !effort) return;
+export function holdCloudAgentEffort(asked: string | undefined, effort: string, model?: string): void {
+  if (!asked || !effort) return;
+  const harness = cloudLaunchAgent(asked);
   const before = held ?? shown ?? rememberedCloudAgentPick();
   const base =
     before?.harness === harness
@@ -137,15 +159,18 @@ export function cloudPickShown(
   local: { harness?: string; model?: string; family?: string } | undefined,
   defaultModel?: (harness: string) => string | undefined,
   picked?: CloudAgentPick | null,
+  served?: CloudServed | null,
 ): CloudAgentPick {
-  const resolved = picked === undefined ? (held ?? rememberedCloudAgentPick()) : (picked ?? undefined);
-  const base = resolved
+  const asked = picked === undefined ? (held ?? rememberedCloudAgentPick()) : (picked ?? undefined);
+  const resolved = asked
     ? {
-        harness: resolved.harness,
-        ...(resolved.model ? { model: resolved.model } : {}),
-        ...(resolved.effort ? { effort: resolved.effort } : {}),
+        harness: asked.harness,
+        ...(asked.model ? { model: asked.model } : {}),
+        ...(asked.effort ? { effort: asked.effort } : {}),
       }
     : fromThisMac(local);
+  // Whatever named it, the chips show an agent the target runs (targetAvailability.ts).
+  const base = cloudRunnablePick(resolved, served);
   if (base.model && !isDefaultChoice({ id: base.model })) return base;
   const { model: _none, ...rest } = base;
   const model = defaultModel?.(base.harness);
@@ -189,9 +214,10 @@ export function resolveCloudPick(
       }[]
     | undefined,
   picked: CloudAgentPick | undefined,
+  served?: CloudServed | null,
 ): CloudAgentPick {
   const row = (harness: string) => harnesses?.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness);
-  const pick = cloudPickShown(local, (harness) => row(harness)?.defaultModel, picked ?? null);
+  const pick = cloudPickShown(local, (harness) => row(harness)?.defaultModel, picked ?? null, served);
   if (pick.effort || !pick.model) return pick;
   const effort = row(pick.harness)?.models.find((model) => model.id === pick.model)?.defaultEffort;
   return effort ? { ...pick, effort } : pick;
