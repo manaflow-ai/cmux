@@ -3,4 +3,4 @@ category: improved
 platforms: ios
 docs: https://cmux.com/docs/ios
 
-Transport and Browser rows have icons and shorter explanations, and the terminal font preview shows a real session. Same-name Macs are told apart in Terminal Size When Shared.
+Connection and Browser rows have icons and shorter explanations, and the terminal font preview shows a real session. Same-name Macs are told apart in Terminal Size When Shared.

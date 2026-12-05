@@ -7,6 +7,12 @@ import Observation
 /// connection. Tailscale Only rides the person's own tailnet through the
 /// Tailscale app's VPN, and the built-in WireGuard never runs (PROTOCOL.md
 /// "Tailscale-only links"). The picker lists WireGuard first.
+///
+/// What the person reads calls the WireGuard transport "Built-in" (Settings > Connection), never
+/// WireGuard, VPN or tunnel: App Review read that vocabulary as a system VPN (Aziz 2026-12-05,
+/// "something else that makes sense and balances between obscurity and truthfulness"). It is the
+/// connection built into cmux, as against the Tailscale app's; whether it is direct or relayed
+/// is the Connection page's Status section, so the name says neither.
 public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable {
     case wireguard
     case webrtc
@@ -18,24 +24,26 @@ public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable
     public var title: String {
         switch self {
         case .webrtc: "WebRTC only"
-        case .wireguard: "WireGuard"
+        case .wireguard: String(localized: "mobile.transport.builtIn", defaultValue: "Built-in", bundle: .module)
         case .tailscale: "Tailscale only"
         }
     }
 
-    /// The Transport page's row title.
+    /// The Connection page's row title.
     public var pickerTitle: String {
         switch self {
         case .webrtc: String(localized: "WebRTC only")
-        case .wireguard: String(localized: "WireGuard (recommended)")
+        case .wireguard: String(localized: "mobile.transport.builtIn.recommended", defaultValue: "Built-in (recommended)", bundle: .module)
         case .tailscale: String(localized: "Tailscale only")
         }
     }
 
-    /// The Transport page's second line under the row title.
+    /// The Connection page's second line under the row title.
     public var pickerDetail: String? {
         switch self {
-        case .tailscale: String(localized: "Use your tailnet through the Tailscale app. cmux's own WireGuard stays off.")
+        case .tailscale: String(localized: "mobile.transport.tailscale.detail",
+                                defaultValue: "Use your tailnet through the Tailscale app. The built-in connection stays off.",
+                                bundle: .module)
         case .webrtc, .wireguard: nil
         }
     }

@@ -196,6 +196,8 @@ export function handleCmuxCommand(
   // `/customize …` goes to the chat's agent as the ask it stands for (customizeCommand.ts): the
   // composer and New Tab rewrite it where the prompt leaves.
   if (command.action === "customize") return CMUX_PASS_THROUGH;
+  // `/try …` likewise: the agent runs `cmux app try …` on this Mac (appTryCommand.ts).
+  if (command.action === "appTry") return CMUX_PASS_THROUGH;
   // GUI-native commands are available even when a harness does not advertise an ACP command.
   // Arguments keep the harness form useful (`/model opus`, `/plan explain`). New Tab has no chat
   // to act on yet, so there they go to the harness as typed.

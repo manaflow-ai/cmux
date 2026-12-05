@@ -190,8 +190,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     Text("Require Face ID or passcode to open cmux on this device.")
                 }
                 Section {
+                    // "Connection", never Transport/WireGuard: TransportKind's note (App Review, 2026-12-05).
                     NavigationLink(value: SettingsRoute.transport) {
-                        SettingsLabel("Transport", symbol: "antenna.radiowaves.left.and.right", value: transportValue)
+                        SettingsLabel(verbatim: TransportPage.title, symbol: "antenna.radiowaves.left.and.right", value: transportValue)
                     }
                 } header: {
                     Text("Advanced")
@@ -572,7 +573,7 @@ extension TransportKind {
     /// Its icon on the Transport page.
     var settingsSymbol: String {
         switch self {
-        case .wireguard: "lock.shield"
+        case .wireguard: "link"
         case .webrtc: "point.3.connected.trianglepath.dotted"
         case .tailscale: "network"
         }

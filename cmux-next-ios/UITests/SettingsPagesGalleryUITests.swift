@@ -11,7 +11,7 @@ final class SettingsPagesGalleryUITests: XCTestCase {
     static let pages: [(route: String, title: String)] = [
         ("account", "Account"), ("team", "Manaflow"), ("devices", "Devices"), ("terminal", "Terminal"),
         ("terminalSizing", "Terminal Size When Shared"), ("composer", "Composer"), ("browser", "Browser"),
-        ("accentColor", "Accent color"), ("notifications", "Notifications"), ("transport", "Transport"),
+        ("accentColor", "Accent color"), ("notifications", "Notifications"), ("transport", "Connection"),
         ("acknowledgements", "Acknowledgements"), ("devSwitches", "Switches"),
     ]
 
@@ -98,7 +98,7 @@ final class SettingsPagesGalleryUITests: XCTestCase {
         app.terminate()
         // Transport with Connection details open (the Developer section, DEBUG).
         app = launch(appearance, page: "transport", extra: ["-cmux-mobile-transport-details", "YES"])
-        if app.navigationBars["Transport"].waitForExistence(timeout: 30) {
+        if app.navigationBars["Connection"].waitForExistence(timeout: 30) {
             pause(1)
             scrollThrough(app, "transportDetails-\(appearance)")
         } else { XCTFail("\(appearance): transport details") }
