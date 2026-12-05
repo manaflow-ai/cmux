@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add an optional comment…"
+            "value" : "Add a comment"
           }
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "أضف تعليقًا اختياريًا…"
+            "state" : "translated",
+            "value" : "أضف تعليقًا"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dodajte neobavezan komentar…"
+            "state" : "translated",
+            "value" : "Dodaj komentar"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tilføj en valgfri kommentar…"
+            "state" : "translated",
+            "value" : "Tilføj en kommentar"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optionalen Kommentar hinzufügen…"
+            "state" : "translated",
+            "value" : "Kommentar hinzufügen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Añade un comentario opcional…"
+            "state" : "translated",
+            "value" : "Añade un comentario"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ajouter un commentaire facultatif…"
+            "state" : "translated",
+            "value" : "Ajouter un commentaire"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Aggiungi un commento facoltativo…"
+            "state" : "translated",
+            "value" : "Aggiungi un commento"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "コメントを追加（任意）…"
+            "state" : "translated",
+            "value" : "コメントを追加"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "បន្ថែមមតិ (ស្រេចចិត្ត)…"
+            "state" : "translated",
+            "value" : "បន្ថែមមតិ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "선택적 댓글 추가…"
+            "state" : "translated",
+            "value" : "댓글 추가"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Legg til en valgfri kommentar…"
+            "state" : "translated",
+            "value" : "Legg til en kommentar"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dodaj opcjonalny komentarz…"
+            "state" : "translated",
+            "value" : "Dodaj komentarz"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Adicione um comentário opcional…"
+            "state" : "translated",
+            "value" : "Adicione um comentário"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Добавьте комментарий (необязательно)…"
+            "state" : "translated",
+            "value" : "Добавьте комментарий"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "เพิ่มความคิดเห็น (ไม่บังคับ)…"
+            "state" : "translated",
+            "value" : "เพิ่มความคิดเห็น"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "İsteğe bağlı yorum ekleyin…"
+            "state" : "translated",
+            "value" : "Yorum ekle"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Додайте коментар (необов’язково)…"
+            "state" : "translated",
+            "value" : "Додайте коментар"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Thêm bình luận (không bắt buộc)…"
+            "state" : "translated",
+            "value" : "Thêm bình luận"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "添加可选评论…"
+            "state" : "translated",
+            "value" : "添加评论"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "新增選填留言…"
+            "state" : "translated",
+            "value" : "新增評論"
           }
         }
       }
