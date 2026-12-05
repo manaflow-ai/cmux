@@ -178,6 +178,9 @@ import CmuxPagePushBound
     /// The pane's cmux workspace key on this Mac's daemon, stamped on each local `session/new`
     /// (``AcpmuxPathPolicy/Scope/workspaceID``); nil for none or a workspace of another machine.
     public var workspaceID: @MainActor () -> String? = { nil }
+    /// The adopt the app seeded this pane with, when it names the terminal agent to end
+    /// (``AcpmuxPathPolicy/Scope/endsTerminal``): set when the page gets its handshake.
+    public var endsTerminal: AgentPaneAdopt?
     /// The user's home folder: never a root or a filled cwd unless the user added it
     /// (``addedRoots``), so an inherited or default `~` never opens the whole home folder.
     public var homeFolder: String? = NSHomeDirectory()

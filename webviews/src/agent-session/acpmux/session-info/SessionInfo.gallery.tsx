@@ -1556,7 +1556,7 @@ export default componentEntry<Props>({
       },
     },
     "reorder-dragging": {
-      note: 'Mid-drag (Leo, 2026-10-31: "THE CLICK DRAG" ... "WHERE IS MY FUCKING PARITY"): Outputs held by its six-dot handle and carried up into where it runs, over Context. The held section is lifted (the head hover tint over the glass and a shadow, only while held, never a near-opaque slab) and follows the pointer; a neighbour makes way once its leading edge passes the middle of that neighbour; Usage and the sections under it have slid out of the way, and the hairlines follow the blocks now adjacent. Released, it settles there and the order is kept; Escape puts it back.',
+      note: 'Mid-drag (Leo, 2026-10-31: "THE CLICK DRAG" ... "WHERE IS MY PARITY"): Outputs held by its six-dot handle and carried up into where it runs, over Context. The held section is lifted (the head hover tint over the glass and a shadow, only while held, never a near-opaque slab) and follows the pointer; a neighbour makes way once its leading edge passes the middle of that neighbour; Usage and the sections under it have slid out of the way, and the hairlines follow the blocks now adjacent. Released, it settles there and the order is kept; Escape puts it back.',
       props: full,
       play: dragOutputsOverContext,
     },
@@ -1674,7 +1674,7 @@ export default componentEntry<Props>({
       props: { ...full, sections: { ...DEFAULT_SECTIONS, context: true, connectors: true } },
     },
     "context-compact-working": {
-      note: "Shipped (Leo, 2026-10-28: \"You don't have the compact session\"; 2026-10-31: \"COMPACT BUTTON LITERALLY DOESN'T EVEN F***IN WORK\"): Context open while a turn runs. Compact session is a real button at the rows' trailing edge and stays live: its /compact queues behind the turn. A Claude chat's /context adds the tokens until auto-compact beside it (context-breakdown).",
+      note: "Shipped (Leo, 2026-10-28: \"You don't have the compact session\"; 2026-10-31: \"COMPACT BUTTON LITERALLY DOESN'T EVEN WORK\"): Context open while a turn runs. Compact session is a real button at the rows' trailing edge and stays live: its /compact queues behind the turn. A Claude chat's /context adds the tokens until auto-compact beside it (context-breakdown).",
       props: { ...full, sections: { ...DEFAULT_SECTIONS, context: true } },
     },
     "context-breakdown": {

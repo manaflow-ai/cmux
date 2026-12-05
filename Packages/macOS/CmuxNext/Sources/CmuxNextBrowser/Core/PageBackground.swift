@@ -126,8 +126,8 @@ nonisolated enum PageBackground {
     /// left opaque, painted the theme color. The commit closed the hole in the same turn that first sent the
     /// see-through switch, and the switch reaches Chromium's compositor a frame or more later, so for that frame the
     /// pane showed Chromium's last opaque frame: ground, the flat theme color, ground again, then the page (Leo,
-    /// 2026-11-22: "it has the transparent background. then it draws some asinine bullshit idk opaque layer for a
-    /// nasty-ass flicker. THEN loads the web page"; 1 frame of #1d1d2d at the commit on 5 of 10 cold loads). The
+    /// 2026-11-22: "it has the transparent background. then it draws some asinine nonsense idk opaque layer for a
+    /// nasty flicker. THEN loads the web page"; 1 frame of #1d1d2d at the commit on 5 of 10 cold loads). The
     /// page is see-through from its creation instead, so nothing opaque is behind the hole when it closes.
     ///
     /// - Parameters:

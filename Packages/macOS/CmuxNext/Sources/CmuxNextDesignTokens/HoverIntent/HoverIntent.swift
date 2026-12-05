@@ -14,7 +14,7 @@ public import Foundation
 /// (milliseconds; about 1000 ms at the default setting), and once one
 /// shows, the next view's tooltip shows at once. cmux waits 250 ms (Leo,
 /// 2026-10-14 asked 400-500; 2026-11-22, on a keyed tooltip: "such a
-/// bullshit long hover"): a pointer crossing a 24-30 pt toolbar button at
+/// nonsense long hover"): a pointer crossing a 24-30 pt toolbar button at
 /// sweep speed (300-1000 pt/s) is on it for 30-100 ms, far under the delay,
 /// so a sweep still shows nothing, while a deliberate rest gets its answer
 /// in a quarter second instead of AppKit's full second. The warm time
