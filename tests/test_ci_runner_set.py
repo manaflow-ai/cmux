@@ -58,8 +58,6 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'grant'}),
     'cmux-next-pair-e2e-reconnect-nightly.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'reconnect'}),
-    'customize-prompts-cold-model.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
-     {'prompts'}),
     'machine-join-e2e.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'share'}),
     'pr-media-privacy.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
