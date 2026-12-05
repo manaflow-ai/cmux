@@ -85,17 +85,14 @@ final class ConnectionSectionOrderUITests: XCTestCase {
         var args = ["-cmuxMobile.settings.transport", transport]
         if let demo { args += ["-cmux-mobile-link-report-demo", demo] }
         let app = launch(look, extra: args + extra)
-        let picker = app.descendants(matching: .any)["settings.transport.wireguard"].firstMatch
-        guard picker.waitForExistence(timeout: 30) else {
+        // The page's bar and any of its rows, not the picker: with Status first and the largest text, the
+        // picker starts screens down.
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "settings.transport.")).firstMatch
+        guard app.navigationBars["Connection"].waitForExistence(timeout: 30), row.waitForExistence(timeout: 15) else {
             XCTFail("\(label): the Connection page\n\(app.debugDescription)")
             attach(app, "\(label)-missing")
             app.terminate()
             return
-        }
-        if demo != nil {
-            XCTAssertTrue(app.staticTexts["Status"].firstMatch.waitForExistence(timeout: 10)
-                          || app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "settings.transport.connection.")).firstMatch.waitForExistence(timeout: 5),
-                          "\(label): the demo link report shows a Status section somewhere on the page")
         }
         let order = walk(app, label)
         let expected = Self.expectedOrder(linked: demo != nil, tailscale: transport == "tailscale")
