@@ -2472,6 +2472,7 @@ dependencies = [
  "x25519-dalek",
  "yaml-rust",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
