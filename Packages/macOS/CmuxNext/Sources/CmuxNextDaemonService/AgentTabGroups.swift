@@ -137,12 +137,16 @@ public enum AgentTabGroups {
 @MainActor
 public final class AgentTabGroupLedger {
     /// The group each agent's tabs went into, per pane.
-    fileprivate var groups: [AgentTabGroups.Slot: TabGroupID] = [:]
+    fileprivate var groups: [AgentTabGroups.Slot: TabGroupID]
     /// The join or creation still under way for a slot: the next tab of the same agent waits for it, so two tabs
     /// opened at once make one group, not two.
-    fileprivate var pending: [AgentTabGroups.Slot: Task<Void, Never>] = [:]
+    fileprivate var pending: [AgentTabGroups.Slot: Task<Void, Never>]
 
-    public nonisolated init() {}
+    /// Made where `TabAgentMarks` is, off the main actor too; it holds nothing yet.
+    public nonisolated init() {
+        groups = [:]
+        pending = [:]
+    }
 }
 
 /// The words of agent tab groups. Keys live in Resources/AgentTabGroups.xcstrings.
