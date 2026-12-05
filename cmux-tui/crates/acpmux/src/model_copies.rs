@@ -19,13 +19,30 @@
 //! - An image that cannot be copied (another type, a bad or interlaced PNG, no room) keeps only its
 //!   link, as before. That is never a refusal.
 //!
-//! JPEG and WebP copies come in a follow-up that adds their decoders.
+//!
+//! An image sent inline (the composer's pasted or dropped picture, at its full size, since a
+//! browser canvas scale is not gamma-correct) is fitted the same way ([`fit_inline`]): a PNG or JPEG past the
+//! model's edge or bytes is replaced in place by its copy scaled in linear light. That reads no
+//! file, so it is done for every turn, a remote device's too. A link to an upload of the chat
+//! written as a `file://` URI (the composer's link to a picture's original) gets a copy as a
+//! resolved upload link does, unless the image block right before it is that picture already.
+//!
+//! WebP copies, and copies of JPEG uploads (whose EXIF orientation the copy must apply), come in
+//! a follow-up.
 
 use crate::hub::file_uploads;
 use base64::Engine;
+use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+
+/// The `initialize` feature of a daemon that fits a prompt's inline images to the model
+/// ([`fit_inline`]) and cleans their metadata (`image_privacy.rs`): a client sends a pasted PNG or
+/// JPEG as its own file only to one that lists it, and scales it itself for any other
+/// (webviews `composer/imageWork.ts`). This daemon fits a prompt for a peer that does not list
+/// it before forwarding it there (`server/peer_forward.rs`).
+pub const FEATURE: &str = "fitsImages";
 
 /// The `tEXt` chunk every copy carries (keyword, NUL, text), by which [`scrub_logged`] knows
 /// its base64 in any shape a harness's line puts it.
@@ -75,6 +92,87 @@ pub async fn add(session: &str, family: Option<&str>, blocks: &[Value]) -> Vec<V
         .unwrap_or(fallback)
 }
 
+/// `blocks` with each inline PNG or JPEG image past what the model of `family` takes (its long
+/// edge or its bytes, [`limits`]) replaced by its copy scaled in linear light, as a PNG, in the
+/// same place (module docs). Reads no file. Never fails: an image that cannot be decoded stays as
+/// it was.
+pub async fn fit_inline(family: Option<&str>, blocks: &[Value]) -> Vec<Value> {
+    let limits = limits(family);
+    if !blocks.iter().any(|b| inline_image(b).is_some()) {
+        return blocks.to_vec();
+    }
+    let (owned, fallback) = (blocks.to_vec(), blocks.to_vec());
+    tokio::task::spawn_blocking(move || fit_inline_blocking(limits, owned))
+        .await
+        .unwrap_or(fallback)
+}
+
+/// The params a request forwarded to `peer` carries: `params` (`{}` for none), with a prompt's
+/// images fitted when the peer is on an older build. Such a peer writes a prompt's images to its
+/// agent as they come, and the composer's full-size picture would pass the model's limits; its
+/// agent family is not known here, so Claude's limits, the strictest, apply ([`FEATURE`]).
+pub async fn peer_params(peer: &crate::peer::Peer, m: &str, params: &Value) -> Value {
+    let mut p = if params.is_null() { json!({}) } else { params.clone() };
+    if m == crate::rpc::method::SESSION_PROMPT
+        && !peer.lists(FEATURE)
+        && let Some(blocks) = p.get_mut("prompt").and_then(Value::as_array_mut)
+    {
+        *blocks = fit_inline(None, blocks).await;
+    }
+    p
+}
+
+/// [`fit_inline`], blocking.
+pub fn fit_inline_blocking(limits: Limits, mut blocks: Vec<Value>) -> Vec<Value> {
+    for block in &mut blocks {
+        let Some(data) = inline_image(block) else { continue };
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) else { continue };
+        let Some((copy, _, _)) = fitted(&bytes, limits) else { continue };
+        let data = base64::engine::general_purpose::STANDARD.encode(&copy);
+        block.set_path(&["data"], json!(data));
+        block.set_path(&["mimeType"], json!("image/png"));
+    }
+    blocks
+}
+
+/// The base64 of `block` when it is an inline image.
+fn inline_image(block: &Value) -> Option<&str> {
+    if block.get("type").and_then(Value::as_str) != Some("image") {
+        return None;
+    }
+    block.get("data").and_then(Value::as_str).filter(|d| !d.is_empty())
+}
+
+/// The copy of PNG or JPEG `bytes` that fits `limits` (an encoded PNG and its size, upright as its
+/// EXIF orientation says), or None when it already fits and is upright (or is not one of those,
+/// or cannot be decoded). A turned picture is always copied: a model may not read the tag.
+pub fn fitted(bytes: &[u8], limits: Limits) -> Option<(Vec<u8>, u32, u32)> {
+    let jpeg = match crate::hub::prompt_images::sniffed_type(bytes)? {
+        "image/png" => false,
+        "image/jpeg" => true,
+        _ => return None,
+    };
+    let (w, h) = if jpeg { jpeg_size(bytes)? } else { png_size(bytes)? };
+    let turn = crate::image_privacy::orientation(bytes);
+    if w.max(h) <= limits.max_edge && bytes.len() <= limits.max_bytes && turn == 1 {
+        return None;
+    }
+    let mut edge = limits.max_edge;
+    // A copy past `max_bytes` is made again, smaller, a few times.
+    for _ in 0..6 {
+        let made = if jpeg {
+            downscale_jpeg(bytes, edge)?
+        } else {
+            downscale_oriented(std::io::Cursor::new(bytes), edge, turn)?
+        };
+        if made.0.len() <= limits.max_bytes {
+            return Some(made);
+        }
+        edge = edge.min(made.1.max(made.2)) * 3 / 4;
+    }
+    None
+}
+
 /// [`add`], blocking.
 fn add_blocking(session: &str, limits: Limits, blocks: Vec<Value>) -> Vec<Value> {
     // As `prompt_uploads::resolve` counts it: base64 images within the inline room, and the whole
@@ -89,9 +187,12 @@ fn add_blocking(session: &str, limits: Limits, blocks: Vec<Value>) -> Vec<Value>
         .sum();
     let prompt_room = crate::prompt_uploads::INLINE_PROMPT_BYTES.div_ceil(3) * 4;
     let mut left = prompt_room.saturating_sub(inline).min(room);
-    let mut out = Vec::with_capacity(blocks.len());
+    let mut out: Vec<Value> = Vec::with_capacity(blocks.len());
     for block in blocks {
-        let copy = upload_png(session, &block).and_then(|path| {
+        // The composer's link to the original of the picture it sent just before: the model has
+        // that picture already.
+        let after_image = out.last().is_some_and(|b| inline_image(b).is_some());
+        let copy = upload_png(session, &block).filter(|_| !after_image).and_then(|path| {
             // The note and the image block's own JSON are counted below, as written.
             let budget = limits.max_bytes.min(left.saturating_sub(4 << 10) / 4 * 3);
             // No room for even a small copy: the rest keep only their links.
@@ -142,20 +243,63 @@ fn is_copy(s: &str) -> bool {
     head.get(33 + 4..33 + 8) == Some(b"tEXt") && head.get(41..41 + MARK.len()) == Some(MARK)
 }
 
-/// The path of the PNG `block` links to, when it is a finished upload of chat `session` that
-/// `prompt_uploads::resolve` put as a link (not inline).
+/// The path of the PNG or JPEG `block` links to, when it is a finished upload of chat `session`
+/// that `prompt_uploads::resolve` put as a link (not inline), or a link the composer wrote itself
+/// (`file://` and the upload's path, no type); either by the file's first bytes.
 fn upload_png(session: &str, block: &Value) -> Option<PathBuf> {
-    if block.get("type").and_then(Value::as_str) != Some("resource_link")
-        || block.get("mimeType").and_then(Value::as_str) != Some("image/png")
-    {
+    if block.get("type").and_then(Value::as_str) != Some("resource_link") {
         return None;
     }
-    let path = PathBuf::from(block.pointer("/_meta/acpmux/uploadPath")?.as_str()?);
+    let mime = block.get("mimeType").and_then(Value::as_str);
+    let copied = |m: &str| m == "image/png" || m == "image/jpeg";
+    let resolved = block.pointer("/_meta/acpmux/uploadPath").and_then(Value::as_str);
+    let path = match resolved {
+        Some(path) if mime.is_some_and(copied) => PathBuf::from(path),
+        Some(_) => return None,
+        None if mime.is_none_or(copied) => {
+            file_uri_path(block.get("uri").and_then(Value::as_str)?)?
+        }
+        None => return None,
+    };
     let chat = file_uploads::session_dir(session)?;
     // `<uploads>/<chat>/<upload id>/<name>`, and nothing else.
     let ok = file_uploads::is_upload(&path)
         && path.parent().and_then(Path::parent) == Some(chat.as_path());
-    ok.then_some(path)
+    if !ok {
+        return None;
+    }
+    // What the file is by its first bytes, whatever the link says.
+    let mut head = [0u8; 8];
+    let mut file = file_uploads::open_finished(&path).ok()?;
+    std::io::Read::read_exact(&mut file, &mut head).ok()?;
+    crate::hub::prompt_images::sniffed_type(&head).is_some_and(copied).then_some(path)
+}
+
+/// How much of an upload is read for its EXIF orientation: a PNG's `eXIf` comes before its
+/// pixels, a JPEG's APP1 within its first segments.
+const ORIENTATION_HEAD: u64 = 1 << 20;
+
+/// The path of a `file://` URI whose segments are percent-encoded (the composer's
+/// `attachments.ts` `fileUri`). None for any other URI, or one that does not decode to UTF-8.
+fn file_uri_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let raw = rest.as_bytes();
+    let mut out = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    while let Some(&byte) = raw.get(at) {
+        if byte == b'%' {
+            let hex = std::str::from_utf8(raw.get(at + 1..at + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            at += 3;
+        } else {
+            out.push(byte);
+            at += 1;
+        }
+    }
+    Some(PathBuf::from(String::from_utf8(out).ok()?))
 }
 
 /// The copy of the PNG at `path` scaled to fit `max_edge` and `max_bytes` (an encoded PNG and its
@@ -169,8 +313,19 @@ fn copy_of(path: &Path, max_edge: u32, max_bytes: usize) -> Option<(Vec<u8>, u32
         let made = match std::fs::read(&saved) {
             Ok(bytes) => png_size(&bytes).map(|(w, h)| (bytes, w, h)),
             Err(_) => {
-                let file = file_uploads::open_finished(path).ok()?;
-                let made = downscale(BufReader::new(file), edge)?;
+                use std::io::Read as _;
+                let mut head = Vec::new();
+                let mut file = file_uploads::open_finished(path).ok()?;
+                (&mut file).take(ORIENTATION_HEAD).read_to_end(&mut head).ok()?;
+                let made = if crate::hub::prompt_images::sniffed_type(&head) == Some("image/jpeg") {
+                    // A JPEG decodes whole (`downscale_jpeg`), within `MAX_SOURCE_PIXELS`.
+                    file.read_to_end(&mut head).ok()?;
+                    downscale_jpeg(&head, edge)?
+                } else {
+                    let turn = crate::image_privacy::orientation(&head);
+                    let file = file_uploads::open_finished(path).ok()?;
+                    downscale_oriented(BufReader::new(file), edge, turn)?
+                };
                 save(&saved, &made.0);
                 Some(made)
             }
@@ -210,16 +365,30 @@ fn copyable(w: u32, h: u32) -> bool {
 /// it has alpha).
 /// None for a PNG that is not valid or is interlaced (its rows come in passes).
 pub fn downscale(input: impl std::io::Read, max_edge: u32) -> Option<(Vec<u8>, u32, u32)> {
-    scale(input, max_edge, true)
+    scale(input, max_edge, true, 1)
 }
 
 /// [`downscale`] without the [`MARK`] chunk, for a PNG that is not a model copy (a session's
 /// icon, `cli/icon_fit.rs`).
 pub fn downscale_unmarked(input: impl std::io::Read, max_edge: u32) -> Option<(Vec<u8>, u32, u32)> {
-    scale(input, max_edge, false)
+    scale(input, max_edge, false, 1)
 }
 
-fn scale(input: impl std::io::Read, max_edge: u32, mark: bool) -> Option<(Vec<u8>, u32, u32)> {
+/// [`downscale`], the copy turned upright by EXIF orientation `turn`.
+fn downscale_oriented(
+    input: impl std::io::Read,
+    max_edge: u32,
+    turn: u16,
+) -> Option<(Vec<u8>, u32, u32)> {
+    scale(input, max_edge, true, turn)
+}
+
+fn scale(
+    input: impl std::io::Read,
+    max_edge: u32,
+    mark: bool,
+    turn: u16,
+) -> Option<(Vec<u8>, u32, u32)> {
     let mut decoder = png::Decoder::new(input);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     // Only one row is held; the default 64 MiB limit is for the whole frame.
@@ -253,7 +422,63 @@ fn scale(input: impl std::io::Read, max_edge: u32, mark: bool) -> Option<(Vec<u8
             _ => [0; 4],
         }));
     }
-    let pixels = scaler.finish();
+    encode(scaler.finish(), out_w, out_h, alpha, turn, mark)
+}
+
+/// A JPEG's width and height from its frame header.
+fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut decoder = zune_jpeg::JpegDecoder::new(zune_core::bytestream::ZCursor::new(bytes));
+    decoder.decode_headers().ok()?;
+    let info = decoder.info()?;
+    Some((u32::from(info.width), u32::from(info.height)))
+}
+
+/// The JPEG `bytes` scaled down (never up) so its long edge is at most `max_edge`, by area
+/// averaging in linear light, encoded as an 8-bit RGB PNG ([`downscale`]). The frame is decoded
+/// whole (zune-jpeg has no row reader): at most [`MAX_SOURCE_PIXELS`] of RGB. None for a JPEG
+/// that does not decode.
+pub fn downscale_jpeg(bytes: &[u8], max_edge: u32) -> Option<(Vec<u8>, u32, u32)> {
+    let (w, h) = jpeg_size(bytes)?;
+    if !copyable(w, h) {
+        return None;
+    }
+    let options = zune_core::options::DecoderOptions::default()
+        .jpeg_set_out_colorspace(zune_core::colorspace::ColorSpace::RGB)
+        .set_max_width(1 << 16)
+        .set_max_height(1 << 16);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(
+        zune_core::bytestream::ZCursor::new(bytes),
+        options,
+    );
+    let rgb = decoder.decode().ok()?;
+    let row = w as usize * 3;
+    if rgb.len() < row * h as usize {
+        return None;
+    }
+    let (out_w, out_h) = cmux_image_linear::fit(w, h, max_edge);
+    let mut scaler = cmux_image_linear::Downscaler::new(w, h, out_w, out_h, false);
+    for line in rgb.chunks_exact(row).take(h as usize) {
+        scaler.push_row(line.chunks_exact(3).map(|p| match *p {
+            [r, g, b] => [r, g, b, 255],
+            _ => [0, 0, 0, 255],
+        }));
+    }
+    encode(scaler.finish(), out_w, out_h, false, crate::image_privacy::orientation(bytes), true)
+}
+
+/// `pixels` (RGB, or RGBA with `alpha`), turned upright by EXIF orientation `turn`, as an 8-bit
+/// PNG, carrying [`MARK`] with `mark`.
+fn encode(
+    pixels: Vec<u8>,
+    out_w: u32,
+    out_h: u32,
+    alpha: bool,
+    turn: u16,
+    mark: bool,
+) -> Option<(Vec<u8>, u32, u32)> {
+    // Upright, as the EXIF orientation says the picture is seen (`image_privacy::orient`).
+    let (pixels, out_w, out_h) =
+        crate::image_privacy::orient(pixels, out_w, out_h, if alpha { 4 } else { 3 }, turn);
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, out_w, out_h);
     encoder.set_color(if alpha { png::ColorType::Rgba } else { png::ColorType::Rgb });
@@ -270,4 +495,4 @@ fn scale(input: impl std::io::Read, max_edge: u32, mark: bool) -> Option<(Vec<u8
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "model_copies_tests.rs"]
-mod tests;
+pub(crate) mod tests;

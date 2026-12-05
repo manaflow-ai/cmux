@@ -682,6 +682,9 @@ ip_network = "0.4"
 smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-cubic", "socket-tcp-bbr", "async"] }
 png = "0.17"
 jpeg-encoder = "0.6"
+# Model-sized copies of pasted JPEGs (acpmux src/model_copies.rs). Pure Rust, decode only.
+zune-jpeg = "0.5"
+zune-core = "0.5"
 libc = "0.2"
 # One poller for every idle terminal-host link (cmux-tui-core surface/idle_links.rs); tokio
 # already links mio with these features.

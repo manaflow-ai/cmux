@@ -63,6 +63,9 @@ export type AttachmentIntakeOptions = {
   place?(chips: readonly PendingAttachment[], kind?: DroppedKind): void;
   /// The agent takes images (`promptCapabilities.image`); false refuses one with a note.
   allowImages: boolean;
+  /// The daemon cleans and fits a prompt's pictures (snapshot `daemonFitsImages`): a pasted PNG or
+  /// JPEG goes as it is (imageWork.ts); otherwise the page fits it.
+  daemonFitsImages?: boolean;
   /// Whether a paste on `target` is this composer's (undefined: not). `uploads` false keeps files
   /// for the next prompt, uploading nothing (a chat's shell mode).
   pasteTarget(target: Node): { uploads: boolean } | undefined;
@@ -671,6 +674,7 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         settled,
         {
           allowImages: current.allowImages,
+          ...(current.daemonFitsImages ? { daemonFitsImages: true } : {}),
           deduplicateImages: lookup && (kind === "paste" || kind === "drop"),
           ...(dropped && paths ? { localPaths: (batch: File[]) => paths(dropped, batch, gestureAt) } : {}),
           ...(uploads && current.upload ? { upload: current.upload } : {}),

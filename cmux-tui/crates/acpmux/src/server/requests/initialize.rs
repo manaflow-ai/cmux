@@ -241,6 +241,7 @@ const FEATURES: &[&str] = &[
     crate::peer::HANDSHAKE_PIPELINE_FEATURE,
     crate::peer_states::STATE_EVENTS_FEATURE,
     crate::prompt_uploads::FEATURE,
+    crate::model_copies::FEATURE,
     crate::request_cancel::FEATURE,
     crate::sender_token::FEATURE,
     super::super::bg_rearm::FEATURE,

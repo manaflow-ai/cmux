@@ -1,7 +1,7 @@
 /// Dropped files go to session storage and are linked from the prompt (composer/intakeFiles.ts).
 /// Images go as a metadata-free ACP image block preview plus their original session path.
 /// Older persisted drafts' document/text chips stay readable.
-import { base64 } from "./composer/imageWork";
+import { base64, type PrepareOptions } from "./composer/imageWork";
 import type { localDraftShape, LocalDraftShape } from "./composer/draftMediaShape";
 import type { DictationRecording } from "./dictationText";
 import {
@@ -386,6 +386,8 @@ export async function readAttachment(
   file: File,
   allowImages: boolean,
   id: string = crypto.randomUUID(),
+  /// What the connected daemon does with a picture (composer/imageWork.ts).
+  prepare: PrepareOptions = {},
 ): Promise<ComposerAttachment | AttachmentError> {
   const name = file.name || "file";
   if (isPdf(file)) {
@@ -404,11 +406,11 @@ export async function readAttachment(
   if (IMAGE_TYPES.has(file.type)) {
     if (!allowImages) return { name, reason: "imagesUnsupported" };
     // An undecodable picture goes as a file.
-    return (await imageChip(file, id, name)) ?? { name, reason: "unsupported" };
+    return (await imageChip(file, id, name, prepare)) ?? { name, reason: "unsupported" };
   }
   if (CONVERTIBLE_TYPES.has(file.type) || (!file.type && CONVERTIBLE_NAME.test(name))) {
     if (!allowImages) return { name, reason: "imagesUnsupported" };
-    return (await imageChip(file, id, name)) ?? { name, reason: "unsupported" };
+    return (await imageChip(file, id, name, prepare)) ?? { name, reason: "unsupported" };
   }
   if (file.size > MAX_TEXT_BYTES) return { name, reason: "tooLarge" };
   const text = decodeText(new Uint8Array(await file.arrayBuffer()));
@@ -416,9 +418,15 @@ export async function readAttachment(
   return { id, kind: "text", name, mimeType: file.type || "text/plain", size: file.size, text };
 }
 
-/// An image's chip: metadata-free preview made off the main thread (composer/imagePool.ts), thumbnail kept. Undefined if undecodable.
-async function imageChip(file: File, id: string, name: string): Promise<ComposerAttachment | undefined> {
-  const prepared = await prepareImageOffThread(file);
+/// An image's chip: its preview for the connected daemon (`prepare`), made off the main thread
+/// (composer/imagePool.ts), thumbnail kept. Undefined if undecodable.
+async function imageChip(
+  file: File,
+  id: string,
+  name: string,
+  prepare: PrepareOptions,
+): Promise<ComposerAttachment | undefined> {
+  const prepared = await prepareImageOffThread(file, prepare);
   if (!prepared) return undefined;
   if (prepared.thumb) {
     keepThumb(id, prepared.thumb);

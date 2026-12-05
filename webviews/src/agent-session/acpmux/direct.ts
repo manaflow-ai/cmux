@@ -1085,6 +1085,10 @@ const MEMORY_INBOX_CAPABILITY = "memory-inbox-v1";
 const PROMPT_COACH_CAPABILITY = "prompt-coach-v1";
 /// Remote (Cloud, SSH) machine opens side chats itself (`_acpmux/side_chat`).
 const SIDE_CHAT_FEATURE = "side_chat";
+/// The feature of an acpmux that removes a prompt's picture metadata and fits it to the model in
+/// linear light (cmux-tui acpmux `model_copies::FEATURE`): the composer then sends a pasted PNG or
+/// JPEG as its own file (composer/imageWork.ts); to any other it fits the picture itself.
+export const FITS_IMAGES_FEATURE = "fitsImages";
 /// `requestId` retries get the first fork (hub/fork_request.rs, #50084); old ones refuse.
 const FORK_REQUEST_FEATURE = "forkRequestId";
 const SECRET_GONE = ["no secret request with that id", "the agent stopped waiting"];
@@ -12409,6 +12413,7 @@ export class AcpmuxDirectClient {
       canFork: this.canFork,
       ...(this.canFork && this.capabilities?.has(SUBAGENT_FORK_CAPABILITY) ? { canForkSubagent: true as const } : {}),
       ...(this.features.has(SIDE_CHAT_FEATURE) ? { sideChatOnMachine: true as const } : {}),
+      ...(this.features.has(FITS_IMAGES_FEATURE) ? { daemonFitsImages: true as const } : {}),
       canHandoff: this.handoffSupported,
       handoff: this.handoff.state,
       permissionGroups: this.permissions.state,
