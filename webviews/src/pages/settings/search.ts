@@ -223,10 +223,19 @@ type ValueSearchEntry = {
 const staticFieldsCache = new WeakMap<SchemaRow, StaticSearchFields>();
 const valueEntryCache = new WeakMap<SchemaRow, ValueSearchEntry>();
 
+let textBuilds = 0;
+
+/** How many times a row's search text (its own fields or its value's) was built, not found in the
+ * caches: a search key should build none (searchPrepared.test). */
+export function searchTextBuilds(): number {
+  return textBuilds;
+}
+
 function staticSearchFields(row: SchemaRow): StaticSearchFields {
   const activeLocale = locale();
   const cached = staticFieldsCache.get(row);
   if (cached?.locale === activeLocale) return cached;
+  textBuilds += 1;
   const isEnglish = activeLocale === "en";
   const displayRaw = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
   const titleParts = [displayRaw, text(row.title), row.title.text, PHASE1_TITLES[row.key] ?? ""].filter(Boolean);
@@ -273,6 +282,7 @@ function valueEntry(row: SchemaRow, value: unknown, context: SearchTextContext):
   ) {
     return cached;
   }
+  textBuilds += 1;
   const valueLower = valueText(row, value).toLowerCase();
   const entry: ValueSearchEntry = {
     locale: activeLocale,
