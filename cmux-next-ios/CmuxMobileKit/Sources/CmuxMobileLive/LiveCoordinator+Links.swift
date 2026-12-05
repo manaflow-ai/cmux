@@ -32,6 +32,8 @@ extension LiveCoordinator {
                 self.incidents.dropped(macID: session.macID, reason: reason)
             case .dialFailed(let reason):
                 self.incidents.dialFailed(macID: session.macID, reason: reason)
+            case .kept:
+                self.linkKept(session)
             }
         }
         session.link.endpoint = { [weak self] macID in
@@ -1326,6 +1328,11 @@ extension LiveCoordinator {
             store.handleMacData(.failed("Signed out"), macID: macID)
             store.macConnection[macID] = .failed("Signed out")
         case .connecting:
+            // A redial of a Mac this phone was linked to keeps the list as it was, live and not
+            // dimmed, for the banner's grace, as the header line does (`reconnectQuietLeft`): the
+            // redial or the link kept beside it is back well within it. When it ends with the link
+            // still down, `redialQuietEnded` says it.
+            guard reconnectQuietLeft(session, now: instants.now()) == .zero else { return }
             if store.macData[macID]?.source == .live { store.handleMacData(.disconnected(at: Date()), macID: macID) }
             store.handleMacData(.connecting, macID: macID)
             if store.macConnection[macID] == nil || store.macConnection[macID] == .connected {
@@ -1334,11 +1341,28 @@ extension LiveCoordinator {
         case .connected:
             store.macConnection[macID] = .connected
             endOfflineHold(macID)
+            // Every Mac's, not only the focused one's (`updateBanner`): its redial's grace needs it.
+            connectedMacIDs.insert(macID)
         case .waiting:
+            guard reconnectQuietLeft(session, now: instants.now()) == .zero else { return }
+            // Last-known now, if the grace above kept it live (else `.connecting` already did).
+            if store.macData[macID]?.source == .live { store.handleMacData(.disconnected(at: Date()), macID: macID) }
             holdOffline(macID)
             store.macConnection[macID] = .failed("Offline")
         }
         scheduleSnapshotSave()
+    }
+
+    /// The link kept beside a redial answered first and is the link again (``LinkController/LinkSignal/kept``):
+    /// its channels never closed, so a list it served that went last-known meanwhile (the redial
+    /// outlasted the grace) is its live list again. Before, it read "Updating…", dimmed, until the
+    /// Mac's next change (ios-link-stability soak, 2026-12-05: three minutes after a return).
+    func linkKept(_ session: MacSession) {
+        let macID = session.macID
+        guard sessions[macID] === session, let link = session.currentLink, session.servedLink === link,
+              session.workspaces.daemon != nil, !session.workspacesLost,
+              let data = store.macData[macID], case .cache = data.source else { return }
+        store.handleMacData(.received(count: data.count), macID: macID)
     }
 
     /// A Mac's terminal tabs say it is offline once its link has been down
@@ -1347,11 +1371,7 @@ extension LiveCoordinator {
     private func updateTerminalsOffline(_ session: MacSession) {
         let phase = session.link.phase
         let now = instants.now()
-        if phase.isConnected || phase == .idle {
-            session.linkDownSince = nil
-        } else if session.linkDownSince == nil {
-            session.linkDownSince = now
-        }
+        noteLinkDown(session, now: now)
         let down = session.linkDownSince.map { now - $0 } ?? .zero
         // A closed (idle) link cannot reattach: its terminals say so until it opens again.
         // Not while the team is still starting (a cold launch before its first list):
@@ -1396,7 +1416,23 @@ extension LiveCoordinator {
         guard let next else { return }
         linkStatusTask = Task { [weak self, clock] in
             do { try await clock.sleep(for: next) } catch { return }
-            self?.updateLinkStatus()
+            self?.redialQuietEnded()
+        }
+    }
+
+    /// A redial's grace ended: a Mac still redialing has its list and header line say so now.
+    private func redialQuietEnded() {
+        for session in sessions.values where session.link.phase.isRedialing { updateMacState(session) }
+        updateLinkStatus()
+    }
+
+    /// When the link went down: nil while it is up or closed, else the first look that saw it down.
+    private func noteLinkDown(_ session: MacSession, now: ContinuousClock.Instant) {
+        let phase = session.link.phase
+        if phase.isConnected || phase == .idle {
+            session.linkDownSince = nil
+        } else if session.linkDownSince == nil {
+            session.linkDownSince = now
         }
     }
 
@@ -1438,6 +1474,8 @@ extension LiveCoordinator {
     }
 
     func phaseChanged(_ session: MacSession) {
+        // First: the list's and the header's redial grace count from it.
+        noteLinkDown(session, now: instants.now())
         updateDiagnostics(session)
         updateMacState(session)
         workspacesLinkBack(session)
