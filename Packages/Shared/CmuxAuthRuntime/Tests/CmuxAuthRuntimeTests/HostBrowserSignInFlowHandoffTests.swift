@@ -48,6 +48,7 @@ import Testing
         harness.flow.beginSignIn()
         await Task.yield()
 
+        // A second Sign In reuses the waiting attempt and shows its page again (cmux#68064).
         #expect(harness.factory.sessions.count == 1)
         #expect(harness.openedURLs.count == 2)
         #expect(harness.openedURLs.last == harness.openedURLs.first)

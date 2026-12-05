@@ -468,7 +468,8 @@ pub fn launch_sign_in(build: &Build, environment: &BTreeMap<String, String>) -> 
 /// The session a launch adopts into its own token store: only when that store holds no session
 /// (a session already stored is kept and this one is never written), and before anything reads it.
 /// A signed NEXT DEV launch on a selected backend keeps its session under a per-launch namespace, so
-/// the probe's launch always starts empty. A sign-out revokes it like any session of this app's.
+/// the probe's launch always starts empty. The session is a copy its minter owns: a sign-out forgets it
+/// here and never revokes it on the server (CloudAuth.launchSessionStore), so the minter revokes its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchSession {

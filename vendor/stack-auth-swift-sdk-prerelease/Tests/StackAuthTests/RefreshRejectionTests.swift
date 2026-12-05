@@ -21,11 +21,16 @@ struct RefreshRejectionTests {
         #expect(APIClient.refreshRejectionRevokesSession(statusCode: 401, body: body(["code": "REFRESH_TOKEN_NOT_FOUND_OR_EXPIRED", "error": "Refresh token not found for this project, or the session has expired/been revoked."])))
     }
 
-    @Test("a 400 or 401 with no readable reason still revokes, as before")
-    func unexplainedRejectionsRevoke() {
-        #expect(APIClient.refreshRejectionRevokesSession(statusCode: 400, body: Data()))
-        #expect(APIClient.refreshRejectionRevokesSession(statusCode: 401, body: Data("<html>nope</html>".utf8)))
+    @Test("an unknown OAuth error from Stack still revokes")
+    func unknownStackErrorsRevoke() {
         #expect(APIClient.refreshRejectionRevokesSession(statusCode: 400, body: body(["error": "something_new"])))
+    }
+
+    @Test("a 400 or 401 that is not Stack's JSON (a proxy's page, an empty body) keeps the session")
+    func nonJSONRejectionsKeepTheSession() {
+        #expect(!APIClient.refreshRejectionRevokesSession(statusCode: 400, body: Data()))
+        #expect(!APIClient.refreshRejectionRevokesSession(statusCode: 401, body: Data("<html>nope</html>".utf8)))
+        #expect(!APIClient.refreshRejectionRevokesSession(statusCode: 401, body: Data("Bad Gateway".utf8)))
     }
 
     @Test("an answer that blames the request or the client keeps the session")
@@ -37,6 +42,15 @@ struct RefreshRejectionTests {
         for code in ["INVALID_OAUTH_CLIENT_ID_OR_SECRET", "PROJECT_NOT_FOUND", "INVALID_PUBLISHABLE_CLIENT_KEY", "CURRENT_PROJECT_NOT_FOUND"] {
             #expect(!APIClient.refreshRejectionRevokesSession(statusCode: 401, body: body(["code": code, "error": "x"])), "\(code)")
         }
+    }
+
+    @Test("a request Stack could not read (a lost body, a wrong schema) keeps the session")
+    func malformedRequestsKeepTheSession() {
+        for code in ["SCHEMA_ERROR", "BODY_PARSING_ERROR", "ALL_OVERLOADS_FAILED", "INVALID_CONTENT_TYPE", "INVALID_ACCESS_TYPE", "ACCESS_TYPE_REQUIRED"] {
+            #expect(!APIClient.refreshRejectionRevokesSession(statusCode: 400, body: body(["code": code, "error": "Request validation failed"])), "\(code)")
+        }
+        // A refresh-token code still revokes, whatever else the answer says.
+        #expect(APIClient.refreshRejectionRevokesSession(statusCode: 401, body: body(["code": "REFRESH_TOKEN_NOT_FOUND_OR_EXPIRED", "error": "x"])))
     }
 
     @Test("other statuses never revoke")
