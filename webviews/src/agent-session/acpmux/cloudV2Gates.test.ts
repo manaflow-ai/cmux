@@ -121,13 +121,20 @@ test("a size the plan lacks: the card names the size and the plan with it, and R
   const answer = (await refused.run({ task: "fix it", home: true, size: "xl" } as CloudStart))!;
   expect(answer.ok).toBe(false);
   if (answer.ok) return;
-  expect(cloudSizeLocked(answer.details)).toEqual({ needed: "xl", allowed: "md", upgradePlan: "next_pro" });
+  expect(cloudSizeLocked(answer.details)).toEqual({
+    needed: "xl",
+    allowed: "md",
+    upgradePlan: "next_pro",
+    picked: true,
+  });
   const card = cloudStartEnded(cloudStartBegun("k", "fix it", undefined), "k", answer)!;
   expect(card).toMatchObject({
     state: "failed",
     code: "cloud_size_locked",
     retryable: true,
     sizeLocked: { needed: "xl", allowed: "md", upgradePlan: "next_pro" },
+    // The person picked the size and has no folder: nothing here is "this folder".
+    message: "Your plan does not include machines with 16 vCPU and 32 GB memory.",
   });
 });
 

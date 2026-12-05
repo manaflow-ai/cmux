@@ -8,6 +8,7 @@ const { renderCard } = await import("./testing");
 const { SettingRow } = await import("./components/SettingRow");
 const { rowsByKey, hostRowsByKey } = await import("./schema");
 const { cloudV1Only } = await import("./cloudBackendGates");
+const { filterRows } = await import("./search");
 
 test("the rows only the first Cloud read are named; the ones Cloud honours are not", () => {
   for (const key of ["cloud.defaultImage", "cloud.turnCheckpoints", "cloud.addFolderLive", "cloud.autoCloud"])
@@ -30,4 +31,14 @@ test("a first-Cloud-only row is never drawn; a shared row is", async () => {
   const kept = await renderCard(<SettingRow row={shared!} />);
   expect(kept.container.textContent).not.toBe("");
   kept.unmount();
+});
+
+test("search never offers a row only the first Cloud read", () => {
+  const found = (query: string) =>
+    filterRows({ query, valueOf: () => undefined }).flatMap((group) => group.rows.map((row) => row.key));
+  expect(found("checkpoints")).not.toContain("cloud.turnCheckpoints");
+  expect(found("auto-place")).not.toContain("cloud.autoCloud");
+  for (const key of found("cloud")) expect(cloudV1Only(key)).toBe(false);
+  // A row Cloud honours is still found.
+  expect(found("github login")).toContain("cloud.useMyGitHubLogin");
 });
