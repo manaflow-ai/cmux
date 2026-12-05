@@ -152,9 +152,6 @@
   "cmux_tui::cli::device_login": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/device_login_tests.rs::seeded_secrets_ride_only_in_their_headers"
   },
-  "cmux_tui::cli::feedback": {
-   "test": "cmux-tui/crates/cmux-tui/src/cli/feedback_seeded_tests.rs::seeded_report_words_ride_only_in_the_body_and_home_never_leaves"
-  },
   "cmux_tui::cli::ext::share": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/ext/tests.rs::search_sends_the_github_token_only_in_authorization"
   },

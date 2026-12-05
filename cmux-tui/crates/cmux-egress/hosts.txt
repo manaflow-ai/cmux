@@ -374,10 +374,10 @@ cmux-staging.vercel.app
 # when: when you share a screen between your devices
 # off: don't share a screen
 cmux-vnc-signal.debussy.workers.dev
-# cmux's website and API: sign-in callback, hang reports (when telemetry is on), feedback you send, billing, docs and deep links
-# sends: sign-in callbacks, billing and docs requests; hang reports only with telemetry on; a feedback report only after you confirm it
-# when: when you sign in, open billing or docs; hang reports when they happen; feedback when you run `cmux feedback` and say yes
-# off: `app.sendAnonymousTelemetry` off (the default) stops hang reports; feedback is sent only when you send it
+# cmux's website and API: sign-in callback, hang reports (when telemetry is on), billing, docs and deep links
+# sends: sign-in callbacks, billing and docs requests; hang reports only with telemetry on
+# when: when you sign in, open billing or docs; hang reports when they happen
+# off: `app.sendAnonymousTelemetry` off (the default) stops hang reports
 cmux.com
 # cmux Cloud host name check; machine and preview URLs under it
 # sends: your cmux account token and the Cloud requests you make

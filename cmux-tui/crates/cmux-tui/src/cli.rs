@@ -69,10 +69,7 @@ mod cloud_host_call;
 mod device_login;
 mod engine_verbs;
 #[cfg(unix)]
-mod feedback;
-#[cfg(unix)]
 mod fs_stranded;
-mod own_help_scopes;
 #[cfg(unix)]
 mod share_requests;
 // `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
@@ -704,7 +701,37 @@ pub(crate) fn rewrite_deprecated_server_lifecycle(args: &mut Vec<String>) {
     }
 }
 
-pub(crate) use own_help_scopes::OWN_HELP_SCOPES;
+/// Scopes that print their own help (`cmux agents --help`) but route before
+/// the parser whose `help <scope>` knows only its own scopes, so `cmux help
+/// agents` answered "unknown resource scope".
+pub(crate) const OWN_HELP_SCOPES: &[&str] = &[
+    "agents",
+    "chats",
+    "board",
+    "care",
+    "harness",
+    "remote",
+    "script",
+    "host",
+    "github",
+    "avatar",
+    "chief",
+    "setup",
+    "device",
+    "workflow",
+    "remote-host",
+    "computer-use",
+    "chat",
+    "vm",
+    "env",
+    "customize",
+    "agent-config",
+    "move",
+    "teleport",
+    "evacuate",
+    "video",
+    "usage",
+];
 
 /// Rewrites `cmux help <scope>` to the scope's own help (`cmux <scope>
 /// --help`; `cmux device help`, the one spelling `device` answers) for a
@@ -1193,7 +1220,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| mcp_servers::run_if_requested(args))
         .or_else(|| automation::run_if_requested(args))
         .or_else(|| billing::run_if_requested(args))
-        .or_else(|| feedback::run_if_requested(args))
         .or_else(|| api_tokens::run_if_requested(args))
         .or_else(|| auth_token::run_if_requested(args))
         .or_else(|| auth_token::whoami_if_requested(args))
