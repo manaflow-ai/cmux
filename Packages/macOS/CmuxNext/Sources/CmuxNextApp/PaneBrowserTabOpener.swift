@@ -266,7 +266,9 @@ extension PaneBrowserTabOpener {
             command.intendNow(on: controller.daemon) { try await cache.browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice) }
         }
         let keys = services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, tab: pending.tab, typesIntoTab: false)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         controller.selectWhenReported(surface: pending.surface)
+        CATransaction.commit()
         if focusesAddressBar { controller.workspace?.expectFocus(on: pending.surface, target: .addressBar, generation: intent) } // not after the reply, a round trip later
         services.registry.track(Task {
             var landed = false
