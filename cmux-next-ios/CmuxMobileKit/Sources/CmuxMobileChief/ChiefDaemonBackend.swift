@@ -160,9 +160,10 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         private var attachmentBytes: [String: Data] = [:]
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
-        /// The newest page read when the session connects: a Mac page, the most either newest-page
-        /// read after `.connected` asks for (the store's first page, 50, and ChiefHistorySync's, 100).
-        static let firstPage = ConversationStore.macPageSize
+        /// The newest page read when the session connects: a Mac page (`ConversationStore.macPageSize`,
+        /// which is main-actor isolated; a test keeps the two equal), the most either newest-page read
+        /// after `.connected` asks for (the store's first page, 50, and ChiefHistorySync's, 100).
+        static let firstPage = 100
         /// That page's messages and the `rev` it was read at. It answers each newest-page read of up to
         /// `firstPage` messages while no change came after it: the conversation is then exactly that
         /// page's state, and an older page would undo an event the store already applied.

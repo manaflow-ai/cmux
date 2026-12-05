@@ -13,8 +13,12 @@ import Testing
 /// write: the daemon answers a connection's lines in order. That page serves both newest-page reads that
 /// follow `.connected`: the store's first page (its default page size, as `ChiefSession` builds it) and
 /// ``ChiefHistorySync``'s first page (a Mac page).
-@Suite(.timeLimit(.minutes(1))) struct ChiefFirstPageTests {
-    @MainActor @Test func theStoreAndTheHistorySyncReadTheirFirstPagesFromTheOpeningWrite() async throws {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ChiefFirstPageTests {
+    @Test func theOpeningPageIsAMacPage() {
+        #expect(ChiefDaemonBackend.Core.firstPage == ConversationStore.macPageSize)
+    }
+
+    @Test func theStoreAndTheHistorySyncReadTheirFirstPagesFromTheOpeningWrite() async throws {
         let daemon = FakeDaemon()
         for n in 1...60 { daemon.queueChiefMessage("message \(n)", deliverOn: "never") }
         let channel = WriteRecordingChannel(daemon: daemon)
