@@ -379,9 +379,12 @@ struct ChatComposer: View {
         .accessibilityLabel("Add")
     }
 
-    /// The agent offers a model, a mode or an effort to pick.
+    /// The agent offers a model, a mode or an effort to pick, or a chat that has not started is
+    /// still reading them from its Mac (the picker shows it loads; Aziz, 2026-12-04: the picker
+    /// showed only after the first message).
     private var hasPicker: Bool {
-        store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty || store.effortOption?.options.isEmpty == false
+        store.newChatPickerLoading || store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
+            || store.effortOption?.options.isEmpty == false
     }
 
     /// The pill on its own row: the field is open and the text is an accessibility size.
@@ -403,6 +406,8 @@ struct ChatComposer: View {
                 pickerLabel(withEffort: true)
                 pickerLabel(withEffort: false)
             }
+            // Loading: the pill's own shape, its words a placeholder bar until the Mac answers.
+            .redacted(reason: store.newChatPickerLoading ? .placeholder : [])
             .font(.subheadline.weight(.medium))
             .foregroundStyle(.primary)
             .lineLimit(pillOwnRow ? 2 : 1)
@@ -421,9 +426,12 @@ struct ChatComposer: View {
         // Source order (model, Mode, Effort), not the reversed order of a menu opened near the
         // bottom of the screen.
         .menuOrder(.fixed)
-        .accessibilityLabel(store.currentModelName == nil && store.currentModelID == nil ? "Mode" : "Model")
-        .accessibilityValue(Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
-            .compactMap { $0 }.joined(separator: ", ")))
+        // Nothing to open until the Mac answered.
+        .disabled(store.newChatPickerLoading)
+        .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
+        .accessibilityValue(store.newChatPickerLoading ? Text("Loading")
+            : Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
+                .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
     }
 
@@ -434,7 +442,7 @@ struct ChatComposer: View {
     private func pickerLabel(withEffort: Bool) -> some View {
         let hasModel = store.currentModelName != nil || store.currentModelID != nil
         return HStack(spacing: 6) {
-            if let family = AgentSenderIcon.family(store.summary.harness),
+            if let family = AgentSenderIcon.family(store.newChatHarness ?? store.summary.harness),
                AgentBrandCatalog.spec(forAgent: family) != nil {
                 AgentBrandMark(agent: family, size: 15, style: .brand)
                     .accessibilityHidden(true)
@@ -459,8 +467,11 @@ struct ChatComposer: View {
         .fixedSize(horizontal: withEffort, vertical: false)
     }
 
-    /// The harness the chat runs ("Claude", "Codex"): the model submenu's title, as on the Mac.
-    private var harnessName: String { store.summary.harnessDisplayName }
+    /// The harness the chat runs ("Claude", "Codex"): the model submenu's title, as on the Mac. A
+    /// chat that has not started names the harness its first message starts (the tab may name none).
+    private var harnessName: String {
+        store.newChatHarness.map { AgentSessionSummary.displayName(harness: $0) } ?? store.summary.harnessDisplayName
+    }
 
     /// The harness as a submenu of its models, with the current model as the row's subtitle.
     /// With no list (only a current model reported) the submenu would be empty, so the row
