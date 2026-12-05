@@ -71,7 +71,57 @@ final class TerminalTabDockUITests: XCTestCase {
     @MainActor func testAllWaitingDark() throws { try allWaiting("dark") }
     @MainActor func testAllWaitingLight() throws { try allWaiting("light") }
 
+    /// A cold launch whose pages come before the Mac's sessions (placeholders), then every tab's
+    /// session arrives in place while the active tab and its neighbours are mounted, as on a phone.
+    @MainActor func testColdLaunchSessionsArriveDark() throws { try coldLaunchSessionsArrive("dark") }
+    @MainActor func testColdLaunchSessionsArriveLight() throws { try coldLaunchSessionsArrive("light") }
+
+    /// The keyboard up on one tab, then a swipe to the next.
+    @MainActor func testKeyboardThenSwipeDark() throws { try keyboardThenSwipe("dark") }
+    @MainActor func testKeyboardThenSwipeLight() throws { try keyboardThenSwipe("light") }
+
     // MARK: Walks
+
+    @MainActor
+    private func coldLaunchSessionsArrive(_ look: String) throws {
+        defer { attachStops() }
+        // On the tab beside server, then on server itself, when the sessions arrive (6 s).
+        for start in ["t-strip-long", "t-strip-solo"] {
+            let app = launch(look: look, start: start, all: "cold", script: "6:*=live")
+            checkDock(app, "\(look)-upgrade-\(short(start))-0-placeholder", tab: start)
+            pause(6.0)
+            checkDock(app, "\(look)-upgrade-\(short(start))-1-live", tab: start)
+            for (n, tab) in ["t-strip-solo", "t-strip-tests", "t-strip-solo", "t-strip-long"].enumerated() {
+                let from = activeID(app).flatMap { Self.order.firstIndex(of: $0) } ?? 0
+                let to = Self.order.firstIndex(of: tab)!
+                if from == to { continue }
+                page(app, forward: to > from)
+                waitActive(app, tab)
+                checkDock(app, "\(look)-upgrade-\(short(start))-\(n + 2)-\(short(tab))", tab: tab)
+            }
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    private func keyboardThenSwipe(_ look: String) throws {
+        defer { attachStops() }
+        let app = launch(look: look, start: "t-strip-long")
+        checkDock(app, "\(look)-keyboard-0-long", tab: "t-strip-long")
+        pause(2.0)
+        for (n, tab) in ["t-strip-solo", "t-strip-tests", "t-strip-solo"].enumerated() {
+            let field = app.textViews["terminal.composer.field"]
+            if field.waitForExistence(timeout: 5), field.isHittable {
+                field.tap()
+                _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+                shoot(app.screenshot(), "\(look)-keyboard-\(n + 1)-before-swipe")
+            }
+            let from = activeID(app).flatMap { Self.order.firstIndex(of: $0) } ?? 0
+            page(app, forward: Self.order.firstIndex(of: tab)! > from)
+            waitActive(app, tab)
+            checkDock(app, "\(look)-keyboard-\(n + 1)-\(short(tab))", tab: tab)
+        }
+    }
 
     @MainActor
     private func launchOntoEachTab(_ look: String) throws {
