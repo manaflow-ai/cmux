@@ -293,14 +293,14 @@ try:
         card = screen_point(CARD_OPEN, pane, reset=False) if shown else None
         if card:
             click(*card)
-            check(wait(lambda: opens(WEB), 10), "a click on the card's Open opens the link", opened())
+            check(wait(lambda: opens(WEB), 10), "a click on the card's Open opens the link", {"opened": opened(), "gesture": rpc("debug.agent_pane", {"action": "gesture_state", "pane": pane})})
     shot("3-card-open")
 
     # plain: a github.com pull request link.
     point = screen_point(f'a[href="{GITHUB}"]', pane)
     if point:
         click(*point)
-        check(wait(lambda: opens(GITHUB), 10), "a click on a plain github link opens it", opened())
+        check(wait(lambda: opens(GITHUB), 10), "a click on a plain github link opens it", {"opened": opened(), "gesture": rpc("debug.agent_pane", {"action": "gesture_state", "pane": pane})})
     shot("4-plain")
     json.dump({"tag": opts.tag, "results": results, "opened": opened()}, open(os.path.join(opts.out, "results.json"), "w"), indent=1)
 finally:
