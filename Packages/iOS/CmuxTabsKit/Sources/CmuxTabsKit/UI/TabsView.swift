@@ -318,9 +318,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 TabDrawer(tab: activeTab, groups: menuGroups, chip: drawerChip, screen: size,
                           bottomLimit: size.height - max(keyboard, safeBottom) - 8,
                           expanded: menuExpanded, contentVisible: menuContent,
-                          onDismiss: closeDrawer, onSelect: { item in
-                              closeDrawer()
-                              item.action()
+                          onDismiss: { closeDrawer() }, onSelect: { item in
+                              // The row's action waits for the drawer to be gone: under an open
+                              // drawer the page takes no input, and a find bar raised then was
+                              // taken down again as the page came back (Aziz's phone, 2026-12-04:
+                              // "after clicking Find it sometimes auto-rids of the Find").
+                              closeDrawer(then: item.action)
                           })
                     // A turned or resized screen moved the chip: the drawer closes where it stands.
                     .onChange(of: size) { _, _ in endDrawer() }
@@ -835,15 +838,21 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
     }
 
-    private func closeDrawer() {
+    /// `then`: a picked row's action, run once the drawer is gone and the page takes input again.
+    private func closeDrawer(then action: (@MainActor () -> Void)? = nil) {
         guard drawerChip != nil else { return }
+        // On the next turn of the run loop: the page has heard that the menu closed.
+        let finish = {
+            endDrawer()
+            if let action { Task { @MainActor in action() } }
+        }
         // Already shut (a second tap while it closes): gone at once, never left over the bar.
-        guard menuExpanded else { return endDrawer() }
+        guard menuExpanded else { return finish() }
         withAnimation(theme.motion.resolve(.easeIn(duration: 0.1))) { menuContent = false }
         withAnimation(theme.motion.resolve(.easeOut(duration: 0.2).delay(0.06))) { chrome.drawerChrome = 1 }
         withAnimation(theme.motion.resolve(.spring(response: 0.3, dampingFraction: 0.92))) { menuExpanded = false } completion: {
             // A drawer reopened before this one finished closing keeps its state.
-            if !menuExpanded { endDrawer() }
+            if !menuExpanded { finish() } else if let action { action() }
         }
     }
 
