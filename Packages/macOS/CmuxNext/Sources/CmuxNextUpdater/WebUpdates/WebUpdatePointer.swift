@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 public import Foundation
 
@@ -168,11 +169,10 @@ nonisolated public struct WebUpdateKeys: Sendable {
     /// The keys this build trusts.
     public static let bundled: WebUpdateKeys = {
         let url = Bundle.module.url(forResource: "web-update-keys", withExtension: "json")
-        // Beside the web update store (WebUpdateStore.standard), per app identity: a dev build's
-        // ratchet never touches nightly's.
-        // Only inside an app bundle: a test host keeps the ratchet in memory, never in a real support folder.
+        // Beside the web update store, in this build's own Application Support (BuildStatePaths): a dev
+        // build's ratchet never touches nightly's. Only inside an app bundle: a test host keeps it in memory.
         let inApp = Bundle.main.bundleURL.pathExtension == "app"
-        let ratchet = !inApp ? nil : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        let ratchet = !inApp ? nil : BuildStatePaths.current.applicationSupport
             .appending(path: Bundle.main.bundleIdentifier ?? "cmux-next", directoryHint: .isDirectory)
             .appending(path: "web-updates/pq-ratchet.json", directoryHint: .notDirectory)
         return WebUpdateKeys(json: url.flatMap { try? Data(contentsOf: $0) } ?? Data(), ratchet: ratchet)
