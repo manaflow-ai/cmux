@@ -12,9 +12,11 @@ import Foundation
 /// - `nav-route-mid-push`: a row's push of `ws-web` is still animating when the route to `ws-cmux` comes.
 /// - `nav-route-mid-pop`: Back from `ws-web` is still animating when the route to `ws-cmux` comes.
 /// - `nav-route-new-task`: New Task's one workspace (`startedTask`) opens from the Home tab.
+/// - `nav-route-chief`: a Chief notification (`open(target: .chief)`) from the Workspaces tab: Home's
+///   stack, never shown, gets Chief's conversation, which hides the bar.
 extension DemoDriver {
     /// Launched by `-cmux-mobile-demo` (the UI tests) only: not in `names`.
-    nonisolated static let navRouteNames: Set<String> = ["nav-route-stall", "nav-route-mid-push", "nav-route-mid-pop", "nav-route-new-task"]
+    nonisolated static let navRouteNames: Set<String> = ["nav-route-stall", "nav-route-mid-push", "nav-route-mid-pop", "nav-route-new-task", "nav-route-chief"]
 
     func navRoute(_ name: String) async {
         let target = NotificationTarget.workspace(id: "ws-cmux", tabID: nil)
@@ -50,6 +52,10 @@ extension DemoDriver {
             await pause(1.0)
             guard let ws = shell.store.workspace(id: "ws-cmux") else { return }
             shell.startedTask([ws])
+        case "nav-route-chief":
+            shell.tab = .workspaces
+            await pause(1.0)
+            shell.open(target: .chief(conversationID: nil))
         default:
             break
         }
