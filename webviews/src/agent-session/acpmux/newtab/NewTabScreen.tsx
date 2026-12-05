@@ -22,7 +22,7 @@ import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/use
 import type { ConnectKind } from "../environments";
 import { githubFolder, githubFolderRepo, isCloneFolder } from "../githubRepos";
 import { useSendAfterCheckout } from "../sendAfterCheckout";
-import { cloudRepositoryPick } from "../sourcePickerModel";
+import { cloudRepositoryPick, cloudV2ChipFolder } from "../sourcePickerModel";
 import type { CloudMachine } from "../cloudMachines";
 import { cloudStartEnvironment } from "../cloudEnvironmentChoice";
 import { CloudChatHint } from "../CloudChatHint";
@@ -88,6 +88,7 @@ import { NowPlayingPlayer } from "./NowPlayingPlayer";
 import { NewTabWidgets } from "./NewTabWidgets";
 import { type NowPlayingCommand } from "./nowPlayingPlayerModel";
 import { ArrowUpIcon } from "../ComposerPickers";
+import { cloudV2On } from "../cloudV2";
 import { Spinner } from "../conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
 import { useChipPick } from "../lastPick";
@@ -866,7 +867,11 @@ export function NewTabScreen(props: Props) {
     grantDefault.current = props.onProjectPicked;
   });
   const cloudDefaultHere =
-    cloudMode && cloudDefault !== undefined && !isCloneFolder(cloudDefault) ? cloudDefault : undefined;
+    cloudMode && cloudDefault !== undefined && !isCloneFolder(cloudDefault)
+      ? cloudDefault
+      : cloudMode && !picked && !none && !homeOrAbove(localAskFolder) && !isAgentHome(localAskFolder)
+        ? cloudV2ChipFolder(cloudV2On(snapshot.catalog), localAskFolder)
+        : undefined;
   // The host can grant only while Cloud is offered (PaneBody passes onProjectPicked then): a Cloud
   // offered after mount grants the default then.
   const canGrantDefault = props.onProjectPicked !== undefined;
@@ -889,9 +894,15 @@ export function NewTabScreen(props: Props) {
     picked && project !== undefined && localAskFolder === project && !isCloneFolder(project) && !checkedOutRepo
       ? project
       : undefined;
+  // Cloud v2: the chip's folder goes as itself with no pick here too (sourcePickerModel.ts cloudV2ChipFolder).
+  const cloudChipFolder =
+    !checkedOutRepo && !homeOrAbove(localAskFolder) && !isAgentHome(localAskFolder)
+      ? cloudV2ChipFolder(cloudV2On(snapshot.catalog), localAskFolder)
+      : undefined;
   const cloudFolder =
     cloudDefault ??
     pickedHereFolder ??
+    cloudChipFolder ??
     cloudRepositoryPick(
       localAskFolder,
       (localGitHubPick?.cwd === localAskFolder ? localGitHubPick?.name : undefined) ??
@@ -980,6 +991,8 @@ export function NewTabScreen(props: Props) {
       setPicked(true);
       setNone(!next);
       setProject(next);
+      // The folder Cloud takes from this Mac: the host grants it on this click, as it does a folder picked here.
+      if (mode === "cloud" && next && !isCloneFolder(next)) props.onProjectPicked?.(next);
     } else if (cloudMode) {
       setMachine(undefined);
     }
@@ -2632,7 +2645,7 @@ export function NewTabScreen(props: Props) {
         }}
         {...(props.machineName ? { localName: props.machineName } : {})}
         projectChoices={props.projects ?? NO_PROJECTS}
-        pickedBefore={cloudDefault ?? (picked && !checkedOutRepo ? project : undefined)}
+        pickedBefore={cloudDefault ?? (picked && !checkedOutRepo ? project : cloudMode ? cloudChipFolder : undefined)}
         onProject={(cwd, peer) => (peer ? pickMachine({ peer, folder: cwd }) : pickProject(cwd))}
         onFolderPicked={rememberPick}
         onNoProject={() => pickProject(undefined)}

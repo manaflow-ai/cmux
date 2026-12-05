@@ -1606,6 +1606,48 @@ test("with Cloud picked and the chip reading No folder, a send names no folder, 
   expect(clouded[0]?.[2]).toBeUndefined();
 });
 
+// Cloud v2 (acpmux lists the bridge harness): the folder the chip names goes to Cloud as itself with no pick here,
+// since the bridge serves it as it is read. The same tab under the current Cloud still sends none (cmux#53186).
+test("with Cloud v2 on, a Cloud send brings the chip's unpicked folder of this Mac, and grants it; Cloud v1 sends none", async () => {
+  for (const v2 of [true, false]) {
+    const clouded: unknown[][] = [];
+    const granted: string[] = [];
+    const snapshot = noChat();
+    await act(async () => {
+      root!.render(
+        <NewTabScreen
+          key={String(v2)}
+          snapshot={
+            v2
+              ? { ...snapshot, catalog: [...snapshot.catalog, { id: "cloud-v2", name: "Cloud v2", models: [] }] }
+              : snapshot
+          }
+          cwd="/work/plain"
+          startCwd="/work/plain"
+          template="default"
+          onAsk={() => {}}
+          onOpen={() => {}}
+          onSearch={() => {}}
+          onShell={() => {}}
+          onJump={() => {}}
+          onOpenSession={() => {}}
+          onShowAll={() => {}}
+          environments
+          runMode={{ mode: "cloud", onMode: () => {} }}
+          onCloud={(...args) => (clouded.push(args), false)}
+          onProjectPicked={(cwd) => void granted.push(cwd)}
+        />,
+      );
+    });
+    if (v2) expect(container.querySelector(".nt-location")?.textContent).toContain("plain");
+    await typePrompt("1+1");
+    await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+    expect(clouded.length).toBe(1);
+    expect(clouded[0]?.[2]).toBe(v2 ? "/work/plain" : undefined);
+    expect(granted).toEqual(v2 ? ["/work/plain"] : []);
+  }
+});
+
 test("while a Cloud start is out the box takes no edits, and takes them again once it ends", async () => {
   const page = (cloudStarting: boolean) => (
     <NewTabScreen

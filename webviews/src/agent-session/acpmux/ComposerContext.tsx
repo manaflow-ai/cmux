@@ -691,6 +691,7 @@ export function ComposerContext({
     onThisMac: selectedComputer === "local" && !routeElsewhere,
     localChoices: projectChoices !== undefined,
     cloudMachine: cloudSide || machineOnCloud || summaryOnCloud,
+    cloudListsThisMac,
   });
   const branch = summary?.branch;
   // The folder control names the repository (projectRepos.ts) and, with no branch control, a worktree's branch: "cmux · issue-22273".

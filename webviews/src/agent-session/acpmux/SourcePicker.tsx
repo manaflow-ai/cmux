@@ -147,6 +147,15 @@ export function SourcePicker({
       icon: "folder",
       onAction: () => goTo("machines"),
     });
+  // Cloud picked on this Mac: a folder of this Mac goes to Cloud as itself, so the panel chooses one here too.
+  if (cloudFolders && onBrowse)
+    sources.push({
+      id: "browse",
+      label: t("source.folders"),
+      status: t("source.choose"),
+      icon: "folder",
+      onAction: () => finish(onBrowse),
+    });
   // Cloud: a pasted GitHub URL is the chat's repository, cloned on the machine (cloudGitURLFolder).
   if (cloudFolders)
     sources.push({

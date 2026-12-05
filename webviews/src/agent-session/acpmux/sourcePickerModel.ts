@@ -115,6 +115,17 @@ export function cloudRepositoryPick(folder: string | undefined, remote?: string)
   return repo ? githubFolder(repo) : undefined;
 }
 
+/// Cloud v2 only: the folder of this Mac the folder chip names without a pick here (the tab's own project, the
+/// host's start folder) goes to Cloud as itself, as it would start on This Mac. The bridge serves a folder to the
+/// machine as it is read, so a large one costs nothing up front; the current Cloud copies a folder whole, so there
+/// an unpicked one still goes as none (it once went as a 23 GB copy, cmux#53186). Never a repository or Git URL
+/// (those are cloned), nor a path that is not this Mac's.
+export function cloudV2ChipFolder(on: boolean, folder: string | undefined): string | undefined {
+  return on && folder !== undefined && folder.startsWith("/") && !isGitURLFolder(folder) && !githubFolderRepo(folder)
+    ? folder
+    : undefined;
+}
+
 /// Why a typed Git URL names no repository to clone, or nothing when it is an https URL with an owner and a name.
 export function gitURLValidation(url: string): StringKey | undefined {
   if (!/^https:\/\//i.test(url) || /\s/.test(url)) return "source.url.invalid";
