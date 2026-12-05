@@ -7,7 +7,7 @@ use std::time::Duration;
 use cmux_tui_core::platform::transport;
 use cmux_tui_core::resource::{
     EnvelopeType, OperationClass, PROTOCOL, ResponseEnvelope, StreamEndEnvelope, StreamEndReason,
-    StreamItemEnvelope,
+    StreamItemEnvelope, protocol_accepted,
 };
 use serde_json::{Value, json};
 
@@ -740,7 +740,7 @@ fn run_response(
                         );
                     }
                 };
-                if item.protocol != PROTOCOL
+                if !protocol_accepted(&item.protocol)
                     || item.envelope_type != EnvelopeType::StreamItem
                     || Some(item.stream_id.as_str()) != expected_stream_id
                 {
@@ -764,7 +764,7 @@ fn run_response(
                         );
                     }
                 };
-                if end.protocol != PROTOCOL
+                if !protocol_accepted(&end.protocol)
                     || end.envelope_type != EnvelopeType::StreamEnd
                     || Some(end.stream_id.as_str()) != expected_stream_id
                 {
@@ -810,7 +810,7 @@ fn run_response(
             }
             // A cmux.protocol/2 envelope of a type this command does not
             // expect is not an older cmux: name the type.
-            Some(other) if value.get("protocol").and_then(Value::as_str) == Some(PROTOCOL) => {
+            Some(other) if value["protocol"].as_str().is_some_and(protocol_accepted) => {
                 return protocol_failure(
                     global.output,
                     &format!(
