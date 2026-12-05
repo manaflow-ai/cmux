@@ -96,7 +96,29 @@ jobs:
     outputs:
       runs_on: ${{ steps.pool.outputs.runs_on }}
       retry_runs_on: ${{ steps.pool.outputs.retry_runs_on }}
+      ref: ${{ steps.ref.outputs.ref }}
     steps:
+      # A short SHA is resolved to the full one here, or the dispatch is refused here: checkout fetches a
+      # ref by name and cannot find a short SHA (run 47407534121 failed its Checkout step on one).
+      - name: Resolve the ref
+        id: ref
+        env:
+          REF: ${{ inputs.ref }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF" =~ ^[0-9a-fA-F]{4,39}$ ]]; then
+            full="$(curl -fsS --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.sha" \
+              "https://api.github.com/repos/$REPO/commits/$REF" || true)"
+            if [[ ! "$full" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error title=ref::'$REF' is a short SHA no commit of $REPO matches alone; dispatch the full 40-character SHA"
+              exit 1
+            fi
+            echo "short SHA $REF is $full"
+            REF="$full"
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
       - name: Checkout pool helper
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -145,7 +167,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ needs.route.outputs.ref || inputs.ref || github.sha }}
           persist-credentials: false
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
