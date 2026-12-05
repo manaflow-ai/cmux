@@ -445,10 +445,14 @@ describe("github feature", () => {
       expect([u, isLocalNetGitUrl(u)]).toEqual([u, true]);
     for (const u of ["https://github.com/x/y.git", "git@github.com:x/y.git", "file:///tmp/x", "https://172.32.0.1/x/y", "https://gitlab.example.test/x/y"]) expect([u, isLocalNetGitUrl(u)]).toEqual([u, false]);
     expect(resolveRepo({ url: "http://127.0.0.1:47380/github.com/acme/app.git" }, {})).toEqual({ url: "https://github.com/acme/app.git", owner: "acme", name: "app", ref: undefined });
-    expect(() => resolveRepo({ url: "http://127.0.0.1:47380/acme/app.git" }, {})).toThrow("only your computer reaches");
-    expect(() => resolveRepo({ url: "http://10.0.0.8/acme/app.git" }, {})).toThrow("only your computer reaches");
+    // A hosted deployment (its machines are elsewhere) says so; a control plane on the person's computer clones what that computer reaches.
+    const hosted = { CLOUD_TS_REPO_REFUSE_LOCAL: "1" };
+    expect(() => resolveRepo({ url: "http://127.0.0.1:47380/acme/app.git" }, hosted)).toThrow("only your computer reaches");
+    expect(() => resolveRepo({ url: "http://10.0.0.8/acme/app.git" }, hosted)).toThrow("only your computer reaches");
+    expect(resolveRepo({ url: "http://127.0.0.1:47380/github.com/acme/app.git" }, hosted).url).toBe("https://github.com/acme/app.git");
+    expect(resolveRepo({ url: "http://127.0.0.1:47380/acme/app.git" }, {}).url).toBe("http://127.0.0.1:47380/acme/app.git");
     // The deployment's own git host may be in its network.
-    expect(resolveRepo({ url: "http://127.0.0.1:47380/acme/app.git" }, { CLOUD_TS_REPO_URL_TEMPLATE: "http://127.0.0.1:47380/{owner}/{name}.git" }).url).toBe("http://127.0.0.1:47380/acme/app.git");
+    expect(resolveRepo({ url: "http://127.0.0.1:47380/acme/app.git" }, { ...hosted, CLOUD_TS_REPO_URL_TEMPLATE: "http://127.0.0.1:47380/{owner}/{name}.git" }).url).toBe("http://127.0.0.1:47380/acme/app.git");
     expect(resolveRepo({ owner: "acme", name: "app" }, {}).url).toBe("https://github.com/acme/app.git");
   });
 

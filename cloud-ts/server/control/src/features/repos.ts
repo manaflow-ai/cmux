@@ -51,11 +51,12 @@ export function resolveRepo(spec: RepoSpec | null | undefined, env: Record<strin
   if (ref !== undefined && typeof ref !== "string") throw new Error("repo.ref must be a string");
   if (spec.url) {
     if (typeof spec.url !== "string") throw new Error("repo.url must be a string");
-    // A proxy of the person's computer in front of GitHub is GitHub; any other address only that computer
-    // reaches (loopback, a private network) is refused here, before a machine is asked to clone it. The
-    // deployment's own host (its template's, a GitHub Enterprise in its network) is the exception.
+    // A proxy of the person's computer in front of GitHub is GitHub. Where the machines are not on that computer
+    // (CLOUD_TS_REPO_REFUSE_LOCAL=1, a hosted deployment), any other address only it reaches (loopback, a private
+    // network) is refused here, before a machine is asked to clone it. The deployment's own host (its template's,
+    // a GitHub Enterprise in its network) is the exception.
     const url = portableGitRemote(spec.url);
-    if (isLocalNetGitUrl(url) && !ownHosts(env).some((h) => sameHost(url, h)))
+    if (env.CLOUD_TS_REPO_REFUSE_LOCAL === "1" && isLocalNetGitUrl(url) && !ownHosts(env).some((h) => sameHost(url, h)))
       throw new Error("repo.url is an address only your computer reaches (loopback or a private network); name the repository's own URL");
     spec = { ...spec, url };
     const segs = spec.url!
