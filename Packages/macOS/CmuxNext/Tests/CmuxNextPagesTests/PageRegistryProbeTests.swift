@@ -26,7 +26,7 @@ struct PageRegistryProbeTests {
     }
 }
 
-/// markdown-table-motion on cmux18: "The reply's table is drawn" timed out. The chat window held three
+/// markdown-table-motion on a fleet host: "The reply's table is drawn" timed out. The chat window held three
 /// live `cmux.agent` pages (an earlier hidden chat, the first new chat, the new fake-harness chat with the
 /// reply); with that window key, the probe read the oldest page in it, a hidden one, never the reply's.
 @MainActor

@@ -1,6 +1,6 @@
 <!-- cmuxs-Mac-mini (6) (Apple M4 Pro, macOS 27.0.1), fleet step 39becc64970daf4531b6d3dd at feat-cmux-next 3330ea7facf0,
      2026-10-20, cmux NEXT nightly, 3 rounds, no Debug rows (tabswitch=off). A shared CI mini: the 1-minute load
-     was 3 to 8 during the run, so these numbers are noisier than cmux20's. -->
+     was 3 to 8 during the run, so these numbers are noisier than a fleet host's. -->
 
 # xbench, 2026-10-20: cmux NEXT against Chrome, Helium, Ardia, Dia, Safari
 

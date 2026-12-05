@@ -89,7 +89,7 @@ class PickPython(unittest.TestCase):
         self.assertEqual(strays, [], "an absolute path this test does not move under its root reads the host")
 
     def test_homebrew_python_linked_only_by_its_versioned_name(self):
-        # aws-m4pro-1..3: python@3.13 came in as a dependency, so only bin/python3.13 is linked.
+        # a fleet host..3: python@3.13 came in as a dependency, so only bin/python3.13 is linked.
         self.plant("/opt/homebrew/bin/python3.13", "brew-3.13")
         self.assert_ran(self.run_script(), "brew-3.13")
 

@@ -24,7 +24,7 @@ pub struct Curve {
 const MB: f64 = 1e6;
 
 /// acpmux event logs (`events/NNNNNN.ndjson`) in 4 MiB pages, as a move sends them. Measured by
-/// `scripts/measure/evlog-zstd-levels.py` on fs-agent-lane-34, 2026-11-27: the 40 largest logs,
+/// `scripts/measure/evlog-zstd-levels.py` on a fleet host, 2026-11-27: the 40 largest logs,
 /// 54 pages, 118 MB, one core, zstd 1.5 (the same library acpmux links).
 pub const EVENT_LOG: Curve = Curve {
     name: "event-log",

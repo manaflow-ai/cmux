@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fleet entry for the graceful web swap films and latency series (cmux#50535): what air-blue's capture runs measured
+# Fleet entry for the graceful web swap films and latency series (cmux#50535): what a fleet host's capture runs measured
 # (scripts/measure/graceful-swap.py over Cua Driver), on a fleet Mac's own GUI session instead of a person's laptop.
 # Builds a tagged bench app at this checkout (Release optimization with the debug.* control commands, so the app's
 # own recorder `debug.motion` record_start is there), brings up a 1x virtual main display, then runs

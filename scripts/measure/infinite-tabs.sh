@@ -33,7 +33,7 @@ for arg in "$@"; do
 done
 set -- ${bench_args[@]+"${bench_args[@]}"}
 # The tabs are Chromium pages: a build with no engine opens none of them, and the run measures another mix
-# (step a985cca9a3ba on cmux19: tabs=0 of 500, after a 50 minute build and run).
+# (step a985cca9a3ba on a fleet host: tabs=0 of 500, after a 50 minute build and run).
 reload_status=0
 CMUX_NEXT_REQUIRE_CEF=1 CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log" || reload_status=$?
 if [[ "$reload_status" -ne 0 ]]; then

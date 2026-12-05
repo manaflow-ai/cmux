@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CmuxNextDaemon
 
-/// cmux20-bench idle trace, 2026-12-02: with nothing to do, the app asked its cmux-tui daemon `identify`
+/// a fleet host idle trace, 2026-12-02: with nothing to do, the app asked its cmux-tui daemon `identify`
 /// every ~10.3 s (the main connection's 15 s heartbeat, run up to 5 s early on another wake). Each ask woke the
 /// app's reader thread and the daemon's `mux-conn` and `mux-line-out` threads. A local daemon that exits closes
 /// its socket (EOF ends the connection), so the ask matters only while a request waits on a reply (an owner that

@@ -241,7 +241,7 @@ struct AgentPaneColdChatRevealTests {
         WakeupLedger.shared.snapshot().filter { $0.owner == "agentPane.paintCheck" }.reduce(0) { $0 + $1.count }
     }
 
-    /// App idle, cmux20-bench 2026-11-29: the app at 3.41/s against a 1.0/s budget, 0.49/s of it
+    /// App idle, a fleet host 2026-11-29: the app at 3.41/s against a 1.0/s budget, 0.49/s of it
     /// `agentPane.paintCheck` deadlines. Out of sight the give-up looked again every interval, for as
     /// long as the pane stayed unseen: two unpainted chats behind the window woke the app every 2 s.
     /// Out of sight it now arms no timer; coming into sight (moved into the window's content, shown

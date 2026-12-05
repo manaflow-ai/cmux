@@ -5,7 +5,7 @@ import Testing
 
 /// An update that replaces the app bundle while two of its acpmux homes run a daemon from it:
 /// the app's own home and a Chief home's own acpmux, where subagents from before the move still
-/// run (cosmic-gray, 2026-10-25). The new launch handed the first daemon off to the bundled
+/// run (a fleet host, 2026-10-25). The new launch handed the first daemon off to the bundled
 /// build, then refused the second: the handoff ran once per bundled build for the whole app, not
 /// once per daemon, so the second daemon kept running from the deleted file. Its chats said
 /// "Another acpmux service is using this socket" and every retry, Retry included, said it again

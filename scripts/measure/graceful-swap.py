@@ -349,7 +349,7 @@ def record(args, trigger: str | None = None, out: Path | None = None) -> dict:
         sys.exit(f"record failed: {run.stderr.strip()[-800:]}")
     movie = out / "recording.mp4"
     if subprocess.run(["scp", "-q", f"{args.host}:{remote}/recording.mp4", str(movie)]).returncode:
-        # The recorder wrote no film (ScreenCaptureKit said "no displays available" for one run on air-blue,
+        # The recorder wrote no film (ScreenCaptureKit said "no displays available" for one run on a fleet host,
         # 2026-11-22): its session.json says why. The trigger did run, so a latency series counts it as missed
         # and goes on with the next save instead of ending.
         session = subprocess.run(["ssh", args.host, f"cat {remote}/session.json"], capture_output=True, text=True)

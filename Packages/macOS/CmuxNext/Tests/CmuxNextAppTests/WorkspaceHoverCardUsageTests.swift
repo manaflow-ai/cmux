@@ -5,7 +5,7 @@ import CmuxNextIcons
 import Foundation
 import Testing
 
-/// Leo 2026-10-30: "that visibility into huge-blue guys was (and is?) pretty bad i feel like we
+/// Leo 2026-10-30: "that visibility into a fleet host guys was (and is?) pretty bad i feel like we
 /// can make more improvements to acpmux/cmux-next". Four uncapped deputies carried 290-330k of
 /// context per call for hours and nothing in the app showed it. The workspace hover card now names
 /// what its agent chat carries per call and spent in the last 24 hours, from acpmux's `usageStats`.

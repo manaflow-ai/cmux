@@ -63,7 +63,7 @@ FAKE_OSASCRIPT = """#!/bin/bash
 echo "${FAKE_SCREENS:-1}"
 """
 
-# Recorded from P0 display run 20b78078b1abacd19039347b (aws-m4pro-2, 2026-10-31): sent as a display step, it ran
+# Recorded from P0 display run 20b78078b1abacd19039347b (a fleet host, 2026-10-31): sent as a display step, it ran
 # with no console session; `.enabled(if: NSScreen.main != nil)` skipped the zoom test with no reason given, and the
 # suite read "passed, 1 skipped".
 TITLEBAR_NO_SCREEN_SUITE = """\
@@ -77,7 +77,7 @@ TITLEBAR_NO_SCREEN_SUITE = """\
 ✔ Test run with 2 tests in 1 suite passed after 0.249 seconds.
 """
 
-# Recorded from the aws-m4pro-6 job (cmux-ci step 1eabb2b7, 2026-10-26).
+# Recorded from the fleet host job (cmux-ci step 1eabb2b7, 2026-10-26).
 SKIPPED_SUITE = """\
 Test Suite 'Selected tests' started at 2026-10-26 01:30:15.887.
 Test Suite 'Selected tests' passed at 2026-10-26 01:30:15.888.

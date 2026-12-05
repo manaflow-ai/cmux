@@ -627,7 +627,7 @@ nonisolated final class AnnouncingTerminalIO: TerminalIO {
     /// The program's redraw at the grid its PTY has (a full-screen program's answer to SIGWINCH), sent
     /// ``redrawDelay`` after the announcement; nil: the program prints nothing.
     let redraws: (@Sendable (_ cols: Int, _ rows: Int) -> Data)?
-    /// A program's output parsed about 3 ms after the send (P0 9, cmux21).
+    /// A program's output parsed about 3 ms after the send (P0 9, a fleet host).
     static let redrawDelay: Duration = .milliseconds(3)
     /// The PTY's newest grid and whether a redraw is due (RESIZE P0 14). A real program redraws once per SIGWINCH it
     /// reads, at the grid `TIOCGWINSZ` gives it then (the newest), in order: it never draws an older grid after a newer

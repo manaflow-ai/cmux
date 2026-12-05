@@ -122,7 +122,7 @@ import Testing
             .workspace(SidebarWorkspace(id: id, title: "project-\(index)", directory: "~/p\(index)"))
         })])
         model.activeWorkspaceID = ids[Self.active]
-        // The launch shows the restored rows with no motion: profile 10 (cmux21, 100 workspaces) has them reach the list
+        // The launch shows the restored rows with no motion: profile 10 (a fleet host, 100 workspaces) has them reach the list
         // through SidebarView.switchSpace, which calls reload(animated: false). A user's change in a shown list takes
         // the animated path, which this change does not touch.
         sidebar.list.reload(animated: false)

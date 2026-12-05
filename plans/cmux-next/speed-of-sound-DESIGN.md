@@ -161,7 +161,7 @@ toward the floor of section 3; the floor stays the target.
 
 ## 5. Floor against today
 
-Measured on cmux20 (Apple M6, 12 cores, 16 GB, macOS 27.0), Release build, isolated HOME:
+Measured on a fleet host (Apple M6, 12 cores, 16 GB, macOS 27.0), Release build, isolated HOME:
 fleet step e44e5f2fc0a2cca452b71dee at feat-cmux-next e8af890de1 (2026-10-21, standard scenario),
 and the 2026-10-20 xbench baseline (`baseline/apple-m6-macos27.json`, nightly 3944134600801) for the
 20-terminal row. The heavy-scenario numbers are in section 7 once the fleet run lands.
@@ -217,7 +217,7 @@ Largest first. Each fix lands with a failing bench row or test first.
 
 ## 7. Measured with the overhead rows (2026-10-22)
 
-cmux20 (Apple M6, macOS 27.0), Release build, one round, isolated HOME. Standard: fleet step
+a fleet host (Apple M6, macOS 27.0), Release build, one round, isolated HOME. Standard: fleet step
 338ba2ea5665dc7e439ba255 at feat-cmux-next 7eeba1d596c (5 terminals, 6 hidden tabs of each
 engine). Heavy: step c347f45ee8d6f0328e7dda54 at the same commit (150 workspaces, 20 terminals,
 20 hidden Chromium tabs). "Floor" is section 3's.

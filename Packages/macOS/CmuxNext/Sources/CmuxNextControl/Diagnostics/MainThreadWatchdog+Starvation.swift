@@ -30,7 +30,7 @@ extension MainThreadWatchdog {
     /// while the host's one-minute load is at most half its cores (``HostLoad/isCalm``). A starved main thread
     /// needs more runnable threads than cores, and from half the cores the one-minute load needs 24 s of twice
     /// the cores, or 13 s of three times, to pass them (60 s × ln((k − ½) / (k − 1)) at k times the cores), so on
-    /// a calm host the 5 s checks only woke an idle app: 0.16/s of its 1.4/s on cmux20-bench (2026-12-03). A
+    /// a calm host the 5 s checks only woke an idle app: 0.16/s of its 1.4/s on a fleet host (2026-12-03). A
     /// harder spike (load 501 on 10 cores, cmuxterm-hq#8670) is seen up to 10 s later, and it lasted minutes.
     static func nextProbeDelay(interval: Duration, host: HostLoad?) -> Duration {
         host?.isCalm == true ? interval * calmProbeFactor : interval

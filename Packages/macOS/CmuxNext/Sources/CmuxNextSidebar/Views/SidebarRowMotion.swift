@@ -182,7 +182,7 @@ struct RowMotion {
     /// Puts every row and group line exactly on its layout frame once the last move ended. A move on
     /// the render server's springs (`animate`) set the model frames at once, so this changes nothing
     /// after one; a frame AppKit's SwiftUI spring wrote stops within its rest tolerance, not on the
-    /// target: rows stayed half a point off on a 1x screen (aws-m4pro-8), a fraction on Retina.
+    /// target: rows stayed half a point off on a 1x screen (a fleet host), a fraction on Retina.
     /// A drag, a settling drop or a card's flight owns the frames until it ends.
     static func land(_ list: SidebarListView) {
         guard list.drag == nil, list.settling == nil, list.landing == nil else { return }

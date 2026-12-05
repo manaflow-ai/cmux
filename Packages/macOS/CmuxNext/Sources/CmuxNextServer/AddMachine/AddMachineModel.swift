@@ -38,7 +38,7 @@ public nonisolated enum HostCommand: Equatable, Sendable {
 public nonisolated struct HostDestination: Equatable, Sendable {
     /// The canonical `[user@]host` the CLI gets (never a port: enroll refuses one).
     public var host: String
-    /// The sidebar's short name (`huge-blue` for `leo@huge-blue.tail1234.ts.net`): the default Name.
+    /// The sidebar's short name (`a fleet host` for `leo@a fleet host.tail1234.ts.net`): the default Name.
     public var shortName: String
 
     public init(host: String, shortName: String) {

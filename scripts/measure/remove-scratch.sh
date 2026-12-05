@@ -6,7 +6,7 @@
 # build-acpmux.sh, measure_app_at_commit) leaves Go's module cache at .build/go-path, which Go writes read-only (0555
 # directories): a bare rm -rf cannot unlink in it for any user but root. As a trap's last command its status became the
 # step's (every --build-at bench ended exit 1, 2026-11-18), and the tree stayed: launch-tti.sh's app-at-commit
-# workspace filled cmux22's disk (ENOSPC, 2026-11-29). So: remove; when that fails, give the tree its owner's bits back
+# workspace filled a fleet host's disk (ENOSPC, 2026-11-29). So: remove; when that fails, give the tree its owner's bits back
 # (chmod -R follows no symlink in the tree) and remove again. The first try is the whole cost when nothing is read-only.
 # An empty DIR is skipped. Returns non-zero when a DIR is still there; never changes the status of a step whose body
 # failed (bash keeps an `exit N`'s status through the EXIT trap). Checked by scripts/measure/tests/build-tree-removal.test.py

@@ -3,13 +3,13 @@
 # item 4): builds a tagged cmux-next app at this checkout, then runs scripts/cmux-next/holder-dogfood.py
 # against it once per terminal host model (hosts, then holder): light and STRESS cost, Cmd-W, Reopen
 # Closed, a 256 KiB paste, SIGKILL of the holder while the app runs, quit and relaunch. Runs alone on
-# the worker because it launches an app; needs a logged-in console (aws-m4pro-9, or a host that
+# the worker because it launches an app; needs a logged-in console (a fleet host, or a host that
 # passes scripts/cmux-next/bench_launch.py check):
 #   cmux-ci run --class exclusive --label measure --script scripts/measure/holder-dogfood.sh --ref <sha> \
-#     [--target-worker aws-m4pro-9] [--arg=--models=holder] [--arg=--vdisplay=120] --artifact holder-dogfood.json
+#     [--target-worker a fleet host] [--arg=--models=holder] [--arg=--vdisplay=120] --artifact holder-dogfood.json
 # --vdisplay=HZ runs the dogfood on a virtual main display at HZ (split-spring.sh's helper, 1920 x 1200): STRESS
 # needs a 1600 x 1000 pt window, and under the Dock a 1920 x 1080 display leaves about 967 pt, so AppKit clamps it
-# (cmux20-bench, 2026-10-28). Without it the dogfood runs on the host's display.
+# (a fleet host, 2026-10-28). Without it the dogfood runs on the host's display.
 # The build bundles bin/cmux-holder only when the client build has it (an unpublished tree builds it
 # with scripts/cmux-next/build-cmux-tui-client.sh); without it the daemon runs the holder built into
 # cmux-tui-host, and the report names the holder executable either way.

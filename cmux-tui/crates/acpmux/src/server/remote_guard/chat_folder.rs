@@ -2,7 +2,7 @@
 //! Cloud chat in (`cloud_chat_folder_under`), why not in words that name the fault, and the one
 //! fault acpmux repairs itself: its own folder left writable by its group or others.
 //!
-//! On 2026-11-28 fs-agent-lane-33's `~/chats` was mode 775 and every start with no folder was
+//! On 2026-11-28 a fleet host's `~/chats` was mode 775 and every start with no folder was
 //! refused as "/home/cmux/chats is not a directory", which read as a missing folder.
 
 /// The `data.reason` of a start refused because the host's chat folder cannot be used: the
@@ -25,7 +25,7 @@ pub(crate) enum ChatFolderFault {
 
 impl ChatFolderFault {
     /// The refusal's text. Until 2026-11-28 every fault read "is not a directory", so a
-    /// group-writable `~/chats` (mode 775, fs-agent-lane-33) read as a missing folder.
+    /// group-writable `~/chats` (mode 775, a fleet host) read as a missing folder.
     pub(crate) fn describe(&self, path: &std::path::Path) -> String {
         let path = path.display();
         match self {

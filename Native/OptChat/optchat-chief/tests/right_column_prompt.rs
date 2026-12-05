@@ -273,7 +273,7 @@ fn every_agent_prompt_keeps_git_off_the_shared_checkout() {
     }
 }
 
-/// 2026-10-20 on cosmic-gray: agents killed git processes they had found by
+/// 2026-10-20 on a fleet host: agents killed git processes they had found by
 /// name, among them the clone's repair refetch, which another agent had
 /// started. An agent signals only what it started and tracks.
 #[test]

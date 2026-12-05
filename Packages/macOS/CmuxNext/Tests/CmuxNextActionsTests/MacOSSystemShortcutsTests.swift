@@ -24,7 +24,7 @@ import Testing
 ///
 /// Checked and NOT taken (no row): the live table also has ids 4 (Ctrl-Cmd-S, cmux Save Layout
 /// Template) and 157 (Shift-Cmd-F, cmux Find in Directory) on, with no name in Apple's tables. A
-/// real-key run (cmux17, macOS 27.0, 2026-10-31) showed both reach cmux and run their action, while
+/// real-key run (a fleet host, macOS 27.0, 2026-10-31) showed both reach cmux and run their action, while
 /// Ctrl-Cmd-D in the same run did not. Add a row only for a key a real-key run shows macOS takes.
 ///
 /// Function-key and Globe (fn) shortcuts are not listed: ``Shortcut`` does not carry fn, and no

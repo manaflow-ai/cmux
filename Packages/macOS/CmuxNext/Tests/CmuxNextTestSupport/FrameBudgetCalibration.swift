@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 
-/// Frame budgets are main-thread CPU, and one runner's CPU is not another's: on aws-m4pro-9 every
-/// sidebar scroll frame, its commit included, took 3-4x its CPU on aws-m4pro-6 (a quiet 500-row
+/// Frame budgets are main-thread CPU, and one runner's CPU is not another's: on a fleet host every
+/// sidebar scroll frame, its commit included, took 3-4x its CPU on a fleet host (a quiet 500-row
 /// p50 of 4.06 ms against 0.90 ms), and a budget set on the fast host failed on the slow one with
 /// no change in the code. A run times a fixed reference workload on its own main thread, on the
 /// clock and at the size of a frame, before its frames and between them (`checkpoint()`), and
@@ -13,7 +13,7 @@ import Foundation
 @MainActor
 public struct FrameBudgetCalibration {
     /// Main-thread CPU of one `referenceWork()`, ms, on the hosts the frame budgets were set on: a
-    /// fact about the workload, not about the runner a test is on. Measured 1.74 ms on aws-m4pro-5
+    /// fact about the workload, not about the runner a test is on. Measured 1.74 ms on a fleet host
     /// (2026-10-21, a 500-row quiet scroll p50 of 0.65 ms there), rounded up so a host that fast
     /// keeps a factor of 1.
     public static let nominalReferenceMs = 2.0

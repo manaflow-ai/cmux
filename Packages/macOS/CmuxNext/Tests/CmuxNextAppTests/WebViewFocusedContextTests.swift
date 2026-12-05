@@ -7,7 +7,7 @@ import Foundation
 import Testing
 import WebKit
 
-/// BROWSER VIDEO (2026-11-02, films of feat ad8ae1b on cmux19 and cmux21): with a browser page focused (a real click on
+/// BROWSER VIDEO (2026-11-02, films of feat ad8ae1b on fleet hosts): with a browser page focused (a real click on
 /// it), `action.run devtools.openDocked` was refused "not available in the current context" in 9 of 18 rounds. The
 /// Developer Tools set requires `webViewFocused`, and that bit was computed only when the focus machine's derived
 /// context (terminal, browser, agent) changed. A page's content shown after its pane took the focus

@@ -606,7 +606,7 @@ def agent_typing_verdict(stats, expected, dispatch, prefix_chars=0):
         return isinstance(value, (int, float)) and math.isfinite(value) and value >= 0
     # frame and paint are the measurement; listener and work only split it into stages. The page's work mark waits
     # for the key's `input` event until the key's frame, so a key whose edit lands after that frame (under load:
-    # 1 of 200 in L2 on cmux20-bench, 2026-11-20) has no work stage. Such keys are counted, and a run stays complete.
+    # 1 of 200 in L2 on a fleet host, 2026-11-20) has no work stage. Such keys are counted, and a run stays complete.
     stage_missing = {"listener": 0, "work": 0}
     for sample in samples:
         if not isinstance(sample, dict) or not (good(sample.get("frame")) and good(sample.get("paint"))):
@@ -921,7 +921,7 @@ SENTENCE = "the chief reads your note and starts on the work in a new workspace 
 
 
 # The app stamps its key events on CLOCK_UPTIME_RAW; off macOS that name does not exist, and a unit test of this
-# module's own functions must still run on the Linux test host (2026-11-23, test_typing_frame_verdict on huge-blue).
+# module's own functions must still run on the Linux test host (2026-11-23, test_typing_frame_verdict on a fleet host).
 UPTIME_CLOCK = getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC)
 
 

@@ -5,7 +5,7 @@ public import CmuxNextDesign
 /// that shows the change, and the pane's clip moves over it.
 ///
 /// A program that repaints its screen at a new grid (an agent's TUI, a full-screen program) first erases it, then draws
-/// it again. Its grid went only once the new size's frame showed (60 to 90 ms into a zoom on cmux15), and from then the
+/// it again. Its grid went only once the new size's frame showed (60 to 90 ms into a zoom on a fleet host), and from then the
 /// frames showed the screen it erased: a pane that grew to the window showed its terminal empty near the motion's end
 /// (Aziz, 2026-12-01: "the terminal disappears briefly towards the end of the full screen transition ... should keep
 /// terminal alive until the very end of the transition"). From the move's begin its grid goes with the size asked of

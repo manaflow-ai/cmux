@@ -33,7 +33,7 @@ struct PaneSurfaceStatus {
     /// For Home's docked tab (`home-dock`): whether its dock view is drawn in this pane's window
     /// (in the window, not hidden, with room). Nil for every other tab. The dock view is the
     /// content that shows, so Home is judged by it, not by a terminal surface or a page window it
-    /// does not have (a false `blank pane` fault on every Home, air-blue 2026-11-16).
+    /// does not have (a false `blank pane` fault on every Home, a fleet host 2026-11-16).
     var homeDockShown: Bool?
 
     /// The layout gave the pane no room below its tab strip (a split tree

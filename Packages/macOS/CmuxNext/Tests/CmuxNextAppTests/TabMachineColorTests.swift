@@ -9,8 +9,8 @@ import Testing
 /// A machine wears one color (MachineColor, #22763), hashed from its sidebar name: a tab's
 /// machine badge takes it from `MachineRegistry.tabColorName`, so remote terminals and
 /// remote-localhost browser tabs match the machine's sidebar rows and composer chip even
-/// where the badge shows other text. An SSH host named "lab" at leo@huge-blue badges its
-/// tabs "huge-blue"; they hashed "huge-blue" and wore another color than the "lab" rows.
+/// where the badge shows other text. An SSH host named "lab" at leo@a fleet host badges its
+/// tabs "a fleet host"; they hashed "a fleet host" and wore another color than the "lab" rows.
 @MainActor
 struct TabMachineColorTests {
     static func sshMachine(_ machines: MachineRegistry) throws -> SSHMachineSession {

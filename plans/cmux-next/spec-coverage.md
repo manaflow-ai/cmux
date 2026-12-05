@@ -756,7 +756,7 @@ Source: spec/plan-vm-image.md, spec/plan-server.md, spec/plan-transport.md, deci
 | --- | --- | --- | --- |
 | Fleet alerts, data-path health, weekly report (FL1) | DONE | hq a2569a90f5, af0ee271fc | Alerts cover silent workers, streaks and wedged disk. |
 | R2 artifact store as fallback for every worker (FL1) | DONE | hq 29fd13dc6b | The old cache host stays retired. |
-| aws-m4pro-1 one-time fallback fix (FL1) | DONE | hq 8df6b3fcf1 | Fallback removed and the host excluded. |
+| a fleet host one-time fallback fix (FL1) | DONE | hq 8df6b3fcf1 | Fallback removed and the host excluded. |
 | Dedicated fleet lead, self-healing (FL1) | IN PROGRESS | L6 aea7f7dc2fc0196d6 | Ongoing: mini-6 gc, CEF recipe, controller move plan. |
 | cmux-browser on the Xcode 27 pin, DEVELOPER_DIR (FL2) | DONE | cmux-browser-hq 3bf1644, ddec5c5 | - |
 | cmux-lawrence-2 build host, weekly report LaunchAgent (FL3) | DONE | hq 8cf23e858c, e1278eeb11 | Temporary R2 token revocation is from the decision text (unverified). |

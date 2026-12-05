@@ -73,7 +73,7 @@ process (pid, kind, command, footprint, RSS, CPU %, wakeups/s), so a PR can quot
 per process from the same measurement.
 
 ```sh
-cmux-ci run --class exclusive --measurement --label bench --target-worker cmux20-bench \
+cmux-ci run --class exclusive --measurement --label bench --target-worker a fleet host \
   --script scripts/measure/perf-bench.sh --ref <40-char sha> --artifact artifacts/perf-bench/results.json \
   --arg=browsers=cmux-budget --arg=launches=0 --arg=rounds=1 --arg=tabswitch=off --arg=palette=off
 ```
@@ -84,7 +84,7 @@ budget and BENCH.md gets a "Resource budget" table. A budget with `"enforce": fa
 Budgets start advisory where the base breaks them; tighten the limit and enforce it once the base
 holds it. The scenario's sizes and settle times are in `budgets.json`; the idle windows follow
 `--arg=idle=` (60 s). `xbench.py gate` skips the `budget-*` rows: budgets.json gates them. The
-nightly runs it with the other browsers (about 11 minutes a round on cmux20).
+nightly runs it with the other browsers (about 11 minutes a round on a fleet host).
 
 Overhead rows (plans/cmux-next/speed-of-sound-DESIGN.md, floor 0 at idle): disk writes KB/s,
 Mach messages/s, syscalls/s and context switches/s over the idle windows, process and thread
@@ -128,10 +128,10 @@ entry `scripts/measure/palette-open.sh` is allowlisted too.
 ## Hosts
 
 The step needs a logged-in console user: `open` fails on the AWS workers (aws-m4pro-*, no console
-login; xbench exits 3 with `PERF-BENCH-NO-GUI`). The bench host is **cmux20-bench** (cmux20, Apple M6,
+login; xbench exits 3 with `PERF-BENCH-NO-GUI`). The bench host is **a fleet host** (a fleet host, Apple M6,
 macOS 27.0, user `cmux` at the console): a controller worker that advertises only `bench`, so it takes
 no CI step and no build (hq `build-fleet/mini-ops/bench-worker/bench-worker.sh`). Submit with
-`--measurement --label bench` (add `--target-worker cmux20-bench` to pin it); the nightly job does. No `--pool`: the
+`--measurement --label bench` (add `--target-worker a fleet host` to pin it); the nightly job does. No `--pool`: the
 perf-lead reservation was lifted 2026-11-06 and the controller refuses a job whose pool reserves no worker. It has bun and node under
 `~cmux` for the Debug build. The owned M4 Pro minis (cmux7s-13s) can open apps too, but they are busy
 CI hosts; `baseline/apple-m4-pro-macos27.json` came from one (cmuxs-Mac-mini 6, load 3 to 8). The aws-m4pro
@@ -193,7 +193,7 @@ The CHROME PARITY BENCH (m91): one table of cmux NEXT against the host's own Goo
 interaction a person feels, each light and under load, at 120 Hz. It is a bench, not a CI gate or perf-gate row.
 
 ```
-cmux-ci run --class exclusive --display --measurement --target-worker cmux22 \
+cmux-ci run --class exclusive --display --measurement --target-worker a fleet host \
   --script scripts/measure/perf-bench.sh --ref SHA --arg=suite=parity \
   --artifact artifacts/perf-bench/parity.json [--arg=vdisplay=120x1] [--arg=parity_rows=key-field,scroll-page]
 ```
@@ -426,7 +426,7 @@ python3 $S make --app-socket /tmp/cmux-debug-<tag>.sock
   lower bound that is not judged; an error reply of the command is exit 1.
 - A RESTORED session: the product's "Resume Agents After Restart" (`sessions.resumeAgents`, default on, as in real use)
   types the stored resume command, so on a host with `claude` on its PATH an agent terminal runs the real
-  `claude --resume session-real-real-NNNN` (measured 2026-11-10, aws-m4pro-3: 157 of 170 terminals, 12.6 GB footprint,
+  `claude --resume session-real-real-NNNN` (measured 2026-11-10, a fleet host: 157 of 170 terminals, 12.6 GB footprint,
   1273 wakeups/s in `measure`, group `daemon_other`). The launch pays for those starts, as one of real use does. `agents` then makes
   the session the bench one: it ends each such CLI by its exact PIDs (the daemon's `terminal-resources` of that terminal,
   the same start time, the session id that this tool gave that terminal; SIGTERM, SIGKILL after 5 s), types nothing into

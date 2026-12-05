@@ -445,7 +445,7 @@ public final class AppHealth: Sendable {
                 continue
             }
             // Which part (its id and label) and why: "health: reloadPage for page page:12 (Agent chat), attempt 1:
-            // Not answering for 10 s." A bare "for page" named no chat and no cause (cosmic-gray, 2026-11-22 06:41Z).
+            // Not answering for 10 s." A bare "for page" named no chat and no cause (a fleet host, 2026-11-22 06:41Z).
             logger.notice("health: \(action.action.rawValue, privacy: .public) for \(action.kind.rawValue, privacy: .public) \(action.id, privacy: .public) (\(action.label ?? "?", privacy: .public)), attempt \(action.attempt): \(action.cause ?? "no cause given", privacy: .public)")
             // task-owner: one repair per model action; ends when the owner's handler returns (each is bounded).
             Task(priority: .utility) { [weak self] in

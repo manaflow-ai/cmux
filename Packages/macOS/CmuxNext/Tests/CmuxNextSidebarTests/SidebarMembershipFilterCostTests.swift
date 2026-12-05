@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// hang-watch f06f1d232a (Air-Blue NIGHTLY b38d70c, 2026-11-30 11:37Z 3.572 s and 11:40Z 3.006 s): the main thread sat
+/// hang-watch f06f1d232a (a fleet host NIGHTLY b38d70c, 2026-11-30 11:37Z 3.572 s and 11:40Z 3.006 s): the main thread sat
 /// in `madvise` under CEF's PartitionAlloc, called from an array regrowth in `SidebarSection.filter`, which every
 /// sidebar pass (`SidebarBridge.sections`) runs. The filter copied every group and node of the tree each pass, even
 /// when the window lists every workspace it is given. Now that case returns the same storage (no allocation), and a

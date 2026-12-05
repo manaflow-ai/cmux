@@ -43,7 +43,7 @@
 # Google Chrome stable (/Applications/Google Chrome.app; the bench installs nothing), real HID input and
 # ScreenCaptureKit frames, every interaction light and under load, at 120 Hz. Method: scripts/perf-bench/README.md
 # "Chrome parity". Only rounds=, cmux=build, maxload= and the parity_* args apply:
-#   cmux-ci run --class exclusive --display --measurement --target-worker cmux22 \
+#   cmux-ci run --class exclusive --display --measurement --target-worker a fleet host \
 #     --script scripts/measure/perf-bench.sh --ref SHA --arg=suite=parity --artifact artifacts/perf-bench/parity.json \
 #     [--arg=rounds=2] [--arg=parity_rows=key-field,...] [--arg=parity_loads=light,load] [--arg=vdisplay=120x1]
 #     [--arg=geometry=FILE.json]

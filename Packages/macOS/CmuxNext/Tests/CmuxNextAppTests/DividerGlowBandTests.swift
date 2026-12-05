@@ -103,7 +103,7 @@ struct DividerGlowBandTests {
         #expect(abs(view.glow.extent.width - min(view.lineThickness, DividerGlowBand.coreThickness)) < 0.001)
     }
 
-    /// RESIZE P0 5 (px-col-drag-2-s1r, cmux21, 120 Hz, scale 2): a split's 1 pt line fills the whole gap between its panes,
+    /// RESIZE P0 5 (px-col-drag-2-s1r, a fleet host, 120 Hz, scale 2): a split's 1 pt line fills the whole gap between its panes,
     /// and the 2 pt band centered on it lit 0.5 pt of each pane in every drag frame: the terminal's edge showed 1 device px
     /// short and the page's 1 device px late (its occlusion hole is the lit band), a 1 pt seam the m20 judge failed in
     /// frames 211-347. The band lights the line itself and nothing past it: on a split it is as wide as the line.

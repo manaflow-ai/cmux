@@ -1,5 +1,5 @@
 // A peer chat as the Mac's acpmux last saw it (`_acpmux/peer_snapshot`, acpmux
-// hub/peer_snapshot.rs): a chat that runs on another machine (huge-blue, a Cloud VM) paints at once
+// hub/peer_snapshot.rs): a chat that runs on another machine (a fleet host, a Cloud VM) paints at once
 // from it, as a kept tail (tailCache.ts), and stays, marked possibly stale, while that machine is
 // paused or offline. Once the machine answers, its attach page continues the copy where they join
 // (each seq once) and replaces it where they do not. The machine's own log stays the chat: this

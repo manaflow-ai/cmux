@@ -50,7 +50,7 @@ rm -rf "$work/job" 2>/dev/null || fail "the step's files cannot be removed (the 
 # A lent worker: the step folder belongs to root (0711) and the build user owns only its home, tmp, cache,
 # src and state folders (hq build-fleet/cmd/worker/lend.go stepWorkDirs). The work folder must go under
 # TMPDIR: under CI_JOB_DIR every case stopped at "mkdir: .../cef-embedder: Permission denied" (fleet jobs
-# 2c4045267904e17800609bad and e06a3bfb20342d87a7a8fabf, cmux-austin-mini-1, 2026-11-05).
+# 2c4045267904e17800609bad and e06a3bfb20342d87a7a8fabf, a fleet host, 2026-11-05).
 mkdir -p "$work/lent/tmp" && chmod 0555 "$work/lent"
 SRC="sha256:$(mk_sources "$runner")"
 JOB="$work/lent" run "$SRC" "$REF" signals || { cat "$work/out"; fail "a run on a lent worker ran no case"; }

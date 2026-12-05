@@ -14,7 +14,7 @@ import CmuxNextWakeups
 /// - While frames run (the view's window has a presenter, ``TerminalGridReportTicks``), the first new grid after a
 ///   refresh goes at once, in the turn that showed its size (RESIZE P0 7, cause T): a key spring lands one size per
 ///   refresh at the end of its turn, and a grid that waited for the next refresh made the program's redraw race the next
-///   draw-ahead render, so it showed 3 refreshes after its pane (m20 allows 2; px-keys-held-2-s1r x1, fd7a1664 on cmux21
+///   draw-ahead render, so it showed 3 refreshes after its pane (m20 allows 2; px-keys-held-2-s1r x1, fd7a1664 on a fleet host
 ///   1x: 46 terminal frames, every PTY grid 3-6 ms after the trace sample that showed its width). Chromium's
 ///   `RenderWidgetHostImpl::SynchronizeVisualProperties` sends a new size at once and keeps one in flight until the
 ///   renderer acks it; here the refresh, not an ack, bounds the sends. Every send while frames run (at once, at a refresh,
@@ -108,7 +108,7 @@ final class TerminalGridReportCoalescer {
     /// a spent refresh: the replaced grid's frame is not presented, so the program still redraws once per presented frame,
     /// and the grid of the frame the next pass presents reaches it before that pass. Waiting for the next refresh made that
     /// frame, and each later one, show the program's picture of the previous grid (the refresh's send spent the next
-    /// refresh too): px-keys-held-2-s1r on cmux21 (macOS 26, 1x 120 Hz, build bffa4140) failed 2-4 frames per press.
+    /// refresh too): px-keys-held-2-s1r on a fleet host (macOS 26, 1x 120 Hz, build bffa4140) failed 2-4 frames per press.
     func viewSized(_ grid: TerminalGridSize, waitsForRefresh: Bool = false, replacesUnshown: Bool = false) {
         if replacesUnshown, !replacedInRefresh, !waitsForRefresh, grid != lastSent, ticks() != nil {
             replacedInRefresh = true

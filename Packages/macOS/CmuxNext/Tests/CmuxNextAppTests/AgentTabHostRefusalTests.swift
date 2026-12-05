@@ -2,7 +2,7 @@
 import CmuxNextDaemonService
 import Testing
 
-/// 2026-10-20 (cosmic-gray nightly): `app_agent_open` with `host: "cmux16"` failed with "the agent
+/// 2026-10-20 (a fleet host nightly): `app_agent_open` with `host: "a fleet host"` failed with "the agent
 /// chat tab could not be created: see the app log", while the same session without a host opened.
 /// A session never leaves its machine (cx-k21v), so a tab of this Mac cannot hold another
 /// machine's session: the refusal says so. This Mac's own host is no other machine, and the Chief

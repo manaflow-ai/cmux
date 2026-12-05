@@ -906,7 +906,7 @@ grep -q '^::error title=cmux-next swift test stuck::' < <(printf '%s\n' "$out") 
   || fail "the watchdog annotation does not start its own line" "$out"
 
 # A helper deadlocked before its first test (XCTest's class scan against a preferences read, the
-# 2026-11-15 hang on cmuxs-mac-mini-6) prints nothing and uses no CPU. The startup rule ends it
+# 2026-11-15 hang on a fleet host) prints nothing and uses no CPU. The startup rule ends it
 # within seconds, not at the whole-run limit, and samples it.
 mkdir -p "$TMP/xbin"
 # A link, not a copy: macOS kills a copied system binary at once. ps names it xctest on both systems.

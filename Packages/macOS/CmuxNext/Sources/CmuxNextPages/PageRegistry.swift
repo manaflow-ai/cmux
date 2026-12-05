@@ -44,7 +44,7 @@ public struct PageRegistry {
     /// Which of `candidates` (oldest first) a probe reads: the newest shown page in the key window, else
     /// the newest shown page, else the newest. A window holds every chat it ever opened, hidden ones too:
     /// the oldest page in the key window was an earlier, hidden chat, so a wait for a new reply read a
-    /// page that never showed it and timed out (markdown-table-motion on cmux18).
+    /// page that never showed it and timed out (markdown-table-motion on a fleet host).
     static func choose<Page>(_ candidates: [Page], inKeyWindow: (Page) -> Bool, hidden: (Page) -> Bool) -> Page? {
         let shown = candidates.filter { !hidden($0) }
         return shown.last(where: inKeyWindow) ?? shown.last ?? candidates.last

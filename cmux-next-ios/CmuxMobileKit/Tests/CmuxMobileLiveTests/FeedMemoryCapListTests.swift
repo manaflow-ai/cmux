@@ -205,7 +205,7 @@ import UIKit
     /// read ahead and land in motion, with no row on screen moving in a frame one lands, so the list meets its end with older
     /// events on disk no more than the shipped Feed did (it held every event in memory) and the Feed
     /// never holds more than the cap. Shipped (4bdd809e) in this loop, on the same simulator host as the
-    /// MEM-CAP head (fleet 175597ff and 5517e07c, aws-m4pro-9): 18 frames at the end, the longest run 5.
+    /// MEM-CAP head (fleet 175597ff and 5517e07c, a fleet host): 18 frames at the end, the longest run 5.
     @Test func aFastFlingPastTheCapMeetsTheEdgeNoMoreThanShipped() async throws {
         let rig = try await Rig.make(events: 3000)
         defer { rig.close() }

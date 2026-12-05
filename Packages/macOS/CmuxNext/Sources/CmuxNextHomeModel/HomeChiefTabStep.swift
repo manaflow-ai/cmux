@@ -1,7 +1,7 @@
 /// Where the Chief tab's setup is (`debug.home`'s `home_workspace.chief_step`), apart from the
 /// home workspace's own step (`step`: `ensure_home`, the dock), which runs beside it and used to
 /// share one field with it: `step` could read "waiting for the chief owner" after the owner had
-/// connected (air-blue, 2026-11-16, `chief_owner.connected` true). The wait for the owner is kept
+/// connected (a fleet host, 2026-11-16, `chief_owner.connected` true). The wait for the owner is kept
 /// as a state, not a sentence, and read against the owner's live connection when reported.
 public enum HomeChiefTabStep: Equatable, Sendable {
     case notStarted

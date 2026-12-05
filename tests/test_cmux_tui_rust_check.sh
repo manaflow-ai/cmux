@@ -79,7 +79,7 @@ RUSTUP_RC=1 run "$script" fmt
 # optchat-chief has no rust-toolchain.toml of its own: its cargo-clippy and
 # cargo-fmt proxies must resolve the pinned toolchain the component add
 # covered, never the step RUSTUP_HOME's default (2026-10-29, step 7a7dfb66 on
-# aws-m4pro-3: default `stable` had no clippy or rustfmt; both failed in 0 s).
+# a fleet host: default `stable` had no clippy or rustfmt; both failed in 0 s).
 mkdir -p "$work/src/Native/OptChat/optchat-chief"
 run "$script" optchat-chief
 [[ $rc -eq 0 ]] || fail "optchat-chief: rc=$rc"

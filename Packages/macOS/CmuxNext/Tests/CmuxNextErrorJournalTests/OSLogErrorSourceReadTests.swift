@@ -3,11 +3,11 @@ import Foundation
 import Testing
 
 /// Idle power (msg 2654): with 20 hidden tabs the app's energy rose from about 0.24 to 2.6 to
-/// 4.4 mW in some 60 s windows on cmux14. A stack sample inside one such window showed the
+/// 4.4 mW in some 60 s windows on a fleet host. A stack sample inside one such window showed the
 /// error-journal harvest (every 300 s) for the whole 10 s: `OSLogErrorSource` read every entry
 /// of this process's log since the last harvest, at every level, decoded each one over XPC from
 /// logd, and kept only errors and faults. Chromium logs much at info level. The source must ask
-/// the log store for errors and faults only, so logd filters them (on cmux14, 2002 entries in
+/// the log store for errors and faults only, so logd filters them (on a fleet host, 2002 entries in
 /// 5.2 s became 2 entries in 1.4 s).
 @Suite struct OSLogErrorSourceReadTests {
     /// A log store that applies the source's predicate as logd does, and counts what it hands back.

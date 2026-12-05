@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextIcons
 import Testing
 
-/// REOPEN-F7 part A2 (whole stall stacks after a reopen, cmux18 job cea96828): the first window's display pass
+/// REOPEN-F7 part A2 (whole stall stacks after a reopen, a fleet host job cea96828): the first window's display pass
 /// rasterized every chrome glyph one view at a time (`NSImage CGImageForProposedRect`, `NSCGImageSnapshotRep`,
 /// `CGBitmapAllocateData`), because `NSImage.icon` made a new drawing-handler image per call and AppKit caches a
 /// raster per image instance. Chrome's model: one shared image cache. N views that show the same glyph at the same

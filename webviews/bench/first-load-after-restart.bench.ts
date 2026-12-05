@@ -40,7 +40,7 @@
 //             Not in MODE=all: MODE=reopen (or reopen-no-copy, reopen-spare) runs one; MODE=reopen-both runs reopen
 //             and reopen-no-copy, MODE=reopen-all all three; the rounds' p50 and p95 are printed too.
 //             refused and refused-no-copy are not in MODE=all either: MODE=refused, refused-no-copy or nightly.
-// What a NIGHTLY restart has that the default rounds do not (Leo, 2026-11-16, cosmic-gray: "the chat appeared
+// What a NIGHTLY restart has that the default rounds do not (Leo, 2026-11-16, a fleet host: "the chat appeared
 // in 3 seconds and then it said something went wrong with a retry button just above the composer ... and then
 // it layout shifted as it drew and tried to settle"), each a knob:
 //   CONTENT=rich       replies with code blocks, tables whose cells wrap and long paragraphs (the height
@@ -315,7 +315,7 @@ const LATEST = simulated
       ? replayLatest(replayed)
       : `Answer ${TURNS}:`;
 /// CPU=N slows each relaunched page's CPU N times (CDP Emulation.setCPUThrottlingRate), as a loaded Mac does after an
-/// update (Leo's cosmic-gray, 2026-11-16: load1 150 on 15 cores, 100-570 ms frames for 40 s), so a multi-frame settle
+/// update (Leo's a fleet host, 2026-11-16: load1 150 on 15 cores, 100-570 ms frames for 40 s), so a multi-frame settle
 /// shows each frame. 1 (default) is off.
 const CPU = Number(process.env.CPU ?? 1);
 if (!Number.isFinite(CPU) || CPU < 1) throw new Error("CPU must be a number of at least 1");

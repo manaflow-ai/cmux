@@ -32,7 +32,7 @@ public final class AgentPaneLoadingView: NSView {
     /// other covers (`PanePaintHold.limit`, the launch image), it never stays for good. Out of
     /// sight (a parked spare, a hidden tab, a window ordered out) it waits with no timer, until a
     /// sight change (``sightMayHaveChanged()``) finds the pane seen: a check that looked again every
-    /// interval woke the idle app for as long as a pane stayed unseen (cmux20-bench, 2026-11-29:
+    /// interval woke the idle app for as long as a pane stayed unseen (a fleet host, 2026-11-29:
     /// `agentPane.paintCheck` 0.49/s of the app's 3.41/s).
     var paintCheckInterval: Duration = .seconds(4) {
         didSet { if onGiveUp != nil { schedulePaintCheck() } }

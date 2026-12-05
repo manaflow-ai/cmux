@@ -7,7 +7,7 @@ import Testing
 /// SHORTCUT LATENCY (shared cause of Ctrl-` and Cmd-N, 2026-11-02): every tab that comes or goes
 /// refreshes each open New Tab page's places (NewTabPlacesFeed) before the key's commit. The refresh
 /// sent the page's whole bar (every Commands palette action, recent pages, commands, folders) to
-/// change two lists: 32 of the 37 ms after Ctrl-`'s handler on cmux22 (Time Profiler, bench build),
+/// change two lists: 32 of the 37 ms after Ctrl-`'s handler on a fleet host (Time Profiler, bench build),
 /// most of it JSON-encoding the palette's actions. The page reads only `tabs` and `workspaces` from
 /// the event (webviews newtab/adoption.ts `useNewTabPlaces`), so the refresh sends only those.
 @MainActor

@@ -86,7 +86,7 @@ jobs:
         run: scripts/ci/reset-stale-submodules.sh
 
       # Four of these tests and the registry check read workflows with PyYAML. Fleet Linux and Blacksmith images
-      # carry it, but a mini's python3 does not (ModuleNotFoundError: yaml on cmux14, 2026-11-03), so the job
+      # carry it, but a mini's python3 does not (ModuleNotFoundError: yaml on a fleet host, 2026-11-03), so the job
       # puts its own copy first on PATH wherever it lands. pytest-xdist runs the two slowest files (the
       # webviews runner's and the web lint hook's tests, about 80 s each, nearly all of it waiting on
       # subprocesses and their timeouts at about 0.2 cores) four tests at a time; every test still runs,

@@ -194,7 +194,7 @@ import Testing
 
     /// An install that a command asks for (CLI, MCP, a script, another client) never starts a download whose
     /// install needs an administrator's password. Sparkle asks for the password on the main thread, and on a Mac
-    /// nobody is at the app then answers nothing, a logout's quit included (cmux25, 2026-11-28: loginwindow
+    /// nobody is at the app then answers nothing, a logout's quit included (a fleet host, 2026-11-28: loginwindow
     /// stopped the logout with "Unresponsive Application"). The command answers why; a person's click installs it.
     @Test func aCommandsInstallThatNeedsAPasswordIsRefused() throws {
         let updater = Self.updater(Self.newer)

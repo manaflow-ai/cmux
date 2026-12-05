@@ -8,7 +8,7 @@ import Foundation
 /// (`AppControl`): the registry bridge publishes the catalog, and a ``ControlSnapshotPublisher`` publishes
 /// the topology and the daemons' event sequences. `wait: true` answers once a snapshot reflects every daemon
 /// command the run sent, its own and any it joined (a focus move's window-record save); a router nothing
-/// publishes to never loads its topology, so such a run could only end at its deadline (aws-m4pro-8, 2026-11-01).
+/// publishes to never loads its topology, so such a run could only end at its deadline (a fleet host, 2026-11-01).
 @MainActor
 struct CloudCLIActionRun {
     let services: AppServices

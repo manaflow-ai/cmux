@@ -37,7 +37,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// Every page builds its accessibility tree from launch (`force-renderer-accessibility`): the run
     /// was launched with `CMUX_NEXT_ACCESSIBILITY=1` (`AssistiveClientRequests.forced`). The per-page
     /// `SetAccessibilityState` that call turns on (`CEFAccessibility`) left the agent chat's page an
-    /// empty AXWindow on the production GUI probe (cmux24, NIGHTLY 956d6e6, run 45921924964: chat window
+    /// empty AXWindow on the production GUI probe (a fleet host, NIGHTLY 956d6e6, run 45921924964: chat window
     /// 0 elements, its native twin 280); Chromium's process-wide switch sets every WebContents' mode
     /// at startup, page by page or not. Off otherwise: the person's VoiceOver still turns pages on
     /// through `CEFAccessibility`, and a run without a client builds no tree.
@@ -87,7 +87,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// Chromium keeps every histogram's counts in a memory-mapped file under the profile
     /// (`BrowserMetrics/*.pma`, PersistentHistograms with its default MappedFile storage), so a
     /// histogram add on Chromium's UI thread, which is the app's main thread, is a store into a
-    /// shared file mapping and can wait on that file's page. hang-watch 49e264bbc4 (Air-Blue,
+    /// shared file mapping and can wait on that file's page. hang-watch 49e264bbc4 (a fleet host,
     /// cef-157.0.0-cmux.55): the main thread sat 2.2 s with 5 ms of CPU on the atomic add into a
     /// `Browser.MainThreadsCongestion` bucket (Chromium + 0x63dba88, `ldadd`), inside a pump pass.
     /// The file only feeds UMA uploads and crash-time metrics, which cmux does not send; with the
@@ -151,7 +151,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         result.append(Self.memoryReclaimerInterval)
         // Chromium's CpuHealthTracker (a system CPU probe every 15 s, then per-tab CPU queries) and
         // PageResourceMonitor (every page's CPU and memory every 2 min, for UMA) woke the main thread about
-        // 0.3 times a second at idle (cmux20-bench trace, 2026-12-02). cmux shows no performance intervention UI
+        // 0.3 times a second at idle (a fleet host trace, 2026-12-02). cmux shows no performance intervention UI
         // and uploads no UMA; the fork (cef#80) runs neither with this switch. Older forks ignore it.
         result.append(Self.noPerformanceDetection)
         result.append(Self.youngGeneration)

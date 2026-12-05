@@ -239,7 +239,7 @@ public final class HoverCardCoordinator {
     /// without having moved. Cheap when idle and the pointer is elsewhere.
     /// Nothing during a live resize: the pointer is on the window's edge,
     /// and every strip and list hit-tested again on every frame (resize
-    /// jank, Leo on cosmic-gray 2026-10-13). Its end hit-tests once.
+    /// jank, Leo on a fleet host 2026-10-13). Its end hit-tests once.
     public func geometryChanged(in window: NSWindow?) { geometryChanged(in: window, liveResizeEnded: false) }
 
     private func geometryChanged(in window: NSWindow?, liveResizeEnded: Bool) {

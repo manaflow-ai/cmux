@@ -455,7 +455,7 @@ class Sigwinch(unittest.TestCase):
             run = PtyRun([PY, KIT, "sigwinch", "--seed", "4", "--duration", "3", "--tick", "20", "--log", log], 80, 24)
             self.assertTrue(run.read_until(b"SIGWINCH 80x24", 10))
             # Read the pty all the time, as a terminal does: macOS pty buffers are small, and a program
-            # blocked on a full pty reflows only when it can write again (cmux21, 01:22Z: one reflow).
+            # blocked on a full pty reflows only when it can write again (a fleet host, 01:22Z: one reflow).
             last = (80, 24)
             for cols, rows in ((100, 30), (60, 20), (60, 20), (120, 40)):
                 seen = len(run.buf)

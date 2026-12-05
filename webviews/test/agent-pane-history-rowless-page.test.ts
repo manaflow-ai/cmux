@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
-// Leo 2026-10-20 (cosmic-gray): after acpmux and the app restarted, the coordinator's chat "can't
+// Leo 2026-10-20 (a fleet host): after acpmux and the app restarted, the coordinator's chat "can't
 // scroll up anymore to see more of the history". acpmux still held the whole log and paged it back
 // to seq 2, but a long chat holds prompts queued with big pastes or images (`queued`, up to 4 MB):
 // acpmux ends an older page at maxBytes, so such a record comes back as a page of its own, and a

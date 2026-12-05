@@ -4,7 +4,7 @@
 #   scripts/measure/screen-share-vs-pair-launch.sh HOST_MAC VIEWER_MAC [--ref SHA] [--viewer-ip IP] [--host-label L] [--viewer-label L] [--queue-anyway] [RUN_ARG...]
 #   (--host-label bench for a bench-only worker such as the dedicated bench mini; repeatable;
 #   --viewer-label does the same for the viewer half, e.g. a Mac whose runner serves only a label such as nightly)
-#   e.g. scripts/measure/screen-share-vs-pair-launch.sh cmux19 cmux23 host=nightly inputs=key,click,scroll samples=30 trials=2
+#   e.g. scripts/measure/screen-share-vs-pair-launch.sh a fleet host a fleet host host=nightly inputs=key,click,scroll samples=30 trials=2
 #
 # By hand the pair is three cmux-ci runs: a mode=probe step on the viewer to learn its LAN address (the host half
 # needs partner-ip= and nothing on a lane VM knows a mini's office address), then the host and viewer halves with
@@ -55,7 +55,7 @@ common=(--class exclusive --measurement --label measure --script "$script" --ref
 # A strictly pinned step on a paused Mac (disk, runner_job, host_lock) or a reserved one sits in the queue until the
 # Mac frees up, hours at a time: the probe on a disk-paused viewer waited 140 min before the outer timeout. Ask first.
 # --queue-anyway still refuses a reserved Mac: a fleet lease holds it for its owner's whole run, and a strictly pinned
-# half behind it never starts (2026-11-29: the probe sat 2 h on cmux17 under another lane's lease, printing only
+# half behind it never starts (2026-11-29: the probe sat 2 h on a fleet host under another lane's lease, printing only
 # "still queued"). A paused Mac frees up when its runner job ends; a reservation does not, so only pauses queue.
 for mac in "$host_mac" "$viewer_mac"; do
   table=$(cmux-ci workers --name "$mac" --table 2>&1); rc=$?
@@ -64,7 +64,7 @@ for mac in "$host_mac" "$viewer_mac"; do
   # A slow controller is not a missing Mac: say so, so the caller retries instead of picking another Mac.
   (( rc == 0 )) || { echo "launch: could not read the worker list for $mac (cmux-ci workers exit $rc): $(tail -1 < <(printf '%s\n' "$table")); retry, raise CMUX_CI_READ_TIMEOUT, or pass --queue-anyway" >&2; exit 7; }
   # The reservation is read from the worker JSON: the --table form prints no RESERVED line on every route (a lane VM's
-  # cmux-ci printed none for cmux17 while its lease held it), so a grep of the table passed a reserved Mac.
+  # cmux-ci printed none for a fleet host while its lease held it), so a grep of the table passed a reserved Mac.
   # A worker's reservation outlives its lease by a heartbeat or more: a lease released and re-granted to you still
   # showed the old holder (2026-11-29 07:45Z, rc=6 with both Macs leased). The lease list is the truth: a reservation
   # whose lease id is no longer listed is stale and passes.
@@ -81,7 +81,7 @@ held = r.get("state") == "reserved" and (r.get("until") or 0) > time.time()
 import re
 lid = re.search(r"lease-[A-Za-z0-9-]+", r.get("purpose") or "")
 # Only a live row names its lease in brackets ("[lease-...]"); the list also prints ended leases bare ("lease lease-...
-# of cmux17 ended ..."), so a bare substring match kept a swept lease live (2026-11-29 09:20Z, rc=6 on a Mac you hold).
+# of a fleet host ended ..."), so a bare substring match kept a swept lease live (2026-11-29 09:20Z, rc=6 on a Mac you hold).
 if held and lid and os.environ.get("LEASES") and "[%s]" % lid.group(0) not in os.environ["LEASES"]:
     print("mine")  # its row still reads state=reserved: let the state check pass it too
     sys.exit()

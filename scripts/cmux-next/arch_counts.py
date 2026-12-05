@@ -3273,7 +3273,7 @@ def placing_map(repo: Path | str, rev: str, text: str | None) -> str | None:
 
 # A wt checkout is a worktree of the host's blobless mirror (`.wt-mirrors/.../cmux.git`, `--filter=blob:none`), and
 # `git cat-file --batch` fetches every blob it lacks by itself, one object at a time: one fetch and one promisor pack in
-# the shared mirror per blob. fs-agent-lane-10, 2026-11-24: `arch-ratchet.py --update --rev HEAD --anchor ...` reading
+# the shared mirror per blob. a fleet host, 2026-11-24: `arch-ratchet.py --update --rev HEAD --anchor ...` reading
 # each base commit's App files wrote a pack a second into the mirror, 2372 in an hour (git 2.43, which ignores
 # GIT_NO_LAZY_FETCH). So a read first fetches the blobs the clone lacks in one fetch (git_batch.fetch_missing_ids, beside
 # this file here and in the installed checks snapshot), and arch-ratchet's raised_by does that once for a whole range.

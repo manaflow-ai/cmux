@@ -981,7 +981,7 @@
   `workspaceGroup.setSort` action's choices (`ActionRegistry.makeChoicesMenu`), also the group menu's Move > Sort
   Order, the palette's Set Workspace Group Sort Order… and `cmux workspace-group set-sort`. Regression:
   `SidebarGroupSortTests`, the reducer's `a_group_stores_its_own_sort`, `SidebarOrderingSurfacesTests`.
-- 2026-11-03: folding a group never changes the rows' width. Leo: "why when i collapse/expand the cosmic-gray group
+- 2026-11-03: folding a group never changes the rows' width. Leo: "why when i collapse/expand the fleet host group
   do the workspace horizontal widths differ?". The list took the clip's width, which a legacy scroller narrows by 11 pt
   only while the rows overflow (an open long group); `SidebarListView.rowsWidth(in:)` now counts the scroller for its
   style, never for whether it shows. Regression: `SidebarGroupFoldKeepsRowWidthTests`.
@@ -2464,7 +2464,7 @@ An empty group now keeps only its header at rest. The header's existing + appear
   keep turning in place; a row shown again for the same tab keeps its hover state.
 - The row's spinner sits right after its title, centred on the title line. Its meta line drops "Working" (the spinner
   says it), names "This Mac" only on the `namesLocalMachine` variant, ends in an ellipsis when too long, and a lane
-  session name ("lane-vm-11/nightly-rollback") shows its last part. Gallery: "Tab rows · spinner after the title ·
+  session name ("a fleet host/nightly-rollback") shows its last part. Gallery: "Tab rows · spinner after the title ·
   chosen", "Tab rows · close ✕ on hover · chosen", "Tab rows · only another machine named · chosen". Tests:
   `WorkspaceTabHoverCardTests.aHoveredRowsCloseButtonClosesItsTabAndKeepsTheCard`,
   `WorkspaceHoverCardBehaviorTests.comingBackToTheSameRowShowsTheSameCardWithNoCrossfade`,
@@ -2638,7 +2638,7 @@ mark that shows ANOTHER workspace goes straight to the row (`KeyNeutralPressTarg
 `SidebarListView+WorkspacePress.swift`, `SidebarModel.clickShowsAnotherWorkspace`): the shell window is not made key
 first and the list does not become the first responder. The switch gives the keyboard to the new workspace's content in
 the same turn, as the key path does. Chrome's tab strip and page share one window that stays key through a tab click.
-Measured before (hold l1, aws-m4pro-8, 120 Hz, gated): the click's frame was 18.2 ms (round 0) and 14.8 ms (round 1) behind the key's at p50.
+Measured before (hold l1, a fleet host, 120 Hz, gated): the click's frame was 18.2 ms (round 0) and 14.8 ms (round 1) behind the key's at p50.
 
 Not changed (each keeps the window-key-first path and the list as first responder): a press with the shell window
 key; the shown row; a control-press (menu); a double-click (rename); a Command or Shift press (selection); a row of a

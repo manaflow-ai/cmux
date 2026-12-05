@@ -115,7 +115,7 @@ struct WebDevOverrideTests {
         #expect(WebDevOverride.read(file: file, home: home, appABI: nil).refusal == nil)
     }
 
-    /// Only a change of where pages load from reloads them (cosmic-gray, 2026-11-22 06:41:33Z: each
+    /// Only a change of where pages load from reloads them (a fleet host, 2026-11-22 06:41:33Z: each
     /// `web-dev.json` write reloaded every chat, and the log named only the unchanged overlay's refusal).
     @Test func onlyAChangeOfWherePagesLoadFromReloadsThem() {
         // Built at run time: a 40-character literal reads as a key to the secret scan.

@@ -880,7 +880,7 @@ jobs:
           retention-days: 1  # retention-class: handoff
           if-no-files-found: ignore
       # Package resolution is its own step so a refused GitHub fetch never ends
-      # the leg. Run 45746201444 lost both device legs (cmux9, cmux10) to
+      # the leg. Run 45746201444 lost both device legs (cmux9, a fleet host) to
       # `xcodebuild: error: Could not resolve package dependencies: ... swift-crypto.git:
       # The requested URL returned error: 403`. Their kept DerivedData slot already held
       # every clone, but Xcode refetches each remote before it builds. As test-ios.yml does,
@@ -1171,7 +1171,7 @@ jobs:
     timeout-minutes: 10
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     env:
-      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT }}
       # r2-cache.sh saves nothing without it.
       CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
       CI_CACHE_R2_NAMESPACE: ios-link-ffi
@@ -1235,7 +1235,7 @@ jobs:
     timeout-minutes: 20
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     env:
-      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+      CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET_NEXT }}
       CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
       CI_CACHE_R2_NAMESPACE: goldens
     steps:

@@ -258,7 +258,7 @@ struct TerminalWindowFrameSyncTests {
     ///   not 25 ms) and a slack for the runner;
     /// - (e) the last grid is the grid the pane rests at;
     /// - (f) RESIZE P0 11 (cause E, Lawrence m55 "terminals: zero lag"): a turn that shows a new grid has given it to the PTY
-    ///   before its presenter pass, so the program redraws at it before its frame is presented. Diag 2b50b18e (cmux21,
+    ///   before its presenter pass, so the program redraws at it before its frame is presented. Diag 2b50b18e (a fleet host,
     ///   macOS 26, 1x 120 Hz, px-keys-held-2-s1r): the film showed the program's picture of the previous grid in 35 of 37
     ///   judged edge frames (a drawn-ahead frame's grid went to the PTY only when that frame landed, so the program's
     ///   output came 3-4 ms after the frame was on screen). At most one turn per press may miss (a retarget's first frame).

@@ -211,7 +211,7 @@ struct CloudMoveTests {
 
     /// A CLI run whose daemon command reports an event sequence (here a rename of the chat tab) answers once a
     /// snapshot shows that sequence, never at its deadline. A move whose window-record save (a focus move) joined
-    /// its run waited out the whole minute on aws-m4pro-8, where that save opened inside the run.
+    /// its run waited out the whole minute on a fleet host, where that save opened inside the run.
     @Test func aCLIRunThatSendsADaemonCommandAnswersOnceTheSnapshotShowsIt() async throws {
         try await Self.withMove("moves") { move in
             let started = ContinuousClock.now

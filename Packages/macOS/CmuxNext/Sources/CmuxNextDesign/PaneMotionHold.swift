@@ -43,7 +43,7 @@ public protocol PaneMotionHolding: NSView {
 /// THE ONE CONFORMANCE: the app's internal page view, for the docked Home and the Home page tab only
 /// (`InternalPageView.holdsInKeyResize`).
 ///
-/// Reason, measured (Release builds, aws-m4pro-8, macOS 26.7, 120 Hz, hold mx5 of cmux#41105, 3 takes each): when the
+/// Reason, measured (Release builds, a fleet host, macOS 26.7, 120 Hz, hold mx5 of cmux#41105, 3 takes each): when the
 /// Home followed, the motion missed 13 to 15 of about 125 refreshes at a moving pane (docked Home) and 7 to 22 (Home
 /// page tab), each second refresh in the first 8 frames after each key press; held, 0. The frame's layout pass took
 /// 2.8 ms at the median and 5.6 ms at p95, against 0.9 ms and 1.3 ms held. A main-thread sample puts the cost in the

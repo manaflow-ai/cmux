@@ -1,6 +1,6 @@
 // What a session spends, as acpmux reads it from the harness's transcript (`usageStats` on every
 // session summary, `ls --json` row and peer row). Leo, 2026-10-30: "that visibility into
-// huge-blue guys was (and is?) pretty bad i feel like we can make more improvements to
+// a fleet host guys was (and is?) pretty bad i feel like we can make more improvements to
 // acpmux/cmux-next". Four deputies ran for hours with no autocompact cap at 290-330k of context
 // and 67-90 subagents each, and nothing in the app showed it. Session Info, the session hover
 // card and the Sessions by usage list read these numbers; acpmux recomputes them on each list

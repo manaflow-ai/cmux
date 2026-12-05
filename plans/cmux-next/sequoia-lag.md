@@ -8,7 +8,7 @@ the fix, and guard it on each version.
 ## Method
 
 - One DEV build per commit from the fleet (`cmux-ci build cmux`), run in
-  disposable Tart VMs on aws-m4pro-6 (the fleet's Tart host) from the pinned
+  disposable Tart VMs on a fleet host (the fleet's Tart host) from the pinned
   images in `scripts/fuzz/macos-matrix/images.json`: 14.8.7, 15.7.7, 26.6.2,
   4 vCPU each, one VM at a time under the host lock.
 - The former Tart stress probe:

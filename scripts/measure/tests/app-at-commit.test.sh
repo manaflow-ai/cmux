@@ -60,7 +60,7 @@ git -C "$repo" sparse-checkout disable
 
 # A fleet step's source leaves a folder out with "/*" and "!/DIR/" patterns, and its promisor remote (the step's
 # bundle file) is gone once the step is checked out: the build at a commit keeps those patterns instead of
-# lazy-fetching the omitted blobs from nowhere (cmux23, 2026-11-29: "could not fetch ... from promisor remote").
+# lazy-fetching the omitted blobs from nowhere (a fleet host, 2026-11-29: "could not fetch ... from promisor remote").
 mkdir -p "$repo/media"; echo design >"$repo/media/round1.md"
 git -C "$repo" add media
 git -C "$repo" commit -q -m media

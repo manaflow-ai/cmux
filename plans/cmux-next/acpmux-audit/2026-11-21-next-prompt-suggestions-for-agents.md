@@ -36,7 +36,7 @@ person started keeps suggestions for its whole life, agent turns included.
 
 After 0a4bf688 reached the lanes, fleet suggestions were about 102 an hour (03:23-04:23Z). The
 largest source was one team gateway (`cmux inference gateway` on gcp-agent-lane-13). It serves
-the Freestyle machines fs-agent-lane-1 and fs-agent-lane-2, which both ran 6b8c79ba6. In 90
+the Freestyle machines fleet hosts, which both ran 6b8c79ba6. In 90
 minutes it sent 30 suggestions in 430 calls. The gateway passes no `x-claude-code-session-id`
 (`cli/inference_gateway.rs` `PASS_HEADERS`), so sr2 shows these calls as `fallback:` ids.
 

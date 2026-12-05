@@ -62,7 +62,7 @@ extension NSView {
 /// the titlebar band, or of one of their ancestors (a pane's tab strip, its pane views), it marks the window's
 /// drag margins dirty (`-[NSView _postFrameChangeNotification]` -> `-[NSWindow _setNeedsToResetDragMargins:]`,
 /// read from AppKit on macOS 27). The commit of that frame then walks the window's views for the titlebar drag shapes and
-/// sends them to the window server: about a quarter of a divider drag frame's commit (RESIZE P0 17, cmux21).
+/// sends them to the window server: about a quarter of a divider drag frame's commit (RESIZE P0 17, a fleet host).
 /// cmux windows move only with `performDrag` (`TitlebarDragPolicy`), so the shapes are the same at the end.
 /// A view with `postsFrameChangedNotifications` off posts nothing and dirties nothing; turning it back on posts
 /// once when its frame changed in between (AppKit's documented behavior), and that post marks the margins once.

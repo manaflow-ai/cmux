@@ -113,7 +113,7 @@ def resident_mb() -> dict[int, float]:
 # Chromium's code-sign clone cleanup helper. CEF clones the app at each launch to
 # $TMPDIR/../X/<bundle id>.code_sign_clone/ (about 1 GB); after the app quits, this helper
 # (`<app>/Contents/MacOS/<exe> --type=code-sign-clone-cleanup`) removes the clone about 1 s later.
-# Killed with the app, it leaves the clone until reboot: 29 GB on cmux18 (2026-11-02).
+# Killed with the app, it leaves the clone until reboot: 29 GB on a fleet host (2026-11-02).
 CLONE_CLEANUP = "--type=code-sign-clone-cleanup"
 CLONE_CLEANUP_WAIT_S = 15
 

@@ -26,7 +26,7 @@
 //!    release-stamped, not the app's own session, `CI` or
 //!    `CMUX_DAEMON_UPDATES=off`) stops at its first look ([`lasting_refusal`]):
 //!    its thread looked every 15 s for good before, 13 to 15 thread wakes a
-//!    look in an idle DEV app's two daemons (cmux20-bench 2026-12-02).
+//!    look in an idle DEV app's two daemons (a fleet host 2026-12-02).
 //! 2. It takes a pointer only when all of these hold:
 //!    - it verifies;
 //!    - it lists the app's CMUXCommit in `daemon_from`;

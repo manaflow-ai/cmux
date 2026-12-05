@@ -8,7 +8,7 @@ import Testing
 /// model's offset. With the transcript pinned to its bottom, the model's offset is past the document's end and
 /// AppKit stops the clip short of it, so the clip was never "at" the offset and every key set its bounds origin
 /// again: no move, but each call marked the window's tracking areas dirty, and the next display walked every view
-/// of the window to update them (about a quarter of the slow keys' display work at a 3,000-character draft: cmux21
+/// of the window to update them (about a quarter of the slow keys' display work at a 3,000-character draft: a fleet host
 /// xctrace, 300 keys; a1250, 2026-11-20). The real Home view over the mock owner, in an offscreen window.
 @MainActor @Suite(.serialized) struct HomeKeyTranscriptSyncTests {
     final class NoWake: ChatWakeScheduler {

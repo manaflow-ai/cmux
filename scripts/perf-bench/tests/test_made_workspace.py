@@ -33,7 +33,7 @@ finally:
 # SESSION_REAL_FILE set both files read that copy. Do not change this back to a load of its own in this file.
 from test_session_real import m as sr  # noqa: E402
 
-# The answer of a Release app of feat 3ee124bd63c2 on aws-m4pro-8 (2026-11-12), as the tool printed it: the tool
+# The answer of a Release app of feat 3ee124bd63c2 on a fleet host (2026-11-12), as the tool printed it: the tool
 # cuts an answer at 200 characters, so the end of the idempotency key and the fields after it are not here.
 NEW = {"action": "workspace.newAtBottom", "args": {},
        "created": ["tab_17fc15a4ca49bcfd8b859d41089760b8", "term_f67fd027dc919f91da5dc0ba24ffaa69"],

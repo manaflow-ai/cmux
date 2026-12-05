@@ -1,6 +1,6 @@
 //! What each chat's harness spends and holds (`SessionSummary.usageStats`), read
 //! from the harness's own records (Leo, 2026-10-30: "that visibility into
-//! huge-blue guys was (and is?) pretty bad i feel like we can make more
+//! a fleet host guys was (and is?) pretty bad i feel like we can make more
 //! improvements to acpmux/cmux-next"): four deputies ran plain Claude Code with
 //! no autocompact cap for hours, at 290-330k tokens of context a call and 67-90
 //! subagents each, and nothing in acpmux showed it.
@@ -1013,7 +1013,7 @@ fn read_new(
 /// subagent), which never ends it. Before this, such a file read as never read to its end, so a
 /// chat with one cut-off subagent transcript read as unmetered (`no_counters`) for as long as
 /// its daemon ran, with its transcript found (2026-11-28: one way a found 35 MB goal chat on
-/// fs-agent-lane-36 can read so; its tracker was not readable from here). A cut-off line that held a count makes its time's day unknown, as any
+/// a fleet host can read so; its tracker was not readable from here). A cut-off line that held a count makes its time's day unknown, as any
 /// record that cannot be read does; it is read again should its line ever end.
 fn settled_end(tail: &mut Tail, rest: &[u8], now: u64) -> bool {
     let Some(written) = modified_ms(&tail.path) else { return false };

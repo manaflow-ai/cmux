@@ -9,7 +9,7 @@ import Testing
 import WebKit
 
 /// An agent's `cmux window screenshot` of Home came back flat grey and was read as a blank pane
-/// (air-blue, DEV build of #44303): the grey is the privacy mask over Home's views, but the
+/// (a fleet host, DEV build of #44303): the grey is the privacy mask over Home's views, but the
 /// result only said `masked: N`. A masked capture now names what each grey area is
 /// (`masked_areas`: `home`, `chat`, `browser`, ...), in its JSON and in the CLI's line.
 @MainActor @Suite(.closesItsWindows, .serialized) struct MaskedScreenshotAreaNameTests {

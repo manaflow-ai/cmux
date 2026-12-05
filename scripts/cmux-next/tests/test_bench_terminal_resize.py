@@ -143,7 +143,7 @@ def drag_round(resized=2, frames=120, drawn=40, follow=None):
 
 class Verdict(unittest.TestCase):
     def test_cmux22_light_layout_with_nothing_resized_fails(self):
-        # Job e37ade05 on cmux22: all 3 rounds resized nothing and every render counter stayed 0.
+        # Job e37ade05 on a fleet host: all 3 rounds resized nothing and every render counter stayed 0.
         result = {"layout": "light", "rounds": [drag_round(0, 240, 0)] * 3}
         found = verdict.problems(result)
         self.assertTrue(found, "a light layout in which no terminal resized passed")
@@ -186,7 +186,7 @@ def held_round(view_layouts=480, frames=240):
 
 class PaneCheck(unittest.TestCase):
     def test_a_held_drag_fails_and_names_the_terminal_its_frames_and_sizes(self):
-        # Jobs b945a41d (OFF) and a88aa2f9 (ON) on cmux24: terminalDrag.holdSurface kept both terminals through the drag
+        # Jobs b945a41d (OFF) and a88aa2f9 (ON) on a fleet host: terminalDrag.holdSurface kept both terminals through the drag
         # and the layout passed on laid-out views. It fails now.
         result = {"layout": "light", "drag_holds_terminals": True, "probe": {"ok": True, "moved_pt": -40.0, "resized_terminals": 2},
                   "rounds": [held_round()]}
@@ -279,7 +279,7 @@ def surface_row(ident, full_resize=0, full_swap=0, fit="80x24"):
 
 class ResizeCount(unittest.TestCase):
     def test_cmux24_key_resize_shows_as_a_swap(self):
-        # Job b5834b1d on cmux24 (8c981e32979): in every keys round full_resize stayed 0 and full_swap grew by the grids
+        # Job b5834b1d on a fleet host (8c981e32979): in every keys round full_resize stayed 0 and full_swap grew by the grids
         # sent (4 terminals x 2 presses): a held grid's new size draws through the reflow preview (a swap).
         before = [surface_row(f"p{i}/t") for i in range(4)]
         after = [surface_row(f"p{i}/t", full_swap=2) for i in range(4)]

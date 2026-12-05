@@ -1,4 +1,4 @@
-// Leo, 2026-10-13 (cosmic-gray), two bugs in pasting screenshots into the composer:
+// Leo, 2026-10-13 (a fleet host), two bugs in pasting screenshots into the composer:
 //
 // - Typing on while pasted images attach lost a keystroke, so
 // "i cant" + space + "preview" sent "i cantpreview". A paste of only images took the keys for 50 ms

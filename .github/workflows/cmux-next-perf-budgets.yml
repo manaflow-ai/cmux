@@ -15,7 +15,7 @@ run-name: ${{ inputs.linux_matrix != '' && format('perf cron Linux part at {0}',
 #            measured (the commits in between are skipped), else one bisect step of an open
 #            regression; nothing while a nightly or dev build waits for a runner.
 #   measure  (gateway, only when plan picked a Mac part) nothing unless the part's host (the one the plan
-#            pinned it to, else cmux20-bench: this route asks for one named worker, it does not pick an idle
+#            pinned it to, else a fleet host: this route asks for one named worker, it does not pick an idle
 #            one) offers the exclusive class in its heartbeat `fits` (it does only while nothing runs there and
 #            its host lock is free), no foreground job waits that it could run, and no dev build waits in the
 #            controller queue; then ONE part as a background (lowest priority) measurement step with that
@@ -62,7 +62,7 @@ run-name: ${{ inputs.linux_matrix != '' && format('perf cron Linux part at {0}',
 # gateway label is set): the job `perf cron request <sha> <part>` is the request. The build controller
 # (cmuxterm-hq build-fleet/cmd/controller/perf_cron.go, CMUX_CI_PERF_CRON=1) reads it from the workflow_job
 # webhook, checks this workflow, branch and event, takes the part's args from its own allowlist, and queues one
-# background measurement step on an idle measure worker (the one the request names, else cmux20-bench first, then the
+# background measurement step on an idle measure worker (the one the request names, else a fleet host first, then the
 # others by name), only while that host is idle and no foreground build waits; otherwise it queues nothing and sends
 # no answer, so the plan counts the time from a request to its result as a yield (perf-cron.py plan --controller). A
 # foreground step for the host preempts it. When the step ends, the controller dispatches this workflow with
@@ -496,7 +496,7 @@ jobs:
           PART_ARTIFACT: ${{ needs.plan.outputs.artifact }}
           RUN_SECONDS: ${{ needs.plan.outputs.run_seconds || '900' }}
           # The host the plan pinned the part to (the measurement's host, or a bisect step's rows' host); empty:
-          # cmux20-bench (the gateway route asks for one named worker; only the controller route picks any idle
+          # a fleet host (the gateway route asks for one named worker; only the controller route picks any idle
           # measure worker). run-part asks with that worker's labels, records the worker the step really ran on, and
           # the report refuses a part from another host than the measurement's.
           WORKER: ${{ needs.plan.outputs.worker }}
@@ -511,7 +511,7 @@ jobs:
             echo "::notice title=perf cron::the build-fleet client is not installed on runner $RUNNER_NAME; no part ran"
             exit 0
           fi
-          python3 -I scripts/cmux-next/perf-cron.py fleet-check --client "$client" --worker "${WORKER:-cmux20-bench}" --yield-mode "$YIELD_MODE" \
+          python3 -I scripts/cmux-next/perf-cron.py fleet-check --client "$client" --worker "${WORKER:-${{ vars.PERF_BENCH_WORKER }}}" --yield-mode "$YIELD_MODE" \
             --not-started "$out/not-started.json" --output "$RUNNER_TEMP/fleet.out" | tee "$RUNNER_TEMP/fleet.log"
           { echo "### perf cron fleet check"; echo; sed -n 's/^perf-cron fleet: //p' "$RUNNER_TEMP/fleet.log"; } >> "$GITHUB_STEP_SUMMARY"
           if ! grep -qx 'ok=true' "$RUNNER_TEMP/fleet.out"; then
@@ -521,7 +521,7 @@ jobs:
             exit 0
           fi
           python3 -I scripts/cmux-next/perf-cron.py run-part --client "$client" --sha "$SHA" --args "$PART_ARGS" \
-            --artifact "$PART_ARTIFACT" --run-seconds "$RUN_SECONDS" --worker "${WORKER:-cmux20-bench}" --key "perf-cron-${SHA:0:12}-${PART}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --artifact "$PART_ARTIFACT" --run-seconds "$RUN_SECONDS" --worker "${WORKER:-${{ vars.PERF_BENCH_WORKER }}}" --key "perf-cron-${SHA:0:12}-${PART}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --out "$out" | tee "$RUNNER_TEMP/part.log"
           { echo "### perf cron part $PART at ${SHA:0:12}"; echo; sed -n 's/^perf-cron part: //p' "$RUNNER_TEMP/part.log"; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -554,7 +554,7 @@ jobs:
 
   # The controller route (cmuxterm-hq build-fleet/cmd/controller/perf_cron.go): with no gateway runner and
   # vars.CMUX_NEXT_PERF_CRON_CONTROLLER=1, this job's name is the request. When it finishes, the controller queues the
-  # part as a background measurement step on an idle measure worker (cmux20-bench first; " on <worker>" pins it to the
+  # part as a background measurement step on an idle measure worker (a fleet host first; " on <worker>" pins it to the
   # host that built the measurement's app), but only while no foreground build waits, and dispatches this workflow
   # with perf_result when the step ends. It takes no Mac and holds no runner.
   request:

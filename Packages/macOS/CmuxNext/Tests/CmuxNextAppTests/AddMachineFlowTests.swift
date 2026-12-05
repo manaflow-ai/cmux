@@ -465,7 +465,7 @@ import Testing
         #expect(AddMachineCardSpec.badge(off) == AddMachineStrings.sshOff && off.destination == "b")
     }
 
-    /// Leo's ask-2971491c27: huge-blue, cmux16, air-blue and big-red were acpmux peers but not in the
+    /// Leo's ask-2971491c27: fleet hosts and a fleet host were acpmux peers but not in the
     /// app, and the list greyed them out as Added. Added now means in the app; a peer the app lacks is
     /// an Agent peer and stays pickable, its port included.
     @Test func inAppPeerOnlyAndNewCandidatesPickApart() throws {

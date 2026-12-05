@@ -3,7 +3,7 @@ public import Foundation
 /// Who made a workspace that a person did not make, and why (the daemon's `extra.created_by`):
 /// an agent's acpmux session or a script, its host, and a one-line purpose. The hover card says it
 /// (`WorkspaceHoverCardOrigin`). Leo 2026-11-19: "what was everybody doing with the tiny weather
-/// space and the example domain space in cmux next on cosmic-gray?" / "acpmux should expose these a
+/// space and the example domain space in cmux next on a fleet host?" / "acpmux should expose these a
 /// lot better". A workspace the person made has none, so its card shows nothing new.
 public nonisolated struct SidebarWorkspaceOrigin: Hashable, Sendable {
     public enum Kind: String, Hashable, Sendable {

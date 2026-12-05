@@ -37,7 +37,7 @@
 #                every delta is within 30% of MS. A build older than the knob shows no delta and fails.
 #   session=     whose GUI session runs the app (console-session.sh's CONSOLE_SESSION): auto hops into the console
 #                user's session with sudo; own runs in the invoking user's own GUI login with no sudo (a person's Mac
-#                whose console is an agent screen account, e.g. air-blue)
+#                whose console is an agent screen account, e.g. a fleet host)
 #   --build-first (cmux-ci; dmg=build): the controller runs this script twice (CMUX_MEASURE_PHASE, controller
 #                measure_build_first.go). `build` runs at light class with no Mac held: it builds the app and keeps it,
 #                pinned 13 h, in $CI_SHARED_CACHE_DIR/launch-tti-apps/<sha>-<config>, then exits 80 ("built, ready to

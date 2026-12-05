@@ -1,7 +1,7 @@
 import CmuxNextWakeups
 
 /// What the wake ledger says about the DevTools calls the app sends (bench and Debug builds, `sendDevTools`): at idle
-/// 0.38 results/s came back to the main thread for calls nothing named (cmux20-bench, 2026-11-25, step 7a792760).
+/// 0.38 results/s came back to the main thread for calls nothing named (a fleet host, 2026-11-25, step 7a792760).
 nonisolated enum CEFDevToolsLedger {
     /// `devTools call METHOD`, and for `Runtime.evaluate` the name its expression starts with.
     static func reason(method: String, encodedParams: String) -> String {

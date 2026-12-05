@@ -131,7 +131,7 @@ the top; workspaces in 100 groups, all open; median and p90 of 16 toggles; main 
 | 1,000 | 39.1 / 39.9 | 0.97 / 0.99 | 2 → 0 |
 | 10,000 | 365.7 / 377.2 | 1.11 / 1.19 | 2 → 0 |
 
-Same host (aws-m4pro-6), Debug test build. Before: test commit `df23b124756` alone (guard ratio
+Same host (a fleet host), Debug test build. Before: test commit `df23b124756` alone (guard ratio
 46.8x, fails). After: the fix (guard ratio 1.29x, passes). Of the 1.1 ms after, about 1.0 ms is
 the list moving and configuring its ~44 realized row views; the model write is under 0.001 ms and
 the render check about 0.01 ms. These numbers cover the click on the main thread only: the daemon

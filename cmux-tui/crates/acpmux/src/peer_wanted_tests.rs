@@ -28,7 +28,7 @@ fn a_new_chat_waits_on_a_young_outage_only() {
     assert!(!gone.reconnects_soon(), "a machine gone for long is refused at once");
 }
 
-/// cosmic-gray, 2026-11-21: reads that kept asking about swarm VMs long gone re-dialed each
+/// a fleet host, 2026-11-21: reads that kept asking about swarm VMs long gone re-dialed each
 /// one's ssh about once a second. Past `WANTED_OUTAGE_FOR` an ask no longer cuts the wait;
 /// a message still does.
 #[tokio::test(start_paused = true)]

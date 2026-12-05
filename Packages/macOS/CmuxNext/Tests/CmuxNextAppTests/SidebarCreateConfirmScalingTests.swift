@@ -4,11 +4,11 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 
-/// SIDEBAR INSERT (film at feat 31bfd7d0f86, cmux21, 120 Hz: 15-21 missed refreshes per Cmd-N, 4-5 more at 200 rows
+/// SIDEBAR INSERT (film at feat 31bfd7d0f86, a fleet host, 120 Hz: 15-21 missed refreshes per Cmd-N, 4-5 more at 200 rows
 /// than at 50). Cmd-N draws the new workspace's row at the press (`PendingWorkspaceRows`, rowState `.creating`, in its
 /// final look); when the daemon lists the workspace, the rows pass sets the sections again with the workspace's own row
 /// in the same place. Only that row's content changed, but the set was structural: the list laid out every row again
-/// (`SidebarLayout.make` and its apply, 2.8 ms at 50 rows, 5.8 ms at 200, xctrace on cmux21). CLAUDE.md: a change is
+/// (`SidebarLayout.make` and its apply, 2.8 ms at 50 rows, 5.8 ms at 200, xctrace on a fleet host). CLAUDE.md: a change is
 /// O(changed items), never O(session). The confirm now writes the one row in place, as a row patch does.
 @MainActor @Suite(.serialized, .closesItsWindows) struct SidebarCreateConfirmScalingTests {
     struct Harness {

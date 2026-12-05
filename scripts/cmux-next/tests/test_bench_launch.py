@@ -66,7 +66,7 @@ def fake_bundle(folder: str, tag: str) -> str:
     macos = os.path.join(app, "Contents/MacOS")
     os.makedirs(macos)
     # copy, not copy2: copy2 also copies /bin/sleep's system flags, and chflags fails with EPERM for a normal
-    # account (Python 3.9 of Xcode 26.6 on aws-m4pro-3, macOS 27.0.1).
+    # account (Python 3.9 of Xcode 26.6 on a fleet host, macOS 27.0.1).
     shutil.copy("/bin/sleep", os.path.join(macos, "cmux DEV"))
     return app
 

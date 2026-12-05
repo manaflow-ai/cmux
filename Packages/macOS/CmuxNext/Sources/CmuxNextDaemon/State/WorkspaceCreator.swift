@@ -4,7 +4,7 @@ import Foundation
 /// creating connection, `state/created_by.rs`): the person, an agent session or a script, with
 /// the acpmux session's name, its host and a one-line purpose when the creator gave them.
 /// Leo 2026-11-19: "what was everybody doing with the tiny weather space and the example domain
-/// space in cmux next on cosmic-gray?" / "acpmux should expose these a lot better".
+/// space in cmux next on a fleet host?" / "acpmux should expose these a lot better".
 public struct WorkspaceCreator: Sendable, Hashable {
     /// The creator's kind as the daemon sends it; a kind from a newer daemon is `.other`.
     public enum Kind: Sendable, Hashable {

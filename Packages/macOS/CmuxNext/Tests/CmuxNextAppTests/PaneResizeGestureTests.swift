@@ -255,7 +255,7 @@ struct PaneResizeGestureTests {
     /// The first resize of a launch waited for a walk of its panes: the start cast every view of every displayed pane to
     /// `PaneResizeGestureFollowing`, and a view class's first cast scans every conformance record in the app's images
     /// (7-8 ms of the first window drag's start and 0-1 ms of later drags, between the press and the first drag event:
-    /// 1 ms samples, cmux18, 2026-11-28). A resize's start finds its followers without examining the panes' other views:
+    /// 1 ms samples, a fleet host, 2026-11-28). A resize's start finds its followers without examining the panes' other views:
     /// a follower added deep in a pane after launch hears the start, the release and the end of a window's live resize
     /// and of a divider drag, and one taken out of the window hears nothing.
     @Test func aResizeStartFindsItsFollowersWithoutExaminingThePanesOtherViews() throws {

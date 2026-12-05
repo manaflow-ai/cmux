@@ -5,7 +5,7 @@
 # prints one HCP-SUMMARY line per arm and round: late presses of Show details and Hide details, the no-press control's
 # late frames, the press's main-thread work at the start of the next frame.
 #
-#   cmux-ci run --class exclusive --measurement --label measure --urgent --pool perf-lead --target-worker aws-m4pro-7 \
+#   cmux-ci run --class exclusive --measurement --label measure --urgent --pool perf-lead --target-worker a fleet host \
 #     --pin-strict --script scripts/measure/hover-card-press.sh --arg=--vdisplay=120 --ref <a feat-cmux-next sha with this script> \
 #     --arg=--arm=base@<sha> --arg=--arm=room@<sha> [--arg=--rounds=2] [--arg=--cycles=20] [--arg=--trace=room]
 #

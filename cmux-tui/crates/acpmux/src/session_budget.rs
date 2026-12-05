@@ -309,7 +309,7 @@ impl Budget {
         // Throttled (reclaim, slower allocation) a little before it is killed, where there is
         // swap to push to. Without swap a scope over `MemoryHigh` is throttled without end and
         // never reaches `MemoryMax` ([`task_budget`]), and a harness scope holds the agent itself:
-        // fs-agent-lane-19, 2026-11-29, a session's harness scope sat at its 15.2 GB throttle (14.3
+        // a fleet host, 2026-11-29, a session's harness scope sat at its 15.2 GB throttle (14.3
         // GB peak, 964k `high` events in a neighbor) while tsgolint in it grew, so the agent stalled
         // with it until the session was ended, instead of the kernel ending tsgolint at `MemoryMax`.
         let high = knob("ACPMUX_SESSION_MEMORY_HIGH_MB")
@@ -565,7 +565,7 @@ pub(crate) fn task_budget_from(get: &dyn Fn(&str) -> Option<String>, host: &Host
 /// A task scope's memory ceiling: its own, but never so close to its session's total that one
 /// build or lint takes the memory the session's agent runs in. The task is ended in its own
 /// scope at this ceiling with [`HARNESS_RESERVE`] (at most half the total) still free for the
-/// harness scope beside it. fs-agent-lane-19, 2026-11-29: a session's task scopes and harness
+/// harness scope beside it. a fleet host, 2026-11-29: a session's task scopes and harness
 /// scope each had the session's whole 16.9 GB, so a `bun` bench (3.6 GB) and tsgolint runs (up to
 /// 6 GB each) filled the session's slice together and the kernel ended processes across it, 9
 /// OOM kills in 6 h. A total that is off (0) leaves the ceiling as it is.

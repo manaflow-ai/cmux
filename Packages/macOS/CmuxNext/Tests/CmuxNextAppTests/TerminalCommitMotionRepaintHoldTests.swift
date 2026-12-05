@@ -15,7 +15,7 @@ import Testing
 /// end of the full screen transition ... should keep terminal alive until the very end of the transition").
 ///
 /// The terminal has its final size from the motion's first frame. Its grid went to the program only once that size's
-/// frame showed (``TerminalSurfaceView`` `frameDidLand()`, 62 ms into a zoom on cmux15), and a program that erases its
+/// frame showed (``TerminalSurfaceView`` `frameDidLand()`, 62 ms into a zoom on a fleet host), and a program that erases its
 /// screen at a new grid and repaints it later (Claude Code: `ESC [2J ESC [3J ESC [H`, then its transcript) showed the
 /// zoomed pane empty from then to its repaint, near the motion's end. Now the grid goes with the size asked of Ghostty at
 /// the motion's begin, as a key resize's does (RESIZE P0 11), and a frame of the new size only waits for the program's

@@ -105,7 +105,7 @@ import Testing
         #expect(!DaemonUpdateBoard.line(.updating).isEmpty && !DaemonUpdateBoard.line(.retrying).isEmpty)
     }
 
-    /// Leo, 2026-11-06, on a toast "huge-blue is still on its previous version · Connection to
+    /// Leo, 2026-11-06, on a toast "a fleet host is still on its previous version · Connection to
     /// UNKNOWN port 65535 timed out" drawn over his message: "why is this still happening yo". No
     /// machine update state raises a toast, whatever the state: each is a line on the board.
     @Test @MainActor func noMachineUpdateStateRaisesAToast() {
@@ -123,7 +123,7 @@ import Testing
     }
 
     /// A failure is a quiet line on the machine's row in Settings > Updates, in plain words: a link
-    /// that dropped reads "huge-blue didn't answer", never ssh's "Connection to UNKNOWN port 65535
+    /// that dropped reads "a fleet host didn't answer", never ssh's "Connection to UNKNOWN port 65535
     /// timed out"; any other reason stays after the machine's name.
     @Test @MainActor func aFailureIsAPlainRowLine() {
         let board = DaemonUpdateBoard()

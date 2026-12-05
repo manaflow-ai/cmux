@@ -87,7 +87,7 @@ struct PageWebViewChromiumTests {
 
     /// Health times a page only while its document can beat. A Chromium page under a clear ancestor (the reserved Cmd-N
     /// workspace) is told it is hidden, so its document stops beating; health read it as shown and silent, called it
-    /// stuck, reloaded it and restarted its renderer, again and again at idle (cmux20-bench, 2026-11-25: two hidden
+    /// stuck, reloaded it and restarted its renderer, again and again at idle (a fleet host, 2026-11-25: two hidden
     /// agent pages reloaded every 10 s, their boot ops and DevTools replies about 1 wakeup/s of the app's 3.4).
     @Test func aChromiumPageToldItIsHiddenIsNotShownForHealth() async throws {
         defer { try? FileManager.default.removeItem(at: root) }

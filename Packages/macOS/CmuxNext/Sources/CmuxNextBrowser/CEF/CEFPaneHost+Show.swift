@@ -36,7 +36,7 @@ extension CEFPaneHost {
         // A page whose window has the keys from its grant is in the window, whatever the host's place says now. Cmd-N's
         // page, shown again when its workspace is put in the window, was detached with the keys: AppKit gave them to the
         // cmux window with no responder and the keys typed until the hold's grant were lost ("i did cmd n and started
-        // typing and it didnt have focus", cmdn-typing bench, cmux21: 7 of 30 runs).
+        // typing and it didnt have focus", cmdn-typing bench, a fleet host: 7 of 30 runs).
         let windowInWindow = tab.pageWindowHasTheKeys || (shownWithWindowOut !== tab && (tab.pageWindow != nil || (sameTurnSwitch === tab && hostView.layerHosting.page != nil && !hostView.layerHosting.isDetached)))
         // The hold's end grants the kept ask of the tab this host shows then (a tab switch in the hold).
         hostView.layerHosting.pageAppeared(windowInWindow: windowInWindow) { [weak self] in self?.visibleTab?.grantPendingFocusIfShown() }

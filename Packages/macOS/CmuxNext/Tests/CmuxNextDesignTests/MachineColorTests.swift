@@ -31,7 +31,7 @@ import CmuxNextDesignTokens
     }
 
     @Test func aPickedAccentFollowsTheTheme() {
-        // big-red's automatic accent is purple; "cyan" takes the theme's cyan, as an automatic cyan machine draws.
+        // a fleet host's automatic accent is purple; "cyan" takes the theme's cyan, as an automatic cyan machine draws.
         let overrides = MachineColorOverrides(["big-red": "cyan"])
         #expect(MachineColor(name: "big-red").rgb(tokens: tokens, overrides: overrides)
             == (GroupColor.cyan.themeRGB(tokens) ?? GroupColor.cyan.swatchRGB(tokens)))
@@ -45,7 +45,7 @@ import CmuxNextDesignTokens
     }
 
     @Test func keysAreNormalizedLikeTheName() throws {
-        // A key written "  Big-Red " in cmux.json colors the machine shown as "big-red", and back.
+        // A key written "  a fleet host " in cmux.json colors the machine shown as "a fleet host", and back.
         let picked = try #require(ThemeRGB(cssHex: "#12ab34"))
         #expect(MachineColor(name: "big-red").rgb(tokens: tokens, overrides: MachineColorOverrides(["  Big-Red ": "#12ab34"])) == picked)
         #expect(MachineColor(name: " BIG-RED").rgb(tokens: tokens, overrides: MachineColorOverrides(["big-red": "#12ab34"])) == picked)

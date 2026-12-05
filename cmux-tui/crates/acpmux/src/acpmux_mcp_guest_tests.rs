@@ -207,7 +207,7 @@ fn machines_reads_one_line_each_this_machine_first() {
 }
 
 /// A connected machine the pick passes over says so in `machines`, with why; one reached only
-/// through the hub says that too (2026-11-29: cmux23 read only `connected`).
+/// through the hub says that too (2026-11-29: a fleet host read only `connected`).
 #[test]
 fn machines_says_which_connected_machine_is_not_placeable() {
     let list = json!({"peers": [
@@ -247,7 +247,7 @@ fn output_of(script: &str) -> std::io::Result<std::process::Output> {
     std::process::Command::new("/bin/sh").args(["-c", script]).output()
 }
 
-/// A named `new` whose hub start outlasts the tool's wait (fs-agent-lane-47: `{"name": ..,
+/// A named `new` whose hub start outlasts the tool's wait (a fleet host: `{"name": ..,
 /// "starting": true}`, no session id, no session ever, sends dead-lettered) must say it is not
 /// judged yet and where its outcome lands, never read as a start that worked.
 #[test]

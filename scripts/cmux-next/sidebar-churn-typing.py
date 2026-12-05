@@ -335,7 +335,7 @@ def main_thread_profile(path):
     if not os.path.exists(path):
         return None
     # Each export is bounded: an `xctrace export` that never returns held a fleet host silent until the step's
-    # watchdog killed it (2026-10-24, cmux20-bench), losing the phases already measured. A timed-out export
+    # watchdog killed it (2026-10-24, a fleet host), losing the phases already measured. A timed-out export
     # gives the report an error entry, and the key and hang numbers still land.
     try:
         toc = subprocess.run(["xcrun", "xctrace", "export", "--input", path, "--toc"], capture_output=True, text=True,

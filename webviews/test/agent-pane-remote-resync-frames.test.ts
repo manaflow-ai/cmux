@@ -73,7 +73,7 @@ const LOG = Array.from({ length: 4 }, (_, turn) => [
   ...[2, 3, 4].map((part) => reply(turn * 4 + part, `turn ${turn} part ${part}. `)),
 ]).flat();
 
-/// The Mac's acpmux, with the chat on peer huge-blue: `down` refuses its attach as acpmux does for
+/// The Mac's acpmux, with the chat on peer a fleet host: `down` refuses its attach as acpmux does for
 /// a machine that does not answer, and lists the row stale.
 class Daemon {
   readyState = 0;

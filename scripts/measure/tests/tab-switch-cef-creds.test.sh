@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tab-switch.sh checks the CMUX_CEF_R2_* read credentials before it builds: a build step on a Mac without them
-# ran 7 to 13 minutes under the host lock and then failed fetching a pinned asset (cmux19, 2026-11-16). Here the
+# ran 7 to 13 minutes under the host lock and then failed fetching a pinned asset (a fleet host, 2026-11-16). Here the
 # script runs in a scratch repository with a mktemp stub that stops it right after the check, so each case
 # takes well under a second: no credentials and a build fails with exit 3 and the TSW line; build=nightly
 # never needs them; the environment, the HOME env file and the account's env file each pass, and the file

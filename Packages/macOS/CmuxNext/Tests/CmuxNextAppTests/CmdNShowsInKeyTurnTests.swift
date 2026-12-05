@@ -9,10 +9,10 @@ import Testing
 /// SWITCH STALL 4 and 6: Cmd-N's key changes the model in its turn, and its window shows the new workspace in that
 /// turn's frame, before its Core Animation commit. SWITCH STALL 4: the window swapped its content one observation hop
 /// later (`WindowController.observeWorkspace`), after the key's commit; when a display frame ran in between, it showed
-/// the old workspace (about 95 ms to the new one under STRESS instead of 35-40; cmux22, macOS 27, 60 Hz, 2026-11-06).
+/// the old workspace (about 95 ms to the new one under STRESS instead of 35-40; a fleet host, macOS 27, 60 Hz, 2026-11-06).
 /// SWITCH STALL 6: the swap then ran inside the key's handler, which put AppKit's hide and unhide walk of both workspace
 /// trees, the layouts' liveness and the page's present (WindowController.show 5.3 of the 11.8 ms key turn, xctrace of
-/// Release 67fff7fd on cmux22) in the key's turn. Chrome's model: the key changes the model in its turn; the view work
+/// Release 67fff7fd on a fleet host) in the key's turn. Chrome's model: the key changes the model in its turn; the view work
 /// runs once in the frame that shows it. The frame here is one pass of the main run loop: its block phase runs before
 /// AppKit's display cycle and the commit, and inside this main-queue job the pass runs no main-queue job (no
 /// observation hop), so only work queued for the frame can show the workspace there. The same holds for the sidebar:

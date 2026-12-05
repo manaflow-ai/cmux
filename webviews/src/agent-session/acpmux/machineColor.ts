@@ -8,8 +8,8 @@ export const MACHINE_HUES = ["red", "green", "yellow", "purple", "cyan", "orange
 
 export type MachineHue = (typeof MACHINE_HUES)[number];
 
-/// The hue for a machine's name. Case and surrounding space don't change it: "Big-Red" and
-/// "big-red" are one machine.
+/// The hue for a machine's name. Case and surrounding space don't change it: "a fleet host" and
+/// "a fleet host" are one machine.
 export function machineHue(name: string): MachineHue {
   let hash = 2_166_136_261;
   for (const char of name.trim().toLowerCase()) {

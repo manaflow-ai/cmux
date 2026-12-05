@@ -673,7 +673,7 @@ class Scenario:
         regions = [r for r in (film.get("regions") or {}).values() if isinstance(r, dict) and "error" not in r]
         recorder = film.get("recorder") if isinstance(film.get("recorder"), dict) else {}
         after = recorder.get("after_save") if isinstance(recorder.get("after_save"), dict) else {}
-        # Step 6a6776353c48 (cmux20-bench, 2026-12-03): every region had frames_after_trigger 0 (a 4.08 s film of 82
+        # Step 6a6776353c48 (a fleet host, 2026-12-03): every region had frames_after_trigger 0 (a 4.08 s film of 82
         # frames, all before the save) while both chats' DOM held the GSW marker and the in-page clock drew a frame,
         # and the cause read "drew out of the watched rect". A film with no frame after the save never saw the
         # screen, so no rect could have shown it: name that first, with the recorder's own counts after the save.

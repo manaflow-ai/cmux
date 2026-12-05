@@ -3,7 +3,7 @@ import Testing
 @testable import CmuxNextBrowser
 
 /// Idle power (msg 2654): a page that changes its title every frame (a timer,
-/// a progress counter) cost the app about 89 wakeups/s and 19 mW on cmux14,
+/// a progress counter) cost the app about 89 wakeups/s and 19 mW on a fleet host,
 /// because each title change re-rendered the browser toolbar and the tab's
 /// rows. A page's title reaches its state at most `TitleCoalescer.interval`
 /// apart: the first change at once, the latest one at the end of the interval.

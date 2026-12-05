@@ -9,7 +9,7 @@ import Testing
 /// their ancestor (`-[NSView _postFrameChangeNotification]` calls `-[NSWindow _setNeedsToResetDragMargins:]`).
 /// The commit of that frame then walks the window's views again for the titlebar drag shapes and sends them to
 /// the window server (`_resetDragMarginsIfNeeded`, about a quarter of the drag frame's commit, RESIZE P0 17
-/// sample on cmux21). cmux moves its windows only with `performDrag` (`TitlebarDragPolicy`), so that work is
+/// sample on a fleet host). cmux moves its windows only with `performDrag` (`TitlebarDragPolicy`), so that work is
 /// waste. The drag's frames post no frame notice from the pane views; the landing posts once per moved view.
 @MainActor
 @Suite(.closesItsWindows)

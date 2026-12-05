@@ -156,7 +156,7 @@ import Testing
         #expect(keychain.adds.isEmpty)
     }
 
-    /// cmux19, 2026-11-21 06:44Z: a throwaway NIGHTLY copy in a fresh `HOME` with no login keychain logged
+    /// a fleet host, 2026-11-21 06:44Z: a throwaway NIGHTLY copy in a fresh `HOME` with no login keychain logged
     /// "keychain item: freshProfile", then Chromium's `SecItemAdd` raised "Keychain Not Found" (Cancel, Help, Reset To
     /// Defaults) that nobody answered. With no keychain nothing is looked up or added, and Chromium runs on the mock one.
     @Test(arguments: [true, false])

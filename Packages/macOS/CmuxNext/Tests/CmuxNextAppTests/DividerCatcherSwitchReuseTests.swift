@@ -3,7 +3,7 @@ import AppKit
 import CmuxNextTestSupport
 import Testing
 
-/// SWITCH FRAMES SF-3 (Time Profiler of Cmd-2 between two 2-pane terminal workspaces, bench build, cmux23: the key
+/// SWITCH FRAMES SF-3 (Time Profiler of Cmd-2 between two 2-pane terminal workspaces, bench build, a fleet host: the key
 /// turn's handler is 11 ms of which DividerMouseCatchers.update is 2.5 ms). A workspace switch releases the old
 /// workspace's overlay plane (its divider areas leave) and adopts the new one's (other divider ids) in the same turn,
 /// so every switch closed the old divider's catcher panel and made a new window for the new divider. The panels are

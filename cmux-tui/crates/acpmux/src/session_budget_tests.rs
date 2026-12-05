@@ -491,7 +491,7 @@ fn a_task_class_parses_task_and_filler_and_refuses_the_rest() {
 
 #[test]
 fn a_harness_scope_is_throttled_only_where_there_is_swap() {
-    // fs-agent-lane-19, 2026-11-29: no swap, and a harness scope held at its 15.2 GB throttle
+    // a fleet host, 2026-11-29: no swap, and a harness scope held at its 15.2 GB throttle
     // while tsgolint in it grew stalled the agent with it.
     assert_eq!(Budget::read(&reader(&[]), &lane_host()).memory_high, 0);
     let swap = Host { swap: 8 * GIB, ..lane_host() };

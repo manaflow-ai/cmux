@@ -86,7 +86,7 @@ async fn renew_hook_distinguishes_a_missing_daemon_from_its_refusal() {
     assert_eq!(refusal["reason"], "wrong inbox");
 }
 
-/// Repro (ask-828b64b532): a desktop chat on cosmic-gray that never registered sent the
+/// Repro (ask-828b64b532): a desktop chat on a fleet host that never registered sent the
 /// coordinator a question, and nothing could answer it. Its send now starts registering it,
 /// under the same name on every send.
 #[test]

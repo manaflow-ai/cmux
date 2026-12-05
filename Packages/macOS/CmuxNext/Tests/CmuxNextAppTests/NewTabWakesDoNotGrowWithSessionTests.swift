@@ -7,7 +7,7 @@ import Testing
 
 /// TERMINAL CREATE COST (lead, STATUS 13444): a local change costs O(changed items), never O(session). Under STRESS
 /// (14 panes x 6 tabs) one New Terminal Tab woke about one observation per tab of the session, 9 ms of main-thread work
-/// before the frame on cmux19. This counts the observation trackings one New Terminal Tab wakes (``ObservationWakes``:
+/// before the frame on a fleet host. This counts the observation trackings one New Terminal Tab wakes (``ObservationWakes``:
 /// `ObservationStream`, `SingleArmedTracking` and the Browser's `ObservationLoop`) in a whole window of 2 panes x 1 tab
 /// and in one of 14 panes x 6 tabs, for the key's turn of New Terminal Tab: the stand-in tab in the store's intent log
 /// (what `newSurface` does before it sends; every entrypoint shares it). The two counts must be equal: an observer that reads the whole session (the strip items, the sidebar, the
@@ -141,7 +141,7 @@ struct NewTabWakesDoNotGrowWithSessionTests {
                 "one New Terminal Tab woke \(smallCount) observers with 2 panes x 1 tab and \(stressCount) with 14 panes x 6 tabs; grew: \(grew)")
     }
 
-    /// The STRESS bench (09f3dcc4, cmux19): one New Terminal Tab woke 56 strip items (PaneController.swift:46), 62 browser
+    /// The STRESS bench (09f3dcc4, a fleet host): one New Terminal Tab woke 56 strip items (PaneController.swift:46), 62 browser
     /// record writers and 62 emulation watches: one per browser or chat tab of the session. A new tab in one pane must wake
     /// no observer of another pane's tabs, whatever their kind: per site, the observer instances one new tab wakes are as
     /// many with 14 panes as with 2.

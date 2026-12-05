@@ -5,7 +5,7 @@ import CmuxNextCompat
 import Testing
 
 /// SWITCH FRAMES SF-2 (lead 2026-11-02 10:4xZ): memory pressure shrinks the warm set of hidden terminals in the
-/// pressure event's own turn, as Chrome discards under pressure. The 2x measurement (cmux23/cmux24) also showed it in
+/// pressure event's own turn, as Chrome discards under pressure. The 2x measurement (a fleet host/a fleet host) also showed it in
 /// the app: a warning left 6 hidden + 1 shown live terminals in the same call; critical left only the shown one.
 @MainActor @Suite(.serialized) struct WarmSetPressureEvictionTests {
     /// Memory pressure shrinks the warm set in the event's own turn: hidden terminals past the new budget are evicted

@@ -3,7 +3,7 @@ import Testing
 @testable import CmuxNextDaemon
 
 /// P0 on v2.2.9-opt (Lawrence, a 4 h session, 2026-10-30): "at some points I can no longer make new terminals via
-/// Ctrl-`". Fleet repro (cmux17, cmux20, cmux21): Cmd-T, then Ctrl-`. The New Tab page's `new-conversation-tab` got
+/// Ctrl-`". Fleet repro (fleet hosts): Cmd-T, then Ctrl-`. The New Tab page's `new-conversation-tab` got
 /// no reply for seconds, the `new-tab` behind it on the same connection missed the client's 5 s start deadline, and
 /// the app took the Ctrl-` stand-in back (`rejectIntent`). No terminal, and the keys typed for it went to the old one.
 /// A client clock decided whether the terminal exists (principled-audit R5).

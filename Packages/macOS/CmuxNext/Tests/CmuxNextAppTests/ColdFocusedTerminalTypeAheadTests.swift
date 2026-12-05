@@ -11,7 +11,7 @@ import Testing
 /// restores it, a hibernated workspace comes back) gives the keyboard to its focused terminal, and a key
 /// typed before that terminal's surface is shown waits for it and reaches it, in order, never dropped
 /// and never another terminal's. On the feat tip the first key after a Cmd-Q keep + reopen was lost in
-/// 10 of 15 cycles on cmux21: the focus named the restored terminal, its surface came 100-200 ms later
+/// 10 of 15 cycles on a fleet host: the focus named the restored terminal, its surface came 100-200 ms later
 /// (one new surface per frame, another pane's first), and the key went to no view.
 ///
 /// The test brings a workspace back cold with the frame's surface budget already spent, so no pane's

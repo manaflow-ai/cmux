@@ -534,7 +534,7 @@ class Plan(unittest.TestCase):
 
     def test_a_base_merge_that_changes_the_loop_runs_the_merged_loop(self):
         # cmux#57582: its head predated #62103, so the loop it ran still posted the worker, and public-body-guard
-        # refused the comment ("this text names fleet host 'cmux22'"). Merging the base brought the fix onto disk
+        # refused the comment ("this text names fleet host 'a fleet host'"). Merging the base brought the fix onto disk
         # only; the loop now re-executes the merged copy, pinned to the merged head, before it verifies or posts.
         from unittest import mock
 

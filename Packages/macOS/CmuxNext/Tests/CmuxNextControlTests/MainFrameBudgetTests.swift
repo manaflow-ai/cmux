@@ -254,7 +254,7 @@ import Testing
         }
     }
 
-    /// SWITCH STALL (cmux22, macOS 27, 60 Hz): after a Cmd-N's first frame the main thread missed two
+    /// SWITCH STALL (a fleet host, macOS 27, 60 Hz): after a Cmd-N's first frame the main thread missed two
     /// to three refreshes (frames 55 and 28 ms apart), and the next Cmd-N's spare workspace view
     /// (`WorkspaceSpareSlot`, background steps of about 3 ms) was built and mounted in those late frames,
     /// as the first task of its class. Background work is idle work (Chrome's idle tasks): it waits for a

@@ -51,7 +51,7 @@ echo "PASS: missing serialized module scans request the stale retry"
 
 # An ios-live pair builds its Mac app in PAIR/mac-dd beside its checkout PAIR/src (scripts/ios-live/host.sh
 # pair-up): the retry may clear that one folder of its own pair, nothing wider. Outside /tmp, which the
-# clear script allows on its own. A refusal left cmux10s-mac-mini pair 1's stale module for its second build.
+# clear script allows on its own. A refusal left a fleet host pair 1's stale module for its second build.
 mkdir -p "$HOME/.cache"
 pair="$(mktemp -d "$HOME/.cache/cmux-stale-pcm-pair.XXXXXX")"
 trap 'rm -rf "$tmp" "$pair"' EXIT

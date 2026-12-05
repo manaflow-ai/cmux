@@ -734,6 +734,9 @@ def shallow_boundary(root: Path) -> set[str]:
         return set()
 
 
+ATTRIBUTION_TIMEOUT_S = 20
+
+
 def added_by_each(paths: set[str], root: Path, boundary: set[str]) -> dict[str, str]:
     """`<sha> (<subject>)` of the commit that added each path; a path the history here lacks is absent.
 
@@ -746,8 +749,10 @@ def added_by_each(paths: set[str], root: Path, boundary: set[str]) -> dict[str, 
         out = subprocess.check_output(
             ["git", "log", "--diff-filter=A", "--no-renames", "--name-only", "-z",
              "--format=%x01%H%x09%s", "HEAD", "--", *sorted(paths)],
-            cwd=root, text=True, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.CalledProcessError):
+            cwd=root, text=True, stderr=subprocess.DEVNULL, timeout=ATTRIBUTION_TIMEOUT_S)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        # Attribution only decorates a warning: a history walk that stalls (a busy disk, a blobless
+        # clone fetching trees) must not hold a commit hook. It held one for over 9 minutes (2026-12-05).
         return {}
     found: dict[str, str] = {}
     for record in out.split("\x01")[1:]:

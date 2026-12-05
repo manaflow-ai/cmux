@@ -47,8 +47,8 @@ These override the text below where they differ.
 ## 1. Measurements
 
 Hosts: m1max (Lawrence's M1 Max, load 20 to 60 from other agents' jobs during the run, so local
-numbers are pessimistic) and aws-m4pro-1 (M4 Pro, idle, ec2-user@100.106.216.105, scratch daemon
-in `~/ffre-scratch-ffre2`, deleted after). Network m1max to aws-m4pro-1: ICMP RTT 66 ms, one warm
+numbers are pessimistic) and a fleet host (M4 Pro, idle, ec2-user@100.106.216.105, scratch daemon
+in `~/ffre-scratch-ffre2`, deleted after). Network m1max to a fleet host: ICMP RTT 66 ms, one warm
 daemon request over the SSH carrier 67.5 ms p50. Tools: a raw daemon client that repeats the app's
 request sequence (`split`, `list-workspaces`, new connection `identify` + `set-client-info`,
 `attach-surface`), `CMUX_TUI_DEBUG_SPANS` in the daemon, and the Release app driven by
@@ -58,7 +58,7 @@ sp_parse.py).
 
 ### 1.1 Cmd+D, app path (ms after the split request, p50, Release app on m1max)
 
-| Stage | Local workspace | Remote workspace (SSH, aws-m4pro-1) |
+| Stage | Local workspace | Remote workspace (SSH, a fleet host) |
 | --- | --- | --- |
 | key dispatch + app action (KeyRouter -> PaneHandlers.split, sync main thread) | not measured in Release (no debug verbs); by code under 1 ms, UNVERIFIED | same |
 | daemon `split` round trip ends, store starts resync (`daemon.snapshot_start`) | 79 (54 to 149) | 174 (140 to 202) |
@@ -70,7 +70,7 @@ sp_parse.py).
 
 ### 1.2 Daemon side (raw client, p50 / p95)
 
-| Stage | m1max local (loaded) | aws-m4pro-1 on host (idle) | m1max -> aws-m4pro-1 over SSH link |
+| Stage | m1max local (loaded) | a fleet host on host (idle) | m1max -> a fleet host over SSH link |
 | --- | --- | --- | --- |
 | `split` reply | 143 / 307 | 79 / 98 | 147 / 206 (= 79 + 1 RTT) |
 | `list-workspaces` resync | 1 / 15 | 0.3 / 0.5 | 67 / 98 (1 RTT) |
@@ -116,7 +116,7 @@ Automation that waits on it races.
 
 OSC queries from a program in the terminal, answered by the terminal host:
 
-| Query | Local workspace (m1max, Ghostty theme "dark:Monokai Classic") | Remote workspace (aws-m4pro-1) |
+| Query | Local workspace (m1max, Ghostty theme "dark:Monokai Classic") | Remote workspace (a fleet host) |
 | --- | --- | --- |
 | OSC 10 (fg) | `rgb:fdfd/ffff/f1f1` (local theme) | no answer |
 | OSC 11 (bg) | `rgb:2727/2828/2222` (local theme) | no answer |
@@ -233,7 +233,7 @@ Async:
    arrives, the "starting" state is replaced, and the typeahead queue flushes in order.
 
 Remote cost after this design: 0 round trips to visible, focused, typeable pane; 1 round trip plus
-host start (about 66 + 30 ms on aws-m4pro-1) to shell output, instead of 5 round trips + 79 ms.
+host start (about 66 + 30 ms on a fleet host) to shell output, instead of 5 round trips + 79 ms.
 
 Budgets (latency tests in 4):
 - B1 key-down to new pane drawn and focused: within the input frame or the next (2 frames, 16.7 ms at

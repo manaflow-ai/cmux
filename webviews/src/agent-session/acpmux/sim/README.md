@@ -147,7 +147,7 @@ the offline simulator."
 ```sh
 bun scripts/chat-sim.ts --capture <chat> --window "2:05PM NOV 22 TO 2:11PM" --name leo-2205-burst
 bun scripts/chat-sim.ts --capture <chat> --report "why did it collapse"     # the minutes before that prompt
-bun scripts/chat-sim.ts --capture cosmic-gray/<name> --window "22:05Z-22:11Z" --out /tmp
+bun scripts/chat-sim.ts --capture a fleet host/<name> --window "22:05Z-22:11Z" --out /tmp
 ```
 
 `<chat>` is a session folder, an id or name under `~/.acpmux/sessions`, a `HOST/NAME` on a peer (below), or

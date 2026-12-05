@@ -36,7 +36,7 @@ check "a missing commit fails" '(( rc == 1 ))'
 check "the failure names no origin" 'grep -q "origin: no origin remote" "$t/err"'
 check "the failure carries git's own error" 'grep -q "file://$t/pub (try 1): .*\S" "$t/err"'
 
-# A broken partial clone (cmux18, steps debd78f3 and e55f7d29): every plain fetch dies in index-pack, and only a
+# A broken partial clone (a fleet host, steps debd78f3 and e55f7d29): every plain fetch dies in index-pack, and only a
 # --refetch, which leans on no local object, gets through. A git shim plays that checkout.
 realgit="$(command -v git)"; mkdir -p "$t/shim"
 cat >"$t/shim/git" <<SHIM

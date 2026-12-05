@@ -17,7 +17,7 @@ import Testing
 ///
 /// Before: the pass presented whatever Ghostty drew for the new size. The grid goes to the program with the size asked
 /// of Ghostty (#38125), but the program's output is parsed about 3.5 ms after the send and the pass often came first:
-/// cmux21 (macOS 26, 1x 120 Hz) px-keys-held-2-s1r showed the program's old rings cut at the divider in 22-36 frames per
+/// a fleet host (macOS 26, 1x 120 Hz) px-keys-held-2-s1r showed the program's old rings cut at the divider in 22-36 frames per
 /// film after #38125.
 ///
 /// p1 | p2, each a full-screen program (the alternate screen, a ring on its edges) that redraws its ring at each grid
@@ -202,7 +202,7 @@ struct TerminalResizeProgramHoldTests {
                 "\(p2SizeOnly.count) frames showed p2's new size with the program's last picture, not its redraw at the new grid: \(p2SizeOnly)")
     }
 
-    /// RESIZE P0 21 (films px-keys-held-2-s1r-claude under Reduce Motion, cmux21 1x 120 Hz, #38206 head 3ddf97f3b02):
+    /// RESIZE P0 21 (films px-keys-held-2-s1r-claude under Reduce Motion, a fleet host 1x 120 Hz, #38206 head 3ddf97f3b02):
     /// the film's shrink presses are real HID key events, and the main run loop handled such a key and the next display
     /// tick in one wake, with no presenter pass between them, so the tick found the size drawn ahead not yet sent to
     /// Ghostty. RESIZE P0 21 made the snap wait for that pass and each program's redraw; the user's rule (2026-11-28)

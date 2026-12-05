@@ -183,7 +183,7 @@ def runs_here(bundle: str) -> bool:
 
 # A cached version another step used within this long stays: the cache is the account's, shared by every step
 # on the Mac, and pruning a bundle a running step launched pulled its Info.plist out from under it (cpu-duress on
-# cmux17, 2026-11-30 19:5xZ: fetched, then FileNotFoundError on Contents/Info.plist seconds later). Each use
+# a fleet host, 2026-11-30 19:5xZ: fetched, then FileNotFoundError on Contents/Info.plist seconds later). Each use
 # touches its version folder, so only versions unused for this long go.
 PRUNE_UNUSED_S = 6 * 3600
 

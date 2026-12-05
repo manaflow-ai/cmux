@@ -20,7 +20,7 @@ import os
 /// `cmux_shim_devtools_call` of 2026-11-17/18 (2.1-4.6 s each, 2-5% CPU, page-ins) came from builds with that loop
 /// (HQ #8689, #13672). So a round sends one notice, whatever the number of hidden pages.
 ///
-/// One notice still held the main thread 2.8 and 8.1 s on cosmic-gray (2026-11-29, build 45a777e, hang signature
+/// One notice still held the main thread 2.8 and 8.1 s on a fleet host (2026-11-29, build 45a777e, hang signature
 /// dc1c456234), both under the kernel's own pressure warning with 16-17 GB of swap: a process-wide purge on a
 /// swapping host touches pages that are swapped out. So no round goes out while the host is under pressure (the
 /// kernel's notice already reached Chromium's own `MemoryPressureMonitor`, so the simulated one only repeats it, at

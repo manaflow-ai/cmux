@@ -10,7 +10,7 @@ import Testing
 /// window change AppKit sends `setNeedsLayout: true` to every button of the window, the buttons of the hidden (kept)
 /// workspaces too (`-[NSControl _windowChangedKeyState]`, `-[NSButtonCell _redrawDueToWindowChangedKeyStateInView:]`,
 /// `-[NSButtonCell invalidateBezelConfigurationForDisplayOrLayout:]`), and the next layout pass ran the cell layout of
-/// each of them: 12.4 ms per switch with 32 kept workspaces (aws-m4pro-7, macOS 26.7, build 9db563c81bd9:
+/// each of them: 12.4 ms per switch with 32 kept workspaces (a fleet host, macOS 26.7, build 9db563c81bd9:
 /// `TitlebarBandButton.layout` 9.5 ms, `OverflowButton` 2.1 ms, `ChromeIconButton` 0.8 ms), and the commit of a page
 /// workspace switch was 12 ms later with 32 kept workspaces than with 4 (29.0 against 17.0 ms p50).
 ///

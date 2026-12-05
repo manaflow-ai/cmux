@@ -160,7 +160,7 @@ struct WorkspaceHoverCardContent: Equatable {
 
     /// What the row's agent chat carries per call and spent in the last 24 hours ("312K context ·
     /// $1,421 in 24h"), with the context's share of its window as a ring; nil when acpmux reported
-    /// neither (Leo 2026-10-30: "that visibility into huge-blue guys was (and is?) pretty bad").
+    /// neither (Leo 2026-10-30: "that visibility into a fleet host guys was (and is?) pretty bad").
     static func usageFact(_ detail: SidebarWorkspaceDetail) -> Fact? {
         let context = detail.contextTokens.map { Strings.usageContext($0.formatted(.number.notation(.compactName))) }
         let cost = detail.costUsd24h.map {

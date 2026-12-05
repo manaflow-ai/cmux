@@ -228,7 +228,7 @@ struct CloudMachineUpdateTargetTests {
         #expect(tries == 2)
     }
 
-    /// cosmic-gray 2026-11-27: 2 AutoCloud starts failed "started but its agent didn't (timed out: identify (no progress
+    /// a fleet host 2026-11-27: 2 AutoCloud starts failed "started but its agent didn't (timed out: identify (no progress
     /// for 10.0 s))": the retry's relink took the stale link the app still held. A first-request timeout is a stale link,
     /// and the relink sees that failure so it can make a new link; a closed or missing link is dropped, not stale.
     @Test func aFirstRequestTimeoutIsAStaleLinkTheRelinkSees() async throws {

@@ -49,7 +49,7 @@ import Testing
     /// With fades off (`ui.animations.feedback`, or the master switch) the badge appears in the
     /// same frame. Reduce Motion alone keeps fades (shortened to a crossfade, `MotionPolicy`), so
     /// pinning it left this to the host: where the window has an awake screen the fade ran and
-    /// alpha read 0 (aws-m4pro-8 and -9 every run).
+    /// alpha read 0 (a fleet host and -9 every run).
     @Test func fadesOffShowBadgeAtOnce() {
         let design = DesignSettings.shared
         let saved = design.disabledAnimationCategories

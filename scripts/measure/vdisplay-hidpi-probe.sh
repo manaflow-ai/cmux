@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Which 2x (HiDPI) virtual display a fleet Mac brings up: the Liquid Glass Parity matrix's 2x cells need one
-# (scripts/measure/glass-parity.sh), and aws-m4pro-7 offered no mode at all for 1920x1200 points at 2x
+# (scripts/measure/glass-parity.sh), and a fleet host offered no mode at all for 1920x1200 points at 2x
 # (3840x2400 pixels; runs 1-10). Starts scripts/ci/frame-pacing/vdisplay.m in the console user's GUI session
 # for each size and mode form, holds it 1 s, and prints its output; a line "PROBE size form scale=2" is a
 # display that came up at 2x.

@@ -6,7 +6,7 @@
  *
  *   bun scripts/cmux-next/machine-join-e2e.ts --scenario own-machine-parity \
  *     --a-socket PATH --b-socket PATH --b-name NAME --folder DIR_ON_B [--runs 3] [--port 5173] \
- *     [--b-shell "ssh cmux16"] [--report FILE] [--sha SHA]
+ *     [--b-shell "ssh a fleet host"] [--report FILE] [--sha SHA]
  *
  * A is the Mac whose app the person uses, B the second Mac, signed in to the same account and nothing else
  * (the sign-in is the person's; this harness never runs a join line). Every step goes through the app

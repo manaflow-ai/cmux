@@ -9,7 +9,7 @@ import Testing
 /// layout: every key typed into a text field displays the window. `ShellWindow` ran its after-pass work each time, and
 /// most of it was the traffic lights' placement (`TrafficLightsLine.apply`, the top row's line from the pane chrome
 /// metrics, read twice): 63 of 78 samples of that work in a `sample` of 300 keys in a 3,000-character Home draft, in
-/// which the window's pass laid out a view twice (cmux21, macOS 27, fleet Debug build; a1250, 2026-11-20). A pass that
+/// which the window's pass laid out a view twice (a fleet host, macOS 27, fleet Debug build; a1250, 2026-11-20). A pass that
 /// lays out no view moves no button: AppKit's own titlebar tiling is a layout, and a move outside any pass reaches the
 /// lights' owner (`TrafficLightsOwner`) in its own call. A real `ShellWindow` with the app's root view.
 @MainActor @Suite(.serialized, .closesItsWindows) struct WindowPassTrafficLightsTests {
