@@ -187,6 +187,31 @@ import Testing
         }
     }
 
+    /// The thread view draws the root's "Show all 265 lines" band: a click on it expands the root there (and its
+    /// transcript row: the fold is one per message), not a transcript row under the backdrop, and the view stays open.
+    @Test func aClickOnTheThreadViewsBandExpandsTheRoot() async throws {
+        let (r, root) = try await rig()
+        defer { r.stop() }
+        defer { LongTextFold.collapse(root) }
+        let demo = try openThread(r, root: root)
+        await drain(r)
+        let (v, spec) = try rootCopy(demo, root: root)
+        guard case let .part(row) = spec.kind else { return }
+        let band = try #require(TiledBubble.wholeBand(spec, row: row, body: RowDraw.bodyRect(spec)), "the folded root's copy has a band")
+        try #require(band.folded)
+        let before = spec.height
+        // The view opens at its newest row: the band (under the head, 40 lines down) is scrolled into its space first.
+        demo.scrollThread(by: demo.threadArea.midY - (v.frame.minY + band.rect.midY))
+        let at = CGPoint(x: band.rect.midX + v.frame.minX, y: band.rect.midY + v.frame.minY)
+        try #require(demo.threadArea.contains(at), "the band is not in the thread view's space (\(at), \(demo.threadArea))")
+        r.view.controller.clicked(at)
+        for _ in 0..<4 { r.frame() }
+        #expect(demo.threadOpen && r.view.debugOpenThread == root, "a click on the band closed the thread view")
+        let (_, after) = try rootCopy(demo, root: root)
+        #expect(!LongTextFold.isFolded(root, layoutOf(after)), "a click on the thread view's band left the root folded")
+        #expect(after.height > before + 100, "the root's copy did not grow (\(before) to \(after.height))")
+    }
+
     /// The second half of the recording: under the long thread, a short message of mine and three Chief replies
     /// arrive while the transcript sits at its newest row. The newest bubble ends above the message box.
     @Test func theNewestReplyEndsAboveTheMessageBox() async throws {
@@ -240,7 +265,8 @@ import Testing
         for _ in 0..<4 { r.frame() }
         await drain(r)
         // On the landing the copy drew again: its first line shows text (in place while the view flies open, at the
-        // placeholder's height; its rows are derived again when the flight ends, at the wake it asked for).
+        // placeholder's height; its rows are derived again when the flight ends, at the wake it asked for: `settle(at:)`
+        // runs at that engine time, whatever the clock reads).
         let (v1, spec1) = try rootCopy(demo, root: root)
         let top1 = RowDraw.bodyRect(spec1).minY + Fixture.bubblePadY
         #expect(light(try lightRows(v1, redraw: false), top1, top1 + Fixture.lineHeight) >= 40, "after the scan landed, the root's first line is blank")

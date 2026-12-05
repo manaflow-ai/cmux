@@ -89,8 +89,9 @@ enum TiledBubble {
         if let visible { shown = shown.intersection(CGRect(x: shown.minX, y: visible.lowerBound, width: shown.width, height: visible.upperBound - visible.lowerBound)) }
         guard !shown.isNull, !shown.isEmpty else { return }
         let n = linesPerTile
-        var unmeasured: [Int] = [], evicted: [Int] = []
+        var evicted: [Int] = []
         for seg in segments where !seg.lines.isEmpty {
+            var unmeasured: [Int] = []
             func segLine(_ y: CGFloat) -> Int { CrashGuard.int(floor((y - seg.shift - textTop) / lh), in: CrashGuard.countRange) } // no trap on NaN
             let a = max(seg.lines.lowerBound, segLine(shown.minY - overflow)), b = min(seg.lines.upperBound, segLine(shown.maxY + overflow) + 1)
             guard a < b else { continue }
@@ -101,7 +102,7 @@ enum TiledBubble {
                 let first = layout.firstLine(ofBlock: blk)
                 if first >= b { break }
                 guard layout.isExact(blk), let bl = layout.cachedBlockLayout(blk) else {
-                    if !layout.isExact(blk) { unmeasured.append(blk) } else if !evicted.contains(blk) { evicted.append(blk) }
+                    if !layout.isExact(blk) { unmeasured.append(blk) } else { evicted.append(blk) }
                     blk += 1
                     continue
                 }
@@ -117,25 +118,32 @@ enum TiledBubble {
                 blk += 1
             }
             ctx.restoreGState()
+            // Off main: this segment's unmeasured blocks (only those: a folded text's head and tail, not the lines between)
+            // report their counts when measured, a publish that draws the copy again.
+            if let lo = unmeasured.first, let hi = unmeasured.last { layout.require(blocks: lo..<(hi + 1)) }
         }
-        // Off main: an unmeasured block reports its count when measured (a publish); a measured one evicted from the cache
-        // is cached again, and the publish below draws the copy again with it (the blocks a reachable range holds: no
-        // more than the cache keeps, so a draw does not evict what it asks for).
-        if let lo = unmeasured.min(), let hi = unmeasured.max() { layout.require(blocks: lo..<(hi + 1)) }
-        if !evicted.isEmpty {
-            LongTextLayout.measureQueue.addOperation { [evicted] in
-                guard !layout.retired else { return }
-                for blk in evicted { _ = layout.blockLayout(blk) }
-                LongTextCenter.schedule(layout)
-            }
-        }
+        // Measured blocks the cache dropped are cached again off main, then published (the blocks a reachable range holds
+        // are fewer than the cache keeps, so a draw does not evict what it asks for).
+        layout.recache(blocks: evicted)
         // The band (it waits for the scan, as the live cell's: its label counts the lines).
-        if folded {
-            let r = CGRect(x: body.minX, y: textTop + CGFloat(LongTextFold.headLines) * lh, width: body.width, height: LongTextFold.bandHeight)
-            TiledBody.drawBand(LongTextFold.label(layout.index.hardLines), outgoing: p.outgoing, in: ctx, at: r.origin)
-        } else if LongTextFold.isFoldable(layout) {
-            TiledBody.drawBand(LongTextFold.lessLabel, outgoing: p.outgoing, in: ctx, at: CGPoint(x: body.minX, y: textTop + CGFloat(total) * lh))
+        if let band = wholeBand(spec, row: p, body: body) {
+            TiledBody.drawBand(band.folded ? LongTextFold.label(layout.index.hardLines) : LongTextFold.lessLabel, outgoing: p.outgoing,
+                               in: ctx, at: band.rect.origin)
         }
+    }
+
+    /// cmux (CMUX-2276): where `drawWhole` draws the band, in the row's coordinates (as `body`): "Show all N lines" under
+    /// a folded text's head (`folded`), "Show less" under an expanded one. nil: no band (no scan yet, or too short to fold).
+    static func wholeBand(_ spec: RowSpec, row p: PartRow, body: CGRect) -> (rect: CGRect, folded: Bool)? {
+        guard case let .text(t, _) = p.part else { return nil }
+        let layout = LongTextStore.shared.layout(t, width: spec.width, message: p.ref.messageId, markdown: p.markdownFormat)
+        guard layout.index.ready, layout.blockCount > 0 else { return nil }
+        let lh = Fixture.lineHeight, textTop = body.minY + Fixture.bubblePadY
+        if LongTextFold.isFolded(p.ref.messageId, layout) {
+            return (CGRect(x: body.minX, y: textTop + CGFloat(LongTextFold.headLines) * lh, width: body.width, height: LongTextFold.bandHeight), true)
+        }
+        guard LongTextFold.isFoldable(layout) else { return nil }
+        return (CGRect(x: body.minX, y: textTop + CGFloat(layout.totalLines) * lh, width: body.width, height: LongTextFold.bandHeight), false)
     }
 
     /// The cache key of tile `chunk` of block `b`.

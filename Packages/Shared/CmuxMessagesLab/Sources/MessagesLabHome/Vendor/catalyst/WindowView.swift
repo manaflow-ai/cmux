@@ -2238,7 +2238,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         if !threadLongTextPending.isEmpty, t >= threadFlightEnd {
             let pending = threadLongTextPending
             threadLongTextPending = []
-            redrawThreadLongText(pending)
+            redrawThreadLongText(pending, at: t)
         }
     }
 
@@ -2741,10 +2741,10 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         if let hv = threadHeaderView { hv.frame.origin.y += d }
         threadHeaderHits = threadHeaderHits.map { ($0.0.offsetBy(dx: 0, dy: d), $0.1) }
         CATransaction.commit()
-        // cmux (CMUX-2276): a copy that draws only its reachable rows draws again before the scroll leaves them.
+        // cmux (CMUX-2276): a copy that draws only its reachable rows draws them again before the scroll leaves them.
         if abs(threadScrollBack - threadDrawnBack) > threadArea.height / 2 {
             threadDrawnBack = threadScrollBack
-            for v in threadViews where threadReach(v) != nil { v.setNeedsDisplay() }
+            for v in threadViews where threadReach(v) != nil { markThreadCopy(v) }
         }
         return true
     }
@@ -2757,6 +2757,17 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         guard v.frame.height > 4 * area.height else { return nil }
         let margin = 1.5 * area.height
         return (area.minY - v.frame.minY - margin)...(area.maxY - v.frame.minY + margin)
+    }
+
+    /// cmux (CMUX-2276): marks a thread copy for drawing: a copy many spaces tall only over its reach (its canvas is as
+    /// tall as the copy; the rest keeps its pixels), a shorter one whole.
+    func markThreadCopy(_ v: CanvasView) {
+        guard let reach = threadReach(v) else { v.setNeedsDisplay(); return }
+        var r = CGRect(x: 0, y: reach.lowerBound, width: v.bounds.width, height: reach.upperBound - reach.lowerBound).intersection(v.bounds)
+        guard !r.isNull, !r.isEmpty else { return }
+        // The rect is y-down, as the drawing; a layer whose contents are not flipped takes it y-up (UIView.draw flips).
+        if !v.layer.contentsAreFlipped() { r.origin.y = v.bounds.height - r.maxY }
+        v.layer.setNeedsDisplay(r)
     }
 
     /// cmux: Reduce Motion (the host's pin or the system setting): the thread view and a reply sent in it change at once.
@@ -3221,6 +3232,8 @@ extension MessagesWindowView {
     /// A click on a long message's band: "Show all N lines" expands it, "Show less" folds it
     /// again (true: handled).
     func longTextBandHit(_ p: CGPoint) -> Bool {
+        // cmux (CMUX-2276): with a thread open, its copies' bands (the transcript's are under the backdrop).
+        if threadOpen { return threadLongTextBandHit(p) }
         for case let cell as RowCell in collection.visibleCells {
             guard let t = cell.tiled, t.folded || t.lessBand, let spec = cell.spec, case let .part(row) = spec.kind else { continue }
             let r = cell.convert(t.bandRect, to: self)
@@ -3439,7 +3452,7 @@ extension MessagesWindowView {
     /// While the view flies open (or its rows glide), a new height would end the flight at once (the rebuilt rows start
     /// from their final frames): the copies redraw in place now, and the rows are derived again when the flight ends
     /// (`requestWake`, then `settle(at:)`).
-    func redrawThreadLongText(_ lineages: Set<Int>) {
+    func redrawThreadLongText(_ lineages: Set<Int>, at now: Double? = nil) {
         guard threadOpen, threadClosing == 0, !threadSpecs.isEmpty else { return }
         func shows(_ spec: RowSpec) -> Bool {
             guard case let .part(p) = spec.kind, case let .text(t, _) = p.part, p.text == nil,
@@ -3447,16 +3460,38 @@ extension MessagesWindowView {
             return lineages.contains(lin)
         }
         guard threadSpecs.contains(where: shows) else { return }
-        if clock() < threadFlightEnd {
+        let now = now ?? clock()
+        if now < threadFlightEnd {
             threadLongTextPending.formUnion(lineages)
-            for (v, spec) in zip(threadViews, threadSpecs) where shows(spec) { v.setNeedsDisplay() }
+            for (v, spec) in zip(threadViews, threadSpecs) where shows(spec) { markThreadCopy(v) }
             requestWake(threadFlightEnd)
             return
         }
         let before = threadSpecs
-        rebuildThread(store.state, at: clock())
+        rebuildThread(store.state, at: now)
         guard threadSpecs == before else { return }
-        for (v, spec) in zip(threadViews, threadSpecs) where shows(spec) { v.setNeedsDisplay() }
+        for (v, spec) in zip(threadViews, threadSpecs) where shows(spec) { markThreadCopy(v) }
+    }
+
+    /// cmux (CMUX-2276): a click on a long text's band in the open thread view ("Show all N lines", "Show less") folds or
+    /// expands it there. The fold is one per message: the transcript's row folds with it, in place as on its own band.
+    func threadLongTextBandHit(_ p: CGPoint) -> Bool {
+        for (v, spec) in zip(threadViews, threadSpecs) {
+            guard TiledBubble.applies(spec), case let .part(row) = spec.kind,
+                  let band = TiledBubble.wholeBand(spec, row: row, body: RowDraw.bodyRect(spec)),
+                  band.rect.offsetBy(dx: v.frame.minX, dy: v.frame.minY).insetBy(dx: 0, dy: -4).contains(p) else { continue }
+            let id = row.ref.messageId
+            if model.index[spec.key] != nil {
+                setLongTextFolded(!band.folded, id: id, key: spec.key)
+            } else if band.folded {
+                LongTextFold.expand(id)
+            } else {
+                LongTextFold.collapse(id)
+            }
+            rebuildThread(store.state, at: clock())
+            return true
+        }
+        return false
     }
 }
 
