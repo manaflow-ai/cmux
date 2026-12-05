@@ -11,12 +11,16 @@ fail() { printf '%s\n' "$@" >&2; exit 1; }
 # shellcheck source=scripts/cmux-next/lib/origin-net.sh
 source "$ROOT/scripts/cmux-next/lib/origin-net.sh"
 export ORIGIN_NET_SLEEP_S=0
+# No proxy of this machine's, no job mark: each case sets its own.
+unset HTTPS_PROXY https_proxy ALL_PROXY all_proxy RUNNER_TEMP CMUX_GITHUB_EGRESS_DIRECT
+export CMUX_GITHUB_EGRESS_PROBE=0
 
 # A stand-in git: ls-remote fails (exit 128, as an unreachable host does) until $TMP/answer-after
 # calls, then prints the refs in $TMP/refs (none: an empty answer, exit 0).
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/git" <<EOF
 #!/usr/bin/env bash
+[ "\$1" != config ] || exit 1  # github-egress-direct.sh asks git for its proxy: none (HTTPS_PROXY names it)
 n=\$(( \$(cat "$TMP/calls" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$TMP/calls"
 if (( n <= \$(cat "$TMP/answer-after") )); then
   echo "fatal: unable to access 'https://github.com/manaflow-ai/cmux/': Failed to connect to github.com port 443" >&2
@@ -50,6 +54,41 @@ run 0 ""
 run 9 "$tag"
 [[ $status == 128 && -z $out && $calls == 4 ]] || fail "never answered: status=$status calls=$calls out=$out"
 grep -q "the remote did not answer" < <(printf '%s\n' "$err") || fail "names the network: $err"
+
+# A dead loopback proxy (nightly run 47442234064): the stand-in fails through HTTPS_PROXY the way
+# that runner's did, and answers once the route is direct. One try through the proxy, then direct
+# at once, and the mark sends the job's next read direct from its first try.
+cat > "$TMP/bin/git" <<EOF
+#!/usr/bin/env bash
+[ "\$1" != config ] || exit 1
+n=\$(( \$(cat "$TMP/calls" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$TMP/calls"
+if [ -n "\${HTTPS_PROXY:-}" ]; then
+  echo "fatal: unable to access 'https://github.com/manaflow-ai/cmux.git/': Failed to connect to github.com:443 over proxy 127.0.0.1 after 0 ms: Could not connect to server" >&2
+  exit 128
+fi
+cat "$TMP/refs"
+EOF
+chmod +x "$TMP/bin/git"
+mkdir -p "$TMP/job"
+proxied() { # -> sets out, err, status, calls
+  rm -f "$TMP/calls"; status=0
+  out="$(PATH="$TMP/bin:$PATH" HTTPS_PROXY=http://127.0.0.1:18439 RUNNER_TEMP="$TMP/job" ORIGIN_NET_SLEEP_S=60 \
+    remote_refs "$TMP" origin refs/tags/x 2> "$TMP/err")" || status=$?
+  err="$(cat "$TMP/err")"; calls="$(cat "$TMP/calls")"
+}
+printf '%s' "$tag" > "$TMP/refs"
+start=$SECONDS
+proxied
+[[ $status == 0 && $out == "$tag" && $calls == 2 ]] || fail "dead proxy, direct answers: status=$status calls=$calls out=$out err=$err"
+(( SECONDS - start < 30 )) || fail "the direct try waited out a pause: $((SECONDS - start)) s"
+grep -q "trying again direct" < <(printf '%s\n' "$err") || fail "names the direct retry: $err"
+grep -q "over proxy 127.0.0.1" "$TMP/job/cmux-github-egress-direct" || fail "marks the job: $(cat "$TMP/job/cmux-github-egress-direct" 2>&1)"
+proxied
+[[ $status == 0 && $out == "$tag" && $calls == 1 ]] || fail "a marked job goes direct at once: status=$status calls=$calls err=$err"
+# A failure with no proxy on the route is the network's: retried as before, never "direct".
+rm -f "$TMP/job/cmux-github-egress-direct" "$TMP/calls"; status=0
+out="$(PATH="$TMP/bin:$PATH" HTTPS_PROXY= remote_refs "$TMP" origin refs/tags/x 2> "$TMP/err")" || status=$?
+[[ $status == 0 && $(cat "$TMP/calls") == 1 && ! -e "$TMP/job/cmux-github-egress-direct" ]] || fail "no proxy: status=$status"
 
 # The notices script reads origin only through these helpers.
 notices="$ROOT/scripts/cmux-next/generate-third-party-notices.sh"
