@@ -568,6 +568,8 @@ public struct RootView: View {
         // Every Mac's sign-ins on this iPhone (their pages' web data) and every Mac's choice go.
         // task-owner: one removal per sign-out; nothing waits on it
         Task { await MacSignIns.shared.forgetAll() }
+        // Folders on Macs: the next account asks again for each Mac.
+        MacFolderAccess.shared.forgetAll()
         // The chats loaded in this launch go too: the next background would save them again.
         AgentSessionDirectory.shared.removeAll()
         // A shared thumbnail cache can still hold this account's file

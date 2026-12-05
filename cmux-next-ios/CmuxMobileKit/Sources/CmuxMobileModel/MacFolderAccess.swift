@@ -7,8 +7,10 @@ import Observation
 /// asks the first time a flow needs its folders ("Allow “cmux” to see folders on “<Mac>”?"), unless
 /// the person allowed every Mac up front (onboarding's "Access all folders on your Macs",
 /// ``allowsAllMacs``). The choice here is the phone's half: each Mac also records the grant for
-/// this phone itself and refuses a phone that never asked (`not_granted`), so this memory is what
-/// the phone shows and whether it asks, never what the Mac enforces.
+/// this phone itself and refuses a phone that never sent one (`not_granted`), and the Mac's own
+/// switch (Let iPhones Browse Folders) can stop every phone. An Allow stored here is the person's
+/// standing consent: a Mac that lost the grant (its switch turned off and on, the phone paired
+/// again) gets it again without asking; Don't Allow takes it back on the Mac too.
 public enum MacFolderChoice: String, CaseIterable, Identifiable, Sendable, Codable {
     /// The next flow that needs this Mac's folders asks first (Allow / Don't Allow).
     case ask
@@ -43,7 +45,7 @@ public enum MacFolderChoice: String, CaseIterable, Identifiable, Sendable, Codab
 public final class MacFolderAccess {
     public static let shared = MacFolderAccess()
 
-    /// `[macID: choice]`, only Macs with an explicit choice.
+    /// `[macID: choice]`, only Macs with a choice of their own.
     public static let choicesKey = "cmuxMobile.settings.macFolderAccess"
     /// Onboarding's (and Settings') "Access all folders on your Macs": a Mac never chosen for is
     /// allowed without asking.
@@ -58,8 +60,15 @@ public final class MacFolderAccess {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        #if DEBUG
+        // UI tests start from a phone that never answered (`-cmux-mobile-reset-folder-access`).
+        if defaults === UserDefaults.standard, ProcessInfo.processInfo.arguments.contains("-cmux-mobile-reset-folder-access") {
+            defaults.removeObject(forKey: Self.choicesKey)
+            defaults.removeObject(forKey: Self.allMacsKey)
+        }
+        #endif
         let raw = defaults.dictionary(forKey: Self.choicesKey) as? [String: String] ?? [:]
-        choices = raw.compactMapValues(MacFolderChoice.init(rawValue:)).filter { $0.value != .ask }
+        choices = raw.compactMapValues(MacFolderChoice.init(rawValue:))
         allowsAllMacs = defaults.bool(forKey: Self.allMacsKey)
     }
 
@@ -73,11 +82,11 @@ public final class MacFolderAccess {
     /// Whether the Mac's choice is its own (not the up-front default).
     public func hasOwnChoice(_ macID: String) -> Bool { choices[macID] != nil }
 
-    /// Sets a Mac's own choice. Ask removes it, so the Mac follows ``allowsAllMacs`` again.
+    /// Sets a Mac's own choice (Ask too: a Mac set to Ask asks even while every Mac is allowed).
     public func setChoice(_ choice: MacFolderChoice, for macID: String) {
         guard !macID.isEmpty else { return }
         let before = self.choice(for: macID)
-        if choice == .ask { choices.removeValue(forKey: macID) } else { choices[macID] = choice }
+        choices[macID] = choice
         save()
         let after = self.choice(for: macID)
         if before != after { for listener in listeners { listener(macID, after) } }
@@ -103,14 +112,6 @@ public final class MacFolderAccess {
     /// changed (every Mac without its own choice moved to the given choice).
     public func onChoiceChanged(_ listener: @escaping @MainActor (_ macID: String?, _ choice: MacFolderChoice) -> Void) {
         listeners.append(listener)
-    }
-
-    /// The Mac said this iPhone holds no grant there (`not_granted`, its kill switch was turned off
-    /// or the phone was removed): an Allow stored here goes back to Ask, so the next flow asks the
-    /// person again rather than granting on its own. A Don't Allow stays.
-    public func macForgotGrant(_ macID: String) {
-        guard choices[macID] == .allow else { return }
-        setChoice(.ask, for: macID)
     }
 
     /// A Mac removed from the account (here or on another device): its choice goes.
