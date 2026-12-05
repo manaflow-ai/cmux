@@ -4502,7 +4502,8 @@
     {
       "accepts" : [
         "tab",
-        "page"
+        "page",
+        "sidebar"
       ],
       "agent_refusal" : null,
       "agent_settable" : true,
@@ -4520,6 +4521,13 @@
             "text" : "Full Window"
           },
           "value" : "page"
+        },
+        {
+          "title" : {
+            "key" : "settings.window.settingsPresentation.sidebar",
+            "text" : "Sidebar"
+          },
+          "value" : "sidebar"
         }
       ],
       "consumers" : [
@@ -4533,7 +4541,7 @@
       },
       "help" : {
         "key" : "settings.window.settingsPresentation.help",
-        "text" : "Tab opens Settings as a tab in the focused pane. Full Window opens it over the whole window, with its sections on the left."
+        "text" : "Tab opens Settings as a tab in the focused pane. Full Window opens it over the whole window, with its sections on the left. Sidebar also puts its sections in place of the app's sidebar, with Back to return."
       },
       "kept_on_reset_all" : false,
       "key" : "window.settingsPresentation",
@@ -4543,6 +4551,7 @@
         "full window",
         "page",
         "tab",
+        "sidebar",
         "open"
       ],
       "kind" : "choice",

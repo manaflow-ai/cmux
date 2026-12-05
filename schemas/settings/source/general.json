@@ -512,14 +512,14 @@
         },
         {
           "key": "window.settingsPresentation",
-          "note": "Where Settings opens (SettingsWindowService.show; customize-app-profiles, the settings surface). tab, the default: an internal page tab in the active pane, which a split pane draws narrow with the category strip on top. page: the window's top page, the whole window with the category sidebar on the left, as the reference desktop agent apps draw their settings. A look turns it on.",
+          "note": "Where Settings opens (SettingsWindowService.show; customize-app-profiles, the settings surface). tab, the default: an internal page tab in the active pane, which a split pane draws narrow with the category strip on top. page: the window's top page, the whole window with the category sidebar on the left, as the reference desktop agent apps draw their settings. A look turns it on. sidebar (a prototype, #74454): that page with the app's sidebar handed to Settings, its sections in the sidebar's column with Back, as Capy draws its settings (WindowController.applySettingsSidebar).",
           "title": {
             "key": "settings.window.settingsPresentation",
             "text": "Open Settings In"
           },
           "help": {
             "key": "settings.window.settingsPresentation.help",
-            "text": "Tab opens Settings as a tab in the focused pane. Full Window opens it over the whole window, with its sections on the left."
+            "text": "Tab opens Settings as a tab in the focused pane. Full Window opens it over the whole window, with its sections on the left. Sidebar also puts its sections in place of the app's sidebar, with Back to return."
           },
           "kind": "choice",
           "choices": [
@@ -536,6 +536,13 @@
                 "key": "settings.window.settingsPresentation.page",
                 "text": "Full Window"
               }
+            },
+            {
+              "value": "sidebar",
+              "title": {
+                "key": "settings.window.settingsPresentation.sidebar",
+                "text": "Sidebar"
+              }
             }
           ],
           "default": "tab",
@@ -545,6 +552,7 @@
             "full window",
             "page",
             "tab",
+            "sidebar",
             "open"
           ],
           "swift_owner": "SettingsPresentationSetting"

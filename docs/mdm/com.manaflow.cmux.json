@@ -8717,10 +8717,11 @@
     },
     "window.settingsPresentation" : {
       "default" : "tab",
-      "description" : "Tab opens Settings as a tab in the focused pane. Full Window opens it over the whole window, with its sections on the left.",
+      "description" : "Tab opens Settings as a tab in the focused pane. Full Window opens it over the whole window, with its sections on the left. Sidebar also puts its sections in place of the app's sidebar, with Back to return.",
       "enum" : [
         "tab",
-        "page"
+        "page",
+        "sidebar"
       ],
       "title" : "Open Settings In",
       "type" : "string"

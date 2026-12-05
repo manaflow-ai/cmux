@@ -15,6 +15,7 @@ import { TryOnSlot } from "./TryOnBar";
 import { doctorTreatment } from "../customizeDoctor";
 import { buildSidebarSearch, SidebarSearchResults, type SidebarSearchItem } from "./SidebarSearchResults";
 import { SectionList } from "./SectionList";
+import { BackToApp } from "./BackToApp";
 import { ScrollArea } from "../../../ui/ScrollArea";
 import { whenPageShown } from "../../shared/paintGate";
 import { glassControlsOn } from "../glassControls";
@@ -236,6 +237,7 @@ export function SettingsApp() {
       data-glass-controls={glassControlsOn(state) ? "" : undefined}
     >
       <aside className="sidebar">
+        <BackToApp />
         <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
         <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
           {searching ? (
