@@ -3002,7 +3002,7 @@ export class MockSettingsProvider {
 
   private list(section: string | undefined): ListRow[] {
     // The app's host lists every setting it knows, page-hidden ones too (SettingsController+PageRows.swift), so a
-    // page-hidden key the file sets reaches the page (`cloud.backend`, which rows read: cloudBackendGates.ts).
+    // page-hidden key the file sets reaches the page.
     const hidden = [...this.values.keys()].filter((key) => hostRowsByKey.has(key) && !rowsByKey.has(key));
     return [
       ...schema.rows.filter((row) => !section || row.section === section).map((row) => this.row(row.key)),

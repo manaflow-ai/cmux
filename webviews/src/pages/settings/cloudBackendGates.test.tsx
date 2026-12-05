@@ -1,5 +1,4 @@
-// With Cloud v2 the Cloud (`cloud.backend: v2`), rows only the first Cloud reads are not drawn; the rows Cloud
-// v2 honours, and every row while the first Cloud is the Cloud, are (cloudBackendGates.ts, SettingRow.tsx).
+// Rows only the first Cloud read are not drawn; the rows Cloud honours are (cloudBackendGates.ts, SettingRow.tsx).
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 
@@ -8,31 +7,27 @@ afterAll(() => restore());
 const { renderCard } = await import("./testing");
 const { SettingRow } = await import("./components/SettingRow");
 const { rowsByKey, hostRowsByKey } = await import("./schema");
-const { CLOUD_BACKEND, CLOUD_BACKEND_V2, cloudV1Only } = await import("./cloudBackendGates");
+const { cloudV1Only } = await import("./cloudBackendGates");
 
-test("the rows only the first Cloud reads are named; the ones Cloud v2 honours are not", () => {
+test("the rows only the first Cloud read are named; the ones Cloud honours are not", () => {
   for (const key of ["cloud.defaultImage", "cloud.turnCheckpoints", "cloud.addFolderLive", "cloud.autoCloud"])
     expect(cloudV1Only(key)).toBe(true);
   for (const key of ["cloud.useMyGitHubLogin", "cloud.defaultMachineSize", "cloud.newWorkspacesInCloud"])
     expect(cloudV1Only(key)).toBe(false);
-  // The setting the gate reads is one the host knows.
-  expect(hostRowsByKey.has(CLOUD_BACKEND)).toBe(true);
+  // The setting that once chose the Cloud is retired: no host row names it.
+  expect(hostRowsByKey.has("cloud.backend")).toBe(false);
 });
 
-test("a first-Cloud-only row draws on the first Cloud and is gone on Cloud v2; a shared row stays", async () => {
-  const v2 = { mock: { values: { [CLOUD_BACKEND]: CLOUD_BACKEND_V2 } } };
+test("a first-Cloud-only row is never drawn; a shared row is", async () => {
   const only = rowsByKey.get("cloud.turnCheckpoints");
   expect(only).toBeDefined();
-  const first = await renderCard(<SettingRow row={only!} />);
-  expect(first.container.textContent).not.toBe("");
-  first.unmount();
-  const second = await renderCard(<SettingRow row={only!} />, v2);
-  expect(second.container.textContent).toBe("");
-  second.unmount();
+  const gone = await renderCard(<SettingRow row={only!} />);
+  expect(gone.container.textContent).toBe("");
+  gone.unmount();
 
   const shared = rowsByKey.get("cloud.useMyGitHubLogin");
   expect(shared).toBeDefined();
-  const kept = await renderCard(<SettingRow row={shared!} />, v2);
+  const kept = await renderCard(<SettingRow row={shared!} />);
   expect(kept.container.textContent).not.toBe("");
   kept.unmount();
 });

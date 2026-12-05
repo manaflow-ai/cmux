@@ -1,15 +1,9 @@
-// Settings rows that only the first Cloud reads: hidden (not dimmed) while Cloud v2 is the Cloud
-// (`cloud.backend: v2`), so a row never offers a choice that changes nothing for the chats a person starts
-// (SettingRow.tsx). Rows Cloud v2 honours stay: Use My GitHub Login (the bridge reads it,
+// Settings rows that only the first Cloud read: never drawn, now that Cloud is cloud-ts (the `cloud.backend`
+// setting that once chose between the two is retired), so a row never offers a choice that changes nothing for
+// the chats a person starts (SettingRow.tsx). Rows Cloud honours stay: Use My GitHub Login (the bridge reads it,
 // cloud-ts/apps/cmux-bridge/src/github.ts) and Default Machine Size (config.ts). Rows that still do what they
 // say whatever the chats run on stay too: new workspaces in Cloud, agents using Cloud without asking, and
 // agent memory are the app's own Cloud machines, not a chat's.
-
-/// The setting that picks the Cloud (cmux-tui acpmux config/discover.rs `CLOUD_BACKEND_SETTING`).
-export const CLOUD_BACKEND = "cloud.backend";
-
-/// Its value for Cloud v2.
-export const CLOUD_BACKEND_V2 = "v2";
 
 /// Rows a Cloud v2 chat has no counterpart for:
 /// - `cloud.defaultImage`: the first Cloud's environments. Cloud v2 has its own, picked per chat.
