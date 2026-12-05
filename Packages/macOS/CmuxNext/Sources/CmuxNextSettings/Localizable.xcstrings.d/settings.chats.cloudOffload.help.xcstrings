@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.chats.cloudOffload.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Old chats move to cmux Cloud and download again when you open them."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنتقل الدردشات القديمة إلى cmux Cloud وتُنزَّل مجددًا عند فتحها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stari razgovori prelaze u cmux Cloud i ponovo se preuzimaju kada ih otvorite."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gamle chats flyttes til cmux Cloud og downloades igen, når du åbner dem."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alte Chats wandern in die cmux Cloud und werden beim Öffnen wieder geladen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los chats antiguos pasan a cmux Cloud y se vuelven a descargar al abrirlos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les anciennes discussions passent dans cmux Cloud et sont retéléchargées à leur ouverture."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le chat vecchie passano su cmux Cloud e vengono riscaricate quando le apri."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "古いチャットは cmux Cloud に移動し、開くと再びダウンロードされます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការជជែកចាស់ៗផ្លាស់ទៅ cmux Cloud ហើយទាញយកម្តងទៀតនៅពេលអ្នកបើកវា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오래된 채팅은 cmux Cloud로 옮겨지며 열면 다시 다운로드됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gamle chatter flyttes til cmux Cloud og lastes ned igjen når du åpner dem."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stare czaty trafiają do cmux Cloud i są pobierane ponownie po otwarciu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chats antigos vão para o cmux Cloud e são baixados de novo quando você os abre."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Старые чаты переносятся в cmux Cloud и снова загружаются, когда вы их открываете."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แชทเก่าจะย้ายไปยัง cmux Cloud และดาวน์โหลดกลับมาเมื่อคุณเปิด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eski sohbetler cmux Cloud'a taşınır ve açtığınızda yeniden indirilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Старі чати переходять у cmux Cloud і знову завантажуються, коли ви їх відкриваєте."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các cuộc trò chuyện cũ được chuyển lên cmux Cloud và tải lại khi bạn mở."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旧聊天会移至 cmux Cloud，打开时重新下载。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "舊聊天會移至 cmux Cloud，開啟時重新下載。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
