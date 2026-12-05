@@ -194,7 +194,7 @@ final class WindowRecordSaver {
                 document.prune(liveWorkspaces: live)
                 if let front {
                     document.lastFrame = front.frame
-                    document.lastDisplay = front.display
+                    document.lastDisplay = front.display; document.lastDisplayFrame = front.displayFrame
                 }
             }
             await mirror(records)

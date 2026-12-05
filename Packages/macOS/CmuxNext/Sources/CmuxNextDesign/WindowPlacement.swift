@@ -57,26 +57,51 @@ public struct WindowPlacement {
         return CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
     }
 
-    /// Where a restored window opens (#25568), `screens` being (display id, visible frame), main
-    /// first. Its saved `frame` comes back exactly while its `display` is connected (or was never
-    /// recorded) and its title bar can be grabbed (``canGrabTitleBar(of:on:)``). A window whose
-    /// display is gone, or that hangs off every screen, is moved (and shrunk if needed) onto the
-    /// screen showing most of it; one no screen shows is centered on its saved display, else the
-    /// main screen. With no screen the frame is kept.
-    public nonisolated static func restoredFrame(_ frame: CGRect, display: String?,
-                                                 screens: [(id: String?, visible: CGRect)]) -> CGRect {
+    /// A connected display as ``restoredFrame(_:display:displayFrame:screens:)`` sees it: its stable
+    /// id (`WindowPlacementFallback.displayID(of:)`, a UUID that survives reconnects and
+    /// rearranging), its whole frame and its visible frame, in AppKit points.
+    public typealias RestoreScreen = (id: String?, frame: CGRect, visible: CGRect)
+
+    /// Where a restored window opens (#25568, #74725), `screens` being today's displays, main first.
+    ///
+    /// - Its saved `display` is connected: the window opens on that display, wherever the display
+    ///   sits in today's arrangement. `displayFrame` (that display's frame when the window was
+    ///   saved) moves the saved frame along with the display, so a window keeps its place on an
+    ///   external display that was dragged to another side of the built-in one, or plugged in at
+    ///   another desk. It comes back exactly while that display shows most of it and its title bar
+    ///   can be grabbed (``canGrabTitleBar(of:on:)``); else it is moved (and shrunk if needed)
+    ///   inside that display, or centered there when it no longer overlaps it.
+    /// - Its display is gone: moved (and shrunk if needed) onto the screen showing most of it, or
+    ///   centered on the main screen when none shows it.
+    /// - No display recorded (an older record): its frame comes back while a title bar can be
+    ///   grabbed, else as for a display that is gone.
+    ///
+    /// With no screen the frame is kept.
+    public nonisolated static func restoredFrame(_ frame: CGRect, display: String?, displayFrame: CGRect? = nil,
+                                                 screens: [RestoreScreen]) -> CGRect {
         guard !screens.isEmpty else { return frame }
-        let saved = display.flatMap { id in screens.first { $0.id == id } }
-        let displayGone = display != nil && saved == nil
-        if !displayGone, screens.contains(where: { canGrabTitleBar(of: frame, on: $0.visible) }) { return frame }
         let area = { (rect: CGRect) in rect.isNull ? 0 : rect.width * rect.height }
+        let centered = { (size: CGSize, visible: CGRect) in
+            let size = CGSize(width: min(size.width, visible.width), height: min(size.height, visible.height))
+            return CGRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2, width: size.width, height: size.height)
+        }
+        if let display, let saved = screens.first(where: { $0.id == display }) {
+            // The display moved in the arrangement since the save: the window moves with it.
+            let placed = displayFrame.map { frame.offsetBy(dx: saved.frame.minX - $0.minX, dy: saved.frame.minY - $0.minY) } ?? frame
+            let onSaved = area(saved.visible.intersection(placed))
+            guard onSaved > 0 else { return centered(placed.size, saved.visible) }
+            // Another screen shows more of it (the arrangement changed under an older record with no
+            // display frame, or the main display changed): it goes back inside its own display.
+            let mostlyOnSaved = screens.allSatisfy { area($0.visible.intersection(placed)) <= onSaved }
+            if mostlyOnSaved, screens.contains(where: { canGrabTitleBar(of: placed, on: $0.visible) }) { return placed }
+            return contain(placed, in: saved.visible)
+        }
+        if display == nil, screens.contains(where: { canGrabTitleBar(of: frame, on: $0.visible) }) { return frame }
         if let shown = screens.max(by: { area($0.visible.intersection(frame)) < area($1.visible.intersection(frame)) }),
            area(shown.visible.intersection(frame)) > 0 {
             return contain(frame, in: shown.visible)
         }
-        let target = (saved ?? screens[0]).visible
-        let size = CGSize(width: min(frame.width, target.width), height: min(frame.height, target.height))
-        return CGRect(x: target.midX - size.width / 2, y: target.midY - size.height / 2, width: size.width, height: size.height)
+        return centered(frame.size, screens[0].visible)
     }
 
     /// The top 28 points of `frame` (its title bar) show at least 40 x 10 points on `visible`:

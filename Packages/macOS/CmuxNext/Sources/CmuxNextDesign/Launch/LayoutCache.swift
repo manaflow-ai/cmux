@@ -227,6 +227,14 @@ extension LayoutCacheWindow {
         window.setFrame(frame, display: true)
         return true
     }
+
+    /// Places `window` at a restored window's saved `frame`, on display `display` (whose frame was then
+    /// `displayFrame`): on today's displays (`WindowPlacementFallback`), then on the launch display when one is set.
+    @MainActor public static func placeRestored(_ window: NSWindow?, _ frame: CGRect, display: String?, displayFrame: CGRect?,
+                                                defaultSize: CGSize) {
+        let visible = WindowPlacementFallback.visible(frame, display: display, displayFrame: displayFrame)
+        place(window, at: LaunchDisplay.placed(visible, defaultSize: defaultSize) ?? visible)
+    }
 }
 
 public nonisolated struct LayoutCacheDocument: Codable, Hashable, Sendable {

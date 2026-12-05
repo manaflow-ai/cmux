@@ -21,7 +21,8 @@ public import CoreGraphics
             if ids.isEmpty, let shown = record.workspaceKey?.rawValue { ids = [shown] }
             ids = ids.filter { owned.insert($0).inserted }
             guard !ids.isEmpty else { continue }
-            appendRestored(Window(id: record.id, workspaceIDs: ids, frame: record.frame?.rect, display: record.display))
+            appendRestored(Window(id: record.id, workspaceIDs: ids, frame: record.frame?.rect, display: record.display,
+                                  displayFrame: record.displayFrame?.rect))
             // A window the user closed stays closed, with its workspaces (Cmd-Shift-T reopens it).
             if record.isClosed { setRestored(record.id, open: false) }
         }
@@ -31,6 +32,7 @@ public import CoreGraphics
 
     private mutating func appendRestored(_ window: Window) {
         openWindow(id: window.id, workspaceIDs: window.workspaceIDs, frame: window.frame, display: window.display)
+        if window.display != nil { setGeometry(window.id, frame: window.frame, display: window.display, displayFrame: window.displayFrame) }
     }
 }
 

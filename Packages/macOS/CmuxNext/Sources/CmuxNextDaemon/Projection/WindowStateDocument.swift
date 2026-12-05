@@ -15,6 +15,8 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
     /// the next launch's first window still opens there (#25568).
     public var lastFrame: WindowFrame?
     public var lastDisplay: String?
+    /// `lastDisplay`'s frame at that save (`WindowRecord.displayFrame`).
+    public var lastDisplayFrame: WindowFrame?
 
     public init(windows: [WindowRecord] = [], collapsedGroups: [String: Bool] = [:],
                 legacyAgentTabs: [String: [AgentTabRecord]] = [:]) {
@@ -29,6 +31,7 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
         case legacyAgentTabs = "agent_tabs"
         case lastFrame = "last_frame"
         case lastDisplay = "last_display"
+        case lastDisplayFrame = "last_display_frame"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -38,6 +41,7 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
         legacyAgentTabs = try c.decodeIfPresent([String: [AgentTabRecord]].self, forKey: .legacyAgentTabs) ?? [:]
         lastFrame = try c.decodeIfPresent(WindowFrame.self, forKey: .lastFrame)
         lastDisplay = try c.decodeIfPresent(String.self, forKey: .lastDisplay)
+        lastDisplayFrame = try c.decodeIfPresent(WindowFrame.self, forKey: .lastDisplayFrame)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -47,6 +51,7 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
         if !legacyAgentTabs.isEmpty { try c.encode(legacyAgentTabs, forKey: .legacyAgentTabs) }
         try c.encodeIfPresent(lastFrame, forKey: .lastFrame)
         try c.encodeIfPresent(lastDisplay, forKey: .lastDisplay)
+        try c.encodeIfPresent(lastDisplayFrame, forKey: .lastDisplayFrame)
     }
 
     /// The machine each saved workspace was last seen on, when not this Mac (workspace key ->
