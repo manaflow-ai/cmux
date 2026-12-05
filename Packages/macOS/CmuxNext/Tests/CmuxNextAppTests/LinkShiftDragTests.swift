@@ -82,6 +82,10 @@ struct LinkShiftDragTests {
             window.contentView = root
             window.orderFrontRegardless()
             root.layoutSubtreeIfNeeded()
+            // The named pasteboard exists on the pasteboard server only once written: its change count before that is
+            // not a baseline a later write moves past. Write it once before the watch reads its baseline.
+            board.clearContents()
+            board.setString("", forType: .string)
             root.linkWatch = LinkDragWatch(board: board, buttons: { [unowned self] in buttons }, flags: { [unowned self] in flags })
             root.linkDropHandler = { [unowned self] url, target, perform in
                 asked.append((url, target, perform))
@@ -147,7 +151,7 @@ struct LinkShiftDragTests {
         defer { f.close() }
         f.dragLink()
         _ = try f.hit(f.point("p2", x: 0.5))
-        #expect(f.root.linkHint.isShowing)
+        #expect(f.root.linkHint.isShowing, "\(f.root.linkDragReport())")
         #expect(f.root.linkHint.text == "Hold Shift to open as split")
         f.flags = .shift
         _ = try f.hit(f.point("p2", x: 0.5))
@@ -186,7 +190,7 @@ struct LinkShiftDragTests {
         defer { f.close() }
         f.dragLink()
         f.flags = .shift
-        #expect(try f.hit(f.rightEdge("p2")) === f.root.linkShift.catcher)
+        #expect(try f.hit(f.rightEdge("p2")) === f.root.linkShift.catcher, "\(f.root.linkDragReport())")
         #expect(try f.hit(f.point("p1", x: 0.04)) === f.root.linkShift.catcher)
         #expect(try f.hit(f.point("p2", x: 0.5)) === f.provider.pages["p2"])
         #expect(f.root.linkShiftCaptures == 2)
