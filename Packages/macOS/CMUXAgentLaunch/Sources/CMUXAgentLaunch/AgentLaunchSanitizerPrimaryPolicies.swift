@@ -414,14 +414,20 @@ extension AgentLaunchSanitizer {
     static let antigravityPolicy = Policy(
         valueOptions: [
             "--add-dir",
+            "--agent",
             "--conversation",
+            "--effort",
             "--log-file",
+            "--mode",
+            "--model",
             "--print-timeout",
             "--prompt-interactive",
             "-i",
             "--prompt",
             "-p",
+            "--project",
             "--sandbox",
+            "--settings",
         ],
         optionalValueOptions: [
             "--continue",
