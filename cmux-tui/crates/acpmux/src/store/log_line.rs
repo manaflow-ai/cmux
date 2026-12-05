@@ -218,6 +218,11 @@ pub(super) fn offset_of_seq_between<F: Read + std::io::Seek + ?Sized>(
     const PROBE: usize = 64 * 1024;
     const HEAD: usize = 8 * 1024;
     let len = file.seek(SeekFrom::End(0))?;
+    let hi0 = range_hi.min(len);
+    let lo0 = range_lo.min(hi0);
+    if hi0 - lo0 <= PROBE as u64 {
+        return Ok(hi0);
+    }
     let mut buf = vec![0u8; PROBE];
     // Fills `buf` from `pos` up to `want` bytes (fewer at the end): the bytes read.
     let fill = |file: &mut F, buf: &mut [u8], pos: u64, want: usize| -> Result<usize> {
@@ -235,7 +240,7 @@ pub(super) fn offset_of_seq_between<F: Read + std::io::Seek + ?Sized>(
     // A segment whose last record is before `before` (every older segment of a page) needs no
     // search: its end is the offset. Its last line is read from the last `HEAD` bytes, or the last
     // 64 KiB when it is longer.
-    if len > PROBE as u64 {
+    if hi0 == len && len > PROBE as u64 {
         for want in [HEAD, PROBE] {
             let from = len - want as u64;
             let filled = fill(file, &mut buf, from, want)?;
@@ -274,11 +279,6 @@ pub(super) fn offset_of_seq_between<F: Read + std::io::Seek + ?Sized>(
         }
         Ok(Some((pos + start as u64, seq)))
     };
-    let hi0 = range_hi.min(len);
-    let lo0 = range_lo.min(hi0);
-    if lo0 == hi0 {
-        return Ok(hi0);
-    }
     let (mut lo, mut hi, mut end) = (lo0, hi0, hi0);
     while hi - lo > PROBE as u64 {
         let mid = lo + (hi - lo) / 2;

@@ -56,6 +56,7 @@ pub(super) struct TurnEntry {
 struct CachedSegment {
     stamp: Stamp,
     covered: u64,
+    persisted: bool,
     entries: Vec<TurnEntry>,
 }
 
@@ -177,12 +178,12 @@ fn decode_index(bytes: &[u8], stamp: &Stamp) -> Option<(u64, Vec<TurnEntry>)> {
     if reserved != 0 || seal != header_seal((dev, ino, born_ns), covered, count) {
         return None;
     }
-    if (dev, ino, born_ns) != stamp.id || covered > stamp.len {
+    if stamp.id.2 == 0 || born_ns == 0 || (dev, ino, born_ns) != stamp.id || covered > stamp.len {
         return None;
     }
     let count_usize = usize::try_from(count).ok()?;
     let need = HEADER_LEN.checked_add(count_usize.checked_mul(ENTRY_LEN)?)?;
-    if bytes.len() < need {
+    if bytes.len() != need {
         return None;
     }
     let mut entries = Vec::with_capacity(count_usize);
@@ -277,7 +278,7 @@ fn scan_turn_entries<F: Read + Seek + ?Sized>(
 
 /// Computes a [`SeekHint`] for forward seeking (`seq >= from`) or backward seeking
 /// (`seq < before`) from sorted `entries` covering bytes `0..covered`.
-fn hint_for_seq(entries: &[TurnEntry], covered: u64, len: u64, target: u64) -> Option<SeekHint> {
+fn hint_for_seq(entries: &[TurnEntry], target: u64) -> Option<SeekHint> {
     if entries.is_empty() {
         return None;
     }
@@ -288,7 +289,7 @@ fn hint_for_seq(entries: &[TurnEntry], covered: u64, len: u64, target: u64) -> O
         return Some(SeekHint::Exact(exact.offset));
     }
     let lo = idx.checked_sub(1).and_then(|i| entries.get(i)).map_or(0, |e| e.offset);
-    let hi = entries.get(idx).map_or(len.max(covered), |e| e.offset);
+    let hi = entries.get(idx).map_or(u64::MAX, |e| e.offset);
     (hi >= lo).then_some(SeekHint::Range(lo, hi))
 }
 
@@ -330,7 +331,7 @@ impl LocalStore {
         }
         crate::config::private_state_dir(&dir)?;
         let encoded = encode_index(stamp, covered, entries);
-        write_atomic(&self.turn_index_path(id, segment), &encoded)
+        crate::config::write_atomic_unsynced(&self.turn_index_path(id, segment), &encoded)
     }
 
     /// Loads segment `segment`'s turn index, incrementally scanning any bytes past `covered` and
@@ -345,18 +346,21 @@ impl LocalStore {
     ) -> Result<Vec<TurnEntry>> {
         let mut file = super::cold_segments::open_segment(path)?;
         let stamp = Stamp::of_segment(&file)?;
-        if let Some(cached) = self.turn_index.get(id, segment)
+        let has_birth = stamp.id.2 != 0;
+        let cached = has_birth.then(|| self.turn_index.get(id, segment)).flatten();
+        if let Some(cached) = &cached
             && cached.stamp == stamp
+            && (!force_persist || cached.persisted)
         {
             #[cfg(test)]
             self.turn_index.mem_hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return Ok(cached.entries);
+            return Ok(cached.entries.clone());
         }
 
         // Start from the furthest valid cached or on-disk prefix for this same file identity.
-        let (mut covered, mut entries, had_disk) = match self.turn_index.get(id, segment) {
+        let (mut covered, mut entries, had_disk) = match cached {
             Some(cached) if cached.stamp.id == stamp.id && cached.covered <= stamp.len => {
-                (cached.covered, cached.entries, cached.covered > 0)
+                (cached.covered, cached.entries, cached.persisted)
             }
             _ => match self.read_turn_index_disk(id, segment, &stamp) {
                 Some((cov, ents)) => {
@@ -378,18 +382,33 @@ impl LocalStore {
             0
         };
 
-        let should_persist =
-            (covered > 0 && (force_persist || !had_disk)) || scanned >= PERSIST_AFTER;
-        if should_persist
-            && let Err(e) = self.write_turn_index_disk(id, segment, &stamp, covered, &entries)
-        {
-            tracing::debug!(session = %id, segment, "write turn index failed: {e}");
+        let should_persist = has_birth
+            && ((covered > 0 && (force_persist || !had_disk)) || scanned >= PERSIST_AFTER);
+        let persisted = if should_persist {
+            match self.write_turn_index_disk(id, segment, &stamp, covered, &entries) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::debug!(session = %id, segment, "write turn index failed: {e}");
+                    had_disk
+                }
+            }
+        } else {
+            had_disk && scanned == 0
+        };
+        if has_birth {
+            // Store `len: covered` (not full `stamp.len`) so any torn trailing line past `covered`
+            // is rescanned once completed or rewritten.
+            self.turn_index.put(
+                id,
+                segment,
+                CachedSegment {
+                    stamp: Stamp { id: stamp.id, len: covered },
+                    covered,
+                    persisted,
+                    entries: entries.clone(),
+                },
+            );
         }
-        self.turn_index.put(
-            id,
-            segment,
-            CachedSegment { stamp, covered, entries: entries.clone() },
-        );
         Ok(entries)
     }
 
@@ -410,6 +429,10 @@ impl LocalStore {
         segment: u32,
         stamp: &Stamp,
     ) -> Option<(u64, Vec<TurnEntry>)> {
+        // Without birth time, inode reuse across compaction/delete cannot be detected safely.
+        if stamp.id.2 == 0 {
+            return None;
+        }
         if let Some(cached) = self.turn_index.get(id, segment)
             && cached.stamp.id == stamp.id
             && cached.covered <= stamp.len
@@ -423,6 +446,7 @@ impl LocalStore {
             CachedSegment {
                 stamp: Stamp { id: stamp.id, len: covered },
                 covered,
+                persisted: true,
                 entries: entries.clone(),
             },
         );
@@ -436,8 +460,8 @@ impl LocalStore {
         stamp: &Stamp,
         from: u64,
     ) -> Option<SeekHint> {
-        let (covered, entries) = self.existing_segment_turns(id, segment, stamp)?;
-        hint_for_seq(&entries, covered, stamp.len, from)
+        let (_, entries) = self.existing_segment_turns(id, segment, stamp)?;
+        hint_for_seq(&entries, from)
     }
 
     pub(super) fn backward_seek_hint(
@@ -447,8 +471,8 @@ impl LocalStore {
         stamp: &Stamp,
         before: u64,
     ) -> Option<SeekHint> {
-        let (covered, entries) = self.existing_segment_turns(id, segment, stamp)?;
-        hint_for_seq(&entries, covered, stamp.len, before)
+        let (_, entries) = self.existing_segment_turns(id, segment, stamp)?;
+        hint_for_seq(&entries, before)
     }
 
     /// Forward seek offset in `file` for `after + 1`, narrowed by the turn index when warm/present.
@@ -557,7 +581,18 @@ impl LocalStore {
                 rec.seq < before && visit(rec)
             });
         }
-        first_file.seek(SeekFrom::Start(offset))?;
+        if offset > 0 {
+            // Confirm `offset` sits on a true line boundary (preceded by `\n`), not mid-line.
+            first_file.seek(SeekFrom::Start(offset - 1))?;
+            let mut prev_byte = [0u8; 1];
+            if first_file.read_exact(&mut prev_byte).is_err() || prev_byte[0] != b'\n' {
+                return self.scan_lines(id, after, false, may_match, &mut |rec| {
+                    rec.seq < before && visit(rec)
+                });
+            }
+        } else {
+            first_file.seek(SeekFrom::Start(0))?;
+        }
         let mut line = Vec::new();
         let mut reader = BufReader::with_capacity(256 * 1024, first_file);
         // Validate the line at `offset` before trusting the hint: if the segment was rewritten
@@ -589,13 +624,15 @@ impl LocalStore {
             if first_seq >= before {
                 return Ok(());
             }
-            if first_seq > after
-                && may_match.is_none_or(|f| f(text))
-                && let Ok(rec) = parse_record(text)
-                && rec.seq > after
-                && (rec.seq >= before || !visit(rec))
-            {
-                return Ok(());
+            if first_seq > after && may_match.is_none_or(|f| f(text)) {
+                let Ok(rec) = parse_record(text) else {
+                    return self.scan_lines(id, after, false, may_match, &mut |rec| {
+                        rec.seq < before && visit(rec)
+                    });
+                };
+                if rec.seq > after && (rec.seq >= before || !visit(rec)) {
+                    return Ok(());
+                }
             }
         }
         let mut drain_reader =

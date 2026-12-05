@@ -338,3 +338,87 @@ fn scan_from_offset_validates_zero_offset_in_non_first_segment() {
         .unwrap();
     assert_eq!(seqs, (3..15).collect::<Vec<_>>());
 }
+
+#[test]
+fn decode_index_rejects_zero_birth_time_and_trailing_bytes() {
+    let valid_stamp = Stamp { id: (1, 2, 3), len: 1024 };
+    let entries = vec![TurnEntry { seq: 1, offset: 0 }];
+    let mut encoded = encode_index(&valid_stamp, 512, &entries);
+    assert!(decode_index(&encoded, &valid_stamp).is_some());
+
+    // Trailing garbage past `HEADER_LEN + count * ENTRY_LEN` must be rejected.
+    encoded.push(0);
+    assert!(decode_index(&encoded, &valid_stamp).is_none());
+
+    // Zero birth time (`born_ns == 0`) must never be trusted on decode.
+    let zero_birth = Stamp { id: (1, 2, 0), len: 1024 };
+    let encoded_zero = encode_index(&zero_birth, 512, &entries);
+    assert!(decode_index(&encoded_zero, &zero_birth).is_none());
+}
+
+#[test]
+fn torn_trailing_line_is_rescanned_and_force_persist_writes_tidx() {
+    let home = Home::new();
+    let store = LocalStore::new(home.sessions(), 8 << 20).unwrap();
+    fill_chat(&store, "c", 2, 2, 0, 16);
+    let (seg, seg_path) = store.segments("c").unwrap()[0].clone();
+
+    // Append a torn trailing user_message without a terminating newline.
+    let torn = r#"{"seq":10,"at":10,"dir":"mux","kind":"user_message","msg":{"text":"torn"}}"#;
+    {
+        let mut f = std::fs::OpenOptions::new().append(true).open(&seg_path).unwrap();
+        std::io::Write::write_all(&mut f, torn.as_bytes()).unwrap();
+    }
+    let before_finish = store.turn_offsets_before("c", u64::MAX, 10).unwrap();
+    assert!(before_finish.iter().all(|t| t.seq != 10), "torn line must not be indexed yet");
+
+    // Finish the torn line with `\n`: because cached `stamp.len == covered`, the next read must
+    // rescan the completed line rather than falsely hitting on the pre-torn file length.
+    {
+        let mut f = std::fs::OpenOptions::new().append(true).open(&seg_path).unwrap();
+        std::io::Write::write_all(&mut f, b"\n").unwrap();
+    }
+    let after_finish = store.turn_offsets_before("c", u64::MAX, 10).unwrap();
+    assert!(after_finish.iter().any(|t| t.seq == 10), "completed torn line must be indexed");
+
+    // Small append (< PERSIST_AFTER) followed by a non-persisting read caches the new turn in
+    // memory without rewriting `.tidx`; a subsequent `force_persist` (`index_filled_segment_turns`)
+    // must NOT be bypassed by that cache hit and must persist the new turn to `.tidx`.
+    let tidx = store.turn_index_path("c", seg);
+    let stamp = Stamp::of_segment(&super::cold_segments::open_segment(&seg_path).unwrap()).unwrap();
+    if stamp.id.2 != 0 {
+        store.index_filled_segment_turns("c", seg);
+        store
+            .append("c", &rec(11, "mux", "user_message", json!({"text": "small append"})))
+            .unwrap();
+        let mem = store.segment_turn_entries("c", seg, &seg_path, false).unwrap();
+        assert!(mem.iter().any(|t| t.seq == 11));
+        store.index_filled_segment_turns("c", seg);
+        let new_stamp =
+            Stamp::of_segment(&super::cold_segments::open_segment(&seg_path).unwrap()).unwrap();
+        let (_, disk_entries) =
+            store.read_turn_index_disk("c", seg, &new_stamp).expect(".tidx persisted on force");
+        assert!(
+            disk_entries.iter().any(|t| t.seq == 11),
+            "force_persist must flush newly appended turns to .tidx even after a cached read"
+        );
+        assert!(tidx.exists());
+    }
+}
+
+#[test]
+fn scan_from_offset_falls_back_on_mid_line_offset() {
+    let home = Home::new();
+    let store = LocalStore::new(home.sessions(), 8 << 20).unwrap();
+    fill_chat(&store, "c", 5, 4, 0, 32);
+    let (seg, _) = store.segments("c").unwrap()[0].clone();
+    let mut seqs = Vec::new();
+    // Offset 5 lands inside line 1 (preceded by a non-newline byte): must fall back to scan_lines.
+    store
+        .scan_from_offset("c", seg, 5, 2, 12, None, &mut |r| {
+            seqs.push(r.seq);
+            true
+        })
+        .unwrap();
+    assert_eq!(seqs, (3..12).collect::<Vec<_>>());
+}
