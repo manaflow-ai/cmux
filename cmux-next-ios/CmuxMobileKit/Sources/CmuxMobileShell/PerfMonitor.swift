@@ -261,13 +261,13 @@ final class PerfMonitor: NSObject {
             sample.listViews = list.subviews.count
             let bounds = list.bounds
             for view in list.subviews {
-                if !(view is UICollectionViewCell) {
+                guard let cell = view as? UICollectionViewCell else {
                     sample.listOther += 1
-                } else if view.isHidden {
-                    sample.listHidden += 1
-                } else if !view.frame.intersects(bounds) {
-                    sample.listOff += 1
+                    continue
                 }
+                guard cell.isHidden || !cell.frame.intersects(bounds) else { continue }
+                // A cell the list still answers for draws a row; one kept for reuse draws none.
+                if list.indexPath(for: cell) != nil { sample.listOff += 1 } else { sample.listHidden += 1 }
             }
             if list.window != nil, list.bounds.height > 0 {
                 sample.listScreens = Self.round1(Double((list.contentOffset.y + list.adjustedContentInset.top) / list.bounds.height))

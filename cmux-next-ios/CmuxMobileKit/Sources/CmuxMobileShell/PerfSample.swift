@@ -41,8 +41,9 @@ struct PerfSample: Codable, Equatable, Sendable {
     var listLimit = 0
     var listScreens: Double = 0
     var listViews = 0
-    /// Of those views: cells hidden (kept for reuse), cells shown but outside the list's bounds
-    /// (a live apply moved their rows off the screen), and views that are not cells.
+    /// Of those views: cells kept for reuse (they draw no row), cells that still draw a row but
+    /// are hidden or outside the list's bounds (a live apply moved their rows off the screen),
+    /// and views that are not cells.
     var listHidden = 0
     var listOff = 0
     var listOther = 0

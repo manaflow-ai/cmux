@@ -144,7 +144,7 @@ const CHARTS = [
   { id: "rows", title: "Workspaces", unit: "rows", soft: 100, series: [["rows", "In the store"], ["listRows", "Rows in the list"], ["listLimit", "The list's window (workspaces at most)"]] },
   { id: "from", title: "List window", unit: "place of its first workspace", soft: 100, series: [["listFrom", "Window starts at"]] },
   { id: "pos", title: "List position", unit: "screens from the top", soft: 5, series: [["listScreens", "Scrolled"]] },
-  { id: "views", title: "List views", unit: "cells in use or kept for reuse", soft: 30, series: [["listViews", "Views"], ["listHidden", "Kept for reuse"], ["listOff", "Shown off screen"]] },
+  { id: "views", title: "List views", unit: "cells in use or kept for reuse", soft: 30, series: [["listViews", "Views"], ["listHidden", "Kept for reuse"], ["listOff", "Drawing a row off screen"]] },
   { id: "disk", title: "The Macs' rows", unit: "rows", soft: 100, series: [["rawRows", "In memory"], ["diskRows", "On disk"]] },
   { id: "disksize", title: "On disk", unit: "MB", soft: 1, series: [["diskMB", "The Macs' rows"], ["cacheMB", "The list's launch cache"]] },
   { id: "diskops", title: "Disk activity", unit: "per second", soft: 10, series: [["diskReads", "Rows read back"], ["diskWrites", "Rows written"], ["cacheSaves", "Launch cache saves"]] },

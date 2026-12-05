@@ -1200,11 +1200,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private(set) var strayCellsCulled = 0
 
     /// A live apply that moves a row off the screen leaves its cell with UIKit: the collection
-    /// view keeps the cell for that row (it slides off with it, which is the row's way out) and
-    /// gives it back only when the list next scrolls. A list at rest never does, so each new
-    /// workspace at the top left one more cell alive below the screen, redrawn with every change
-    /// of its row: 50 more views and 23 MB in a minute of the stress bench at rest, with no end
-    /// (2026-12-05). Once the slides have ended, a list at rest gives those cells back.
+    /// view hides the cell but keeps it for that row, and gives it back only when the list next
+    /// scrolls. A list at rest never does, so each new workspace at the top left one more cell
+    /// alive, redrawn with every change of its row: 50 more views and 23 MB in a minute of the
+    /// stress bench at rest, with no end (2026-12-05). Once the slides have ended, a list at
+    /// rest gives those cells back.
     private func watchForStrayCells() {
         guard strayTimer == nil, Self.cullMode != "off" else { return }
         // A run-loop timer in the common modes, as `watchForRest`.
@@ -1227,11 +1227,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             return
         }
         // A list that moves gives its cells back as it goes; nothing is taken from under a finger.
-        guard !fingerMoves(collectionView), now - lastScrolled > Self.movingWindow, !applyingRows, pendingItems == nil else { return }
+        guard !fingerMoves(collectionView), now - lastScrolled > Self.movingWindow, !applyingRows else { return }
         let bounds = collectionView.bounds
+        // A cell that still draws a row (the list answers for its row) and is hidden or outside
+        // the list's bounds; a cell kept for reuse draws no row.
         func strays() -> Int {
             var count = 0
-            for case let cell as WorkspacesListCell in collectionView.subviews where !cell.isHidden && !cell.frame.intersects(bounds) {
+            for case let cell as WorkspacesListCell in collectionView.subviews
+            where (cell.isHidden || !cell.frame.intersects(bounds)) && collectionView.indexPath(for: cell) != nil {
                 count += 1
             }
             return count
