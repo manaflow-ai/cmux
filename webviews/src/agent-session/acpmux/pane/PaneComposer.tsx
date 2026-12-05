@@ -20,9 +20,9 @@ import { INSTALL_COMMANDS } from "../harnesses/harnessRows";
 import { heldPick } from "../newtab/draftFolder";
 import { startThenSend } from "./firstSend";
 import { cloudSendAgent } from "../cloudModePick";
-import { rememberStartedProject, rememberCloudPick } from "../newtab/startedProject";
+import { rememberCloudPick, rememberStartedProject } from "../newtab/startedProject";
 import { writePersistedDraft } from "../composerDraft";
-import { Composer, type ComposerHandle, type ComposerRelay, type ComposerWake } from "../Composer";
+import { Composer, type ComposerHandle, type ComposerWake, type ComposerRelay } from "../Composer";
 import type { BrowseRequest } from "../browseProject";
 import { restoreComposerDraft } from "../composerRestore";
 import { openPicker } from "../pickerOpeners";
@@ -134,6 +134,8 @@ type WorktreeError = {
 
 /// Values AcpmuxPane's render hands its composer tree.
 export type PaneComposerDeps = {
+  /// A capacity row already visible in this pane owns the countdown.
+  capacityInTranscript?: boolean;
   /// One stable caller per place for an inline callback (paneHeld.ts), so a token draws no chrome.
   held: Held;
   /// Dock focus edge (App.tsx `markDockEdge`): composer reports focus-visible in its card.
@@ -438,6 +440,8 @@ export type PaneComposerDeps = {
 /// The pane's composer tree: a subagent pane's relayed Composer, or (unless reviewing) the bottom
 /// stack of notices, hat and Composer.
 export function drawPaneComposer({
+  capacityInTranscript,
+  hostOverload,
   held,
   markDockEdge,
   composerTurnQueue,
@@ -882,7 +886,13 @@ export function drawPaneComposer({
                 {background.notice && t(BACKGROUND_NOTICE_TEXT[background.notice])}
               </output>
             </Notice>
-            {!showNewTab && <AutoResumeNotice state={liveAutoResume(liveTurnPhase, snapshot.autoResume)} />}
+            <OverloadNotice state={hostOverload} />
+            {!showNewTab && (
+              <AutoResumeNotice
+                state={liveAutoResume(liveTurnPhase, snapshot.autoResume)}
+                capacityInTranscript={capacityInTranscript}
+              />
+            )}
             {!showNewTab && !quick && (
               <>
                 {/* No move card over the composer: a move's state shows in Session Info only (SessionInfoCloud).

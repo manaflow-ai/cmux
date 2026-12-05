@@ -1,13 +1,8 @@
 //! A subagent an outage failed waits it out (`subagent_retry.rs`), as a cut turn does.
 
-/// How long after a subagent's failure an outage's attempts go on (6 h). A capacity outage (the
-/// provider's 529, the SR2 gateway's 503 "no non-exhausted accounts") or a refused connection
-/// ends by itself, so its subagent waits it out as a cut turn does
-/// (`auto_resume::waits_it_out`): one attempt every `auto_resume::capacity_wait` (backing off to
-/// 5 min, jittered per chat and attempt), so it never hammers the upstream. Past this it is given
-/// up (`exhausted`); a person's retry still works. On one machine, 2026-11-24, the four
-/// configured attempts (about 26 min) ran out inside 60-99 minute outages, and 47 helpers sat
-/// failed for 61-133 minutes until their coordinator sent "continue" by hand.
+/// How long a refused connection is retried (6 h). Explicit capacity and rate holds have no
+/// exhaustion deadline: lack of available quota is not an unrecoverable failure. They wait
+/// until recovery or Stop, with capped, jittered backoff and a longer upstream Retry-After.
 pub(in crate::hub) const OUTAGE_HORIZON_MS: u64 = 6 * 60 * 60 * 1000;
 
 /// Whether `failure`'s retries wait out an outage instead of running out with the configured
@@ -16,6 +11,7 @@ pub(super) fn waits_out(failure: &super::Failure, delays: &[u64]) -> bool {
     use crate::protocol::session::RetryReason;
     let reason = match failure.reason {
         "capacity" => RetryReason::Capacity,
+        "rate_limit" => RetryReason::RateLimit,
         "transport" => RetryReason::Transport,
         _ => return false,
     };
@@ -23,20 +19,37 @@ pub(super) fn waits_out(failure: &super::Failure, delays: &[u64]) -> bool {
 }
 
 /// The wait before attempt `attempts` (from 0) at `failure`, at `now` (Unix ms), or None once
-/// the automatic attempts are used up: an outage's at [`OUTAGE_HORIZON_MS`] after the failure,
-/// any other error's after the configured waits. Off (`[]`) stays off.
+/// the automatic attempts are used up: connection outages at [`OUTAGE_HORIZON_MS`], other
+/// transport errors after the configured waits. Capacity/rate holds wait out the provider.
+/// Off (`[]`) stays off.
 pub(super) fn attempt_delay(
     failure: &super::Failure,
     attempts: usize,
     delays: &[u64],
-    session_id: &str,
+    helper_id: &str,
     now: u64,
 ) -> Option<u64> {
     if waits_out(failure, delays) {
-        (now.saturating_sub(failure.at) < OUTAGE_HORIZON_MS)
-            .then(|| super::super::auto_resume::capacity_wait(attempts, delays, session_id))
+        (matches!(failure.reason, "capacity" | "rate_limit")
+            || now.saturating_sub(failure.at) < OUTAGE_HORIZON_MS)
+            .then(|| {
+                let backoff = super::super::auto_resume::capacity_wait(attempts, delays, helper_id);
+                // The upstream's deadline is a minimum, even beyond our backoff cap. Measure it
+                // from this failure, not each scheduling attempt, and stagger each helper so a
+                // pool returning at once does not receive another synchronized storm.
+                let reset = super::super::auto_resume::reset_hint::reset_at(
+                    &failure.error,
+                    None,
+                    failure.at,
+                );
+                let remaining = reset.unwrap_or(now).saturating_sub(now);
+                backoff.max(super::super::auto_resume::staggered(
+                    remaining,
+                    &format!("{helper_id}#{attempts}"),
+                ))
+            })
     } else {
-        delays.get(attempts).map(|&delay| super::super::auto_resume::staggered(delay, session_id))
+        delays.get(attempts).map(|&delay| super::super::auto_resume::staggered(delay, helper_id))
     }
 }
 
