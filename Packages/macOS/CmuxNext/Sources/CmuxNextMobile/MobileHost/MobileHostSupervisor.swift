@@ -76,12 +76,12 @@ public actor MobileHostSupervisor {
     private var appearanceLine: Data?
     /// The account the running hostd serves (its launch's user), nil with none running.
     private var processUser: String?
-    private let clock: any Clock<Duration>
+    let clock: any Clock<Duration>
     private let now: @Sendable () -> Date
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
     private var state = MobileHostState()
     private var run: Task<Void, Never>?
-    private var process: MobileHostProcess?
+    private(set) var process: MobileHostProcess?
     private struct ExposureWaiter {
         var sessionID: String
         var allowed: Bool
@@ -92,6 +92,8 @@ public actor MobileHostSupervisor {
     private var exposureTimeouts: [UInt64: DemandTimer] = [:]
     /// Bumped by every start and stop; an older call that resumes late drops out.
     private var generation: UInt64 = 0
+    /// ``goingOffline(_:)`` calls waiting for hostd's `went_offline` (`MobileHostSupervisor+Offline.swift`).
+    var offlineWaits = MobileHostOfflineWaits()
 
     /// hostd's exit status after the owner removed this Mac (`host.rs` `EXIT_REMOVED`).
     static let exitRemoved: Int32 = 78
@@ -175,20 +177,6 @@ public actor MobileHostSupervisor {
     /// Ends the live links of a phone the owner removed (hostd closes them at once).
     public func drop(phoneDeviceIDs: [String]) {
         for id in phoneDeviceIDs { process?.send(MobileHostLaunch.dropPhoneLine(id)) }
-    }
-
-    public enum SessionExposureError: Error, LocalizedError, Equatable, Sendable {
-        case hostUnavailable
-        case rejected(String)
-        case timedOut
-
-        public var errorDescription: String? {
-            switch self {
-            case .hostUnavailable: return "cmux-mobile-host is not running"
-            case let .rejected(reason): return reason
-            case .timedOut: return "cmux-mobile-host did not confirm the Remote Control change"
-            }
-        }
     }
 
     /// Changes one chat's Remote Control exposure and waits for the Rust host's exact state
@@ -375,7 +363,10 @@ public actor MobileHostSupervisor {
         }
         process = child
         processUser = inputs.launch.userID
-        defer { (process, processUser) = (nil, nil) }
+        defer {
+            endOfflineWaits() // hostd is gone: no went_offline comes
+            (process, processUser) = (nil, nil)
+        }
         // A new hostd knows none of the old one's browser hosts.
         defer { if let hosts = inputs.browserHosts { Task { await hosts.stopAll() } } }
         defer { if let sources = inputs.surfaceHosts { Task { await sources.stopAll() } } }
@@ -451,6 +442,7 @@ public actor MobileHostSupervisor {
                 }
             case .pairRequest, .unpaired:
                 await pairingQueue.send(event)
+            case let .wentOffline(reason, noted): wentOffline(reason, noted: noted)
             case let .needBrowser(request, tab, url):
                 startBrowser(child, inputs: inputs, request: request, tab: tab, url: url)
             case let .browserStop(tab):
