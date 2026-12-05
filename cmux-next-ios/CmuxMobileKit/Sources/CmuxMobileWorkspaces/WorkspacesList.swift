@@ -96,6 +96,8 @@ public struct WorkspacesList: View {
     @State private var revealedRequest: Int?
     /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
     @State private var isShown = false
+    /// A Mac's "Starting cmux on …" waits the shared quiet bound (`WorkspacesList+MacStarting.swift`).
+    @State var startingNotice = QuietStatusGate()
 
     public init(store: AppStore, creator: WorkspaceCreator, accountEmail: String? = nil,
                 reconnect: ((String) -> Void)? = nil, linking: MacLinking? = nil,
@@ -205,6 +207,7 @@ public struct WorkspacesList: View {
             // Says "Updating…" only when a refresh is slow: it reads the inbox (every workspace),
             // so it is its own view, re-run by a Mac update instead of this page.
             .background { WorkspacesRefreshWatch(host: self, showsUpdating: $showsUpdating) }
+            .background { MacStartingWatch(host: self, gate: startingNotice) }
             // The chosen Mac is the linked Mac: on a choice, on launch with a
             // remembered choice, and when the chosen Mac comes online.
             .onChange(of: scope.macToLink(in: macs), initial: true) { _, id in

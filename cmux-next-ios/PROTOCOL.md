@@ -2022,12 +2022,13 @@ cmux-tui daemon restores the Mac's workspaces before it answers (seconds, minute
   meanwhile as a daemon event line before anything else on the channel:
   `{"event":"mac-starting","state":"starting"|"restoring","waited_ms":N}`. Then the channel splices to the
   daemon as usual and the phone's setup batch (written into the channel meanwhile) is answered in order.
-  With no new word from the app for 120 s hostd refuses the channel `unavailable` ("cmux on this Mac is
-  still starting; try again in a moment").
-- The phone says "Starting cmux on <Mac>…" or "Restoring workspaces on <Mac>…" over its placeholder or
-  last-known rows, and its list deadline becomes 135 s from each event (hostd's bound and a margin). A
-  phone that does not know the event reads it as an unknown event and ignores it; its 10 s deadline then
-  applies as before.
+  With no new word from the app for 120 s hostd refuses the channel `unavailable` ("cmux on this Mac did
+  not finish starting"); the phone's list retries by itself.
+- The phone's list deadline becomes 135 s from each event (hostd's bound and a margin). Once the wait has
+  lasted the shared quiet bound (10 s, `QuietStatusGate`) the phone says "Starting cmux on <Mac>…" or
+  "Restoring workspaces on <Mac>…" over its placeholder or last-known rows; a Mac that answers sooner
+  changes nothing on screen. A phone that does not know the event reads it as an unknown event and
+  ignores it; its 10 s deadline then applies as before.
 - hostd's terminal push watch and its machine link socket wait for `ready` too (the socket's folder is the
   daemon's). When the daemon answers on another socket than the last launch's, the app restarts hostd on it.
 
