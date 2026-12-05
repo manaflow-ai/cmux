@@ -88,6 +88,7 @@ and the remembered Mac per team was lost.
 | Feed items | App Support `Feed/<user>.json` | private (agent names, places, turn text) | yes | **deleted** (and cleared in memory) | kept on disk |
 | Feed read marks | App Support `Feed/read-<user>.json` | low (event ids) | **yes** | kept | one shared `read.json` |
 | Workspace snapshots | App Support `cmux-mobile-live/snapshot-<user>.json` | private (workspace titles, folders) | yes | deleted | same |
+| A Mac's own workspace rows past the 300 its changes named last (`WorkspaceRawRows`, 2026-12-05) | Caches `WorkspaceRows/<this run>/<id>.rows`, one file a connected Mac, only for a Mac with more than 300 workspaces | private (workspace and tab titles, folders) | yes: a file belongs to one Mac's line of the signed-in account | deleted with the line (sign-out ends every line); a run that was killed leaves its files until the next launch connects to a Mac, which deletes them | none (every row was in memory) |
 | Unsent Chief messages from builds before the outbox was removed (2026-11-17) | App Support `cmux-mobile-chief-outbox.json`, `cmux-mobile-cloud-chief-outbox.json` | private (message text, images) | no | **left on disk, unread** | same |
 | Diff "viewed" marks | UserDefaults `cmuxMobile.diff.viewed` | low (file paths with a diff fingerprint) | no | kept | kept |
 

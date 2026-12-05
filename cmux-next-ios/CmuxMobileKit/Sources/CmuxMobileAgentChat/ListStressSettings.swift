@@ -104,6 +104,11 @@ public struct ListStressSettings: Equatable, Sendable {
     public var floodAddSeconds: Double
     /// `CMUX_MOBILE_LIST_FLOOD_BURST=B`: B title changes at once every 5 s.
     public var floodBurst: Int
+    /// `CMUX_MOBILE_LIST_FLOOD_CLOSE_SECONDS=S`, `CMUX_MOBILE_LIST_FLOOD_MOVE_SECONDS=S`: an idle
+    /// workspace closes, and one moves to another place in the Mac's order, every S seconds (0,
+    /// the default: never). The stress bench's structure churn.
+    public var floodCloseSeconds: Double
+    public var floodMoveSeconds: Double
     /// `CMUX_MOBILE_LIST_FILTER=TEXT` (inspector): the filter typed while the list scrolls.
     public var filter: String?
     /// `CMUX_MOBILE_LIST_EDGE` (UI tests' edge cases): `removed` (subagent: its chat's records go
@@ -150,6 +155,8 @@ public struct ListStressSettings: Equatable, Sendable {
         floodRows = environment["CMUX_MOBILE_LIST_FLOOD_ROWS"].flatMap(Int.init)
         floodAddSeconds = environment["CMUX_MOBILE_LIST_FLOOD_ADD_SECONDS"].flatMap(Double.init) ?? 2
         floodBurst = environment["CMUX_MOBILE_LIST_FLOOD_BURST"].flatMap(Int.init) ?? 0
+        floodCloseSeconds = environment["CMUX_MOBILE_LIST_FLOOD_CLOSE_SECONDS"].flatMap(Double.init) ?? 0
+        floodMoveSeconds = environment["CMUX_MOBILE_LIST_FLOOD_MOVE_SECONDS"].flatMap(Double.init) ?? 0
         filter = environment["CMUX_MOBILE_LIST_FILTER"]
         edge = environment["CMUX_MOBILE_LIST_EDGE"]
         edgeAfter = environment["CMUX_MOBILE_LIST_EDGE_AFTER"].flatMap(Double.init) ?? 4

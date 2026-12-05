@@ -334,6 +334,13 @@ public struct RootView: View {
             #else
             _ = text
             #endif
+        case .devPerf(let host, let query):
+            #if DEBUG
+            log.notice("dev perf link: \(host, privacy: .public)")
+            PerfTools.shared.open(host: host, query: query)
+            #else
+            _ = (host, query)
+            #endif
         }
     }
 

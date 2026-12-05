@@ -107,40 +107,25 @@ enum CacheFixture {
         let account = directory.appending(path: "account-user", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: account, withIntermediateDirectories: true)
 
-        // Garbage.
-        try Data("{\"format\":2,\"teamID\":".utf8).write(to: account.appending(path: "head.json"))
+        // Garbage where the database is.
+        try Data("{\"format\":2,\"teamID\":".utf8).write(to: store.databaseFile("user"))
         #expect(store.loadFirstScreen(accountID: "user") == nil)
         #expect(!FileManager.default.fileExists(atPath: account.path), "a corrupt cache stays on disk")
 
-        // Another version of the format, otherwise well formed.
+        // A save after the dropped cache starts a new one.
         store.save(CacheFixture.snapshot(CacheFixture.rows(10)), accountID: "user")
         store.flush()
-        let head = account.appending(path: "head.json")
-        var object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: head)) as? [String: Any])
-        object["format"] = LiveSnapshotStore.formatVersion + 1
-        try JSONSerialization.data(withJSONObject: object).write(to: head)
-        #expect(store.loadFirstScreen(accountID: "user") == nil)
-        #expect(!FileManager.default.fileExists(atPath: account.path))
+        #expect(store.loadFirstScreen(accountID: "user") != nil)
 
-        // The format-1 file (one JSON of the whole list) is not read, and goes.
+        // The earlier formats (JSON files: one of the whole list, then a head and a tail a Mac) are not read, and go.
         let legacy = directory.appending(path: "snapshot-user.json")
         try Data("{\"teamID\":\"t1\"}".utf8).write(to: legacy)
-        #expect(store.loadFirstScreen(accountID: "user") == nil)
+        let head = account.appending(path: "head.json"), tail = account.appending(path: "tail-m1.json")
+        try Data("{\"format\":2}".utf8).write(to: head)
+        try Data("{\"format\":2}".utf8).write(to: tail)
+        #expect(store.loadFirstScreen(accountID: "user") != nil)
         #expect(!FileManager.default.fileExists(atPath: legacy.path))
-    }
-
-    @Test func aCorruptTailKeepsTheFirstScreen() async throws {
-        let (store, directory) = CacheFixture.saved(500)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let tail = directory.appending(path: "account-user/tail-m1.json")
-        #expect(FileManager.default.fileExists(atPath: tail.path))
-        try Data("not json".utf8).write(to: tail)
-        let first = try #require(store.loadFirstScreen(accountID: "user"))
-        let headRows = first.workspaces["m1"]?.workspaces.count ?? 0
-        let rest = await store.loadRest(first, accountID: "user")
-        #expect(rest["m1"]?.workspaces.count == headRows)
-        #expect(rest["m1"]?.isComplete == true)
-        #expect(!FileManager.default.fileExists(atPath: tail.path))
+        #expect(!FileManager.default.fileExists(atPath: head.path) && !FileManager.default.fileExists(atPath: tail.path))
     }
 
     @Test func savingTheFirstScreenAloneKeepsTheTail() async throws {

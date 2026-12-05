@@ -123,7 +123,7 @@ extension WorkspaceTabsSource {
         let title = self.title(of: pane)
         await onMac(verb, title) { backend, workspace in
             let tab = try await open(backend, workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) == true { activate(tab.id) }
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) == true { activate(tab.id) }
         }
     }
 
@@ -226,11 +226,11 @@ extension WorkspaceTabsSource {
         defer { pendingTabTitle = nil }
         await onMac("fork", tab.title) { backend, workspace in
             let copy = try await backend.forkAgentChat(tab, to: destination, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == copy.id }) == true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == copy.id }) == true {
                 activate(copy.id)
                 openedTab = copy.id
             } else {
-                let landed = store.workspaces.first { ws in ws.macID == workspace.macID && ws.tabs.contains { $0.id == copy.id } }
+                let landed = store.workspaces.first { ws in ws.macID == workspace.macID && ws.tabStubs.contains { $0.id == copy.id } }
                 show("Forked \(tab.title) to \(landed?.title ?? "a new workspace").")
                 CmuxMobileTheme.standard.haptics.success()
             }

@@ -35,6 +35,12 @@ public final class WorkspaceSync {
     @ObservationIgnored var onChannelLost: (@MainActor (_ owner: any MacLink) -> Void)?
 
     @ObservationIgnored public var onTree: (@MainActor (DaemonTree) -> Void)?
+    /// The first rows of a line's first list, while its later pages are read (`WholeListPages`): a
+    /// part of the Mac's tree, in its order from the top, each call holding the rows of the one
+    /// before and more. Only for a line that holds no tree yet; the whole tree follows in `onTree`.
+    /// A consumer may draw them where it draws nothing for this Mac, so a long list shows its
+    /// first screen after one page instead of after every page.
+    @ObservationIgnored public var onFirstRows: (@MainActor (DaemonTree) -> Void)?
     /// Metadata-only changes; consumers can update just these workspace rows.
     @ObservationIgnored public var onRows: (@MainActor (DaemonTree, Set<String>, Bool) -> Void)?
     /// A notification was posted on the Mac (terminal agents, `cmux notify`).
@@ -59,7 +65,129 @@ public final class WorkspaceSync {
         var event: DaemonEvent
         var sequence: UInt64?
     }
-    @ObservationIgnored private var queued: [QueuedEvent] = []
+
+    /// The events that wait for the drain, oldest first.
+    ///
+    /// Bounded by what they say, not by how many came: a title waiting while a newer one for the
+    /// same terminal arrives is dropped, and the newer one waits at the end (after every delta
+    /// that came between them, so the row's last word is still its newest title). A busy Mac
+    /// sends a spinner title per agent several times a second; a drain that fell behind (a
+    /// 10,000-row list being read, a slow phone) then held every one of them, each older than
+    /// the last, and never caught up: the list ran minutes behind the Mac and the queue grew by
+    /// megabytes a minute (a worst-case bench on a simulator, 2026-12-05). At most one
+    /// `treeChanged` waits, after everything else.
+    ///
+    /// Taking the oldest is O(1) amortized: the array keeps the taken and dropped places until
+    /// half of it is spent (`remove(at: 0)` moved every waiting event, once an event).
+    private struct EventQueue {
+        private var entries: [QueuedEvent?] = []
+        private var head = 0
+        /// Places compacted away: a title's place is its index plus this.
+        private var spent = 0
+        /// Where each terminal's waiting title is.
+        private var titlePlace: [Int: Int] = [:]
+        private var live = 0
+        private(set) var treeChanged: QueuedEvent?
+        /// Titles dropped for a newer one of the same terminal.
+        private(set) var superseded = 0
+
+        var isEmpty: Bool { live == 0 && treeChanged == nil }
+        var count: Int { live + (treeChanged == nil ? 0 : 1) }
+
+        mutating func append(_ entry: QueuedEvent) {
+            switch entry.event {
+            case .treeChanged:
+                // One pending invalidation covers the burst, at its newest position, so a change
+                // during capture still requests a follow-up.
+                treeChanged = entry
+                return
+            case .titleChanged(let surface, _):
+                if let place = titlePlace[surface] {
+                    entries[place - spent] = nil
+                    live -= 1
+                    superseded += 1
+                }
+                titlePlace[surface] = entries.count + spent
+            default:
+                break
+            }
+            entries.append(entry)
+            live += 1
+        }
+
+        /// The oldest event; the pending `treeChanged` after every other (refresh-only markers
+        /// carry no payload: the real updates go first, so an invalidation burst cannot starve
+        /// title and agent publication behind network trips).
+        mutating func popFirst() -> QueuedEvent? {
+            while head < entries.count {
+                let entry = entries[head]
+                head += 1
+                guard let entry else { continue }
+                live -= 1
+                if case .titleChanged(let surface, _) = entry.event { titlePlace[surface] = nil }
+                compact()
+                return entry
+            }
+            compact()
+            defer { treeChanged = nil }
+            return treeChanged
+        }
+
+        /// The oldest event when `take` says so, else nothing (it stays the oldest). Never the
+        /// pending `treeChanged`: it goes by itself (`popFirst`).
+        mutating func popFirst(if take: (DaemonEvent) -> Bool) -> QueuedEvent? {
+            while head < entries.count, entries[head] == nil { head += 1 }
+            guard head < entries.count, let entry = entries[head], take(entry.event) else {
+                compact()
+                return nil
+            }
+            return popFirst()
+        }
+
+        /// Puts `first` back ahead of the events waiting, oldest first: events taken for a run
+        /// that stopped before them. A title among them that a newer waiting one covers is dropped.
+        mutating func putBack(_ first: [QueuedEvent]) {
+            guard !first.isEmpty else { return }
+            let waiting = entries[head...].compactMap { $0 }
+            entries = []
+            head = 0
+            spent = 0
+            titlePlace = [:]
+            live = 0
+            for entry in first + waiting { append(entry) }
+        }
+
+        private mutating func compact() {
+            if head == entries.count {
+                spent += head
+                entries.removeAll(keepingCapacity: entries.count < 4096)
+                head = 0
+            } else if head >= 1024, head * 2 >= entries.count {
+                spent += head
+                entries.removeFirst(head)
+                head = 0
+            }
+        }
+
+        mutating func removeAll(where drop: (QueuedEvent) -> Bool) {
+            let kept = entries[head...].compactMap { $0 }.filter { !drop($0) }
+            if let pending = treeChanged, drop(pending) { treeChanged = nil }
+            entries = []
+            head = 0
+            spent = 0
+            titlePlace = [:]
+            live = 0
+            for entry in kept { append(entry) }
+        }
+
+        mutating func removeAll() {
+            self = EventQueue()
+        }
+    }
+    @ObservationIgnored private var queued = EventQueue()
+    /// Events waiting for the drain, and titles dropped for a newer one (tests, the bench).
+    public var backlog: Int { queued.count }
+    public var supersededTitles: Int { queued.superseded }
     /// Events received before the latest snapshot request are covered by it.
     /// Events received during capture must replay, even before its reply:
     /// the daemon writes subscription events from a separate thread. Tests set it.
@@ -79,12 +207,47 @@ public final class WorkspaceSync {
         var changedWorkspaceIDs: Set<String>
         var agentChanged: Bool
         var topology: Bool
+        /// The changed rows, while one update is all the frame holds (`WorkspaceProjection.ChangedRows`).
+        var changedRows: WorkspaceProjection.ChangedRows?
     }
     @ObservationIgnored private var pendingPublication: PendingPublication?
+    /// The changed rows of the publication `onRows` is being called with, when the projection
+    /// read them out (`changedRows(in:ids:)`). Nil outside that call, and for a frame that
+    /// gathered more than one update.
+    @ObservationIgnored public private(set) var publishedRows: WorkspaceProjection.ChangedRows?
+
+    /// The rows of `tree.workspaces` a publication changed: the ones the projection read out for
+    /// it, else found in `tree` (a pass over every row).
+    public func changedRows(in tree: DaemonTree, ids: Set<String>) -> [Workspace] {
+        publishedRows?.listed ?? tree.workspaces.filter { ids.contains($0.id) }
+    }
     /// Runs a publication at the next display frame (tests run it by hand).
     @ObservationIgnored var nextFrame: @MainActor (@escaping @MainActor () -> Void) -> Void = NextDisplayFrame.schedule
     /// Live publications made (tests: at most one a frame).
     @ObservationIgnored private(set) var publications = 0
+    /// A whole tree waits for its interval (`flushPublication`); when the last one went out; and
+    /// how many waited (tests, the bench).
+    @ObservationIgnored private var topologyHeld = false
+    /// True while `onRows` hands on rows of a tree whose order the store does not hold yet (the
+    /// whole tree waits, or the line is going): the rows keep the places the store has for them
+    /// (`AppStore.updateWorkspaces(macID:rows:keepingPlaces:)`).
+    @ObservationIgnored public private(set) var rowsAheadOfTree = false
+    @ObservationIgnored private var lastTopologyAt: TimeInterval = -.infinity
+    @ObservationIgnored private(set) var heldTopologies = 0
+    /// Whether the person moves the Workspaces list too fast to read it (`ListMotion`; the sync's
+    /// owner says): a whole tree then waits for the list to slow, at most `ListMotion.longestHold`,
+    /// as it waits for a long list's interval. The rows change in place meanwhile.
+    @ObservationIgnored public var movesFast: @MainActor () -> Bool = { false }
+    /// Since when a tree has waited for the list to slow, and whether a check for it is on its way.
+    @ObservationIgnored private var heldForMotionSince: TimeInterval?
+    @ObservationIgnored private var motionCheckArmed = false
+    /// Trees that waited for a fast list (tests, the bench).
+    @ObservationIgnored private(set) var motionHolds = 0
+    /// How often a tree that waits for the list to slow looks again.
+    nonisolated static let motionCheck: TimeInterval = 0.1
+    /// The clock and the timer a held tree waits by (tests hold both).
+    @ObservationIgnored var clock: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    @ObservationIgnored var after: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = HeldTreeTimer.schedule
     /// Runs as the daemon line goes (`stopUpdates`): the session hands over what it gathered for
     /// its own next frame (the chats' asks, `MacSession`), for the line to hand on.
     @ObservationIgnored var onLineGoing: (@MainActor () -> Void)?
@@ -185,7 +348,7 @@ public final class WorkspaceSync {
             await channel.close(code: "eof", reason: "binding superseded")
             return
         }
-        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName)
+        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -200,6 +363,8 @@ public final class WorkspaceSync {
     public struct Prepared: Sendable {
         let client: DaemonClient
         let replies: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>
+        /// The setup asked for the list's first page (`prepare`'s `pages`), not the whole tree.
+        var paged = false
     }
 
     /// Starts `channel`'s client and sends the whole setup in one write (one
@@ -207,8 +372,13 @@ public final class WorkspaceSync {
     /// agents, list workspaces. The daemon answers a connection's lines in
     /// order; events after the subscribe wait in the client's stream. Does not
     /// wait for the answers (a Mac that pairs holds them until `auth` passes).
+    ///
+    /// With `pages` (a Mac whose daemon paged its list at the last setup, `listsFirstPage`), the
+    /// list asked is its first page: at most 64 KiB whatever the Mac holds, so the setup answers
+    /// as fast for 1,000 workspaces as for 10, and the list draws its first rows from it while
+    /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     public nonisolated static func prepare(
-        _ channel: any LinkChannel, deviceID: String, deviceName: String,
+        _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
@@ -224,14 +394,14 @@ public final class WorkspaceSync {
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
-                ("list-workspaces", [:]),
+                ("list-workspaces", pages ? ["known": [String: Any](), "limit": Self.wholeListPageLimit] : [:]),
             ], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
             ConnectTimeline.shared.mark("first_daemon_response")
             return replies
         }
-        return Prepared(client: client, replies: replies)
+        return Prepared(client: client, replies: replies, paged: pages)
     }
 
     /// Binds a prepared `daemon` channel for `macID` and publishes its list
@@ -318,7 +488,8 @@ public final class WorkspaceSync {
                 notePrompt(surface, from: agents.bySurface[surface], to: state)
             }
             agents.bySurface = setup.agents.bySurface
-            let snapshot = try replies[4].get()
+            Self.notePages(setup.pages, macID: macID)
+            let listed = try replies[4].get().data
             let known = (tree?.workspaces ?? []).filter { $0.macID == macID }
             let previous = known.isEmpty ? cached : known
             if arrangement == nil, previous.isEmpty {
@@ -338,7 +509,13 @@ public final class WorkspaceSync {
                     if first.documentRows != nil { arrangement = first }
                 }
             }
-            let next = try await projection.reset(snapshot: snapshot.data, macID: macID,
+            // A setup that asked for the first page reads the rest now, showing the rows as they come.
+            let snapshot = prepared.paged ? try await firstList(listed, pages: setup.pages, from: client) : listed
+            guard self.client === client, !Task.isCancelled else {
+                await closeFailedClient(client)
+                return
+            }
+            let next = try await projection.reset(snapshot: snapshot, macID: macID,
                                                   previous: previous,
                                                   agents: agents, activity: activity, arrangement: arrangement)
             guard self.client === client, !Task.isCancelled else {
@@ -409,7 +586,7 @@ public final class WorkspaceSync {
         eventTask = nil
         refreshTask = nil
         updateTask = nil
-        queued = []
+        queued.removeAll()
         snapshotSequence = 0
         arrangementSequence = 0
         pendingChanged = false
@@ -427,10 +604,14 @@ public final class WorkspaceSync {
             tree = pending.tree
             if let onRows {
                 publications += 1
+                rowsAheadOfTree = pending.topology || topologyHeld
                 onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
+                rowsAheadOfTree = false
             }
         }
         // The line is gone: its frames, and anything that names it, no longer own the rows.
+        topologyHeld = false
+        heldForMotionSince = nil
         connectionSerial += 1
         if asksWaiting { handOnAsks() }
         initializing = false
@@ -546,13 +727,7 @@ public final class WorkspaceSync {
         default:
             break
         }
-        if event == .treeChanged, let index = queued.firstIndex(where: { $0.event == .treeChanged }) {
-            // One pending invalidation covers the burst. Keep its newest
-            // position so a change during capture still requests a follow-up.
-            queued[index] = entry
-        } else {
-            queued.append(entry)
-        }
+        queued.append(entry)
         drain()
     }
 
@@ -581,36 +756,84 @@ public final class WorkspaceSync {
         queued.removeAll(where: isBeforeSnapshot)
     }
 
+    /// Whether an event goes to the projection in a run with the ones around it: the ones that
+    /// change rows. The others take a step of their own (a notification and a coarse change ask
+    /// for the list again, a resubscribe asks the Mac first).
+    private nonisolated static func batches(_ event: DaemonEvent) -> Bool {
+        switch event {
+        case .titleChanged, .agentChanged, .delta: true
+        default: false
+        }
+    }
+
+    /// Events in one run at most: what a busy 10,000-row Mac sends in a few frames.
+    static let batchLimit = 512
+    /// Runs of events sent to the projection (tests).
+    @ObservationIgnored private(set) var eventRuns = 0
+
+    /// A long list (`pacedTopologyRows` or more) with a publication waiting for its frame: the
+    /// next run of events waits for that frame too. Each run costs one copy of the whole list
+    /// (the tree it changes is the one the last publication holds) and the last tree's release:
+    /// a few a frame on a 10,000-row Mac kept a core busy and the list behind. The screen shows
+    /// one state a frame, and events that wait meanwhile supersede each other (`EventQueue`).
+    /// Only while the frame that will publish is this line's: a frame that never publishes holds
+    /// nothing back.
+    private var holdsForFrame: Bool {
+        guard let pending = pendingPublication, pendingSerial == connectionSerial else { return false }
+        return pending.tree.workspaces.count >= Self.pacedTopologyRows
+    }
+    /// The line whose frame publishes `pendingPublication` (`holdsForFrame`).
+    @ObservationIgnored private var pendingSerial = -1
+
     private func drain() {
         guard !initializing, refreshTask == nil, updateTask == nil, let client else { return }
+        guard !holdsForFrame else { return }
         let projection = projection
         updateTask = Task { [weak self] in
             guard let self else { return }
             defer { if self.client === client { updateTask = nil } }
             do {
-                while self.client === client, refreshTask == nil, !Task.isCancelled {
+                // (A long list: one run a frame, `holdsForFrame`. The frame's publication drains again.)
+                while self.client === client, refreshTask == nil, !Task.isCancelled, !holdsForFrame {
                     if pendingChanged {
                         pendingChanged = false
                         let update = try await projection.updateAgents(agents: agents, activity: activity)
                         guard self.client === client, !Task.isCancelled else { return }
                         if let update { publish(update, agentChanged: true) }
-                    } else if !queued.isEmpty {
-                        // Refresh-only markers carry no payload. Drain the
-                        // real updates first so an invalidation burst cannot
-                        // starve title/agent publication behind network trips.
-                        let index = queued.firstIndex(where: { $0.event != .treeChanged }) ?? queued.startIndex
-                        let event = queued.remove(at: index).event
+                    } else if let first = queued.popFirst() {
+                        let event = first.event
                         var agentChanged = false
+                        if Self.batches(event) {
+                            // The events waiting go to the projection in one call (`Batch`), as far
+                            // as the first that needs a step of its own.
+                            var run = [first]
+                            while run.count < Self.batchLimit, let next = queued.popFirst(if: Self.batches) { run.append(next) }
+                            for entry in run {
+                                // (A title was stamped as activity when it arrived: `enqueue`.)
+                                guard case .agentChanged(let surface, let state, let agent, let updatedAt, let harnessSession) = entry.event
+                                else { continue }
+                                if updatedAt == nil, agents.bySurface[surface]?.state != state { activity[surface] = Date() }
+                                let next = AgentState(state: state, agent: agent, updatedAt: updatedAt, harnessSession: harnessSession)
+                                notePrompt(surface, from: agents.bySurface[surface], to: next)
+                                agents.bySurface[surface] = next
+                                agentChanged = true
+                            }
+                            eventRuns += 1
+                            let batch = await projection.apply(run.map(\.event), agents: agents, activity: activity)
+                            guard self.client === client, !Task.isCancelled else { return }
+                            if let update = batch.update { publish(update, agentChanged: agentChanged) }
+                            if let failure = batch.failure {
+                                // The event that could not be applied asks for the list again, as it
+                                // did by itself; the ones after it wait for that list.
+                                queued.putBack(Array(run.dropFirst(batch.applied + 1)))
+                                throw failure
+                            }
+                            continue
+                        }
                         switch event {
-                        case .titleChanged:
-                            // Stamped as activity when it arrived (`enqueue`).
+                        case .titleChanged, .agentChanged, .delta:
+                            // In a run, above.
                             break
-                        case .agentChanged(let surface, let state, let agent, let updatedAt, let harnessSession):
-                            if updatedAt == nil, agents.bySurface[surface]?.state != state { activity[surface] = Date() }
-                            let next = AgentState(state: state, agent: agent, updatedAt: updatedAt, harnessSession: harnessSession)
-                            notePrompt(surface, from: agents.bySurface[surface], to: next)
-                            agents.bySurface[surface] = next
-                            agentChanged = true
                         case .notification(let post):
                             onNotification?(post)
                         case .treeChanged:
@@ -670,12 +893,16 @@ public final class WorkspaceSync {
             pending.changedWorkspaceIDs.formUnion(update.changedWorkspaceIDs)
             pending.agentChanged = pending.agentChanged || agentChanged
             pending.topology = pending.topology || update.topology
+            // Two updates' rows: the newer tree has them all, read there.
+            pending.changedRows = nil
             pendingPublication = pending
             return
         }
         pendingPublication = PendingPublication(tree: update.tree, changedWorkspaceIDs: update.changedWorkspaceIDs,
-                                                agentChanged: agentChanged, topology: update.topology)
+                                                agentChanged: agentChanged, topology: update.topology,
+                                                changedRows: update.changedRows)
         let serial = connectionSerial
+        pendingSerial = serial
         nextFrame { [weak self] in
             guard let self, owns(serial) else { return }
             flushPublication()
@@ -689,17 +916,182 @@ public final class WorkspaceSync {
         guard let pending = pendingPublication else { return }
         pendingPublication = nil
         publications += 1
+        // The tree before this one, kept until every reader below has the new one, then let go
+        // off the main thread (`letGo`).
+        var replaced = tree
         tree = pending.tree
-        if !pending.topology, let onRows {
+        deliver(pending)
+        Self.letGo(&replaced)
+        // The events a long list held for this frame (`holdsForFrame`).
+        if !queued.isEmpty || pendingChanged { drain() }
+    }
+
+    /// Lets a long list's replaced tree go off the main thread. The projection copied its rows
+    /// for the tree after it, so this was the last hold on them: releasing 10,000 rows, each
+    /// with its titles and tabs, took a few milliseconds of every frame a busy Mac changed.
+    private nonisolated static func letGo(_ tree: inout DaemonTree?) {
+        guard let held = tree, held.workspaces.count >= pacedTopologyRows else { return }
+        tree = nil
+        Task.detached(priority: .utility) { _ = held }
+    }
+
+    /// Hands the frame's publication to the readers: its rows, or its whole tree.
+    private func deliver(_ pending: PendingPublication) {
+        publishedRows = pending.changedRows
+        defer { publishedRows = nil }
+        if !pending.topology, !topologyHeld, let onRows {
             onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
-        } else {
-            onTree?(pending.tree)
+            return
         }
+        // A long list's whole tree goes out at most once an interval (`topologyInterval`). Until
+        // then the rows the store holds take their changes as rows (it skips the ones it does
+        // not hold, as when a line goes: `stopUpdates`), and the newest tree follows.
+        let now = clock()
+        let wait = lastTopologyAt + Self.topologyInterval(rows: pending.tree.workspaces.count) - now
+        // Its interval is over (or it has none), and the list moves too fast to read: it waits
+        // for the list to slow (`waitsForMotion`).
+        let forMotion = wait <= 0 && onRows != nil && waitsForMotion(now)
+        if wait > 0 || forMotion, let onRows {
+            if !pending.changedWorkspaceIDs.isEmpty || pending.agentChanged {
+                rowsAheadOfTree = true
+                onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
+                rowsAheadOfTree = false
+            }
+            if forMotion { armMotionCheck() }
+            guard !topologyHeld else { return }
+            topologyHeld = true
+            heldTopologies += 1
+            guard !forMotion else { return }
+            let serial = connectionSerial
+            after(wait) { [weak self] in
+                guard let self, owns(serial) else { return }
+                flushHeldTopology()
+            }
+            return
+        }
+        topologyHeld = false
+        heldForMotionSince = nil
+        lastTopologyAt = clock()
+        onTree?(pending.tree)
+    }
+
+    /// Whether a whole tree due now waits for the list to slow: while the person moves it too
+    /// fast to read (`movesFast`), for at most `ListMotion.longestHold` from the first wait.
+    private func waitsForMotion(_ now: TimeInterval) -> Bool {
+        guard movesFast() else { return false }
+        guard let since = heldForMotionSince else {
+            heldForMotionSince = now
+            motionHolds += 1
+            return true
+        }
+        return now - since < ListMotion.longestHold
+    }
+
+    /// One check at a time for the list having slowed (a tree that waits is flushed by it).
+    private func armMotionCheck() {
+        guard !motionCheckArmed else { return }
+        motionCheckArmed = true
+        let serial = connectionSerial
+        after(Self.motionCheck) { [weak self] in
+            guard let self else { return }
+            motionCheckArmed = false
+            guard owns(serial) else { return }
+            flushHeldTopology()
+        }
+    }
+
+    /// The whole tree a long list held back (`flushPublication`), with everything since.
+    func flushHeldTopology() {
+        guard topologyHeld, let tree else { return }
+        if waitsForMotion(clock()) {
+            armMotionCheck()
+            return
+        }
+        topologyHeld = false
+        heldForMotionSince = nil
+        lastTopologyAt = clock()
+        publications += 1
+        // What the next frame has gathered since follows at that frame, as rows or held in turn.
+        onTree?(tree)
+    }
+
+    /// A list of this many workspaces or more paces its whole-tree publications.
+    nonisolated static let pacedTopologyRows = 1_000
+    /// The least time between two whole-tree publications of a list of `rows` workspaces. A whole
+    /// tree costs the main thread a pass over every row in the store, the lists' inbox and the
+    /// Feed (a frame or more at 10,000 rows), and a busy Mac opens, closes and moves workspaces
+    /// several times a second: each one published on its own dropped frames under a moving list.
+    /// The wait grows with the list, so that work stays a bounded share of the main thread
+    /// whatever its length: none under 1,000 rows, a second at 10,000 and beyond. The first change
+    /// after a quiet interval goes out at once.
+    nonisolated static func topologyInterval(rows: Int) -> TimeInterval {
+        rows < pacedTopologyRows ? 0 : min(1, Double(rows) / 10_000)
+    }
+
+    /// Hands a part of the line's first list on, while the line is still the bound one and holds
+    /// no whole tree.
+    private func showFirstRows(_ part: DaemonTree, of client: DaemonClient) {
+        guard self.client === client, tree == nil, pendingPublication == nil else { return }
+        onFirstRows?(part)
+    }
+
+    /// What a paged read calls with the pages read so far (`wholeList`'s `firstRows`), for a line
+    /// with no tree yet: one that holds a tree keeps showing it until the whole new one is read.
+    private func firstRowsHandler(for client: DaemonClient) -> (@Sendable (Data) async -> Void)? {
+        guard tree == nil, pendingPublication == nil, onFirstRows != nil else { return nil }
+        let (macID, agents, activity, arrangement) = (self.macID, self.agents, self.activity, self.arrangement)
+        return { [weak self] rows in
+            // Mapped here, off the main actor, as the projection maps the whole tree.
+            guard var part = try? DaemonTree(reply: rows, macID: macID, agents: agents, activity: activity) else { return }
+            part.apply(arrangement)
+            await self?.showFirstRows(part, of: client)
+        }
+    }
+
+    /// The line's first list when its setup asked for the first page (`Prepared.paged`): the pages
+    /// after `first`, each part handed on as it comes (`onFirstRows`), joined into the whole tree.
+    private func firstList(_ first: Data, pages: Bool, from client: DaemonClient) async throws -> Data {
+        // The Mac paged at its last setup and does not now (an older build runs there): what it
+        // answered a `limit` it may not know is not read as a tree. Its whole list, as one reply.
+        guard pages else { return try await client.requestReceiving("list-workspaces").data }
+        let params = try JSONSerialization.data(withJSONObject: ["known": [String: Any]()])
+        return try await Self.wholeList(params: params, pages: true, first: first, firstRows: firstRowsHandler(for: client)) { json in
+            let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+            return try await client.requestReceiving("list-workspaces", params: fields).data
+        }
+    }
+
+    /// The Macs whose daemon paged `list-workspaces` at their last setup (`list-workspaces-page-v1`
+    /// in its `identify`), by Mac id: the next setup with one asks for the first page. A setup is
+    /// one write sent before the Mac says what it serves, and an older Mac refuses a `limit`, so
+    /// the phone asks a Mac for pages only after it has said it pages. Kept across launches: a
+    /// cold launch's first list is the one that matters.
+    nonisolated static let pagedMacsKey = "cmuxMobile.workspaces.pagedMacs"
+    nonisolated static let pagedMacsLimit = 64
+
+    /// Whether the next setup with `macID` asks for the list's first page. The developer switch
+    /// `workspaces.firstList` set to `whole` keeps the one-reply list, to compare the two.
+    nonisolated static func listsFirstPage(_ macID: String) -> Bool {
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: "devswitch.workspaces.firstList") != "whole" else { return false }
+        return defaults.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
+    }
+
+    nonisolated static func notePages(_ pages: Bool, macID: String) {
+        let defaults = UserDefaults.standard
+        var macs = defaults.stringArray(forKey: pagedMacsKey) ?? []
+        guard macs.contains(macID) != pages else { return }
+        macs.removeAll { $0 == macID }
+        if pages { macs.append(macID) }
+        if macs.count > pagedMacsLimit { macs.removeFirst(macs.count - pagedMacsLimit) }
+        defaults.set(macs, forKey: pagedMacsKey)
     }
 
     /// A whole tree (a list or a bind) replaces what the frame gathered: it holds every row.
     private func dropPendingPublication() {
         pendingPublication = nil
+        topologyHeld = false
+        heldForMotionSince = nil
     }
 
     private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws
@@ -718,6 +1110,13 @@ public final class WorkspaceSync {
         let capabilities = listed ?? []
         return (identity, listed.map(Set.init), agents, capabilities.contains(Self.knownCapability),
                 capabilities.contains(Self.pagesCapability))
+    }
+
+    /// Asks the Mac for its whole list, every row anew: a row's tabs could not be read back from
+    /// this phone's disk (`WorkspacePayloads.onLost`), and each row of a new list holds its own.
+    public func listWhole() async {
+        await projection.forgetKnown()
+        await refresh()
     }
 
     public func refresh() async {
@@ -765,7 +1164,9 @@ public final class WorkspaceSync {
                     // relay, past the fixed 15 s deadline, and held every other request on the
                     // link behind it.
                     let params = try JSONSerialization.data(withJSONObject: Self.listParams(known: held, sendsKnown: sendsKnown))
-                    let reply = try await Self.wholeList(params: params, pages: listsPages) { json in
+                    // A line with no tree yet (its setup's list failed) shows the pages as they come.
+                    let firstRows = firstRowsHandler(for: client)
+                    let reply = try await Self.wholeList(params: params, pages: listsPages, firstRows: firstRows) { json in
                         let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
                         return try await client.requestReceiving("list-workspaces", params: fields).data
                     }
@@ -911,5 +1312,39 @@ public final class WorkspaceSync {
             throw DaemonReplyError(message: object["error"] as? String ?? "request failed", code: object["error_code"] as? String)
         }
         return object
+    }
+}
+
+/// The wait of a long list's held tree (`WorkspaceSync.flushPublication`).
+///
+/// The timer runs in the run loop's default mode: it does not fire while a finger scrolls a list
+/// (the tracking mode), so the pass over every row a whole tree costs waits for the scroll to
+/// rest, as UIKit's own timers do. A second timer, in every mode, bounds the wait: a list
+/// scrolled without a rest still gets the Mac's new, closed and moved workspaces within
+/// `scrollingFactor` waits.
+@MainActor
+enum HeldTreeTimer {
+    static let scrollingFactor = 4.0
+
+    @MainActor private final class Once {
+        var work: (@MainActor () -> Void)?
+        var timers: [Timer] = []
+        func run() {
+            guard let work else { return }
+            self.work = nil
+            for timer in timers { timer.invalidate() }
+            timers = []
+            work()
+        }
+    }
+
+    static func schedule(_ seconds: TimeInterval, _ work: @escaping @MainActor () -> Void) {
+        let once = Once()
+        once.work = work
+        let atRest = Timer(timeInterval: seconds, repeats: false) { _ in MainActor.assumeIsolated { once.run() } }
+        let bound = Timer(timeInterval: seconds * scrollingFactor, repeats: false) { _ in MainActor.assumeIsolated { once.run() } }
+        once.timers = [atRest, bound]
+        RunLoop.main.add(atRest, forMode: .default)
+        RunLoop.main.add(bound, forMode: .common)
     }
 }

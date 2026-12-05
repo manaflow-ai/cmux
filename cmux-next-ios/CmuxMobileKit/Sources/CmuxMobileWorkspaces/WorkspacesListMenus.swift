@@ -70,7 +70,7 @@ extension WorkspacesList {
             if creator.canDuplicate(ws), offered("duplicate") {
                 manage.append(action(WorkspaceCreator.duplicateTitle, "plus.square.on.square") { creator.duplicate(ws) })
                 // Only a workspace with a page: without one it is the same as Duplicate Workspace.
-                if ws.tabs.contains(where: { $0.kind == .browser }) {
+                if ws.tabStubs.contains(where: { $0.kind == .browser }) {
                     manage.append(action(WorkspaceCreator.duplicateTerminalsOnlyTitle, "terminal") {
                         creator.duplicate(ws, browsers: false)
                     })

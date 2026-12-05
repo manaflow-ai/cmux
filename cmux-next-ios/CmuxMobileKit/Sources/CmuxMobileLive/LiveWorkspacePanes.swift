@@ -277,8 +277,8 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
     /// new workspace (`move-tab-to-new-workspace`, named as the Mac names one).
     public func forkAgentChat(_ tab: WorkspaceTab, to destination: ChatForkDestination, in workspace: Workspace) async throws -> WorkspaceTab {
         let copy = try await forkAgentChat(tab, in: workspace)
-        guard let home = sync.tree?.workspaces.first(where: { ws in ws.tabs.contains { $0.id == copy.id } })
-            ?? sync.tree?.homeWorkspaces.first(where: { ws in ws.tabs.contains { $0.id == copy.id } }) else { return copy }
+        guard let home = sync.tree?.workspaces.first(where: { ws in ws.tabStubs.contains { $0.id == copy.id } })
+            ?? sync.tree?.homeWorkspaces.first(where: { ws in ws.tabStubs.contains { $0.id == copy.id } }) else { return copy }
         if let edge = destination.splitEdge {
             try await moveTab(copy, toNewSplit: edge, in: home)
         } else if destination == .column {

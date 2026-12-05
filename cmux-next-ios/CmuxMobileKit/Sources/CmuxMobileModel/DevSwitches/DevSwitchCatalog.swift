@@ -42,5 +42,13 @@ extension DevSwitches {
         .perfDashboard,
         .chatList,
         .chatPace,
+        .perfMonitor,
+        .workspacesFirstList,
+        .workspacesPaging,
+        .workspacesFastScrollHold,
+        .workspacesLiveCopies,
+        .workspacesLiveCull,
+        .workspacesRowDisk,
+        .workspacesRowWindow,
     ]
 }

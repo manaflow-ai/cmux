@@ -35,7 +35,7 @@ extension WorkspaceTabsSource {
         defer { pendingTabTitle = nil }
         do {
             let tab = try await creator.backend.newTabInGroup(of: member, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
                 store.appendTab(tab, to: workspaceID)
             }
             activate(tab.id)
@@ -81,7 +81,7 @@ extension WorkspaceTabsSource {
         defer { pendingTabTitle = nil }
         do {
             let tab = try await creator.backend.newScreen(in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
                 store.appendTab(tab, to: workspaceID)
             }
             activate(tab.id)
@@ -102,7 +102,7 @@ extension WorkspaceTabsSource {
         defer { pendingTabTitle = nil }
         do {
             let tab = try await creator.backend.duplicateScreen(screen, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
                 store.appendTab(tab, to: workspaceID)
             }
             activate(tab.id)
