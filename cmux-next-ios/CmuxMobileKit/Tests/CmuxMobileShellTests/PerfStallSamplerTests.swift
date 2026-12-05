@@ -44,3 +44,4 @@ import Testing
         #expect(PerfStallSampler.demangle("objc_msgSend") == "objc_msgSend")
     }
 }
+#endif
