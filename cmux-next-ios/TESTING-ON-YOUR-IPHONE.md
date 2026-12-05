@@ -63,6 +63,6 @@ TestFlight processing, and only the one PR. Details are in `cmux-next-ios/CLAUDE
 3. Paste the log into "Additional context" and say what went wrong.
 
 HQ counts these reports by the "Sent from cmux NEXT Send Feedback" marker. The same two steps are also in Settings,
-under About: **Copy Logs**, then **Send feedback**.
+under Help (Settings → About → Help → Diagnostics): **Copy Logs**, then **Send feedback**.
 
 If you're on a Mac, you can also tell any agent "file this" with a screenshot. The agent opens the issue for you.
