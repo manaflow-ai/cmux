@@ -203,5 +203,35 @@ class Axe(unittest.TestCase):
         self.assertIn('launchctl bootstrap "$domain" "$plist" 2>/dev/null && { loaded=1; break; }', body)
 
 
+
+class SupervisePair(unittest.TestCase):
+    """host.sh supervise_one: a pair's phone is relaunched only while its hold has pair.json, checked again right
+    before the launch (cmux13s-mac-mini pair 1, 2026-12-05: a phone launched under a hold that had just stopped it
+    paired before the hold asked, so the hold said NOT paired and started again, over and over)."""
+
+    def test_the_launch_is_skipped_once_the_hold_moved_pair_json_aside(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("supervise_one() {"):]
+        body = body[:body.index("\n}\n")]
+        guard = body.index('[[ -z "$pair" || -f "$root/pair.json" ]] || return 0')
+        self.assertLess(body.index("! app_running; then"), guard)
+        self.assertLess(guard, body.index('bash "$self" _launch'))
+
+
+class StaleSimService(unittest.TestCase):
+    """host.sh sim_create: a device create that says "runtime path not found" restarts this user's stale
+    CoreSimulatorService once and creates again, only while no simulator of the user runs (cmux25, 2026-12-05)."""
+
+    def test_the_service_restarts_only_with_no_simulator_running(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("sim_create() {"):]
+        body = body[:body.index("\n}\n")]
+        guard = body.index('grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim')
+        restart = body.index('pkill -u "$(id -u)" -f com.apple.CoreSimulator.CoreSimulatorService')
+        self.assertLess(guard, restart)
+        self.assertLess(restart, body.rindex('simctl create "$@"'))
+        self.assertIn('udid="$(sim_create "$device_name" "$dtype" "$runtime")"', text)
+        self.assertNotIn('udid="$(simctl create ', text)
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

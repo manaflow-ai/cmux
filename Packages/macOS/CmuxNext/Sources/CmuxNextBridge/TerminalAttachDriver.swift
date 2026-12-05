@@ -264,7 +264,7 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
                 case .replay: owner.value?.send(.replayDelivered(ref))
                 // A link's first READY is its replay; later ones are no-ops there.
                 case .snapshot(let frame) where frame.phase == .ready: owner.value?.send(.replayDelivered(ref))
-                case .grid, .output, .snapshot, .exited, .status, .sizing, .digest: break
+                case .grid, .output, .snapshot, .exited, .status, .sizing, .sharing, .digest: break
                 }
             }
             if case .closed(let reason) = event {

@@ -525,8 +525,8 @@ public final class DesignSettings {
     public var tabBarOrder: TabBarOrder = .aboveToolbar
     /// `browser.toolbarPosition`: the omnibar row above or below the page.
     public var browserToolbarPosition: ToolbarPosition = .top
-    /// `browser.showLoadingBar`: the progress line under a loading page's toolbar. Off by default.
-    public var browserShowsLoadingBar = false
+    public var browserAddressBarLayout: OmnibarPlacement = .separate // `browser.addressBarLayout`: the address field in that row, or in the tab row
+    public var browserShowsLoadingBar = false // `browser.showLoadingBar`: the progress line under a loading page's toolbar. Off by default.
     /// `appearance.paneBackgrounds`: one background for the window or a copy per pane.
     public var paneBackgrounds: PaneBackgroundMode = .shared
 

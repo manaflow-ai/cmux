@@ -696,5 +696,98 @@ class IosLiveDiskCap(unittest.TestCase):
         self.assertGreaterEqual(version[0], 7)
 
 
+
+
+class IosLiveSimLoadGuards(unittest.TestCase):
+    """Guards added after 2026-12-05 macOS simulator host load >900 incidents."""
+
+    def test_sim_boot_and_wait_serializes_concurrent_boots(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            lock_dir = root / "boot-lock"
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            log_file = root / "boot.log"
+            xcrun = fake_bin / "xcrun"
+            xcrun.write_text(
+                "#!/usr/bin/env bash\n"
+                'if [[ "$1" == simctl ]]; then shift; fi\n'
+                'if [[ "$1" == --set ]]; then shift 2; fi\n'
+                'cmd="$1"; udid="$2"\n'
+                'if [[ "$cmd" == bootstatus ]]; then\n'
+                '  python3 -c "import time,sys; open(sys.argv[1],\'a\').write(f\'start {sys.argv[2]} {time.monotonic():.4f}\\n\'); time.sleep(0.35); open(sys.argv[1],\'a\').write(f\'end {sys.argv[2]} {time.monotonic():.4f}\\n\')" '
+                + repr(str(log_file))
+                + ' "$udid"\n'
+                "fi\n"
+            )
+            xcrun.chmod(0o755)
+            host_text = HOST_SH.read_text()
+            start_idx = host_text.index("sim_boot_and_wait() {")
+            end_idx = host_text.index("\nPYBOOT\n}", start_idx) + len("\nPYBOOT\n}")
+            fn_src = "pick_xcode() { :; }\n" + host_text[start_idx:end_idx]
+            runner = root / "run_boot.sh"
+            runner.write_text('#!/usr/bin/env bash\nset -euo pipefail\n' + fn_src + '\nsim_boot_and_wait "" "$1"\n')
+            runner.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "CMUX_IOS_SIM_BOOT_LOCK_DIR": str(lock_dir),
+                "CMUX_IOS_SIM_BOOT_SLOTS": "1",
+                "CMUX_IOS_SIM_BOOT_WAIT_S": "30",
+            }
+            p1 = subprocess.Popen(["bash", str(runner), "UDID-1"], env=env, stderr=subprocess.PIPE, text=True)
+            p2 = subprocess.Popen(["bash", str(runner), "UDID-2"], env=env, stderr=subprocess.PIPE, text=True)
+            _, err1 = p1.communicate(timeout=15)
+            _, err2 = p2.communicate(timeout=15)
+            self.assertEqual(p1.returncode, 0, err1)
+            self.assertEqual(p2.returncode, 0, err2)
+            events = [line.split() for line in log_file.read_text().splitlines() if line.strip()]
+            self.assertEqual(len(events), 4, events)
+            self.assertEqual([e[0] for e in events], ["start", "end", "start", "end"], events)
+
+    def test_pick_xcode_matches_coresim_version(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            xc26 = root / "Xcode_26.6.app/Contents/Developer/usr/bin"
+            xc27 = root / "Xcode_27.2.app/Contents/Developer/usr/bin"
+            xc26.mkdir(parents=True)
+            xc27.mkdir(parents=True)
+            (xc26 / "simctl").write_text('#!/bin/bash\nEXPECTED_VERSION="1051.55"\n')
+            (xc27 / "simctl").write_text('#!/bin/bash\nEXPECTED_VERSION="1174.21"\n')
+            plist = root / "Info.plist"
+            plist.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<plist version="1.0"><dict><key>CFBundleVersion</key><string>1174.21</string></dict></plist>\n'
+            )
+            xs = fake_bin / "xcode-select"
+            xs.write_text(f"#!/bin/bash\necho {root}/Xcode_26.6.app/Contents/Developer\n")
+            xs.chmod(0o755)
+            host_text = HOST_SH.read_text()
+            start_idx = host_text.index("pick_xcode() {")
+            end_idx = host_text.index("\n}\n", start_idx) + 3
+            fn_src = host_text[start_idx:end_idx]
+            script = (
+                "set -euo pipefail\n"
+                + fn_src
+                + "unset DEVELOPER_DIR\n"
+                + "pick_xcode\n"
+                + 'echo "$DEVELOPER_DIR"\n'
+            )
+            env = {
+                **os.environ,
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "IOS_LIVE_CORESIM_PLIST": str(plist),
+                "IOS_LIVE_XCODE_APPS": f"{root}/Xcode_*.app",
+            }
+            env.pop("DEVELOPER_DIR", None)
+            r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True)
+            if Path("/usr/libexec/PlistBuddy").exists():
+                self.assertEqual(r.stdout.strip(), f"{root}/Xcode_27.2.app/Contents/Developer")
+            else:
+                self.assertEqual(r.stdout.strip(), f"{root}/Xcode_26.6.app/Contents/Developer")
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

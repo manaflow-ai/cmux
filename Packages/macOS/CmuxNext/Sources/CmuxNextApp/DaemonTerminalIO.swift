@@ -4,6 +4,7 @@ import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextTerminal
+import CmuxNextTerminalSharing
 import CmuxNextWakeups
 import Foundation
 import os
@@ -104,7 +105,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
                                                     size: size, claimGeometry: claimsOnAttach && size != nil,
                                                     snapshotVersion: Self.attachSnapshotVersion,
                                                     localHistory: Self.attachLocalHistory,
-                                                    device: await Self.sizingDevice.value)
+                                                    device: await TerminalSharingMap.sizingDevice.value)
             },
             onFailure: { error in
                 logger.error("attach \(surface) failed: \(String(describing: error), privacy: .public)")
@@ -280,20 +281,10 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         case .output(let data): .output(data)
         case .exited: .exited
         case .status(let status): .status(Self.connection(status))
-        case .sizing(let notice): .sizedFor(notice.map(Self.sizedFor))
+        case .sizing(let notice): .sizedFor(notice.map(TerminalSharingMap.sizedFor))
+        case .sharing(let state, let participant): .sizeSharing(TerminalSharingMap.sharing(state, participant: participant))
         case .digest(let d): .screenDigest(.init(version: d.version, alternate: d.alternate, columns: d.cols, rows: d.rows, cursorX: d.cursorX, cursorY: d.cursorY, rowHashes: d.rowHashes))
         }
-    }
-
-    /// This Mac in the terminal's shared sizing: views name it, and their attach joins
-    /// `shared-sizing-v1` (size states for "Sized for", and the Mac's name on other devices).
-    /// Read once, off the main actor (MacName).
-    static let sizingDevice = Task { TerminalSizingDevice(kind: "mac", name: await MacName().computerName()) }
-
-    static func sizedFor(_ notice: TerminalSizeNotice) -> TerminalSizedFor {
-        TerminalSizedFor(deviceName: notice.ownerName, deviceKind: notice.ownerKind, sameDevice: notice.sameDevice,
-                         grid: TerminalGridSize(columns: notice.cols, rows: notice.rows),
-                         fixedSize: notice.fixedSize, takeOverSetsLatest: notice.takeOverSetsLatest)
     }
 
     static func connection(_ status: TerminalLinkStatus) -> TerminalConnectionStatus {

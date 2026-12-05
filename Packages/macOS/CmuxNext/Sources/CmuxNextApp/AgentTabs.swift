@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentActivity
+import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextChiefPetWiring
@@ -14,6 +15,7 @@ import CmuxNextHomeEngine
 import CmuxNextRemote
 import CmuxNextSettings
 import CmuxNextTabs
+import CmuxNextTerminal
 import CmuxNextWakeups
 import CmuxNextWindowRules
 import Observation
@@ -268,6 +270,8 @@ final class AgentTabStore {
     /// Whether agent tab `key` is half of a terminal and chat pair: its chat menu offers Switch to Terminal
     /// (``TerminalChatHandler/offersToggle(on:services:)``, as the tab's right-click).
     var offersTerminalSwitch: ((AgentTabKey) -> Bool)?
+    /// Whether a terminal of this app runs agent tab `key`'s conversation now (``TerminalChatHandler/runsInTerminal(_:services:)``).
+    var terminalRunsChat: ((AgentTabKey) -> Bool)?
     /// Each agent session's own avatar (Set Avatar… in the chat's ⋯ menu).
     var agentAvatars: AgentAvatars?
     /// The floating mini's chat: the chat menu's Show in Mini (`agent.mini`, `agent.mini.show`).
@@ -311,8 +315,13 @@ final class AgentTabStore {
             }
         }
     }
-    /// Toggle Terminal and Chat's hand-offs of a chat's session to a new terminal, by `harness:agentSessionId`.
+    /// Toggle Terminal and Chat's record of each conversation's tabs: the terminal each hand-off opened and its kept look.
+    lazy var terminalChat = TerminalChatTabs(defaults: defaults)
+    /// Its hand-offs of a chat's session to a new terminal, by `harness:agentSessionId`.
     var terminalHandOffs: [String: WindowRules.HandOff] = [:]
+    /// The last command a terminal had finished when a hand-off's resume line was typed into it, by its tab (none: a
+    /// new terminal, or a shell that finished nothing yet): what tells that the line ran to its end.
+    var terminalLineBefore: [String: TerminalCommandResult] = [:]
     /// The app shortcuts every agent page shows, kept current on rebinds.
     private var shortcuts = AgentPaneShortcuts()
     private var shortcutObservation: Task<Void, Never>?
@@ -813,6 +822,13 @@ final class AgentTabStore {
 
     /// The tab still shows the new tab page (it has not become a chat).
     func isNewTabPage(_ key: String, machine: String? = nil) -> Bool { newTabPages[resolvedKey(tabKey(key, machine: machine))] != nil }
+
+    /// Promotes an in-place New Tab composer tab into a live Agent Chat tab with zero reload.
+    func promoteNewTabToChat(_ key: String, machine: String? = nil) {
+        let scoped = resolvedKey(tabKey(key, machine: machine))
+        guard newTabPages.removeValue(forKey: scoped) != nil else { return }
+        views[scoped]?.model.leaveNewTab(); views[scoped]?.applyTheme(); onTabSession()
+    }
 
     /// A chat outside any pane (onboarding's first task, Start Agent's panel), new or on `session`,
     /// on the same daemon and page as the tabs. The caller owns it and closes it.

@@ -15,8 +15,8 @@ import CmuxNextWakeups
 import Observation
 import os
 
-/// One layout leaf: the pane's tab strip (`tabs.barPosition`) and selected tab's content.
-final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, AgentRenderHome {
+/// One layout leaf: the pane's tab strip (`tabs.barPosition`, R109) and selected tab's content.
+final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, AgentRenderHome, PaneTabRowFieldPane {
     let stripView: TabStripView
     private let stripScope = ThemeScope(level: .workspace)
     let paneScope = ThemeScope(level: .workspace)
@@ -61,8 +61,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     let launchImageDeadline = DemandTimer(owner: "pane.launch-image")
     let launchReveal: LaunchReveal
     var parked: [ParkedContent] = []
-    var keepsClosedPage: ((NSView) -> Bool)?
-    let browserChrome = BrowserPaneChrome()
+    var keepsClosedPage: ((NSView) -> Bool)? // asked before a closed tab's page leaves the window; true: `NewTabSparePool.keepInWindow` moved it
+    let browserChrome = BrowserPaneChrome(), rowField = PaneTabRowFieldRow() // the pane's browser tabs' one chrome; the shown view's address field in the tab row (`OmnibarPlacement`)
 
     init(stripModel: TabStripModel, reveal: LaunchReveal = .shared) {
         stripView = TabStripView(model: stripModel)
@@ -81,7 +81,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         agentTagObservation = observeAgentTag(stripModel).owned()
         themeDidChange()
         tokenObservation = Task { [weak self] in
-            for await _ in ObservationStream({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, stripModel.hidesLoneTab) }) {
+            for await _ in ObservationStream({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, stripModel.hidesLoneTab, OmnibarPlacement.current) }) {
                 self?.needsLayout = true
                 self?.refreshBandHeight()
             }
@@ -108,7 +108,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     override func layout() {
         let liveStart = ResizeStepTimes.startIfLive(window?.inLiveResize) // a resize step's phase: this pane's layout by its content
         defer { ResizeStepTimes.recordLive(ResizeStepTimes.typePhase("pane_content", content), since: liveStart) }
-        let stripHeight = self.stripHeight
+        let stripHeight = self.stripHeight, placedFor = visibleContent
         let onTop = barPosition == .top
         // Pinned to a browser's band, the strip follows its constraints and
         // the browser fills the pane (its band holds the strip's place).
@@ -120,17 +120,17 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         stripView.isHidden = shown <= 0 || rowTools > 0 && rowContent?.tabRowTakesLoneTab == true && stripView.model.hidesLoneTab
         let (slot, accessoryRoom) = TabRowAccessoryFit.fit(base: TabRowSlotFit.base(kept: shown <= 0 ? 0 : toolbar?.view.stripSlot(tools + rowNeed, in: bounds.width, of: stripView.model, recording: !held && hostsContent && paintHold.kept == nil && !(rowContent is LaunchImageTabRowStandIn), sharer: onTop && !isBandActive ? content as? PaneTabRowSharing : nil) ?? tools + rowNeed, own: shownTools + rowNeed, width: bounds.width, tabs: stripView.isHidden ? 0 : stripView.naturalWidth), // crowded tabs take back room kept for other tabs' buttons and for pins that do not show (TabRowSlotFit)
                                                            accessory: rowTools - rowNeed, width: bounds.width, tabs: stripView.isHidden ? 0 : stripView.naturalWidth) // the summary: only what the tabs leave at full width (#53314)
-        if !isBandActive {
-            stripView.frame = NSRect(x: 0, y: onTop ? 0 : bounds.height - shown, width: bounds.width - slot, height: shown)
+        if !isBandActive { // the strip, beside the shown view's address field when that sits in the tab row (`OmnibarPlacement`)
+            rowField.place(stripView, in: NSRect(x: 0, y: onTop ? 0 : bounds.height - shown, width: bounds.width - slot, height: shown), pane: self, content: onTop && shown > 0 && !stripView.isHidden && verticalTabs == nil && barOrder == .aboveToolbar && hostsContent ? content : nil, field: BrowserTabRowField.host(of: content as? BrowserChromeView ?? AgentPaneView.omnibarRow(of: content)), keeps: placedFor !== content, keptField: BrowserTabRowField.host(of: placedFor as? BrowserChromeView ?? AgentPaneView.omnibarRow(of: placedFor)), tabs: (stripView.tabTop, stripView.metrics.endGap(scale: window?.backingScaleFactor ?? 2)), tools: shownTools)
             toolbar?.view.frame = TabRowSlotFit.toolbarFrame(width: bounds.width, minY: stripView.frame.minY, height: shown, slot: slot, tools: tools, shown: shownTools, rowNeed: rowNeed)
-        }
+        } else { rowField.withdraw() }
         // A toolbar row under the strip (a browser's omnibar) or content sharing the tab row (the docked Home, msg 31502): no divider.
         stripView.meetsToolbar = onTop && !isBandActive && shown > 0 && (rowTools > 0 || (visibleContent as? any ToolbarEdgeHosting)?.showsToolbarRowAtTop == true)
         (visibleContent as? any ToolbarEdgeHosting)?.meetsTabStrip = onTop && !isBandActive && shown > 0 && (visibleContent as? any ToolbarEdgeHosting)?.showsToolbarRowAtTop == true
         let listWidth = layoutVerticalList()
         let hostFrame = PaneTargetGeometry.contentHostRect(
             in: bounds,
-            chrome: PaneTargetGeometry.PaneChrome(hidesStrip: hidesStrip, barOnBottom: !onTop, verticalTabWidth: listWidth, fillsPane: isBandActive || rowTools > 0, stripHeightOverride: stripHeight),
+            chrome: PaneTargetGeometry.PaneChrome(hidesStrip: hidesStrip, barOnBottom: !onTop, verticalTabWidth: listWidth, fillsPane: isBandActive || rowTools > 0 || rowField.liesUnderRow, stripHeightOverride: stripHeight),
             chromeMetrics: .current, scale: targetBackingScale)
         contentHost.paintsRestingGround = rowTools <= 0
         let hostChanged = contentHost.frame != hostFrame
@@ -171,6 +171,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         layoutAgentTag()
         if !held, hostsContent, let sharing = content as? PaneTabRowSharing { sharing.offerTabRow(height: rowContent == nil ? 0 : shown, trailingInset: toolbarWidth(shown: shown, sharing: true), tabs: !stripView.isHidden, toolbar: toolbar?.view, accessoryRoom: accessoryRoom, in: self) } else if !held { toolbar?.view.paintTabRowHole(nil) }
         if contentHost.takeEndedHold() || hostChanged && !contentHost.isHolding { onResize?() }
+        if visibleContent !== placedFor, OmnibarPlacement.current != .separate { layout() } // a hold ended in this layout (a page laid out above answered from its own `layout()`): the tab row was placed for the view it kept, and AppKit runs no layout asked for from inside this one
     }
 
     // MARK: PaneContentChrome
@@ -412,10 +413,10 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         themeDidChange()
     }
 }
-// A terminal or page edge inside the titlebar band never moves the window;
-// the strip, hit before this view, answers for its own empty space and the row past it.
+// A terminal or page edge inside the titlebar band never moves the window; the strip, hit before this view, answers for its own empty space and the row's.
 extension PaneContentView: TitlebarPressDeciding {
-    func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { stripView.trailingRowPress(atWindowPoint: windowPoint, in: self) }
+    func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { TabRowSpace(strip: stripView, pane: self).press(atWindowPoint: windowPoint) }
+    override func menu(for event: NSEvent) -> NSMenu? { TabRowSpace(strip: stripView, pane: self).menu(for: event) ?? super.menu(for: event) }
 }
 
 /// Tab switch timeline marks (cx-asb1): wall-clock ms, so a bench can line

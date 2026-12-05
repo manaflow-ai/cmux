@@ -37,7 +37,7 @@ extension WorkspacesList {
                 header.append(item)
             }
         }
-        var children: [UIMenuElement] = [UIMenu(title: menuHeader(ws, macName: macName, offline: status == .offline),
+        var children: [UIMenuElement] = [UIMenu(title: menuHeader(ws, macName: macName, offline: status == .offline, reason: mac(ws.macID)?.offlineReason),
                                                 options: .displayInline, children: header)]
         // Send Message… (the Mac's row action): a message to the Chief with a link to this workspace.
         if status != .offline, offered("sendMessage"), ChiefMessenger.shared.isAvailable, let subject = ChiefMessageAbout(workspace: ws) {

@@ -8,16 +8,21 @@ extension TerminalProcessInfoRequest {
         /// The spawn command (`argv` joined), nil for the login shell.
         public var command: String?
         public var foregroundExecutable: String?
+        /// The process that leads the terminal's foreground job (`foregroundExecutable`'s own): an agent that
+        /// runs there, which Switch to Chat names to acpmux when the chat takes its conversation over.
+        public var foregroundPid: Int?
 
-        public init(pid: Int? = nil, command: String? = nil, foregroundExecutable: String? = nil) {
+        public init(pid: Int? = nil, command: String? = nil, foregroundExecutable: String? = nil, foregroundPid: Int? = nil) {
             self.pid = pid
             self.command = command
             self.foregroundExecutable = foregroundExecutable
+            self.foregroundPid = foregroundPid
         }
 
         enum CodingKeys: String, CodingKey {
             case pid, command
             case foregroundExecutable = "foreground_executable"
+            case foregroundPid = "foreground_pid"
         }
 
         /// The foreground program when it is not the terminal's own shell
