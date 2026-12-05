@@ -42,6 +42,29 @@ import Testing
         #expect(macs.map(\.awake) == [true, false, nil, nil])
         #expect(macs.map(\.lastPingAgeMs) == [2000, 70000, nil, nil])
     }
+
+    // `Mac.livenessInput`: what the ledger is told about a listed Mac.
+
+    @Test func aMacThatSaidSleepIsAsleepWhetherListedOnlineOrOffline() {
+        let online = LiveAPI.Mac(deviceId: "m1", name: "mini", online: true, awake: true, offlineReason: "sleep")
+        #expect(online.livenessInput.online == true)
+        #expect(online.livenessInput.awake == false)
+        let offline = LiveAPI.Mac(deviceId: "m1", name: "mini", online: false, offlineReason: "sleep")
+        #expect(offline.livenessInput.online == true)
+        #expect(offline.livenessInput.awake == false)
+    }
+
+    @Test func anyOtherMacPassesItsListingThrough() {
+        for reason in [nil, "quit", "connections_off", "signed_out", "not-a-word"] as [String?] {
+            for online in [true, false] {
+                for awake in [true, false, nil] as [Bool?] {
+                    let mac = LiveAPI.Mac(deviceId: "m1", name: "mini", online: online, awake: awake, offlineReason: reason)
+                    #expect(mac.livenessInput.online == online, "reason \(String(describing: reason)) online \(online) awake \(String(describing: awake))")
+                    #expect(mac.livenessInput.awake == awake, "reason \(String(describing: reason)) online \(online) awake \(String(describing: awake))")
+                }
+            }
+        }
+    }
 }
 
 // MARK: The tracker
