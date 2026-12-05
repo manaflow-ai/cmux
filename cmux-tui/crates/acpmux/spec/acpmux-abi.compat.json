@@ -97,6 +97,24 @@
           "default": null
         }
       ]
+    },
+    {
+      "rev": 4,
+      "note": "_acpmux/prompt_coach removed with the prompt coach card (cmux#74913): no reader is left; an old page's ask for a coach offer's rewrite gets method-not-found and draws no card",
+      "changes": [
+        {
+          "message": "request:_acpmux/prompt_coach",
+          "op": "remove",
+          "path": "/coachId",
+          "default": null
+        },
+        {
+          "message": "response:_acpmux/prompt_coach",
+          "op": "remove",
+          "path": "/data",
+          "default": null
+        }
+      ]
     }
   ]
 }

@@ -141,7 +141,7 @@ fn no_completion_for_the_stress_profile_can_run_a_real_codex() {
     let real = |bin: &str| Some(format!("/usr/local/bin/{bin}"));
     let none = |_: &str| None;
     let recipe = recipes::recipe_for(&id, &profile).expect("a completion recipe");
-    assert_eq!(recipe, Recipe::Codex, "titles and the prompt coach run `codex exec`");
+    assert_eq!(recipe, Recipe::Codex, "titles and task names run `codex exec`");
     for which in [&real as &dyn Fn(&str) -> Option<String>, &none] {
         let (program, prefix) =
             recipes::program(recipe, &profile, &profile.env, which).expect("the mock is there");

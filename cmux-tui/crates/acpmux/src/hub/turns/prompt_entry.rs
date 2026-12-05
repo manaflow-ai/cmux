@@ -121,9 +121,6 @@ impl Hub {
             // entry (the ledger is only for client-supplied idempotency keys).
             let generated_id = uuid::Uuid::now_v7().to_string();
             opts.prompt_id = Some(generated_id.clone());
-            if let Some(text) = opts.coach.take() {
-                self.coach_prompt(session, &generated_id, &text);
-            }
             ensure_message_provenance(&mut opts, &session.id);
             let message = message_context(self, session, &blocks, &opts, &generated_id);
             embed_message_context(&mut opts, message.as_ref(), &session.id);
@@ -228,10 +225,6 @@ impl Hub {
             }
             Ok(outcome) => outcome,
         };
-        // A client's resend of this id was answered above: the coach counts the prompt once.
-        if let Some(text) = opts.coach.take() {
-            self.coach_prompt(session, &prompt_id, &text);
-        }
         // A chat that moved here (a Mac-first turn handed to its Cloud machine) reads its log
         // for every client prompt id, as a resend does: the turn the other host ran is answered
         // from its record, never run again (`moved_prompt_fence.rs`).
