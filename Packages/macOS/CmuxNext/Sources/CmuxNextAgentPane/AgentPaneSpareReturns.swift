@@ -97,6 +97,18 @@ public final class AgentPaneSpareReturns {
         if ended > 0 { onExpired?() }
     }
 
+    /// Drops and closes every waiting return immediately (pool teardown or memory pressure).
+    public func dropAll(in parking: NSView) {
+        expiry.cancel()
+        let dropped = waiting
+        waiting.removeAll()
+        for entry in dropped {
+            guard let view = entry.view else { continue }
+            if view.superview === parking { view.removeFromSuperview() }
+            view.close()
+        }
+    }
+
     /// A wait ended with no release: the page left the window, and its owner (the tab, if it lives on) or the
     /// page census decides what becomes of it.
     public var onExpired: (@MainActor () -> Void)?

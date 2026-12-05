@@ -21,6 +21,7 @@ import { heldPick } from "../newtab/draftFolder";
 import { startThenSend } from "./firstSend";
 import { cloudSendAgent } from "../cloudModePick";
 import { rememberStartedProject, rememberCloudPick } from "../newtab/startedProject";
+import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import { writePersistedDraft } from "../composerDraft";
 import { Composer, type ComposerHandle, type ComposerRelay, type ComposerWake } from "../Composer";
 import type { BrowseRequest } from "../browseProject";
@@ -853,7 +854,10 @@ export function drawPaneComposer({
                       const client = directClient.current;
                       if (!client) throw new Error(t("error.nativeUnavailable"));
                       const sessionId = await client.resume(adopt);
-                      if (sessionId) await callNative("chat.persistSession", { sessionId });
+                      if (sessionId) {
+                        markDocumentBecameChat();
+                        await callNative("chat.persistSession", { sessionId });
+                      }
                     },
                   ).then(
                     (result) => {
