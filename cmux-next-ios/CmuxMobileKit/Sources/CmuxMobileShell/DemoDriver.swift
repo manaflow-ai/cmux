@@ -319,6 +319,7 @@ struct DemoDriver {
         case "live": await live()
         case "live-terminal": await liveTerminal()
         case _ where Self.shellOpenNames.contains(name): await shellOpen(name)
+        case _ where Self.navRouteNames.contains(name): await navRoute(name)
         case "terminal-bench": await terminalBench()
         case "approve": await approve()
         case "workspace-new": await workspaceNew()
@@ -335,6 +336,7 @@ struct DemoDriver {
         case "relay-only": await relayOnly()
         case "large-preview": largePreview()
         case "large-preview-low-space": largePreview(lowSpace: true)
+        case _ where Self.filePreviewNames.contains(name): filePreview()
         // Keyboard verification (verify/keyboard.md): open a screen and leave
         // it to real touches.
         case "offline-send":
