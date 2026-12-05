@@ -336,6 +336,7 @@ struct DemoDriver {
         case "relay-only": await relayOnly()
         case "large-preview": largePreview()
         case "large-preview-low-space": largePreview(lowSpace: true)
+        case _ where Self.filePreviewNames.contains(name): filePreview()
         // Keyboard verification (verify/keyboard.md): open a screen and leave
         // it to real touches.
         case "offline-send":
