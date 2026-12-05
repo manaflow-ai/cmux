@@ -72,8 +72,9 @@ public struct RecentSection: Hashable, Sendable, Identifiable {
         var sections: [RecentSection] = []
         var ordinals: [String: Int] = [:]
         for ws in rows {
-            if let last = sections.last, last.macID == ws.macID, last.group?.id == ws.group?.id {
-                sections[sections.count - 1].workspaces.append(ws)
+            // Read in place: a copy of the last section held its rows, and the append then copied them all.
+            if let last = sections.indices.last, sections[last].macID == ws.macID, sections[last].group?.id == ws.group?.id {
+                sections[last].workspaces.append(ws)
             } else {
                 let key = "\(ws.macID)\u{1F}\(ws.group?.id ?? "")"
                 let ordinal = ordinals[key, default: 0]
@@ -210,57 +211,113 @@ public struct WorkspaceInbox: Hashable, Sendable {
 
     public init(scope: MacScope, macs: [MacDevice], workspaces: [Workspace], query: String = "",
                 context: Context = Context()) {
+        self.init(scope: scope, macs: macs, workspaces: workspaces, query: query, context: context, order: nil)
+    }
+
+    /// `order`: each workspace's first position in `workspaces`, by id, when the caller has it
+    /// already (the memo keeps it for its updates).
+    ///
+    /// The rows are read where they are, by their positions in `workspaces`, and copied once
+    /// into the list each belongs to. A workspace is a large value (its tabs, its screens, a
+    /// dozen strings): the lists were filtered one from another, each filter a copy of every
+    /// row it kept, eight copies of a 10,000-row list for one inbox, and most of the main
+    /// thread's time when a busy Mac's workspaces came and went.
+    init(scope: MacScope, macs: [MacDevice], workspaces: [Workspace], query: String, context: Context,
+         order known: [String: Int]?) {
         let scope = MacFilter.resolve(scope, macs: macs)
         self.scope = scope
         let scoped = macs.filter { scope.macID == nil || $0.id == scope.macID }
         let byID = Dictionary(macs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let chosen = Set(scoped.map(\.id))
-        let order = Dictionary(workspaces.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let matching = workspaces.filter { ws in
-            chosen.contains(ws.macID) && Self.matches(ws, macName: byID[ws.macID]?.name, query)
+        let order: [String: Int]
+        if let known {
+            order = known
+        } else {
+            var positions: [String: Int] = [:]
+            positions.reserveCapacity(workspaces.count)
+            for offset in workspaces.indices where positions[workspaces[offset].id] == nil { positions[workspaces[offset].id] = offset }
+            order = positions
         }
+        // The rows in scope that match the search, as positions in `workspaces`.
+        var matching: [Int] = []
+        matching.reserveCapacity(workspaces.count)
         var statuses: [String: WorkspaceStatus] = [:]
+        statuses.reserveCapacity(workspaces.count)
         var stale: Set<String> = []
-        for ws in matching {
-            let (status, isStale) = Self.status(ws, isOnline: byID[ws.macID]?.isOnline ?? false, context: context)
-            statuses[ws.id] = status
-            if isStale { stale.insert(ws.id) }
+        // One Mac's rows come together: its entry is looked up once a run, not once a row.
+        var runMacID: String?
+        var runMac: MacDevice?
+        var runChosen = false
+        for offset in workspaces.indices {
+            if workspaces[offset].macID != runMacID {
+                runMacID = workspaces[offset].macID
+                runMac = byID[workspaces[offset].macID]
+                runChosen = chosen.contains(workspaces[offset].macID)
+            }
+            guard runChosen, Self.matches(workspaces[offset], macName: runMac?.name, query) else { continue }
+            matching.append(offset)
+            let (status, isStale) = Self.status(workspaces[offset], isOnline: runMac?.isOnline ?? false, context: context)
+            // An id on two Macs: the later row's status stands for both, as it always did.
+            statuses[workspaces[offset].id] = status
+            if isStale { stale.insert(workspaces[offset].id) }
         }
         self.stale = stale
-        func sorted(_ list: [Workspace]) -> [Workspace] {
-            Self.newestFirst(list, order: order)
+        var needsYouAt: [Int] = [], pinnedAt: [Int] = [], recentAt: [Int] = []
+        recentAt.reserveCapacity(matching.count)
+        runMacID = nil
+        for offset in matching {
+            if workspaces[offset].macID != runMacID {
+                runMacID = workspaces[offset].macID
+                runMac = byID[workspaces[offset].macID]
+            }
+            guard let mac = runMac, mac.isOnline, Self.isListed(workspaces[offset], macID: mac.id, context: context) else { continue }
+            if statuses[workspaces[offset].id] == .needsYou {
+                needsYouAt.append(offset)
+            } else if workspaces[offset].isPinned {
+                pinnedAt.append(offset)
+            } else {
+                recentAt.append(offset)
+            }
         }
-        let live = matching.filter { ws in
-            guard let mac = byID[ws.macID], mac.isOnline else { return false }
-            return Self.isListed(ws, macID: mac.id, context: context)
-        }
-        needsYou = sorted(live.filter { statuses[$0.id] == .needsYou })
-        pinned = live.filter { statuses[$0.id] != .needsYou && $0.isPinned }
+        needsYou = Self.newestFirst(workspaces, at: needsYouAt, order: order)
+        pinned = pinnedAt.map { workspaces[$0] }
             .sorted { ($0.pinIndex ?? .max, order[$0.id] ?? 0) < ($1.pinIndex ?? .max, order[$1.id] ?? 0) }
-        recent = sorted(live.filter { statuses[$0.id] != .needsYou && !$0.isPinned })
+        recent = Self.newestFirst(workspaces, at: recentAt, order: order)
         isMacOrder = recent.contains { $0.sidebarIndex != nil }
         // Newest first (no Mac order known) shows no groups: its rows are not in runs.
         recentSections = isMacOrder ? RecentSection.runs(recent)
             : recent.isEmpty ? [] : [RecentSection(macID: "", group: nil, workspaces: recent)]
+        // Every row of `recent` is one whose status is not needs-you (above).
         var runs: [MoveRunKey: MoveRun] = [:]
-        for ws in recent where statuses[ws.id] != .needsYou {
-            let key = MoveRunKey(macID: ws.macID, groupID: ws.group?.id)
+        // Consecutive rows of one Mac and group (the Mac's order keeps them together) share a
+        // run: its entry is read once, and written when the run of rows ends.
+        var open: (key: MoveRunKey, run: MoveRun)?
+        for index in recent.indices {
+            let groupID = recent[index].group?.id
+            if let current = open, current.key.macID == recent[index].macID, current.key.groupID == groupID {
+                open?.run.count += 1
+                open?.run.lastID = recent[index].id
+                continue
+            }
+            if let current = open { runs[current.key] = current.run }
+            let key = MoveRunKey(macID: recent[index].macID, groupID: groupID)
             if var run = runs[key] {
                 run.count += 1
-                run.lastID = ws.id
-                runs[key] = run
+                run.lastID = recent[index].id
+                open = (key, run)
             } else {
-                runs[key] = MoveRun(count: 1, firstID: ws.id, lastID: ws.id)
+                open = (key, MoveRun(count: 1, firstID: recent[index].id, lastID: recent[index].id))
             }
         }
+        if let current = open { runs[current.key] = current.run }
         moveRuns = runs
         let online = scoped.filter(\.isOnline)
         let asleep = scope == .all && !scoped.isEmpty && online.isEmpty
         let searching = !query.isEmpty
         let folds = scoped.compactMap { mac -> Fold? in
             if !mac.isOnline {
-                let rows = sorted(matching.filter { $0.macID == mac.id })
+                let rows = Self.newestFirst(workspaces, at: matching.filter { workspaces[$0].macID == mac.id }, order: order)
                 guard !rows.isEmpty else { return nil }
                 return Fold(mac: mac, reason: .offline, workspaces: rows,
                             isForcedOpen: scope.macID != nil || searching || asleep)
@@ -283,14 +340,26 @@ public struct WorkspaceInbox: Hashable, Sendable {
             }
         }
         isLoading = isUpdating && needsYou.isEmpty && pinned.isEmpty && recent.isEmpty && !searching
-        showsMacNames = scope == .all && Set(recent.map(\.macID)).count > 1
+        // The Macs of a list's rows: a Mac's rows come together, so a row of the Mac before it adds nothing.
+        func macIDs(_ lists: [[Workspace]]) -> Set<String> {
+            var found: Set<String> = []
+            var last: String?
+            for list in lists {
+                for index in list.indices where list[index].macID != last {
+                    last = list[index].macID
+                    found.insert(list[index].macID)
+                }
+            }
+            return found
+        }
+        showsMacNames = scope == .all && macIDs([recent]).count > 1
         self.statuses = statuses
         var rowIndex: [String: Workspace] = [:]
         rowIndex.reserveCapacity(matching.count)
-        for ws in needsYou + pinned + recent { rowIndex[ws.id] = ws }
+        for list in [needsYou, pinned, recent] { for index in list.indices { rowIndex[list[index].id] = list[index] } }
         for fold in folds { for ws in fold.workspaces { rowIndex[ws.id] = ws } }
         rowsByID = rowIndex
-        rowMacIDs = Set((needsYou + pinned + recent).map(\.macID))
+        rowMacIDs = macIDs([needsYou, pinned, recent])
     }
 
     /// A matching row's status, and whether it is a last-known (stale) row.
@@ -347,6 +416,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// `list` in `isNewer` order, with each row's keys read once (the
     /// comparator looked up two ids per comparison: most of a 500-row inbox).
     static func newestFirst(_ list: [Workspace], order: [String: Int]) -> [Workspace] {
+        newestFirst(list, at: Array(list.indices), order: order)
+    }
+
+    /// The rows of `list` at `places`, in `isNewer` order: each is copied once, into its place.
+    static func newestFirst(_ list: [Workspace], at places: [Int], order: [String: Int]) -> [Workspace] {
         struct Key {
             var sidebar: Int?
             var macID: String
@@ -367,12 +441,19 @@ public struct WorkspaceInbox: Hashable, Sendable {
             if a.focus != b.focus { return a.focus > b.focus }
             return a.index < b.index
         }
-        var keyed = list.enumerated().map { offset, ws in
-            (key: Key(sidebar: ws.sidebarIndex, macID: ws.macID, hasTime: ws.hasActivityTime, time: ws.lastActivityAt,
-                      focus: ws.focusOrder, index: order[ws.id] ?? 0), offset: offset)
+        var keyed = places.map { place in
+            (key: Key(sidebar: list[place].sidebarIndex, macID: list[place].macID, hasTime: list[place].hasActivityTime,
+                      time: list[place].lastActivityAt, focus: list[place].focusOrder, index: order[list[place].id] ?? 0),
+             place: place)
         }
-        keyed.sort { newer($0.key, $1.key) }
-        return keyed.map { list[$0.offset] }
+        // Already in order (the Mac's own, as its list arrives): nothing to sort.
+        var inOrder = true
+        for index in keyed.indices.dropFirst() where newer(keyed[index].key, keyed[index - 1].key) {
+            inOrder = false
+            break
+        }
+        if !inOrder { keyed.sort { newer($0.key, $1.key) } }
+        return keyed.map { list[$0.place] }
     }
 
     /// Search matches the name, branch, directory, Mac name and agent tabs' titles.
@@ -725,17 +806,17 @@ extension WorkspaceInbox {
             }
             lastPatchedRows = nil
             lastPatch = nil
-            let inbox = WorkspaceInbox(scope: input.scope, macs: input.macs, workspaces: input.workspaces, query: input.query,
-                                       context: input.context)
-            builds += 1
-            wholeBuilds += 1
-            rowsEvaluated += input.workspaces.count
             var positions: [String: Int] = [:]
             positions.reserveCapacity(input.workspaces.count)
             var repeated = false
-            for (offset, ws) in input.workspaces.enumerated() {
-                if positions[ws.id] == nil { positions[ws.id] = offset } else { repeated = true }
+            for offset in input.workspaces.indices {
+                if positions[input.workspaces[offset].id] == nil { positions[input.workspaces[offset].id] = offset } else { repeated = true }
             }
+            let inbox = WorkspaceInbox(scope: input.scope, macs: input.macs, workspaces: input.workspaces, query: input.query,
+                                       context: input.context, order: positions)
+            builds += 1
+            wholeBuilds += 1
+            rowsEvaluated += input.workspaces.count
             order = repeated ? nil : positions
             if lastIDs.count != input.workspaces.count
                 || !zip(lastIDs, input.workspaces).allSatisfy({ $0 == $1.id }) {

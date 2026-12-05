@@ -296,6 +296,19 @@ public actor WorkspaceProjection {
         }
         guard let index = rowIndex(workspace: delta.workspace, key: delta.workspaceKey) else {
             if delta.kind.isClose { return ([], false) }
+            // A workspace that moved while the list was read in pages can be in none of them: it
+            // left the pages still to come for a place among the ones read. Its move carries the
+            // whole row, so it goes in where the Mac put it; reading the whole list again for it
+            // took as long as the list is.
+            if delta.kind == .workspaceMoved, let entity = delta.entity.flatMap(Self.object) {
+                let row = Row(entity)
+                guard rowIndex(key: row.key) == nil else { throw ProjectionError.needsSnapshot }
+                rows.insert(row, at: min(max(delta.index ?? rows.count, 0), rows.count))
+                raw.set(entity, for: row.key)
+                setMetadata(Self.metadata(for: entity), for: row.key)
+                rebuildRowIndexes()
+                return (Set([row.key]), true)
+            }
             throw ProjectionError.needsSnapshot
         }
         let oldID = try rowID(at: index)

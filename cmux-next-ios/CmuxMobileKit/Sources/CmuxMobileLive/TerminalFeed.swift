@@ -219,7 +219,7 @@ public final class TerminalFeed {
         }
         self.tree = tree
         var resumed: Set<Int> = []
-        for workspace in tree.workspaces + tree.homeWorkspaces where changedWorkspaceIDs?.contains(workspace.id) ?? true {
+        Self.each(tree, in: changedWorkspaceIDs) { workspace in
             for tab in workspace.tabs where tab.kind == .terminal {
                 guard let surface = tree.surfaces[tab.id] else { continue }
                 if let harness = tab.harness { harnesses[surface] = harness }
@@ -549,13 +549,22 @@ public final class TerminalFeed {
 
     static func places(_ tree: DaemonTree, workspaceIDs: Set<String>? = nil) -> [Int: Place] {
         var places: [Int: Place] = [:]
-        // The Mac's home workspace too: an agent there still reaches the Feed.
-        for workspace in tree.workspaces + tree.homeWorkspaces where workspaceIDs?.contains(workspace.id) ?? true {
+        each(tree, in: workspaceIDs) { workspace in
             for tab in workspace.tabs {
                 if let surface = tree.surfaces[tab.id] { places[surface] = Place(workspace: workspace, tab: tab) }
             }
         }
         return places
+    }
+
+    /// The tree's workspaces, then the Mac's home workspaces (an agent there still reaches the
+    /// Feed), or only those in `ids`, each read where it is. The two lists joined into one was a
+    /// copy of every workspace of the Mac, made twice for each frame an agent reported in: a
+    /// tenth of the main thread with a 10,000-workspace Mac at work.
+    static func each(_ tree: DaemonTree, in ids: Set<String>?, _ body: (Workspace) -> Void) {
+        for list in [tree.workspaces, tree.homeWorkspaces] {
+            for index in list.indices where ids?.contains(list[index].id) ?? true { body(list[index]) }
+        }
     }
 
     static func item(_ entry: Entry, id: String, harness: String, workspace: Workspace, tab: WorkspaceTab,

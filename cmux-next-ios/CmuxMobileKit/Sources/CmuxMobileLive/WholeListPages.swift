@@ -19,6 +19,18 @@ extension WorkspaceSync {
     /// Reads again from the first page when the workspaces changed while the pages were read
     /// (a page past a moved row may repeat or skip one), at most this many times.
     nonisolated static let wholeListAttempts = 3
+    /// A read of more pages than this is not started again when the workspaces changed under
+    /// it. Reading again is cheap for a short list and likely to find it still. A long list on
+    /// a busy Mac changes during every read of it: 10,000 workspaces took 16 s to read, changed
+    /// each time, and were read three times over before the list went live (48 s; 2026-12-05).
+    /// The pages of such a read are joined as they came, with the rows around each change read
+    /// again (`wholeListBridgeRows`), and the changes themselves reach the caller as the events
+    /// it received while the pages were read (`WorkspaceSync` replays them over the joined tree).
+    nonisolated static let wholeListRestartPages = 16
+    /// When the workspaces changed between two pages, the rows just before the place the pages
+    /// meet are read again, at least this many: a workspace that closed (or moved away) among
+    /// the pages read pulls the next rows back across that place, where no page would read them.
+    nonisolated static let wholeListBridgeRows = 8
     /// A runaway bound: a tree of 64 KiB pages this many long is past any real Mac.
     nonisolated static let wholeListMaxPages = 4096
 
@@ -74,6 +86,13 @@ extension WorkspaceSync {
                     try check(reply)
                     throw DaemonReplyError(message: "list-workspaces page is not a page", code: nil)
                 }
+                if let before = last.workspaceRevision, let now = page.workspaceRevision, now != before {
+                    // Each change moves a row by one place at most (a group's move, by its rows).
+                    let reach = min(next, max(wholeListBridgeRows, abs(now - before) * 2))
+                    let bridge = try await request(JSONSerialization.data(withJSONObject: ["limit": reach, "after": next - reach]))
+                    // Before this page's rows, where they are in the Mac's order; rows read already stay where they were (`joined`).
+                    if let bridge = Page(bridge) { rows += bridge.workspaces }
+                }
                 rows += page.workspaces
                 if page.pageTreeRevision != revision { revision = nil }
                 last = page
@@ -84,8 +103,8 @@ extension WorkspaceSync {
                     await firstRows(start.joined(rows))
                 }
             }
-            if last.registryID != start.registryID || last.generation != start.generation
-                || last.workspaceRevision != start.workspaceRevision {
+            let replaced = last.registryID != start.registryID || last.generation != start.generation
+            if replaced || (last.workspaceRevision != start.workspaceRevision && count <= wholeListRestartPages) {
                 guard attempt >= wholeListAttempts else { continue }
             }
             // The daemon reads the revision before it reads a page's rows: pages that all name one

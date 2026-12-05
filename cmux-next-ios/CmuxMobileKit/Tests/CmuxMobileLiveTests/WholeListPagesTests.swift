@@ -144,6 +144,78 @@ import Testing
         #expect(daemon.requests.filter { $0["after"] == nil }.count == 2)
     }
 
+    /// A daemon that pages an explicit order of workspaces, each page read from the order as it is
+    /// then (the real daemon keeps nothing between two pages).
+    final class OrderedDaemon: @unchecked Sendable {
+        var order: [Int]
+        let perPage: Int
+        var revision = 7
+        var requests: [[String: Any]] = []
+        /// Runs before each page past the first is answered.
+        var beforePage: ((OrderedDaemon, Int) -> Void)?
+
+        init(count: Int, perPage: Int) {
+            order = Array(0..<count)
+            self.perPage = perPage
+        }
+
+        func answer(_ json: Data) -> Data {
+            let params = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+            requests.append(params)
+            let after = params["after"] as? Int ?? 0
+            if after > 0 { beforePage?(self, after) }
+            let end = min(order.count, after + min(params["limit"] as? Int ?? perPage, perPage))
+            var data: [String: Any] = ["registry_id": "reg", "generation": "gen", "workspace_revision": revision, "groups": [] as [Any],
+                                       "total": order.count,
+                                       "workspaces": order[min(after, end)..<end].map { ["id": $0, "key": "k\($0)", "name": "ws \($0)", "screens": [] as [Any]] }]
+            if end < order.count { data["next"] = end }
+            return FakeDaemon.line(data)
+        }
+    }
+
+    /// A long list whose workspaces change while its pages are read is read once, not again from
+    /// the start: a busy Mac's list changes during every read of it, and 10,000 workspaces were
+    /// read three times over (48 s) before the list went live. The workspace that closed pulled
+    /// the next row back across the place two pages meet; the rows before that place are read
+    /// again, so no workspace is left out.
+    @Test func aLongReadAcrossAChangeIsReadOnceAndLeavesNoWorkspaceOut() async throws {
+        let daemon = OrderedDaemon(count: 400, perPage: 10)
+        var changed = false
+        daemon.beforePage = { daemon, after in
+            guard !changed, after == 200 else { return }
+            changed = true
+            // A workspace among the pages read closes: every later row is one place earlier,
+            // and k200 is now the last row of a page the read is past.
+            daemon.order.removeAll { $0 == 5 }
+            daemon.revision += 1
+        }
+        let reply = try await WorkspaceSync.wholeList(params: Self.json([:]), pages: true) { daemon.answer($0) }
+        let keys = Self.rows(reply).compactMap { $0["key"] as? String }
+        #expect(daemon.requests.filter { $0["after"] == nil }.count == 1, "the read started again")
+        #expect(keys.contains("k200"), "the row pulled back across the pages' meeting place was left out")
+        #expect(Set(keys).count == keys.count)
+        // Every workspace of the Mac, and the one that closed (the caller's events take it out).
+        #expect(Set(keys) == Set((0..<400).map { "k\($0)" }))
+        // In the Mac's order where the pages met.
+        let at = try #require(keys.firstIndex(of: "k200"))
+        #expect(keys[at - 1] == "k199" && keys[at + 1] == "k201")
+    }
+
+    /// A short list still reads again: it costs little, and the second read is likely clean.
+    @Test func aShortReadAcrossAChangeStillStartsAgain() async throws {
+        let daemon = OrderedDaemon(count: 40, perPage: 10)
+        var changed = false
+        daemon.beforePage = { daemon, after in
+            guard !changed, after == 20 else { return }
+            changed = true
+            daemon.order.removeAll { $0 == 5 }
+            daemon.revision += 1
+        }
+        let reply = try await WorkspaceSync.wholeList(params: Self.json([:]), pages: true) { daemon.answer($0) }
+        #expect(daemon.requests.filter { $0["after"] == nil }.count == 2)
+        #expect(Self.rows(reply).compactMap { $0["key"] as? String } == (0..<40).filter { $0 != 5 }.map { "k\($0)" })
+    }
+
     @Test func aPageThatDoesNotAdvanceFails() async throws {
         let stuck = FakeDaemon.line(["workspaces": [["key": "a"]], "next": 0, "total": 2])
         await #expect(throws: DaemonReplyError.self) {
