@@ -95,17 +95,20 @@ final class DropHighlightView: NSView {
         self.cornerRadius = cornerRadius
         refused = false
         if !isShowing {
+            let wasVisible = !isHidden && targetSpring.alpha.value > 0.001
             isShowing = true
             isHidden = false
-            let start: CGRect
-            if renderer.style == .morph {
-                start = DropOverlayGeometry.morphStart(pointer: pointer, width: CGFloat(DropOverlayTunables.morphStartWidth.value))
-            } else {
-                let share = CGFloat(DropOverlayTunables.appearInset.value)
-                start = target.insetBy(dx: target.width * share, dy: target.height * share)
+            if !wasVisible {
+                let start: CGRect
+                if renderer.style == .morph {
+                    start = DropOverlayGeometry.morphStart(pointer: pointer, width: CGFloat(DropOverlayTunables.morphStartWidth.value))
+                } else {
+                    let share = CGFloat(DropOverlayTunables.appearInset.value)
+                    start = target.insetBy(dx: target.width * share, dy: target.height * share)
+                }
+                targetSpring = AnimatedFrame(start, alpha: animated ? 0 : 1)
+                regionSpring = AnimatedFrame(region == target ? start : region)
             }
-            targetSpring = AnimatedFrame(start, alpha: animated ? 0 : 1)
-            regionSpring = AnimatedFrame(region == target ? start : region)
             // Theme changes and tunable changes re-apply colors on their own;
             // a new drag re-reads them once.
             renderer.applyTheme()

@@ -78,6 +78,33 @@ final class AgentChatGalleryUITests: XCTestCase {
         }
     }
 
+    /// acpmux's notes in the transcript (compaction, failover, policy, host line; `notice-*`) and the
+    /// retry line (`retrying*`), light and dark, default and largest text: the side-by-side with the
+    /// Mac's `agent-pane.compaction-note` and `agent-pane.turn-retry` captures. Screens only.
+    @MainActor
+    func testNotices() {
+        let ids = scenarioIDs().filter { $0.hasPrefix("notice-") || $0.hasPrefix("retrying") }
+        XCTAssertFalse(ids.isEmpty, "the gallery lists the notice scenarios")
+        for size in ["default", "ax5"] {
+            for look in ["light", "dark"] {
+                XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+                for id in ids { capture(id, size: size, look: look) }
+            }
+        }
+    }
+
+    /// A long prompt folded on twenty lines with Show more, opened by a tap, and opened from the
+    /// start (`PromptFold`), light and dark, default and largest text. Screens only.
+    @MainActor
+    func testPromptFold() {
+        for size in ["default", "ax5"] {
+            for look in ["light", "dark"] {
+                XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+                for id in ["user-pasted-log", "user-pasted-log-open", "user-long"] { capture(id, size: size, look: look) }
+            }
+        }
+    }
+
     /// The animated states, for the recording (`video`): when each starts and ends (Unix seconds, the
     /// simulator shares the host's clock) goes into the `chatgallery-motion-times` attachment, so the
     /// run's video is cut per state.
@@ -153,6 +180,24 @@ final class AgentChatGalleryUITests: XCTestCase {
                     harness.tap()
                     Thread.sleep(forTimeInterval: 0.9)
                     shot(app, "chatgallery__composer-model-list__\(size)__\(look)")
+                }
+            }
+        }
+        if id == "user-pasted-log" {
+            // Show more opens the prompt in place; Show less folds it again.
+            scrollUp(app, swipes: 3)
+            shot(app, "chatgallery__user-pasted-log-top__\(size)__\(look)")
+            let more = app.buttons["Show more"].firstMatch
+            if more.waitForExistence(timeout: 3), more.isHittable {
+                more.tap()
+                Thread.sleep(forTimeInterval: 1.0)
+                shot(app, "chatgallery__user-pasted-log-tapped__\(size)__\(look)")
+                let less = app.buttons["Show less"].firstMatch
+                if less.waitForExistence(timeout: 2) {
+                    if !less.isHittable { app.swipeUp() }
+                    if less.isHittable { less.tap() }
+                    Thread.sleep(forTimeInterval: 1.0)
+                    shot(app, "chatgallery__user-pasted-log-refolded__\(size)__\(look)")
                 }
             }
         }

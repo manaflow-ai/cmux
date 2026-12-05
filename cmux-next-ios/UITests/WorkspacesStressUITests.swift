@@ -30,6 +30,16 @@ import XCTest
 /// own animations, a finger landing dropped the list's animation, or a change mid-animation stacked
 /// it out of step with the cells', and the row being read was drawn up to 57 pt from its place
 /// (2026-12-04, the P1b diag runs); the live list now animates only the rows that move on screen.
+///
+/// `testAzizPace` and `testAzizPaceLive` fling the list as Aziz does (his screen recording of
+/// 2026-12-03 20:47): bursts of 3 to 6 flings about 0.3 s apart (3-4 a second), with the list
+/// moving at a median 2,100 pt/s and peaks of 4,000-7,500 pt/s, down into the list and back up,
+/// over 545 workspaces under a busy Mac (40 working agents). XCUITest's own swipes wait for the app
+/// to be idle between gestures, which a busy list never is (about one fling every 3 s), so each
+/// fling is a synthesized touch (`AzizFlings`) played at its own time. The app's watch counts the
+/// pace it saw (flings a second, the list's and the finger's speeds), the frames it missed while the
+/// list moved (`ListFramePace`: hitch ms a second, frozen runs while coasting) and what each long
+/// main-thread turn spent its time on, beside the reader's shifts.
 final class WorkspacesStressUITests: XCTestCase {
     override func setUp() {
         // Every case is measured and recorded, also after an assertion fails.
@@ -51,6 +61,8 @@ final class WorkspacesStressUITests: XCTestCase {
     @MainActor func testAwayAndBack() { awayAndBack() }
     @MainActor func testAwayAndBackLive() { awayAndBack(live: true) }
     @MainActor func testLandingsLive() { landings(live: true) }
+    @MainActor func testAzizPace() { azizPace(live: false) }
+    @MainActor func testAzizPaceLive() { azizPace(live: true) }
 
     enum Speed: String {
         case slow, medium, fast
@@ -62,6 +74,14 @@ final class WorkspacesStressUITests: XCTestCase {
         var samples = 0, dragged = 0, shifted = 0, above = 0
         var maxShift: Double = 0
         let raw: String
+
+        /// A count of the frame pace (`flings`, `liftMax`, ...), 0 when absent.
+        func value(_ key: String) -> Double {
+            for part in raw.split(separator: " ") where part.hasPrefix(key + "=") {
+                return Double(part.dropFirst(key.count + 1)) ?? 0
+            }
+            return 0
+        }
 
         init(_ label: String) {
             raw = label
@@ -182,6 +202,59 @@ final class WorkspacesStressUITests: XCTestCase {
         }
     }
 
+    /// Aziz's flings (`AzizFlings.session`, twice) over a busy Mac, then a resting finger and rest:
+    /// the driver for the recording and the app's own counts, nothing asserted. The watch is read only
+    /// between phases (each read is an accessibility query on the app's main thread).
+    @MainActor
+    private func azizPace(live: Bool) {
+        let (app, list, watch) = launch(agents: 40, rows: 545, titleHz: 2, addSeconds: 1, live: live)
+        defer { app.terminate() }
+        let name = "WSSTRESS-aziz-pace" + (live ? "-live" : "")
+        Thread.sleep(forTimeInterval: 3)
+        let frame = list.frame
+        // The first way of sending touches whose burst the list sees as three flings that move it.
+        var strategy: AzizFlings.Strategy?
+        var tried: [String] = []
+        for candidate in [AzizFlings.Strategy.manyPaths, .eachFling, .onePath] {
+            let before = read(watch)
+            let trial = AzizFlings.play([AzizFlings.calibration], in: frame, strategy: candidate)
+            Thread.sleep(forTimeInterval: 1.5)
+            let after = read(watch)
+            let flings = after.value("flings") - before.value("flings")
+            let lift = after.value("liftMax")
+            tried.append("\(candidate.rawValue):flings\(Int(flings)),liftMax\(Int(lift)),movingS\(after.value("movingS"))")
+            if trial != nil, flings >= 3, lift > max(800, before.value("liftMax")) {
+                strategy = candidate
+                break
+            }
+        }
+        let before = read(watch)
+        let driven = AzizFlings.play(AzizFlings.session + AzizFlings.session, in: frame, strategy: strategy ?? .eachFling)
+        // The last fling's coast.
+        Thread.sleep(forTimeInterval: 2)
+        if driven == nil {
+            // No synthesized touches on this Xcode: XCUITest's swipes, at its own pace.
+            for _ in 0..<6 { list.swipeUp(velocity: .fast) }
+            for _ in 0..<3 { list.swipeDown(velocity: .fast) }
+        }
+        let moving = read(watch)
+        edgeShot(app, "\(name)-after-flings")
+        let hold = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        hold.press(forDuration: 0.05, thenDragTo: hold.withOffset(CGVector(dx: 0, dy: -24)), withVelocity: .slow,
+                   thenHoldForDuration: 4)
+        let held = read(watch)
+        Thread.sleep(forTimeInterval: 8)
+        let reading = read(watch)
+        edgeShot(app, "\(name)-rested")
+        let listCounts = (list.value as? String) ?? ""
+        let line = "{\"case\":\"aziz-pace\",\"live\":\(live),\"driver\":\"\(driven?.summary ?? "swipes")\",\"calibration\":\"\(tried.joined(separator: " "))\","
+            + "\"samples\":\(reading.samples),\"dragged\":\(reading.dragged),\"shifted\":\(reading.shifted),\"maxShift\":\(reading.maxShift),"
+            + "\"above\":\(reading.above),\"before\":\"\(before.raw)\",\"afterFlings\":\"\(moving.raw)\",\"afterHold\":\"\(held.raw)\","
+            + "\"raw\":\"\(reading.raw)\",\"list\":\"\(listCounts)\"}"
+        edgeNote(line, name)
+        print("WORKSPACES \(name) \(line)")
+    }
+
     /// Deep in the list, a finger lands again and again (`testLandingsLive`).
     @MainActor
     private func landings(live: Bool) {
@@ -259,5 +332,210 @@ final class WorkspacesStressUITests: XCTestCase {
         XCTAssertGreaterThan(reading.samples, deep.samples, "\(name): the watch measured nothing after coming back (\(reading.raw))")
         XCTAssertLessThanOrEqual(reading.maxShift, 0.5,
                                  "\(name): the row being read moved \(reading.maxShift) pt with no finger on the list (\(reading.shifted) frames; \(reading.raw))")
+    }
+}
+
+/// Aziz's flings as synthesized touches (XCTest's `XCSynthesizedEventRecord` and
+/// `XCPointerEventPath`, the event records its own gestures are made of; WebDriverAgent drives them
+/// the same way), each played at its own time with no wait for an idle app between them. Each fling:
+/// a touch lands, moves 220 pt in a straight line at its speed (a point every 1/120 s) and lifts at
+/// once, which leaves the list coasting at about that speed.
+@MainActor
+enum AzizFlings {
+    struct Burst {
+        /// Deeper into the list (the finger moves up), else back toward its top.
+        var deeper: Bool
+        /// Seconds from one fling's touch to the next.
+        var every: Double
+        /// Each fling's finger speed (pt/s).
+        var speeds: [Double]
+        /// Seconds after the burst's last fling before the next burst.
+        var pause: Double
+    }
+
+    /// His recording's bursts, in its order (flow2.json, gesture.py): 3 down, 6 down, 4 up,
+    /// 3 up, 5 down, 3 up; 0.29-0.33 s between flings, 0.7-2.2 s between bursts. Finger speeds
+    /// from 1,800 to 4,800 pt/s; a fling on a list still coasting the same way adds to its speed,
+    /// which is how the list reached 4,000-7,500 pt/s in his hand.
+    /// One burst to find how touches reach the list (`WorkspacesStressUITests.azizPace`).
+    static let calibration = Burst(deeper: true, every: 0.3, speeds: [2400, 3000, 3600], pause: 0.5)
+
+    static let session: [Burst] = [
+        Burst(deeper: true, every: 0.33, speeds: [2100, 2600, 3200], pause: 1.0),
+        Burst(deeper: true, every: 0.30, speeds: [1800, 2400, 3000, 3600, 4200, 4800], pause: 0.7),
+        Burst(deeper: false, every: 0.30, speeds: [2100, 3000, 3600, 4200], pause: 2.2),
+        Burst(deeper: false, every: 0.29, speeds: [2400, 3600, 4000], pause: 1.2),
+        Burst(deeper: true, every: 0.32, speeds: [2100, 2700, 3300, 3900, 4500], pause: 0.9),
+        Burst(deeper: false, every: 0.30, speeds: [2400, 3300, 4200], pause: 1.5),
+    ]
+
+    /// How the touches go to XCTest: one record per burst with one touch path that lands and lifts
+    /// again for each fling (`onePath`), one record per burst with a path per fling (`manyPaths`),
+    /// or one record per fling (`eachFling`: each waits for the one before, so bursts run slower).
+    /// Every record starts its first touch `lead` seconds in: a touch due as the record starts came
+    /// all at once (the 2026-12-05 run: 48 pans began, none moved the list).
+    enum Strategy: String, CaseIterable {
+        case onePath, manyPaths, eachFling
+    }
+
+    static let lead = 0.25
+
+    /// What `play` did: the flings it played of those asked, its length, and how late the latest
+    /// burst began against its time (a slow synthesize call delays the next).
+    struct Played {
+        var strategy: Strategy
+        var flings: Int
+        var asked: Int
+        var seconds: Double
+        var lateMax: Double
+        var summary: String {
+            String(format: "strategy=%@ played=%d/%d seconds=%.1f lateMax=%.2f", strategy.rawValue, flings, asked, seconds, lateMax)
+        }
+    }
+
+    /// Plays `bursts` in the list's `frame` (screen points) with `strategy`, each burst at its
+    /// time; nil when this XCTest has no synthesized event records.
+    static func play(_ bursts: [Burst], in frame: CGRect, strategy: Strategy) -> Played? {
+        guard let kit = Kit() else { return nil }
+        let started = Date()
+        var played = Played(strategy: strategy, flings: 0, asked: bursts.reduce(0) { $0 + $1.speeds.count }, seconds: 0, lateMax: 0)
+        var at = 0.3
+        for burst in bursts {
+            let flings = burst.speeds.map { speed in Fling(burst: burst, speed: speed, frame: frame) }
+            let wait = at - lead - Date().timeIntervalSince(started)
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            played.lateMax = max(played.lateMax, -wait)
+            switch strategy {
+            case .onePath:
+                guard let record = kit.record(), let path = kit.path(at: flings[0].start, offset: lead) else { return nil }
+                for (index, fling) in flings.enumerated() {
+                    let begins = lead + Double(index) * burst.every
+                    if index > 0 {
+                        kit.move(path, to: fling.start, at: begins - 0.02)
+                        kit.press(path, at: begins)
+                    }
+                    kit.stroke(path, fling, from: begins)
+                }
+                kit.add(path, to: record)
+                if kit.synthesize(record) { played.flings += flings.count }
+            case .manyPaths:
+                guard let record = kit.record() else { return nil }
+                for (index, fling) in flings.enumerated() {
+                    let begins = lead + Double(index) * burst.every
+                    guard let path = kit.path(at: fling.start, offset: begins) else { return nil }
+                    kit.stroke(path, fling, from: begins)
+                    kit.add(path, to: record)
+                }
+                if kit.synthesize(record) { played.flings += flings.count }
+            case .eachFling:
+                for fling in flings {
+                    guard let record = kit.record(), let path = kit.path(at: fling.start, offset: lead) else { return nil }
+                    kit.stroke(path, fling, from: lead)
+                    kit.add(path, to: record)
+                    if kit.synthesize(record) { played.flings += 1 }
+                }
+            }
+            at += Double(flings.count - 1) * burst.every + burst.pause
+        }
+        played.seconds = Date().timeIntervalSince(started)
+        return played
+    }
+
+    /// One fling's line: from `start`, 220 pt up (deeper into the list) or down, at `speed`.
+    struct Fling {
+        var start: CGPoint
+        var end: CGPoint
+        var duration: Double
+
+        init(burst: Burst, speed: Double, frame: CGRect) {
+            let stroke: CGFloat = 220
+            start = CGPoint(x: frame.midX, y: frame.minY + frame.height * (burst.deeper ? 0.72 : 0.30))
+            end = CGPoint(x: start.x, y: start.y + (burst.deeper ? -stroke : stroke))
+            duration = Double(stroke) / speed
+        }
+    }
+
+    /// XCTest's event record and touch path classes, through the runtime (not in its public headers).
+    @MainActor
+    struct Kit {
+        let recordClass: AnyClass
+        let pathClass: AnyClass
+        typealias Add = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+        typealias Offset = @convention(c) (AnyObject, Selector, Double) -> Void
+        typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
+        typealias Synthesize = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer?) -> ObjCBool
+        let addIMP: IMP, moveIMP: IMP, liftIMP: IMP, pressIMP: IMP, synthesizeIMP: IMP
+
+        init?() {
+            guard let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
+                  let pathClass = NSClassFromString("XCPointerEventPath"),
+                  let addIMP = class_getMethodImplementation(recordClass, NSSelectorFromString("addPointerEventPath:")),
+                  let moveIMP = class_getMethodImplementation(pathClass, NSSelectorFromString("moveToPoint:atOffset:")),
+                  let liftIMP = class_getMethodImplementation(pathClass, NSSelectorFromString("liftUpAtOffset:")),
+                  let pressIMP = class_getMethodImplementation(pathClass, NSSelectorFromString("pressDownAtOffset:")),
+                  let synthesizeIMP = class_getMethodImplementation(recordClass, NSSelectorFromString("synthesizeWithError:"))
+            else { return nil }
+            self.recordClass = recordClass
+            self.pathClass = pathClass
+            self.addIMP = addIMP
+            self.moveIMP = moveIMP
+            self.liftIMP = liftIMP
+            self.pressIMP = pressIMP
+            self.synthesizeIMP = synthesizeIMP
+        }
+
+        func record() -> AnyObject? {
+            AzizFlings.make(recordClass, "initWithName:interfaceOrientation:") { imp, object, selector in
+                typealias Init = @convention(c) (AnyObject, Selector, NSString, Int) -> AnyObject?
+                return unsafeBitCast(imp, to: Init.self)(object, selector, "aziz-pace" as NSString, 1)
+            }
+        }
+
+        func path(at point: CGPoint, offset: Double) -> AnyObject? {
+            AzizFlings.make(pathClass, "initForTouchAtPoint:offset:") { imp, object, selector in
+                typealias Init = @convention(c) (AnyObject, Selector, CGPoint, Double) -> AnyObject?
+                return unsafeBitCast(imp, to: Init.self)(object, selector, point, offset)
+            }
+        }
+
+        func move(_ path: AnyObject, to point: CGPoint, at offset: Double) {
+            unsafeBitCast(moveIMP, to: Move.self)(path, NSSelectorFromString("moveToPoint:atOffset:"), point, offset)
+        }
+
+        func press(_ path: AnyObject, at offset: Double) {
+            unsafeBitCast(pressIMP, to: Offset.self)(path, NSSelectorFromString("pressDownAtOffset:"), offset)
+        }
+
+        /// The fling's moves, a point every 1/120 s from `begins`, and the lift at its end.
+        func stroke(_ path: AnyObject, _ fling: Fling, from begins: Double) {
+            let steps = max(4, Int((fling.duration * 120).rounded(.up)))
+            for step in 1...steps {
+                let t = Double(step) / Double(steps)
+                let point = CGPoint(x: fling.start.x, y: fling.start.y + (fling.end.y - fling.start.y) * t)
+                move(path, to: point, at: begins + fling.duration * t)
+            }
+            unsafeBitCast(liftIMP, to: Offset.self)(path, NSSelectorFromString("liftUpAtOffset:"), begins + fling.duration)
+        }
+
+        func add(_ path: AnyObject, to record: AnyObject) {
+            unsafeBitCast(addIMP, to: Add.self)(record, NSSelectorFromString("addPointerEventPath:"), path)
+        }
+
+        func synthesize(_ record: AnyObject) -> Bool {
+            unsafeBitCast(synthesizeIMP, to: Synthesize.self)(record, NSSelectorFromString("synthesizeWithError:"), nil).boolValue
+        }
+    }
+
+    /// `[[cls alloc] <initializer>...]` through the runtime (the classes are XCTest's own, not in
+    /// its public headers).
+    fileprivate static func make(_ cls: AnyClass, _ initializer: String,
+                             _ call: (IMP, AnyObject, Selector) -> AnyObject?) -> AnyObject? {
+        let alloc = NSSelectorFromString("alloc")
+        let initSelector = NSSelectorFromString(initializer)
+        guard let method = class_getClassMethod(cls, alloc), let initIMP = class_getMethodImplementation(cls, initSelector),
+              class_respondsToSelector(cls, initSelector) else { return nil }
+        typealias Alloc = @convention(c) (AnyClass, Selector) -> AnyObject?
+        guard let object = unsafeBitCast(method_getImplementation(method), to: Alloc.self)(cls, alloc) else { return nil }
+        return call(initIMP, object, initSelector)
     }
 }
