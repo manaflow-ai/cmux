@@ -211,7 +211,9 @@ def judge_leg_set(pair_rows: list[dict], hold_rows: list[dict], meta: dict) -> d
 
     redials = [r for r in hold_rows if r.get("event") == "redial" and int(r.get("epoch_ms") or 0) >= restart_ms]
     after = [r for r in hold_rows if r.get("event") == "probe" and int(r.get("epoch_ms") or 0) > restart_ms]
-    if not restart_ms:
+    if meta.get("reconnect") == "n/a":
+        v["reconnect"] = "n/a this phone build's dial has no hold mode"
+    elif not restart_ms:
         v["reconnect"] = "FAIL the Mac host was never restarted"
     elif not redials:
         v["reconnect"] = "FAIL no redial after the Mac host restarted"

@@ -65,6 +65,11 @@ class Verdict(unittest.TestCase):
     def test_short_echo_fails_stream(self):
         self.assertTrue(self.legs(pair_rows=[pair("webrtc", echo_bytes=10), pair("wireguard")])["stream"].startswith("FAIL"))
 
+    def test_reconnect_is_na_for_a_build_without_hold_mode(self):
+        # 2026-12-05: phones shipped from the 11-22 tree (#73277) have no --hold-seconds; the cell is n/a, not FAIL.
+        v = self.legs(hold_rows=[], meta={**META, "restart_epoch_ms": 0, "reconnect": "n/a"})
+        self.assertTrue(v["reconnect"].startswith("n/a"))
+
     def test_reconnect_needs_restart_redial_and_probe_after(self):
         self.assertTrue(self.legs(meta={**META, "restart_epoch_ms": 0})["reconnect"].startswith("FAIL"))
         no_redial = [r for r in GOOD_HOLD if r["event"] != "redial"]
