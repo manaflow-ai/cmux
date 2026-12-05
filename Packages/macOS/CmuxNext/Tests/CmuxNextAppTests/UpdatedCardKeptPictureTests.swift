@@ -79,14 +79,14 @@ struct UpdatedCardKeptPictureTests {
         return out
     }
 
-    @Test func theKeptPictureIsTheFirstFrameAndThePageTakesOverWithNoViewChange() async throws {
+    @Test func theKeptPictureIsTheFirstFrameAndThePageTakesOverWithNoViewChange() throws {
         let suite = "UpdatedCardKeptPictureTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let (host, surfaces) = Self.host(defaults)
         let key = try #require(host.pictureKey)
         // Kept by the last run.
-        await host.pictures.save(try Self.picture(Self.size), for: key)
+        host.pictures.save(try Self.picture(Self.size), for: key)
 
         host.layoutSubtreeIfNeeded()
         host.layout()
@@ -106,14 +106,14 @@ struct UpdatedCardKeptPictureTests {
     }
 
     /// Another look (other words, width or appearance) draws no picture: the card waits for its page as before.
-    @Test func aPictureOfAnotherLookIsNotDrawn() async throws {
+    @Test func aPictureOfAnotherLookIsNotDrawn() throws {
         let suite = "UpdatedCardKeptPictureTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let (host, surfaces) = Self.host(defaults)
         var other = try #require(host.pictureKey)
         other.title = "Updated to 0.9.0"
-        await host.pictures.save(try Self.picture(Self.size), for: other)
+        host.pictures.save(try Self.picture(Self.size), for: other)
         host.layout()
         #expect(!host.showsPicture)
         #expect(try #require(surfaces.card).view.alphaValue == 0)

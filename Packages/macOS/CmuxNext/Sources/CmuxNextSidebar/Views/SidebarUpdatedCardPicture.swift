@@ -52,10 +52,15 @@ struct SidebarUpdatedCardPicture {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
-    /// Keeps `image` as the picture of `key`, encoded off the main thread (``CGImage/pngDataOffMain()``): any PNG
-    /// encode can wait seconds on page-ins under memory pressure (hang-watch 3cbda935f7).
-    func save(_ image: CGImage, for key: Key) async {
-        guard let png = await image.pngDataOffMain() else { return }
+    /// Keeps `image` as the picture of `key`, encoded on the calling thread (tests; the card encodes off the main
+    /// thread and keeps the bytes with ``save(png:for:)``).
+    func save(_ image: CGImage, for key: Key) {
+        guard let png = image.pngData() else { return }
+        save(png: png, for: key)
+    }
+
+    /// Keeps `png` (the card's picture, encoded with `CGImage.pngDataOffMain()`) as the picture of `key`.
+    func save(png: Data, for key: Key) {
         defaults.set(["key": key.text, "png": png], forKey: Self.defaultsKey)
     }
 }

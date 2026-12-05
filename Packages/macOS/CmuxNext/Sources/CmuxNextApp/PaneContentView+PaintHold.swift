@@ -5,9 +5,9 @@ import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
 
-/// `AgentPaneView`'s own conformance is in `CmuxNextAgentPane` (`AgentPaneView+PaintHold.swift`); the app's shell
-/// window runs its block after the layout pass there.
-extension ShellWindow: LayoutPassDeferring {}
+/// AgentPaneView's gate is in its own module (AgentPaneView+FirstPaintGated.swift); the shell window runs its blocks
+/// after the layout pass.
+extension ShellWindow: AfterLayoutPassScheduling {}
 
 /// A page tab: transparent until its document paints, like an agent page
 /// (no-flicker audit). Content that is not a page has nothing to wait for.

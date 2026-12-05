@@ -12,7 +12,7 @@ struct AcpmuxRequestIdsTests {
         }
         #expect(forwarded == text)
         #expect(object == nil)
-        // Its method still goes along, unparsed, for the page-wait check (#49908).
+        // The method still goes along, unparsed, for the page-wait check (#49908).
         #expect(method == "session/update")
     }
 

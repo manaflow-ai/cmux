@@ -163,6 +163,7 @@ struct AgentPaneAddAccountTests {
         let reply = await request.reply(in: model, keys: keys)
         let error = try #require(reply["error"] as? [String: Any])
         #expect(error["code"] as? String == "account.failed")
+        // The page shows a refusal's `userMessage` (AgentPaneReply.failure, global.d.ts NativeReply).
         #expect(error["userMessage"] as? String == "too many Claude tokens")
         #expect(keys.deleted == ["keychain:test/claude-token-1"])
     }

@@ -3,8 +3,8 @@ import Testing
 @testable import CmuxNextAgentPane
 
 /// NIGHTLY's install check canary (``AcpmuxInstallCanary``): the hello it sends is the page's own
-/// `initialize`, it passes the relay's real first-frame check, a field the relay does not know is
-/// dropped (cmux#46563, #49717), and the
+/// `initialize`, it passes the relay's real first-frame check, a frame the relay would refuse comes
+/// back refused with the reason a chat sees (cmux#46563's `transport.intent_invalid`), and the
 /// daemon's answer maps to passed, refused or inconclusive.
 @Suite
 struct AcpmuxInstallCanaryTests {
@@ -19,20 +19,18 @@ struct AcpmuxInstallCanaryTests {
         #expect(AcpmuxInstallCanary.relayRefusal() == nil)
     }
 
-    /// The incident's shape (cmux#46563): the very first frame carries a field this relay does not know. The relay
-    /// drops it and the hello goes on (#49717, "relay drops unknown params"), so a page newer than its app keeps its
-    /// chats; it is never refused.
-    @Test func aFieldTheRelayDoesNotKnowIsDroppedAndTheHelloGoes() {
-        let frame = #"{"id":1,"jsonrpc":"2.0","method":"initialize","params":{"newField":true,"_meta":{"acpmux":{"peerRowBatches":true}},"clientCapabilities":{},"clientInfo":{"name":"cmux-react-agent-pane","version":"1"},"protocolVersion":1}}"#
+    /// The incident's shape: a field the relay does not accept refuses the very first frame. An unknown param or
+    /// `_meta.acpmux` opt-in is dropped, not refused, since #49717 and #49480 (a newer page keeps its chat), so the
+    /// field here is a `_meta` that is not an object, a forged shape the params rule still refuses.
+    @Test func aFieldTheRelayDoesNotAcceptIsRefused() {
+        let frame = #"{"id":1,"jsonrpc":"2.0","method":"initialize","params":{"_meta":"forged","clientCapabilities":{},"clientInfo":{"name":"cmux-react-agent-pane","version":"1"},"protocolVersion":1}}"#
         let snapshot = AgentPaneTransport.Snapshot(isFirst: true, localAppToken: nil, socketPath: nil, modeFields: nil,
                                                    sessions: AcpmuxPaneSessions(), options: AcpmuxPermissionOptions())
-        guard case .frame(_, let box) = AgentPaneTransport.checkOne(frame, snapshot) else {
-            Issue.record("the relay refused a hello with a field it does not know")
+        guard case .refuse(.refuse(let error, _, _, _), _) = AgentPaneTransport.checkOne(frame, snapshot) else {
+            Issue.record("the relay took a frame with a field it does not accept")
             return
         }
-        let sent = box.encoded(id: nil) ?? ""
-        #expect(!sent.contains("newField"), "the unknown field is dropped")
-        #expect(sent.contains("\"protocolVersion\":1"))
+        #expect(error.rawValue == "transport.intent_invalid")
     }
 
     @Test func aResultPasses() async throws {

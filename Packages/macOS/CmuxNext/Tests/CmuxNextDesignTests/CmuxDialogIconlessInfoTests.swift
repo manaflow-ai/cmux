@@ -15,8 +15,6 @@ struct CmuxDialogIconlessInfoTests {
         buttons: [CmuxDialogButton(id: "cancel", title: "Cancel", role: .cancel), CmuxDialogButton(id: "add", title: "Add", role: .default)],
         leadsWithIcon: false, info: "Type a host you reach with ssh.")
 
-    /// The card's words are ``ThemedLabel``s (a ``ChromeLabel``, an `NSView` that draws its text), not `NSTextField`s,
-    /// since the native dialog came back (bae93419): a title or line is found as a `ChromeLabel`.
     private static func find<T: NSView>(_ type: T.Type, in view: NSView, where match: (T) -> Bool = { _ in true }) -> T? {
         if let hit = view as? T, match(hit) { return hit }
         for sub in view.subviews {
@@ -39,7 +37,7 @@ struct CmuxDialogIconlessInfoTests {
         let card = CmuxDialogView(dialog: .standalone(Self.spec, activeLook: nil, onPress: { _ in }))
         let circle = Self.find(NSImageView.self, in: card) { $0.identifier?.rawValue == "cmux.dialog.info" }
         #expect(circle?.themedToolTip == "Type a host you reach with ssh.")
-        let lines = Self.find(ChromeLabel.self, in: card) { $0.stringValue == "Type a host you reach with ssh." }
+        let lines = Self.find(NSTextField.self, in: card) { $0.stringValue == "Type a host you reach with ssh." }
         #expect(lines == nil)
     }
 
@@ -48,6 +46,7 @@ struct CmuxDialogIconlessInfoTests {
         let card = CmuxDialogView(dialog: .standalone(Self.spec, activeLook: nil, onPress: { _ in }))
         card.layoutSubtreeIfNeeded()
         let circle = try #require(Self.find(NSImageView.self, in: card) { $0.identifier?.rawValue == "cmux.dialog.info" })
+        // The title is a ThemedLabel (a ChromeLabel, an NSView that draws its text), as every card line is since #41667.
         let title = try #require(Self.find(ChromeLabel.self, in: card) { $0.stringValue == "Add Machine" })
         let c = circle.convert(circle.bounds, to: card), t = title.convert(title.bounds, to: card)
         #expect(c.minX >= t.maxX && c.minX - t.maxX < 16)

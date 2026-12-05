@@ -41,8 +41,8 @@ extension AgentPaneModel {
     /// `experiments.writtenHTMLOpenBeside` on (off by default), an HTML file also opens in a tab as the
     /// rendered page (``AgentPaneFileOpen/opensAsPageOnClick(_:)``): the gesture makes it the person's
     /// click, as `cmux file open` already renders it for an agent.
-    /// The gesture is spent by every open, a refused one too: the person's click was for that request, and a
-    /// refusal that left it would let the page's next `file.open`, one the person never clicked, take it.
+    /// The gesture is spent by every open the page asks for, refused or not: a click whose open was
+    /// refused (a type the tab may not show) cannot be held by the page for a later open it was not for.
     func checkedFileOpen(_ path: String, target: AgentPaneFileTarget) -> Result<URL, AgentPaneTransportError> {
         let clicked = transport.gestures.consume()
         return AgentPaneFileOpen.resolve(path, roots: fileOpenRoots()).flatMap { url in

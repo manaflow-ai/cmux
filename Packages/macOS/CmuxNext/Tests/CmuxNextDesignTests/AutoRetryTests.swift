@@ -22,17 +22,11 @@ struct AutoRetryTests {
         for _ in 0..<50 { await Task.yield() }
     }
 
-    /// Waits until the retry's own sleep is on the clock, ending at `deadline` (from the clock's zero). The notice
-    /// timer sleeps on the same clock, so ``ManualClock/waitForSleeper(within:)`` alone can return before the retry's
-    /// task has read `now`; an advance then moves the retry's deadline by the advance, and it never comes.
-    private static func waitForRetry(_ clock: ManualClock, at deadline: Duration) async throws {
+    /// Returns once `count` timers sleep on `clock` (``ManualClock/waitForSleeper(within:)`` returns at the first).
+    private static func waitForSleepers(_ count: Int, on clock: ManualClock) async throws {
         try await clock.waitForSleeper()
-        var turns = 0
-        while !clock.sleeperDeadlines.contains(where: { $0.offset == deadline }), turns < 1_000 {
-            await Task.yield()
-            turns += 1
-        }
-        #expect(clock.sleeperDeadlines.contains { $0.offset == deadline }, "the retry sleeps until \(deadline)")
+        for _ in 0..<10_000 where clock.sleeperCount < count { await Task.yield() }
+        #expect(clock.sleeperCount >= count, "only \(clock.sleeperCount) of \(count) timers went to sleep")
     }
 
     @Test func aFailureRetriesAfterTheBackoffWithNoButtonAndNoLine() async throws {
@@ -42,12 +36,14 @@ struct AutoRetryTests {
         retry.failed()
         #expect(retry.isFailing)
         #expect(!retry.showsNotice, "nothing shows at first")
-        try await Self.waitForRetry(clock, at: .seconds(1))
+        try await Self.waitForSleepers(2, on: clock) // the retry and the notice
         clock.advance(by: .seconds(1))
         await Self.settle()
         #expect(attempts.count == 1)
         retry.failed()
-        try await Self.waitForRetry(clock, at: .seconds(3))
+        // The retry's new deadline is read when its sleep starts: moving the clock before then moves the deadline too.
+        // The notice timer sleeps on the same clock, so wait for the retry's own sleep (both asleep).
+        try await Self.waitForSleepers(2, on: clock)
         clock.advance(by: .seconds(1))
         await Self.settle()
         #expect(attempts.count == 1, "the second spacing is longer (2 s)")

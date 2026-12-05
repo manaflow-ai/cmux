@@ -4,7 +4,8 @@ import Testing
 
 /// The tab bar's empty-area menu, the strip's or the vertical list's (Leo 2026-10-20, from Edge's
 /// and Chrome's vertical-tab menus): New Tab, Reopen Closed Tab, Bookmark All Tabs, Move All Tabs to
-/// a New Workspace; the vertical tabs rows; Task Manager.
+/// a New Workspace; the vertical tabs rows; Task Manager; then Customize… (#43407 put it on each big
+/// part's right-click menu; the app hides it until Settings turns it on, CustomizeEntryTests).
 @MainActor
 struct TabStripMenuTests {
     @Test func theTabBarMenuListsEdgesAndChromesRowsInOrder() {
@@ -19,7 +20,6 @@ struct TabStripMenuTests {
             "newTab.default", "reopenClosedBrowserPanel", "bookmark.addAllTabs", "pane.moveToNewWorkspace", "—",
             "tabs.verticalTabs.toggle", "tabs.verticalTabs.allWorkspaces", "tabs.verticalTabs.collapse", "tabs.verticalTabs.expandOnHover", "—",
             "palette.openTaskManager", "—",
-            // Customize… ends each big part's menu (#43407).
             "customize.open",
         ])
     }

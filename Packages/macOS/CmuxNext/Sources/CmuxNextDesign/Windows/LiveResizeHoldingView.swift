@@ -36,8 +36,8 @@ open class LiveResizeHoldingView: NSView {
         didSet { heldMask = nil }
     }
 
-    /// Nonisolated, as NSView's own: under the module's main-actor default the implicit one is isolated on the 27 SDK,
-    /// and `WorkspaceContentView`'s nonisolated deinit (cx-t7hu: no isolated hop) then fails to compile there.
+    // Not isolated, so a subclass may declare a `nonisolated deinit` (cx-t7hu). WorkspaceContentView no longer needs one
+    // (its task is an OwnedTask) since #72807's revert of this line broke the NEXT nightly's Release build (run 47262057604).
     nonisolated deinit {}
 
     override open func resize(withOldSuperviewSize oldSize: NSSize) {

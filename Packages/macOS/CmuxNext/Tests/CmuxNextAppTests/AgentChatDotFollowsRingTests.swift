@@ -13,9 +13,10 @@ struct AgentChatDotFollowsRingTests {
     static let session = "s-66105"
     static let host = "install:66105"
 
-    /// The turn store as this Mac's: the chat's host is the store's own, so its records are this Mac's (cd315657).
-    static func store() -> AgentTurnStateStore {
-        let turns = AgentTurnStateStore()
+    /// The turn store of this Mac's acpmux, whose host the chat tabs name: a store reads a tab's
+    /// session as this Mac's only when its host is the store's `localHost` (#46657).
+    static func turns() -> AgentTurnStateStore {
+        let turns = Self.turns()
         turns.localHost = host
         return turns
     }
@@ -30,7 +31,7 @@ struct AgentChatDotFollowsRingTests {
     }
 
     @Test func aDoneTurnWithoutItsNotificationShowsNoDot() {
-        let turns = Self.store()
+        let turns = Self.turns()
         let mapping = StatusMapping(turns: turns, seen: ProgramStatusSeenStore())
         turns.setState(.done, session: Self.session)
         let tab = Self.chatTab(notification: nil)
@@ -41,7 +42,7 @@ struct AgentChatDotFollowsRingTests {
     }
 
     @Test func theRowDotIsTheTabDotAndClearsWithIt() {
-        let turns = Self.store()
+        let turns = Self.turns()
         let mapping = StatusMapping(turns: turns, seen: ProgramStatusSeenStore())
         turns.setState(.done, session: Self.session)
         let unread = Self.chatTab(notification: true)
@@ -53,7 +54,7 @@ struct AgentChatDotFollowsRingTests {
     }
 
     @Test func aChatWhoseNextTurnRunsShowsWorkingNotFinished() {
-        let turns = Self.store()
+        let turns = Self.turns()
         let mapping = StatusMapping(turns: turns, seen: ProgramStatusSeenStore())
         turns.setState(.working, session: Self.session)
         let tab = Self.chatTab(notification: nil)

@@ -1,0 +1,67 @@
+{
+  "envs": [
+    ["light", "none"],
+    ["dark", "none"]
+  ],
+  "shots": [
+    {
+      "name": "chooser-list",
+      "entry": "agent-pane.hybrid-session-info-cloud",
+      "variant": "machine-chooser-list",
+      "width": 420,
+      "height": 340,
+      "deviceScaleFactor": 2,
+      "setup": "document.querySelector('[data-menu=\"Machine\"]').click()",
+      "arms": { "open": "" }
+    },
+    {
+      "name": "chooser-this-mac",
+      "entry": "agent-pane.hybrid-session-info-cloud",
+      "variant": "machine-chooser-this-mac",
+      "width": 420,
+      "height": 340,
+      "deviceScaleFactor": 2,
+      "setup": "document.querySelector('[data-menu=\"Machine\"]').click()",
+      "arms": { "open": "" }
+    },
+    {
+      "name": "chooser-compact",
+      "entry": "agent-pane.hybrid-session-info-cloud",
+      "variant": "machine-chooser-compact",
+      "width": 420,
+      "height": 340,
+      "deviceScaleFactor": 2,
+      "setup": "document.querySelector('[data-menu=\"Machine\"]').click()",
+      "arms": { "open": "" }
+    },
+    {
+      "name": "chooser-on-cloud",
+      "entry": "agent-pane.hybrid-session-info-cloud",
+      "variant": "machine-chooser-on-cloud",
+      "width": 420,
+      "height": 340,
+      "deviceScaleFactor": 2,
+      "setup": "document.querySelector('[data-menu=\"Machine\"]').click()",
+      "arms": { "open": "" }
+    },
+    {
+      "name": "chooser-moving",
+      "entry": "agent-pane.hybrid-session-info-cloud",
+      "variant": "machine-moving",
+      "width": 420,
+      "height": 340,
+      "deviceScaleFactor": 2,
+      "setup": "document.querySelector('[data-menu=\"Machine\"]').click()",
+      "arms": { "open": "" }
+    },
+    {
+      "name": "row-closed",
+      "entry": "agent-pane.hybrid-session-info-cloud",
+      "variant": "machine-chooser-list",
+      "width": 420,
+      "height": 300,
+      "deviceScaleFactor": 2,
+      "arms": { "closed": "" }
+    }
+  ]
+}
