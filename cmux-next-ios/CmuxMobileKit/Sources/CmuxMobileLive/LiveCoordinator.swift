@@ -544,7 +544,7 @@ public final class LiveCoordinator {
                 log.notice("new chat choices from the Mac in \(ms, privacy: .public) ms (kept: \(kept != nil, privacy: .public))")
                 continuation.yield(AgentNewChatChoices(catalog: catalog, harness: harness()))
             } catch {
-                log.error("new chat choices: the Mac did not answer: \(UserFacingError.message(error), privacy: .public)")
+                log.error("new chat choices: the catalog read failed: \(UserFacingError.message(error), privacy: .public)")
                 continuation.yield(nil)
             }
         }
