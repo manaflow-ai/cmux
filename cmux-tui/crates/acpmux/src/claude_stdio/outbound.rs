@@ -535,7 +535,7 @@ impl Translator {
                     && outcome.get("outcome").and_then(Value::as_str) != Some("cancelled")
                     && matches!(selected, "allow_once" | "allow_always");
                 let response = if !allowed {
-                    json!({"behavior": "deny", "message": "The user rejected this action."})
+                    json!({"behavior": "deny", "message": deny_message(result.as_ref())})
                 } else {
                     // allow / allow_always: pass the input back, as the hub
                     // answered it (AskUserQuestion) or else as Claude sent it.
@@ -703,4 +703,38 @@ pub(super) fn initialize_request(suggestions: bool) -> Value {
         request.set("promptSuggestions", json!(true));
     }
     request
+}
+
+/// What Claude is told when a permission is denied: the hub's reason (`_meta.acpmux.message`, an
+/// answer given in chat or an unattended refusal) when it gave one, else that the user rejected it.
+fn deny_message(result: Option<&Value>) -> String {
+    result
+        .and_then(|r| r.pointer("/_meta/acpmux/message"))
+        .and_then(Value::as_str)
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or("The user rejected this action.")
+        .to_owned()
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod deny_message_tests {
+    use super::deny_message;
+    use serde_json::json;
+
+    #[test]
+    fn a_deny_tells_the_hubs_reason_when_it_gave_one() {
+        let why = "The person answered in chat instead of picking an option; their answer follows in their next message.";
+        let result = json!({"outcome": {"outcome": "selected", "optionId": "reject_once"},
+            "_meta": {"acpmux": {"reason": "answered_in_chat", "message": why}}});
+        assert_eq!(deny_message(Some(&result)), why);
+    }
+
+    #[test]
+    fn a_deny_without_a_reason_is_the_users_rejection() {
+        let plain = json!({"outcome": {"outcome": "selected", "optionId": "reject_once"}});
+        assert_eq!(deny_message(Some(&plain)), "The user rejected this action.");
+        assert_eq!(deny_message(None), "The user rejected this action.");
+        let blank = json!({"_meta": {"acpmux": {"message": "  "}}});
+        assert_eq!(deny_message(Some(&blank)), "The user rejected this action.");
+    }
 }

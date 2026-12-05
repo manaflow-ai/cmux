@@ -16,7 +16,9 @@ export function withdrawForTypedReply<T>(
   const sent = question && isPending(question) ? declineReply(question) : undefined;
   if (!sent || !permission) return send();
   client?.markAnsweredInChat(permission.permissionId);
-  return callNative("chat.permission", replyParams(sent))
+  // `inChat`: acpmux tells the agent the person's answer follows in their message, never that they
+  // rejected the step (Leo, 2026-12-05: "ALSO THIS DOESNT WORK").
+  return callNative("chat.permission", { ...replyParams(sent), inChat: true })
     .catch(() => client?.unmarkAnsweredInChat(permission.permissionId))
     .then(send);
 }
