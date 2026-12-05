@@ -21,6 +21,13 @@ struct WorkspaceTabCard: View {
     let insets: EdgeInsets
 
     var body: some View {
+        // The app's tint on the card itself: a card is also drawn outside the app's tabs (the dock's
+        // stills, a dragged card, its long-press preview), where a share glyph drew in the system blue.
+        content.cmuxMobileTint()
+    }
+
+    @ViewBuilder
+    private var content: some View {
         // Its own tab's entry (one card re-runs when its tab changes), and
         // values only: no host or store is made here.
         if tabID == WorkspaceTabsSource.screenSharingTabID {
