@@ -335,7 +335,8 @@ struct AgentChatDestinationActionTests {
         }
     }
 
-    @Test(arguments: ["missing", "build-box", "cloud-machine:vm-paused", "cloud-machine:vm-ready"])
+    // Not "build-box": a reconnecting peer opens its chat, which waits for the link (22b1a284, Leo, 2026-11-24, #55058).
+    @Test(arguments: ["missing", "cloud-machine:vm-paused", "cloud-machine:vm-ready"])
     func unavailableDestinationsNeverCreateALocalFallback(host: String) async throws {
         try await AgentChatActionFixture.withApp { services, _ in
             services.agentTabs.localHost = AgentSessionRef.host(installID: "destination-refusal-fixture")
