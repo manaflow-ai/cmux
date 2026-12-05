@@ -10086,14 +10086,18 @@ def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tupl
     return called_push_check(repo, base, file, name, github)
 
 
-def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now: datetime | None = None) -> str | None:
+def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now: datetime | None = None,
+                  stale: bool = False) -> str | None:
     """For RUN's workflow in BASE_DISPATCH: the state of its base dispatch, starting one when none is running and
     none started within BASE_DISPATCH_EVERY (RUNS: its BASE runs, newest first, as list_base_runs read them). None for
-    any other workflow, base or repo."""
+    any other workflow, base or repo, unless STALE: the base's newest verdict for it is older than the PR's
+    merge-base (before_merge_base), which only a new base run can fix, so any repo's workflow is dispatched on the
+    base tip (cmux-platform#3449 waited 2.3 h on a path-filtered 'backend gateway checks' that main had not run).
+    A workflow without a workflow_dispatch trigger refuses the dispatch, and that reads as the Refused below."""
     file = workflow_file(run)
-    if repo != HOME_REPO or file is None:
+    if file is None or (not stale and repo != HOME_REPO):
         return None
-    if (base, file) not in BASE_DISPATCH:
+    if not stale and (base, file) not in BASE_DISPATCH:
         return None
     dispatched = [found for found in runs if found.get("event") == "workflow_dispatch"]
     if (pending := next((found for found in dispatched if found.get("status") != "completed"), None)) is not None:
@@ -11644,7 +11648,7 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                     except Refused as green_why:
                         why = Refused(f"{why}; green since: {green_why}")
                 if (stale := before_merge_base(repo, base, sha, base_run, github, evidence)) is not None:
-                    dispatch = base_dispatch(repo, base, workflow_info, evidence.runs(workflow), github)
+                    dispatch = base_dispatch(repo, base, workflow_info, evidence.runs(workflow), github, stale=True)
                     raise Refused(f"'{name}' has no {base} verdict at or after this PR's merge-base yet: the newest, "
                                   f"a pass in run {base_run['id']}, {stale}; re-check once a {base} run at or after "
                                   "the merge-base has a verdict for it" + (f": {dispatch}" if dispatch else "")
