@@ -31,7 +31,7 @@ struct Sidebar {
 }
 
 fn sidebar(workspaces: usize, sections: usize, group_size: usize, unplaced: usize) -> Sidebar {
-    assert!((2..=MAX_SECTIONS).contains(&sections));
+    assert!(sections >= 2);
     let mut all = vec![Section::machine(S), Section::pinned()];
     for n in 2..sections {
         let mut section = Section::new(&format!("custom{n}"), SectionKind::Custom, Region::Middle);
@@ -174,6 +174,9 @@ const SHAPES: &[(usize, usize, usize, usize)] = &[
     (2000, 10, 10, 0),
     (2000, 64, 100, 0),
     (5000, 64, 10, 0),
+    // Past the old 64-section / 20,000-item ceilings (removed: Leo, "i dont think this should be a limit").
+    (20000, 64, 10, 0),
+    (100_000, 200, 10, 0),
     (500, 2, 0, 250),
     (2000, 2, 0, 1000),
 ];
@@ -189,7 +192,7 @@ fn scale_bench() {
             "workspaces": workspaces, "sections": sections, "group": group_size,
             "unplaced": unplaced,
         });
-        let runs = if workspaces > 1000 { 40 } else { 200 };
+        let runs = if workspaces > 50_000 { 5 } else if workspaces > 1000 { 40 } else { 200 };
         let request = s.request();
         report("view", &shape, time(runs, || drop(view(&s.doc, &request))));
         let rows = s.rows();
@@ -255,4 +258,27 @@ fn a_drag_start_walks_each_group_tree_once() {
             rows.len()
         );
     }
+}
+
+/// Past the old ceilings (64 sections, 20,000 items) the document takes every
+/// section and item, passes its own check, and a move still works.
+#[test]
+fn a_sidebar_past_the_old_ceilings_is_whole() {
+    let mut s = sidebar(100_000, 200, 10, 0);
+    assert_eq!(s.doc.sections().len(), 200);
+    assert!(s.doc.item_count() >= 100_000);
+    assert!(check::check(&s.doc).is_ok());
+    let rows = s.rows();
+    assert!(rows.len() >= 100_000, "{} rows", rows.len());
+    let item = s.middle_item();
+    let home = s.doc.item(&item).expect("item").section.clone();
+    let away = s.sections.iter().find(|id| **id != home).expect("two sections").clone();
+    let mut mint = mint();
+    apply_in_place(
+        &mut s.doc,
+        &[Op::Move { items: vec![item.clone()], to: Target::end(&away) }],
+        &mut mint,
+    )
+    .expect("a move at 200 sections and 100k items is not refused");
+    assert_eq!(s.doc.item(&item).expect("item").section, away);
 }

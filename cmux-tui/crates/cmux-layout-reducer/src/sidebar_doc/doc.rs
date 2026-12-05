@@ -36,9 +36,12 @@ thread_local! {
 #[derive(Debug, Clone, Default)]
 pub struct Doc {
     pub revision: u64,
-    /// Display order: region, then order key, then id (at most
-    /// [`MAX_SECTIONS`], so a sort per section change is cheap).
+    /// Display order: region, then order key, then id. Sections change rarely
+    /// (a sort per section change), rows are looked up per item.
     sections: Vec<Section>,
+    /// Section id -> its place in `sections`, so a row's section lookup costs
+    /// the same at 5 sections or 500 (rebuilt whenever `sections` changes).
+    section_at: HashMap<SectionId, usize>,
     items: HashMap<ItemId, Item>,
     lists: HashMap<ListKey, BTreeSet<ListEntry>>,
     /// Workspace `(session, workspace id)` -> the items that place it (one
@@ -140,6 +143,7 @@ impl Doc {
         sections.retain(|section| seen.insert(section.id.clone()));
         sort_sections(&mut sections);
         let mut doc = Doc { revision, sections, ..Doc::default() };
+        doc.reindex_sections();
         for item in items {
             if !doc.items.contains_key(&item.id) {
                 doc.replace_item(item);
@@ -158,7 +162,7 @@ impl Doc {
     }
 
     pub fn section(&self, id: &str) -> Option<&Section> {
-        self.sections.iter().find(|section| section.id == id)
+        self.section_at.get(id).map(|&at| &self.sections[at])
     }
 
     pub fn item(&self, id: &str) -> Option<&Item> {
@@ -526,19 +530,27 @@ impl Doc {
 
     /// Store `section` (insert or replace by id); returns the old row.
     pub(crate) fn replace_section(&mut self, section: Section) -> Option<Section> {
-        let old = match self.sections.iter_mut().find(|existing| existing.id == section.id) {
-            Some(existing) => Some(std::mem::replace(existing, section)),
+        let old = match self.section_at.get(&section.id) {
+            Some(&at) => Some(std::mem::replace(&mut self.sections[at], section)),
             None => {
                 self.sections.push(section);
                 None
             }
         };
         sort_sections(&mut self.sections);
+        self.reindex_sections();
         old
     }
 
+    fn reindex_sections(&mut self) {
+        self.section_at =
+            self.sections.iter().enumerate().map(|(at, s)| (s.id.clone(), at)).collect();
+    }
+
     pub(crate) fn remove_section(&mut self, id: &str) -> Option<Section> {
-        let at = self.sections.iter().position(|section| section.id == id)?;
-        Some(self.sections.remove(at))
+        let at = *self.section_at.get(id)?;
+        let removed = self.sections.remove(at);
+        self.reindex_sections();
+        Some(removed)
     }
 }

@@ -9,14 +9,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The most entries a settings list holds, and the most sections the planner
-/// reads.
+/// The most entries a settings list holds. The sidebar document has no limit
+/// on sections or items (Leo: "i dont think this should be a limit"), so the
+/// planner reads every section, node, workspace id and rule it is given.
 const MAX_ENTRIES: usize = 256;
-/// The most nodes per section, workspace ids per node and workspace rules the
-/// planner reads: the document's own item limit, so every sidebar the
-/// document can hold keeps its settings (at 256 every setting was dropped
-/// once one section held 257 workspaces).
-const MAX_NODES: usize = crate::sidebar_doc::model::MAX_ITEMS;
 const MAX_ID: usize = 128;
 const MAX_ORDER: i64 = 1_000_000;
 
@@ -162,13 +158,6 @@ fn config(
 
     let mut workspaces = BTreeMap::new();
     if let Some(entries) = request.workspaces.as_object() {
-        if entries.len() > MAX_NODES {
-            problems.push(Problem {
-                path: "sidebar.workspaces".into(),
-                why: format!("ignored object with more than {MAX_NODES} entries"),
-            });
-            return (hidden, order, workspaces);
-        }
         for (id, value) in entries {
             if !valid_id(id) {
                 // An id past MAX_ID can be a pasted blob: say where, quoting it short.
@@ -243,7 +232,7 @@ fn plan(
     workspaces: &BTreeMap<String, Workspace>,
     problems: &mut Vec<Problem>,
 ) -> Plan {
-    let input_len = input.len().min(MAX_ENTRIES);
+    let input_len = input.len();
     let mut section_for_workspace = BTreeMap::new();
     let mut section_ids = BTreeSet::new();
     let mut section_keys = BTreeSet::new();
@@ -273,7 +262,7 @@ fn plan(
         }
         section_keys.insert(section.id.clone());
         section_keys.extend(section.keys.iter().cloned());
-        for (node_index, node) in section.nodes.iter().take(MAX_NODES).enumerate() {
+        for (node_index, node) in section.nodes.iter().enumerate() {
             if node.kind == "group" {
                 group_ids.entry(section.id.clone()).or_default().insert(node.id.clone());
                 if let Some(name) = &node.name {
@@ -281,7 +270,7 @@ fn plan(
                 }
             }
             for (workspace_index, workspace) in
-                node.workspace_ids.iter().take(MAX_NODES).enumerate()
+                node.workspace_ids.iter().enumerate()
             {
                 if section_for_workspace.contains_key(workspace) {
                     problems.push(Problem {
@@ -336,9 +325,9 @@ fn plan(
     let mut workspace_orders = BTreeMap::new();
     let mut workspace_group_for = BTreeMap::new();
     for section in input.iter().take(input_len) {
-        for node in section.nodes.iter().take(MAX_NODES) {
+        for node in section.nodes.iter() {
             if node.kind == "group" {
-                for workspace in node.workspace_ids.iter().take(MAX_NODES) {
+                for workspace in node.workspace_ids.iter() {
                     workspace_group_for
                         .insert(workspace.clone(), (section.id.clone(), node.id.clone()));
                 }
@@ -418,34 +407,7 @@ fn plan(
 
 pub fn respond(request: &Request) -> Reply {
     let mut problems = Vec::new();
-    let input_too_large = request.input.len() > MAX_ENTRIES
-        || request.input.iter().any(|section| {
-            section.nodes.len() > MAX_NODES
-                || section.nodes.iter().any(|node| node.workspace_ids.len() > MAX_NODES)
-        });
-    if input_too_large {
-        problems.push(Problem {
-            path: "sidebar.input".into(),
-            why: format!(
-                "ignored sidebar document with more than {MAX_ENTRIES} sections or {MAX_NODES} entries per level"
-            ),
-        });
-    }
     let (hidden, order, workspaces) = config(request, &mut problems);
-    if input_too_large {
-        return Reply {
-            hidden,
-            order,
-            workspaces,
-            problems,
-            section_order: Vec::new(),
-            hidden_sections: Vec::new(),
-            hidden_workspaces: Vec::new(),
-            workspace_groups: BTreeMap::new(),
-            workspace_orders: BTreeMap::new(),
-            selection_spared: false,
-        };
-    }
     let plan = plan(
         &request.input,
         request.selected.as_deref(),

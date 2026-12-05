@@ -32,6 +32,4 @@ fn an_unknown_code_is_a_failure_not_a_refusal() {
 fn the_limits_the_text_names_are_the_reducers() {
     assert!(Refusal::InvalidTitle.text().contains(&format!("1 to {MAX_TITLE_CHARS}")));
     assert!(Refusal::Nesting.text().contains(&MAX_GROUP_DEPTH.to_string()));
-    assert!(Refusal::TooMany.text().contains(&MAX_SECTIONS.to_string()));
-    assert!(Refusal::TooMany.text().contains("20,000") && MAX_ITEMS == 20_000);
 }

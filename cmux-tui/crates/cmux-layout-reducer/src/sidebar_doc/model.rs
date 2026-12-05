@@ -66,8 +66,6 @@ pub const MAX_TITLE_CHARS: usize = 80;
 /// walks stay finite and the view's `u8` depth never overflows. The sidebar
 /// stops indenting after a few levels (`SidebarIndent`); nesting goes on.
 pub const MAX_GROUP_DEPTH: usize = 16;
-pub const MAX_SECTIONS: usize = 64;
-pub const MAX_ITEMS: usize = 20_000;
 /// The space between a section's rows or tiles, in points (as the old
 /// layout's `arrangement.gap`).
 pub const GAP_RANGE: std::ops::RangeInclusive<i64> = 0..=32;
@@ -918,7 +916,6 @@ pub enum Refusal {
     NoMachine,
     InvalidTitle,
     InvalidValue,
-    TooMany,
     Pinned,
 }
 
@@ -937,7 +934,6 @@ impl Refusal {
             Refusal::NoMachine => "no_machine",
             Refusal::InvalidTitle => "invalid_title",
             Refusal::InvalidValue => "invalid_value",
-            Refusal::TooMany => "too_many",
             Refusal::Pinned => "pinned",
         }
     }
@@ -951,7 +947,7 @@ impl std::fmt::Display for Refusal {
 
 impl Refusal {
     /// Every refusal, in `as_str` order: the text table's tests walk it.
-    pub const ALL: [Refusal; 14] = [
+    pub const ALL: [Refusal; 13] = [
         Refusal::UnknownSection,
         Refusal::UnknownItem,
         Refusal::DuplicateId,
@@ -964,7 +960,6 @@ impl Refusal {
         Refusal::NoMachine,
         Refusal::InvalidTitle,
         Refusal::InvalidValue,
-        Refusal::TooMany,
         Refusal::Pinned,
     ];
 
@@ -991,7 +986,6 @@ impl Refusal {
             Refusal::NoMachine => "Its machine is no longer in the sidebar.",
             Refusal::InvalidTitle => "A name needs 1 to 80 characters.",
             Refusal::InvalidValue => "The sidebar doesn’t take that setting.",
-            Refusal::TooMany => "The sidebar is full: 64 sections and 20,000 items at most.",
             Refusal::Pinned => {
                 "Pinned workspaces stay pinned. Use Pin or Unpin in the workspace’s menu."
             }

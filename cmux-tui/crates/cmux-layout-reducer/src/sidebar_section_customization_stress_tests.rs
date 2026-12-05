@@ -8,7 +8,9 @@
 //! `cargo test -p cmux-layout-reducer --release sidebar_customization_stress -- --nocapture`.
 
 use super::*;
-use crate::sidebar_doc::model::{MAX_ITEMS, MAX_SECTIONS};
+/// The ceilings the sidebar document had before they were removed.
+const OLD_MAX_SECTIONS: usize = 64;
+const OLD_MAX_ITEMS: usize = 20_000;
 use serde_json::json;
 use std::time::Instant;
 
@@ -159,8 +161,9 @@ fn settings_still_apply_with_a_300_workspace_group_and_300_rules() {
 }
 
 #[test]
-fn a_document_past_the_model_limits_is_still_refused() {
-    // The bound moves to the document's own limits; it does not go away.
+fn a_document_past_the_old_limits_keeps_its_settings() {
+    // There is no document limit (Leo: "i dont think this should be a limit"): one more than
+    // the old 20,000-item ceiling in a single group still applies every setting.
     let request = Request {
         sections: json!({"hidden": ["key_0"]}),
         workspaces: json!({}),
@@ -171,22 +174,22 @@ fn a_document_past_the_model_limits_is_still_refused() {
             nodes: vec![NodeInput {
                 id: "grp".into(),
                 kind: "group".into(),
-                workspace_ids: (0..=MAX_ITEMS).map(|w| format!("ws_{w}")).collect(),
+                workspace_ids: (0..=OLD_MAX_ITEMS).map(|w| format!("ws_{w}")).collect(),
                 name: None,
             }],
         }],
         selected: None,
     };
     let reply = respond(&request);
-    assert!(reply.hidden_sections.is_empty());
-    assert!(reply.problems.iter().any(|problem| problem.path == "sidebar.input"));
+    assert_eq!(reply.hidden_sections, ["sec_0"]);
+    assert!(reply.problems.is_empty(), "{:?}", reply.problems);
 }
 
 #[test]
 fn sidebar_customization_stress() {
     // 1x is a typical sidebar; the rest are the sizes Leo asked to break it at
     // (50+ sections, 500 workspaces) and the document's own ceiling.
-    let sizes = [(8, 50), (50, 500), (MAX_SECTIONS, 5_000), (MAX_SECTIONS, MAX_ITEMS)];
+    let sizes = [(8, 50), (50, 500), (OLD_MAX_SECTIONS, 5_000), (OLD_MAX_SECTIONS, OLD_MAX_ITEMS), (200, 100_000)];
     let mut requests = Vec::new();
     println!("sections | workspaces | p50 us | p95 us | p50 ns/workspace | hidden | regrouped");
     for (sections, workspaces) in sizes {
@@ -311,7 +314,7 @@ fn the_plan_says_when_only_the_selection_keeps_a_row_shown() {
 fn sidebar_customization_stress_a_rule_for_every_workspace() {
     // The heavy end of "tons of customization": every workspace carries a rule (hide, regroup into
     // its section's group by name, or an explicit order), up to the document's ceiling.
-    let sizes = [(8, 50), (50, 500), (MAX_SECTIONS, 5_000), (MAX_SECTIONS, MAX_ITEMS)];
+    let sizes = [(8, 50), (50, 500), (OLD_MAX_SECTIONS, 5_000), (OLD_MAX_SECTIONS, OLD_MAX_ITEMS), (200, 100_000)];
     println!("sections | workspaces = rules | p50 us | p95 us | p50 ns/workspace");
     let mut requests = Vec::new();
     for (sections, workspaces) in sizes {
