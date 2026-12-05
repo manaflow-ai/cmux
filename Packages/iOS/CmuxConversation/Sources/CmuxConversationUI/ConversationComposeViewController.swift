@@ -320,8 +320,7 @@ public final class ConversationComposeViewController: UIViewController {
     /// navigation bar's covers its title. iOS 26 keeps the soft style (not measured there).
     @available(iOS 26.0, *)
     static var edgeStyle: UIScrollEdgeEffect.Style {
-        if #available(iOS 27.0, *) { return .automatic }
-        return .soft
+        return .soft  // scratch: the PR as it was (before proof, not for merge)
     }
 
     /// The native scroll edge effect under the sheet's bars (iOS 26): To: is the list's top edge
