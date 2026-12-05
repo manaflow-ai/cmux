@@ -5,7 +5,10 @@
 //   (`visibility: collapse`) matched the page's open/close class, so a search showed an empty pane;
 // - the groups without a match are not drawn, so they take no space. Regression: the refined look's
 //   group margin outranked the closed group's, so each hidden group left a gap above the matches;
-// - nothing moves: a keystroke's results show at once (no transition runs after a search);
+// - nothing moves: a keystroke's results show at once (no transition runs after a search), and the
+//   key that ends it shows the category page at once. Regression: the sidebar link of the page shown
+//   faded its color out as a search started and back in as it ended (a 120 ms transition), frames of
+//   work for each such key;
 // - a query without a match says so;
 // - a key draws the matching groups and rows near the viewport (and the last match, for End), never
 //   every match: a category or group past the viewport waits as one box as tall as its rows, so the
@@ -68,6 +71,9 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
     await page.goto(`${base}/?mock`);
     await page.addStyleTag({ content: utilities });
     await page.waitForSelector("[data-settings-search]");
+    // The loaded page settles first: a sidebar badge pops in (120 ms) when the page's data arrives,
+    // and a search typed under it would be charged with its motion.
+    await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running"));
     await page.fill("[data-settings-search]", query);
     await page.waitForSelector("[data-search-results]");
     // The rows near the viewport draw (nearViewport.ts) within two frames.
@@ -116,6 +122,13 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
           expect(state.rows.filter((row) => row.visibility !== "visible" || row.height === 0)).toEqual([]);
           expect(state.hiddenGroupSpace).toEqual([]);
           expect(state.moving).toBe(0);
+          // The key that ends the search: the category page shows, and nothing moves either.
+          await page.fill("[data-settings-search]", "");
+          await page.waitForSelector("[data-category-page][data-shown]");
+          const moving = await page.evaluate(
+            () => document.getAnimations().filter((animation) => animation.playState === "running").length,
+          );
+          expect(moving).toBe(0);
         } finally {
           await browser.close();
         }

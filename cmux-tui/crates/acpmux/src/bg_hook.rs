@@ -392,7 +392,10 @@ pub fn daemon_task_id(id: &str) -> bool {
 /// no other way to stop it when its chat lists no `bg_stop` (a Chief subagent left three CI
 /// waiters running, 2026-12-03). The call is turned away with the one that stops it: the
 /// `acpmux bg stop` CLI, which every agent's shell has and which, like `bg_stop`, reaches only a
-/// task its caller started (`server/bg_tasks.rs`). Any other id runs as asked.
+/// task its caller started (`server/bg_tasks.rs`). Any other id runs as asked. Claude Code
+/// 2.1.335 checks TaskStop's id before its hooks run, so a `bg-` id fails there and this answer
+/// is not asked for (measured 2026-12-03, docs/hibernation.md); the start's answer
+/// (`cli/process.rs`) and the subagent rules name `acpmux bg stop` instead.
 pub fn task_stop_answer(input: &Value) -> Option<Value> {
     if input.get("tool_name").and_then(Value::as_str) != Some(TASK_STOP_TOOL) {
         return None;

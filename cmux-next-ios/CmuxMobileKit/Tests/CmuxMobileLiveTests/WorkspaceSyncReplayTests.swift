@@ -473,7 +473,7 @@ private func replayTree(_ updates: AsyncStream<DaemonTree>,
     try await replayValue(updates, matching: predicate)
 }
 
-private func replayValue<Value: Sendable>(_ updates: AsyncStream<Value>,
+func replayValue<Value: Sendable>(_ updates: AsyncStream<Value>,
                                          matching predicate: @escaping @Sendable (Value) -> Bool) async throws -> Value {
     try await withThrowingTaskGroup(of: Value.self) { group in
         group.addTask {
@@ -493,7 +493,7 @@ private func replayValue<Value: Sendable>(_ updates: AsyncStream<Value>,
 /// A daemon channel that frames every response with a newline and can place
 /// events on either side of the exact list response in the same read chunk.
 /// Mutable state is protected by the lock, including the request count.
-private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
+final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     let id: UInt32 = 1
     private let replayOnRequest: Int?
     private let captureRaceOnRequest: Int?
@@ -511,6 +511,11 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     private let agentsBody: String?
     /// The `list-personal` reply (nil: no personal order).
     private let personalBody: String?
+    /// The `sidebar.get` reply (nil: no sidebar document).
+    private var documentBody: String?
+    private var documentCount = 0
+    /// `sidebar.get` requests answered.
+    var sidebarDocumentRequests: Int { lock.withLock { documentCount } }
     private var snapshotBody: String?
     private let lock = NSLock()
     private var inbox: [Data] = []
@@ -529,11 +534,15 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
 
     func replaceSnapshot(_ body: String) { lock.withLock { snapshotBody = body } }
 
+    /// The Mac's sidebar document changes (a reorder or a group change on the Mac).
+    func replaceDocument(_ body: String) { lock.withLock { documentBody = body } }
+
     init(replayOnRequest: Int? = nil, failIdentify: Bool = false, snapshotBody: String? = nil, captureRaceOnRequest: Int? = nil,
          holdSnapshotRequests: Set<Int> = [], onSnapshotHeld: (@Sendable () -> Void)? = nil, dropCommand: String? = nil,
          capabilities: [String] = [], notifications: [String] = [], unchangedRevision: String? = nil,
-         agentsBody: String? = nil, personalBody: String? = nil) {
+         agentsBody: String? = nil, personalBody: String? = nil, documentBody: String? = nil) {
         self.replayOnRequest = replayOnRequest
+        self.documentBody = documentBody
         self.unchangedRevision = unchangedRevision
         self.agentsBody = agentsBody
         self.personalBody = personalBody
@@ -553,6 +562,10 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
                   let id = request["id"] as? String else { continue }
             if let operation = request["operation"] as? String {
                 if operation == "sidebar_layout.get" { lock.withLock { layoutCount += 1 } }
+                if operation == "sidebar.get", let document = lock.withLock({ () -> String? in documentCount += 1; return documentBody }) {
+                    push(Self.withID(id, body: document))
+                    continue
+                }
                 push(Self.withID(id, body: #"{"ok":true,"result":{}}"#))
                 continue
             }
@@ -664,7 +677,7 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
         #"{"id":"ntf_1","title":"Codex needs approval","subtitle":null,"body":"","level":"warning","terminal_id":"term_x","surface":\#(surface),"created_at_ms":1000000,"source":"agent","acknowledged":false}"#
     }
 
-    fileprivate static func snapshot(title: String) -> String {
+    static func snapshot(title: String) -> String {
         #"{"ok":true,"data":{"workspace_revision":1,"registry_id":"r","workspaces":[{"id":1,"key":"one","name":"One","screens":[{"id":1,"panes":[{"id":1,"tabs":[{"surface":1,"kind":"pty","title":"\#(title)"},{"surface":2,"kind":"pty","title":"snapshot-tab"}]}]}]}]}}"#
     }
 

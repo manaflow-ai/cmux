@@ -31,6 +31,7 @@ import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./sc
 import { WithFacts } from "../chips/FactsHoverCard";
 import { useMachineCard, useMachineName } from "../useMachineCard";
 import { MachineRowMenu } from "../machine/MachineRowMenu";
+import type { MachineChooserLook } from "../machine/MachineChip";
 import {
   MachinePlace,
   MachinePlaceStatus,
@@ -118,6 +119,7 @@ export function EnvironmentSection({
   cloudLook = "where",
   cloudToggleLook = "rainbow",
   machinePlaceLook = "menu",
+  machineChooserLook,
   onSave,
   onOpenFolder,
   edits,
@@ -145,6 +147,8 @@ export function EnvironmentSection({
   cloudToggleLook?: HybridLook;
   /// How the machine row offers the chat's place when AutoCloud's choices come (`cloud.modes`).
   machinePlaceLook?: MachinePlaceLook;
+  /** The machine row menu's chooser look (MachineChip.tsx `MachineChooserLook`): gallery-only alternates; `list` ships. */
+  machineChooserLook?: MachineChooserLook;
   /// Saves this machine and folder as a reusable environment, when the App offers it.
   onSave?: () => Promise<unknown> | void;
   /// Opens a folder in the Files tree beside the chat (a chat on this Mac).
@@ -274,6 +278,7 @@ export function EnvironmentSection({
             machine={{ kind: machine.kind, ...(machine.name ? { name: machine.name } : {}) }}
             localName={machineName}
             control={cloud}
+            chooser={machineChooserLook}
           />
         ) : (
           <>
@@ -320,7 +325,9 @@ export function EnvironmentSection({
           <MachinePlace control={machinePlace} look="stacked" />
         </li>
       )}
-      {cloud && <MachinePlaceStatus control={cloud} />}
+      {/* Leo, 2026-12-04: "why do we show all this in progress stuff? we dont need them we just need it to work fast... let's have only the context menu selection thing and put it in session info only". The menu row's end word is
+          the move's status (Copying, Failed) and its menu has Cancel and Retry: no step line under it. */}
+      {cloud && <MachinePlaceStatus control={cloud} moveLine={!rowMenuSession} />}
       {machineCardView && (
         <li className="acpmux-session-info-machine-card" data-testid="session-info-machine-card">
           {machineCardView.header}

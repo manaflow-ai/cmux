@@ -95,14 +95,16 @@ struct AppsStoreChangeTests {
     /// palette and MCP path (not the page) always does.
     @Test func thePagesInstallClickInstallsWithNoCard() async throws {
         let owner = Owner(), presenter = Presenter(answer: true)
-        let page = ConfirmingPageProvider(inner: owner, presenter: presenter) { op, params in
-            AppsPageConfirmations().confirmation(op: op, params: params, detail: ["name": "Standup", "scopes": []], fromPage: true)
+        let page = ConfirmingPageProvider(inner: owner, presenter: presenter, unconfirmed: { AppsPageConfirmations().unconfirmed($0, params: $1) }) { op, params in
+            AppsPageConfirmations().confirmation(op: op, params: params, detail: ["name": "Standup", "scopes": [], "one_click": true], fromPage: true)
         }
         let click = PageCallContext(page: "cmux.apps", userGesture: true, gestureEvent: 1)
-        _ = try await page.call("cmux.apps.install", params: ["app": "acme/tool", "grant_optional": false], context: click)
+        _ = try await page.call("cmux.apps.install", params: ["app": "acme/tool", "grant_optional": false, "scopes_digest": "stale"], context: click)
         #expect(presenter.shown.isEmpty, "no second card after the Install click")
         let call = try #require(owner.calls.first)
         #expect(!call.context.confirmed && call.context.userGesture, "it rides the click, not a sheet")
+        #expect(call.params["scopes_digest"] == nil, "only a sheet binds a digest: one click gets the tier defaults")
+        #expect(call.params["app"]?.stringValue == "acme/tool")
 
         _ = try await page.call("cmux.apps.install", params: ["app": "acme/tool", "grant_optional": true], context: click)
         _ = try await page.call("cmux.apps.install", params: ["app": "acme/tool", "deploy": ["target": "cloud-vm:m1"]], context: click)
@@ -110,6 +112,37 @@ struct AppsStoreChangeTests {
 
         let outside = AppsPageConfirmations().confirmation(op: "cmux.apps.install", params: ["app": "acme/tool"], detail: nil)
         #expect(outside?.kind == .install, "the CLI, palette and MCP install keeps its card")
-        #expect(!AppsPageConfirmations().needsDetail("cmux.apps.install", params: ["app": "acme/tool"], fromPage: true))
+        #expect(AppsPageConfirmations().needsDetail("cmux.apps.install", params: ["app": "acme/tool"], fromPage: true),
+                "the page reads the listing to know whether one click may install it")
+    }
+
+    /// No grant without disclosure (Lawrence, 2026-12-03): the page's Install click installs at once only an app
+    /// whose card grants nothing past the tier defaults (the daemon's `one_click`). An app that asks for more (a
+    /// write scope, a network host) gets the native consent sheet, which lists those scopes, and only the sheet's
+    /// Install grants them (the sheet binds the card's digest). A listing without the mark (a daemon from before
+    /// it, or none read) asks too (base red: every page click installed with no sheet).
+    @Test func thePagesInstallClickShowsTheSheetForAnAppThatAsksForMoreThanReadScopes() async throws {
+        let weather: JSONValue = [
+            "name": "Weather", "one_click": false, "scopes_digest": "d1",
+            "scopes": [["scope": "net:api.open-meteo.com", "reason": "Forecasts", "risk": "sensitive", "optional": false,
+                        "granted_on_install": true]],
+        ]
+        let owner = Owner(), presenter = Presenter(answer: true)
+        let page = ConfirmingPageProvider(inner: owner, presenter: presenter) { op, params in
+            AppsPageConfirmations().confirmation(op: op, params: params, detail: weather, fromPage: true)
+        }
+        let click = PageCallContext(page: "cmux.apps", userGesture: true, gestureEvent: 1)
+        _ = try await page.call("cmux.apps.install", params: ["app": "acme/weather", "grant_optional": false], context: click)
+        #expect(presenter.shown.map(\.kind) == [.install], "the sheet lists the network host before anything is granted")
+        #expect(presenter.shown.first?.scopes.map(\.scope) == ["net:api.open-meteo.com"])
+        let call = try #require(owner.calls.first)
+        #expect(call.context.confirmed, "only the sheet's Install grants it")
+        #expect(call.params["scopes_digest"]?.stringValue == "d1", "the sheet binds the scopes it listed")
+
+        let unmarked = AppsPageConfirmations().confirmation(op: "cmux.apps.install", params: ["app": "acme/tool"],
+                                                            detail: ["name": "Tool", "scopes": []], fromPage: true)
+        #expect(unmarked?.kind == .install, "a listing without one_click asks")
+        let unread = AppsPageConfirmations().confirmation(op: "cmux.apps.install", params: ["app": "acme/tool"], detail: nil, fromPage: true)
+        #expect(unread?.kind == .install, "no listing read: the sheet asks")
     }
 }

@@ -33,6 +33,23 @@ struct DaemonLanePolicyResourceTests {
         }
     }
 
+    /// New Agent Chat asks where the workspace's chat starts (policy.rs
+    /// `a_phone_reads_where_a_workspaces_new_chat_starts_and_names_no_folder`): the workspace
+    /// alone, never a `cwd` seed.
+    @Test func readsWhereAWorkspacesNewChatStartsAndNamesNoFolder() {
+        let ask = resource("workspace.agent_start.get", current.merging(["workspace": "ws_b2c3483ae996a3f7f8f21c42d17f407e"]) { a, _ in a })
+        guard case .rewrite(let sent) = policy.evaluate(ask) else { Issue.record("refused the start-folder read"); return }
+        #expect(sent == ask)
+        let keyed = resource("workspace.agent_start.get", current.merging(["workspace": "ws_1"]) { a, _ in a }, key: "k")
+        guard case .refuse = policy.evaluate(keyed) else { Issue.record("forwarded a keyed read"); return }
+        for extra: [String: Any] in [["workspace": "ws_1", "cwd": "/Users/me/.ssh"], ["workspace": "current"], [:]] {
+            guard case .refuse = policy.evaluate(resource("workspace.agent_start.get", current.merging(extra) { a, _ in a })) else {
+                Issue.record("forwarded \(extra)")
+                continue
+            }
+        }
+    }
+
     /// This lane cannot read the Mac's layout or tree to confirm the phone's object,
     /// so Unpin and the sidebar order stay refused here (cmux-mobile-host checks them).
     @Test func ownershipLinesAreRefusedOnThisLane() {

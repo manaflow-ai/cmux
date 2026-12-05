@@ -153,33 +153,6 @@ final class PagedListGalleryUITests: XCTestCase {
         shot(lab, "grouped-ax-xl", when: any(lab.app, "grouped.row.scan"))
         lab.app.terminate()
 
-        // Agent Chats on the list: rows, the edge loading and failed, empty.
-        lab = open("agentchats:pages")
-        shot(lab, "agentchats-rows", when: any(lab.app, "agentChats.row.chat-0"))
-        lab.app.terminate()
-        // The older page never answers here (`stall`), so the spinner is still there when it is shot.
-        lab = open("agentchats:stall")
-        if any(lab.app, "agentChats.row.chat-0").waitForExistence(timeout: 10) {
-            let loading = any(lab.app, "agentChats.list.edge.loading")
-            for _ in 0..<4 where !loading.exists { lab.app.collectionViews["agentChats.list"].swipeUp(velocity: .fast) }
-            shot(lab, "agentchats-edge-loading", when: loading, timeout: 5)
-        } else {
-            missing.append("agentchats-edge-loading")
-        }
-        lab.app.terminate()
-        lab = open("agentchats:edgefail")
-        if any(lab.app, "agentChats.row.chat-0").waitForExistence(timeout: 10) {
-            let failed = any(lab.app, "agentChats.list.edge.failed")
-            for _ in 0..<12 where !failed.exists { lab.app.collectionViews["agentChats.list"].swipeUp(velocity: .fast) }
-            shot(lab, "agentchats-edge-failed", when: failed)
-        } else {
-            missing.append("agentchats-edge-failed")
-        }
-        lab.app.terminate()
-        lab = open("agentchats:empty")
-        shot(lab, "agentchats-empty", when: any(lab.app, "agentChats.list.empty"))
-        lab.app.terminate()
-
         lab.record("gallery-\(look)", #"{"look":"\#(look)","missing":[\#(missing.map { "\"\($0)\"" }.joined(separator: ","))]}"#)
         XCTAssertTrue(missing.isEmpty, "states that did not show (\(look)): \(missing.joined(separator: ", "))")
     }

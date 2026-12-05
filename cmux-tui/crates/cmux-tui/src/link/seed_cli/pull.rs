@@ -56,6 +56,10 @@ pub(super) enum Base {
 
 /// The CLI's pull (module docs): its line and exit code.
 pub(super) fn run(socket: &Path, local: &Path, remote: &str, base: Base) -> (Value, i32) {
+    let projected = || sync_cli::project_back::recorded(socket, local, remote).is_some();
+    if let Some(line) = deferred(&base, projected) {
+        return (line, 0);
+    }
     match pull(socket, local, remote, base) {
         Back::Done(summary) => (summary, 0),
         Back::Conflict(conflicts, reasons) => {
@@ -76,6 +80,17 @@ pub(super) fn run(socket: &Path, local: &Path, remote: &str, base: Base) -> (Val
     }
 }
 
+/// Bring Back Local's first pass (the app's `--or-copy` pull before the chat freezes) of a
+/// projected folder: nothing yet. Its edits come back once, in the frozen pass
+/// ([`bring_back`], `link agent move --sync pull`), which frees the projection after they land.
+/// Pulled here too, the projection was freed before the chat froze: the frozen pass found none
+/// (`sync_failed`, "The folder's last changes didn't copy") and every Retry named an earlier
+/// move's projection ("no projection chat-move-... here"), so the chat could not come back.
+fn deferred(base: &Base, projected: impl FnOnce() -> bool) -> Option<Value> {
+    (matches!(base, Base::RecordOrCopy) && projected())
+        .then(|| json!({ "ok": true, "mode": "projection", "deferred": true }))
+}
+
 /// Bring Back Local's pull of `remote` into `local`: the seed's diff, or the
 /// copy's pull when the folder was not seeded there (module docs).
 pub(in crate::link) fn bring_back(socket: &Path, local: &Path, remote: &str) -> Back {
@@ -86,7 +101,7 @@ fn pull(socket: &Path, local: &Path, remote: &str, base: Base) -> Back {
     // A projected folder (RFD 0007) comes back from its upper layer: the edits only, applied
     // against the manifest the chat started from (`sync_cli::project_back`).
     if matches!(base, Base::RecordOrCopy)
-        && let Some(found) = sync_cli::project_back::recorded(local, remote)
+        && let Some(found) = sync_cli::project_back::recorded(socket, local, remote)
     {
         return sync_cli::project_back::bring_back(socket, &found, false);
     }
