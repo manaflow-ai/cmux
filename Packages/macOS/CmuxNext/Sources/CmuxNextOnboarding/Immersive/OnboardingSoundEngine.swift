@@ -581,13 +581,10 @@ public final class OnboardingSoundEngine {
 
 /// Thread-safe holder for the live `AVAudioEngine` mutated exclusively on `audioQueue`.
 private nonisolated final class AudioEngineBox: Sendable {
-    /// Sendable so `withLock`'s `inout sending` state is not region-checked: the macOS 26 SDK (Xcode 26.6) does
-    /// not mark `AVAudioEngine` Sendable, and Swift 6.3 then rejects storing the captured engine in `install`
-    /// ("'inout sending' parameter 'state' cannot be task-isolated at end of function"), with or without a
-    /// `nonisolated(unsafe)` copy of it. The macOS 27 SDK marks it Sendable, so Xcode 27.2 built either form.
+    /// Sendable, so `withLock`'s `inout sending` state is not region-checked: the macOS 26 SDK (Xcode 26.6) does not
+    /// mark `AVAudioEngine` Sendable, and Swift 6.3 rejected storing the captured engine in `install` (27.2's SDK does).
     private struct Slot: Sendable {
-        // crash-allow: only `slot`'s lock reads or writes this; every access below is inside `withLock`.
-        nonisolated(unsafe) var engine: AVAudioEngine?
+        nonisolated(unsafe) var engine: AVAudioEngine? // crash-allow: read and written only inside `slot.withLock`
         var generation: UInt64 = 0
     }
 
