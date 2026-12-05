@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "build": "4754228195001",
+  "notes": "notes/4754228195001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 74996,
+      "title": "iOS Home: a pull to refresh shows only its wheel, no Reconnecting toast beside it",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74735,
+      "title": "ci: one-shot handoff of the NIGHTLY signing keys to the signer (RFD 0265)",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74879,
+      "title": "ci: seed the shared SwiftPM artifact cache before terminal-hang diagnostics' swift tests",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72541,
+      "title": "acpmux: wire Hub::turn_window to the per-segment turn-to-byte-offset index",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75086,
+      "title": "ci: regenerate shell-guard-reads.txt after #75040 (base red)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74486,
+      "title": "cmux next: the address bar reads as a tab, with a compact layout in the tab row",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71461,
+      "title": "acpmux: a held surge digest goes in by itself, never waits for Resume",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71461/hv-3f5bd7730a16-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 74091,
+      "title": "cloud-chat-proof: import the Codex ChatGPT route beside the app's settings file",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74974,
+      "title": "iPhone terminal: the Mac pane keeps the phone's grid under agent output and across reconnects (T12)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75075,
+      "title": "cloud move matrix: run the claude rows on a cmux models profile, no key on the worker",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72173,
+      "title": "acpmux: per-segment turn-to-byte-offset index on the NDJSON log format",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72173/hv-ac88a86ce413-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
