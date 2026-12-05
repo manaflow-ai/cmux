@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ModelLogins, chatgptAccount, commandLogin, credentialsCommand, daemonLogin, envLogin, firstLogin, loginMayGoTo, loginOf, pickConnection } from "../apps/cmux-bridge/src/model-login.ts";
+import { ModelLogins, chatgptAccount, commandLogin, credentialsCommand, daemonLogin, envLogin, firstLogin, loginMayGoTo, loginOf, noCloudConnection, pickConnection } from "../apps/cmux-bridge/src/model-login.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
@@ -280,4 +280,28 @@ test("the bridge asks its daemon for the login and sends it with the start; a da
     expect(debug).toContain("_acpmux/connections");
     expect(debug).not.toContain(CLAUDE);
   }
+});
+
+test("a person with only a CLI login: the daemon answers, nothing serves Cloud, and the log says so without a value", async () => {
+  // What a daemon lists for an account signed in with `claude` and `codex` alone (connections.rs: a CLI login never serves Cloud).
+  const cli = [
+    { id: "claude-login", families: ["claude"], enabled: true, signed_in: true, serves_cloud: false, default_for: ["claude"] },
+    { id: "codex-login", families: ["codex"], enabled: true, signed_in: true, serves_cloud: false, default_for: ["codex"] },
+  ];
+  const asked: string[] = [];
+  const lines: string[] = [];
+  const source = daemonLogin(
+    async (method) => {
+      asked.push(method);
+      return { connections: cli };
+    },
+    (line) => lines.push(line),
+  );
+  expect(await source("claude", "opus", "chat-1")).toBeUndefined();
+  // The credential is never asked for: there is no connection to name.
+  expect(asked).toEqual(["_acpmux/connections"]);
+  expect(lines).toEqual(["model login: the daemon listed 2 connection(s), none serves Cloud for claude (claude-login does not serve Cloud)"]);
+  expect(noCloudConnection([], "claude")).toBe("model login: the daemon listed 0 connection(s), none serves Cloud for claude");
+  expect(noCloudConnection([{ id: "k", families: ["claude"], enabled: false }, { id: "s", families: ["claude"], signed_in: false }], "claude")).toContain("(k off; s signed out)");
+  expect(noCloudConnection("junk", "claude")).toContain("listed 0 connection(s)");
 });

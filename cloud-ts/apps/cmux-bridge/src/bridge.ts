@@ -189,7 +189,7 @@ export class Bridge {
       source:
         o.modelLogin ??
         firstLogin(
-          [daemonLogin((method, params) => this.peer.request(method, params)), ...(o.credentialsCommand ? [commandLogin(o.credentialsCommand)] : [])],
+          [daemonLogin((method, params) => this.peer.request(method, params), (line) => this.log(line)), ...(o.credentialsCommand ? [commandLogin(o.credentialsCommand)] : [])],
           (line) => this.log(line),
         ),
       put: (threadId, credentials) => this.client.call("PUT", `/v1/model-route/threads/${threadId}/credentials`, credentials),
