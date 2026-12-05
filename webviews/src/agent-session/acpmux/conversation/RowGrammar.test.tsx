@@ -267,7 +267,8 @@ test("a subagent's line with no harness known draws the subagent mark, not the c
 
 // Leo, 2026-11-04: "these all being claude": a subagent of the chat's own family draws its toned
 // subagent mark, not the chat's harness mark on every line.
-test("a subagent of the chat's own family wears the chat's mark with its toned badge, never the sparkle alone", async () => {
+// Leo, 2026-11-29: "ive decided on it so just color off": by default the mark is plain, with no toned badge.
+test("a subagent of the chat's own family wears the chat's plain mark, never the sparkle alone", async () => {
   // Leo, 2026-11-22: "when did we decide to omit the claude/codex or whatever icons and only do the diamonds?"
   const container = await render(
     <SubagentHarnessContext.Provider value="claude">
@@ -277,8 +278,9 @@ test("a subagent of the chat's own family wears the chat's mark with its toned b
   const icon = container.querySelector(".cv-tool__icon")!;
   expect(icon.querySelector('[data-icon="agent.session"]')).toBeNull();
   expect(icon.querySelector('[data-icon="task.ai"]')).toBeNull();
-  expect(icon.querySelector(".cv-sender-icon[data-badged]")).not.toBeNull();
-  expect(icon.querySelector('[data-badge="diamond"] [data-agent-tone]')).not.toBeNull();
+  expect(icon.querySelector("[data-agent='claude']")).not.toBeNull();
+  expect(icon.querySelector(".cv-sender-icon[data-badged]")).toBeNull();
+  expect(icon.querySelector("[data-agent-tone]")).toBeNull();
 });
 
 test("a subagent of another family than the chat's draws its harness's mark", async () => {

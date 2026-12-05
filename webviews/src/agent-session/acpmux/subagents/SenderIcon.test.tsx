@@ -71,7 +71,15 @@ afterEach(async () => {
   configureSenderIconLook({});
 });
 
-test("a session of a known family draws the family's mark big and its diamond badge at the bottom right", async () => {
+test("by default a session of a known family draws its family's mark alone, plain, with no badge", async () => {
+  const container = await render(<SenderIcon harness="claude" tone={3} size={12} />);
+  expect(container.querySelector(".cv-sender-icon__badge")).toBeNull();
+  expect(container.querySelector("[data-agent-tone]")).toBeNull();
+  expect(container.querySelector("[data-agent='claude']")).not.toBeNull();
+});
+
+test("with the diamond badge on, a session draws the family's mark big and its diamond badge at the bottom right", async () => {
+  configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "diamond" });
   const container = await render(<SenderIcon harness="claude" tone={3} size={12} />);
   const icon = container.querySelector(".cv-sender-icon")!;
   expect(icon.getAttribute("data-badged")).toBe("true");
@@ -83,6 +91,7 @@ test("a session of a known family draws the family's mark big and its diamond ba
 });
 
 test("two sessions of one family share the mark and differ by their badge's tone", async () => {
+  configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "diamond" });
   const container = await render(
     <>
       <SenderIcon harness="claude" tone={0} size={12} />
@@ -147,15 +156,15 @@ test("the badge is about half the slot and its ring is cut at its own corner", (
 
 test("a subagent of the chat's own family shows its family's mark while a badge tells it apart", () => {
   expect(foreignHarness("claude", "claude", "diamond")).toBe("claude");
-  expect(foreignHarness("claude", "claude", "none")).toBeUndefined();
+  expect(foreignHarness("claude", "claude", "none")).toBe("claude");
   expect(foreignHarness("codex", "claude", "none")).toBe("codex");
 });
 
 test("a harness's own subagent, which names no harness, wears its chat's mark, never the sparkle alone", () => {
   expect(foreignHarness(undefined, "claude", "diamond")).toBe("claude");
   expect(foreignHarness(undefined, "codex", "robot")).toBe("codex");
-  // Sender Badge None keeps the toned sparkle for the chat's own family, as before.
-  expect(foreignHarness(undefined, "claude", "none")).toBeUndefined();
+  // Sender Badge None (the default) draws the chat's own family's plain mark, not a toned sparkle.
+  expect(foreignHarness(undefined, "claude", "none")).toBe("claude");
   // No chat harness known: nothing to show but the sparkle.
   expect(foreignHarness(undefined, undefined, "diamond")).toBeUndefined();
 });
@@ -173,14 +182,14 @@ test("a change of the badge setting redraws a mounted subagent list at once (rev
       harness: "claude",
     },
   ];
+  configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "diamond" });
   const container = await render(<SubagentsSection agents={agents} waiting={new Set()} harness="claude" />);
   const icon = () => container.querySelector(".acpmux-lineage__icon")!;
   // Badged: the chat's own family shows its mark with the subagent's diamond.
   expect(icon().querySelector(".cv-sender-icon__main [data-agent='claude']")).not.toBeNull();
-  await act(async () => configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "none" }));
-  // None: the toned subagent glyph, as before the badge, with no parent render of its own.
-  expect(icon().querySelector("[data-agent='claude']")).toBeNull();
-  expect(icon().querySelector("[data-agent-tone] [data-icon='task.ai']")).not.toBeNull();
   await act(async () => configureSenderIconLook({}));
-  expect(icon().querySelector(".cv-sender-icon__main [data-agent='claude']")).not.toBeNull();
+  // Default (None): the plain family mark alone, no badge, no tone, with no parent render of its own.
+  expect(icon().querySelector(".cv-sender-icon__badge")).toBeNull();
+  expect(icon().querySelector("[data-agent-tone]")).toBeNull();
+  expect(icon().querySelector("[data-agent='claude']")).not.toBeNull();
 });

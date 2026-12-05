@@ -27,7 +27,10 @@ export const SENDER_ICON_CORNERS: readonly SenderIconCorner[] = [
   "top-left",
 ];
 
-export const DEFAULT_SENDER_ICON_LOOK: SenderIconLook = { lead: "family", badge: "diamond", corner: "bottom-right" };
+/// No badge by default: the mark alone, its row's label tells sessions apart (Leo, 2026-11-29: "we can
+/// probably remove teh colouring/subscripted symbol on teh claude icons/chatgpt icons cuz it's just...
+/// probably enough at this point that we have the labels?", then "ive decided on it so just color off").
+export const DEFAULT_SENDER_ICON_LOOK: SenderIconLook = { lead: "family", badge: "none", corner: "bottom-right" };
 
 const pick = <T extends string>(choices: readonly T[], value: unknown, fallback: T): T =>
   choices.find((choice) => choice === value) ?? fallback;
