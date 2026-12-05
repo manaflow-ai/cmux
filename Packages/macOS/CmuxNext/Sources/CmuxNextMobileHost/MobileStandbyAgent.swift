@@ -1,6 +1,6 @@
 import CmuxNextCompat
 public import Foundation
-import ServiceManagement
+public import ServiceManagement
 
 /// The login item behind starting cmux from a phone (`mobile.startFromPhone`, cmux-next-ios PROTOCOL.md
 /// "Starting cmux from a phone"): `Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist`

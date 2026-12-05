@@ -14,7 +14,7 @@ import Testing
     /// The Mac's daemon, shared by every channel the phone opens to it: its mutation ledger
     /// replays a keyed create, as cmux-tui's does (`workspace_create.rs`, `conversation_tabs.rs`).
     final class FakeDaemon: @unchecked Sendable {
-        enum Answer { case reply(Data), drop }
+        enum Answer { case reply(Data), drop, withhold }
         private let lock = NSLock()
         /// Made workspaces by key: their id and whether their tab was made.
         private var workspaces: [(key: String, id: Int, tab: Bool)] = []
@@ -22,6 +22,10 @@ import Testing
         private var lines: [[String: Any]] = []
         /// Commands whose next arrival the daemon applies and then the link drops (no reply).
         var dropAfterApplying: Set<String> = []
+        /// Commands whose next arrival the daemon applies and never answers, the channel standing
+        /// (a relay that went quiet); `onWithhold` runs then.
+        var withholdAfterApplying: Set<String> = []
+        var onWithhold: (@Sendable () -> Void)?
         /// Commands answered "database is locked" this many more times.
         var lockedFor: [String: Int] = [:]
         /// The lane refuses keyed creates (an older Mac's cmux-mobile-host).
@@ -29,8 +33,10 @@ import Testing
         /// The Mac starts a tab's chat from its first message (`agent-session-start-app-tab-v1`);
         /// without it the phone starts the chat first, then makes the workspace.
         var appTabStart = true
-        /// Lists answered before the next one drops the link (nil: none drops).
-        var listsBeforeDrop: Int?
+        /// The first list after a tab is made drops the link (the list a create reads its new
+        /// workspace from); background lists before it are answered.
+        var dropListAfterTab = false
+        private var tabMade = false
 
         var created: [(key: String, id: Int, tab: Bool)] { lock.withLock { workspaces } }
         var sent: [[String: Any]] { lock.withLock { lines } }
@@ -87,11 +93,14 @@ import Testing
                 default:
                     replyBody = #""ok":true,"data":{}"#
                 }
-                if cmd == "list-workspaces", let left = listsBeforeDrop {
-                    if left == 0 { listsBeforeDrop = nil; return .drop }
-                    listsBeforeDrop = left - 1
+                if cmd == "new-conversation-tab", dropListAfterTab { tabMade = true }
+                if cmd == "list-workspaces", dropListAfterTab, tabMade {
+                    dropListAfterTab = false
+                    tabMade = false
+                    return .drop
                 }
                 if dropAfterApplying.remove(cmd) != nil { return .drop }
+                if withholdAfterApplying.remove(cmd) != nil { onWithhold?(); return .withhold }
                 return line(replyBody)
             }
         }
@@ -130,7 +139,7 @@ import Testing
                 switch daemon.answer(Data(request)) {
                 case .reply(let line): continuation.yield(line)
                 case .drop: continuation.finish()
-                case nil: break
+                case .withhold, nil: break
                 }
             }
         }
@@ -142,10 +151,25 @@ import Testing
     final class Hold: @unchecked Sendable { var hub: AcpmuxHub? }
     let hold = Hold()
 
+    /// A dialer whose dials wait while `held` (a redial that hasn't come back yet).
+    final class GatedDialer: MacLinkDialer, @unchecked Sendable {
+        private let lock = NSLock()
+        private var isHeld = false
+        var held: Bool {
+            get { lock.withLock { isHeld } }
+            set { lock.withLock { isHeld = newValue } }
+        }
+        func dial(_ endpoint: LinkEndpoint, transport: TransportKind, accessToken: String) async throws -> any MacLink {
+            while held { try await Task.sleep(for: .milliseconds(10)) }
+            return MockMacLink(transport: transport)
+        }
+    }
+
     /// A backend linked to `daemon`; a lost channel is replaced at once, as the coordinator binds
     /// a new one on the same link (`WorkspaceSync.onChannelLost`), unless `rebinds` is false.
-    func connected(_ daemon: FakeDaemon, rebinds: Bool = true) async throws -> (LiveWorkspaceCreationBackend, WorkspaceSync) {
-        let controller = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
+    func connected(_ daemon: FakeDaemon, rebinds: Bool = true,
+                   dialer: any MacLinkDialer = MockDialer(fail: false)) async throws -> (LiveWorkspaceCreationBackend, WorkspaceSync) {
+        let controller = LinkController(transport: .wireGuard, dialer: dialer, accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
@@ -338,7 +362,7 @@ import Testing
         #expect(daemon.created.isEmpty)
         // Retry 1: the replay finds that workspace gone, so a new one is made with its tab; the
         // list after it (its second) drops the link.
-        daemon.listsBeforeDrop = 1
+        daemon.dropListAfterTab = true
         let lost = try await creationFailure {
             try await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .milliseconds(500))
         }
@@ -359,7 +383,7 @@ import Testing
         let daemon = FakeDaemon()
         daemon.appTabStart = false
         let (backend, _) = try await connected(daemon, rebinds: false)
-        daemon.listsBeforeDrop = 0
+        daemon.dropListAfterTab = true
         let asked = request()
         let failure = try await creationFailure {
             try await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .milliseconds(500))
@@ -369,6 +393,37 @@ import Testing
         #expect(daemon.created.count == 1)
         #expect(daemon.created.first?.tab == true)
         #expect(backend.startedChats[asked.creationKey] != nil)
+    }
+
+    /// The relay goes quiet under the create: its answer comes too late, and the link is briefly
+    /// not connected, then back on the same channel (the AFTER pair run, 2026-12-05: hostd stopped
+    /// 25 s; the phone waited for a new channel that never came and said "dropped"). The create is
+    /// sent again on that channel and the Mac answers with the workspace the first send made.
+    @Test func aLateAnswerOverALinkThatCameBackOnTheSameChannelIsSentAgain() async throws {
+        let daemon = FakeDaemon()
+        let dialer = GatedDialer()
+        let (backend, sync) = try await connected(daemon, rebinds: false, dialer: dialer)
+        backend.creationReplyDeadline = .milliseconds(300)
+        let link = backend.link
+        daemon.withholdAfterApplying = ["create-workspace"]
+        daemon.onWithhold = {
+            dialer.held = true
+            Task { @MainActor in link.send(.probeFailed(generation: link.dialGeneration, reason: "probe timed out")) }
+        }
+        let first = sync.daemon
+        let asked = request()
+        let creating = Task { try await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .seconds(5)) }
+        // The answer times out while the link redials; then the link is back.
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(!link.phase.isConnected)
+        dialer.held = false
+        let made = try await creating.value
+        #expect(sync.daemon === first)
+        #expect(made.id == asked.creationKey)
+        #expect(daemon.sent("create-workspace").count == 2)
+        #expect(Set(daemon.sent("create-workspace").compactMap { $0["mutation_id"] as? String }) == [asked.creationKey])
+        #expect(daemon.created.count == 1)
+        #expect(daemon.created.first?.tab == true)
     }
 
     @Test func theMacsBusyAnswersAreAskedAgainAndItsRefusalsAreNot() {

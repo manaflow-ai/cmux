@@ -29,7 +29,8 @@ extension EnvironmentValues {
 /// and its layers are drawn into the still. Whatever the page can draw, the still draws; nothing is
 /// drawn by a second renderer with its own rules.
 @MainActor
-public enum TabsKitStill {
+public struct TabsKitStill {
+    public init() {}
     /// `content` laid out at `layout` (points, the page's size), drawn `output.width / layout.width`
     /// times its size into an image `output` points large (top aligned, the rest clipped), at
     /// `scale` pixels per output point. `style` is the appearance it is drawn in (`.unspecified`:

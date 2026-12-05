@@ -71,10 +71,10 @@ extension LiveWorkspaceCreationBackend {
     nonisolated static func failure(_ send: KeyedSendFailure, retrySafe: Bool) -> WorkspaceCreationError {
         switch send {
         case .lostConnection:
-            WorkspaceCreationError("The connection to the Mac dropped before it answered. Try again.", isForPerson: true,
+            WorkspaceCreationError("The connection to the Mac dropped before it answered.", isForPerson: true,
                                    kind: .lostConnection, retrySafe: retrySafe)
         case .busy:
-            WorkspaceCreationError("The Mac was busy and didn't make it. Try again.", isForPerson: true,
+            WorkspaceCreationError("The Mac was busy and didn't make it.", isForPerson: true,
                                    kind: .macBusy, retrySafe: retrySafe)
         }
     }
@@ -104,7 +104,7 @@ extension LiveWorkspaceCreationBackend {
         var pause = Duration.milliseconds(500)
         while true {
             do {
-                return try WorkspaceSync.check(await client.request(cmd, params: Self.wire(params)))
+                return try WorkspaceSync.check(await client.request(cmd, params: Self.wire(params), deadline: creationReplyDeadline))
             } catch let error as DaemonReplyError where Self.isBusy(error) {
                 creationLog.notice("\(cmd, privacy: .public): the Mac was busy (\(error.message, privacy: .public)); asking again")
                 guard ContinuousClock.now + pause < deadline else { throw KeyedSendFailure.busy(error.message) }
@@ -119,8 +119,13 @@ extension LiveWorkspaceCreationBackend {
                 // Not the Mac's answer: the link (a closed channel, a reply after its deadline).
                 creationLog.notice("\(cmd, privacy: .public): no answer (\(String(describing: error), privacy: .public))")
                 guard resend, ContinuousClock.now < deadline else { throw KeyedSendFailure.lostConnection }
-                let stillBound = sync.daemon === client && canCreate(on: macID) && !Self.channelEnded(error)
-                guard let next = stillBound ? client : await boundClient(on: macID, replacing: client, until: deadline) else {
+                // A channel that ended is waited out for the next one. An answer that only came late
+                // leaves its channel standing: once the link is up again (the relay went quiet and
+                // came back on the same channel), the same channel takes the resend.
+                let ended = Self.channelEnded(error)
+                let stillBound = sync.daemon === client && canCreate(on: macID) && !ended
+                guard let next = stillBound ? client
+                        : await boundClient(on: macID, replacing: ended ? client : nil, until: deadline) else {
                     throw KeyedSendFailure.lostConnection
                 }
                 creationLog.notice("\(cmd, privacy: .public): sending it again, keyed")

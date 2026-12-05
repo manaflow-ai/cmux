@@ -1422,9 +1422,9 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         if let kind = failNextKind {
             failNextKind = nil
             let message = switch kind {
-            case .macBusy: "The Mac was busy and didn't make it. Try again."
-            case .notConnected: "This iPhone isn't connected to the Mac right now. Try again."
-            case .lostConnection: "The connection to the Mac dropped before it answered. Try again."
+            case .macBusy: "The Mac was busy and didn't make it."
+            case .notConnected: "This iPhone isn't connected to the Mac right now."
+            case .lostConnection: "The connection to the Mac dropped before it answered."
             }
             throw WorkspaceCreationError(message, isForPerson: true, kind: kind, retrySafe: true)
         }

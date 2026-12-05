@@ -10,6 +10,12 @@ import XCTest
 /// square with a red prohibited sign, and its share glyph in the system blue. Both are drawn now by
 /// `TabsKitStill`, as the page draws them.
 ///
+/// Aziz, later that day, on the zoomed-out grid: a running subagent's moving dots, the "Working" row's
+/// spinner and "the Apple system loading icon" drew as the same prohibited sign ("potentially, every
+/// icon needs to have a zoomed out thing as well?"). Every moving view in a tab's preview draws its
+/// frame at rest (`cmuxMobileStill`); the mock's working chat (Greeting Message) is mid-turn here, its
+/// three subagents running under the Working row (`CMUX_MOBILE_MOCK_WORKING_SUBAGENTS`).
+///
 /// Each run opens the mock's mixed pane (three agent chats, two terminals, a web page), slides the
 /// dock onto each tab and shoots the landing while it still shows the tab's still, then opens the
 /// grid and shoots its cards. Every frame is attached (`stills-...`). On the stills of the chats (and
@@ -123,6 +129,7 @@ final class TabPreviewStillsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_WORKING_SUBAGENTS"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
