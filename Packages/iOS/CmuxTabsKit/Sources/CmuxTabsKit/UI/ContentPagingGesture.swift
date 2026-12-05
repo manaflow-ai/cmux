@@ -69,7 +69,8 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
     var handlers: ContentPagingHandlers
     private let pan = UIPanGestureRecognizer()
     private weak var anchor: UIView?
-    /// The touch the pan is deciding about: the view under it and when it went down.
+    /// The touch the pan is deciding about: the touch, the view under it and when it went down.
+    private weak var trackedTouch: UITouch?
     private weak var touchedView: UIView?
     private var touchDownTime: TimeInterval?
 
@@ -116,6 +117,7 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
         guard recognizer === pan, let anchor, anchor.window != nil else { return false }
         let point = touch.location(in: anchor)
         guard anchor.bounds.contains(point), !Self.editsText(touch.view), handlers.allows(point, touch) else { return false }
+        trackedTouch = touch
         touchedView = touch.view
         touchDownTime = touch.timestamp
         return true
@@ -126,7 +128,10 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
         let moved = pan.translation(in: anchor)
         let motion = moved == .zero ? pan.velocity(in: anchor) : moved
         guard ContentPaging.isSideways(dx: motion.x, dy: motion.y) else { return false }
-        if let down = touchDownTime, ContentPaging.wasPress(held: ProcessInfo.processInfo.systemUptime - down) { return false }
+        // Measured between the touch's own events (its timestamp is its latest move's), not on the
+        // clock now: a main thread that fell behind would otherwise make a quick swipe a press.
+        if let down = touchDownTime,
+           ContentPaging.wasPress(held: (trackedTouch?.timestamp ?? ProcessInfo.processInfo.systemUptime) - down) { return false }
         // A scroll view under the finger that can still scroll this way keeps the drag.
         if Self.scrollerKeeps(from: touchedView, upTo: pan.view, translation: motion.x) { return false }
         return handlers.canBegin()
@@ -169,6 +174,7 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
             break
         }
         if recognizer.state == .ended || recognizer.state == .cancelled || recognizer.state == .failed {
+            trackedTouch = nil
             touchedView = nil
             touchDownTime = nil
         }

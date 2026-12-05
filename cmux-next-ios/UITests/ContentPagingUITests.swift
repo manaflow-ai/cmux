@@ -39,6 +39,10 @@ final class ContentPagingUITests: XCTestCase {
 
     @MainActor func testSwipeBetweenTabsLight() { run(look: "light") }
     @MainActor func testSwipeBetweenTabsDark() { run(look: "dark") }
+    /// Accessibility type sizes: the strip's chips are taller and wider, the page swipe the same.
+    @MainActor func testSwipeBetweenTabsLargeType() {
+        run(look: "dark", name: "dark-ax", extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+    }
     @MainActor func testKeyboardLight() { keyboard(look: "light") }
     @MainActor func testKeyboardDark() { keyboard(look: "dark") }
     @MainActor func testAddressBarPagesLight() { addressBar(look: "light") }
@@ -48,8 +52,9 @@ final class ContentPagingUITests: XCTestCase {
     // MARK: The strip
 
     @MainActor
-    private func run(look: String) {
-        let app = open(look: look, strip: true)
+    private func run(look appearance: String, name: String? = nil, extra: [String] = []) {
+        let app = open(look: appearance, strip: true, extra: extra)
+        let look = name ?? appearance
         let strip = app.descendants(matching: .any)["tabs.strip"]
         guard strip.waitForExistence(timeout: 20) else { return XCTFail("strip\n\(app.debugDescription)") }
         let page = app.descendants(matching: .any)["workspace.ws-strip"]
@@ -67,17 +72,17 @@ final class ContentPagingUITests: XCTestCase {
         mark(look, "agent-agent")
         fling(app, left: true, y: y)
         pause(1.0)
-        check(look, "agent-agent", isActive(app, "t-strip-ho", title: "Ho"), state(app), app)
+        check(look, "agent-agent", isActive(app, "t-strip-ho", title: "Short title"), state(app), app)
         mark(look, "agent-agent-2")
         fling(app, left: true, y: y)
         pause(1.0)
-        check(look, "agent-agent-2", isActive(app, "t-strip-greeting", title: "Greeting Message"), state(app), app)
+        check(look, "agent-agent-2", isActive(app, "t-strip-greeting", title: "Say hey"), state(app), app)
 
         // 3. A short slow drag, let go: it springs back.
         mark(look, "short")
         drag(app, from: 0.62, to: 0.45, y: y, velocity: 120, hold: 0.6)
         pause(1.0)
-        check(look, "short", isActive(app, "t-strip-greeting", title: "Greeting Message"), state(app), app)
+        check(look, "short", isActive(app, "t-strip-greeting", title: "Say hey"), state(app), app)
 
         // 4. A slow drag past half the page: chat to terminal.
         mark(look, "agent-terminal")
@@ -95,30 +100,30 @@ final class ContentPagingUITests: XCTestCase {
         pause(1.2)
         let row = app.descendants(matching: .any)["browser.bottomSearch"]
         let rowShown = row.waitForExistence(timeout: 8)
-        check(look, "terminal-browser", isActive(app, "t-strip-docs", title: "Swift docs") && rowShown,
+        check(look, "terminal-browser", isActive(app, "t-strip-docs", title: nil) && rowShown,
               state(app) + " bottom-row=\(rowShown)", app)
         mark(look, "web-content")
         fling(app, left: false, y: y)
         pause(1.0)
-        check(look, "web-content", isActive(app, "t-strip-docs", title: "Swift docs"), state(app), app)
-        if rowShown {
-            mark(look, "browser-row")
-            let label = app.descendants(matching: .any)["browser.addressLabel"]
-            let rowY = label.exists ? label.frame.midY : row.frame.midY
-            fling(app, left: false, y: rowY)
-            pause(1.2)
-            check(look, "browser-row", isActive(app, "t-strip-zsh", title: "zsh"), state(app) + " row-y=\(Int(rowY))", app)
-            // On to the web page again for the panes.
-            fling(app, left: true, y: y)
-            pause(1.0)
-        }
+        check(look, "web-content", isActive(app, "t-strip-docs", title: nil), state(app), app)
+        // The web page's bottom row, where its page swipe starts (the page keeps its own drags).
+        let label = app.descendants(matching: .any)["browser.addressLabel"]
+        let rowY = label.exists ? label.frame.midY : (rowShown ? row.frame.midY : y)
+        mark(look, "browser-row")
+        fling(app, left: false, y: rowY)
+        pause(1.2)
+        check(look, "browser-row", isActive(app, "t-strip-zsh", title: "zsh"), state(app) + " row-y=\(Int(rowY))", app)
+        // On to the web page again, and on from its row across the panes.
+        fling(app, left: true, y: y)
+        pause(1.0)
 
         // 7. Across the panes' ends to the last tab, then past it.
         mark(look, "across-panes")
-        for (id, title) in [("t-strip-long", ""), ("t-strip-solo", "server"), ("t-strip-tests", "tests"), ("t-strip-git", "git")] {
-            fling(app, left: true, y: y)
+        for (id, title) in [("t-strip-long", "A very long tab title that never fits in one chip"), ("t-strip-solo", "server"),
+                            ("t-strip-tests", "tests"), ("t-strip-git", "git")] {
+            fling(app, left: true, y: id == "t-strip-long" ? rowY : y)
             pause(1.0)
-            check(look, "across-panes-\(id)", isActive(app, id, title: title.isEmpty ? nil : title), state(app), app)
+            check(look, "across-panes-\(id)", isActive(app, id, title: title), state(app), app)
         }
         mark(look, "last-band")
         drag(app, from: 0.85, to: 0.2, y: y, velocity: 400, hold: 0.4)
@@ -152,7 +157,8 @@ final class ContentPagingUITests: XCTestCase {
         check(look, "key-row", isActive(app, "t-strip-zsh", title: "zsh") && scrolled,
               state(app) + " escape \(Int(before.minX))->\(after.isNull ? "gone" : "\(Int(after.minX))")", app)
         mark(look, "key-row-back")
-        drag(app, from: 0.15, to: 0.85, y: before.midY, velocity: 600, hold: 0.3)
+        // From the row's scrolling part (its leading keys stay put).
+        drag(app, from: 0.4, to: 0.97, y: before.midY, velocity: 600, hold: 0.3)
         pause(1.0)
         let back = escape.exists ? escape.frame : .null
         check(look, "key-row-back", isActive(app, "t-strip-zsh", title: "zsh") && !back.isNull && abs(back.minX - before.minX) < 4,
@@ -199,7 +205,7 @@ final class ContentPagingUITests: XCTestCase {
         pause(0.4)
         let down = waitForKeyboard(app, up: false, timeout: 3)
         pause(0.8)
-        check(look, "kbd-commit", isActive(app, "t-strip-greeting", title: "Greeting Message") && down, state(app) + " keyboard-down=\(down)", app)
+        check(look, "kbd-commit", isActive(app, "t-strip-greeting", title: "Say hey") && down, state(app) + " keyboard-down=\(down)", app)
         app.terminate()
     }
 
@@ -350,12 +356,13 @@ final class ContentPagingUITests: XCTestCase {
         return "active=\(chip?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "") ?? "-") title=\(chip?.label ?? "-") strip=\(value.trimmingCharacters(in: .whitespaces))"
     }
 
-    /// The address bar's label ("Address, zsh"), without the prefix.
+    /// The address bar's title capsule ("Short title, Ho · strip": the tab's title, then its
+    /// subtitle and the workspace).
     @MainActor
     private func address(_ app: XCUIApplication) -> String? {
-        let element = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Address, ' OR label BEGINSWITH 'Show toolbar, '")).firstMatch
+        let element = app.buttons.matching(NSPredicate(format: "label ENDSWITH ' · strip'")).firstMatch
         guard element.waitForExistence(timeout: 3) else { return nil }
-        return element.label.replacingOccurrences(of: "Address, ", with: "").replacingOccurrences(of: "Show toolbar, ", with: "")
+        return element.label
     }
 
     @MainActor
