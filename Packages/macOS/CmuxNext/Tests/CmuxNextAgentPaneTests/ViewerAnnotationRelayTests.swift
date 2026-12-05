@@ -56,11 +56,11 @@ struct ViewerAnnotationRelayTests {
     }
 
     /// A file no live chat opened still takes "Add to chat": the put and a comment are kept by the
-    /// viewer (taken, so its comment editor stays open), and the send goes to the unowned path (Chief's
+    /// viewer (taken, so its comment editor stays open), and the send goes to the fallback path (Chief's
     /// quote) with its comment.
     @Test func withNoChatTheViewerKeepsItAndTheSendGoesToTheUnownedPath() {
         var sent: [JSONValue] = []
-        let relay = ViewerAnnotationRelay(chat: { _ in nil }, unowned: { sent.append($0); return true })
+        let relay = ViewerAnnotationRelay(chat: { _ in nil }, fallback: { sent.append($0); return true })
         let scope = ViewerAnnotationScope.file(path: "/r.md")
         #expect(relay.annotate(put(path: "/r.md"), scope: scope, owner: .opener(path: "/r.md")))
         #expect(relay.annotate(put(path: "/r.md"), scope: scope, owner: nil))
@@ -76,7 +76,7 @@ struct ViewerAnnotationRelayTests {
         #expect(sent.count == 1 && sent.first?["annotation"] == "tighten this" && sent.first?["text"] == "words")
     }
 
-    /// Without an unowned path, a send no chat can take is refused, so the viewer keeps it.
+    /// Without a fallback path, a send no chat can take is refused, so the viewer keeps it.
     @Test func withNoChatAndNoUnownedPathASendIsRefused() {
         let relay = ViewerAnnotationRelay { _ in nil }
         #expect(!relay.annotate(put(path: "/r.md", op: "send"), scope: .file(path: "/r.md"), owner: nil))

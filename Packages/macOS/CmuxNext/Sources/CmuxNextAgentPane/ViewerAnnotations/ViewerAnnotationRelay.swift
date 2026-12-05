@@ -69,7 +69,7 @@ public final class ViewerAnnotationRelay {
     /// Sends a viewer annotation that no live chat holds or owns (the file was not opened by an agent
     /// chat, or that chat closed): the host gives it to Chief as a quote with its comment. False when
     /// it cannot.
-    private let unowned: @MainActor (JSONValue) -> Bool
+    private let fallback: @MainActor (JSONValue) -> Bool
     /// Each chat session's last reported viewer annotations, and the chat page that reported them.
     private var chats: [String: Chat] = [:]
     /// The open viewers' streams: what each shows now, and where its list goes.
@@ -86,9 +86,9 @@ public final class ViewerAnnotationRelay {
     }
 
     public init(chat: @escaping @MainActor (ViewerAnnotationOwner) -> (view: AgentPaneView, session: String?)?,
-                unowned: @escaping @MainActor (JSONValue) -> Bool = { _ in false }) {
+                fallback: @escaping @MainActor (JSONValue) -> Bool = { _ in false }) {
         self.chat = chat
-        self.unowned = unowned
+        self.fallback = fallback
     }
 
     /// The page route that serves a viewer's annotations: `<namespace>.annotate {change}` and the
@@ -122,7 +122,7 @@ public final class ViewerAnnotationRelay {
         // chat), and the send goes to Chief as a quote with its comment.
         guard let owner, let target = chat(owner) else {
             guard op == "send", let annotation = change["annotation"] else { return true }
-            return unowned(annotation)
+            return fallback(annotation)
         }
         push(change, session: target.session, to: target.view)
         return true
