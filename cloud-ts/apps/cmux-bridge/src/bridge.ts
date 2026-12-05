@@ -20,6 +20,7 @@ import type {
 import { SIZES } from "@cloud-ts/protocol";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import { BrowserProxy, type BrowserRoute, streamDial } from "./browser.ts";
+import { backendMissing } from "./config.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
@@ -1179,5 +1180,7 @@ function cloudMessage(e: unknown, baseUrl: string, how: "token" | "account" | "s
   }
   if (e instanceof CloudError) return e.message;
   const m = e instanceof Error ? e.message : String(e);
-  return /connect|ECONNREFUSED|fetch/i.test(m) ? `Cloud v2 is not reachable at ${baseUrl}` : m;
+  if (!/connect|ECONNREFUSED|fetch/i.test(m)) return m;
+  // The placeholder production URL (config.ts PRODUCTION_URL): there is no hosted Cloud v2 yet.
+  return backendMissing(baseUrl) ? "Cloud is not available in this build yet" : `Cloud v2 is not reachable at ${baseUrl}`;
 }
