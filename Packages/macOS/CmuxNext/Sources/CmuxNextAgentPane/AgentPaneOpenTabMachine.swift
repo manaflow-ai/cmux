@@ -37,4 +37,14 @@ public nonisolated struct AgentPaneOpenTabMachine: Equatable, Sendable {
         let name = (machine["name"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
         self.init(id: id, name: name ?? "Cloud", port: UInt16(number.intValue), username: username, password: password)
     }
+
+    /// The machine a terminal open names (`tab.open {kind: "terminal", machine: {id, name?}}`): its badge name, nil
+    /// for anything that names no machine. A terminal reaches its machine by the command it runs, so it carries no
+    /// proxy; the name only marks the tab.
+    public static func terminalName(params: [String: Any]?) -> String? {
+        guard let machine = params?["machine"] as? [String: Any],
+              let id = machine["id"] as? String, (1...128).contains(id.utf8.count) else { return nil }
+        let name = (machine["name"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
+        return name ?? "Cloud"
+    }
 }

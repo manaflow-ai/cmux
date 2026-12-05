@@ -242,8 +242,19 @@ extension AppStore {
     /// order (their list order), so the Workspaces list shows them in runs under the headers.
     public static let mockShipGroup = MacWorkspaceGroup(id: "grp_mock_ship", name: "Ship", color: "green", index: 0)
     public static let mockDocsGroup = MacWorkspaceGroup(id: "grp_mock_docs", name: "Docs", color: "purple", isCollapsed: true, index: 1)
+    /// Two groups no workspace is in (`CMUX_MOBILE_MOCK_EMPTY_GROUPS=1`, EmptyGroupFoldUITests), drawn
+    /// after Docs and before "release 0.64" (the Mac Studio's eighth row): "Later" open, "Archive" folded.
+    public static let mockLaterGroup = MacWorkspaceGroup(id: "grp_mock_later", name: "Later", color: "orange", index: 2, topIndex: 7)
+    public static let mockArchiveGroup = MacWorkspaceGroup(id: "grp_mock_archive", name: "Archive", color: "cyan", isCollapsed: true,
+                                                           index: 3, topIndex: 7)
 
-    static func mockGroups(_ rows: [Workspace]) -> [Workspace] {
+    /// The groups the mock Mac Studio lists with `CMUX_MOBILE_MOCK_EMPTY_GROUPS=1` (and
+    /// `CMUX_MOBILE_MOCK_GROUPS=1`): Ship and Docs, which hold rows, then the two empty groups.
+    public static var mockListedGroups: [String: [MacWorkspaceGroup]] {
+        ["mac-studio": [mockShipGroup, mockDocsGroup, mockLaterGroup, mockArchiveGroup]]
+    }
+
+    public static func mockGroups(_ rows: [Workspace]) -> [Workspace] {
         let groups = ["ws-web": mockShipGroup, "ws-ios": mockShipGroup, "ws-infra": mockShipGroup,
                       "ws-design": mockDocsGroup, "ws-blog": mockDocsGroup]
         var place = 0

@@ -84,7 +84,16 @@ NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight
                         "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
                         # #72187: a compile red ends the Linux legs' wait, and a lost leg's retry plan, on the same pin.
                         "stop-linux-legs-on-compile-red", "linux-retry-plan")
-NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS
+# Trunk runs go ahead of pull request jobs (Leo, 2026-12-05: "fix it then"; nightly-next sat 17 commits behind while
+# feat-cmux-next's keep-feat-channel and supersede-feat-runs queued 25-31 min on cmux-linux behind PR gate jobs). Every
+# other one-label job of this workflow takes the same attempt-1 pin; a re-run and any other branch keep cmux-linux.
+NIGHTLY_TAIL_JOBS = ("supersede-feat-runs", "fixit-handoff", "record-input-pass", "publish-ref-notice", "sentry-dsyms",
+                     "rerun-deferred-commits", "publish-windows", "publish-tree-windows", "publish-tree-tested",
+                     "request-team-signed-tree", "keep-feat-channel", "point-feat-channel", "point-windows-channel",
+                     "sweep-commit-manifests", "sweep-pending-tree-notify", "sign-nightly-linux-release",
+                     "point-machine-channel", "point-mac-live-channel", "request-image-roll", "request-nightly-next",
+                     "notify-unpublished-tree", "drop-build-artifacts")
+NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS + NIGHTLY_TAIL_JOBS
 NIGHTLY_ARM = "github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || "
 # cmux_next_ daemon tests: a nightly rerun leaves the pool that failed it (#64136), and the push that saves the test
 # target follows the overflow switch to where pr-pipeline.yml's linux job restores it (scripts/ci/cmux-tui-test-target.sh).
@@ -288,6 +297,15 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                             self.assertEqual(labels, {owned})
                         else:
                             self.assertFalse(labels & {"cmux-gcp-lane-build-x64", NIGHTLY}, labels)
+
+    def test_no_trunk_job_shares_the_pr_label(self) -> None:
+        # A one-label job without the trunk pin queues a feat-cmux-next or nightly-next run behind every PR job.
+        for name, runs_on in linux_routes():
+            if not runs_on.rstrip().endswith(ONE_LABEL_TAIL) or name == "cmux-next-daemon-tests":
+                continue
+            with self.subTest(job=name):
+                self.assertIn(NIGHTLY_ARM, runs_on)
+                self.assertIn(name, NIGHTLY_PINNED_JOBS)
 
     def test_a_fork_keeps_github_hosted_ubuntu(self) -> None:
         for name, runs_on in linux_routes():

@@ -1,5 +1,5 @@
 import type { MachineSize } from "@cloud-ts/protocol";
-import type { DriverCapabilities, MachineBoot, MachineDriver } from "./types.ts";
+import type { DriverCapabilities, MachineBoot, MachineDriver, MachineOwner } from "./types.ts";
 
 // A driver over HTTP, for a control plane that cannot run a provider's SDK itself (an edge
 // runtime has no child processes and no file system). `RemoteDriver` is the control-plane
@@ -39,29 +39,30 @@ export class RemoteDriver implements MachineDriver {
     return j.result as T;
   }
 
-  create(opts: { size: MachineSize; boot: MachineBoot; snapshot?: string }) {
+  // The machine's owner goes along as the last argument: the other side may need it and keeps no memory of its own.
+  create(opts: { size: MachineSize; boot: MachineBoot; snapshot?: string; owner?: MachineOwner }) {
     return this.call<{ providerId: string }>("create", opts);
   }
-  pause(providerId: string) {
-    return this.call<void>("pause", providerId);
+  pause(providerId: string, owner?: MachineOwner) {
+    return this.call<void>("pause", providerId, owner);
   }
-  resume(providerId: string, boot: MachineBoot) {
-    return this.call<void>("resume", providerId, boot);
+  resume(providerId: string, boot: MachineBoot, owner?: MachineOwner) {
+    return this.call<void>("resume", providerId, boot, owner);
   }
-  snapshot(providerId: string) {
-    return this.call<{ snapshotId: string }>("snapshot", providerId);
+  snapshot(providerId: string, owner?: MachineOwner) {
+    return this.call<{ snapshotId: string }>("snapshot", providerId, owner);
   }
   deleteSnapshot(snapshotId: string) {
     return this.call<void>("deleteSnapshot", snapshotId);
   }
-  resize(providerId: string, size: MachineSize) {
-    return this.call<void>("resize", providerId, size);
+  resize(providerId: string, size: MachineSize, owner?: MachineOwner) {
+    return this.call<void>("resize", providerId, size, owner);
   }
-  exec(providerId: string, cmd: string[]) {
-    return this.call<{ code: number | null; stdout: string; stderr: string }>("exec", providerId, cmd);
+  exec(providerId: string, cmd: string[], owner?: MachineOwner) {
+    return this.call<{ code: number | null; stdout: string; stderr: string }>("exec", providerId, cmd, owner);
   }
-  destroy(providerId: string) {
-    return this.call<void>("destroy", providerId);
+  destroy(providerId: string, owner?: MachineOwner) {
+    return this.call<void>("destroy", providerId, owner);
   }
 }
 
