@@ -271,7 +271,7 @@ import {
 } from "./computerUse/computerUseState";
 import { toolSlashCommands } from "./toolMentions";
 import { askOnSingleCard, cardTakesShortcuts, heldOnCard } from "./permissionKeys";
-import { agentName } from "./agents";
+import { agentName, chatAgentName } from "./agents";
 import { startFailureClearsByItself } from "./startFailure";
 import { useAutoRetry } from "./autoRetry";
 import { translate, usePaneLanguage, useT } from "./i18n";
@@ -3962,7 +3962,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Who asks in this chat: its agent by name, as the trust card names it. An answer quotes the ask
   // under this name (nextStepAsk.ts `answerPrompt`).
   const asker = snapshot.summary?.harness
-    ? agentName(snapshot.summary.harness, catalog.find((entry) => entry.id === snapshot.summary?.harness)?.name)
+    ? chatAgentName(
+        { harness: snapshot.summary.harness, model: snapshot.summary.model },
+        catalog.find((entry) => entry.id === snapshot.summary?.harness)?.name,
+      )
     : undefined;
   const askerRef = useRef(asker);
   askerRef.current = asker;
@@ -11372,7 +11375,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     trustAsk.ask && (trustAsk.ask.state !== "decided" || trustAsk.ask.level === "untrusted") ? (
       <TrustAsk
         ask={trustAsk.ask}
-        agent={snapshot.summary?.harness ? agentName(snapshot.summary.harness) : t("trust.agent")}
+        agent={
+          snapshot.summary?.harness
+            ? chatAgentName({ harness: snapshot.summary.harness, model: snapshot.summary.model })
+            : t("trust.agent")
+        }
         onTrust={trustAsk.trust}
         onTrustRepo={trustAsk.trustRepo}
         onDistrust={trustAsk.distrust}
@@ -11411,7 +11418,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         >
           <TrustAsk
             ask={trustShown}
-            agent={snapshot.summary?.harness ? agentName(snapshot.summary.harness) : t("trust.agent")}
+            agent={
+              snapshot.summary?.harness
+                ? chatAgentName({ harness: snapshot.summary.harness, model: snapshot.summary.model })
+                : t("trust.agent")
+            }
             onTrust={trustAsk.trust}
             onTrustRepo={trustAsk.trustRepo}
             onDistrust={trustAsk.distrust}
@@ -11494,7 +11505,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             <ElevationCard
               key={secret.secretId}
               ask={secret}
-              agent={snapshot.summary?.harness ? agentName(snapshot.summary.harness) : t("trust.agent")}
+              agent={
+                snapshot.summary?.harness
+                  ? chatAgentName({ harness: snapshot.summary.harness, model: snapshot.summary.model })
+                  : t("trust.agent")
+              }
               onAnswer={answerSecret(secret)}
             />
           )}
@@ -11502,7 +11517,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             <SecretCard
               key={secret.secretId}
               ask={secret}
-              agent={snapshot.summary?.harness ? agentName(snapshot.summary.harness) : t("trust.agent")}
+              agent={
+                snapshot.summary?.harness
+                  ? chatAgentName({ harness: snapshot.summary.harness, model: snapshot.summary.model })
+                  : t("trust.agent")
+              }
               onAnswer={answerSecret(secret)}
             />
           )}
