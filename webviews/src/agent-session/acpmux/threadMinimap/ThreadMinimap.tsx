@@ -86,6 +86,7 @@ import {
   tickLength,
   tickProgress,
   turnScrollTop,
+  keptBand,
   sameBand,
   visibleTurns,
   foldIncoming,
@@ -322,8 +323,8 @@ function ThreadMinimapView({
   sessionId?: string;
   scroller: React.RefObject<HTMLElement | null>;
   viewportHeight: number;
-  /// Where the transcript's mask ends its view (the bottom stack's top), when above
-  /// `viewportHeight`: rows stay above the mask's bottom band (model.ts railRoom).
+  /// Where the transcript's mask ends its view (the bottom stack's top): rows stay above the mask's
+  /// bottom band (model.ts railRoom), and the lit ticks end there (model.ts `visibleTurns`, `seen`).
   foot?: number;
   /// The rail's own vertical box, if the transcript gives one: scroller height and the foot of its
   /// resting bottom stack (VirtualTranscript `railBox`). The top reads only this, so a growing
@@ -642,6 +643,8 @@ function ThreadMinimapView({
   /// The view's foot for the lit ticks: the bottom stack's top, from the scroller's top.
   const litFoot = foot ?? viewportHeight;
   const onScreen = visibleTurns(turns, tops, layout.totalHeight, top, viewportHeight, loadedStart, topInset, litFoot);
+  /// The rows the rail's own list keeps in its view: the band and a lit tick past it (model.ts keptBand).
+  const { first: keptFirst, last: keptLast } = keptBand(onScreen);
   const boxHeight = railBox?.height ?? viewportHeight;
   const boxFoot = railBox?.foot ?? foot;
   /// The window the rail's 92% cap reads. Without a layout, the rail's own box stands in, not
@@ -1492,9 +1495,10 @@ function ThreadMinimapView({
     railBrowsing.current = undefined;
     // While the chat flings, leave the list alone: its offset write was the frame's first forced layout after the transcript mounted new rows, paying their style and layout every fling frame (bench/transcript-scroll-up.bench.ts: 95 s of a 222 s profile). Nothing here writes or reads list geometry then (followPointer reads a rect); the band still lights its ticks, and the list catches up once at rest, where railScrollTop puts it.
     const was = bandMotion.current;
+    const kept = { first: keptFirst, last: keptLast };
     // A wheel in the chat shown before is not this chat's fling.
     if (was && was.sessionId !== sessionId) wheelAt.current = Number.NEGATIVE_INFINITY;
-    if (!was || was.sessionId !== sessionId || was.first !== onScreen.first || was.last !== onScreen.last) {
+    if (!was || was.sessionId !== sessionId || was.first !== kept.first || was.last !== kept.last) {
       const now = performance.now();
       const reader = live.current.top;
       const since = was && was.sessionId === sessionId ? now - was.at : Infinity;
@@ -1505,7 +1509,7 @@ function ThreadMinimapView({
         Math.abs(reader - was.top) >= FLING_SPEED * Math.max(1, since)
           ? was.fast + 1
           : 0;
-      bandMotion.current = { first: onScreen.first, last: onScreen.last, top: reader, at: now, fast, sessionId };
+      bandMotion.current = { ...kept, top: reader, at: now, fast, sessionId };
       if (fast >= FLING_MOVES) {
         restTimer.push(FLING_REST_MS);
         return;
@@ -1516,13 +1520,7 @@ function ThreadMinimapView({
       // A wheel over the rail between this commit and the frame is the person browsing it: their offset wins.
       if (railBrowsing.current && railBrowsing.current.sessionId === sessionId) return;
       const current = listOffset.current;
-      const next = railScrollTop(
-        { first: onScreen.first, last: onScreen.last },
-        turns.length,
-        height,
-        current,
-        rowPitch,
-      );
+      const next = railScrollTop(kept, turns.length, height, current, rowPitch);
       if (Math.abs(next - current) < 0.5) return;
       // scroll-writer-ok: the prompt rail's own list, not the transcript.
       node.scrollTop = next;
@@ -1541,8 +1539,8 @@ function ThreadMinimapView({
     return () => cancelAnimationFrame(frame);
   }, [
     shown,
-    onScreen.first,
-    onScreen.last,
+    keptFirst,
+    keptLast,
     turns.length,
     overflow,
     height,
@@ -1753,7 +1751,13 @@ function ThreadMinimapView({
     if (node.hasPointerCapture?.(state.pointer)) node.releasePointerCapture(state.pointer);
   };
   const browsing = railBrowsing.current && railBrowsing.current.sessionId === sessionId;
-  const fades = railFades(browsing ? undefined : onScreen, turns.length, height, listTop, rowPitch);
+  const fades = railFades(
+    browsing ? undefined : { first: keptFirst, last: keptLast },
+    turns.length,
+    height,
+    listTop,
+    rowPitch,
+  );
   const fadeReach = railFadeReach(turns.length, height, listTop, rowPitch);
   const inTickContent = (event: React.PointerEvent<HTMLElement>, node: HTMLElement) => {
     const y = event.clientY - listOrigin(node);
@@ -2097,7 +2101,7 @@ const TickList = memo(function TickList({
   hovered: number | undefined;
   focused: number | undefined;
   active: number | undefined;
-  /// The lit band: the prompts whose message is on screen (model.ts `visibleTurns`, `lit` to `last`). None when `first` is past `last`.
+  /// The lit band: the prompts whose message is on screen (model.ts `visibleTurns`, `lit` to `end`). None when `first` is past `last`.
   first: number;
   last: number;
   /// The first row in the list's view; a tick's entrance place counts from it (Tick `place`). Moves with scroll like `ranges`, so renders no more often.

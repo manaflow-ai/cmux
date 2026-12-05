@@ -113,7 +113,7 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
             .map((tick) => Number(tick.dataset.tick))
             .join(",");
         /// The prompts in view, from the drawn rows: a prompt counts while a px of its own box is in the
-        /// view (threadMinimap/model.ts `visibleTurns`, `lit` to `last`). Deep in a reply none is.
+        /// view (threadMinimap/model.ts `visibleTurns`, `lit` to `end`). Deep in a reply none is.
         probe.__onScreen = () => {
           const view = scroller.getBoundingClientRect();
           const shown: number[] = [];

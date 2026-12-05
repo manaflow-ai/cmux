@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type MinimapTurn, type RowTops, rowTopsOf, visibleTurns } from "./model";
+import { keptBand, type MinimapTurn, railFade, railScrollTop, type RowTops, rowTopsOf, visibleTurns } from "./model";
 
 // A chat of 4 turns. A turn is a prompt (a box 40 high) and, a gap of 32 under it, a reply 1,000
 // high; the next prompt starts a gap of 28 under that, 1,100 under the prompt before it. A row
@@ -100,7 +100,7 @@ test("a prompt in the gap above the bottom stack is lit before the band holds it
 });
 
 test("the reader's prompt and the next one above the stack are both lit", () => {
-  // Two prompts 300 apart: the first at its landing, the second in the gap above the stack.
+  // Two prompts 620 apart: the first at its landing, the second in the gap above the stack.
   const close = {
     count: 4,
     topAt: (index: number) => [0, 72, 3000, 3000 + VIEW + 20][index]!,
@@ -119,4 +119,27 @@ test("a prompt the band holds is not lit under a stack that grew over it", () =>
   expect(at.last).toBe(2);
   expect(lit(at)).toEqual([]);
   expect(lit(band(top - grown + 1, undefined, 0, grown))).toEqual([2]);
+});
+
+test("with no turn loaded no tick is lit", () => {
+  // Every prompt is known by count or index alone: the rows hold none of them.
+  expect(lit(visibleTurns(turns, rowTopsOf(geometry()), TOTAL, 0, VIEW, turns.length))).toEqual([]);
+});
+
+test("the rail's own list keeps a lit tick past the band in its view, clear of its fade", () => {
+  // The band holds prompt 1 alone; prompt 2 shows above the stack and is lit.
+  const top = 2 * TURN + 16;
+  const at = band(top - SEEN + 1, undefined, 0, SEEN);
+  expect(keptBand(at)).toEqual({ first: 1, last: 2 });
+  // No tick lit: the band's own place.
+  expect(keptBand(band(TURN + 400))).toEqual({ first: 1, last: 1 });
+  // A lit prompt before the reader's turn (two short prompts above the landing line).
+  expect(keptBand({ first: 5, last: 5, lit: 4, end: 5 })).toEqual({ first: 4, last: 5 });
+  // A rail of 200 ticks, 10 px each, in a list 400 px high, with tick 60 the last row clear of the
+  // list's bottom fade. Tick 61 is in the fade: the list moves for a lit tick 61, not only for a band
+  // that holds it.
+  const rest = 61 * 10 - 400 + railFade(400);
+  const held = (last: number) => railScrollTop({ first: 60, last }, 200, 400, rest, 10);
+  expect(held(60)).toBe(rest);
+  expect(held(61)).toBeGreaterThan(rest);
 });

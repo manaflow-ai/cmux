@@ -965,7 +965,7 @@ export function currentTurn(
 /// bubble is on screen: our turns have no block above the bubble.
 ///
 /// `first` to `last` is where the reader is: the rail keeps that band in its own view. `lit` is the
-/// first of them whose own message is in the view, and the rail lights `lit` to `last`: a reader deep
+/// first of them whose own message is in the view, and the rail lights `lit` to `end`: a reader deep
 /// in a long reply sees no prompt, so no tick is lit (`lit` is past `last`). A message counts until
 /// its box (`RowTops.end`) leaves the view's top, `cover` px of which are under a floating tab row.
 /// So `first` can be out (with every prompt below the view too), and a prompt before `first` can be
@@ -987,13 +987,14 @@ export function visibleTurns(
   cover = 0,
   seen = viewportHeight,
 ): TurnBand {
-  if (firstLoaded >= turns.length) return { first: 0, last: 0, lit: 0, end: 0 };
+  // No turn is loaded: no prompt is in the view, so no tick is lit.
+  if (firstLoaded >= turns.length) return { first: 0, last: 0, lit: 0, end: -1 };
   const bottom = scrollTop + viewportHeight - THREAD_PADDING_TOP;
   const first = currentTurn(turns, tops, scrollTop + LANDING_OFFSET, 0, firstLoaded);
   const topOf = (at: number) => tops(turns.at(at)!.index) ?? totalHeight;
   let last = first;
   while (last + 1 < turns.length && topOf(last + 1) < bottom) last += 1;
-  // A row draws THREAD_PADDING_TOP under its layout top, so it starts in the view that much sooner.
+  // A row draws THREAD_PADDING_TOP under its layout top, so it starts in the view that much later.
   const foot = scrollTop + seen - THREAD_PADDING_TOP;
   let end = last;
   while (end + 1 < turns.length && topOf(end + 1) < foot) end += 1;
@@ -1012,6 +1013,14 @@ export function visibleTurns(
   while (lit > firstLoaded && endsInView(lit - 1)) lit -= 1;
   return { first, last, lit, end };
 }
+
+/// The rows the rail's own list keeps in its view, clear of its fades (`railScrollTop`): the band, and
+/// a lit tick past either end of it. A prompt shows above the bottom stack before the band holds it,
+/// and its lit tick is not left in the list's bottom fade.
+export const keptBand = (band: TurnBand): { first: number; last: number } =>
+  band.lit > band.end
+    ? { first: band.first, last: band.last }
+    : { first: Math.min(band.first, band.lit), last: Math.max(band.last, band.end) };
 
 /// Whether two bands draw the same rail: the same place and the same lit ticks.
 export const sameBand = (a: TurnBand, b: TurnBand): boolean =>
