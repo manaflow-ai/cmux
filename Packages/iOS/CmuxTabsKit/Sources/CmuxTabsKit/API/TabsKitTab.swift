@@ -29,15 +29,19 @@ public struct TabsKitTab: Identifiable, Hashable, Sendable {
     /// the page's top color.
     public var statusBarStyle: TabsKitStatusBarStyle?
     /// The page's own background at its top edge (a terminal's theme background, a chat's
-    /// backdrop). The paged strip's band under the top bar takes it, so the page runs up under
-    /// the bar to the top of the screen with no seam. Nil: the page draws no band (it runs
-    /// under the bar as it is, as with the strip off).
+    /// backdrop, a web page's under-page color). The top bar reads it for its own light or dark
+    /// (chip titles that stay legible over the page); the kit draws nothing in it: what shows
+    /// under the bar is the page itself, through its native scroll edge effect. Nil: the bar
+    /// follows the screen's appearance.
     public var pageColor: Color?
     /// The identity of the tab's views (its page, its row above the toolbar, its chip): `id`
     /// unless the tab took over another's views. A tab opened on this device before its backend
     /// made it shows at once under a local id; when the backend's tab arrives with its own id it
     /// keeps the local one here, so the page on screen stays the same view and nothing moves.
     public var viewID: ID
+    /// The group the paged strip lists the tab in (its pane): a divider stands between two
+    /// neighboring chips of different groups. Nil: no group.
+    public var stripGroup: String? = nil
 
     public init(id: ID, kind: TabsKitTabKind, title: String, subtitle: String = "", systemImage: String = "globe",
                 address: TabsKitAddress, navigation: TabsKitNavigationState = TabsKitNavigationState(),
@@ -129,6 +133,9 @@ public struct TabsKitTabFeatures: OptionSet, Hashable, Sendable {
     public static let addressEditing = TabsKitTabFeatures(rawValue: 1 << 2)
     /// The page menu glyph at the capsule's leading end.
     public static let pageMenu = TabsKitTabFeatures(rawValue: 1 << 3)
+    /// With the paged strip in the top bar, the source's accessory row draws the page's ‹ ›
+    /// (a browser's bottom row: `[‹ ›] [address] [keyboard]`), so the kit draws no Thumb Dock.
+    public static let accessoryHistory = TabsKitTabFeatures(rawValue: 1 << 4)
 
     /// Everything a web page has.
     public static let web: TabsKitTabFeatures = [.history, .reload, .addressEditing, .pageMenu]

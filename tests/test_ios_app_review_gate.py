@@ -616,6 +616,67 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("privacy.purpose-string", self.rules(lint))
         self.assertTrue(any("NSMicrophoneUsageDescription" in f.message for f in lint.findings))
 
+    def voice_package(self) -> None:
+        """The real tree's shape (I56): the recorder compiled only into DEBUG builds, a comment
+        that names it, and the judged source's store rules (their ``shipped_swift``)."""
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/AudioSessionRecorder.swift",
+              "#if os(iOS) && DEBUG\nimport AVFoundation\nlet r = try AVAudioRecorder(url: u, settings: [:])\n"
+              "let ok = await AVAudioApplication.requestRecordPermission()\n#endif\n")
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/VoiceBuild.swift",
+              "/// Release links no AVAudioRecorder or SFSpeechRecognizer.\n#if os(iOS) && !DEBUG\n"
+              "struct CompiledOutRecorder {}\n#endif\n")
+        rules = self.root / gate.STORE_RULES
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        rules.write_text((ROOT / gate.STORE_RULES).read_text())
+
+    def voice_findings(self, lint) -> list[str]:
+        return [f.message for f in lint.findings if f.rule == "privacy.purpose-string"
+                and ("NSMicrophoneUsageDescription" in f.message or "NSSpeechRecognitionUsageDescription" in f.message)]
+
+    def test_voice_compiled_out_of_release_needs_no_voice_keys(self) -> None:
+        # Source: DEBUG-only voice code and a comment ask for no key in project.yml.
+        self.voice_package()
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "project.yml")
+        self.assertEqual(self.voice_findings(lint), [])
+        # Built app: a Release binary with voice compiled out, no keys, passes (WebRTC's
+        # playback session category is not the microphone API).
+        app = self.bundle()
+        (app / "CmuxMobileApp").write_bytes(b"\x00_OBJC_CLASS_$_AVAudioPlayer\x00")
+        (app / "Frameworks/WebRTC.framework").mkdir(parents=True)
+        (app / "Frameworks/WebRTC.framework/WebRTC").write_bytes(b"\x00_AVAudioSessionCategoryPlayAndRecord\x00")
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_app_bundle(app, "a" * 40)
+        self.assertEqual(self.voice_findings(lint), [])
+
+    def test_shipped_voice_code_still_needs_its_key(self) -> None:
+        self.voice_package()
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/Dictation.swift",
+              "#if os(iOS)\nlet s = SFSpeechRecognizer()\n#endif\n")
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "project.yml")
+        self.assertEqual(len(self.voice_findings(lint)), 1)
+        self.assertIn("NSSpeechRecognitionUsageDescription", self.voice_findings(lint)[0])
+
+    def test_a_binary_that_links_voice_without_its_keys_blocks(self) -> None:
+        self.voice_package()
+        for marker, key in ((b"_OBJC_CLASS_$_AVAudioRecorder", "NSMicrophoneUsageDescription"),
+                            (b"requestRecordPermissionWithCompletionHandler:", "NSMicrophoneUsageDescription"),
+                            (b"_OBJC_CLASS_$_SFSpeechRecognizer", "NSSpeechRecognitionUsageDescription")):
+            app = self.bundle()
+            (app / "CmuxMobileApp").write_bytes(b"\x00" + marker + b"\x00")
+            lint = gate.Lint(self.root, "appstore")
+            lint.check_app_bundle(app, "a" * 40)
+            self.assertEqual(len(self.voice_findings(lint)), 1, marker)
+            self.assertIn(key, self.voice_findings(lint)[0])
+        # A DEV binary that links both, with both keys, passes.
+        app = self.bundle(NSMicrophoneUsageDescription="Record audio messages for Chief and your agents.",
+                          NSSpeechRecognitionUsageDescription="Turn your voice notes for Chief into text on this device.")
+        (app / "CmuxMobileApp").write_bytes(b"_OBJC_CLASS_$_AVAudioRecorder _OBJC_CLASS_$_SFSpeechRecognizer")
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_app_bundle(app, "a" * 40)
+        self.assertEqual(self.voice_findings(lint), [])
+
     def test_a_package_the_app_does_not_link_is_not_judged(self) -> None:
         write(self.root, "cmux-next-ios/CmuxMobileKit/Package.swift", "let p = Package()\n")
         write(self.root, "Packages/iOS/Classic/Package.swift", "let p = Package()\n")

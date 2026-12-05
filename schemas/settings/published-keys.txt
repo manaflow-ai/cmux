@@ -26,6 +26,7 @@ agentPane.display.font.proseFamily
 agentPane.display.font.size
 agentPane.display.font.ui
 agentPane.display.font.uiFamily
+agentPane.display.framesPreview
 agentPane.display.fullWidth
 agentPane.display.harnessPlacement
 agentPane.display.headerBreadcrumb
@@ -356,6 +357,7 @@ appearance.toolbarButtonStyle
 appearance.twoTone
 appearance.wallpaperLighting
 appearance.wallpaperTint
+browser.addressBarLayout
 browser.agentMouse.maxMoveMs
 browser.agentMouse.motion
 browser.agents.openSignedOut
@@ -619,6 +621,7 @@ imessage.automationSkipped
 imessage.enabled
 labs.agentCustomization
 labs.appStore
+labs.autoCloud
 labs.automations
 labs.bundledCodexAppServer
 labs.chatMultiplayer
@@ -765,7 +768,9 @@ remoteDesktop.quality
 remoteDesktop.sharpLinuxText
 screenshots.findTools
 screenshots.folders
+sessions.agentResumeNeverAsk
 sessions.allowFullAccess
+sessions.askAgentResume
 sessions.keepAwake
 sessions.keepAwakeForCommands
 sessions.keepAwakeWhenLocked

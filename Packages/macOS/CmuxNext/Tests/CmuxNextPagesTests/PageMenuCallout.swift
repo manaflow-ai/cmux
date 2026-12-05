@@ -3,8 +3,8 @@ import Foundation
 /// Where a host menu tracks from. `NSMenu.popUp` runs the menu's tracking loop inline; inside a
 /// main-queue job (a main-actor Task, a `DispatchQueue.main` block) the main queue does not drain
 /// until the menu closes, so every main-actor job queued while it is open waits, and the click that
-/// closes it waits for them (Leo, 2026-10-29: "clicking out of a fucking context menu is sometimes
-/// slow as fucking balls"). From a run-loop callout (``MainRunLoopBlock``) the tracking loop keeps
+/// closes it waits for them (Leo, 2026-10-29: "clicking out of a context menu is sometimes
+/// slow as balls"). From a run-loop callout (``MainRunLoopBlock``) the tracking loop keeps
 /// the main queue running.
 enum PageMenuCallout {
     /// True when the caller runs inside a main run loop block callout.

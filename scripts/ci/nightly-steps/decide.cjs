@@ -123,7 +123,7 @@ const track = isRcRef ? 'rc' : isNextRef ? 'nightly-next' : 'nightly';
 // runs 37648507383 and 37667249069. Its x86_64, universal and legacy feeds keep
 // their last build, so an Intel Mac is never offered an arm64-only app.
 // The main-track NIGHTLY is arm64 only too (Leo, 2026-11-25: "i thought we were already skipping
-// intel"; 2026-11-12: "WHY DO WE KEEP F***ING BUILDING INTEL MACS ALL THE F***ING TIME"). Only the
+// intel"; 2026-11-12: "Why do we keep building intel macs all the time"). Only the
 // RC channel still ships the three variants. Intel and universal ship from the stable release workflow.
 const variants = fastBuild || track !== 'rc' ? ['arm64'] : ['arm64', 'x86_64', 'universal'];
 // Compile only the slices these variants consume. nightly-next

@@ -231,6 +231,30 @@ class StaleTestedBaseGitHub(FakeGitHub):
         return super().json(route, paginate=paginate)
 
 
+class RefusedAtSetupNeedsNoRunStep(unittest.TestCase):
+    """cmux#73669, run 47094471457: 'session move tests (transfer_cli)' failed on a test's panic and was called
+    "refused at setup by its runner", because the job was read with no steps."""
+
+    PANIC_LOG = ("2026-12-03T11:20:00.0000000Z ##[group]Run cargo test -p acpmux --test transfer_cli\n"
+                 "2026-12-03T11:26:16.5012201Z never hibernated: {}\n"
+                 "2026-12-03T11:26:16.6000000Z test result: FAILED. 44 passed; 1 failed\n")
+
+    def test_no_steps_with_a_log_of_a_run_step_is_not_a_setup_refusal(self):
+        self.assertFalse(excuse.refused_at_setup({"steps": []}, self.PANIC_LOG))
+        self.assertFalse(excuse.refused_at_setup({}, self.PANIC_LOG))
+
+    def test_no_steps_and_no_run_step_is_still_a_setup_refusal(self):
+        self.assertTrue(excuse.refused_at_setup({"steps": []}))
+        self.assertTrue(excuse.refused_at_setup({"steps": []}, "2026-12-03T11:20:00Z Waiting for a runner\n"))
+
+    def test_a_failed_setup_step_or_the_hook_is_a_refusal_whatever_the_log(self):
+        failed = {"steps": [{"name": "Set up runner", "conclusion": "failure"}]}
+        self.assertTrue(excuse.refused_at_setup(failed, self.PANIC_LOG))
+        ok = {"steps": [{"name": "Set up job", "conclusion": "success"}]}
+        self.assertTrue(excuse.refused_at_setup(ok, "##[error]" + excuse.HOOK_REFUSAL + ": busy"))
+        self.assertFalse(excuse.refused_at_setup(ok, self.PANIC_LOG))
+
+
 class StaleTestedBase(unittest.TestCase):
     """A head red whose run tested an older base than the base pass it is compared with is refused as a stale test
     merge (merge the base and rerun), not as the head's own red, and is never excused."""
@@ -19936,7 +19960,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
             # The Billing lane (cmux#42867): billing web, DB and iOS package tests.
             "billing.yml",
-            "backend.yml", "ci.yml", "cloud-composer-journey.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
+            "backend.yml", "ci.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
             "cloudflare-relay.yml", "device-hub.yml", "cmux-cloud-cli.yml", "cmux-next-crash-class.yml",
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
@@ -19993,8 +20017,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # (scripts/ci/pr_router.json), whose check names carry the `pr router / ` prefix, as the fallback's do.
             "pr-router.yml",
             # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
-            "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml", "cloud-chief-start.yml",
-            "cloud-chief-turn-proof.yml", "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
+            "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml",
+            "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
             "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml",
             "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
             "vm-hassle.yml", "zero-to-going.yml",

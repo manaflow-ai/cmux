@@ -85,6 +85,9 @@ struct AgentPaneDisplaySettingTests {
             refused: [.string("on")]),
         Row(key: "agentPane.display.changesPill", fallback: .bool(false), accepted: [.bool(true)],
             refused: [.string("on")]),
+        // The floating turn Preview window (webviews liveFrames/FramesDock.tsx): off by default (issue 73995).
+        Row(key: "agentPane.display.framesPreview", fallback: .bool(false), accepted: [.bool(true)],
+            refused: [.string("on")]),
         Row(key: "agentPane.display.minimap", fallback: .string("compact"), accepted: [.string("off"), .string("full")],
             refused: [.bool(true), .string("left")]),
         // The chat detail ladder (Messages, Normal, Thinking, Verbose) of a chat without its own level.

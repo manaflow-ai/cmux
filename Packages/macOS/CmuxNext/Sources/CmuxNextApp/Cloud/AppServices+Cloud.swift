@@ -86,7 +86,7 @@ extension AppServices {
                     newChatPicks: { [weak self] in NewChatPicks(lastAgent: self?.newTabChoices.agent, picks: self?.newTabChoices.picks) },
                     chief: { [weak self] in if let owner = self?.home.chief { IPhoneHostService.ChiefPlacement(session: owner.home.session, socket: await owner.socketPath()) } else { nil } },
                     surfaceHosts: phoneSurfaceHosts(),
-                    cloudLinks: { [weak self] in await self?.phoneCloudLinks() ?? MobileHostCloudLinks() },
+                    cloudLinks: { [weak self] in await self?.phoneCloudLinks() ?? MobileHostCloudLinks() }, siteData: { @MainActor [weak self] in try await MobileSiteDataExporter.read($0, in: self) },
                     settings: { [weak self] in self?.settings },
                     bundleID: environment.launch.bundleID, computerName: { await MacName().computerName() })
         iphone.pairWindow = { [weak self] in self?.windows.active?.window }
@@ -307,5 +307,17 @@ extension AppServices {
             }
             return nil
         }
+    }
+}
+
+extension MobileSiteDataExporter { // Open on iPhone's read of one Mac browser tab: its lookups need App-only types, and it keeps AppServices from growing.
+    static func read(_ request: MobileHostSiteDataRequest, in app: AppServices?) async throws -> MobileHostSiteData {
+        guard let app else { throw CancellationError() }
+        let surface = SurfaceID(rawValue: request.surface), cache = app.cache
+        return try await MobileSiteDataExporter(model: app.locateTab(surface: surface), currentModel: { app.locateTab(surface: surface) },
+            page: { cache.existingBrowser($0.id)?.tab }, identity: { $0 }, snapshot: { model, page in .init(profileID: BrowserProfileRecord.wireID(for: page.profileID),
+                incognito: cache.browserTabs.isIncognitoTab(model.id) || cache.cef.stores.offTheRecord.isOffTheRecord(page.profileID),
+                agentsProfile: BrowserProfileRecord.wireID(for: page.profileID) == AgentBrowserProfile.id,
+                url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue, isLoading: page.state.isLoading) }, readCookies: { try await $0.cookies() }, evaluate: { try await $0.evaluate($1, world: $2, gesture: $3) }).read(request)
     }
 }

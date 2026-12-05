@@ -16,6 +16,9 @@ public final class AppStore {
             return workspaceStorage
         }
         set {
+            // Every row shows this phone's fold of its group, never the Mac's (`WorkspaceGroupFolds`).
+            var newValue = newValue
+            groupFolds.apply(to: &newValue)
             // One pass: equal lists change nothing; rows changed where they were are noted by
             // id (`rowsChanged(since:)`), so what reads the list can update those rows alone.
             var inPlace: Set<String>? = []
@@ -123,11 +126,19 @@ public final class AppStore {
     public var macLinkStatus: [String: String] = [:]
     /// Raw connection and service details, shown only in Settings diagnostics.
     public var macLinkDiagnostics: [String: String] = [:]
+    /// Each connected Mac's live link report (path, round trip, keystroke echo), refreshed about once a
+    /// second while a view that shows it is on screen (``followLinkReports()``). Empty in mock mode
+    /// unless a DEBUG capture fills it.
+    public var macLinkReport: [String: MacLinkReport] = [:]
+    /// Reads every connected Mac's report into ``macLinkReport`` (the live coordinator sets it).
+    @ObservationIgnored public var readLinkReports: (@MainActor () -> Void)?
     /// Live mode: where each Mac's workspaces came from (cached, live, ...).
     /// Empty states read this, never `workspaces` alone (`macDataPhase`).
     public var macData: [String: MacDataMachine] = [:]
     /// Live mode: this phone's connection to each Mac it dials.
     public var macConnection: [String: MacConnection] = [:]
+    /// Live mode: Macs still starting cmux while this phone waits for their list (``MacStarting``).
+    public internal(set) var macStarting: [String: MacStarting] = [:]
     /// What each Mac's host said it does (`version` service `capabilities`), for
     /// Macs this phone has linked to. Absent: unknown (older host, or never linked).
     public var macCapabilities: [String: Set<String>] = [:]
@@ -140,9 +151,16 @@ public final class AppStore {
     /// Optimistic workspaces still being created on their Mac. A tree
     /// refresh keeps them until the creation settles.
     public private(set) var pendingWorkspaceIDs: Set<String> = []
-    /// Group edits (collapse, rename, color, delete, move) the Mac's list
+    /// Group edits (rename, color, delete, move) the Mac's list
     /// has not shown back yet: a tree refresh keeps them (`PendingGroupEdits`).
     @ObservationIgnored var groupEdits = PendingGroupEdits()
+    /// This phone's fold of each workspace group, kept apart from the Mac's: every row written to
+    /// `workspaces` shows it (`WorkspaceGroupFolds`).
+    @ObservationIgnored public let groupFolds: WorkspaceGroupFolds
+    /// Bumped by each fold this phone changes (`setGroupCollapsed`). A group with no row here (an
+    /// empty group's header) has no row to carry its fold, so what draws such a header reads this:
+    /// without it a tap on an empty group saved the fold and nothing redrew.
+    public private(set) var groupFoldsRevision = 0
     /// The clock group edits are confirmed against (tests set it).
     @ObservationIgnored public var now: () -> Date = Date.init
 
@@ -165,8 +183,13 @@ public final class AppStore {
         case loading, loaded, failed
     }
 
-    public init(teams: [Team], activeTeamID: String, workspaces: [Workspace], feed: [FeedEvent], tabMemory: TabMemory = .standard) {
+    /// `groupFolds`: the app passes `.standard` (kept across launches); tests and demos get a fresh one.
+    public init(teams: [Team], activeTeamID: String, workspaces: [Workspace], feed: [FeedEvent], tabMemory: TabMemory = .standard,
+                groupFolds: WorkspaceGroupFolds = .inMemory()) {
         self.tabMemory = tabMemory
+        self.groupFolds = groupFolds
+        var workspaces = workspaces
+        groupFolds.apply(to: &workspaces)
         lastTabByWorkspace = tabMemory.load()
         self.teams = teams
         self.activeTeamID = activeTeamID
@@ -252,10 +275,21 @@ public final class AppStore {
         teams[index].pickedMacID = macID
     }
 
+    /// Collapse or expand one workspace group on this phone only: every member row shows the new
+    /// fold at once, and it is saved for the next launch. Nothing goes to the Mac, so nothing can
+    /// fail, and the Mac's sidebar keeps its own fold.
+    public func setGroupCollapsed(_ groupID: String, on macID: String, _ collapsed: Bool) {
+        if groupFolds.set(macID: macID, groupID: groupID, collapsed: collapsed) { groupFoldsRevision &+= 1 }
+        // The setter gives every row of the group the fold just saved (a group with no row
+        // changes no row: `groupFoldsRevision` tells its header).
+        workspaces = workspaceStorage
+    }
+
     /// Replaces one Mac's workspaces, keeping the others.
     public func replaceWorkspaces(macID: String, with next: [Workspace]) {
         var next = next
         groupEdits.apply(to: &next, now: now())
+        groupFolds.apply(to: &next)
         let merged = Self.reconciled(workspaces, macID: macID, with: next, keeping: pendingWorkspaceIDs)
         if merged != workspaces { workspaces = merged }
     }
@@ -271,6 +305,7 @@ public final class AppStore {
         guard !rows.isEmpty else { return }
         var rows = rows
         groupEdits.apply(to: &rows, now: now())
+        groupFolds.apply(to: &rows)
         var changes: [(index: Int, row: Workspace)] = []
         for row in rows {
             guard !pendingWorkspaceIDs.contains(row.id), let index = index(ofWorkspace: row.id, macID: macID),
