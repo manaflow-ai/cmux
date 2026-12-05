@@ -91,7 +91,7 @@ final class TabCell {
     /// The selected tab runs into the card (``cornerFoot``); a lifted (dragged) tab is a pill again.
     var runsIntoCard: Bool { cornerFoot > 0 && isSelected && !isLifted }
     /// The share of the selected fill's alpha a background window's active tab keeps.
-    static let backgroundWindowSelectionShare: CGFloat = 0.55
+    static let backgroundWindowSelectionShare = PaneTabRowFieldRow.backgroundWindowFillShare
     /// Hover may start the title marquee (off while a drag or rename runs).
     var allowsMarquee = true { didSet { if !allowsMarquee { titleFade.stopMarquee(animated: false) } } }
     /// A closing tab keeps the content it showed when the close began
