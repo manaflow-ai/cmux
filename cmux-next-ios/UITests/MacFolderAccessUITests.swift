@@ -26,7 +26,7 @@ final class MacFolderAccessUITests: XCTestCase {
         openBrowseFolders(app, look: look, capture: "0-menu-\(look)")
         let alert = expectAlert(app, look: look)
         attach(app, "1-alert-\(look)")
-        alert.buttons["Allow"].tap()
+        alert.buttons["Allow"].firstMatch.tap()
 
         let developer = element(app, "folders.row.Developer")
         XCTAssertTrue(developer.waitForExistence(timeout: 15), "\(look): Allow opens the Mac's home folder\n\(app.debugDescription)")
@@ -77,7 +77,7 @@ final class MacFolderAccessUITests: XCTestCase {
     private func dontAllowThenSettings(_ look: String) {
         let app = launch(["-cmux-mobile-reset-folder-access"], look: look)
         openBrowseFolders(app, look: look)
-        expectAlert(app, look: look).buttons["Don't Allow"].tap()
+        expectAlert(app, look: look).buttons["Don't Allow"].firstMatch.tap()
         XCTAssertFalse(element(app, "folders.sheet").waitForExistence(timeout: 2), "\(look): Don't Allow opens nothing")
         openMenu(app)
         XCTAssertTrue(element(app, "workspaces.openFolder").waitForExistence(timeout: 5), "\(look): Open Folder… stays\n\(app.debugDescription)")
@@ -112,7 +112,7 @@ final class MacFolderAccessUITests: XCTestCase {
         for look in Self.looks {
             let app = launch(["-cmux-mobile-reset-folder-access", "-cmux-mobile-folders-off"], look: look)
             openBrowseFolders(app, look: look)
-            expectAlert(app, look: look).buttons["Allow"].tap()
+            expectAlert(app, look: look).buttons["Allow"].firstMatch.tap()
             let off = element(app, "folders.error.off")
             XCTAssertTrue(off.waitForExistence(timeout: 15), "\(look): the Mac's switch is off\n\(app.debugDescription)")
             XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Let iPhones Browse Folders")).firstMatch.exists,
