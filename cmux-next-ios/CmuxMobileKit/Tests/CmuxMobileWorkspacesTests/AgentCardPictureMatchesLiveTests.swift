@@ -41,8 +41,8 @@ import UIKit
         case markdown
         /// A finished turn's tool calls: its Worked line and the edited-files card.
         case tools
-        /// A running turn's tool calls: a read, an edit with its diff (scrolled sideways) and a
-        /// command, the turn still working.
+        /// A running turn's tool calls: a read and a command (their group row), and an edit on its
+        /// own with its diff (scrolled sideways), the turn still working.
         case running
         /// Another agent's message (its card) and a Chief's (its blue bubble).
         case incoming
@@ -55,6 +55,20 @@ import UIKit
         case wrappedCode
 
         var testDescription: String { rawValue }
+
+        /// The row kinds the case is for: the card must show each.
+        var kinds: Set<String> {
+            switch self {
+            case .promptsAndAnswers: ["prompt", "block", "actions"]
+            case .markdown: ["block", "actions"]
+            case .tools: ["worked", "editedFiles", "actions"]
+            case .running: ["toolGroup", "edit", "working"]
+            case .incoming: ["incoming", "actions"]
+            case .failed: ["failed"]
+            case .question: ["question"]
+            case .wrappedCode: ["block", "edit"]
+            }
+        }
     }
 
     static func prompt(_ text: String, _ id: String, at offset: Double) -> [AgentSessionEvent] {
@@ -122,16 +136,19 @@ import UIKit
         }
     }
 
+    /// A read and a command, a line of the answer, and an edit: an edit on its own draws its diff
+    /// (`DiffSnippet`), one beside other calls folds into their group's row.
     static func toolEvents(running: Bool) -> [AgentSessionEvent] {
         prompt("Refactor transport layer", "t9", at: 120) + [
             .update(.toolCall(ACPToolCall(id: "read", title: "Read LinkDialer.swift", kind: .read, status: .completed,
                                           content: [.content(.text("public struct LinkDialer: Sendable {}"))],
                                           locations: [.init(path: "CmuxMobileTransport/LinkDialer.swift")]))),
-            .update(.toolCall(ACPToolCall(id: "edit", title: "Edit LinkDialer.swift", kind: .edit, status: .completed,
-                                          content: [.diff(path: "CmuxMobileTransport/LinkDialer.swift", oldText: editOld, newText: editNew)]))),
             .update(.toolCall(ACPToolCall(id: "run", title: "swift test --filter Link", kind: .execute, status: .completed,
                                           content: [.content(.text("Test Suite 'LinkTests' passed.\n     Executed 14 tests, with 0 failures"))],
                                           rawInput: .object(["command": .string("swift test --filter Link")])))),
+            .update(.agentMessageChunk(text: "The tests pass. Switching the dialer to the transport from Settings.", messageId: "m-t9-plan")),
+            .update(.toolCall(ACPToolCall(id: "edit", title: "Edit LinkDialer.swift", kind: .edit, status: .completed,
+                                          content: [.diff(path: "CmuxMobileTransport/LinkDialer.swift", oldText: editOld, newText: editNew)]))),
         ] + (running ? [] : answer("The dialer takes the transport now. Both test suites pass.", "t9", at: 120))
     }
 
@@ -337,6 +354,8 @@ import UIKit
             return (row.id, Self.kind(row), frame.offsetBy(dx: -origin.x, dy: -origin.y))
         }
         try #require(!rows.isEmpty, "the live card laid out its rows")
+        let missing = scenario.kinds.subtracting(rows.map(\.kind))
+        #expect(missing.isEmpty, "\(scenario.rawValue): the card shows no \(missing.sorted()) row")
         let diffs = Self.compare(live: try Pixels(liveImage), picture: try Pixels(picture), rows: rows, scale: scale)
         let report = diffs.map { String(format: "%@ %@ y=%.0f h=%.0f changed=%.4f (%d of %d px) placeholder=%d", $0.kind, $0.id, $0.frame.minY, $0.frame.height,
                                         $0.fraction, $0.changed, $0.total, $0.placeholder) }
