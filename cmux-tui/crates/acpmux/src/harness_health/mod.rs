@@ -191,6 +191,9 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         // cards and `cmux harness login muse`.
         "muse" => "muse login",
         "opencode" => "opencode auth login",
+        // Pi has no terminal login command: `pi` opens its TUI, whose `/login` signs in
+        // (`agent_login`'s Pi).
+        "pi" => "pi",
         // Cursor's CLI prints one cursor.com sign-in link (`agent_login`'s Cursor).
         "cursor" => "cursor-agent login",
         "antigravity" => "agy acp --login",

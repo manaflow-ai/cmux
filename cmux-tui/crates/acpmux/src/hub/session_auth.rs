@@ -163,22 +163,33 @@ fn credential_file_changed(
     home: Option<&Path>,
     after: u64,
 ) -> Option<u64> {
-    let file = match family {
-        "claude" => ".credentials.json",
-        "codex" => "auth.json",
-        _ => return None,
-    };
-    let home = home.map(PathBuf::from).or_else(|| account_home(family, env))?;
-    let modified = std::fs::metadata(home.join(file))
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_millis();
-    let modified = u64::try_from(modified).ok()?;
-    // A future timestamp is not evidence of a login since this turn.
-    (modified > after && modified <= now_ms()).then_some(modified)
+    // Every harness that signs in to files (Claude, Codex, and the store-only agents: Gemini,
+    // Antigravity, Grok, Cursor, OpenCode): its own login in a terminal, which the sign-in
+    // card offers, clears an old failure as cmux's login does (`login_changed`).
+    let agent = crate::agent_login::Agent::parse(login_family(family))?;
+    let files = crate::agent_login::credential_files(agent);
+    // A store-only agent signs in where `agent_login` puts it, never in a route's account home.
+    let home = if signs_in_by_store(family).is_some() {
+        account_home(family, env)
+    } else {
+        home.map(PathBuf::from).or_else(|| account_home(family, env))
+    }?;
+    let now = now_ms();
+    files
+        .iter()
+        .filter_map(|file| {
+            let modified = std::fs::metadata(home.join(file))
+                .ok()?
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_millis();
+            u64::try_from(modified).ok()
+        })
+        // A future timestamp is not evidence of a login since this turn.
+        .filter(|&modified| modified > after && modified <= now)
+        .max()
 }
 
 fn account_home(family: &str, env: &BTreeMap<String, String>) -> Option<PathBuf> {
@@ -202,15 +213,20 @@ fn account_home(family: &str, env: &BTreeMap<String, String>) -> Option<PathBuf>
 }
 
 /// An `agent_login` agent whose account is its store alone (no route account home): Gemini
-/// (`$GEMINI_CLI_HOME/.gemini`), Grok (`$GROK_HOME`), Cursor (`$XDG_CONFIG_HOME/cursor`) and
-/// OpenCode (`$XDG_DATA_HOME/opencode`). A sign-in there supersedes the account's old failures,
+/// (`$GEMINI_CLI_HOME/.gemini`), Grok (`$GROK_HOME`), Cursor (`$XDG_CONFIG_HOME/cursor`),
+/// OpenCode (`$XDG_DATA_HOME/opencode`) and Pi (`$PI_CODING_AGENT_DIR`). A sign-in there supersedes the account's old failures,
 /// as for Claude and Codex.
 fn signs_in_by_store(family: &str) -> Option<crate::agent_login::Agent> {
     use crate::agent_login::Agent;
     Agent::parse(login_family(family)).filter(|a| {
         matches!(
             a,
-            Agent::Gemini | Agent::Antigravity | Agent::Grok | Agent::Cursor | Agent::OpenCode
+            Agent::Gemini
+                | Agent::Antigravity
+                | Agent::Grok
+                | Agent::Cursor
+                | Agent::OpenCode
+                | Agent::Pi
         )
     })
 }

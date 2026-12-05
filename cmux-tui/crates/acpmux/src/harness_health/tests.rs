@@ -13,6 +13,12 @@ fn hermes_signs_in_with_hermes_model() {
     assert_eq!(super::builtin_login("hermes"), Some("hermes model"));
 }
 
+/// Pi found on PATH shows a Sign In too: `pi`, whose `/login` signs in (it has no login command).
+#[test]
+fn pi_signs_in_in_its_own_tui() {
+    assert_eq!(super::builtin_login("pi"), Some("pi"));
+}
+
 #[test]
 fn muse_signs_in_with_the_official_cli() {
     assert_eq!(super::builtin_login("muse"), Some("muse login"));
