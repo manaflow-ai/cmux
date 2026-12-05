@@ -158,11 +158,13 @@ final class WorkspacesStressBench {
     private var startSeq = 0
     private var rig: LiveFloodRig?
     private var teamID: String?
-    private var previousScope: MacScope = .all
     private var scroller: PerfAutoScroller?
     private var timer: Task<Void, Never>?
     private var keeping = false
     private var serial = 0
+    /// The last start or stop asked for: each waits for the one before it, so a stop still taking
+    /// its Mac out never runs under the next start.
+    private var last: Task<Void, Never>?
     /// A run ended (by its timer, or stopped).
     var onEnd: ((PerfRun) -> Void)?
 
@@ -173,9 +175,30 @@ final class WorkspacesStressBench {
 
     var elapsed: Double { load == nil ? 0 : ProcessInfo.processInfo.systemUptime - startedUptime }
 
+    /// Runs `work` after every start and stop asked for before it.
+    private func inTurn<T: Sendable>(_ work: @escaping @MainActor () async -> T) async -> T {
+        let before = last
+        let task = Task { @MainActor in
+            await before?.value
+            return await work()
+        }
+        last = Task { _ = await task.value }
+        return await task.value
+    }
+
     /// Starts `load` (ending the one in progress). Nil, or why it could not start.
     func start(_ load: PerfTools.Load) async -> String? {
-        if self.load != nil { _ = await stop() }
+        await inTurn { await self.begin(load) }
+    }
+
+    /// Ends the run and takes the bench's Mac out. The run's numbers, when one was in progress.
+    @discardableResult
+    func stop() async -> PerfRun? {
+        await inTurn { await self.end() }
+    }
+
+    private func begin(_ load: PerfTools.Load) async -> String? {
+        if self.load != nil { _ = await end() }
         let store = shell.store
         guard let team = store.activeTeam else { return "No team to list the bench's Mac in. Sign in, or turn on Mock data, first." }
         serial += 1
@@ -183,13 +206,13 @@ final class WorkspacesStressBench {
         self.load = load
         runID = "\(load.id)-\(Int(Date().timeIntervalSince1970))"
         teamID = team.id
-        previousScope = shell.macFilter.scope(in: team)
 
-        // The bench's Mac: listed, shown alone, and live as a linked Mac is.
+        // The bench's Mac: listed, shown alone, and live as a linked Mac is. The list's Mac filter
+        // shows it without storing it: an app killed mid-run comes back with the person's own.
         keeping = true
         addMac()
-        keep()
-        shell.macFilter.select(.mac(Self.macID), in: team.id)
+        keep(serial)
+        shell.macFilter.show(.mac(Self.macID), in: team.id)
         store.macConnection[Self.macID] = .connected
         store.handleMacData(.connecting, macID: Self.macID)
         let flood = LiveFloodRig.Load(workspaces: load.agents, rows: load.rows, titleHz: load.titleHz, addEvery: load.addEvery,
@@ -227,16 +250,16 @@ final class WorkspacesStressBench {
                 try? await Task.sleep(for: .seconds(load.seconds))
                 guard !Task.isCancelled, let self, self.serial == serial else { return }
                 timer = nil
-                _ = await stop()
+                // Its own run only: a start asked for meanwhile is not the one to end.
+                _ = await inTurn { await self.end(only: serial) }
             }
         }
         return nil
     }
 
-    /// Ends the run and takes the bench's Mac out. The run's numbers, when one was in progress.
-    @discardableResult
-    func stop() async -> PerfRun? {
-        guard let load else { return nil }
+    /// `only`: the run to end; a later one stays.
+    private func end(only run: Int? = nil) async -> PerfRun? {
+        guard let load, run == nil || run == serial else { return nil }
         self.load = nil
         serial += 1
         timer?.cancel()
@@ -264,7 +287,7 @@ final class WorkspacesStressBench {
             if let team = store.teams.first(where: { $0.id == teamID }) {
                 store.setMacs(team.macs.filter { $0.id != Self.macID }, teamID: teamID)
             }
-            shell.macFilter.select(previousScope, in: teamID)
+            shell.macFilter.show(nil, in: teamID)
         }
         teamID = nil
         onEnd?(run)
@@ -279,15 +302,21 @@ final class WorkspacesStressBench {
 
     /// The team's Macs are replaced whole when a real Mac's presence changes: the bench's Mac goes
     /// back in while a run is in progress.
-    private func keep() {
-        guard keeping else { return }
+    /// A run whose team is no longer the one shown (a sign-out, another team picked) ends.
+    private func keep(_ serial: Int) {
+        guard keeping, self.serial == serial else { return }
         withObservationTracking {
             _ = shell.store.teams
+            _ = shell.store.activeTeamID
         } onChange: { [weak self] in
             Task { @MainActor in
-                guard let self, self.keeping else { return }
+                guard let self, self.keeping, self.serial == serial else { return }
+                guard self.shell.store.activeTeamID == self.teamID else {
+                    _ = await self.inTurn { await self.end(only: serial) }
+                    return
+                }
                 self.addMac()
-                self.keep()
+                self.keep(serial)
             }
         }
     }

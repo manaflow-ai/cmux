@@ -88,6 +88,7 @@ public final class LiveFloodRig {
     public private(set) var firstRowsAfter: Double?
     public private(set) var wholeListAfter: Double?
     private var startedAt: TimeInterval?
+    private var stopped = false
 
     public init(store: AppStore, feedStore: FeedStore, macID: String, load: Load, list: String) {
         self.store = store
@@ -182,8 +183,13 @@ public final class LiveFloodRig {
     /// Binds the fake Mac and waits for its first list, then starts the flood.
     public func start() async {
         startedAt = ProcessInfo.processInfo.systemUptime
+        // A Mac that pages is asked for its first page in the setup itself, as a real one is from
+        // its second connection on (`WorkspaceSync.listsFirstPage`).
+        WorkspaceSync.notePages(daemon.pages, macID: macID)
         // No link carries the fake Mac: an in-process one stands in as the line's owner.
         await sync.bind(daemon, macID: macID, owner: MockMacLink())
+        // Stopped while the Mac was binding: nothing starts.
+        guard !stopped else { return }
         log.notice("FRAMELOG list-stress flood bound workspaces=\(self.store.workspaces.count, privacy: .public)")
         await daemon.startFlood()
         ticker = Task { @MainActor [weak self] in
@@ -198,6 +204,7 @@ public final class LiveFloodRig {
     /// daemon closes, the sync unbinds, and the apply probe is free again. The store keeps the rows
     /// until its owner takes them out.
     public func stop() async {
+        stopped = true
         ticker?.cancel()
         ticker = nil
         await daemon.close(code: "eof", reason: "rig stopped")
@@ -220,6 +227,8 @@ public final class LiveFloodRig {
 /// as on the Mac.
 actor LiveFloodDaemon: LinkChannel {
     nonisolated let id: UInt32 = 1
+    /// The daemon pages its list (`pageRows`).
+    nonisolated let pages: Bool
     private let load: LiveFloodRig.Load
     private var inbox: [Data] = []
     private var receiver: CheckedContinuation<Data?, Never>?
@@ -238,6 +247,7 @@ actor LiveFloodDaemon: LinkChannel {
 
     init(load: LiveFloodRig.Load) {
         self.load = load
+        pages = load.pageRows > 0
         count = load.rows
         order = Array(1...load.rows)
     }

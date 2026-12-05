@@ -12,8 +12,12 @@ import Network
 ///   phone itself. Any other peer is closed before a byte is read.
 /// - A GET answers numbers the monitor measured (CPU, memory, frames, counts) and the bench's
 ///   own fake rows' ids; never a workspace, a title, a chat or an account.
+/// - A request must name the phone as its `Host` by an address (or `localhost`, a `.local`, tailnet
+///   or one-word name): a page of another site that points its own name at the phone (DNS
+///   rebinding) names that site and is refused.
 /// - A POST (start or stop the stress bench) needs the `X-Cmux-Perf` header, which a page of
-///   another site cannot send without a preflight this server never answers.
+///   another site cannot send without a preflight this server never answers, and an `Origin`, when
+///   sent, that is this server's own.
 /// - A request is at most 16 KiB, and one connection answers one request.
 final class PerfServer: @unchecked Sendable {
     struct Request: Sendable {
@@ -40,6 +44,8 @@ final class PerfServer: @unchecked Sendable {
     // On `queue`.
     private var listener: NWListener?
     private var wanted = false
+    /// The port last listened on, and when it stopped (nil while it listens).
+    private var held: (port: UInt16, until: ContinuousClock.Instant?)?
 
     /// `handler` answers one request on the main actor; `onPort` says where the server listens
     /// (nil: stopped, or no port of its range was free).
@@ -61,6 +67,7 @@ final class PerfServer: @unchecked Sendable {
             wanted = false
             listener?.cancel()
             listener = nil
+            if let held { self.held = (held.port, .now) }
             report(nil)
         }
     }
@@ -75,8 +82,17 @@ final class PerfServer: @unchecked Sendable {
             report(nil)
             return
         }
-        // No address reuse: no other app shares the port; one already on it sends this to the next.
-        guard let listener = try? NWListener(using: .tcp, on: endpoint) else {
+        let parameters = NWParameters.tcp
+        // Never over the cellular interface: a carrier's network is not the person's own.
+        parameters.prohibitedInterfaceTypes = [.cellular]
+        // A first bind never asks for address reuse, so no other app shares the port; one already
+        // on it sends this to the next. A port this server listened on in the last minute (the app
+        // went to the background and came back) is bound again with reuse: its own closed
+        // connections would otherwise hold it for half a minute and move the dashboard's address.
+        if let held, held.port == port, let until = held.until, ContinuousClock.now - until < .seconds(60) {
+            parameters.allowLocalEndpointReuse = true
+        }
+        guard let listener = try? NWListener(using: parameters, on: endpoint) else {
             listen(on: port + 1)
             return
         }
@@ -85,11 +101,13 @@ final class PerfServer: @unchecked Sendable {
             guard let self, let listener, self.listener === listener else { return }
             switch state {
             case .ready:
+                held = (port, nil)
                 report(port)
             case .failed:
                 // The port is taken (another build of the app has it): the next one.
                 listener.cancel()
                 self.listener = nil
+                if held?.port == port { held = (port, .now) }
                 listen(on: port + 1)
             case .cancelled:
                 self.listener = nil
@@ -142,6 +160,13 @@ final class PerfServer: @unchecked Sendable {
         guard method == "GET" || (method == "POST" && headers[Self.controlHeader] != nil) else {
             return send(connection, .status(method == "POST" ? 403 : 405, "refused"))
         }
+        // A rebinding page names its own site as the host; a page of another site says so in `Origin`.
+        guard let host = headers["host"]?.lowercased(), Self.isOwnName(host) else {
+            return send(connection, .status(403, "refused"))
+        }
+        if method == "POST", let origin = headers["origin"]?.lowercased(), origin != "http://\(host)" {
+            return send(connection, .status(403, "refused"))
+        }
         let target = String(parts[1])
         let components = URLComponents(string: target)
         var query: [String: String] = [:]
@@ -170,6 +195,21 @@ final class PerfServer: @unchecked Sendable {
         let head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\n"
             + "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
         connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+    }
+
+    /// Whether a `Host` header (lowercased) names this phone and not a site: an address, or a
+    /// name no site's DNS can point here (`localhost`, one word, `.local`, a tailnet's `.ts.net`).
+    static func isOwnName(_ host: String) -> Bool {
+        if host.hasPrefix("[") {
+            guard let end = host.firstIndex(of: "]") else { return false }
+            return IPv6Address(String(host[host.index(after: host.startIndex)..<end])) != nil
+        }
+        let name = host.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        guard !name.isEmpty else { return false }
+        if IPv4Address(name) != nil { return true }
+        // Only letters, digits and hyphens between dots: a name, nothing else.
+        guard name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }) else { return false }
+        return !name.contains(".") || name.hasSuffix(".local") || name.hasSuffix(".ts.net")
     }
 
     // MARK: Peers

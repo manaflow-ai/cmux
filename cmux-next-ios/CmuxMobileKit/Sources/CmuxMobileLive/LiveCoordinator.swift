@@ -675,7 +675,9 @@ public final class LiveCoordinator {
         var saved = snapshot?.teamID == team.id ? snapshot?.workspaces ?? [:] : [:]
         let macIDs = Set(team.macs.map(\.id))
         saved = saved.filter { macIDs.contains($0.key) }
-        for mac in team.macs where store.macData[mac.id]?.source == .live {
+        // A Mac whose list is still coming in pages (`showsFirstRows`) is not saved: the next launch
+        // would restore the part as its whole list.
+        for mac in team.macs where store.macData[mac.id]?.source == .live && sessions[mac.id]?.showsFirstRows != true {
             saved[mac.id] = .init(workspaces: store.workspaces.filter { $0.macID == mac.id && !store.isPending($0.id) }, savedAt: Date())
         }
         let next = LiveSnapshot(teamID: team.id, teamName: team.name, macs: team.macs,
@@ -1269,6 +1271,12 @@ public final class LiveCoordinator {
     /// Keep background work usable, but do not trust these links after suspension.
     public func background() {
         isBackgrounded = true
+        // A paced save would sleep in a suspended app, and a kill there loses it: saved now.
+        if pacedSnapshotSave != nil {
+            pacedSnapshotSave?.cancel()
+            pacedSnapshotSave = nil
+            saveSnapshot()
+        }
         incidents.appActive(false)
         for session in sessions.values { session.link.send(.background) }
         discovery.pause()

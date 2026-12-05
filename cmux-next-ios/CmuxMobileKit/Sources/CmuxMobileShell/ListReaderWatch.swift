@@ -165,6 +165,15 @@ struct ListReaderWatch: Equatable {
         lastOffset = offset
     }
 
+    /// The list left the screen (another tab, a pushed page): the first frame back measures nothing
+    /// against where the rows were before, and the finger's quiet frames count again.
+    mutating func away() {
+        window = []
+        lastY = [:]
+        quiet = 0
+        lastShift = 0
+    }
+
     /// The row measured this frame and where it was laid out last frame: the first of the last
     /// reader and the rows after it that is still listed and kept its order among its neighbours.
     private func keptRow(_ place: [String: Int]) -> (id: String, y: CGFloat)? {
@@ -559,6 +568,7 @@ final class ListReaderWatchProbe: NSObject {
               let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String> else {
             // Off screen (another tab, a pushed page): the next frame on screen starts a new interval.
             lastStamp = nil
+            watch.away()
             return
         }
         let pan = list.panGestureRecognizer

@@ -101,14 +101,22 @@ extension LiveCoordinator {
         // grows downward; a Mac with rows on screen keeps them until its whole list is read. Only
         // the rows and the Mac's data state: the tree's other consumers (the Feed's open tabs,
         // which a part of the tree would close, chats, browser tabs) wait for the whole tree.
+        // The line is still setting up when its setup's own pages come (`WorkspaceSync.firstList`).
         session.workspaces.onFirstRows = { [weak self, weak session] part in
-            guard let self, let session, self.sessions[session.macID] === session, session.workspaces.isBound,
+            guard let self, let session, self.sessions[session.macID] === session, session.workspaces.daemon != nil,
                   !part.workspaces.isEmpty else { return }
             let macID = session.macID
-            if !session.showsFirstRows {
-                guard !self.store.workspaces.contains(where: { $0.macID == macID }) else { return }
+            let held = self.store.workspaces.reduce(0) { $1.macID == macID ? $0 + 1 : $0 }
+            if session.showsFirstRows {
+                // A read that failed midway starts again at its first page: the list never loses
+                // rows it shows to a shorter part.
+                guard part.workspaces.count > held else { return }
+            } else {
+                guard held == 0 else { return }
                 session.showsFirstRows = true
             }
+            // The Mac's data is live from here: a line that goes says so (`closeSession`).
+            session.fedData = true
             if session.workspacesRebind != nil, self.store.macData[macID]?.source != .live {
                 session.workspacesRebindHeldSince = self.instants.now()
             }
@@ -264,7 +272,8 @@ extension LiveCoordinator {
         do {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             ConnectTimeline.shared.mark("daemon_channel_open")
-            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName)))
+            let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
+            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: pages)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
         }

@@ -151,7 +151,11 @@ final class PerfMonitor: NSObject {
     private func noteShift(_ shift: CGFloat, detail: String) {
         shifts += 1
         maxShift = max(maxShift, Double(shift))
-        event("shift", value: Double(shift), detail: detail)
+        // "how|row id|how it was drawn": a row's id leaves the app only when it is one of the
+        // bench's own fake rows (SECURITY.md, "The performance dashboard").
+        var parts = detail.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        if parts.count == 3, !parts[1].contains(PerfTools.benchMacID) { parts[1] = "row" }
+        event("shift", value: Double(shift), detail: parts.joined(separator: "|"))
     }
 
     /// Keeps an event (a bench marks its start and end through this too).

@@ -32,7 +32,10 @@ extension WorkspaceSync {
     /// any length is shown a handful of times and its rows are joined about twice in all. It never
     /// gets fewer rows than it got before (a read that starts again shows nothing until it is
     /// past what was shown), and never the last page: the whole tree is the return value.
-    nonisolated static func wholeList(params: Data, pages: Bool,
+    ///
+    /// `first` is the first page's reply when the caller holds it already (a setup that asked for
+    /// it, `prepare`): it is not asked again, unless the read starts again.
+    nonisolated static func wholeList(params: Data, pages: Bool, first held: Data? = nil,
                                       firstRows: (@Sendable (Data) async -> Void)? = nil,
                                       request: @Sendable (Data) async throws -> Data) async throws -> Data {
         guard pages else { return try await request(params) }
@@ -43,7 +46,8 @@ extension WorkspaceSync {
         var attempt = 0
         while true {
             attempt += 1
-            let reply = try await request(first)
+            let reply: Data
+            if attempt == 1, let held { reply = held } else { reply = try await request(first) }
             guard let start = Page(reply), start.next != nil else { return reply }
             var rows = start.workspaces
             var last = start

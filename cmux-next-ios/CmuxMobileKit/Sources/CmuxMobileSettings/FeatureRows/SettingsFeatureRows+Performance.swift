@@ -3,20 +3,24 @@ import SwiftUI
 
 extension SettingsFeatureRows {
     /// Developer → Performance (DEBUG and Demo builds): the performance monitor, its dashboard and the
-    /// Workspaces stress bench (``PerfPage``).
-    static let performance: SettingsFeatureRows = {
+    /// Workspaces stress bench (``PerfPage``). Other builds draw no Developer section, and nothing here.
+    static let performance = SettingsFeatureRows(id: "performance", placement: .developer, rows: { _ in
         #if DEBUG
-        return SettingsFeatureRows(id: "performance", placement: .developer, rows: { _ in
-            AnyView(
-                NavigationLink(value: SettingsRoute.feature("performance")) {
-                    SettingsLabel(verbatim: "Performance", symbol: "gauge.with.dots.needle.67percent")
-                }
-                .accessibilityIdentifier("settings.developer.performance")
-            )
-        }, destination: { _ in AnyView(PerfPage()) })
+        return AnyView(
+            NavigationLink(value: SettingsRoute.feature("performance")) {
+                SettingsLabel(verbatim: "Performance", symbol: "gauge.with.dots.needle.67percent")
+            }
+            .accessibilityIdentifier("settings.developer.performance")
+        )
         #else
-        return SettingsFeatureRows(id: "performance", placement: .developer) { _ in AnyView(EmptyView()) }
+        return AnyView(EmptyView())
         #endif
-    }()
+    }, destination: { _ in
+        #if DEBUG
+        return AnyView(PerfPage())
+        #else
+        return AnyView(EmptyView())
+        #endif
+    })
 }
 #endif

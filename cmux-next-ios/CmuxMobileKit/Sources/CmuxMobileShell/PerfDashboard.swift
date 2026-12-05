@@ -4,7 +4,8 @@
 /// image) that reads `/api/samples` once a second and draws the app's CPU, memory, frames and the
 /// Workspaces list's work as small charts on one time axis, with the stress bench's controls,
 /// its runs and the monitor's events. `?demo=1` draws made-up numbers, marked as such, to look at
-/// the page without a phone.
+/// the page without a phone (`running`: a bench in progress, `lost`: the phone stopped answering,
+/// `hover`: the crosshair and its tooltips).
 enum PerfDashboard {
     static let html = #"""
 <!doctype html>
@@ -124,7 +125,8 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const demo = new URLSearchParams(location.search).has("demo");
+const demoMode = new URLSearchParams(location.search).get("demo");
+const demo = demoMode !== null;
 const S = { samples: [], events: [], state: null, seq: 0, eventSeq: 0, range: 300, hover: null, lastAnswer: 0, busy: false };
 
 const CHARTS = [
@@ -309,7 +311,9 @@ function drawTiles(view) {
 function drawRuns() {
   const runs = (S.state && S.state.runs) || [];
   if (!runs.length) { $("runs").innerHTML = `<div class="empty">No run yet. Start one above, or on the phone: Settings › Developer › Performance.</div>`; return; }
-  const names = runs[0].verdicts.map((v) => v.name);
+  // Every verdict any run holds, in the order first seen: a run cut short holds fewer.
+  const names = [];
+  for (const run of runs) for (const v of run.verdicts) if (!names.includes(v.name)) names.push(v.name);
   $("runs").innerHTML = `<table><thead><tr><th>Started</th><th>Load</th><th class="n">Seconds</th><th class="n">Rows</th>${names.map((n) => `<th>${esc(n)}</th>`).join("")}</tr></thead><tbody>`
     + runs.map((run) => `<tr><td class="num">${new Date(run.startedAt * 1000).toLocaleString("en-GB")}</td>
       <td><strong>${esc(run.title)}</strong>${run.autoScroll ? " · scrolled by the bench" : ""}<div class="sub">${esc(run.load)}</div></td>
@@ -353,6 +357,8 @@ function drawStatus() {
   const age = Date.now() / 1000 - S.lastAnswer;
   const live = S.lastAnswer > 0 && age < 4;
   $("dot").className = "dot " + (live ? "live" : S.lastAnswer > 0 ? "lost" : "");
+  // The bench starts on a phone that answers.
+  $("start").disabled = !live;
   $("status").textContent = live ? (S.state && S.state.monitoring ? "Live" : "Connected · monitor off")
     : S.lastAnswer > 0 ? `No answer for ${fmt(age)} s. Is cmux in front on the phone?` : "Waiting for the phone";
 }
@@ -365,8 +371,11 @@ function draw() {
 
 function take(page) {
   S.state = page.state;
-  // The app was relaunched: its numbering starts again.
-  if (page.state.sampleSeq < S.seq) { S.seq = 0; S.eventSeq = 0; }
+  // The app was relaunched: its numbering starts again, and the next read takes it from the start.
+  const relaunched = S.boot !== undefined && page.state.boot !== S.boot;
+  S.boot = page.state.boot;
+  if (relaunched || page.state.sampleSeq < S.seq) { S.seq = 0; S.eventSeq = 0; }
+  if (relaunched) { S.lastAnswer = Date.now() / 1000; drawControls(); drawRuns(); drawStatus(); return; }
   for (const sample of page.samples || []) if (sample.seq > S.seq) { S.samples.push(sample); S.seq = sample.seq; }
   for (const event of page.events || []) if (event.seq > S.eventSeq) { S.events.push(event); S.eventSeq = event.seq; }
   if (S.samples.length > 3600) S.samples.splice(0, S.samples.length - 3600);
@@ -376,11 +385,14 @@ function take(page) {
 }
 
 async function poll() {
+  // The status line counts the seconds without an answer, a read in flight or not.
+  drawStatus();
   if (S.busy) return;
   S.busy = true;
   try {
     const query = S.seq > 0 ? `?since=${S.seq}&events=${S.eventSeq}` : "";
-    const response = await fetch(`/api/samples${query}`, { cache: "no-store" });
+    // A read the phone never answers (it left the network) ends, so the next one can start.
+    const response = await fetch(`/api/samples${query}`, { cache: "no-store", signal: AbortSignal.timeout(3000) });
     if (response.ok) take(await response.json());
   } catch (error) { /* the phone is away: the status line says so */ }
   S.busy = false;
@@ -389,7 +401,7 @@ async function poll() {
 
 async function post(path) {
   try {
-    const response = await fetch(path, { method: "POST", headers: { "X-Cmux-Perf": "1" } });
+    const response = await fetch(path, { method: "POST", headers: { "X-Cmux-Perf": "1" }, signal: AbortSignal.timeout(15000) });
     if (response.ok) { S.state = await response.json(); drawControls(); drawRuns(); }
   } catch (error) { $("running").textContent = "The phone did not answer."; }
 }
@@ -413,7 +425,7 @@ function simulate() {
   const now = Date.now() / 1000, samples = [], events = [];
   let mem = 182, rows = 96;
   for (let i = 300; i >= 0; i--) {
-    const t = now - i, bench = i < 200 && i > 80 ? "aziz-1" : "", busy = bench ? 1 : 0, wave = Math.sin(i / 9);
+    const t = now - i, bench = i < 200 && (i > 80 || demoMode === "running") ? "aziz-1" : "", busy = bench ? 1 : 0, wave = Math.sin(i / 9);
     mem += busy ? 0.25 : -0.05; if (bench && rows < 545) rows = 545; if (!bench && i <= 80) rows = 96; if (bench) rows += i % 3 === 0 ? 1 : 0;
     const shift = bench && (i === 150 || i === 121) ? (i === 150 ? 3.5 : 1) : 0;
     samples.push({ seq: 301 - i, t, cpu: 6 + busy * 48 + wave * 5 + (i % 17 === 0 ? 30 : 0), cpuMain: 4 + busy * 31 + wave * 4, memMB: mem, availMB: 2900 - mem,
@@ -426,12 +438,15 @@ function simulate() {
   }
   const presets = [{ id: "light", title: "Light", rows: 120, agents: 8 }, { id: "aziz", title: "Aziz's Mac", rows: 545, agents: 40 }, { id: "worst", title: "Worst case", rows: 10000, agents: 500 }];
   const verdict = (name, pass, text) => ({ name, pass, text });
-  take({ state: { device: "iPhone17,4", system: "iOS 27.2", app: "simulated", monitoring: true, presets, running: null, runID: "", elapsed: 0, sampleSeq: 301, eventSeq: events.length,
+  const running = demoMode === "running" ? { id: "aziz", title: "Aziz's Mac", seconds: 300 } : null;
+  take({ state: { device: "iPhone17,4", system: "iOS 27.2", app: "simulated", monitoring: true, presets, running, runID: running ? "aziz-1" : "", elapsed: running ? 200 : 0, sampleSeq: 301, eventSeq: events.length,
     runs: [{ id: "aziz-1", preset: "aziz", title: "Aziz's Mac", load: "545 rows, 40 busy at 2 Hz, +1 every 1 s", autoScroll: true, startedAt: now - 200, seconds: 120, rowsStart: 545, rowsEnd: 585,
       verdicts: [verdict("No layout shift", false, "2 frames moved it, the most 3.5 pt."), verdict("Smooth frames", true, "5.9 ms of late frames a second (bar 10), the worst second 26."),
         verdict("No long freeze", true, "Longest frame 75 ms (bar 100); 11 main-thread stalls over 25 ms."), verdict("CPU held", true, "54.2% of one core on average (bar 80), peak 89%; the main thread 35%."),
         verdict("Memory held", true, "182 MB at the start, peak 212, 209 at the end; iOS left 2688 MB at the least."), verdict("List keeps up", true, "A change waited at most 80 ms (p95) for the list (bar 250); 8 applies a second, 1.4 ms each.")] }] },
     samples, events });
+  if (demoMode === "lost") { S.lastAnswer = now - 12; drawStatus(); }
+  if (demoMode === "hover") { S.hover = S.samples[165]; draw(); }
 }
 
 if (demo) { simulate(); } else { poll(); setInterval(poll, 1000); }

@@ -7,6 +7,8 @@ import UIKit
 /// What the dashboard reads beside the samples: the phone, the build, the loads on offer, the
 /// bench in progress and the runs so far.
 struct PerfState: Codable, Sendable {
+    /// One value per launch of the app.
+    var boot: String
     var device: String
     var system: String
     var app: String
@@ -38,6 +40,11 @@ final class PerfHub {
     private var port: UInt16?
     private var runs: [PerfRun] = []
     private var observers: [NSObjectProtocol] = []
+    /// A list rig launched from the environment measures with the same single-slot probes: the
+    /// monitor stays off under one, whatever the switch says.
+    private var rigged = false
+    /// This launch, for the dashboard: a page left open across a relaunch starts its numbers again.
+    private let boot = UUID().uuidString
 
     /// Called once the shell is up (`ShellView`'s launch task).
     static func attach(_ shell: ShellModel) {
@@ -79,17 +86,20 @@ final class PerfHub {
             center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { if self?.monitor.isRunning == true { self?.server?.start() } }
             },
+            // The dashboard answers only while the app is in front: no socket is left open behind it.
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.server?.stop() }
+            },
             // The switch flipped elsewhere (Developer > Switches, `cmux-dev://switch`, switch.sh).
             center.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, self.bench.load == nil, PerfTools.enabled() != self.monitor.isRunning else { return }
+                    guard let self, !self.rigged, self.bench.load == nil, PerfTools.enabled() != self.monitor.isRunning else { return }
                     self.setMonitoring(PerfTools.enabled())
                 }
             },
         ]
-        // A list rig launched from the environment measures with the same single-slot probes.
         let settings = ListStressSettings.shared
-        let rigged = settings.screen != nil || ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_VOLATILITY"]?.isEmpty == false
+        rigged = settings.screen != nil || ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_VOLATILITY"]?.isEmpty == false
         if PerfTools.enabled(), !rigged { setMonitoring(true) }
     }
 
@@ -138,7 +148,11 @@ final class PerfHub {
         if !monitor.isRunning { monitor.start() }
         let error = await bench.start(load)
         PerfTools.shared.noteRunning(bench.load)
-        if let error { PerfTools.shared.noteResult([error]) }
+        if let error {
+            PerfTools.shared.noteResult([error])
+            // Nothing started: a monitor this start turned on with the switch off goes off again.
+            if bench.load == nil, !PerfTools.enabled() { setMonitoring(false) }
+        }
         publish()
         return error
     }
@@ -194,7 +208,7 @@ final class PerfHub {
         let model = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         let info = Bundle.main.infoDictionary ?? [:]
         let app = "\(Bundle.main.bundleIdentifier ?? "app") \(info["CFBundleShortVersionString"] as? String ?? "") (\(info["CFBundleVersion"] as? String ?? ""))"
-        return PerfState(device: model, system: "\(device.systemName) \(device.systemVersion)", app: app, monitoring: monitor.isRunning,
+        return PerfState(boot: boot, device: model, system: "\(device.systemName) \(device.systemVersion)", app: app, monitoring: monitor.isRunning,
                          presets: PerfTools.presets, running: bench.load, runID: bench.load == nil ? "" : bench.runID,
                          elapsed: (bench.elapsed * 10).rounded() / 10, sampleSeq: monitor.seq, eventSeq: monitor.eventSeq, runs: runs,
                          error: error)
