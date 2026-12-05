@@ -143,7 +143,7 @@ import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
 import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
 import { CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
-import { githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
+import { cloneFolderPickKept, githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
 import { composerPlace } from "./composerPlace.experiment";
@@ -8664,6 +8664,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
 
   const freshRef = useRef(false);
   freshRef.current = freshChat && !snapshot.sessionId;
+  /// No prompt sent yet, with or without a session opened (`freshChat`).
+  const unstartedRef = useRef(false);
+  unstartedRef.current = freshChat;
   /// The tab's own folder (a New Tab's, `~` in a fresh workspace): a terminal's folder, never a new
   /// chat's alone (newChatFolder). Synced after render, not written during it (React Doctor).
   const inheritedFolderRef = useSyncedRef(newTab?.cwd);
@@ -8690,7 +8693,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         setWorktreeCreating(false);
         // The person's pick: a Cloud start in it is Cloud's next default (newtab/startedProject.ts).
         pickedProject.current = cwd;
-        if (freshRef.current) setProjectDraft(cwd);
+        // Also a chat whose local session already opened and is still empty (`emptyLocalChat`): on Cloud its
+        // first Send starts in this repository, so the chip and the start take it. Before, the pick was dropped.
+        if (cloneFolderPickKept(freshRef.current, unstartedRef.current, composerModeNow.current === "cloud"))
+          setProjectDraft(cwd);
         accepted?.(cwd);
         return Promise.resolve();
       }
