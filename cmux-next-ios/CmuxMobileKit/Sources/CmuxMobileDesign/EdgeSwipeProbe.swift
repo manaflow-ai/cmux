@@ -60,6 +60,79 @@ public enum EdgeSwipeProbe {
         }
     }
 
+    /// Follows `recognizer` (a web page's own edge swipe) as `name`: how many began, ended and were
+    /// cancelled (`nameBegan`, `nameEnded`, `nameCancelled`), and at its end how far it went and
+    /// how fast (`nameDX`, `nameVX`), the phase of the touch (`nameTouch`) and the other recognizers
+    /// that had begun on the same touch (`nameOthers`), once per recognizer.
+    public static func watchStates(_ recognizer: UIGestureRecognizer, as name: String) {
+        guard enabled, StateWatcher.shared.names[ObjectIdentifier(recognizer)] == nil else { return }
+        StateWatcher.shared.names[ObjectIdentifier(recognizer)] = name
+        recognizer.addTarget(StateWatcher.shared, action: #selector(StateWatcher.changed(_:)))
+    }
+
+    /// Notes the touch that went down on a watched view (`observeTouches`).
+    private static weak var lastTouch: UITouch?
+
+    /// Notes each touch that goes down on `view` (once per view) with a recognizer that fails at
+    /// once: it never recognizes, delays or cancels touches.
+    public static func observeTouches(on view: UIView) {
+        guard enabled, !(view.gestureRecognizers ?? []).contains(where: { $0 is TouchNoter }) else { return }
+        view.addGestureRecognizer(TouchNoter())
+    }
+
+    private final class TouchNoter: UIGestureRecognizer {
+        init() {
+            super.init(target: nil, action: nil)
+            cancelsTouchesInView = false
+            delaysTouchesBegan = false
+            delaysTouchesEnded = false
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            EdgeSwipeProbe.lastTouch = touches.first
+            state = .failed
+        }
+    }
+
+    @MainActor
+    private final class StateWatcher: NSObject {
+        static let shared = StateWatcher()
+        var names: [ObjectIdentifier: String] = [:]
+        private var others: [ObjectIdentifier: String] = [:]
+
+        @objc func changed(_ recognizer: UIGestureRecognizer) {
+            guard let name = names[ObjectIdentifier(recognizer)] else { return }
+            let id = ObjectIdentifier(recognizer)
+            switch recognizer.state {
+            case .began:
+                EdgeSwipeProbe.count("\(name)Began")
+                others[id] = active(besides: recognizer)
+            case .changed:
+                others[id] = active(besides: recognizer)
+            case .ended, .cancelled:
+                if let pan = recognizer as? UIPanGestureRecognizer, let view = recognizer.view {
+                    EdgeSwipeProbe.set("\(name)DX", "\(Int(pan.translation(in: view).x.rounded()))")
+                    EdgeSwipeProbe.set("\(name)VX", "\(Int(pan.velocity(in: view).x.rounded()))")
+                }
+                EdgeSwipeProbe.set("\(name)Touch", EdgeSwipeProbe.lastTouch.map { "\($0.phase.rawValue)" } ?? "gone")
+                EdgeSwipeProbe.set("\(name)Others", others[id].flatMap { $0.isEmpty ? nil : $0 } ?? "none")
+                EdgeSwipeProbe.count(recognizer.state == .ended ? "\(name)Ended" : "\(name)Cancelled")
+            default:
+                break
+            }
+        }
+
+        /// The other recognizers on the noted touch that have begun, by class and view class.
+        private func active(besides recognizer: UIGestureRecognizer) -> String {
+            let running: [UIGestureRecognizer.State] = [.began, .changed, .ended]
+            return (EdgeSwipeProbe.lastTouch?.gestureRecognizers ?? [])
+                .filter { $0 !== recognizer && running.contains($0.state) }
+                .map { "\(type(of: $0))@\($0.view.map { "\(type(of: $0))" } ?? "nil")" }
+                .joined(separator: ",")
+                .replacingOccurrences(of: " ", with: "")
+        }
+    }
+
     /// The probe in `window` (once).
     public static func install(in window: UIWindow?) {
         guard enabled, let window else { return }

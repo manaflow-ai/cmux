@@ -8,11 +8,11 @@ import XCTest
 /// into the tab, Screen Sharing, a terminal still connecting, a new tab, the tab overview and a
 /// full-screen terminal app wider than the phone), in light and dark:
 ///
-/// 1. `mid`: a rightward drag that starts mid-screen belongs to the page (a wide app pans, the
-///    streamed page and simulator get it): the workspace stays.
-/// 2. `cancel`: a swipe from the left edge let go a quarter of the way: the workspace stays, with
+/// 1. `cancel`: a swipe from the left edge let go a quarter of the way: the workspace stays, with
 ///    its keyboard, first responder, dock and scroll place as they were, and the streamed
 ///    browser and simulator got none of it.
+/// 2. `mid`: a rightward drag that starts mid-screen belongs to the page (a wide app pans, the
+///    streamed page and simulator get it): the workspace stays.
 /// 3. `history` (a web page with history): the edge swipe goes back a page, in the tab.
 /// 4. `commit`: a swipe from the left edge all the way: the Workspaces list, its bar, no keyboard.
 ///
@@ -92,45 +92,8 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
         prepare(app, kind, name: name)
         let y = dragHeight(app, kind)
 
-        // 1. Mid-screen: the page's own drag.
-        if kind == .wideTUI {
-            // The app starts at its left edge: a leftward drag first, so a rightward one has
-            // somewhere to pan back to.
-            drag(app, from: 0.85, to: 0.15, y: y)
-            pause(0.8)
-        }
-        let probeBefore = probe(app)
-        mark(name, "mid")
-        drag(app, from: 0.3, to: 0.92, y: y)
-        pause(1.2)
-        let probeAfterMid = probe(app)
-        var midOK = onPage(app, page)
-        var midDetail = "on-page=\(midOK)"
-        switch kind {
-        case .wideTUI:
-            let before = Int(probeBefore["tuiPanX"] ?? "") ?? -1, after = Int(probeAfterMid["tuiPanX"] ?? "") ?? -1
-            midDetail += " tuiPanX \(before)->\(after)"
-            midOK = midOK && after >= 0 && after < before
-        case .streamed:
-            let before = count(probeBefore, "wheelX"), after = count(probeAfterMid, "wheelX")
-            midDetail += " wheelX \(before)->\(after)"
-            midOK = midOK && after > before
-        case .simulator:
-            let before = count(probeBefore, "simDown"), after = count(probeAfterMid, "simDown")
-            midDetail += " simDown \(before)->\(after)"
-            midOK = midOK && after > before
-        default:
-            break
-        }
-        midDetail += " popBegan \(count(probeBefore, "popBegan"))->\(count(probeAfterMid, "popBegan"))"
-        check(name, "mid", midOK, midDetail, app)
-        if !onPage(app, page) {
-            // The bug took the workspace away: back into it for the edge checks.
-            reopen(app, kind, page: page, name: name)
-        }
-
-        // 2. A cancelled edge swipe.
-        if kind.raisesKeyboard, !keyboardUp(app) { prepare(app, kind, name: name) }
+        // 1. A cancelled edge swipe, on the page as it opened (a mid-screen drag first could page a
+        //    question card, and the transcript settles on its next layout).
         let before = State(app, kind)
         let still = screenshot(app)
         let probeBeforeCancel = probe(app)
@@ -166,7 +129,13 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
             cancelDetail += " simDown \(a)->\(b)"
             cancelOK = cancelOK && a == b
         }
-        cancelDetail += " popBegan \(count(probeBeforeCancel, "popBegan"))->\(count(probeAfterCancel, "popBegan"))"
+        let popsBeforeCancel = count(probeBeforeCancel, "popBegan"), popsAfterCancel = count(probeAfterCancel, "popBegan")
+        cancelDetail += " popBegan \(popsBeforeCancel)->\(popsAfterCancel)"
+        if kind == .webPageHistory {
+            // The page's own swipe took it, not the back swipe.
+            cancelDetail += " " + Self.webSwipe(probeAfterCancel)
+            cancelOK = cancelOK && popsBeforeCancel == popsAfterCancel
+        }
         check(name, "cancel", cancelOK, cancelDetail, app)
         if kind.raisesKeyboard, onPage(app, page) {
             // Still the first responder: typing goes on into the same field.
@@ -179,16 +148,59 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
         }
         if !onPage(app, page) { reopen(app, kind, page: page, name: name) }
 
+        // 2. Mid-screen: the page's own drag.
+        if kind.raisesKeyboard, !keyboardUp(app) { prepare(app, kind, name: name) }
+        if kind == .wideTUI {
+            // The app starts at its left edge: a leftward drag first, so a rightward one has
+            // somewhere to pan back to.
+            drag(app, from: 0.85, to: 0.15, y: y)
+            pause(0.8)
+        }
+        let probeBefore = probe(app)
+        mark(name, "mid")
+        drag(app, from: 0.3, to: 0.92, y: y)
+        pause(1.2)
+        let probeAfterMid = probe(app)
+        var midOK = onPage(app, page)
+        var midDetail = "on-page=\(midOK)"
+        switch kind {
+        case .wideTUI:
+            let before = Int(probeBefore["tuiPanX"] ?? "") ?? -1, after = Int(probeAfterMid["tuiPanX"] ?? "") ?? -1
+            midDetail += " tuiPanX \(before)->\(after)"
+            midOK = midOK && after >= 0 && after < before
+        case .streamed:
+            let before = count(probeBefore, "wheelX"), after = count(probeAfterMid, "wheelX")
+            midDetail += " wheelX \(before)->\(after)"
+            midOK = midOK && after > before
+        case .simulator:
+            let before = count(probeBefore, "simDown"), after = count(probeAfterMid, "simDown")
+            midDetail += " simDown \(before)->\(after)"
+            midOK = midOK && after > before
+        default:
+            break
+        }
+        midDetail += " popBegan \(count(probeBefore, "popBegan"))->\(count(probeAfterMid, "popBegan"))"
+        check(name, "mid", midOK, midDetail, app)
+        if !onPage(app, page) {
+            // The bug took the workspace away: back into it for the next checks.
+            reopen(app, kind, page: page, name: name)
+        }
+
         // 3. A web page with history: the edge walks it, in the tab.
         if kind == .webPageHistory {
             let two = app.staticTexts["Page two"]
             let one = app.staticTexts["Page one"]
             if !two.exists { prepare(app, kind, name: name) }
+            let probeBeforeHistory = probe(app)
             mark(name, "history")
             edgeSwipe(app, y: y, commit: true)
             pause(1.5)
             let wentBack = onPage(app, page) && one.waitForExistence(timeout: 3) && !two.exists
-            check(name, "history", wentBack, "on-page=\(onPage(app, page)) page-one=\(one.exists) page-two=\(two.exists)", app)
+            let probeAfterHistory = probe(app)
+            let pops = (count(probeBeforeHistory, "popBegan"), count(probeAfterHistory, "popBegan"))
+            check(name, "history", wentBack && pops.0 == pops.1,
+                  "on-page=\(onPage(app, page)) page-one=\(one.exists) page-two=\(two.exists) popBegan \(pops.0)->\(pops.1) "
+                      + Self.webSwipe(probeAfterHistory), app)
             if !onPage(app, page) { reopen(app, kind, page: page, name: name) }
         }
 
@@ -227,7 +239,9 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", kind.demo,
-                                "-cmuxMobile.settings.appearance", look, "-cmux-edge-probe", "-cmux-mobile-term-no-intro"]
+                                "-cmuxMobile.settings.appearance", look, "-cmux-edge-probe", "-cmux-mobile-term-no-intro",
+                                // The scene's own tab, not the one the last test left open.
+                                "-cmux-mobile-no-restore"]
         switch kind {
         case .webPage, .webPageHistory: app.launchEnvironment["CMUX_MOBILE_DEMO_BROWSER_URL"] = Self.webPage
         case .screenSharing:
@@ -248,7 +262,7 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
         case .agent, .agentKeyboard: marker = tabsButton(app)
         case .webPage, .webPageHistory: marker = app.staticTexts["Page one"]
         case .streamed: marker = app.descendants(matching: .any)["browser.stream"]
-        case .simulator: marker = app.descendants(matching: .any)["simulator.screen"]
+        case .simulator: marker = app.descendants(matching: .any)["simulator.stream"]
         case .screenSharing: marker = app.descendants(matching: .any)["screenSharing.tabPage"]
         case .connecting, .newTab: marker = tabsButton(app)
         case .grid: marker = app.staticTexts["workspace.grid.title"]
@@ -271,8 +285,14 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
                 if collapsed.waitForExistence(timeout: 3), collapsed.isHittable { collapsed.tap() }
             }
             let field = composer(app, kind)
-            if field.waitForExistence(timeout: 10), field.isHittable { field.tap() }
-            let up = waitForKeyboard(app, up: true, timeout: 10)
+            // At its middle: the terminal's text view reads as not hittable under its dock.
+            if field.waitForExistence(timeout: 10) { field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+            var up = waitForKeyboard(app, up: true, timeout: 4)
+            let showKeyboard = app.buttons["terminal.key.keyboard"]
+            if !up, kind == .terminalKeyboard, showKeyboard.exists {
+                showKeyboard.tap()
+                up = waitForKeyboard(app, up: true, timeout: 6)
+            }
             dismissKeyboardTip(app)
             pause(1.0)
             check(name, "keyboard-up", up, "keyboard=\(up)", app)
@@ -364,6 +384,12 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
     }
 
     private func count(_ probe: [String: String], _ key: String) -> Int { Int(probe[key] ?? "") ?? 0 }
+
+    /// The web page's own edge swipe as the probe saw it (`EdgeSwipeProbe.watchStates`).
+    private static func webSwipe(_ probe: [String: String]) -> String {
+        ["Began", "Ended", "Cancelled", "DX", "VX", "Touch", "Others"]
+            .map { "webSwipe\($0)=\(probe["webSwipe\($0)"] ?? "-")" }.joined(separator: " ")
+    }
 
     // MARK: Gestures
 
