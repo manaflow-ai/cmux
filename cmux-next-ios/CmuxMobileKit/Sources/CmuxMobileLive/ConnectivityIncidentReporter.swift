@@ -275,6 +275,11 @@ public final class ConnectivityIncidentReporter {
         ledger?.network(kind, changed: false)
     }
 
+    /// What the service says about a Mac's liveness (`LiveAPI.Mac.awake`), for the connection ledger.
+    public func macPresence(macID: String, online: Bool, awake: Bool?) {
+        ledger?.macPresence(macID: macID, online: online, awake: awake)
+    }
+
     /// A dial to the Mac failed with `reason` (display text) and the link's error `code`.
     public func dialFailed(macID: String, reason: String, code: String? = nil) {
         detector.dialFailed(macID: macID, reason: reason)

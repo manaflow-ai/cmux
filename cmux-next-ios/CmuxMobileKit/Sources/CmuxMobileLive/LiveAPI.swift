@@ -37,9 +37,17 @@ public struct LiveAPI: Sendable {
         public var removed: Bool?
         /// The computer the Mac runs on (added 2026-10-21): shared by its cmux builds of one account; lists do not group by it.
         public var machineId: String?
+        /// The service's verdict on whether an online Mac is awake (API 0.21.0, PROTOCOL.md "Mac liveness"): true when its
+        /// socket pinged within 45 s, false when it pings but went quiet (asleep, the socket half open). Nil when the service
+        /// has no verdict (a host that never pinged, an older service, or an offline Mac): no excuse either way.
+        public var awake: Bool?
+        /// How long ago (ms, capped at 10 minutes) the service last heard the Mac's ping, when `awake` is set.
+        public var lastPingAgeMs: Int?
 
         public init(deviceId: String, name: String, online: Bool, lastSeenAt: String? = nil, ownerUserId: String? = nil, teamId: String? = nil, removed: Bool? = nil,
-                    machineId: String? = nil) {
+                    machineId: String? = nil, awake: Bool? = nil, lastPingAgeMs: Int? = nil) {
+            self.awake = awake
+            self.lastPingAgeMs = lastPingAgeMs
             self.deviceId = deviceId
             self.name = name
             self.online = online

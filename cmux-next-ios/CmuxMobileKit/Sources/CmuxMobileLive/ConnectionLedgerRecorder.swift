@@ -16,6 +16,7 @@ public final class ConnectionLedgerRecorder {
     public typealias Check = ConnectivityIncidentReporter.Check
 
     private var ledger: ConnectionLedger
+    private var liveness: MacLivenessTracker
     private let now: @Sendable () -> ContinuousClock.Instant
     private let wall: @Sendable () -> Date
     private let submit: @Sendable (TelemetryRecord) -> Void
@@ -31,6 +32,7 @@ public final class ConnectionLedgerRecorder {
     public init(now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
                 wall: @escaping @Sendable () -> Date = { Date() },
                 rules: ConnectionLedger.Rules = .init(),
+                livenessRules: MacLivenessTracker.Rules = .init(),
                 makeID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
                 check: @escaping Check,
                 submit: @escaping @Sendable (TelemetryRecord) -> Void = { TelemetryUplink.shared.submit($0) }) {
@@ -39,6 +41,7 @@ public final class ConnectionLedgerRecorder {
         self.check = check
         self.submit = submit
         ledger = ConnectionLedger(epoch: now(), rules: rules, makeID: makeID)
+        liveness = MacLivenessTracker(rules: livenessRules)
     }
 
     // MARK: Inputs
@@ -73,13 +76,30 @@ public final class ConnectionLedgerRecorder {
         handle(ledger.macLiveness(macID: macID, verdict: verdict, at: now()))
     }
 
+    /// What the service says about a Mac's liveness in a Mac list or a `presence` frame (`LiveAPI.Mac.awake`). A Mac the
+    /// service says is asleep excuses its not-connected time until the service says otherwise or the verdict goes stale
+    /// (``MacLivenessTracker``). Nothing here while the link is connected: the verdict explains no down time then.
+    public func macPresence(macID: String, online: Bool, awake: Bool?) {
+        let instant = now()
+        guard let verdict = liveness.observe(macID: macID, online: online, awake: awake, at: instant) else { return }
+        feed(macID: macID, verdict: verdict)
+    }
+
     /// The foreground tick (the incident reporter's 5 s tick).
     public func tick() {
+        // A held verdict is said again first, so the ledger's time up to now is judged by it.
+        for (macID, verdict) in liveness.tick(at: now()) { feed(macID: macID, verdict: verdict) }
         handle(ledger.tick(at: now()))
+    }
+
+    private func feed(macID: String, verdict: ConnectionLedger.Verdict) {
+        guard !ledger.isConnected(macID: macID) else { return }
+        macLiveness(macID: macID, verdict: verdict)
     }
 
     /// Sign-out and the coordinator stopping: every window is sent now and every link session ends.
     public func stop() {
+        liveness.reset()
         handle(ledger.stop(at: now()))
     }
 
