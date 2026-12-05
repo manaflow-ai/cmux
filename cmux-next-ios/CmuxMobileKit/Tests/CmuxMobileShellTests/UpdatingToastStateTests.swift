@@ -76,9 +76,11 @@ final class UpdatingTestClock: Clock, @unchecked Sendable {
         }
     }
 
-    /// Moves the clock, wakes what is due, and lets the woken tasks run.
+    /// Lets a task that was just started reach its sleep, moves the clock, wakes what is due, and
+    /// lets the woken tasks run.
     @MainActor
     func advance(by duration: Duration) async {
+        for _ in 0..<20 { await Task.yield() }
         let due = lock.withLock { () -> [CheckedContinuation<Void, any Error>] in
             instant = instant.advanced(by: duration)
             let now = instant
