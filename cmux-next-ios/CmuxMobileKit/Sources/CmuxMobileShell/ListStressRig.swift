@@ -305,7 +305,8 @@ final class ListStressRig: NSObject {
     /// screen opens, so the list starts with the Mac's `agents` workspaces and keeps changing.
     private func startFlood(_ agents: Int) async {
         let load = LiveFloodRig.Load(workspaces: agents, rows: settings.floodRows, titleHz: settings.floodTitleHz,
-                                     addEvery: settings.floodAddSeconds, burst: settings.floodBurst)
+                                     addEvery: settings.floodAddSeconds, burst: settings.floodBurst,
+                                     closeEvery: settings.floodCloseSeconds, moveEvery: settings.floodMoveSeconds)
         let rig = LiveFloodRig(store: shell.store, feedStore: .shared, macID: "mac-studio", load: load,
                                list: settings.screen == "feed" ? "feed" : "workspaces")
         flood = rig

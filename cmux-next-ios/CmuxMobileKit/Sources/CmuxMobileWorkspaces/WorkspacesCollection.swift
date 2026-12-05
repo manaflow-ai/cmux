@@ -730,10 +730,13 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             // At the top, at rest: a row moving to the top slides there.
             animated = !UIAccessibility.isReduceMotionEnabled
         }
+        // Other pages: where the rows on screen were, to check after the apply that they stayed.
+        let pageAnchor = pagesMoved && !topAfterPages ? readingAnchor() : nil
         applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated, live: live)
+        if pagesMoved { notePageApply(pageAnchor) }
         if pagesMoved, topAfterPages, let collectionView {
             topAfterPages = false
-            collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
+            showTop(of: collectionView)
         }
         // Changed rows: the cells on screen take their new value in place (only a
         // cell whose height changes asks the layout again); every other cell is
@@ -741,6 +744,82 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // snapshot re-solved the whole list's layout for each change.
         reconfigureShown(plan.reconfigure, keepingReader: live || !animated)
     }
+
+    /// The list's top after a tap on the status bar brought the first page back
+    /// (`scrollViewShouldScrollToTop`): the list starts `topLead` screens below it and scrolls up
+    /// to it, as the status bar's own scroll to the top ends (at once with Reduce Motion). The
+    /// rows it left were pages away: nothing can scroll past them all in the time a tap takes.
+    private func showTop(of collectionView: UICollectionView) {
+        let top = -collectionView.adjustedContentInset.top
+        collectionView.layoutIfNeeded()
+        let range = collectionView.contentSize.height - collectionView.bounds.height
+            + collectionView.adjustedContentInset.bottom - top
+        let lead = UIAccessibility.isReduceMotionEnabled ? 0 : min(max(0, range), collectionView.bounds.height * Self.topLead)
+        collectionView.contentOffset.y = top + lead
+        topJumpCount += 1
+        guard lead > 0 else { return }
+        collectionView.layoutIfNeeded()
+        animatedTopJumpCount += 1
+        collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: top), animated: true)
+    }
+
+    /// Screens below the top the list scrolls up from after a tap on the status bar (`showTop`).
+    static let topLead: CGFloat = 2
+    /// Taps on the status bar that brought the first page back, and the ones that scrolled to
+    /// its top (tests).
+    private(set) var topJumpCount = 0
+    private(set) var animatedTopJumpCount = 0
+
+    /// After an apply that changed the pages: how far the rows on screen moved (the least of
+    /// the rows of `before` still listed: one of them may have changed place itself). The rows
+    /// that came and went are off screen, so it is 0 unless the list failed to keep its place.
+    private func notePageApply(_ before: ReadingAnchor?) {
+        pageApplyCount += 1
+        defer { noteReorderCounts() }
+        guard let collectionView, let dataSource else { return }
+        guard let before else { return }
+        collectionView.layoutIfNeeded()
+        let offset = collectionView.contentOffset.y
+        var least: CGFloat?
+        var row = ""
+        for (id, delta) in before.ids {
+            guard let indexPath = dataSource.indexPath(for: id),
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+            let moved = (frame.minY - offset) - delta
+            if least.map({ abs(moved) < abs($0) }) ?? true { (least, row) = (moved, id) }
+        }
+        guard let least else {
+            // None of the rows on screen is in the new pages: the list shows other rows now.
+            pageLostCount += 1
+            restoreLog.error("a page change left none of the \(before.ids.count, privacy: .public) rows on screen listed")
+            #if DEBUG
+            ListApplyProbe.shared.onPageShift?("workspaces", .infinity, "lost|rows\(before.ids.count)|\(pageNote(collectionView))")
+            #endif
+            return
+        }
+        guard abs(least) > 0.5 else { return }
+        pageShiftCount += 1
+        pageShiftMax = max(pageShiftMax, abs(least))
+        let points = Double(least)
+        restoreLog.error("a page change moved the rows on screen \(points, privacy: .public) pt")
+        #if DEBUG
+        ListApplyProbe.shared.onPageShift?("workspaces", least, "moved|\(row)|\(pageNote(collectionView))")
+        #endif
+    }
+
+    /// The list's state for a page shift's line: the window, the offset and the content's length
+    /// (points), and UIKit's flags (tracking, dragging, decelerating).
+    private func pageNote(_ view: UICollectionView) -> String {
+        let pages = pageWindow.map { "\($0.lowerBound)-\($0.upperBound)" } ?? "all"
+        return "pages\(pages)|y\(Int(view.contentOffset.y))|h\(Int(view.contentSize.height))|t\(view.isTracking ? 1 : 0)d\(view.isDragging ? 1 : 0)c\(view.isDecelerating ? 1 : 0)"
+    }
+
+    /// Applies that changed the pages; the ones after which the rows on screen had moved, the
+    /// furthest they moved, and the ones that left none of them listed (tests, the rig).
+    private(set) var pageApplyCount = 0
+    private(set) var pageShiftCount = 0
+    private(set) var pageShiftMax: CGFloat = 0
+    private(set) var pageLostCount = 0
 
     /// Shows `sections`: the moved items alone (`moved`, a patched model's, or a few found by
     /// `moves`), or a new snapshot; the row being read stays in place when nothing animates.
@@ -1142,6 +1221,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private func noteReorderCounts() {
         #if DEBUG
         collectionView?.accessibilityValue = "held=\(deferredReorderCount) rested=\(restedApplyCount) movedWhileScrolling=\(movedWhileScrollingCount)"
+            + " pages=\(pageApplyCount) pageShifts=\(pageShiftCount) pageShiftMax=\(Int(pageShiftMax.rounded())) pageLost=\(pageLostCount)"
+            + " topJumps=\(topJumpCount) topAnimated=\(animatedTopJumpCount)"
         #endif
     }
 

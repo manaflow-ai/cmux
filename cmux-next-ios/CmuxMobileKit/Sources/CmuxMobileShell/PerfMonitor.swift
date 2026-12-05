@@ -112,6 +112,12 @@ final class PerfMonitor: NSObject {
                 + (more ? "" : " (through the last)"))
         }
 
+        // A change of pages that moved the rows on screen: a layout shift, with the list's state.
+        ListApplyProbe.shared.onPageShift = { [weak self] list, points, detail in
+            guard list == "workspaces", let self else { return }
+            noteShift(points.isFinite ? abs(points) : 99_999, detail: "page " + detail)
+        }
+
         // What the main thread was running each time it was held (`PerfStallSampler`).
         PerfStallSampler.shared.start { [weak self] ms, stack in self?.event("stack", value: ms, detail: stack) }
 
@@ -143,6 +149,7 @@ final class PerfMonitor: NSObject {
         timer = nil
         PerfStallSampler.shared.stop()
         ListApplyProbe.shared.onPage = nil
+        ListApplyProbe.shared.onPageShift = nil
         lastMemMB = nil
         watch?.stop()
         watch = nil

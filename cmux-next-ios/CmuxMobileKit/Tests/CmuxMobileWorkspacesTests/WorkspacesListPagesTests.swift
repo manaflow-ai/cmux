@@ -391,6 +391,57 @@ import UIKit
         #expect(abs(after - before) <= 0.5)
     }
 
+    /// A tap on the status bar, pages below the top: the first page comes back, and the list
+    /// scrolls up to its top from two screens below it, not by a cut (a recording of 2026-12-04).
+    @Test func aTapOnTheStatusBarScrollsToTheTopOfTheFirstPage() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 300..<500, pages: 3..<5, more: true)
+        scroll(host, toLeaveBelow: 2.5)
+        let asked = host.asked.pages.count
+        #expect(!host.list.scrollViewShouldScrollToTop(host.view), "the list's own way to the top, not UIKit's through four pages it does not hold")
+        #expect(host.asked.pages.count == asked + 1)
+        #expect(host.asked.pages.last == 0..<1)
+        let top = -host.view.adjustedContentInset.top
+        host.list.update(model: firstPage(), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        #expect(host.list.topJumpCount == 1)
+        #expect(host.list.animatedTopJumpCount == 1)
+        // On its way: no further from the top than the lead it started with.
+        #expect(host.view.contentOffset.y <= top + host.view.bounds.height * WorkspacesListController.topLead + 1)
+        // And there once the scroll ends.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        #expect(abs(host.view.contentOffset.y - top) <= 0.5)
+        #expect(host.list.pageLostCount == 0)
+    }
+
+    /// The first page alone, as the owner builds it after the tap.
+    private func firstPage() -> WorkspacesListModel {
+        var model = WorkspacesListModel()
+        let ids = (0..<100).map { WorkspacesListModel.rowID("w\($0)") }
+        model.sections = [ListSectionIDs(id: "recent", items: ids)]
+        for (id, place) in zip(ids, 0..<100) { model.items[id] = WorkspacesApplyPerFrameTests.row(place) }
+        model.pageWindow = 0..<1
+        model.hasMore = true
+        return model
+    }
+
+    /// Pages coming and going above and below the screen leave the rows on screen where they
+    /// are, by the list's own check after each (`pageShiftCount`).
+    @Test func noChangeOfPagesMovesTheRowsOnScreen() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 200..<400, pages: 2..<4, more: true)
+        scroll(host, toLeaveBelow: 1.5)
+        show(host, places: 100..<400, pages: 1..<4, more: true)
+        show(host, places: 100..<500, pages: 1..<5, more: true)
+        show(host, places: 200..<500, pages: 2..<5, more: true)
+        show(host, places: 200..<400, pages: 2..<4, more: true)
+        #expect(host.list.pageApplyCount == 4)
+        #expect(host.list.pageShiftCount == 0)
+        #expect(host.list.pageLostCount == 0)
+    }
+
     @Test func aListWithNoPagesNeverAsks() {
         let host = host()
         defer { host.window.isHidden = true }

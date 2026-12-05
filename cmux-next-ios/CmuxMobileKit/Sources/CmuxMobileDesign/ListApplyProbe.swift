@@ -14,6 +14,9 @@ public final class ListApplyProbe {
     /// A list shows other pages (`WorkspacesListPages`): the places of the workspaces it may show
     /// now, and whether it left some out after them. Set by the performance monitor.
     public var onPage: (@MainActor (_ list: String, _ places: Range<Int>, _ more: Bool) -> Void)?
+    /// A change of pages moved the rows on screen by `points` (infinite: none of them is still
+    /// listed), with the list's state then.
+    public var onPageShift: (@MainActor (_ list: String, _ points: CGFloat, _ detail: String) -> Void)?
     /// The places of the workspaces each list's pages show now (nil: every row it has).
     public var pageWindow: [String: Range<Int>?] = [:]
 
