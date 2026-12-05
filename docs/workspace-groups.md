@@ -46,7 +46,7 @@ Right-click an existing group's header for: **Rename Group…**, **Pin / Unpin G
 
 ### From the `+` button on a group header
 
-Hover over a group header to reveal a trailing `+` button. Click to create a new workspace in the group at the anchor's cwd. Right-click for **New Workspace in Group**, **Edit Group Config…**, and **Open Workspace Groups Docs**.
+Hover over a group header to reveal a trailing `+` button. Click to create a new workspace in the group at the anchor's cwd. If `ui.newWorkspace.action` names a custom action, the click and **New Workspace in Group** run it, and a workspace it creates joins the group. Right-click for **New Workspace in Group**, **Edit Group Config…**, and **Open Workspace Groups Docs**.
 
 Pressing `⌘N` while the active workspace is a group anchor or group member also creates the workspace inside that group. The default group placement is **After current**: from a regular group member, the new workspace lands right after the active member; from the anchor/header, it lands at the top of the group.
 
