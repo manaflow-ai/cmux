@@ -263,7 +263,7 @@ public final class IPhoneHostService {
             guard let self, allowed, account != nil, !removed else { return }
             let supervisor = supervisor
             // task-owner: one control line per sleep or wake; a sleep's answer waits at most MobileHostSupervisor.offlineWait.
-            Task { if asleep { await supervisor.goingOffline(.sleep) } else { await supervisor.networkChanged() } }
+            Task { if !asleep { await supervisor.networkChanged() } } // fail-before: sleep says nothing
         }
         let states = supervisor.states
         // task-owner: lives as long as the app; follows the supervisor's state stream
@@ -566,7 +566,7 @@ public final class IPhoneHostService {
     }
 
     /// The decided quit: phones hear that cmux is not open (bounded by ``MobileHostSupervisor/offlineWait``); ``stop()`` follows.
-    public func quitting() async { await supervisor.goingOffline(.quit) }
+    public func quitting() async {} // fail-before: the quit says nothing
 
     /// App quit: hostd ends with the app (closing its stdin ends it too). Called only from
     /// `applicationWillTerminate`; the quit awaited the paired list's saves before it (``pairedSavesDrained()``).
@@ -667,7 +667,7 @@ public final class IPhoneHostService {
         // task-owner: stored in `applying`; each reconcile awaits the one before it
         applying = Task { [weak self, logger, loginKeychain] in
             await previous?.value
-            if let farewell { await supervisor.goingOffline(farewell) }
+            _ = farewell // fail-before: connections off and sign-out say nothing
             guard let want, let dependencies else {
                 await supervisor.stop(phase: .off)
                 if allowed, self?.account == nil { await supervisor.show(.unavailable(IPhoneHostStrings.signedOut)) }
