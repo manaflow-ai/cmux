@@ -96,7 +96,7 @@ async function render(
 
 describe("a web video from a click-free source plays inline with no click", () => {
   test("a PR clip linked in a sentence: its link stays in the sentence, the player follows the paragraph", async () => {
-    const sentence = `**Shots and clip:** the PR body has a before/after table and a [clip](${PR_CLIP}), captured on cmux-lawrence-2. Host names are blacked out.`;
+    const sentence = `**Shots and clip:** the PR body has a before/after table and a [clip](${PR_CLIP}), captured on the build host. Host names are blacked out.`;
     const page = await render(sentence);
     // One automatic load, marked as such so the host spends no click on it.
     expect(page.loads()).toEqual([{ src: PR_CLIP, auto: true }]);
@@ -107,7 +107,7 @@ describe("a web video from a click-free source plays inline with no click", () =
     expect(video?.hasAttribute("autoplay")).toBe(false);
     // The sentence is whole and keeps its link; the player is after it, not in its place.
     const paragraph = page.container.querySelector("p.cv-p")!;
-    expect(paragraph.textContent).toContain("a clip, captured on cmux-lawrence-2. Host names are blacked out.");
+    expect(paragraph.textContent).toContain("a clip, captured on the build host. Host names are blacked out.");
     expect(paragraph.contains(video)).toBe(false);
     expect(paragraph.compareDocumentPosition(video!) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // No empty box and no Load button anywhere.
