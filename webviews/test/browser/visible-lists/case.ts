@@ -11,6 +11,8 @@ export interface VisibleListControls {
   list(): HTMLElement;
   /** The field a typing step types into, when the list has one. */
   filter?(): HTMLElement;
+  /** The keys a typing step presses in turn, one a step (default: "item 0123", then as many Backspaces). */
+  keys?: readonly string[];
   /** Change one item's data (a label), as a live update would. */
   changeOne?(): void;
   /** The element whose width a resize step changes (default: the harness root). */

@@ -201,3 +201,40 @@ describe("groupVariants", () => {
     expect(providerOf({ id: "together/mistral/coder-3", name: "Mistral/Coder 3" }).provider).toBe("Together");
   });
 });
+
+describe("variantClass", () => {
+  // The compact menu's search groups each class of a harness's models once and reuses those groups on
+  // each key (ModelPicker choiceClasses): that holds only if a list's groups are its classes' own.
+  test("a list's groups are each of its classes' groups, also with a running model", async () => {
+    const { groupVariants, variantClass } = await variants();
+    const routers = (await import("./fixtures/lawrence-router-models.json")).default as Record<string, string[]>;
+    const tricky = [
+      { id: "opencode/deepseek-v4-pro", name: "DeepSeek V4 Pro [New]" },
+      { id: "openrouter/deepseek/deepseek-v4-pro", name: "OpenRouter/DeepSeek V4 Pro" },
+      { id: "deepseek/deepseek-v4-pro", name: "DeepSeek/DeepSeek V4 Pro" },
+      { id: "openrouter/qwen/coder-3", name: "Qwen/Coder 3" },
+      { id: "together/mistral/coder-3", name: "Coder 3" },
+      { id: "groq/coder-3", name: "Coder 3" },
+      { id: "custom-A", name: "Custom A" },
+      { id: "custom-A", name: "Custom A", unavailable: "offline" },
+    ];
+    for (const list of [
+      ...Object.values(routers)
+        .filter((ids) => Array.isArray(ids))
+        .map((ids) => ids.map((id) => ({ id, name: id }))),
+      tricky,
+    ])
+      for (const current of [undefined, list[1]?.id]) {
+        const signature = (groups: ReturnType<typeof groupVariants>) =>
+          new Map(
+            groups.flatMap((group) =>
+              group.offers.map((offer) => [offer.model, `${group.model.id} ${group.name} ${group.offers.length}`] as const),
+            ),
+          );
+        const classes = new Map<string, typeof list>();
+        for (const model of list) classes.set(variantClass(model), [...(classes.get(variantClass(model)) ?? []), model]);
+        const byClass = new Map([...classes.values()].flatMap((members) => [...signature(groupVariants(members, current))]));
+        expect(byClass).toEqual(signature(groupVariants(list, current)));
+      }
+  });
+});

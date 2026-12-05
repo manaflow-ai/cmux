@@ -19,8 +19,9 @@ import {
 
 export type SearchRow<M, E> = { model: M; entry: E; keys: SearchKeys };
 
-/// A query's matches in catalog order (`rows`, what a narrowing query filters) and as listed (`ranked`).
-type Result<M, E> = { query: ParsedQuery; rows: readonly SearchRow<M, E>[]; ranked: readonly SearchRow<M, E>[] };
+/// A query's matches in catalog order (`rows`, what a narrowing query filters) and as listed (`ranked`,
+/// ordered when first asked for: the compact menu groups the matches and orders its rows itself).
+type Result<M, E> = { query: ParsedQuery; rows: readonly SearchRow<M, E>[]; ranked?: readonly SearchRow<M, E>[] };
 
 /// The results kept for a deleted letter or a narrowing query: a query's few last steps.
 const HISTORY = 32;
@@ -60,10 +61,30 @@ export class ModelSearchIndex<M extends QueryModel, E> {
    * and the query ends with an effort or fast word still being typed ("opus 5.5 m" on the way to
    * "medium"), those words wait, as matchingModels does: the rows the rest of the query finds stay. */
   find(query: ParsedQuery): readonly SearchRow<M, E>[] {
+    const result = this.found(query);
+    // This query found these rows: every word of it is a model word here (`found` drops an effort
+    // still being typed before it asks again).
+    const words = result.query.words;
+    result.ranked ??= newestFirstBySection(
+      result.rows,
+      (row) => row.entry,
+      (row) => row.model.name,
+      (row) => matchStrength(row.model.name, words),
+    );
+    return result.ranked;
+  }
+
+  /** The rows `query` finds in catalog order (`find` without the order), the same array for the same
+   * query: for a list that groups the matches and orders what it shows itself. */
+  matches(query: ParsedQuery): readonly SearchRow<M, E>[] {
+    return this.found(query).rows;
+  }
+
+  private found(query: ParsedQuery): Result<M, E> {
     const result = this.findExact(query);
-    if (result.rows.length > 0 || !query.typing) return result.ranked;
+    if (result.rows.length > 0 || !query.typing) return result;
     const { typing, ...rest } = query;
-    return this.findExact({ ...rest, words: query.words.slice(0, query.words.length - typing.length) }).ranked;
+    return this.findExact({ ...rest, words: query.words.slice(0, query.words.length - typing.length) });
   }
 
   private findExact(query: ParsedQuery): Result<M, E> {
@@ -81,16 +102,7 @@ export class ModelSearchIndex<M extends QueryModel, E> {
       if (result.rows.length < from.length && narrows(result.query, query)) from = result.rows;
     const flatWords = queryFlatWords(query);
     const rows = from.filter((row) => fitsKeys(row.keys, row.model, query, flatWords));
-    // This query found these rows: every word of it is a model word here (`find` drops an effort
-    // still being typed before it asks again).
-    const words = query.words;
-    const ranked = newestFirstBySection(
-      rows,
-      (row) => row.entry,
-      (row) => row.model.name,
-      (row) => matchStrength(row.model.name, words),
-    );
-    const result = { query, rows, ranked };
+    const result: Result<M, E> = { query, rows };
     this.history.set(key, result);
     if (this.history.size > HISTORY) this.history.delete(this.history.keys().next().value!);
     recordFilter(performance.now() - start);

@@ -30,6 +30,7 @@ const root = document.getElementById("root")!;
     return {
       rowSelector: controls.rowSelector,
       rowComponents: controls.rowComponents,
+      keys: controls.keys,
       mountCounts: renderCounts.read(controls.rowComponents),
     };
   })(),

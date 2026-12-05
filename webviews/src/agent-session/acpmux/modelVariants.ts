@@ -49,15 +49,27 @@ export function providerName(id: string): string {
 
 const BRACKET_TAG = /\s*\[([^\]]+)\]\s*$/;
 
+type ProviderParts = { provider?: string; key: string; name: string; tag?: string };
+
+/// Parts by id and name: a search groups each harness's matches on every key, and a router's thousands
+/// of rows are the same rows each time. Bounded; past it, the next read starts over.
+const PARTS_KEPT = 50_000;
+const partsKept = new Map<string, Readonly<ProviderParts>>();
+
 /// Who serves a row and what model it is: `provider` (absent for a bare id), `key` (the model's id
 /// without any provider path, which rows of one model share) and the name without a provider prefix
 /// ("OpenRouter/DeepSeek V4 Pro" is "DeepSeek V4 Pro") or bracketed tag.
-export function providerOf(model: VariantModel): {
-  provider?: string;
-  key: string;
-  name: string;
-  tag?: string;
-} {
+export function providerOf(model: VariantModel): Readonly<ProviderParts> {
+  const id = `${model.id}\u0000${model.name}`;
+  let parts = partsKept.get(id);
+  if (parts) return parts;
+  parts = readProvider(model);
+  if (partsKept.size >= PARTS_KEPT) partsKept.clear();
+  partsKept.set(id, parts);
+  return parts;
+}
+
+function readProvider(model: VariantModel): ProviderParts {
   const parts = model.id.split("/");
   const id = parts.length > 1 ? parts[0]! : undefined;
   const slash = model.name.lastIndexOf("/");
@@ -72,6 +84,16 @@ export function providerOf(model: VariantModel): {
     name: bare.replace(BRACKET_TAG, ""),
     ...(tag ? { tag } : {}),
   };
+}
+
+/// What `groupVariants` can join a row with: a row that names a provider joins only rows of its model
+/// key ("openrouter/x/m" and "groq/m"), a bare id only the same id. A list's groups are each class's own,
+/// so a class grouped once groups the same whenever all of it is listed again in the same order: the
+/// compact menu's search groups a harness's classes once and reuses them on each key (ModelPicker
+/// `choiceClasses`).
+export function variantClass(model: VariantModel): string {
+  const { provider, key } = providerOf(model);
+  return provider ? `p\u0000${key}` : `i\u0000${model.id}`;
 }
 
 /// The owner a row's id names between its provider and its model ("openrouter/qwen/coder-3" is
