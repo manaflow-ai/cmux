@@ -78,12 +78,12 @@ extension TabCell {
             mark.colors = [ink(alpha), ink(alpha)]
         case .fade:
             let alpha = 0.30 * step
-            (mark.startPoint, mark.endPoint) = (CGPoint(x: 0.5, y: 0), CGPoint(x: 0.5, y: 1)) // the cell's layers are flipped: y 0 is the top
+            (mark.startPoint, mark.endPoint) = Self.topDown(mark)
             mark.colors = [ink(alpha), ink(alpha * 0.5), ink(alpha * 0.12), ink(0)]
             mark.locations = [0, 0.3, 0.6, 0.85]
         case .glass:
             let alpha = 0.16 * step
-            (mark.startPoint, mark.endPoint) = (CGPoint(x: 0.5, y: 0), CGPoint(x: 0.5, y: 1))
+            (mark.startPoint, mark.endPoint) = Self.topDown(mark)
             let lit = color.blended(withFraction: 0.45, of: .white) ?? color
             mark.colors = [lit.withAlphaComponent(min(1, alpha * 1.9)).cgColor, ink(alpha * 1.35), ink(alpha * 0.75)]
             mark.locations = [0, 0.1, 1]
@@ -124,6 +124,12 @@ extension TabCell {
     private func removeColorMark() {
         colorMark?.layer.removeFromSuperlayer()
         colorMark = nil
+    }
+
+    /// A gradient's start and end from the layer's top to its bottom, in a flipped tree or not.
+    private static func topDown(_ layer: CALayer) -> (CGPoint, CGPoint) {
+        let top: CGFloat = layer.contentsAreFlipped() ? 0 : 1
+        return (CGPoint(x: 0.5, y: top), CGPoint(x: 0.5, y: 1 - top))
     }
 
     private static let allCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
