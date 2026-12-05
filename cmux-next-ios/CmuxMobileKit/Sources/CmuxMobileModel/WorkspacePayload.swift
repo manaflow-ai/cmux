@@ -20,6 +20,10 @@ public struct WorkspaceTabStub: Hashable, Sendable {
     public let kind: WorkspaceTab.Kind
     public let harness: String?
     public let agentStatus: WorkspaceTab.AgentStatus?
+    /// An agent tab's title and what it works on (`WorkspaceTab.task`), which the Workspaces
+    /// list's search reads of every workspace. Nil for other tabs.
+    public let agentTitle: String?
+    public let agentTask: String?
 
     public var isAgent: Bool { kind == .agent || harness != nil }
 
@@ -28,6 +32,19 @@ public struct WorkspaceTabStub: Hashable, Sendable {
         kind = tab.kind
         harness = tab.harness
         agentStatus = tab.agentStatus
+        agentTitle = tab.isAgent ? tab.title : nil
+        agentTask = tab.isAgent ? tab.task : nil
+    }
+}
+
+extension Sequence<Workspace> {
+    /// The tab with this id in any of the workspaces: found by what each workspace keeps in
+    /// memory of its tabs, so only the workspace that has it reads its tabs.
+    public func tab(id: String) -> WorkspaceTab? {
+        for workspace in self where workspace.tabStubs.contains(where: { $0.id == id }) {
+            if let tab = workspace.tabs.first(where: { $0.id == id }) { return tab }
+        }
+        return nil
     }
 }
 
@@ -59,18 +76,24 @@ final class WorkspacePayloadBox: @unchecked Sendable {
     let state: OSAllocatedUnfairLock<State>
 
     /// The holder of a workspace with no tabs, panes or screens (never registered, never evicted).
-    static let empty = WorkspacePayloadBox(WorkspacePayload(), id: 0)
+    static let empty = WorkspacePayloadBox(WorkspacePayload(), id: 0, hash: WorkspacePayload().hashValue)
 
+    /// The holder of `payload`: the one that already holds the same payload when there is one
+    /// (a Mac's list read again builds every row again, and most of them did not change), so
+    /// the same contents are in memory, and on disk, once.
     static func make(_ payload: WorkspacePayload) -> WorkspacePayloadBox {
         guard !payload.isEmpty else { return empty }
-        let box = WorkspacePayloadBox(payload, id: WorkspacePayloads.shared.nextID())
-        WorkspacePayloads.shared.add(box)
+        let hash = payload.hashValue
+        let payloads = WorkspacePayloads.shared
+        if let same = payloads.holder(hash: hash), payloads.keeps(same, holding: payload) { return same }
+        let box = WorkspacePayloadBox(payload, id: payloads.nextID(), hash: hash)
+        payloads.add(box)
         return box
     }
 
-    private init(_ payload: WorkspacePayload, id: UInt64) {
+    private init(_ payload: WorkspacePayload, id: UInt64, hash: Int) {
         self.id = id
-        hash = payload.hashValue
+        self.hash = hash
         stubs = payload.tabs.map(WorkspaceTabStub.init)
         state = OSAllocatedUnfairLock(initialState: State(payload: payload, used: WorkspacePayloads.clock()))
     }
@@ -78,8 +101,11 @@ final class WorkspacePayloadBox: @unchecked Sendable {
     deinit {
         guard id != 0 else { return }
         let last = state.withLock { $0 }
-        WorkspacePayloads.shared.remove(id, inMemory: last.payload != nil, stored: last.stored)
+        WorkspacePayloads.shared.remove(id, hash: hash, inMemory: last.payload != nil, stored: last.stored)
     }
+
+    /// The disk could not give the payload back: it reads as empty until the Mac's next list.
+    var isLost: Bool { WorkspacePayloads.lostSome && state.withLock { $0.lost } }
 
     /// The payload: from memory, else read back from disk (and kept, as used just now).
     var payload: WorkspacePayload {
@@ -98,8 +124,7 @@ extension WorkspacePayloadBox: Hashable {
     static func == (a: WorkspacePayloadBox, b: WorkspacePayloadBox) -> Bool {
         if a === b { return true }
         guard a.hash == b.hash else { return false }
-        guard WorkspacePayloads.lostSome else { return true }
-        return !a.state.withLock { $0.lost } && !b.state.withLock { $0.lost }
+        return !a.isLost && !b.isLost
     }
     func hash(into hasher: inout Hasher) { hasher.combine(hash) }
 }
@@ -143,8 +168,18 @@ public final class WorkspacePayloads: @unchecked Sendable {
         weak var box: WorkspacePayloadBox?
     }
 
+    /// The holder of a payload by the payload's hash, with its id: a holder that is going away
+    /// removes its own entry by id, without loading the holder that may have taken its place.
+    private struct Same: @unchecked Sendable {
+        weak var box: WorkspacePayloadBox?
+        let id: UInt64
+    }
+
     private struct Registry: Sendable {
         var boxes: [UInt64: Weak] = [:]
+        var same: [Int: Same] = [:]
+        /// Payloads leave memory. False from the first one the disk fails to take or give back.
+        var evicting = true
         var nextID: UInt64 = 1
         /// Stored payloads whose holder is gone: deleted with the next write.
         var dead: [UInt64] = []
@@ -152,6 +187,8 @@ public final class WorkspacePayloads: @unchecked Sendable {
         var window = WorkspacePayloads.defaultWindow
         var stats = Stats()
         var lostAt: UInt64 = 0
+        /// A loss inside the ten seconds after `lostAt` is told when they are over.
+        var lostWaiting = false
         var onLost: (@Sendable () -> Void)?
     }
 
@@ -188,9 +225,11 @@ public final class WorkspacePayloads: @unchecked Sendable {
         return decoder
     }
 
-    /// The disk failed to give some payload back in this run (set once, under the registry's
-    /// lock; a reader a moment early compares as before there was a loss).
-    nonisolated(unsafe) static var lostSome = false
+    /// The disk failed to give some payload back in this run (set once).
+    static var lostSome: Bool { lostFlag.withLock { $0 } }
+    private static let lostFlag = OSAllocatedUnfairLock(initialState: false)
+    /// Between two tellings of `onLost`.
+    private static let lostPause: UInt64 = 10_000_000_000
 
     /// `directory`: where the database goes (tests); nil is this run's folder in Caches.
     init(directory: URL? = nil) {
@@ -220,7 +259,12 @@ public final class WorkspacePayloads: @unchecked Sendable {
     /// Told when the disk could not give a payload back, at most once every ten seconds: ask the
     /// Macs for their whole lists again (every row of a new list holds its payload).
     public func onLost(_ handler: (@Sendable () -> Void)?) {
-        registry.withLock { $0.onLost = handler }
+        // The handler it replaces is released after the lock, not under it.
+        let earlier = registry.withLock { registry -> (@Sendable () -> Void)? in
+            defer { registry.onLost = handler }
+            return registry.onLost
+        }
+        _ = earlier
     }
 
     // MARK: Holders
@@ -232,18 +276,49 @@ public final class WorkspacePayloads: @unchecked Sendable {
         }
     }
 
+    /// The holder of the payload with this hash, when one is alive. It is retained here and
+    /// released by the caller, outside the lock.
+    func holder(hash: Int) -> WorkspacePayloadBox? {
+        registry.withLock { $0.same[hash]?.box }
+    }
+
+    /// Whether `box` stands for `payload`, which a caller just built and `box` already holds.
+    /// False for a holder whose payload the disk lost: the row takes a new holder, so whoever
+    /// showed it empty sees it change. After a loss anywhere, a holder that waits on disk takes
+    /// `payload` back into memory here instead of trusting the disk with it again.
+    func keeps(_ box: WorkspacePayloadBox, holding payload: WorkspacePayload) -> Bool {
+        guard Self.lostSome else { return true }
+        let now = Self.clock()
+        let (kept, filled) = box.state.withLock { state -> (Bool, Bool) in
+            if state.lost { return (false, false) }
+            guard state.payload == nil else { return (true, false) }
+            state.payload = payload
+            state.used = now
+            return (true, true)
+        }
+        if filled {
+            note {
+                $0.memoryRows += 1
+                $0.diskRows -= 1
+            }
+        }
+        return kept
+    }
+
     func add(_ box: WorkspacePayloadBox) {
         let schedule = registry.withLock { registry -> Bool in
             registry.boxes[box.id] = Weak(box: box)
+            registry.same[box.hash] = Same(box: box, id: box.id)
             registry.stats.memoryRows += 1
             return Self.wantsPass(&registry)
         }
         if schedule { schedulePass() }
     }
 
-    func remove(_ id: UInt64, inMemory: Bool, stored: Bool) {
+    func remove(_ id: UInt64, hash: Int, inMemory: Bool, stored: Bool) {
         let schedule = registry.withLock { registry -> Bool in
             registry.boxes[id] = nil
+            if registry.same[hash]?.id == id { registry.same[hash] = nil }
             if inMemory { registry.stats.memoryRows -= 1 } else { registry.stats.diskRows -= 1 }
             guard stored else { return false }
             registry.dead.append(id)
@@ -257,7 +332,7 @@ public final class WorkspacePayloads: @unchecked Sendable {
 
     /// Whether a pass should be scheduled now (and notes that one is).
     private static func wantsPass(_ registry: inout Registry) -> Bool {
-        guard registry.stats.memoryRows > registry.window, !registry.passPending else { return false }
+        guard registry.evicting, registry.stats.memoryRows > registry.window, !registry.passPending else { return false }
         registry.passPending = true
         return true
     }
@@ -273,8 +348,7 @@ public final class WorkspacePayloads: @unchecked Sendable {
     func readBack(_ box: WorkspacePayloadBox, ahead: Bool) -> WorkspacePayload {
         let began = Self.clock()
         let data = readLock.withLock { () -> Data? in
-            if reader == nil { reader = SQLiteFile(url: databaseFile, journal: .scratchShared, create: false) }
-            return reader?.first("SELECT data FROM payload WHERE id = ?", [.int(Int(box.id))]) { $0.blob(0) }
+            reader?.first("SELECT data FROM payload WHERE id = ?", [.int(Int(box.id))]) { $0.blob(0) }
         }
         let read = data.flatMap { try? Self.decoder().decode(WorkspacePayload.self, from: $0) }
         let payload = read ?? WorkspacePayload()
@@ -289,16 +363,22 @@ public final class WorkspacePayloads: @unchecked Sendable {
         }
         if let installed { return installed }
         let found = read != nil
-        let (schedule, lost) = registry.withLock { registry -> (Bool, (@Sendable () -> Void)?) in
+        if !found { Self.lostFlag.withLock { $0 = true } }
+        let (schedule, lost, later) = registry.withLock { registry -> (Bool, (@Sendable () -> Void)?, UInt64?) in
             var lost: (@Sendable () -> Void)?
+            var later: UInt64?
             registry.stats.memoryRows += 1
             registry.stats.diskRows -= 1
             if !found {
-                Self.lostSome = true
+                // The disk is not trusted with another payload in this run.
+                registry.evicting = false
                 registry.stats.lost += 1
-                if registry.lostAt == 0 || now > registry.lostAt + 10_000_000_000 {
+                if registry.lostAt == 0 || now > registry.lostAt + Self.lostPause {
                     registry.lostAt = now
                     lost = registry.onLost
+                } else if !registry.lostWaiting {
+                    registry.lostWaiting = true
+                    later = registry.lostAt + Self.lostPause - now
                 }
             } else if ahead {
                 registry.stats.prepared += 1
@@ -308,9 +388,19 @@ public final class WorkspacePayloads: @unchecked Sendable {
                 registry.stats.readNanos += now - began
                 registry.stats.slowestReadNanos = max(registry.stats.slowestReadNanos, now - began)
             }
-            return (Self.wantsPass(&registry), lost)
+            return (Self.wantsPass(&registry), lost, later)
         }
         lost?()
+        if let later {
+            queue.asyncAfter(deadline: .now() + .nanoseconds(Int(later))) { [self] in
+                let told = registry.withLock { registry -> (@Sendable () -> Void)? in
+                    registry.lostWaiting = false
+                    registry.lostAt = Self.clock()
+                    return registry.onLost
+                }
+                told?()
+            }
+        }
         if schedule { schedulePass() }
         return payload
     }
@@ -352,6 +442,9 @@ public final class WorkspacePayloads: @unchecked Sendable {
             return nil
         }
         writer = file
+        // The reading connection opens with the file, so it holds the file whatever happens to its name.
+        let reading = SQLiteFile(url: databaseFile, journal: .scratchShared, create: false)
+        readLock.withLock { reader = reading }
         return file
     }
 
@@ -365,7 +458,7 @@ public final class WorkspacePayloads: @unchecked Sendable {
             let dead = registry.dead
             registry.dead = []
             // Holders are only retained here: none is released while the lock is held.
-            let boxes = registry.stats.memoryRows > registry.window ? registry.boxes.values.compactMap(\.box) : []
+            let boxes = registry.evicting && registry.stats.memoryRows > registry.window ? registry.boxes.values.compactMap(\.box) : []
             return (boxes, dead, registry.window)
         }
         if !dead.isEmpty, let file = writer {
@@ -402,6 +495,7 @@ public final class WorkspacePayloads: @unchecked Sendable {
                 }) else {
                     // Nothing is lost: the payloads stay in memory, as before there was a database.
                     diskFailed = true
+                    registry.withLock { $0.evicting = false }
                     break
                 }
                 for record in records { record.box.state.withLock { $0.stored = true } }
@@ -428,7 +522,7 @@ public final class WorkspacePayloads: @unchecked Sendable {
         }
         measure()
         let again = registry.withLock { Self.wantsPass(&$0) }
-        if again, !diskFailed { schedulePass() }
+        if again { schedulePass() }
     }
 
     private func measure() {

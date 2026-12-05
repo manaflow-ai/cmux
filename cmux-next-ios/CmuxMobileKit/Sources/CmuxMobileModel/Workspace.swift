@@ -84,19 +84,19 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
     /// (which tabs are open, which are agents) and must not read 10,000 rows back from disk.
     public var tabStubs: [WorkspaceTabStub] { heavy.stubs }
 
-    /// The panes and the screens in one step (the Mac's tree sets both for every row it reads).
-    public mutating func setPanes(layout: WorkspaceLayout?, screens: [MacScreen]) {
-        var payload = heavy.payload
-        payload.layout = layout
-        payload.screens = screens
-        heavy = .make(payload)
-    }
+    /// The disk could not give this row's tabs, panes and screens back, so they read as empty
+    /// until the Mac's next list replaces the row.
+    var contentsLost: Bool { heavy.isLost }
+
+    /// Its tabs, panes and screens are in memory now: reading them does not read the disk.
+    public var contentsInMemory: Bool { heavy.id == 0 || heavy.state.withLock { $0.payload != nil } }
 
     public init(
         id: String, macID: String, title: String, directory: String, branch: String? = nil,
         tabs: [WorkspaceTab], lastActivityAt: Date, needsAttention: Bool = false,
         isWorking: Bool = false, hasUnread: Bool = false, colorHex: String? = nil, icon: String? = nil,
-        hasActivityTime: Bool = true, focusOrder: Int = 0, activeTabID: String? = nil
+        hasActivityTime: Bool = true, focusOrder: Int = 0, activeTabID: String? = nil,
+        layout: WorkspaceLayout? = nil, screens: [MacScreen] = []
     ) {
         self.hasActivityTime = hasActivityTime
         self.focusOrder = focusOrder
@@ -110,7 +110,7 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
         self.title = title
         self.directory = directory
         self.branch = branch
-        heavy = .make(WorkspacePayload(tabs: tabs))
+        heavy = .make(WorkspacePayload(tabs: tabs, layout: layout, screens: screens))
         self.lastActivityAt = lastActivityAt
         self.needsAttention = needsAttention
     }
@@ -172,7 +172,8 @@ extension Workspace {
             icon: try c.decodeIfPresent(String.self, forKey: .icon),
             hasActivityTime: try c.decodeIfPresent(Bool.self, forKey: .hasActivityTime) ?? false,
             focusOrder: try c.decodeIfPresent(Int.self, forKey: .focusOrder) ?? 0,
-            activeTabID: try c.decodeIfPresent(String.self, forKey: .activeTabID)
+            activeTabID: try c.decodeIfPresent(String.self, forKey: .activeTabID),
+            screens: try c.decodeIfPresent([MacScreen].self, forKey: .screens) ?? []
         )
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         pinIndex = try c.decodeIfPresent(Int.self, forKey: .pinIndex)
@@ -182,7 +183,6 @@ extension Workspace {
         hasCustomTitle = try c.decodeIfPresent(Bool.self, forKey: .hasCustomTitle) ?? false
         isHome = try c.decodeIfPresent(Bool.self, forKey: .isHome) ?? false
         group = try c.decodeIfPresent(MacWorkspaceGroup.self, forKey: .group)
-        screens = try c.decodeIfPresent([MacScreen].self, forKey: .screens) ?? []
     }
 }
 

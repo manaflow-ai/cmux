@@ -501,7 +501,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             let id = DaemonTree.tabID(surface: surface)
             let tree = try await sync.listNow()
             guard let tab = tree.workspaces.first(where: { $0.id == workspace.id })?.tabs.first(where: { $0.id == id })
-                ?? tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
+                ?? tree.workspaces.tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return tab
@@ -826,7 +826,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                     tree = try await sync.listNow()
                 }
             }
-            guard let created = tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
+            guard let created = tree.workspaces.tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return created
@@ -869,7 +869,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             }
             let id = DaemonTree.tabID(surface: surface)
             let tree = try await sync.listNow()
-            guard let copy = tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
+            guard let copy = tree.workspaces.tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return copy
@@ -914,7 +914,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             }
             let id = DaemonTree.tabID(surface: surface)
             let tree = try await sync.listNow()
-            guard let opened = tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
+            guard let opened = tree.workspaces.tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return opened
@@ -1141,7 +1141,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     private func listedTab(_ surface: Int) async throws -> WorkspaceTab {
         let id = DaemonTree.tabID(surface: surface)
         let tree = try await sync.listNow()
-        guard let tab = tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
+        guard let tab = tree.workspaces.tab(id: id) else {
             throw WorkspaceCreationError("The new tab didn't appear on the Mac")
         }
         return tab
@@ -1339,7 +1339,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             let id = DaemonTree.tabID(surface: surface)
             let tree = try await sync.listNow()
             // A chat of the Mac's Home forks there too (its tabs are listed apart).
-            guard let copy = (tree.workspaces + tree.homeWorkspaces).flatMap(\.tabs).first(where: { $0.id == id }) else {
+            guard let copy = (tree.workspaces + tree.homeWorkspaces).tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return copy

@@ -47,7 +47,7 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
             }
             let id = DaemonTree.tabID(surface: surface)
             let tree = try await sync.listNow()
-            guard let tab = (tree.workspaces + tree.homeWorkspaces).flatMap(\.tabs).first(where: { $0.id == id }) else {
+            guard let tab = (tree.workspaces + tree.homeWorkspaces).tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return tab
@@ -287,6 +287,6 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
         } else if destination == .workspace {
             _ = try await moveTab(copy, from: home, toWorkspace: nil)
         }
-        return sync.tree.flatMap { tree in (tree.workspaces + tree.homeWorkspaces).flatMap(\.tabs).first { $0.id == copy.id } } ?? copy
+        return sync.tree.flatMap { tree in (tree.workspaces + tree.homeWorkspaces).tab(id: copy.id) } ?? copy
     }
 }

@@ -86,7 +86,7 @@ public struct LiveSnapshot: Equatable, Sendable {
 /// `maxRowsPerMac` rows, the last in list order go first.
 public final class LiveSnapshotStore: @unchecked Sendable {
     /// The on-disk format. Bump it when the tables or `Head` change shape: older caches drop themselves.
-    public static let formatVersion = 3
+    public static let formatVersion = 4
     /// Rows per Mac the first screen reads: a tall iPad's first screen, with room for pins.
     public static let firstScreenRows = 40
     /// Rows per Mac the cache keeps at most.
@@ -122,10 +122,12 @@ public final class LiveSnapshotStore: @unchecked Sendable {
     }
 
     /// A row as the database holds it, by what this run's saves wrote: its content's hash (this
-    /// run's, never stored), its place and whether the first screen reads it.
+    /// run's, never stored), its place, its place in the Mac's own order and whether the first
+    /// screen reads it.
     private struct Stored {
         var hash: Int?
         var place: Int
+        var side: Int?
         var first: Bool
     }
 
@@ -135,6 +137,8 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         /// Mac id → row id → the row as stored. A Mac not here was not saved in this run.
         var rows: [String: [String: Stored]] = [:]
         var head: Head?
+        /// Saves that failed one after the other.
+        var failures = 0
 
         init(file: SQLiteFile) { self.file = file }
     }
@@ -190,7 +194,7 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         "CREATE TABLE IF NOT EXISTS mac(id TEXT PRIMARY KEY, saved_at REAL NOT NULL, total INTEGER NOT NULL, token TEXT NOT NULL)",
         """
         CREATE TABLE IF NOT EXISTS row(mac TEXT NOT NULL, id TEXT NOT NULL, place INTEGER NOT NULL,
-        first INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY(mac, id))
+        first INTEGER NOT NULL, side INTEGER, body BLOB NOT NULL, PRIMARY KEY(mac, id))
         """,
         "CREATE INDEX IF NOT EXISTS row_place ON row(mac, place)",
         "CREATE INDEX IF NOT EXISTS row_first ON row(mac, place) WHERE first = 1",
@@ -207,25 +211,27 @@ public final class LiveSnapshotStore: @unchecked Sendable {
 
     /// The cache as the first screen needs it: the space, its Macs and each Mac's first rows in
     /// list order (`MacWorkspaces.total` says how many the Mac has). One connection of its own,
-    /// so it never waits for a save. Nil when there is no cache, or it is of another version or
-    /// unreadable (it is then deleted).
+    /// so it never waits for a save. Nil when there is no cache or it cannot be read; one of
+    /// another version, or that is not a database, is deleted (one that could not be read just
+    /// now, the phone not unlocked since its restart, is left for the next launch).
     public func loadFirstScreen(accountID: String) -> LiveSnapshot? {
         removeEarlierFormats(accountID)
         let url = databaseFile(accountID)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        guard let file = SQLiteFile(url: url, create: false) else {
-            drop(accountID)
-            return nil
-        }
+        guard let file = SQLiteFile(url: url, create: false) else { return nil }
+        // One look at the database for all the reads: a save between two of them changes none.
+        file.run("BEGIN")
         var bytes = 0
-        let head = file.version == Self.formatVersion
+        let version = file.version
+        let head = version == Self.formatVersion
             ? file.first("SELECT value FROM meta WHERE key = 'head'") { $0.blob(0) }.flatMap { data -> Head? in
                 bytes += data.count
                 return try? JSONDecoder().decode(Head.self, from: data)
             } : nil
         guard let head else {
+            let unusable = file.isDamaged || (version >= 0 && version != Self.formatVersion)
             file.close()
-            drop(accountID)
+            if unusable { drop(accountID) }
             return nil
         }
         var lists: [String: LiveSnapshot.MacWorkspaces] = [:]
@@ -237,19 +243,22 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         var rows = 0
         for macID in Array(lists.keys) {
             var first: [Workspace] = []
-            file.each("SELECT body FROM row WHERE mac = ? AND first = 1 ORDER BY place", [.text(macID)]) { row in
+            file.each("SELECT body, side FROM row WHERE mac = ? AND first = 1 ORDER BY place", [.text(macID)]) { row in
                 let data = row.blob(0)
                 bytes += data.count
-                if let workspace = try? decoder.decode(Workspace.self, from: data) { first.append(workspace) }
+                if let workspace = Self.workspace(data, side: row, decoder) { first.append(workspace) }
             }
             rows += first.count
             lists[macID]?.workspaces = first
         }
-        file.close()
+        file.run("COMMIT")
         lock.withLock { firstScreenRead = FirstScreenRead(bytes: bytes, rows: rows) }
-        // The cache's size, for the dashboard: measured after the first frame's work, off this thread.
+        // Closed off this thread (the last connection to close moves the log into the file), and
+        // the cache's size, for the dashboard, measured after the first frame's work.
         let folder = accountDirectory(accountID)
+        nonisolated(unsafe) let closing = file
         queue.async { [self] in
+            closing.close()
             let onDisk = Self.size(of: folder)
             lock.withLock { if diskStats.saves == 0 { diskStats.bytesOnDisk = onDisk } }
         }
@@ -274,13 +283,21 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         for (macID, list) in snapshot.workspaces where !list.isComplete {
             var rows = list.workspaces
             if let file, file.first("SELECT token FROM mac WHERE id = ?", [.text(macID)], { $0.text(0) }) == list.tailToken {
-                file.each("SELECT body FROM row WHERE mac = ? AND first = 0 ORDER BY place", [.text(macID)]) { row in
-                    if let workspace = try? decoder.decode(Workspace.self, from: row.blob(0)) { rows.append(workspace) }
+                file.each("SELECT body, side FROM row WHERE mac = ? AND first = 0 ORDER BY place", [.text(macID)]) { row in
+                    if let workspace = Self.workspace(row.blob(0), side: row, decoder) { rows.append(workspace) }
                 }
             }
             result[macID] = LiveSnapshot.MacWorkspaces(workspaces: rows, savedAt: list.savedAt, tailToken: list.tailToken)
         }
         return result
+    }
+
+    /// A stored row: its body, and its place in the Mac's own order from the column beside it
+    /// (column 1 of `row`), which a reorder rewrites without the body.
+    private static func workspace(_ body: Data, side row: SQLiteFile.Row, _ decoder: JSONDecoder) -> Workspace? {
+        guard var workspace = try? decoder.decode(Workspace.self, from: body) else { return nil }
+        workspace.sidebarIndex = row.isNull(1) ? nil : row.int(1)
+        return workspace
     }
 
     /// The whole cache, every row (tests; the app reads `loadFirstScreen` and then `loadRest`).
@@ -299,7 +316,8 @@ public final class LiveSnapshotStore: @unchecked Sendable {
     }
 
     /// The account's open database, made (with its tables) when it is not there and `create`.
-    /// One of another version is deleted first. On `queue`.
+    /// One of another version, or that is not a database, is deleted first; one that cannot be
+    /// read just now is left alone. On `queue`.
     private func account(_ accountID: String, create: Bool) -> Account? {
         if let open = accounts[accountID] { return open }
         let url = databaseFile(accountID)
@@ -319,8 +337,10 @@ public final class LiveSnapshotStore: @unchecked Sendable {
                     return account
                 }
             }
-            // Another version, or not a database: nothing will read it.
+            let unusable = file.isDamaged || (version >= 0 && version != Self.formatVersion)
             file.close()
+            // Another version, or not a database: nothing will read it.
+            guard unusable else { return nil }
             SQLiteFile.remove(at: url)
             guard create, attempt == 0 else { return nil }
         }
@@ -376,27 +396,37 @@ public final class LiveSnapshotStore: @unchecked Sendable {
                 var stored = known[macID] ?? [:]
                 if known[macID] == nil {
                     // Not saved in this run: what an earlier run left is there, its content unknown.
-                    file.each("SELECT id, place, first FROM row WHERE mac = ?", [.text(macID)]) { row in
-                        stored[row.text(0)] = Stored(hash: nil, place: row.int(1), first: row.int(2) != 0)
+                    file.each("SELECT id, place, first, side FROM row WHERE mac = ?", [.text(macID)]) { row in
+                        stored[row.text(0)] = Stored(hash: nil, place: row.int(1), side: row.isNull(3) ? nil : row.int(3), first: row.int(2) != 0)
                     }
                 }
                 var next: [String: Stored] = [:]
                 next.reserveCapacity(ordered.count)
                 for (place, row) in ordered.enumerated() {
-                    let now = Stored(hash: row.hashValue, place: place, first: first.contains(place))
                     // The same id twice in one Mac's list: the first one is the row.
                     guard next[row.id] == nil else { continue }
-                    next[row.id] = now
+                    // The row's place in the Mac's own order has its own column: a workspace added,
+                    // closed or moved renumbers every row after it, and none of those is written again.
+                    var body = row
+                    body.sidebarIndex = nil
+                    // Its tabs and screens could not be read back from disk: the body stored earlier
+                    // has them and stays; the Mac's next list gives the row again.
+                    let lost = row.contentsLost
+                    var now = Stored(hash: lost ? nil : body.hashValue, place: place, side: row.sidebarIndex, first: first.contains(place))
                     let old = stored[row.id]
-                    if let old, old.hash == now.hash {
-                        guard old.place != now.place || old.first != now.first else { continue }
-                        guard file.run("UPDATE row SET place = ?, first = ? WHERE mac = ? AND id = ?",
-                                       [.int(place), .int(now.first ? 1 : 0), .text(macID), .text(row.id)]) else { return false }
+                    let side: SQLiteFile.Value = row.sidebarIndex.map { .int($0) } ?? .null
+                    if let old, lost || old.hash == now.hash {
+                        if lost { now.hash = nil }
+                        next[row.id] = now
+                        guard old.place != now.place || old.first != now.first || old.side != now.side else { continue }
+                        guard file.run("UPDATE row SET place = ?, first = ?, side = ? WHERE mac = ? AND id = ?",
+                                       [.int(place), .int(now.first ? 1 : 0), side, .text(macID), .text(row.id)]) else { return false }
                         rowsMoved += 1
                     } else {
-                        guard let data = try? encoder.encode(row),
-                              file.run("INSERT OR REPLACE INTO row(mac, id, place, first, body) VALUES(?, ?, ?, ?, ?)",
-                                       [.text(macID), .text(row.id), .int(place), .int(now.first ? 1 : 0), .blob(data)]) else { return false }
+                        next[row.id] = now
+                        guard let data = try? encoder.encode(body),
+                              file.run("INSERT OR REPLACE INTO row(mac, id, place, first, side, body) VALUES(?, ?, ?, ?, ?, ?)",
+                                       [.text(macID), .text(row.id), .int(place), .int(now.first ? 1 : 0), side, .blob(data)]) else { return false }
                         written += data.count
                         rowsWritten += 1
                     }
@@ -414,7 +444,15 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         if saved {
             account.rows = known
             account.head = head
+            account.failures = 0
         } else {
+            // Twice in a row: the file is taken for broken, and the next save starts a new one.
+            account.failures += 1
+            if account.failures >= 2 {
+                accounts[accountID] = nil
+                file.close()
+                SQLiteFile.remove(at: databaseFile(accountID))
+            }
             // What the database holds is no longer known: the next save looks, and writes every row.
             account.rows = [:]
             account.head = nil

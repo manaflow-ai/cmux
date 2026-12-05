@@ -49,6 +49,8 @@ public final class SQLiteFile {
     public let url: URL
     private var handle: OpaquePointer?
     private var statements: [String: OpaquePointer] = [:]
+    /// The result code of the last statement that failed (its low byte: the kind of failure).
+    private var failure = SQLITE_OK
 
     /// `SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION`: readable once the
     /// phone was unlocked after a restart, like the files this store replaces.
@@ -118,7 +120,9 @@ public final class SQLiteFile {
             switch sqlite3_step(statement) {
             case SQLITE_ROW: read(Row(statement: statement))
             case SQLITE_DONE: return true
-            default: return false
+            case let code:
+                failure = code & 0xff
+                return false
             }
         }
     }
@@ -147,6 +151,10 @@ public final class SQLiteFile {
         set { run("PRAGMA user_version = \(newValue)") }
     }
 
+    /// A statement failed because the file is not a database, or is a damaged one (and not
+    /// because it could not be read just now: locked, busy, or the phone not unlocked yet).
+    public var isDamaged: Bool { failure == SQLITE_NOTADB || failure == SQLITE_CORRUPT }
+
     /// The file's size in bytes, as the database counts its pages.
     public var bytes: Int {
         (first("PRAGMA page_count") { $0.int(0) } ?? 0) * (first("PRAGMA page_size") { $0.int(0) } ?? 0)
@@ -162,7 +170,9 @@ public final class SQLiteFile {
         if let kept = statements[sql] { return kept }
         guard handle != nil else { return nil }
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+        let code = sqlite3_prepare_v2(handle, sql, -1, &statement, nil)
+        guard code == SQLITE_OK, let statement else {
+            failure = code & 0xff
             sqlite3_finalize(statement)
             return nil
         }

@@ -431,9 +431,10 @@ public struct WorkspaceInbox: Hashable, Sendable {
     static func matches(_ workspace: Workspace, macName: String?, _ query: String) -> Bool {
         guard !query.isEmpty else { return true }
         var fields = [workspace.title, workspace.branch ?? "", workspace.directory, macName ?? ""]
-        for tab in workspace.tabs where tab.isAgent {
-            fields.append(tab.title)
-            if let task = tab.task { fields.append(task) }
+        // From what every workspace keeps in memory of its tabs: a search reads no row back from disk.
+        for tab in workspace.tabStubs where tab.isAgent {
+            if let title = tab.agentTitle { fields.append(title) }
+            if let task = tab.agentTask { fields.append(task) }
         }
         return fields.contains { $0.localizedStandardContains(query) }
     }
