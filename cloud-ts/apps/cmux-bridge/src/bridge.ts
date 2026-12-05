@@ -1,4 +1,5 @@
-import { readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { CloudClient, CloudError, type LiveSocket } from "@cloud-ts/client";
 import type {
   AgentKind,
@@ -108,6 +109,47 @@ const MODES: { id: PermissionMode; name: string; description: string }[] = [
  * (the composer's Mode chip says so). Listed while no machine has reported Claude's own modes, so cmux can set it. */
 const CLAUDE_AUTO = { id: "auto", name: "Auto", description: "Runs what looks safe, asks for the rest" };
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+/** What people call the agents a chat most often runs, for a harness no machine has named yet. */
+const AGENT_NAMES: Partial<Record<AgentKind, string>> = { claude: "Claude Code", codex: "Codex" };
+
+/** Where the harness lists this computer last heard are kept, beside the chat-to-thread map: one list per control plane. */
+const harnessesPath = (statePath: string) => join(dirname(statePath), "cloud-v2-harnesses.json");
+
+/** The harnesses a control plane last listed with their pickers (`keepHarnesses`); none when it never did. */
+export function keptHarnesses(statePath: string, baseUrl: string): HarnessInfo[] {
+  try {
+    const all = JSON.parse(readFileSync(harnessesPath(statePath), "utf8")) as Record<string, HarnessInfo[]>;
+    const list = all?.[baseUrl];
+    return Array.isArray(list) ? list.filter((h) => h && typeof h.id === "string" && h.options) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Keeps the harnesses that have pickers (id, name, installed, lists), for a start no machine is awake to answer. */
+export function keepHarnesses(statePath: string, baseUrl: string, list: HarnessInfo[]) {
+  const mine = list.filter((h) => h.options).map((h) => ({ id: h.id, name: h.name, available: h.available, options: h.options }));
+  try {
+    const path = harnessesPath(statePath);
+    let all: Record<string, unknown> = {};
+    try {
+      all = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    } catch {}
+    if (JSON.stringify(all?.[baseUrl]) === JSON.stringify(mine)) return;
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ ...all, [baseUrl]: mine }));
+    renameSync(tmp, path);
+  } catch {}
+}
+
+/** `live` with each harness's kept pickers where the control plane has none for it now, and the kept ones it does not list. */
+export function withKept(live: HarnessInfo[], kept: HarnessInfo[]): HarnessInfo[] {
+  const by = new Map(kept.map((h) => [h.id, h]));
+  const out = live.map((h) => (h.options || !by.get(h.id) ? h : { ...h, options: by.get(h.id)!.options }));
+  for (const h of kept) if (!live.some((x) => x.id === h.id)) out.push(h);
+  return out;
+}
 // Every harness id the protocol names (apps/machine/src/agents/registry.ts has the entries).
 const AGENTS = Object.keys({
   echo: 1,
@@ -270,7 +312,8 @@ export class Bridge {
             // Images and files ride in the thread's prompt; a harness that takes none says so in the chat.
             promptCapabilities: { image: true, audio: false, embeddedContext: true },
             mcpCapabilities: { http: false, sse: false },
-            sessionCapabilities: { resume: {} },
+            // A fork stays on its parent's machine (`forkSession`), as a fork of a chat on a Cloud machine always did.
+            sessionCapabilities: { resume: {}, fork: {} },
           },
           agentInfo: { name: "cmux-cloud-v2", title: "cmux Cloud v2", version: "0.1.0" },
           authMethods: [],
@@ -286,6 +329,9 @@ export class Bridge {
       case "session/resume":
       case "session/unstable_resume":
         return this.loadSession(p, false);
+      case "session/fork":
+      case "session/unstable_fork":
+        return this.forkSession(p);
       case "session/prompt":
         return this.prompt(p);
       case "_session/steering":
@@ -321,18 +367,23 @@ export class Bridge {
   private async harnesses(agent: AgentKind): Promise<HarnessInfo[]> {
     const c = this.harnessCache;
     if (c && Date.now() - c.at < 3000) return c.list;
-    let list: HarnessInfo[];
+    const kept = keptHarnesses(this.o.statePath, this.o.baseUrl);
+    let live: HarnessInfo[];
     try {
-      list = await this.client.harnesses();
+      live = await this.client.harnesses();
     } catch (e) {
       this.log(`harnesses: ${(e as Error).message}`);
-      return c?.list ?? [];
+      return c?.list ?? kept;
     }
-    const mine = list.find((h) => h.id === agent);
+    const mine = live.find((h) => h.id === agent);
     if (mine?.available && !mine.options && !this.probed.has(agent)) {
       this.probed.add(agent);
       void this.client.call("POST", `/v1/harnesses/${agent}/probe`, {}).catch(() => {});
     }
+    // The control plane lists what its linked machines report: with every machine asleep it lists nothing, and a
+    // harness none has started has no lists. What this computer last heard stands in, so the pickers stay the agent's.
+    const list = withKept(live, kept);
+    if (live.some((h) => h.options)) keepHarnesses(this.o.statePath, this.o.baseUrl, list);
     this.harnessCache = !mine || mine.options ? { at: Date.now(), list } : null;
     return list;
   }
@@ -374,6 +425,57 @@ export class Bridge {
     // The composer's machine list reads this the same way (extras.ts `announceMachines`).
     if (!moved) setTimeout(() => this.extras.announceMachines(s as ExtSession, cwd, () => this.announce(s)), 60);
     return answer;
+  }
+
+  /**
+   * `session/fork`: a new chat that continues this one. It is the one new chat that does not get a machine of its
+   * own: it starts on its parent's machine, in the parent's folder there, so it has the parent's files, installs
+   * and running processes (the first Cloud kept a fork on its parent's machine the same way). Its thread is made
+   * with its first prompt, which carries the parent's conversation up to the fork to the agent (`forkContext`).
+   */
+  private async forkSession(p: Json) {
+    const parentId = String(p.sessionId ?? "");
+    let parent = this.sessions.get(parentId);
+    if (!parent) {
+      const rec = this.store.get(parentId);
+      if (!rec) throw new RpcError(-32002, `no session ${parentId}`);
+      parent = this.adopt(parentId, rec);
+    }
+    if (!parent.threadId) throw new RpcError(-32602, "This chat has not started in Cloud yet, so there is nothing to fork.");
+    let thread: ThreadInfo;
+    try {
+      thread = await this.client.thread(parent.threadId);
+    } catch (e) {
+      throw new RpcError(-32603, this.failure(e));
+    }
+    if (!thread.machineId) throw new RpcError(-32602, "This chat's Cloud machine is still starting. Fork it once it has answered.");
+    const seq = (await this.client.events(thread.id).catch(() => [])).at(-1)?.seq ?? parent.lastSeq;
+    const id = `cv2_${crypto.randomUUID().replaceAll("-", "")}`;
+    const rec: SessionRecord = {
+      agent: thread.agent,
+      model: parent.model,
+      effort: parent.effort,
+      mode: parent.mode,
+      size: parent.size,
+      ...(parent.config ? { config: { ...parent.config } } : {}),
+      cwd: typeof p.cwd === "string" ? p.cwd : parent.cwd,
+      // The parent's machine and its folder there: nothing is brought or cloned again.
+      start: { machineId: thread.machineId, ...(thread.cwd ? { machineCwd: thread.cwd } : {}) },
+      forkOf: { session: parentId, threadId: thread.id, seq },
+      createdAt: Date.now(),
+    };
+    this.store.put(id, rec);
+    const s = this.adopt(id, rec);
+    this.log(`fork ${id} of ${parentId}: stays on machine ${thread.machineId}`);
+    return { sessionId: id, ...(await this.sessionState(s)), _meta: this.meta(s) };
+  }
+
+  /** The parent's conversation up to the fork, for the fork's agent: who said what, the newest kept when it is long. */
+  private async forkContext(s: Session): Promise<string | undefined> {
+    const f = s.forkOf;
+    if (!f) return undefined;
+    const events = await this.client.events(f.threadId).catch(() => []);
+    return forkTranscript(events.filter((e) => e.seq <= f.seq).map((e) => e.ev));
   }
 
   /** cmux's own id for the chat this bridge serves (its agent daemon starts one bridge per chat, and names it). */
@@ -442,8 +544,11 @@ export class Bridge {
     const picked = (started ? o?.model : undefined) ?? s.model ?? o?.model ?? undefined;
     // A configured list (no harness reported) has bare ids; every other id names its agent.
     const idOf = (m: string) => (has(m) && !has(`${s.agent}/${m}`) ? m : `${s.agent}/${m}`);
-    const model = picked !== undefined ? idOf(picked) : has(`${s.agent}/default`) ? `${s.agent}/default` : models[0]?.id;
-    if (model && !has(model)) models.push({ id: model, name: picked ?? model });
+    let model = picked !== undefined ? idOf(picked) : has(`${s.agent}/default`) ? `${s.agent}/default` : models[0]?.id;
+    // Nothing known of the agent at all (no machine has ever reported, none is configured): its default, by its
+    // name, so the chat's chip names the agent it runs and never this bridge.
+    if (!model) model = `${s.agent}/default`;
+    if (!has(model)) models.push({ id: model, name: picked ?? `${AGENT_NAMES[s.agent] ?? s.agent} default` });
 
     const modes = o?.modes?.length
       ? o.modes.map((m) => ({ id: m.id, name: m.name, ...(m.description ? { description: m.description } : {}) }))
@@ -715,8 +820,9 @@ export class Bridge {
         s.admitted = true;
         this.announce(s);
         const extra = await this.extras.startFields(s as ExtSession);
+        const forked = await this.forkContext(s);
         // A chat picked onto a folder of one of the person's machines starts there: nothing of this computer is brought.
-        const brings = !s.repo && !s.start?.noFolder && !s.start?.machineCwd && bringsFolder(s.cwd, this.o.env ?? process.env);
+        const brings = !s.repo && !s.forkOf && !s.start?.noFolder && !s.start?.machineCwd && bringsFolder(s.cwd, this.o.env ?? process.env);
         // Reading the folder comes before the thread exists: the start card shows its folder step meanwhile.
         if (brings) {
           s.stage = "folder";
@@ -756,6 +862,7 @@ export class Bridge {
           // The chat's own id: another computer, or this one without its state file, finds the thread by it.
           clientRef: s.id,
           ...extra,
+          ...(forked ? { context: forked } : {}),
         };
         // The person's own model login, as the first Cloud sends it with an agent's start (model-login.ts).
         const credentials = await this.logins.forStart(s.id, s.agent, s.model);
@@ -1300,6 +1407,53 @@ export function gitRepoOf(cwd: string | undefined): RepoRef | undefined {
   const upstream = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
   const ref = upstream.startsWith("origin/") ? upstream.slice("origin/".length) : undefined;
   return { owner: m[1]!, name: m[2]!, ...(ref ? { ref } : {}) };
+}
+
+/** The most of a parent's conversation a fork's agent is given (characters); the newest is kept. */
+export const MAX_FORK_CONTEXT = 120_000;
+
+/**
+ * A parent chat's conversation for its fork's agent: the person's prompts and the agent's replies in order, each
+ * marked with who said it. Tool calls are named by title only (their work is on the machine the fork shares).
+ * Longer than `MAX_FORK_CONTEXT`, the oldest turns go and a line says so. Undefined when nothing was said.
+ */
+export function forkTranscript(events: ChatEvent[], max = MAX_FORK_CONTEXT): string | undefined {
+  const turns: string[] = [];
+  let who: "person" | "agent" | undefined;
+  const tools = new Set<string>();
+  const say = (speaker: "person" | "agent", text: string) => {
+    if (!text) return;
+    if (who === speaker) turns[turns.length - 1] += text;
+    else turns.push(`${speaker === "person" ? "Person" : "Agent"}: ${text}`);
+    who = speaker;
+  };
+  for (const ev of events) {
+    if (ev.t === "user") {
+      who = undefined;
+      say("person", ev.text);
+      who = undefined;
+    } else if (ev.t === "text" && !ev.parent) say("agent", ev.text);
+    else if (ev.t === "tool" && !ev.parent && !tools.has(ev.id)) {
+      tools.add(ev.id);
+      turns.push(`[tool: ${ev.title.slice(0, 200)}]`);
+      who = undefined;
+    }
+  }
+  if (!turns.length) return undefined;
+  const kept: string[] = [];
+  let size = 0;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i]!.length > max ? turns[i]!.slice(-max) : turns[i]!;
+    if (size + turn.length > max && kept.length) break;
+    kept.unshift(turn);
+    size += turn.length + 2;
+  }
+  const cut = kept.length < turns.length ? "(The earlier part of the conversation is left out.)\n\n" : "";
+  return (
+    "This chat is a fork of another chat on this same machine, in the same folder: its files, installs and running processes are here. " +
+    "The conversation up to the fork follows; the Agent turns are the earlier agent's. Continue from it with the next message.\n\n" +
+    `<forked_conversation>\n${cut}${kept.join("\n\n")}\n</forked_conversation>`
+  );
 }
 
 /**

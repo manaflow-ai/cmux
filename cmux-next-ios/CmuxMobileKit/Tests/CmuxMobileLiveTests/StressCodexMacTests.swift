@@ -102,12 +102,16 @@ import Testing
 
         let firstAllow = ask.request.options.first { $0.isAllow }
         let allow = try #require(firstAllow)
+        let beforeAllow = await reported.count(tab.id)
         store.respond(to: ask.request, option: allow)
         await settle { store.turns.last?.status != .running && store.turns.last?.status != nil }
         #expect(store.pendingPermission == nil)
         #expect(store.turns.last?.status == .completed)
-        await settle { await reported.last(tab.id) == .idle }
-        #expect(await reported.last(tab.id) == .idle)
+        // The allowed turn's end moves the row to idle. Not "idle is the last report": an opened chat runs
+        // turns by itself 0.1 to 0.3 s later (`opened`'s auto turns), and one that asks parks at waiting, so
+        // a poll that missed the idle window on a busy host never saw it again.
+        await settle { await reported.contains(tab.id, .idle, after: beforeAllow) }
+        #expect(await reported.contains(tab.id, .idle, after: beforeAllow))
         withExtendedLifetime(hub) {}
     }
 
@@ -137,8 +141,9 @@ import Testing
     // MARK: No GUI code knows the stress path
 
     /// The files that may name the stress path: the peer and its recording, the plan and fleet that
-    /// seed the list, its Developer switch and control, and the launch hooks (`ShellView` since the
-    /// split layout, #73971). Nothing that draws a chat, a list row or the Feed is among them.
+    /// seed the list, its Developer switch and control, the Workspaces volatility bench that measures
+    /// the fleet's rows (DEBUG only, #74516), and the launch hooks (`ShellView` since the split layout,
+    /// #73971). Nothing that draws a chat, a list row or the Feed is among them.
     static let stressFiles: [String: [String]] = [
         "CmuxMobileLive/StressCodexMac.swift": [],
         "CmuxMobileLive/StressCodexTurns.swift": [],
@@ -146,6 +151,7 @@ import Testing
         "CmuxMobileModel/StressMockFleet.swift": [],
         "CmuxMobileModel/DevSwitches/DevSwitch+StressMockAgents.swift": [],
         "CmuxMobileSettings/StressMockSection.swift": [],
+        "CmuxMobileShell/WorkspacesVolatilityRig.swift": [],
         // Hooks: only these lines.
         "CmuxMobileShell/ShellView.swift": ["StressCodexLink.install()", "StressMockFleet.shared.seedFromEnvironment(into: shell.store)"],
         "CmuxMobileSettings/SettingsScreen.swift": ["StressMockFleet.switchName", "StressMockSection(store: store)"],
@@ -188,5 +194,9 @@ actor Reported {
     private var seen: [String: [StressCodexMac.Activity]] = [:]
     func add(_ tab: String, _ activity: StressCodexMac.Activity) { seen[tab, default: []].append(activity) }
     func contains(_ tab: String, _ activity: StressCodexMac.Activity) -> Bool { seen[tab]?.contains(activity) == true }
-    func last(_ tab: String) -> StressCodexMac.Activity? { seen[tab]?.last }
+    func count(_ tab: String) -> Int { seen[tab]?.count ?? 0 }
+    /// Whether `activity` was reported for `tab` after its first `index` reports.
+    func contains(_ tab: String, _ activity: StressCodexMac.Activity, after index: Int) -> Bool {
+        (seen[tab] ?? []).dropFirst(index).contains(activity)
+    }
 }
