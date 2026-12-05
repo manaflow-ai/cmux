@@ -217,5 +217,21 @@ class SupervisePair(unittest.TestCase):
         self.assertLess(body.index("! app_running; then"), guard)
         self.assertLess(guard, body.index('bash "$self" _launch'))
 
+
+class StaleSimService(unittest.TestCase):
+    """host.sh sim_create: a device create that says "runtime path not found" restarts this user's stale
+    CoreSimulatorService once and creates again, only while no simulator of the user runs (cmux25, 2026-12-05)."""
+
+    def test_the_service_restarts_only_with_no_simulator_running(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("sim_create() {"):]
+        body = body[:body.index("\n}\n")]
+        guard = body.index('grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim')
+        restart = body.index('pkill -u "$(id -u)" -f com.apple.CoreSimulator.CoreSimulatorService')
+        self.assertLess(guard, restart)
+        self.assertLess(restart, body.rindex('simctl create "$@"'))
+        self.assertIn('udid="$(sim_create "$device_name" "$dtype" "$runtime")"', text)
+        self.assertNotIn('udid="$(simctl create ', text)
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

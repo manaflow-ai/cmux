@@ -918,6 +918,24 @@ app_cache_install() {
   cat "$root/state.json"
 }
 
+# sim_create NAME TYPE RUNTIME: `simctl create`, once more after a stale CoreSimulatorService is restarted. A service up
+# for days can lose a runtime it still lists as available: every create in a device set says "runtime path not found"
+# with the runtime mounted and Ready (cmux25 pair 1, 2026-12-05: this user's service up 4d11h; a restart fixed it).
+# Only when no simulator of this user runs (no launchd_sim), so no booted device of another slot or pair goes down.
+sim_create() {
+  local err out
+  err="$(mktemp -t sim-create)"
+  if out="$(simctl create "$@" 2>"$err")"; then rm -f "$err"; printf '%s\n' "$out"; return 0; fi
+  cat "$err" >&2
+  if ! grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim >/dev/null; then
+    rm -f "$err"; die "simctl create $* failed (above)"
+  fi
+  rm -f "$err"
+  echo "ios-live: $(date -u +%FT%TZ) simctl create: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and creating again" >&2
+  pkill -u "$(id -u)" -f com.apple.CoreSimulator.CoreSimulatorService || true
+  sleep 2
+  simctl create "$@"
+}
 ensure_device() {
   udid="$(simctl list devices -j | python3 -c '
 import json, sys
@@ -935,7 +953,7 @@ print(r[-1]["identifier"] if r else "")')"
 import json, sys
 t = [x["identifier"] for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPhone") and "Pro" in x["name"] and "Max" not in x["name"]]
 print(t[-1])')"
-    udid="$(simctl create "$device_name" "$dtype" "$runtime")"
+    udid="$(sim_create "$device_name" "$dtype" "$runtime")"
     [[ -z "$pooled" ]] || slim_device
   fi
   if ! simctl list devices | grep -F "$udid" | grep -q Booted; then
