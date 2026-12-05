@@ -414,6 +414,15 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     run: (c, a) => c.ops.chatList({ limit: a.limit as number | undefined }),
   },
   {
+    tool: "cloud_chat_delete",
+    cli: [["chats", "delete"], ["delete-chat"]],
+    summary: "Remove a chat and its transcript for good, or with errored every chat that failed. Machines stay; a running chat is stopped first.",
+    props: { chat: { ...chat, description: "The chat to remove: thread_id (th_…) or session_id." }, errored: b("Remove every chat that ended in an error.") },
+    positional: ["chat"],
+    kind: "write",
+    run: (c, a) => c.ops.chatDelete({ thread: a.chat as string | undefined, errored: a.errored === true }),
+  },
+  {
     tool: "cloud_machine_list",
     cli: [["machines", "list"], ["machines"], ["list-machines"]],
     summary: "The caller's machines: id, name, state (running, paused, ...), size.",

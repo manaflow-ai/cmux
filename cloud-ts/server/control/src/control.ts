@@ -737,6 +737,24 @@ export class Control {
   }
 
   /**
+   * Removes a chat for good: its record and its log. Not while it starts or a turn runs (stop it first): its
+   * machine would go on with a session nothing here knows. The machine stays, as it does when a chat ends.
+   */
+  deleteThread(id: string): "deleted" | "running" | "missing" {
+    const t = this.threads.get(id);
+    if (!t) return "missing";
+    if (t.status === "working" || t.status === "starting") return "running";
+    this.threads.delete(id);
+    this.bySession.delete(t.sessionId);
+    this.t0.delete(id);
+    this.pendingStart.delete(id);
+    this.cancelledStart.delete(id);
+    this.subs.delete(id);
+    this.o.store.deleteThread(id);
+    return "deleted";
+  }
+
+  /**
    * The start path. Answers as soon as the thread exists (the page can render and subscribe),
    * then places the machine and starts the agent with the first prompt pipelined into the
    * same message, so no round trip separates "agent ready" from "prompt sent".
