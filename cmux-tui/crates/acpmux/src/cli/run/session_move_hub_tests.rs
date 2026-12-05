@@ -236,6 +236,46 @@ async fn a_move_cut_by_a_daemon_restart_is_sent_again_on_the_next_daemon() {
     next.abort();
 }
 
+/// Leo: "so we can move things around. so that just works". A dirty checkout moved through the
+/// hub with `--carry-changes` takes its changes along: refused only when the daemon here cannot
+/// carry them, and the dry run says they go.
+#[test]
+fn a_hub_move_with_carry_changes_takes_a_dirty_checkout_along() {
+    let worktree = |dirty| Folder::Worktree {
+        repo: "o/n".into(),
+        url: "https://github.com/o/n.git".into(),
+        branch: "lane/x".into(),
+        subdir: String::new(),
+        dirty,
+        snapshot: false,
+    };
+    assert_eq!(carry_refusal(&worktree(true), true, true), None);
+    assert_eq!(carry_refusal(&worktree(false), true, false), None, "nothing to carry");
+    assert_eq!(carry_refusal(&worktree(true), false, false), None, "not asked");
+    let old = carry_refusal(&worktree(true), true, false).unwrap();
+    assert!(old.contains("too old to carry uncommitted changes") && old.contains("--leave-dirty"));
+    assert_eq!(
+        dry_run_folder(&worktree(true), true),
+        "a worktree of o/n lane/x, with its uncommitted changes"
+    );
+    assert_eq!(dry_run_folder(&worktree(true), false), "a worktree of o/n lane/x");
+    assert_eq!(dry_run_folder(&worktree(false), true), "a worktree of o/n lane/x");
+    // The chat's own folder there, so its manifest rebinds to it, once its changes go.
+    assert!(plan::same_folder(&worktree(true), false, false, true));
+    assert!(!plan::same_folder(&worktree(true), false, false, false));
+}
+
+#[test]
+fn a_hub_move_reports_the_changes_it_carried() {
+    let mut row = Row::new("s-1", "machine-b", false);
+    row.carried = Some(json!({"files": 2, "bytes": 300, "leftOut": []}));
+    // As a holder's answer carries it back, too.
+    let row: Row = serde_json::from_value(serde_json::to_value(&row).unwrap()).unwrap();
+    assert_eq!(row.into_outcome().carried.unwrap()["files"], 2);
+    let clean = Row::new("s-2", "machine-b", false);
+    assert!(serde_json::to_value(&clean).unwrap().get("carried").is_none());
+}
+
 /// A daemon that answers each method with `answer(method)` (a result, or an error object under
 /// `"error"`), and notes every method it was asked.
 #[cfg(unix)] // a unix socket daemon, as fake_daemon

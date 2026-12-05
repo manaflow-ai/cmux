@@ -1286,3 +1286,31 @@ fn an_edit_of_the_same_size_in_the_second_the_file_was_indexed_is_carried() {
     assert_eq!(carry.files, 1, "the edit is carried");
     assert!(String::from_utf8_lossy(&carry.patch).contains("+two"));
 }
+
+#[test]
+fn a_carry_through_the_team_hub_is_the_same_archive_framed_on_the_target() {
+    use base64::Engine as _;
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    repo(src.path());
+    sh(
+        src.path(),
+        "printf 'two\\n' >> kept.txt && git add kept.txt && printf 'new\\n' > added.txt",
+    );
+    let carry = snapshot(&here, src.path(), true).unwrap();
+    let there = dst.path().to_string_lossy().into_owned();
+    // The value the CLI hands its daemon, as the target reads it back.
+    let value = hub_value(&carry).unwrap();
+    let data =
+        base64::engine::general_purpose::STANDARD.decode(value["data"].as_str().unwrap()).unwrap();
+    assert_eq!(value["base"], carry.base.as_str());
+    assert_eq!(value["bytes"], data.len());
+    assert_eq!(value["sha256"], crate::sha256::sha256_hex(&data));
+    assert_eq!(framed(&there, &carry.base, &data), apply_input(&there, &carry).unwrap());
+
+    sh(dst.path(), &format!("git clone -q --branch lane/t {} .", src.path().display()));
+    let out = here(APPLY_SCRIPT, &framed(&there, &carry.base, &data)).unwrap();
+    assert!(out.ok, "{}", out.stderr);
+    assert!(sh(dst.path(), "git diff --cached -- kept.txt").contains("+two"));
+    assert_eq!(std::fs::read_to_string(dst.path().join("added.txt")).unwrap(), "new\n");
+}

@@ -40,6 +40,10 @@
 //! same (`transfer_hub_precopy.rs`). An old target refuses version 2 with
 //! [`OLD_VERSION_REFUSAL`]; the source turns that into `transfer.target_too_old` (refused, so
 //! the client gives the chat back at once).
+//!
+//! Uncommitted changes (`session move --carry-changes`) go as `carryPull` in a version-3 body
+//! ([`CARRY_WIRE_VERSION`], `transfer_carry.rs`): the target pages them over the same circuit
+//! (method `carry`) and applies them in the folder it made before it imports the chat.
 
 use super::transfer_guard::Guard;
 use super::transfer_out::{inside, transfers_dir};
@@ -49,6 +53,10 @@ use futures::future::BoxFuture;
 
 #[path = "transfer_inline.rs"]
 mod transfer_inline;
+
+#[path = "transfer_carry.rs"]
+mod transfer_carry;
+pub use transfer_carry::CARRY_WIRE_VERSION;
 
 /// The file in a move's directory naming the target daemon of a hub move.
 pub(super) const TO_HUB: &str = "to-hub";
@@ -281,6 +289,15 @@ fn plain_relative(path: &str) -> bool {
 }
 
 /// The folder a `move` names, checked before anything is made of it.
+/// Whether `body`'s folder is one changes may be applied in: a fresh worktree of a repo (never a
+/// folder that is already there), with the commit it was pushed at named.
+fn carries_into(body: &Value) -> bool {
+    let worktree = body.get("folder").and_then(Value::as_object).is_some_and(|f| {
+        f.contains_key("repo") && !f.contains_key("cwd") && !f.contains_key("home")
+    });
+    worktree && body.get("commit").and_then(Value::as_str).is_some_and(|c| !c.is_empty())
+}
+
 fn named_folder(
     folder: &serde_json::Map<String, Value>,
 ) -> Result<crate::cli::session_move_plan::Folder, RpcError> {
@@ -401,6 +418,30 @@ impl Hub {
         }
     }
 
+    /// The changes `carry` (`carryPull`) names, pulled over `pages` and applied in `cwd`, the
+    /// worktree this move made ([`carries_into`] checked before it was made): the archive's
+    /// bytes. Refused when they do not apply.
+    async fn pull_carry(
+        &self,
+        pages: &mut dyn PageSource,
+        carry: &Value,
+        transfer_id: &str,
+        body: &Value,
+        cwd: &str,
+    ) -> Result<u64, RpcError> {
+        let commit = body.get("commit").and_then(Value::as_str).unwrap_or("");
+        let (base, archive) = transfer_carry::pull(pages, carry, transfer_id, commit).await?;
+        let bytes = archive.len() as u64;
+        let there = cwd.to_owned();
+        tokio::task::spawn_blocking(move || {
+            crate::cli::run::session_move::apply_carry_here(&there, &base, &archive)
+        })
+        .await
+        .map_err(|e| RpcError::internal(format!("move: carry: {e}")))?
+        .map_err(|e| pull_error("carry", format!("{e:#}")))?;
+        Ok(bytes)
+    }
+
     /// Op `move` on this daemon: the chat of `body`'s move pulled here from `source` (the hub
     /// `daemonId` the hub stamped on the message; `source_host` its host), imported under a
     /// guard this daemon builds. Answers `{sessionId, cwd, branch?, commit?}`.
@@ -455,6 +496,12 @@ impl Hub {
         if !plain_daemon(source) {
             return Err(pull_error("source", "the message names no source daemon"));
         }
+        let carry = body.get("carryPull").filter(|p| p.is_object());
+        if carry.is_some() && !carries_into(body) {
+            return Err(RpcError::invalid_params(
+                "move: uncommitted changes go only into a worktree of the pushed commit",
+            ));
+        }
         let answer = |mut moved: Value| {
             for key in ["branch", "commit"] {
                 if let Some(v) = body.get(key).and_then(Value::as_str) {
@@ -499,6 +546,12 @@ impl Hub {
         if !names_this_move(&manifest) {
             return Err(other_move());
         }
+        // Uncommitted changes (`transfer_carry.rs`): applied in the folder made above before the
+        // chat is imported, so a failure refuses the move and the source gives the chat back.
+        let carried = match carry {
+            Some(carry) => Some(self.pull_carry(&mut pages, carry, transfer_id, body, &cwd).await?),
+            None => None,
+        };
         let manifest = &manifest;
         let epoch = manifest.get("epoch").and_then(Value::as_u64).unwrap_or(0);
         // The recorded env a start here would lack (RFD 0181 B7, `transfer_env_ask.rs`): said in
@@ -568,6 +621,9 @@ impl Hub {
         }
         if !env_lacking.is_empty() {
             moved.set("envLacking", json!(env_lacking));
+        }
+        if let Some(bytes) = carried {
+            moved.set("uncommittedCarried", json!({"bytes": bytes}));
         }
         if pending {
             moved.set("listPending", json!(true));
@@ -729,8 +785,9 @@ impl Hub {
 
     /// A page request of the `TransferSource` circuit from the machine whose Noise-proven hub
     /// key is `from`: served only for a move whose `to-hub` names that machine, and only
-    /// `read`, `renew`, `manifest` (a pulled manifest, [`pull_manifest`]) and `secrets` (values
-    /// its person offered, `transfer_secrets.rs`).
+    /// `read`, `renew`, `manifest` (a pulled manifest, [`pull_manifest`]), `carry` (its
+    /// uncommitted changes, `transfer_carry.rs`) and `secrets` (values its person offered,
+    /// `transfer_secrets.rs`).
     pub async fn transfer_source_page(
         self: &Arc<Self>,
         from: &str,
@@ -751,6 +808,8 @@ impl Hub {
                 self.transfer_request(&format!("_acpmux/transfer_{m}"), params).await
             }
             "manifest" => manifest_page(&dir, params),
+            // The uncommitted changes the move carries (`transfer_carry.rs`).
+            "carry" => transfer_carry::page(&dir, params),
             // The values this move's person offered, for names the target says it lacks.
             "secrets" => super::transfer_secrets::serve(transfer_id, params),
             _ => Err(RpcError::method_not_found(m)),
@@ -859,7 +918,7 @@ impl Hub {
     ///   is the source's hub-stamped id, so this local request never trusts a host or session
     ///   field as authority;
     /// - `{sessionId, transferId, epoch, manifest, folder, host?, branch?, commit?, envAsk?,
-    ///   sameFolder?}`:
+    ///   sameFolder?, carry?}` (`carry`: uncommitted changes, `transfer_carry.rs`):
     ///   sends op `move` for that move, begun with `to.hub`, to the daemon it names, and waits for its answer:
     ///   `{moved: {sessionId, cwd, ...}}`. A refusal is an error with `data.refused`; no answer in
     ///   time is one with `data.unknown` (the move stays frozen; its watch ends it).
@@ -928,10 +987,23 @@ impl Hub {
         }
         let _held = super::transfer_secrets::hold(transfer_id, offer);
         super::transfer_watch::note_activity(&dir, None);
+        // Uncommitted changes go by reference in a version-3 body, which only a target that
+        // applies them takes (`transfer_carry.rs`).
+        let carry = match params.get("carry").filter(|c| !c.is_null()) {
+            Some(carry) => Some(transfer_carry::write(&dir, transfer_id, carry, text("commit"))?),
+            None => None,
+        };
+        if let Some(reference) = &carry {
+            body.set("carryPull", reference.clone());
+            body.set("version", json!(CARRY_WIRE_VERSION));
+        }
         // A pre-copied move whose target parked its stage's circuit goes over that circuit, its
         // manifest inline up to a frame (`transfer_park.rs`), and its small files with it
         // (`transfer_inline.rs`: no page round trip in the freeze); else over the hub.
+        // Not with changes: a parked circuit's target reads no body version, so an old one
+        // would import the chat and drop them.
         if let Some(stage_id) = params.get("stageId").and_then(Value::as_str)
+            && carry.is_none()
             && body.to_string().len() <= MAX_FRAME / 2
         {
             let mut ahead = body.clone();
@@ -961,7 +1033,9 @@ impl Hub {
                 o.remove("manifest");
             }
             body.set("manifestPull", reference);
-            body.set("version", json!(MANIFEST_PULL_WIRE_VERSION));
+            if carry.is_none() {
+                body.set("version", json!(MANIFEST_PULL_WIRE_VERSION));
+            }
             if body.to_string().len() > MAX_BODY {
                 return Err(pull_error(
                     "size",
@@ -981,9 +1055,11 @@ impl Hub {
                     .unwrap_or(Value::Null);
                 Ok(json!({"moved": moved, "daemonId": daemon}))
             }
-            Err(why) => Err(pulled
-                .then(|| too_old(&why, &host, inline_bytes))
+            Err(why) => Err(carry
+                .is_some()
+                .then(|| transfer_carry::too_old(&why, &host))
                 .flatten()
+                .or_else(|| pulled.then(|| too_old(&why, &host, inline_bytes)).flatten())
                 .unwrap_or_else(|| refused(&why))),
         }
     }

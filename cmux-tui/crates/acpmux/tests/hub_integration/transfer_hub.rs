@@ -16,10 +16,14 @@
 //!   circuit, the chat landing whole; a small one still goes inline as version 1;
 //! - a target too old to pull a manifest refuses with the old words, and the source answers a
 //!   clear refusal the client aborts the move on, so the chat is not left frozen.
+//! - uncommitted changes (`--carry-changes`) go by reference in a version-3 body, never over a
+//!   parked circuit; a target too old for them refuses by name and the chat is given back, and
+//!   a target takes them only for a fresh worktree of the commit they were read against.
 
 use super::transfer::texts;
 use super::*;
-use acpmux::hub::transfer_pull::{MANIFEST_PULL_WIRE_VERSION, MAX_BODY, OLD_VERSION_REFUSAL};
+use acpmux::hub::transfer_pull::{CARRY_WIRE_VERSION, MANIFEST_PULL_WIRE_VERSION};
+use acpmux::hub::transfer_pull::{MAX_BODY, OLD_VERSION_REFUSAL};
 use acpmux::hub::transfer_pull::{PageSource, TransferDial};
 use acpmux::mesh::{
     Ack, Heartbeat, HeartbeatReply, HubError, InMessage, MeshHub, OutMessage, Receipt,
@@ -591,6 +595,103 @@ async fn a_manifest_that_fits_still_goes_inline_as_version_1() {
     assert_eq!(sent[0]["version"], 1, "{}", sent[0]);
     assert_eq!(sent[0]["manifest"], begin, "inline");
     assert!(sent[0].get("manifestPull").is_none());
+}
+
+/// The commit `begin` names as the pushed branch's, which a carry must be read against.
+const COMMIT: &str = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00";
+
+/// `_acpmux/transfer_hub` for a worktree move with uncommitted changes (`data`, the archive the
+/// CLI read), as `session_move_hub.rs` sends it with `--carry-changes`.
+fn carry_move(id: &str, begin: &Value, data: &[u8]) -> Value {
+    use base64::Engine as _;
+    let mut params = hub_move(
+        id,
+        begin,
+        json!({"repo": "o/n", "url": "https://github.com/o/n.git", "branch": "lane/x"}),
+    );
+    params["branch"] = json!("lane/x");
+    params["commit"] = json!(COMMIT);
+    params["carry"] = json!({"base": COMMIT, "bytes": data.len(),
+                             "data": base64::engine::general_purpose::STANDARD.encode(data),
+                             "sha256": acpmux::sha256::sha256_hex(data)});
+    params
+}
+
+/// Leo: "so we can move things around. so that just works". A move whose uncommitted changes go
+/// through the hub names them by reference in a version-3 body, which an old target refuses by
+/// name: the changes are never dropped, and the chat is given back.
+#[tokio::test]
+async fn an_old_target_refuses_uncommitted_changes_by_name_and_the_chat_is_given_back() {
+    let root = Scratch::home("carry-old");
+    let ledger = tempfile::tempdir().unwrap();
+    let (a, mut src, b, mut dst) = machines(&root, B_KEY).await;
+    let mesh = join(&a, &b, ledger.path(), true);
+    let id = busy_chat(&mut src, &[("p-a", "a")]).await;
+    let (begin, _) = begin(&mut src, &id, json!({"cwd": root.text()})).await;
+    let data = b"the changes, as the apply script reads them".repeat(30);
+
+    let refused = request_whole(&mut src, "_acpmux/transfer_hub", carry_move(&id, &begin, &data))
+        .await
+        .unwrap_err();
+    let sent = mesh.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one control, no parked circuit");
+    assert_eq!(sent[0]["version"], CARRY_WIRE_VERSION, "{}", sent[0]);
+    assert_eq!(
+        sent[0]["carryPull"],
+        json!({"transferId": begin["transferId"], "bytes": data.len(),
+               "sha256": acpmux::sha256::sha256_hex(&data), "base": COMMIT})
+    );
+    assert!(sent[0].get("carry").is_none(), "by reference, not inline");
+    let data_of = refused.data.clone().unwrap_or(Value::Null);
+    assert_eq!(data_of["refused"], true, "the client aborts on it: {refused:?}");
+    assert_eq!(data_of["reason"], "transfer.target_too_old", "{refused:?}");
+    assert!(
+        refused.message.contains("too old to take uncommitted changes over the team hub")
+            && refused.message.contains("`acpmux machine update machine-b`")
+            && refused.message.contains("--leave-dirty"),
+        "{}",
+        refused.message
+    );
+    assert!(dst.request(method::MUX_INFO, json!({"sessionId": id})).await.is_err(), "not on B");
+
+    // The source serves the changes, page by page, only to the machine the move goes to.
+    let ask = json!({"transferId": begin["transferId"], "offset": 0, "limit": 100});
+    let page = a.transfer_source_page(B_KEY, "carry", &ask).await.unwrap();
+    assert_eq!((page["next"].clone(), page["bytes"].clone()), (json!(100), json!(data.len())));
+    assert!(a.transfer_source_page(C_KEY, "carry", &ask).await.is_err(), "another machine");
+
+    let abort =
+        json!({"sessionId": id, "transferId": begin["transferId"], "epoch": begin["epoch"]});
+    src.request("_acpmux/transfer_abort", abort).await.unwrap();
+    let here = src.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+    assert_ne!(here["moving"], true, "not frozen: {here}");
+    assert_ne!(here["status"], "closed", "{here}");
+}
+
+/// A target that takes changes applies them only in the fresh worktree it makes of the pushed
+/// commit: a body naming changes for any other folder is refused before anything is made.
+#[tokio::test]
+async fn changes_for_a_folder_that_is_no_fresh_worktree_are_refused_before_anything_runs() {
+    let root = Scratch::home("carry-cwd");
+    let ledger = tempfile::tempdir().unwrap();
+    let (a, mut src, b, mut dst) = machines(&root, B_KEY).await;
+    let mesh = join(&a, &b, ledger.path(), false);
+    let id = busy_chat(&mut src, &[("p-a", "a")]).await;
+    let (begin, _) = begin(&mut src, &id, json!({"cwd": root.text()})).await;
+    let mut params = carry_move(&id, &begin, b"changes");
+    params["folder"] = json!({"cwd": root.text()});
+
+    let refused = request_whole(&mut src, "_acpmux/transfer_hub", params).await.unwrap_err();
+    assert_eq!(mesh.sent.lock().unwrap()[0]["version"], CARRY_WIRE_VERSION);
+    assert!(refused.message.contains("only into a worktree of the pushed commit"), "{refused:?}");
+    assert!(dst.request(method::MUX_INFO, json!({"sessionId": id})).await.is_err(), "not on B");
+
+    // Changes read against another commit than the one pushed never leave the source.
+    let mut stale = carry_move(&id, &begin, b"changes");
+    stale["commit"] = json!("f".repeat(40));
+    let refused = request_whole(&mut src, "_acpmux/transfer_hub", stale).await.unwrap_err();
+    assert!(refused.message.contains("not the pushed commit"), "{refused:?}");
+    assert_eq!(mesh.sent.lock().unwrap().len(), 1, "nothing more sent");
 }
 
 /// B's hub as its relay sees it: it takes heartbeats and keeps the session ids each listed; its

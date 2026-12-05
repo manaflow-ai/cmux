@@ -79,6 +79,8 @@ fn the_sweep_reads_session_slices_and_their_scopes() {
 }
 
 #[test]
+// The struct-literal gate keeps `..Default::default()` so a new field does not break it.
+#[allow(clippy::needless_update)]
 fn a_sessions_tasks_share_one_slice_inside_its_slice_at_the_total_less_the_reserve() {
     // cmux#68189's follow-up (p4's census, 2026-11-29): two task scopes each at the session's
     // total less 2 GiB filled the session slice together (vm-75b809b6, 4 of 4 slice-cap kills).
