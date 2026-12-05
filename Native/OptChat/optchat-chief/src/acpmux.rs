@@ -1315,7 +1315,11 @@ pub const FAST_MODE_OPTION: &str = "fast-mode";
 /// left out: a peer refuses one from a remote connection, and the VM's own
 /// default (its config.json) applies; `ask` (the spawn floor) is still sent.
 pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
-    let mut meta = json!({"name": spec.name, "harness": spec.harness});
+    let mut meta = json!({
+        "name": spec.name,
+        "harness": spec.harness,
+        "tags": {(PRIORITY_TAG): INTERACTIVE},
+    });
     if spec.peer.is_none() || matches!(spec.policy.as_str(), "ask" | "deny-all") {
         meta["policy"] = json!(spec.policy);
     }
@@ -1345,6 +1349,18 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
     }
     meta
 }
+
+/// acpmux's session tag for its gateway class (acpmux `subrouter_priority.rs` `TAG`), and the
+/// class every Chief session asks for: its turns, its compactor, its subagents (local or on a
+/// Cloud peer) and its inbox. acpmux reads `_meta.acpmux.tags.priority` at create
+/// (`asked_tag`), so the first start already runs at it, and every restart and resume keeps it.
+/// Without it acpmux started each one `background` (the class of anything no person created),
+/// and the sr2 gateway's background budget turned the Chief's own work away with
+/// "429 Background budget spent" while the person waited on it (Lawrence, 2026-12-04: "we need
+/// to be on priority ... for every single thing").
+pub const PRIORITY_TAG: &str = "priority";
+/// The class [`PRIORITY_TAG`] asks for.
+pub const INTERACTIVE: &str = "interactive";
 
 /// acpmux's `_meta.acpmux` key for a session's stop condition, and its session/new answer's flag
 /// that the session keeps it (acpmux `hub/stop_condition.rs`).
@@ -2090,6 +2106,40 @@ mod wait_start_tests {
                 .get("waitStart")
                 .is_none()
         );
+    }
+
+    /// Every session the Chief creates asks acpmux for the interactive gateway class at create:
+    /// its turns, its compactor, its subagents, on this machine or a Cloud peer. None may run
+    /// `background` (acpmux's class for a session no person created).
+    #[test]
+    fn every_chief_session_asks_for_the_interactive_class() {
+        let role = |role: &str| SessionSpec {
+            tags: chief_tags("home", role),
+            ..SessionSpec::default()
+        };
+        let subagent = SessionSpec {
+            name: "optchat-sub-home-a1".into(),
+            ..SessionSpec::default()
+        };
+        let cloud = SessionSpec {
+            peer: Some("cloud1".into()),
+            ..subagent.clone()
+        };
+        for (what, spec, preset) in [
+            ("turn", role("turn"), None),
+            ("compactor", role(super::COMPACTOR_ROLE), None),
+            ("subagent", subagent, Some("optchat-sub-home")),
+            ("cloud subagent", cloud, None),
+            ("plain", SessionSpec::default(), None),
+        ] {
+            let meta = session_meta(&spec, preset);
+            assert_eq!(
+                meta["tags"][super::PRIORITY_TAG],
+                super::INTERACTIVE,
+                "{what}: {meta}"
+            );
+            assert_ne!(meta["tags"][super::PRIORITY_TAG], "background", "{what}");
+        }
     }
 
     /// cmuxterm-hq#9636: a compactor node's session asks acpmux to keep no long prompt body; a
