@@ -326,7 +326,7 @@ extension CloudHandlers {
             _ = try machine(invocation, context)
             let snapshot = try rules.text("snapshot", invocation)
             runTracked("delete snapshot", context) {
-                try await cloud.machineChange("cloud.snapshot.delete", ["snapshot": .string(snapshot)], allow: allows("palette.cloud.deleteSnapshot", invocation, registry, context))
+                try await cloud.machineChange("cloud.snapshot.delete", ["snapshot": .string(snapshot)], allow: CloudChangeRuns.gate("palette.cloud.deleteSnapshot").asks ? allows("palette.cloud.deleteSnapshot", invocation, registry, context) : { true }) // Rust's gate, as every change
                 await cloud.refresh()
             }
         }
