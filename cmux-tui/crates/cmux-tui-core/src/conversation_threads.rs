@@ -24,7 +24,9 @@ use super::{ConversationStore, load_head, load_message_by_id, parse_message, rej
 /// and 5.2 s for 500 of the 8.6k-message Home Chief, the phone's first page and
 /// its history sync (98 s for all of it). Through the index a page takes about
 /// a millisecond. `INDEXED BY` fails the read loudly if the index ever stops
-/// matching the query, where a silent fallback would scan again.
+/// matching the query (a SQLite upgrade, an edit of the index's `WHERE`), where
+/// a silent fallback would scan again; the conversation thread tests prepare
+/// all three reads, so that shows in CI, not on a person's chat.
 pub(super) const SCHEMA: &str = "CREATE INDEX IF NOT EXISTS message_by_thread
        ON message(conversation, json_extract(message_json, '$.thread_root'), seq)
        WHERE json_extract(message_json, '$.thread_root') IS NOT NULL;";

@@ -1,6 +1,6 @@
-title: Long Chief chats open at once on Mac and iPhone
+title: Long Chief chats open without a pause
 category: fixed
 docs: https://cmux.com/docs/next/home-and-chief
 
-A Chief chat with thousands of messages loads each page in about a millisecond, on the Mac and on
-your iPhone, instead of a second or more, so the chat shows as soon as it arrives.
+A Chief chat with thousands of messages opens and scrolls back without waiting on your Mac, which
+took a second or more for each page before. On your iPhone too.
