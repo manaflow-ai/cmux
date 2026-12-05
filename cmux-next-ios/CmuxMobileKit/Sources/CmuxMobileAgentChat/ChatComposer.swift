@@ -3,6 +3,7 @@ import CmuxAgentBrands
 import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileRealtime
+import CmuxMobileSupport
 import CmuxMobileTransport
 import PhotosUI
 import SwiftUI
@@ -123,6 +124,26 @@ struct ChatComposer: View {
             ranOfflineSendDemo = true
             text = "Run the tests and summarize the results."
             send(steer: false)
+        }
+        // `-cmux-mobile-composer-demo send-transition` (the What's New clip of T18's send motion):
+        // a draft typed and deleted a letter at a time, so the send arrow comes and goes by itself.
+        .task {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: "-cmux-mobile-composer-demo"),
+                  arguments.indices.contains(index + 1), arguments[index + 1] == "send-transition" else { return }
+            let draft = "Ship it"
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .seconds(1.2))
+                for count in 1...draft.count {
+                    text = String(draft.prefix(count))
+                    try? await Task.sleep(for: .milliseconds(140))
+                }
+                try? await Task.sleep(for: .seconds(1.2))
+                for count in stride(from: draft.count - 1, through: 0, by: -1) {
+                    text = String(draft.prefix(count))
+                    try? await Task.sleep(for: .milliseconds(90))
+                }
+            }
         }
         #endif
         // A returned prompt the Mac turned out to have run: out of the composer again,
@@ -271,10 +292,18 @@ struct ChatComposer: View {
                 // dictates into the field): with no draft, the send circle is the voice
                 // button (ChatGPT's composer); while the agent runs it sits beside Stop.
                 // With voice mode hidden (UnfinishedFeature.voice, v1) an empty composer ends
-                // with nothing: the send arrow comes with a draft, as ChatGPT's does.
-                if primaryState == .empty || primaryState == .stop, voice.isAvailable { voiceButton }
-                if primaryState != .empty { primaryButton }
+                // with nothing: the send arrow comes with a draft, as ChatGPT's does. Both grow in
+                // and fade, and shrink and fade out (`composerSendTransition`, T18): the voice
+                // button and send cross-fade in the same trailing place.
+                if primaryState == .empty || primaryState == .stop, voice.isAvailable {
+                    voiceButton.composerSendTransition()
+                }
+                if primaryState != .empty { primaryButton.composerSendTransition() }
             }
+            // The row makes room for the send button on the same spring, so the context ring
+            // beside it glides rather than jumps; with Reduce Motion it moves at once and only
+            // the button fades (its transition carries its own fade).
+            .animation(ComposerSendMotion(reduceMotion: false).animation.unlessReduceMotion, value: sendSlot)
             // The controls' 44 pt targets 1 pt in from the card's edges: `+` and send centred
             // 23 pt from the side and the bottom, as in ChatGPT's composer (I60). At rest the
             // capsule is the 44 pt row plus 1 pt each side, 46 pt (CMUX-46: a true capsule, its
@@ -544,6 +573,12 @@ struct ChatComposer: View {
     }
 
     private enum PrimaryState { case empty, send, stop, queue }
+
+    /// What the row's trailing controls are: the send button shown or not, and voice beside it.
+    /// Changes of it animate the row (stop to queue is the same button, which animates its own fill).
+    private var sendSlot: [Bool] {
+        [primaryState != .empty, (primaryState == .empty || primaryState == .stop) && voice.isAvailable]
+    }
 
     private var primaryState: PrimaryState {
         if store.isRunning { return hasContent ? .queue : .stop }
