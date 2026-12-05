@@ -801,6 +801,29 @@ jobs:
     permissions:
       contents: read
 
+  cmux-next-guards:
+    name: cmux-next guards
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-guards.yml') }}
+    uses: ./.github/workflows/cmux-next-guards.yml
+    # By name, never `secrets: inherit` (tests/test_ci_pull_request_caches_are_read_only.py): the pinned asset
+    # store check, the base-red tooling check's pool tokens and app keys.
+    secrets:
+      CMUX_CEF_R2_ACCOUNT_ID: ${{ secrets.CMUX_CEF_R2_ACCOUNT_ID }}
+      CMUX_CEF_R2_ACCESS_KEY_ID: ${{ secrets.CMUX_CEF_R2_ACCESS_KEY_ID }}
+      CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY }}
+      CI_POOL_TOKEN_1: ${{ secrets.CI_POOL_TOKEN_1 }}
+      CI_POOL_TOKEN_2: ${{ secrets.CI_POOL_TOKEN_2 }}
+      CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
+      GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+      BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: write
+      statuses: read
+
   swift-linux-packages:
     name: Swift packages on Linux
     # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
