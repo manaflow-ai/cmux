@@ -173,6 +173,8 @@ def _bash_candidates() -> list[tuple[str, Path, tuple[int, int, int]]]:
 #                   STARSHIP_PROMPT_COMMAND and starship_precmd evaluates it on
 #                   every prompt, so the bootstrap itself runs every prompt
 #   array           PROMPT_COMMAND+=(hook), which turns it into an array
+#   ghostty-sourced a startup file sourced ghostty.bash itself, so its hook is
+#                   already queued behind the bootstrap for the first prompt
 FIRST_PROMPT_DRIVER = r"""
 set +e
 
@@ -188,6 +190,9 @@ case "$CMUX_TEST_PROMPT_LAYOUT" in
     array)
         _cmux_test_user_hook() { :; }
         PROMPT_COMMAND+=(_cmux_test_user_hook)
+        ;;
+    ghostty-sourced)
+        source "$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"
         ;;
 esac
 
@@ -356,7 +361,7 @@ def test_ghostty_hook_runs_on_the_first_prompt() -> None:
 
     prompt_start = "\x1b]133;A"
     for label, bash_bin, version in hook_bins:
-        for layout in ("plain", "starship-saved", "array"):
+        for layout in ("plain", "starship-saved", "ghostty-sourced", "array"):
             proc = _run_driver(bash_bin, FIRST_PROMPT_DRIVER, layout)
             debug = (
                 f"\n\n--- bash ---\n{label}: {bash_bin} "
