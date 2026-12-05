@@ -208,7 +208,7 @@ impl Mux {
                 Ok(serde_json::json!({"pane": id.as_str()}))
             }
             ConversationTabTarget::Split(TabSplit {
-                pane, direction, pane_id, split_id, around, ..
+                pane, direction, pane_id, split_id, around, sizing, ..
             }) => {
                 let id = state.resource_indexes.pane_ids.get(pane).context("unknown pane")?;
                 let mut ids =
@@ -221,6 +221,9 @@ impl Mux {
                     let around =
                         state.resource_indexes.split_ids.get(around).context("unknown split")?;
                     ids.set("around_split", Value::String(around.to_string()));
+                }
+                if let Some(sizing) = sizing {
+                    ids.set("sizing", Value::String(sizing.as_str().to_string()));
                 }
                 Ok(ids)
             }

@@ -21,6 +21,7 @@ pub(super) fn split_tab(
     pane: PaneId,
     edge: crate::TabDropEdge,
     ratio: Option<f32>,
+    sizing: Option<crate::SplitSizingPolicy>,
     respawn: Option<SplitRespawnRequest>,
     keep_focus: bool,
     transaction: Option<String>,
@@ -31,17 +32,25 @@ pub(super) fn split_tab(
     );
     let actor = origin_gate::connection_actor(mux, client);
     match respawn {
-        None => {
-            mux.move_tab_to_split_as(&actor, surface, pane, edge, ratio, keep_focus, transaction)
-        }
+        None => mux.move_tab_to_split_with_sizing_as(
+            &actor,
+            surface,
+            pane,
+            edge,
+            ratio,
+            sizing,
+            keep_focus,
+            transaction,
+        ),
         Some(respawn) => {
             let respawn = respawn.into_respawn(frontend_shell(mux, client))?;
-            mux.move_tab_to_split_respawning_as(
+            mux.move_tab_to_split_respawning_with_sizing_as(
                 &actor,
                 surface,
                 pane,
                 edge,
                 ratio,
+                sizing,
                 respawn,
                 transaction,
             )

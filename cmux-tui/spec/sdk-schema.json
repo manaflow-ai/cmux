@@ -2248,6 +2248,17 @@
      "nullable": false,
      "since": 12,
      "description": "quick-terminal-v1: the screen's quick terminal."
+    },
+    "layout_revision": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint64"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "since": 12,
+     "capability": "layout-revision-fence-v1",
+     "description": "Monotonic layout revision incremented on structural or ratio changes to this screen."
     }
    },
    "additional_properties": false
@@ -6633,7 +6644,7 @@
      "presence": "optional",
      "nullable": false,
      "since": 12,
-     "description": "The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
+     "description": "The terminal's public id (`term_\u2026`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
     },
     "state": {
      "type": {
@@ -11005,6 +11016,17 @@
      "default": null,
      "capability": "split-around-v1",
      "description": "The split the new split wraps whole, as split-around-v1 on split: pane must be that split's last pane and direction right or down."
+    },
+    "sizing": {
+     "type": {
+      "kind": "ref",
+      "name": "SplitSizingPolicy"
+     },
+     "presence": "optional",
+     "nullable": true,
+     "default": null,
+     "capability": "split-sizing-policy-v1",
+     "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
     }
    },
    "additional_properties": false
@@ -13059,6 +13081,39 @@
      },
      "presence": "required",
      "nullable": false
+    }
+   },
+   "additional_properties": false
+  },
+  "SplitSizingPolicy": {
+   "kind": "enum",
+   "values": [
+    "even",
+    "halve"
+   ]
+  },
+  "CloseSizingPolicy": {
+   "kind": "object",
+   "fields": {
+    "even": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "default": false,
+     "description": "Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal."
+    },
+    "fit_columns": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "default": false,
+     "description": "Rescale surviving scrolling columns equally across the viewport when they fit before the close."
     }
    },
    "additional_properties": false
@@ -17308,6 +17363,17 @@
       "default": false,
       "since": 12,
       "capability": "split-before-v1"
+     },
+     "sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "SplitSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "split-sizing-policy-v1",
+      "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
      }
     },
     "additional_properties": false,
@@ -17415,6 +17481,17 @@
       "default": null,
       "since": 9,
       "capability": "layout-undo-v1"
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "additional_properties": false
@@ -17509,6 +17586,17 @@
       "default": null,
       "since": 9,
       "capability": "layout-undo-v1"
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "additional_properties": false
@@ -17549,6 +17637,17 @@
       },
       "presence": "required",
       "nullable": false
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "additional_properties": false
@@ -18305,6 +18404,17 @@
       },
       "presence": "required",
       "nullable": false
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false
@@ -18341,6 +18451,17 @@
       "default": false,
       "since": 12,
       "capability": "batch-close-v1"
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false
@@ -22716,6 +22837,17 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "SplitSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "split-sizing-policy-v1",
+      "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
      }
     },
     "additional_properties": false
@@ -22928,6 +23060,17 @@
       "default": false,
       "since": 12,
       "capability": "batch-close-v1"
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false
@@ -23059,6 +23202,17 @@
       "aliases": [
        "expected_terminal_revision"
       ]
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false,
@@ -23503,6 +23657,17 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "SplitSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "split-sizing-policy-v1",
+      "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
      }
     },
     "additional_properties": false
@@ -27627,6 +27792,17 @@
        "kind": "scalar",
        "name": "uint64"
       }
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "kind": "object"
@@ -31314,7 +31490,7 @@
       "presence": "optional",
       "nullable": false,
       "since": 12,
-      "description": "The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
+      "description": "The terminal's public id (`term_\u2026`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
      },
      "state": {
       "type": {
@@ -32394,6 +32570,17 @@
       "nullable": false,
       "since": 12,
       "capability": "layout-delta-v1"
+     },
+     "layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": false,
+      "since": 12,
+      "capability": "layout-revision-fence-v1",
+      "description": "Monotonic layout revision of the screen after this layout change."
      }
     },
     "additional_properties": false

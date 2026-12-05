@@ -30,9 +30,7 @@ fn first_tab_of(mux: &Mux, pane: PaneId) -> SurfaceId {
 }
 
 fn screen_of_workspace(mux: &Mux, name: &str) -> ScreenId {
-    mux.with_state(|state| {
-        state.workspaces.iter().find(|w| w.name == name).unwrap().screens[0].id
-    })
+    mux.with_state(|state| state.workspaces.iter().find(|w| w.name == name).unwrap().screens[0].id)
 }
 
 /// Flattens `node` along `axis` into `(leaf_panes, share)` cells summing to `1.0`.
@@ -179,11 +177,12 @@ fn new_browser_split(mux: &Arc<Mux>, target: PaneId, name: &str) -> (SurfaceId, 
         ratio: None,
         around: None,
         reopen_chain: None,
+        sizing: None,
     };
-    let surface =
-        mux.new_frontend_browser_tab_split_as(&crate::Actor::local_user(), split, record, None)
-            .unwrap()
-            .id;
+    let surface = mux
+        .new_frontend_browser_tab_split_as(&crate::Actor::local_user(), split, record, None)
+        .unwrap()
+        .id;
     assert!(mux.rename_surface(surface, name.into()));
     (surface, pane_of(mux, surface))
 }
@@ -202,6 +201,7 @@ fn new_conversation_split(mux: &Arc<Mux>, target: PaneId, name: &str) -> (Surfac
         ratio: None,
         around: None,
         reopen_chain: None,
+        sizing: None,
     };
     let surface = mux
         .new_conversation_tab_as(
@@ -632,8 +632,8 @@ fn viewport_columns_scope_chain_to_column_and_skip_sole_pane_columns() {
     let p2 = pane_of(&mux, mux.split(p1, SplitDir::Right, None).unwrap().id);
     let p3 = pane_of(&mux, mux.split(p2, SplitDir::Right, None).unwrap().id);
     let col_updates = mux.with_state(|state| {
-        let col = &state.workspaces.iter().find(|w| w.name == "vc").unwrap().screens[0]
-            .layout_columns[1];
+        let col =
+            &state.workspaces.iter().find(|w| w.name == "vc").unwrap().screens[0].layout_columns[1];
         refold_expected(&col.root, SplitDir::Right, &[0.20, 0.50, 0.30])
     });
     for (split, ratio) in col_updates {
@@ -646,16 +646,16 @@ fn viewport_columns_scope_chain_to_column_and_skip_sole_pane_columns() {
     // Close p3 inside column 1 and equalize column 1's remaining two panes to [0.5, 0.5].
     assert!(mux.close_surface(first_tab_of(&mux, p3)).unwrap());
     let s12 = mux.with_state(|state| {
-        let col = &state.workspaces.iter().find(|w| w.name == "vc").unwrap().screens[0]
-            .layout_columns[1];
+        let col =
+            &state.workspaces.iter().find(|w| w.name == "vc").unwrap().screens[0].layout_columns[1];
         col.root.deepest_split_for_pane(p1, SplitDir::Right).unwrap()
     });
     assert!(mux.set_split_ratio(s12, 0.5));
 
     mutate(&mux, "closed.reopen", json!({}), "reopen-col-split");
     let (col_widths, inner_shares) = mux.with_state(|state| {
-        let cols = &state.workspaces.iter().find(|w| w.name == "vc").unwrap().screens[0]
-            .layout_columns;
+        let cols =
+            &state.workspaces.iter().find(|w| w.name == "vc").unwrap().screens[0].layout_columns;
         let widths: Vec<f64> = cols.iter().map(|c| f64::from(c.width)).collect();
         let mut cells = Vec::new();
         flatten_shares(&cols[1].root, SplitDir::Right, 1.0, &mut cells);
@@ -699,8 +699,8 @@ fn multi_row_column_scopes_vertical_chain_inside_row() {
     let r0_p2 = pane_of(&mux, mux.split(r0_p1, SplitDir::Down, None).unwrap().id);
     let r0_p3 = pane_of(&mux, mux.split(r0_p2, SplitDir::Down, None).unwrap().id);
     let updates = mux.with_state(|state| {
-        let col = &state.workspaces.iter().find(|w| w.name == "rc").unwrap().screens[0]
-            .layout_columns[0];
+        let col =
+            &state.workspaces.iter().find(|w| w.name == "rc").unwrap().screens[0].layout_columns[0];
         let (_, r0_tree) = &col.row_trees()[0];
         refold_expected(r0_tree, SplitDir::Down, &[0.20, 0.30, 0.50])
     });
@@ -710,16 +710,16 @@ fn multi_row_column_scopes_vertical_chain_inside_row() {
 
     assert!(mux.close_surface(first_tab_of(&mux, r0_p3)).unwrap());
     let s_inner = mux.with_state(|state| {
-        let col = &state.workspaces.iter().find(|w| w.name == "rc").unwrap().screens[0]
-            .layout_columns[0];
+        let col =
+            &state.workspaces.iter().find(|w| w.name == "rc").unwrap().screens[0].layout_columns[0];
         col.row_trees()[0].1.deepest_split_for_pane(r0_p1, SplitDir::Down).unwrap()
     });
     assert!(mux.set_split_ratio(s_inner, 0.5));
 
     mutate(&mux, "closed.reopen", json!({}), "reopen-in-row");
     let (row_heights, r0_shares) = mux.with_state(|state| {
-        let col = &state.workspaces.iter().find(|w| w.name == "rc").unwrap().screens[0]
-            .layout_columns[0];
+        let col =
+            &state.workspaces.iter().find(|w| w.name == "rc").unwrap().screens[0].layout_columns[0];
         let heights: Vec<u16> = col.rows.iter().map(|r| r.height).collect();
         let mut cells = Vec::new();
         flatten_shares(&col.row_trees()[0].1, SplitDir::Down, 1.0, &mut cells);

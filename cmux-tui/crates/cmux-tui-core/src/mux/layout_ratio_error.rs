@@ -8,6 +8,7 @@ pub enum LayoutRatioError {
     UnknownSplit { split: SplitId },
     UnrepresentableViewportWidth { split: SplitId, ratio: f32, width: f32 },
     RowSplitCompatReadonly { split: SplitId },
+    StaleLayoutRevision { expected: u64, current: u64 },
 }
 
 impl LayoutRatioError {
@@ -20,6 +21,7 @@ impl LayoutRatioError {
             Self::UnrepresentableViewportWidth { .. } => Self::OUT_OF_RANGE_CODE,
             // `rows-v1`: the split is a synthetic split of a column's row chain.
             Self::RowSplitCompatReadonly { .. } => "row-split-compat-readonly",
+            Self::StaleLayoutRevision { .. } => crate::STALE_LAYOUT_REVISION_CODE,
         }
     }
 }
@@ -35,6 +37,9 @@ impl fmt::Display for LayoutRatioError {
             ),
             Self::RowSplitCompatReadonly { split } => {
                 write!(formatter, "split {split} joins two rows; resize rows with set-row-heights")
+            }
+            Self::StaleLayoutRevision { expected, current } => {
+                write!(formatter, "stale layout revision: expected {expected}, current {current}")
             }
         }
     }

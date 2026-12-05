@@ -17,6 +17,8 @@ public final class MoveTabToSplitRequest implements WireValue {
     private final UInt64 pane;
     private final Field<Double> ratio;
     private final Field<SplitRespawn> respawn;
+    /** Atomic split sizing policy applied in the same layout commit (even or halve). */
+    private final Field<SplitSizingPolicy> sizing;
     private final UInt64 surface;
     private final Field<String> transaction;
 
@@ -28,6 +30,7 @@ public final class MoveTabToSplitRequest implements WireValue {
         this.pane = Wire.nonNull(builder.pane, "pane");
         this.ratio = builder.ratio;
         this.respawn = builder.respawn;
+        this.sizing = builder.sizing;
         if (!builder.surfaceSet) throw new IllegalArgumentException("surface is required");
         this.surface = Wire.nonNull(builder.surface, "surface");
         this.transaction = builder.transaction;
@@ -40,6 +43,7 @@ public final class MoveTabToSplitRequest implements WireValue {
     public UInt64 pane() { return pane; }
     public Field<Double> ratio() { return ratio; }
     public Field<SplitRespawn> respawn() { return respawn; }
+    public Field<SplitSizingPolicy> sizing() { return sizing; }
     public UInt64 surface() { return surface; }
     public Field<String> transaction() { return transaction; }
 
@@ -62,6 +66,10 @@ public final class MoveTabToSplitRequest implements WireValue {
         if (!Wire.isMissing(rawRespawn)) {
             builder.respawn(rawRespawn == null ? null : SplitRespawn.fromWire(rawRespawn));
         }
+        Object rawSizing = Wire.optional(object, "sizing");
+        if (!Wire.isMissing(rawSizing)) {
+            builder.sizing(rawSizing == null ? null : SplitSizingPolicy.fromWire(rawSizing));
+        }
         Object rawSurface = Wire.required(object, "surface");
         builder.surface(Wire.uint64(rawSurface, "MoveTabToSplitRequest.surface"));
         Object rawTransaction = Wire.optional(object, "transaction");
@@ -79,6 +87,7 @@ public final class MoveTabToSplitRequest implements WireValue {
         Wire.put(object, "pane", pane);
         Wire.put(object, "ratio", ratio);
         Wire.put(object, "respawn", respawn);
+        Wire.put(object, "sizing", sizing);
         Wire.put(object, "surface", surface);
         Wire.put(object, "transaction", transaction);
         return Collections.unmodifiableMap(object);
@@ -87,11 +96,11 @@ public final class MoveTabToSplitRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof MoveTabToSplitRequest that)) return false;
-        return Objects.equals(edge, that.edge) && Objects.equals(keepFocus, that.keepFocus) && Objects.equals(pane, that.pane) && Objects.equals(ratio, that.ratio) && Objects.equals(respawn, that.respawn) && Objects.equals(surface, that.surface) && Objects.equals(transaction, that.transaction);
+        return Objects.equals(edge, that.edge) && Objects.equals(keepFocus, that.keepFocus) && Objects.equals(pane, that.pane) && Objects.equals(ratio, that.ratio) && Objects.equals(respawn, that.respawn) && Objects.equals(sizing, that.sizing) && Objects.equals(surface, that.surface) && Objects.equals(transaction, that.transaction);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(edge, keepFocus, pane, ratio, respawn, surface, transaction); }
+    public int hashCode() { return Objects.hash(edge, keepFocus, pane, ratio, respawn, sizing, surface, transaction); }
 
     @Override
     public String toString() { return "MoveTabToSplitRequest" + toWire(); }
@@ -104,6 +113,7 @@ public final class MoveTabToSplitRequest implements WireValue {
         private boolean paneSet;
         private Field<Double> ratio = Field.omitted();
         private Field<SplitRespawn> respawn = Field.omitted();
+        private Field<SplitSizingPolicy> sizing = Field.omitted();
         private UInt64 surface;
         private boolean surfaceSet;
         private Field<String> transaction = Field.omitted();
@@ -128,6 +138,10 @@ public final class MoveTabToSplitRequest implements WireValue {
         }
         public Builder respawn(SplitRespawn value) {
             this.respawn = Field.ofNullable(value);
+            return this;
+        }
+        public Builder sizing(SplitSizingPolicy value) {
+            this.sizing = Field.ofNullable(value);
             return this;
         }
         public Builder surface(UInt64 value) {

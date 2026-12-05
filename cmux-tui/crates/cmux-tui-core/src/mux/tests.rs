@@ -67,6 +67,7 @@ mod journal_vacuum_backlog;
 mod kitty_budget;
 mod kitty_reservation;
 mod layout_apply_focus;
+mod layout_race_fuzz;
 mod layout_sizes;
 #[cfg(unix)]
 mod layout_sizes_session_cost;
