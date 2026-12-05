@@ -95,11 +95,12 @@ final class ServerReachService {
                 }
             }
         })
+        // Activation and system wake: a Mac asleep with cmux frontmost wakes with no activation.
         observers.append(Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
+            for await signal in ReturnSignals.stream() {
                 self?.refresh()
                 guard let self, !self.policyDisabled else { continue }
-                for server in self.machines.servers where server.autoConnect { server.wake() }
+                for server in self.machines.servers where server.autoConnect { server.wake(.init(signal)) }
             }
         })
         observers.append(Task { [weak self] in

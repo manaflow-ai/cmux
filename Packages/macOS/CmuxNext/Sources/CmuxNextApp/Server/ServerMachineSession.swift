@@ -99,9 +99,9 @@ final class ServerMachineSession {
         }
     }
 
-    func wake() {
+    func wake(_ reason: SSHConnectionMachine.Wake = .user) { // .user: Reconnect only (it may take over a session)
         guard !retired else { return }
-        if let link { link.wake(.user) } else { daemon.retryWake.fire() }
+        if let link { link.wake(reason) } else { daemon.retryWake.fire() }
     }
 
     /// Drops the connection but keeps the session listed (policy off).
