@@ -1228,6 +1228,8 @@ export class Ops {
     timeout_s?: number;
     onText?: (s: string) => void;
     onCreated?: (t: ThreadInfo) => void;
+    /** More fields of the start a caller prepared itself (a folder of this computer, a carried login, the caller's own id for the chat). */
+    extra?: Record<string, unknown>;
   }): Promise<OpResult> {
     const t0 = performance.now();
     let agent = a.agent;
@@ -1271,6 +1273,7 @@ export class Ops {
     }
     // Resolved here so an unknown name fails this call, not the chat a moment later.
     if (a.environment) req.environmentId = (await this.environment(a.environment)).id;
+    if (a.extra) Object.assign(req, a.extra);
     const tReq = performance.now();
     let thread = await this.core("chat", this.client.createThread(req as CreateThreadRequest));
     const request = performance.now() - tReq;
@@ -1461,10 +1464,14 @@ function oneOf(what: string, v: string | undefined, allowed: readonly string[]):
 export function toOpError(e: unknown, what = "request", areaRoute = false): OpError {
   if (e instanceof OpError) return e;
   if (e instanceof CloudError) {
-    if (e.status === 401) return new OpError("auth.required", `not signed in to this server (${e.message}); run \`cloud-ts login\``, EXIT.auth);
-    if (e.status === 403) return new OpError("auth.forbidden", `not allowed: ${e.message}`, EXIT.auth, { status: 403 });
+    // The server's own code for a refusal (a plan gate, a team the caller is not in), kept beside this layer's code:
+    // a caller that speaks the server's vocabulary reads `backend_code`.
+    const said = e.refusal ? { backend_code: e.refusal.code, backend_message: e.message, ...(e.refusal.details ? { backend_details: e.refusal.details } : {}) } : {};
+    if (e.status === 401) return new OpError("auth.required", `not signed in to this server (${e.message}); run \`cloud-ts login\``, EXIT.auth, { status: 401, ...said });
+    if (e.status === 403) return new OpError("auth.forbidden", `not allowed: ${e.message}`, EXIT.auth, { status: 403, ...said });
+    if (e.refusal && e.status !== 404) return new OpError("server.refused", e.message || `${what} failed (${e.status})`, EXIT.failed, { status: e.status, ...said });
     if (e.noRoute && areaRoute) return new OpError("server.unavailable", `not available on this server: ${what} (${e.status})`, EXIT.unavailable, { route: what });
-    if (e.status === 404) return new OpError("not_found", e.message && !/^not found$/i.test(e.message) ? e.message : `${what}: not found`, EXIT.notFound);
+    if (e.status === 404) return new OpError("not_found", e.message && !/^not found$/i.test(e.message) ? e.message : `${what}: not found`, EXIT.notFound, e.refusal ? said : undefined);
     return new OpError("server.refused", e.message || `${what} failed (${e.status})`, EXIT.failed, { status: e.status });
   }
   const msg = (e as Error)?.message ?? String(e);

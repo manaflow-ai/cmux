@@ -673,7 +673,7 @@ export class Bridge {
           ...extra,
         };
         const thread = await this.client.createThread(req);
-        folder?.send();
+        void folder?.send();
         this.extras.started(thread, extra);
         s.threadId = thread.id;
         s.thread = thread;
