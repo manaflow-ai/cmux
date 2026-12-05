@@ -27,7 +27,7 @@ pub(crate) const PUBLICATION_CALLS: [&str; 5] = [
 
 pub(crate) fn client(request: &Request) -> Result<cmux_cloud_client::Client, Failure> {
     super::http::base_url(&request.api).map_err(Failure::Transport)?;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_cloud_client::client(
         &request.api,
         &request.credential,

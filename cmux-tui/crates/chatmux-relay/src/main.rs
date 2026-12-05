@@ -584,7 +584,7 @@ async fn main() {
     // The workspace pins rustls to the ring provider (tungstenite does the
     // same); reqwest's rustls-no-provider build needs it installed as the
     // process default before any TLS client is built.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let parsed = match parse_cli_args(std::env::args().skip(1)) {
         Ok(parsed) => parsed,
         Err(error) => {

@@ -222,7 +222,7 @@ fn the_named_api_passes_the_gate() {
 /// machine id rides in the body, which carries neither.
 #[tokio::test]
 async fn seeded_token_and_team_ride_only_in_their_headers() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let token = "SEEDgatewayAdminBearer-c41e";
     let team = "SEEDgatewayAdminTeam-0b7a";

@@ -290,7 +290,7 @@ pub async fn run(options: Options) -> Result<()> {
         dirs::home_dir(),
     )
     .map_err(anyhow::Error::msg)?;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
     let writer = tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();

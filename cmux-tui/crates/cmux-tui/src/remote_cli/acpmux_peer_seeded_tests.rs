@@ -12,7 +12,7 @@ const HOST: &str = "vm.cmux.dev";
 #[test]
 fn the_peer_tokens_ride_only_in_their_headers() {
     capture::install().unwrap();
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let token = "SEEDacpmuxPeerDashboard-19bc";
     let peer = "SEEDacpmuxPeerToken-d703";

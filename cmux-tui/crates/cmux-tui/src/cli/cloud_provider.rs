@@ -243,7 +243,7 @@ pub(super) fn run(
     let Some((name, params)) = request(verb) else {
         return Err(local("usage.invalid", USAGE.to_owned()));
     };
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let user_agent = concat!("cmux/", env!("CARGO_PKG_VERSION"));
     let (base, http) = cmux_cloud_client::http(
         &target.api,

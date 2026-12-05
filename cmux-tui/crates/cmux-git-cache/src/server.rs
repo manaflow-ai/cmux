@@ -168,7 +168,7 @@ pub struct State {
 
 impl State {
     pub fn new(cfg: Config) -> Result<Arc<Self>, String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         // Every upstream this server reaches is its operator's config (the --upstream, --edge, --peer,
         // --crates-index and --crates-dl flags, or the defaults the operator ran with), so each is a named host.
         for host in [&cfg.upstream, &cfg.crates_index, &cfg.crates_dl]

@@ -1373,7 +1373,7 @@ pub(super) fn run_words(words: &[String], json_out: bool) -> i32 {
     let answer = if verb.local() {
         run_local(&verb, input.as_ref())
     } else {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(r) => r,
             Err(e) => {

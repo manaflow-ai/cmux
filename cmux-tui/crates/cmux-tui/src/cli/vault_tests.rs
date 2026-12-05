@@ -4,7 +4,7 @@ use super::*;
 /// body (sealed by the vault client before it gets here) goes as given and carries neither.
 #[test]
 fn seeded_token_and_team_ride_only_in_their_headers() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let bearer = "SEEDvaultBearer-1f8d";
     let team = "SEEDvaultTeam-a6c3";

@@ -705,7 +705,7 @@ impl Api {
         let credential = super::super::api_tokens::env_credential(&env)
             .ok_or_else(|| usage("no CMUX_CLOUD_ACCESS_TOKEN or CMUX_TOKEN".into()))?;
         let team = set("CMUX_CLOUD_TEAM");
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let ua = concat!("cmux/", env!("CARGO_PKG_VERSION"), " start-chat-direct");
         let (base, http) = cmux_cloud_client::http(
             &api,

@@ -517,7 +517,7 @@ pub(super) fn prune(root: &Path, keep: &str, max_folders: usize, max_bytes: u64)
 /// Downloads an https URL to `destination`: redirects only to https, at most
 /// [`MAX_DOWNLOAD`] bytes, within [`DOWNLOAD_TIMEOUT`].
 fn download(url: &str, destination: &Path) -> Result<u64, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

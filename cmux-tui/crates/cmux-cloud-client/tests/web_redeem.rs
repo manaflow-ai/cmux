@@ -56,7 +56,7 @@ async fn hub(
 }
 
 fn client(origin: &str) -> cmux_cloud_client::Client {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_build_space::init_process(Ok(None));
     cmux_cloud_client::client_for(origin, None, None, "web-redeem-test", Duration::from_secs(5))
         .unwrap()
