@@ -58,7 +58,7 @@ on:
           - prod
           - staging
       worker:
-        description: "Run only on this fleet worker (a name from cmux-ci status, e.g. cmux11s-Mac-mini.local); empty = any display Mac"
+        description: "Run only on this fleet worker (a name from cmux-ci status); empty = any display Mac"
         required: false
         default: ""
         type: string
