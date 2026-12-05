@@ -156,10 +156,13 @@ class Emitter:
 
     def resolve(self, name: str, context: str) -> str:
         """A Rust type name used in `context` (`module::Type...`): its own module's, else the only one bound."""
-        module = context.rsplit("::", 1)[0] if "::" in context else ""
-        own = f"{module}::{name}" if module else name
-        if own in self.swift_of:
-            return self.swift_of[own]
+        # The context's own module: a variant's field (`mod::Enum::Variant.field`) is in `mod` too, so try
+        # every enclosing prefix, innermost first.
+        parts = context.split(".", 1)[0].split("::")[:-1]
+        for end in range(len(parts), 0, -1):
+            own = "::".join(parts[:end] + [name])
+            if own in self.swift_of:
+                return self.swift_of[own]
         bound = self.by_name.get(name, [])
         if len(bound) == 1:
             return self.swift_of[bound[0]]

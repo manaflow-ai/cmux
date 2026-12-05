@@ -74,9 +74,32 @@ pub struct Fold {
     pub group: Option<String>,
 }
 
+pub fn counted() -> u8 {
+    1
+}
+
+/// What changed since `looked`; the app words it (a `;` in a doc is no item's end).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Since {
+    pub done: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "rule", rename_all = "snake_case")]
+pub enum Ask {
+    Facts { facts: Facts },
+}
+
 #[cfg(test)]
 mod tests {
     pub struct NotRead { pub a: u8 }
+}
+'''
+
+OTHER = '''
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Facts {
+    pub other: bool,
 }
 '''
 
@@ -102,6 +125,13 @@ class RustReaderTests(unittest.TestCase):
         self.assertEqual([(v.name, v.kind) for v in warning.variants], [("Agent", "struct"), ("Programs", "struct"), ("Quiet", "unit")])
 
 
+    def test_a_semicolon_in_a_doc_keeps_the_items_docs_and_derives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            since = crate(Path(tmp))["close::Since"]
+        self.assertEqual(since.attrs.docs, ["What changed since `looked`; the app words it (a `;` in a doc is no item's end)."])
+        self.assertTrue({"Serialize", "Deserialize", "PartialEq"} <= since.attrs.derives)
+
+
 class EmitterTests(unittest.TestCase):
     def render(self, types: dict, **extra) -> str:
         with tempfile.TemporaryDirectory() as tmp:
@@ -118,6 +148,16 @@ class EmitterTests(unittest.TestCase):
         self.assertIn("public var tabIds: [UInt64]", out)
         self.assertIn('tabIds = "ids"', out)
         self.assertIn("/// The tab's kind, with a comma, in its doc.", out)
+
+    def test_a_variants_field_resolves_its_own_modules_type_first(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            items = crate(Path(tmp))
+            (Path(tmp) / "src" / "other.rs").write_text(OTHER, encoding="utf-8")
+            items = read_crate(Path(tmp) / "src")
+        types = {"close::Facts": {"swift": "Rules.Facts"}, "other::Facts": {"swift": "Other.Facts"},
+                 "close::Ask": {"swift": "Rules.Ask"}}
+        out = Emitter(items, {"types": types}).render(list(types))
+        self.assertIn("case facts(facts: Rules.Facts)", out)
 
     def test_a_name_with_no_namespace_is_a_file_scope_type(self) -> None:
         out = self.render({"close::Facts": {"swift": "RustFacts", "access": "internal"}})

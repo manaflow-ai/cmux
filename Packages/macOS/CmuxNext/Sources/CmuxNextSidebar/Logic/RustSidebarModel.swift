@@ -5,27 +5,9 @@ import Foundation
 /// state, the selection in drawn order, the selection after a close, and the machine marks and status labels the list
 /// draws. `SidebarModel` keeps its observation, caches and callbacks and the localized text; Rust decides.
 nonisolated enum RustSidebarModel {
-    struct View: Codable, Equatable {
-        var presentation: String
-        var style: String
-        var railOpen: Bool
-        var floating: Bool
-    }
-
-    struct Presented: Decodable { var view: View; var changed: Bool }
-
-    struct AfterClose: Decodable {
-        var selection: [String]
-        var active: String?
-        var moved: Bool
-    }
-
-    struct Machine: Encodable {
-        var id: String
-        var kind: String
-        var holdsStatusLabel: Bool
-        var attention: Bool
-    }
+    // The view, its presentation and style, the presentation change's and the close's answers, and the listed machine
+    // and the machine marks are generated from the Rust types (SidebarWire.generated.swift,
+    // cmux-tui/bindings/codegen/swift_ffi/sidebar.json). Rust's `Request` only decodes, so the requests stay here.
 
     /// What `listMachines` reads of the listed machines, the key of the model's reply cache: no localized label is read
     /// for a list whose machines' kinds and statuses did not change.
@@ -39,12 +21,6 @@ nonisolated enum RustSidebarModel {
         }
     }
 
-    struct Machines: Decodable, Sendable {
-        var cloud: [String]
-        var markedAt: [Int]
-        var statusLabelsAt: [Int]
-    }
-
     private struct Toggle: Encodable { let rule = "toggle"; var view: View }
     private struct OrderedSelection: Encodable { let rule = "orderedSelection"; var selection: [String]; var listed: [String]; var drawn: [String] }
     private struct Ordered: Decodable { var ordered: [String] }
@@ -56,7 +32,7 @@ nonisolated enum RustSidebarModel {
     }
 
     static func toggle(presentation: SidebarPresentation, style: SidebarLayoutStyle, railOpen: Bool, floating: Bool) -> Presented? {
-        let view = View(presentation: presentation == .hidden ? "hidden" : "shown", style: style == .rail ? "rail" : "standard",
+        let view = View(presentation: presentation == .hidden ? .hidden : .shown, style: style == .rail ? .rail : .standard,
                         railOpen: railOpen, floating: floating)
         return call(Toggle(view: view), as: Presented.self)
     }

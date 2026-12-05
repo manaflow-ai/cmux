@@ -120,8 +120,8 @@ import Testing
                         if p == .shown, presentation == .hidden { float = false } // `presentation`'s didSet
                         let next = RustSidebarModel.toggle(presentation: presentation, style: style, railOpen: railOpen, floating: floating)
                         #expect(next?.changed == (p != presentation))
-                        #expect(next?.view == RustSidebarModel.View(presentation: p == .hidden ? "hidden" : "shown",
-                                                                    style: style == .rail ? "rail" : "standard",
+                        #expect(next?.view == RustSidebarModel.View(presentation: p == .hidden ? .hidden : .shown,
+                                                                    style: style == .rail ? .rail : .standard,
                                                                     railOpen: rail, floating: float))
                     }
                 }

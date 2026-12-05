@@ -280,11 +280,14 @@ def read_file(path: Path, src: Path) -> list[Item]:
     last_end = 0
     test_mod = re.search(r"#\[cfg\(test\)\]\s*mod\s+\w+\s*\{", text)
     test_start = test_mod.start() if test_mod else len(text)
+    # A `;` or `}` in a doc comment ("after `looked`; the app words") is no item's end: find the boundary
+    # in the text with the docs blanked, so the item keeps its docs and its derives.
+    code = re.sub(r"///[^\n]*", lambda doc: " " * len(doc.group()), text)
     while True:
         match = _ITEM.search(text, position)
         if not match or match.start() >= test_start:
             break
-        prefix_start = max(last_end, text.rfind("}", 0, match.start()) + 1, text.rfind(";", 0, match.start()) + 1)
+        prefix_start = max(last_end, code.rfind("}", 0, match.start()) + 1, code.rfind(";", 0, match.start()) + 1)
         attrs = _read_attrs(text[prefix_start : match.start()])
         kind, name = match.group(1), match.group(2)
         after = match.end()
