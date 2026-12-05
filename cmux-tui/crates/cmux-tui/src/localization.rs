@@ -15,6 +15,7 @@ mod browser;
 mod cli_connection;
 mod config;
 mod copy_mode;
+mod feedback;
 mod foreign_viewport;
 mod graphics;
 mod host_share;
@@ -58,6 +59,7 @@ pub(crate) use browser::BrowserMessages;
 pub(crate) use cli_connection::CliConnectionMessages;
 pub(crate) use config::ConfigMessages;
 pub(crate) use copy_mode::CopyModeMessages;
+pub(crate) use feedback::FeedbackMessages;
 pub(crate) use foreign_viewport::ForeignViewportMessages;
 pub(crate) use graphics::GraphicsMessages;
 pub(crate) use layout::LayoutMessages;
@@ -177,6 +179,7 @@ pub(crate) struct Catalog {
     pub app_control: AppControlMessages,
     pub automation: AutomationMessages,
     pub billing: BillingMessages,
+    pub feedback: FeedbackMessages,
     pub auth_token: AuthTokenMessages,
     pub auth_handoff: AuthHandoffMessages,
     pub live_code: LiveCodeMessages,
@@ -200,6 +203,7 @@ static ENGLISH: Catalog = Catalog {
     japanese: false,
     automation: automation::ENGLISH,
     billing: billing::ENGLISH,
+    feedback: feedback::ENGLISH,
     auth_token: auth_token::ENGLISH,
     auth_handoff: auth_handoff::ENGLISH,
     live_code: live_code::ENGLISH,
@@ -241,6 +245,7 @@ static JAPANESE: Catalog = Catalog {
     japanese: true,
     automation: automation::JAPANESE,
     billing: billing::JAPANESE,
+    feedback: feedback::JAPANESE,
     auth_token: auth_token::JAPANESE,
     auth_handoff: auth_handoff::JAPANESE,
     live_code: live_code::JAPANESE,
