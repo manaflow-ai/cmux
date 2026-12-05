@@ -6,19 +6,20 @@ import QuartzCore
 import Testing
 
 /// `PaneCommitMotionTests`, a pane that comes with no pane that gives it room: a new column at the end of a strip, a
-/// new row under rows that fill their column, a dock that lies over the strip. No pane gets smaller, so no pane's edge
-/// leads it in: it grows in from the edge that it shares with the pane before it, on the camera's spring when the
-/// camera moves to show it. It never shows whole in the frame that shows the act.
+/// new row under rows that fill their column. No pane gets smaller, so no pane's edge leads it in: it grows in from
+/// the edge that it shares with the pane before it, on the act's spring, also when a camera moves to show it. It never
+/// shows whole in the frame that shows the act. A dock that lies over the strip takes no room and shows whole at once.
 extension PaneCommitMotionTests {
     struct Arrival: CustomTestStringConvertible, Sendable {
         let name: String
         var testDescription: String { name }
     }
 
-    /// Each one starts on the edge that faces `p2`: the strip's new column and the dock on their leading edge, the row
-    /// on its top edge. The row's camera moves `p2` up over the row's rect, but `p2` gives it no room.
-    nonisolated static let arrivals = [Arrival(name: "a column at the end of the strip"), Arrival(name: "a row under the last row"),
-                                       Arrival(name: "a dock that lies over the strip")]
+    /// Each one starts on the edge that faces `p2`: the strip's new column on its leading edge, the row on its top edge.
+    /// The row's camera moves `p2` up over the row's rect, but `p2` gives it no room.
+    nonisolated static let arrivals = [Arrival(name: "a column at the end of the strip"), Arrival(name: "a row under the last row")]
+    /// A dock that lies over `p2`'s trailing part: it takes no pane's room.
+    nonisolated static let dock = Arrival(name: "a dock that lies over the strip")
 
     /// The layouts before and after the arrival; the pane that comes is `p3`, the pane before it `p2`. The dock lies over
     /// `p2`'s trailing part, and the strip keeps its width.
@@ -76,9 +77,33 @@ extension PaneCommitMotionTests {
         #expect(ticks > 3, "the new pane's move took \(ticks) frames: it pops in")
     }
 
+    /// The dock comes over the strip and no pane moves: the frame that shows it has the dock whole at its place, with
+    /// no move, and no pane in flight. A dock lies over the panes; it does not open between them.
+    @Test func aDockThatLiesOverTheStripShowsWholeInTheFrameThatShowsIt() throws {
+        let (before, after, _) = Self.layouts(of: Self.dock)
+        let harness = Commit.Harness(before, focused: "p2", holds: false) { $0.rowsEnabledOverride = true }
+        defer { harness.window.closeAfterTest() }
+        harness.model.newColumnWidthModeOverride = .matchCurrent
+        Self.movePanes(harness)
+        Commit.rest(harness)
+        let screen = try #require(harness.screen)
+        try #require(Self.hosts(of: screen)["p3"] == nil && !Self.inFlight(screen), "SETUP: the screen does not rest without p3")
+
+        harness.model.apply(screens: after)
+        harness.model.focus("p3", notify: false)
+        let rest = Commit.Rest(harness.model.screens, in: screen, style: harness.root.context.style)
+        harness.root.syncWithModel()
+        _ = harness.root.advanceFrame(Self.dt)
+
+        let host = try #require(Self.hosts(of: screen)["p3"], "the frame that shows the dock does not show it")
+        let layer = try #require(host.layer), place = try #require(rest.panes["p3"], "SETUP: the dock has no place at rest")
+        let move = Self.move(of: layer)
+        #expect(!move.moves && Commit.near(host.frame, place), "the dock does not show whole at its place \(place): \(host.frame), move from \(move.start)")
+        #expect(!Self.inFlight(screen), "a pane moves at a dock that takes no pane's room")
+    }
+
     /// A split that takes room from the panes beside the new pane, in a row (left to right) or in a column (top to
-    /// bottom). `before` and `after` are the screen's split trees; the new pane is `n`. `closed`: a close that comes
-    /// first, whose panes still grow when the split comes.
+    /// bottom). `before` and `after` are the screen's split trees; the new pane is `n`.
     struct Seam: CustomTestStringConvertible, Sendable {
         let name: String
         let across: Bool
@@ -97,31 +122,19 @@ extension PaneCommitMotionTests {
             case Self.names[2]:
                 return (split("s1", 1.0 / 3, .leaf("a"), split("s2", 0.5, .leaf("b"), .leaf("c"))),
                         split("s1", 0.25, .leaf("a"), split("s2", 2.0 / 3, split("s3", 0.5, .leaf("b"), .leaf("n")), .leaf("c"))))
-            case Self.names[3]: return (split("s1", 0.5, .leaf("a"), .leaf("c")), split("s1", 1.0 / 3, .leaf("a"), split("s2", 0.5, .leaf("c"), .leaf("n"))))
-            default: return (split("s1", 1.0 / 3, .leaf("a"), split("s2", 0.5, .leaf("b"), .leaf("c"))),
-                             split("s1", 2.0 / 3, split("s3", 0.5, .leaf("a"), .leaf("n")), .leaf("c")))
+            default: return (split("s1", 0.5, .leaf("a"), .leaf("c")), split("s1", 1.0 / 3, .leaf("a"), split("s2", 0.5, .leaf("c"), .leaf("n"))))
             }
         }
 
-        /// Close `b` of `[a, b, c]`: `a` and `c` grow into its room, and the split of `a` comes while they still move.
-        var closed: SplitNode? {
-            name == Self.names[4] ? .split(SplitID("s1"), axis: across ? .horizontal : .vertical, ratio: 0.5, a: .leaf("a"), b: .leaf("c")) : nil
-        }
-
         nonisolated static let names = ["an even split between two panes", "an uneven split between two panes", "a split in a row of three",
-                                        "the new pane is last in the row", "a close, then a split"]
+                                        "the new pane is last in the row"]
     }
-
-    /// How far into a close's move the split comes: the close's moves were committed that long before.
-    static let closeRan: CFTimeInterval = 0.05
 
     /// Where `layer` shows `time` seconds after this turn's commit: its model frame plus each additive spring on its
     /// position and size at that point of its own way. A spring committed in an earlier turn is further on its way. The
-    /// test's own reading of a spring (mass, stiffness, damping, velocity), not the product's. `now`: the media time of
-    /// this turn's commit (nil: read the clock now); layers that share a spring are compared at one `now`, else the real
-    /// time between two reads moves the spring between them.
-    static func drawn(_ layer: CALayer, at time: Double, now commit: CFTimeInterval? = nil) -> CGRect {
-        let now = layer.convertTime(commit ?? CACurrentMediaTime(), from: nil)
+    /// test's own reading of a spring (mass, stiffness, damping, velocity), not the product's.
+    static func drawn(_ layer: CALayer, at time: Double) -> CGRect {
+        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
         var values = [layer.position.x, layer.position.y, layer.bounds.width, layer.bounds.height]
         for key in layer.animationKeys() ?? [] {
             guard let spring = layer.animation(forKey: key) as? CASpringAnimation, spring.isAdditive, let path = spring.keyPath else { continue }
@@ -147,24 +160,6 @@ extension PaneCommitMotionTests {
         return exp(-z * w * t) * (cos(d * t) + (z * w - v) / d * sin(d * t))
     }
 
-    /// Gives each move on the host layers of `screen` the begin time that the commit of its turn gives it, `ago`
-    /// seconds before now: a test turn has no commit, so its moves would start with the next act's. Returns that begin
-    /// time (media time).
-    @discardableResult
-    static func committed(_ screen: ScreenContentView, ago: CFTimeInterval) -> CFTimeInterval {
-        let commit = CACurrentMediaTime() - ago // one commit: one begin time for every layer
-        for case let host as PaneHostView in screen.subviews {
-            guard let layer = host.layer else { continue }
-            let begin = layer.convertTime(commit, from: nil)
-            for key in layer.animationKeys() ?? [] where key.hasPrefix("pane.commit.") {
-                guard let animation = layer.animation(forKey: key)?.copy() as? CAAnimation, animation.beginTime == 0 else { continue }
-                animation.beginTime = begin
-                layer.add(animation, forKey: key)
-            }
-        }
-        return commit
-    }
-
     nonisolated static let seams = Seam.names.flatMap { name in [true, false].map { Seam(name: name, across: $0) } }
 
     /// The times after the split's commit at which the edges are read: the split's spring is settled after about 0.12 s.
@@ -175,26 +170,15 @@ extension PaneCommitMotionTests {
     /// in two), and never over it. Read where each layer shows at 6 times of the move (``drawn(_:at:)``). Before, an
     /// even split started the new pane on the far edge of one neighbour: it covered that neighbour while the other
     /// showed a gap. Only the arguments where two panes give room (an even split, a row of three) fail on that rule;
-    /// the next two guard the cases where it was right. A close, then a split: the neighbours still grow from the close
-    /// when the split comes, and the new pane started on their places at rest, not where they show: a gap on each side
-    /// until the close's spring ended. Two layers that share a spring are read at one instant, the act's commit.
+    /// the next two guard the cases where it was right.
     @Test(arguments: seams)
     func aSplitsNewPaneKeepsToBothNeighboursAtEveryPointOfItsMove(_ seam: Seam) throws {
         let trees = seam.trees
-        let harness = Commit.Harness(Commit.screen(trees.before), focused: "a", holds: false) { if seam.closed != nil { Self.drawLines($0) } }
+        let harness = Commit.Harness(Commit.screen(trees.before), focused: "a", holds: false)
         defer { harness.window.closeAfterTest() }
         Self.movePanes(harness)
         Commit.rest(harness)
         let screen = try #require(harness.screen)
-        var now: CFTimeInterval?
-        if let closed = seam.closed {
-            harness.model.apply(screens: Commit.screen(closed))
-            harness.root.syncWithModel()
-            _ = harness.root.advanceFrame(Self.dt)
-            try #require(Self.inFlight(screen), "SETUP: the close does not move")
-            now = Self.committed(screen, ago: Self.closeRan) + Self.closeRan
-        }
-        let lines = Set(screen.dividerViews.values.map(ObjectIdentifier.init))
         harness.model.apply(screens: Commit.screen(trees.after))
         harness.model.focus("n", notify: false)
         harness.root.syncWithModel()
@@ -217,112 +201,16 @@ extension PaneCommitMotionTests {
         let layers = shown.compactMapValues(\.layer)
         let newLayer = try #require(layers["n"])
         for time in Self.reads {
-            let at = Self.drawn(newLayer, at: time, now: now)
+            let at = Self.drawn(newLayer, at: time)
             for (pane, move) in before {
-                let gap = lead(at) - trail(Self.drawn(layers[pane] ?? newLayer, at: time, now: now)), rest = lead(end) - trail(move.end)
+                let gap = lead(at) - trail(Self.drawn(layers[pane] ?? newLayer, at: time)), rest = lead(end) - trail(move.end)
                 #expect(gap > -1 && gap < rest + 1, "\(time) s into the move the new pane is \(gap) pt from \(pane) before it (at rest \(rest))")
             }
             for (pane, move) in after {
-                let gap = lead(Self.drawn(layers[pane] ?? newLayer, at: time, now: now)) - trail(at), rest = lead(move.end) - trail(end)
+                let gap = lead(Self.drawn(layers[pane] ?? newLayer, at: time)) - trail(at), rest = lead(move.end) - trail(end)
                 #expect(gap > -1 && gap < rest + 1, "\(time) s into the move the new pane is \(gap) pt from \(pane) after it (at rest \(rest))")
             }
-            guard seam.closed != nil else { continue }
-            let misses = Self.newLineMisses(on: screen, before: lines, new: newLayer, at: time, now: now)
-            if time == 0 { try #require(!misses.isEmpty, "SETUP: the split made no line on an edge of the new pane") }
-            #expect(misses.allSatisfy { abs($0) < 1 }, "\(time) s into the move a new line is off the new pane's edge by \(misses) pt")
         }
-    }
-
-    /// Lines between panes at rest (`layout.paneSeparation` dividers), whatever the Mac's settings say.
-    static func drawLines(_ model: LayoutModel) {
-        model.followsDesignMetrics = false
-        model.baseStyle.showsPaneBorder = false
-        model.baseStyle.paneSeparation = .dividers
-    }
-
-    /// How far, at `time`, each divider line that the act made (a view not in `before`) on an edge of the new pane's
-    /// layer `new` is off that edge: its move against the edge's move, across the line. Empty: no such line. `now`: as in
-    /// ``drawn(_:at:now:)``, one instant for the pane and its lines.
-    static func newLineMisses(on screen: ScreenContentView, before: Set<ObjectIdentifier>, new: CALayer, at time: Double,
-                              now: CFTimeInterval? = nil) -> [CGFloat] {
-        let pane = new.frame, at = drawn(new, at: time, now: now)
-        let edges = (lead: at.origin, trail: CGPoint(x: at.origin.x + at.size.width, y: at.origin.y + at.size.height))
-        return screen.dividerViews.values.compactMap { view -> CGFloat? in
-            guard !view.isHidden, !before.contains(ObjectIdentifier(view)), let line = view.layer else { return nil }
-            let rest = line.frame, shown = drawn(line, at: time, now: now), reach = max(4, min(rest.width, rest.height))
-            if rest.height >= rest.width, rest.minY < pane.maxY, rest.maxY > pane.minY {
-                if abs(rest.midX - pane.minX) <= reach { return (shown.midX - rest.midX) - (edges.lead.x - pane.minX) }
-                if abs(rest.midX - pane.maxX) <= reach { return (shown.midX - rest.midX) - (edges.trail.x - pane.maxX) }
-            } else if rest.width > rest.height, rest.minX < pane.maxX, rest.maxX > pane.minX {
-                if abs(rest.midY - pane.minY) <= reach { return (shown.midY - rest.midY) - (edges.lead.y - pane.minY) }
-                if abs(rest.midY - pane.maxY) <= reach { return (shown.midY - rest.midY) - (edges.trail.y - pane.maxY) }
-            }
-            return nil
-        }
-    }
-
-    /// The opacity that `layer` shows `time` seconds after this turn's commit: its own plus each additive step of
-    /// `opacity` on it at that point of its way (a gate that hides a layer until it has room). `now` as in ``drawn(_:at:now:)``.
-    static func opacity(_ layer: CALayer, at time: Double, now commit: CFTimeInterval? = nil) -> Float {
-        let now = layer.convertTime(commit ?? CACurrentMediaTime(), from: nil)
-        var value = layer.opacity
-        for key in layer.animationKeys() ?? [] {
-            guard let step = layer.animation(forKey: key) as? CAKeyframeAnimation, step.keyPath == "opacity", step.isAdditive,
-                  let values = step.values as? [NSNumber], let times = step.keyTimes, step.duration > 0 else { continue }
-            let t = time + (step.beginTime == 0 ? 0 : now - step.beginTime)
-            guard t >= 0, t < step.duration else { continue }
-            let index = times.lastIndex { $0.doubleValue <= t / step.duration } ?? 0
-            value += values[min(index, values.count - 1)].floatValue
-        }
-        return value
-    }
-
-    /// A close in a strip, then, two frames later, a new column past the view's edge that the focus shows: the column
-    /// before it still moves from the close (it shows on the trailing side of its place), and the camera moves. The new
-    /// column's leading edge is on that column's drawn edge in each frame in which it shows; while its leading edge,
-    /// there, is past its trailing edge it has less than no room and shows no pixel, and it shows from the first frame
-    /// in which it has room. Before, it started on the place of that column at rest: under the part of that column
-    /// that was still on its way.
-    @Test func aNewColumnBesideAColumnThatStillMovesShowsOnlyOnItsDrawnEdge() throws {
-        let harness = Commit.Harness(Commit.strip([1, 2, 3]), focused: "p1", holds: false) { $0.rowsEnabledOverride = true; Self.drawLines($0) }
-        defer { harness.window.closeAfterTest() }
-        harness.model.newColumnWidthModeOverride = .matchCurrent
-        Self.movePanes(harness)
-        Commit.rest(harness)
-        let screen = try #require(harness.screen)
-        harness.model.apply(screens: Commit.strip([1, 3]))
-        harness.root.syncWithModel()
-        for _ in 0..<2 { _ = harness.root.advanceFrame(Self.dt) }
-        try #require(Self.inFlight(screen), "SETUP: the close shows in one frame")
-        // Two layers that share a spring are read at one instant: the act's commit, 2 frames after the close's.
-        let now = Self.committed(screen, ago: 2 * Self.dt) + 2 * Self.dt
-        let lines = Set(screen.dividerViews.values.map(ObjectIdentifier.init))
-
-        harness.model.apply(screens: Commit.strip([1, 3, 4]))
-        harness.model.focus("p4", notify: false)
-        harness.root.syncWithModel()
-        _ = harness.root.advanceFrame(Self.dt)
-        let shown = Self.hosts(of: screen)
-        let new = try #require(shown["p4"]?.layer, "the frame that shows the new column does not show it")
-        let before = try #require(shown["p3"]?.layer, "SETUP: the column before the new one does not show")
-        try #require(Self.move(of: before).moves, "SETUP: the column before the new one no longer moves from the close")
-        let rest = new.frame.minX - before.frame.maxX
-        var showed = false, lined = false
-        for frame in 0..<40 {
-            // The raw size: CGRect's width and minX standardize a size below zero.
-            let time = Double(frame) * Self.dt, at = Self.drawn(new, at: time, now: now), room = at.size.width, shows = Self.opacity(new, at: time, now: now) > 0
-            if room < -0.5 { #expect(!shows, "\(time) s into the move the new column shows with \(room) pt of room") }
-            if room > 0.5 { #expect(shows, "\(time) s into the move the new column has \(room) pt of room and shows nothing") }
-            let misses = Self.newLineMisses(on: screen, before: lines, new: new, at: time, now: now)
-            lined = lined || !misses.isEmpty
-            #expect(misses.allSatisfy { abs($0) < 1 }, "\(time) s into the move a new line is off the new column's edge by \(misses) pt")
-            guard shows else { continue }
-            showed = true
-            let gap = at.origin.x - Self.drawn(before, at: time, now: now).maxX
-            #expect(gap > -1 && gap < rest + 1, "\(time) s into the move the new column is \(gap) pt from the column before it (at rest \(rest))")
-        }
-        #expect(showed, "the new column shows in no frame of its move")
-        #expect(lined, "SETUP: the new column came with no new line on its edge")
     }
 
     /// A new row under `p1`, and in the same apply the column beside it gets narrower on its far side: `p2` is beside

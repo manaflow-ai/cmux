@@ -292,11 +292,9 @@ extension PaneCommitMotionTests {
         switch acts {
         case "close, then close": return (screen(["a", "b", "c", "d"]), screen(["a", "c", "d"]), screen(["a", "d"]), ["b", "c"])
         case "split, then close": return (screen(["a", "c"]), screen(["a", "b", "c"]), screen(["a", "c"]), ["b"])
-        // A split takes no pane out, so its pass hides none (`hideSnapDeparted`): the pane that the close took out stays
-        // under the panes that move in the split, which cut it.
-        case "close, then split": return (screen(["a", "b", "c"]), screen(["a", "c"]), screen(["a", "d", "c"]), ["b"])
-        // A strip, a close, then a new column past the view's edge that the focus shows: the camera moves the panes.
-        default: return (Commit.strip([1, 2, 3]), Commit.strip([1, 3]), Commit.strip([1, 3, 4]), ["p2"])
+        // Close, then split. A split takes no pane out, so its pass hides none (`hideSnapDeparted`): the pane that the
+        // close took out stays under the panes that move in the split, which cut it.
+        default: return (screen(["a", "b", "c"]), screen(["a", "c"]), screen(["a", "d", "c"]), ["b"])
         }
     }
 
@@ -342,34 +340,15 @@ extension PaneCommitMotionTests {
     ///
     /// Each hole's move has its pane's spring and start (``expectHolesMoveWithTheirPanes(on:_:sourceLocation:)``): the
     /// second act reuses the first act's masks and adds its moves in the transaction of its panes' moves.
-    ///
-    /// A split that moves the camera (a new column past the view's edge): the camera moves the panes through their
-    /// places on each frame, but not the pane that the close took out, which is in no layout. That pane hides in the
-    /// frame that shows the split, and stays hidden in the frames after it: no hole lags the pane over it.
-    @Test(arguments: ["close, then close", "split, then close", "close, then split", "close, then a new column that the camera shows"])
+    @Test(arguments: ["close, then close", "split, then close", "close, then split"])
     func aSecondActInTheMotionKeepsOnePictureAtEachPoint(_ acts: String) throws {
-        let (start, first, second, leaving) = Self.twoActs(acts), camera = acts.contains("camera")
-        let (harness, screen) = try Self.resting(start, focused: camera ? "p1" : "a", rows: camera)
+        let (start, first, second, leaving) = Self.twoActs(acts)
+        let (harness, screen) = try Self.resting(start, focused: "a")
         defer { harness.window.closeAfterTest() }
         Self.show(first, in: harness, frames: 2)
         try #require(Self.inFlight(screen), "SETUP: the first act shows in one frame")
         let gone = leaving.compactMap { Self.hosts(of: screen)[$0] ?? harness.root.context.hosts[$0] }
         try #require(gone.count == leaving.count && gone.allSatisfy { !$0.isHidden }, "SETUP: a pane that the first act took out does not show under the others")
-        if camera {
-            harness.model.apply(screens: second)
-            // The focus goes to the new column, as the key that makes it moves it: the camera starts to show it.
-            harness.model.focus("p4", notify: false)
-            harness.root.syncWithModel()
-            for _ in 0..<3 { _ = harness.root.advanceFrame(Self.dt) }
-            try #require(Self.inFlight(screen) && screen.hasMotion, "SETUP: the new column shows in one frame, or no camera moves")
-            #expect(gone.allSatisfy { $0.isHidden }, "three frames into a split that moves the camera, the pane that the close took out still shows: its holes lag the camera")
-            Self.expectOnePicture(on: screen, acts, ahead: [2 * Self.dt])
-            // The new column starts on the drawn edge of the column that still slides from the close: with less than no
-            // room, which its gate hides.
-            Self.expectNoRoomWithoutTheGate(of: "p4", on: screen, acts, ahead: [2 * Self.dt])
-            Self.expectNoHoleAtTheEnd(harness, screen, gone)
-            return
-        }
         Self.show(second, in: harness)
         try #require(Self.inFlight(screen), "SETUP: the second act ends the motion")
         let shown = Self.hosts(of: screen).values

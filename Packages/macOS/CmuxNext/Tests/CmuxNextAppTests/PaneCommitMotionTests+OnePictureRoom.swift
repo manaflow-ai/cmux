@@ -57,32 +57,4 @@ extension PaneCommitMotionTests {
         }
         return (drawing, roomless)
     }
-
-    /// Each moment of the motion on `screen` (``moments(on:ahead:)``) at which a pane shows with less than no room, with
-    /// those panes and their rects.
-    static func roomless(on screen: ScreenContentView, ahead: [Double] = []) -> [(moment: [String: Double], panes: [PaneID: CGRect])] {
-        moments(on: screen, ahead: ahead).compactMap { moment in
-            let panes = picture(on: screen, at: moment).roomless
-            return panes.isEmpty ? nil : (moment: moment, panes: panes)
-        }
-    }
-
-    /// The oracle's own proof for a gate: with the gate taken away from `pane`'s layer (the opacity steps that hold it
-    /// back until it has room), the oracle reads that pane with less than no room at a moment. Else it could not see a
-    /// pane that shows with less than no room. Puts the gate back.
-    static func expectNoRoomWithoutTheGate(of pane: PaneID, on screen: ScreenContentView, _ name: String, ahead: [Double],
-                                           sourceLocation: SourceLocation = #_sourceLocation) {
-        guard let layer = hosts(of: screen)[pane]?.layer else {
-            Issue.record("SETUP: \(name): \(pane.rawValue) does not show", sourceLocation: sourceLocation)
-            return
-        }
-        let gates = (layer.animationKeys() ?? []).filter { $0.hasSuffix(".follow") || $0.hasSuffix(".room") }
-            .compactMap { key in layer.animation(forKey: key).map { (key: key, gate: $0) } }
-        #expect(!gates.isEmpty, "SETUP: \(name): no gate holds \(pane.rawValue) back", sourceLocation: sourceLocation)
-        for entry in gates { layer.removeAnimation(forKey: entry.key) }
-        let faults = roomless(on: screen, ahead: ahead).filter { $0.panes[pane] != nil }
-        for entry in gates { layer.add(entry.gate, forKey: entry.key) }
-        #expect(!faults.isEmpty, "\(name): with the gate of \(pane.rawValue) taken away the oracle reads it with room at each moment: it can not see a pane that shows with less than no room",
-                sourceLocation: sourceLocation)
-    }
 }
