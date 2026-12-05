@@ -148,16 +148,30 @@ for m in "${macs[@]}"; do
     sha=${p%%:*}; created=${p#*:}; [[ "$created" == "$p" ]] && created=
     cell="$out/$name/$sha"; mkdir -p "$cell"
     dev_file="$work/phone-device-$sha"
+    # A shipped build's dial takes only the flags its own commit has: the 2026-12-02 rollback to the 11-22 tree
+    # (#73277) shipped phones whose dial has no --device-file and no hold mode, and passing them failed every cell
+    # with "unknown argument" before any link was tried. Each flag is read from the binary itself.
+    dev_args=()
+    grep -qaF -- '--device-file' "$cache/dial-$sha" && dev_args=(--device-file "$dev_file")
+    can_hold=0
+    grep -qaF -- '--hold-seconds' "$cache/dial-$sha" && grep -qaF -- '--dead-after-ms' "$cache/dial-$sha" && can_hold=1
     fresh_token
     # pair + attach + stream: one dial per transport, the daemon channel, BYTES through echo.
     bash "$here/timeout.sh" 150 "$cache/dial-$sha" --base-url "$base" --token-file "$work/token" --team "$team" \
-      --mac "$mac_id" --device-file "$dev_file" --transport webrtc --transport wireguard --daemon --bytes "$bytes" \
+      --mac "$mac_id" ${dev_args[@]+"${dev_args[@]}"} --transport webrtc --transport wireguard --daemon --bytes "$bytes" \
       > "$cell/pair.out" 2> "$cell/pair.err" || echo "dial exit $?" >> "$cell/pair.err"
     [[ -s "$dev_file" ]] && devices+=("$(cat "$dev_file")")
+    restart_ms=0
+    if (( ! can_hold )); then
+      # No hold mode in this build: the reconnect leg is not applicable, and the Mac host is not restarted.
+      python3 -I -c 'import json,sys; json.dump(dict(zip(["api","api_version","mac","mac_sha","phone_sha","phone_created","transports","bytes","restart_epoch_ms","reconnect"], [sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5],sys.argv[6],["webrtc","wireguard"],int(sys.argv[7]),0,"n/a"])), open(sys.argv[8],"w"))' \
+        "$api_env" "$api_version" "$name" "$mac_sha" "$sha" "$created" "$bytes" "$cell/meta.json"
+      continue
+    fi
     # reconnect: hold the link, restart the Mac host 10 s in, expect a redial and an answered probe.
     fresh_token
     "$cache/dial-$sha" --base-url "$base" --token-file "$work/token" --team "$team" --mac "$mac_id" \
-      --device-file "$dev_file" --transport wireguard --hold-seconds "$hold" --probe-ms 250 --dead-after-ms 3000 \
+      ${dev_args[@]+"${dev_args[@]}"} --transport wireguard --hold-seconds "$hold" --probe-ms 250 --dead-after-ms 3000 \
       > "$cell/hold.out" 2> "$cell/hold.err" &
     dial_pid=$!
     for _ in $(seq 100); do grep -q '"event":"probe"' "$cell/hold.out" 2>/dev/null && break; sleep 0.2; done
