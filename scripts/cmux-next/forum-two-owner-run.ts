@@ -372,7 +372,7 @@ async function main(): Promise<number> {
       o.api.bearer = await bearer(o);
       let wakes = 0;
       o.exec = wakeOnPaused(directExec(o.api, o.machine!, journey), async () => {
-        await o.api.op("cloud.machine.start", { machine: o.machine }, `${nonce}-${o.label}-wake-${++wakes}`);
+        await o.api.startMachine(o.machine!, `${nonce}-${o.label}-wake-${++wakes}`);
         await waitRunning(o.api, o.machine!, 300_000);
       }, (l) => console.log(`${o.label}: ${l}`));
       return { value: null, detail: `${o.machine} running${retries.length ? ` after ${retries.length} create(s) lost to the provider` : ""}` };

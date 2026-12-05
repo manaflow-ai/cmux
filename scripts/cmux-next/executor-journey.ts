@@ -246,7 +246,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       let last: any = null;
       while (Date.now() - t0 < 300_000) {
         last = await api.read("cloud.machine.get", { machine: id }).catch(() => last);
-        if (last?.status === "paused" && reuse) await api.op("cloud.machine.start", { machine: id }, `exj-${tag}-wake`);
+        if (last?.status === "paused" && reuse) await api.startMachine(id, `exj-${tag}-wake`);
         if (last?.status === "running" && last?.host) return { value: last, detail: `host ${last.host}` };
         if (last?.status === "failed") throw new Error(`machine failed: ${machineFailure(last)}`);
         await sleep(1000);
