@@ -36,10 +36,13 @@ diff --git a/Tests/CmuxAgentCursorTests/GlidePlanAnimationTests.swift b/Tests/Cm
 index 04d94bc1a129..48c4f9646c8c 100644
 --- a/Tests/CmuxAgentCursorTests/GlidePlanAnimationTests.swift
 +++ b/Tests/CmuxAgentCursorTests/GlidePlanAnimationTests.swift
-@@ -30,3 +30,15 @@ import Testing
+@@ -30,3 +30,18 @@ import Testing
      }
  }
  #endif
++
++import Testing
++@testable import CmuxAgentCursor
 +
 +@Suite struct CodexGlideTests {
 +    @Test func straightNoOvershootAndSettlesFast() {
