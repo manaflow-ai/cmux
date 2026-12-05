@@ -263,6 +263,37 @@ function useHighlight(range: Range | undefined) {
   }, [range]);
 }
 
+/** A marker's comment on hover: centred on the marker at its own width, measured before it paints. */
+function CommentPreview({
+  marker,
+  width,
+  comment,
+}: {
+  marker: { x: number; y: number };
+  width: number;
+  comment: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const own = ref.current?.offsetWidth;
+    if (own !== undefined && own !== shown) setShown(own);
+  }, [comment, width, shown]);
+  return (
+    <Surface
+      ref={ref}
+      role="tooltip"
+      className="cv-annotation-preview"
+      style={{
+        ...previewPlacement(marker, width, EDITOR_WIDTH, shown ?? 0),
+        visibility: shown === undefined ? "hidden" : undefined,
+      }}
+    >
+      {comment}
+    </Surface>
+  );
+}
+
 export function AnnotationOverlay<A extends OverlayAnnotation, C extends OverlayCandidate>({
   doc = document,
   enabled,
@@ -371,15 +402,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
               const marker = placed.find((item) => item.id === hovered);
               const comment = annotations.find((item) => item.id === hovered)?.annotation;
               if (!marker || !comment) return null;
-              return (
-                <Surface
-                  role="tooltip"
-                  className="cv-annotation-preview"
-                  style={previewPlacement(marker, width, EDITOR_WIDTH)}
-                >
-                  {comment}
-                </Surface>
-              );
+              return <CommentPreview key={marker.id} marker={marker} width={width} comment={comment} />;
             })()
           : null}
       </div>

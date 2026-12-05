@@ -43,17 +43,18 @@ describe("spreadMarkers", () => {
 });
 
 describe("previewPlacement", () => {
-  test("a marker in the right half: the preview's right edge on the marker's, above it", () => {
-    // A pin at the page's right edge: a short comment stays beside it, not one editor width to its left.
-    expect(previewPlacement({ x: 700, y: 200 }, 800, 294)).toEqual({ right: 87.5, top: 149.5, maxWidth: 294 });
+  test("centred on its marker at its own width, 12 px above it", () => {
+    // A 120 px comment on a pin at x 400: from 340 to 460, its bottom 12 px over the pin's top.
+    expect(previewPlacement({ x: 400, y: 200 }, 800, 294, 120)).toEqual({ left: 340, top: 143.5, maxWidth: 294 });
   });
 
-  test("a marker in the left half: the preview's left edge on the marker's", () => {
-    expect(previewPlacement({ x: 40, y: 200 }, 800, 294)).toEqual({ left: 27.5, top: 149.5, maxWidth: 294 });
+  test("a pin at an edge: the preview moves in only as far as the edge needs", () => {
+    expect(previewPlacement({ x: 790, y: 200 }, 800, 294, 120)).toEqual({ left: 664, top: 143.5, maxWidth: 294 });
+    expect(previewPlacement({ x: 10, y: 200 }, 800, 294, 120).left).toBe(16);
   });
 
-  test("at the page's top the preview goes below the marker, and it never passes an edge", () => {
-    expect(previewPlacement({ x: 795, y: 20 }, 800, 294)).toEqual({ right: 16, top: 38.5, maxWidth: 294 });
-    expect(previewPlacement({ x: 100, y: 200 }, 200, 294).maxWidth).toBe(168);
+  test("at the page's top it goes below the pin; a long comment takes at most the editor's width", () => {
+    expect(previewPlacement({ x: 400, y: 20 }, 800, 294, 600)).toEqual({ left: 253, top: 44.5, maxWidth: 294 });
+    expect(previewPlacement({ x: 100, y: 200 }, 200, 294, 50).maxWidth).toBe(168);
   });
 });
