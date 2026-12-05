@@ -114,6 +114,7 @@ export type ChipHostFixture = {
     outsideRoots?: "confirm" | "text" | "open";
     remoteImages?: "click" | "never" | "always";
     clickFreeImageHosts?: string[];
+    clickFreeMediaSources?: string[];
   };
   images?: Record<string, string | null>;
   media?: Record<string, string>;

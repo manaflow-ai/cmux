@@ -243,10 +243,132 @@ struct AgentPaneMediaNoAutoActionTests {
         #expect(pane.images.all.isEmpty, "\(pane.images.all)")
         // `auto` is a boolean or absent; anything else breaks the contract.
         #expect(AgentPaneReplyRequest(method: "image.load", params: ["src": "https://raw.githubusercontent.com/a.png", "auto": "yes"]) == nil)
-        // A web video from GitHub is unchanged: it still waits for a click.
-        let video = await Self.ask(pane, "media.load", ["src": "https://raw.githubusercontent.com/o/r/main/\(UUID().uuidString).mp4"])
-        #expect(Self.errorCode(video) == AgentPaneReplyError.gestureRequired.rawValue)
-        #expect(pane.media.all.isEmpty)
+    }
+
+    // MARK: Web video in a chat (Lawrence, 2026-12-04: "can we handle videos better")
+
+    /// A PR's clip on raw.githubusercontent.com and a GitHub user attachment play in the chat with no
+    /// click: the page asks with `auto`, the host fetches each held to GitHub's hosts and the smaller
+    /// automatic cap, and a click the person made for something else stays theirs.
+    @Test func aPRClipAndAGitHubAttachmentLoadWithNoClickHeldToGitHubAndSpendNoGesture() async throws {
+        let pane = try Self.pane()
+        let clip = "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74162/\(UUID().uuidString).mp4"
+        let attachment = "https://github.com/user-attachments/assets/\(UUID().uuidString.lowercased())"
+        pane.model.transport.gestures.record(click: true)
+        for source in [clip, attachment] {
+            let reply = await Self.ask(pane, "media.load", ["src": source, "auto": true])
+            #expect(Self.src(reply)?.hasPrefix("cmux-agent://pane/__media/") == true, "\(source): \(reply)")
+        }
+        #expect(pane.media.all == [URL(string: clip)!, URL(string: attachment)!])
+        #expect(pane.media.hosts == [["raw.githubusercontent.com"], AgentPaneSafeFetch.clickFreeMediaHops(attachment)])
+        #expect(AgentPaneSafeFetch.clickFreeMediaHops(attachment)?.contains("github-production-user-asset-6210df.s3.amazonaws.com") == true)
+        #expect(pane.model.transport.gestures.consume(), "a click-free video spent the pending click")
+        // The page learns the sources from the policy.
+        let inspect = await Self.ask(pane, "link.inspect", ["paths": [String](), "urls": [String]()])
+        let policy = (inspect["value"] as? [String: Any])?["policy"] as? [String: Any]
+        #expect(policy?["clickFreeMediaSources"] as? [String] == [
+            "https://raw.githubusercontent.com/", "https://github.com/user-attachments/assets/",
+        ])
+        // `auto` is a boolean or absent.
+        #expect(AgentPaneReplyRequest(method: "media.load", params: ["src": clip, "auto": "yes"]) == nil)
+        #expect(AgentPaneReplyRequest(method: "media.load", params: ["src": clip, "auto": true]) == .loadMedia(clip, auto: true))
+        #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
+    }
+
+    /// Any other site, a lookalike, another github.com path or an odd spelling makes no request
+    /// until the person's click, and an automatic ask spends no click; the click then fetches it
+    /// with no host limit.
+    @Test func aVideoFromAnyOtherSiteOrALookalikeIsNotFetchedUntilAClick() async throws {
+        let pane = try Self.pane()
+        let sources = [
+            Self.web("mp4"),
+            // github.com stays behind the click: a release asset's download count shows its owner each fetch.
+            "https://github.com/attacker/repo/releases/download/v1/clip.mp4",
+            "https://github.com/user-attachments/assets/../../attacker/repo/releases/download/v1/a.mp4",
+            "https://github.com/user-attachments/assets/%2e%2e%2fattacker",
+            "https://github.com/user-attachments/assets/0f4c8a2e-1b7d-4e5a-9c3f-2d6b8e1a7c90?download=1",
+            "https://github.com/user-attachments/assets/0f4c8a2e-1b7d-4e5a-9c3f-2d6b8e1a7c90#x",
+            "https://github.com/user-attachments/assets/", "https://GITHUB.com/user-attachments/assets/0f4c8a2e1b7d",
+            "https://raw.githubusercontent.com.evil.example/a.mp4", "https://evilraw.githubusercontent.com/a.mp4",
+            "https://raw.githubusercontent.com:8443/a.mp4", "https://raw.githubusercontent.com:443/a.mp4",
+            "https://RAW.githubusercontent.com/a.mp4", "https://raw.githubusercontent.com/",
+            "https://objects.githubusercontent.com/a.mp4", "https://media.githubusercontent.com/media/o/r/main/a.mp4",
+            "https://evil.example/raw.githubusercontent.com/a.mp4", "https://evil.example/?u=https://raw.githubusercontent.com/a.mp4",
+        ]
+        for source in sources {
+            pane.model.transport.gestures.record(click: true)
+            let auto = await Self.ask(pane, "media.load", ["src": source, "auto": true])
+            #expect(Self.errorCode(auto) != nil, "\(source): \(auto)")
+            #expect(pane.media.all.isEmpty, "\(source) was fetched with no click")
+            #expect(pane.model.transport.gestures.consume(), "\(source) spent the pending click")
+            #expect(AgentPaneSafeFetch.clickFreeMediaHops(source) == nil, "\(source)")
+        }
+        let clicked = await Self.ask(pane, "media.load", ["src": sources[0]], click: true)
+        #expect(Self.src(clicked)?.hasPrefix("cmux-agent://pane/__media/") == true, "\(clicked)")
+        #expect(pane.media.all == [URL(string: sources[0])!])
+        #expect(pane.media.hosts == [nil])
+        #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
+    }
+
+    /// Under `never` a PR clip is refused even with `auto`; under `always` any site loads by itself,
+    /// not held to GitHub.
+    @Test func underNeverAPRClipIsRefusedAndUnderAlwaysAnySiteLoads() async throws {
+        let clip = "https://raw.githubusercontent.com/o/r/main/\(UUID().uuidString).mp4"
+        let never = try Self.pane(setting: AgentPaneReplySetting(outsideRoots: .open, remoteImages: .never))
+        #expect(Self.errorCode(await Self.ask(never, "media.load", ["src": clip, "auto": true])) == AgentPaneReplyError.mediaRefused.rawValue)
+        #expect(never.media.all.isEmpty)
+        let always = try Self.pane(setting: AgentPaneReplySetting(outsideRoots: .open, remoteImages: .always))
+        let other = Self.web("mp4")
+        #expect(Self.src(await Self.ask(always, "media.load", ["src": other, "auto": true])) != nil)
+        #expect(always.media.hosts == [nil])
+    }
+
+    /// A load with no click is capped at ``AgentPaneSafeFetch/maximumAutoMediaBytes`` (a larger file
+    /// waits for Load), held to its hosts; a click's fetch keeps the full media cap.
+    @Test func aClickFreeMediaFetchIsCappedBelowAClicksAndNeverLeavesItsHosts() async throws {
+        #expect(AgentPaneSafeFetch.media.withinMaximumBytes == AgentPaneSafeFetch.maximumAutoMediaBytes)
+        #expect(AgentPaneSafeFetch.maximumAutoMediaBytes < AgentPaneSafeFetch.maximumMediaBytes)
+        let transport = Hops()
+        var fetch = AgentPaneSafeFetch.media
+        fetch.guarded.resolver = PublicResolver()
+        fetch.guarded.transport = transport
+        fetch.withinMaximumBytes = 2
+        let url = URL(string: "https://raw.githubusercontent.com/o/r/main/big.mp4")!
+        #expect(await fetch.fetch(url, within: ["raw.githubusercontent.com"]) == .failure(.imageTooLarge))
+        #expect(await fetch.fetch(url) == .success(Data("png".utf8)))
+        // A user attachment's redirect to GitHub's asset store is followed; one off the list is not.
+        let attachment = "https://github.com/user-attachments/assets/0f4c8a2e-1b7d-4e5a-9c3f-2d6b8e1a7c90"
+        let hops = try #require(AgentPaneSafeFetch.clickFreeMediaHops(attachment))
+        fetch.withinMaximumBytes = nil
+        transport.redirects = [
+            "github.com/user-attachments/assets/0f4c8a2e-1b7d-4e5a-9c3f-2d6b8e1a7c90":
+                "https://github-production-user-asset-6210df.s3.amazonaws.com/1/a.mp4?X-Amz-Signature=x",
+        ]
+        #expect(await fetch.fetch(URL(string: attachment)!, within: hops) == .success(Data("png".utf8)))
+        transport.redirects = ["github.com/user-attachments/assets/0f4c8a2e-1b7d-4e5a-9c3f-2d6b8e1a7c90": "https://tracker.example/a.mp4"]
+        #expect(await fetch.fetch(URL(string: attachment)!, within: hops) == .failure(.imageRefused))
+        #expect(!transport.hosts.contains("tracker.example"))
+    }
+
+    /// A screen recording on the Desktop (or in /tmp) named in a chat is placed as `media.load`
+    /// reads it, with the image roots, so it plays inline as a screenshot there shows; before, it
+    /// was `outside` and the page never asked for it.
+    @Test func aRecordingOnTheDesktopNamedInAChatIsPlacedWhereItPlays() async throws {
+        let pane = try Self.pane()
+        let home = pane.project.deletingLastPathComponent().appendingPathComponent("home", isDirectory: true)
+        let desktop = home.appendingPathComponent("Desktop", isDirectory: true)
+        try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
+        pane.model.replyLinks.home = home.path
+        let clip = desktop.appendingPathComponent("CleanShot 2026-12-04 at 4.48.49 PM.mp4")
+        try Self.mp4.write(to: clip)
+        let notes = desktop.appendingPathComponent("notes.txt")
+        try Data("x".utf8).write(to: notes)
+        let reply = await Self.ask(pane, "link.inspect", ["paths": [clip.path, notes.path], "urls": [String]()])
+        let paths = ((reply["value"] as? [String: Any])?["paths"] as? [String: Any]) ?? [:]
+        let places = paths.compactMapValues { ($0 as? [String: Any])?["place"] as? String }
+        // A video is a root by the image roots; any other file there stays outside.
+        #expect(places == [clip.path: "root", notes.path: "outside"], "\(places)")
+        #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
     }
 
     @Test func underNeverAPRMediaImageIsRefusedAndUnderAlwaysItIsNotHeldToItsSite() async throws {

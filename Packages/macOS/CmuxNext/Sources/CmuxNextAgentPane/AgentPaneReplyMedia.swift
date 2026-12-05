@@ -153,9 +153,12 @@ final class AgentPaneMediaGrants {
 
 extension AgentPaneModel {
     /// A video or audio file inside the roots (a video also in an attachment's read-only scope), of
-    /// any size, as a URL the pane plays. Web media is refused (the pane fetches nothing itself).
-    func loadReplyMedia(_ src: String) async -> [String: Any] {
-        if let url = URL(string: src), let scheme = url.scheme?.lowercased(), scheme != "file" { return await loadWebMedia(url) }
+    /// any size, as a URL the pane plays; or web media, fetched by the host (``loadWebMedia(_:src:auto:)``).
+    /// `auto` is the page's load without a click (web media only).
+    func loadReplyMedia(_ src: String, auto: Bool = false) async -> [String: Any] {
+        if let url = URL(string: src), let scheme = url.scheme?.lowercased(), scheme != "file" {
+            return await loadWebMedia(url, src: src, auto: auto)
+        }
         // A chat on another machine never reads this Mac's disk (cx-k21v): its agent names paths
         // there, and a path here with the same spelling is not its file. Its video (one its agent
         // named, or a composer chip's upload there) streams from that machine instead.
@@ -210,17 +213,30 @@ extension AgentPaneModel {
         AgentPaneReply.success(["src": AgentPaneMediaGrants.src(src, on: mediaOrigin)])
     }
 
-    /// An https video or audio link, fetched under the reply image setting and network rules
-    /// (after a click unless `agentPane.images.remote` is `always`); a link already fetched plays
-    /// its copy again.
-    private func loadWebMedia(_ url: URL) async -> [String: Any] {
+    /// An https video or audio link, fetched under the reply image setting and network rules; a
+    /// link already fetched plays its copy again. Under `click` (the default) a click's load
+    /// (`auto` false, a pending gesture, which it spends) fetches any public site up to
+    /// ``AgentPaneSafeFetch/maximumMediaBytes``; a click-free source
+    /// (``AgentPaneSafeFetch/clickFreeMediaHops(_:)``) loads with no click, held to its hosts and
+    /// to ``AgentPaneSafeFetch/maximumAutoMediaBytes``, spending no gesture; anything else waits
+    /// for a click. `always` fetches any site; `never` none.
+    private func loadWebMedia(_ url: URL, src: String, auto: Bool) async -> [String: Any] {
         guard url.scheme?.lowercased() == "https", AgentPaneSafeFetch.isFetchable(url) else { return Self.replyFailure(.mediaRefused) }
         let grants = AgentPaneMediaGrants.shared
         let setting = replyLinks.settings().remoteImages
         if setting == .never { return Self.replyFailure(.mediaRefused) }
         if let known = grants.fetched(url) { return mediaReply(known) }
-        if setting == .click, !transport.gestures.consume() { return Self.replyFailure(.gestureRequired) }
-        switch await replyLinks.mediaFetcher.fetch(url) {
+        var hops: Set<String>?
+        if setting == .click, auto || !transport.gestures.consume() {
+            guard let free = AgentPaneSafeFetch.clickFreeMediaHops(src) else { return Self.replyFailure(.gestureRequired) }
+            hops = free
+        }
+        let fetched = if let hops {
+            await replyLinks.mediaFetcher.fetch(url, within: hops)
+        } else {
+            await replyLinks.mediaFetcher.fetch(url)
+        }
+        switch fetched {
         case .failure(let error):
             return Self.replyFailure(error)
         case .success(let data):

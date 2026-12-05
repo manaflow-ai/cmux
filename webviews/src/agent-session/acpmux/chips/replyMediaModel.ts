@@ -1,6 +1,7 @@
 import { callChipHost } from "./host";
 import { isDeniedPath, linkPath } from "./paths";
 import { mediaKind } from "./mediaKind";
+import type { ReplyPolicy } from "./linkStore";
 
 export { mediaKind } from "./mediaKind";
 
@@ -20,6 +21,16 @@ export function isRemoteMedia(src: string): boolean {
   const url = webURL(src);
   if (!url) return false;
   return (url.hostname === "github.com" && ATTACHMENT.test(url.pathname)) || mediaKind(url.pathname) !== undefined;
+}
+
+/// Whether web media at `src` loads without a click under `click`: it starts with one of the
+/// prefixes the host named (`clickFreeMediaSources`). The host makes its own, stricter test on the
+/// same string (AgentPaneSafeFetch.clickFreeMediaHops) and declines a load it does not pass, which
+/// the page then shows as Load, never as a failure.
+export function loadsMediaWithoutClick(src: string, policy: ReplyPolicy): boolean {
+  const sources = policy.clickFreeMediaSources;
+  if (policy.remoteImages !== "click" || !Array.isArray(sources)) return false;
+  return sources.some((prefix) => typeof prefix === "string" && prefix.startsWith("https://") && src.startsWith(prefix));
 }
 
 /// The host request that opens `source` in a tab, as a link to it would open: a web video
@@ -52,11 +63,14 @@ export function formatDuration(seconds: number): string | undefined {
 /// another chat (a remote one names its own machine's), and only the host knows which chat the pane
 /// shows now. The host hands the same file the same URL, so asking again costs one round trip. A web
 /// link names the same media in every chat, so its copy is kept (`webGranted`).
-export async function loadPlayableMedia(source: string): Promise<string | undefined> {
+/// `auto`: a web load the page starts without a click (a click-free source, or `images.remote =
+/// always`); the host then spends no click the person made for something else, and declines a
+/// source it does not load by itself.
+export async function loadPlayableMedia(source: string, auto = false): Promise<string | undefined> {
   const web = webURL(source) !== undefined;
   const known = web ? webGranted.get(source) : undefined;
   if (known) return known;
-  const reply = await callChipHost("media.load", { src: source });
+  const reply = await callChipHost("media.load", web && auto ? { src: source, auto: true } : { src: source });
   const url = (reply as { src?: unknown } | undefined)?.src;
   // The gallery's fixture answers a data URL; the page's CSP plays only its own media URLs, on the
   // pane's own host or the shared page host (`cmux-page://cmux.agent/__media/`).

@@ -3513,8 +3513,11 @@ export default agentPaneEntry({
       ]),
     },
     "web-video": {
-      note: "A GitHub attachment alone on its line: with images.remote = click (the default) it shows its site and Load video.",
-      chipHost: { media: { [WEB_VIDEO]: `data:video/mp4;base64,${LOGIN_TESTS_MP4}` } },
+      note: "A GitHub attachment alone on its line: a click-free source (AgentPaneSafeFetch.clickFreeMediaSources), so under images.remote = click (the default) it plays inline at once, its poster frame first.",
+      chipHost: {
+        policy: { clickFreeMediaSources: ["https://raw.githubusercontent.com/", "https://github.com/user-attachments/assets/"] },
+        media: { [WEB_VIDEO]: `data:video/mp4;base64,${LOGIN_TESTS_MP4}` },
+      },
       snapshot: chat([
         user("Did the PR's recording show the login tests passing?", 3),
         assistant(WEB_VIDEO_REPLY, 2.9),
