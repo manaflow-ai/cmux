@@ -53,6 +53,7 @@ pub mod site_data;
 pub mod size_release;
 pub mod surface;
 pub mod traffic;
+pub mod workspaces_trim;
 
 mod side_completion;
 mod workspace_cache;

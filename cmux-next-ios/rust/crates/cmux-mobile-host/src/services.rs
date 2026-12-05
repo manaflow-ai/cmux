@@ -686,6 +686,12 @@ async fn splice(
     let claims = terminal_folders.is_some();
     let _active = claims.then(crate::size_release::ActiveSplice::begin);
     let pending = Arc::new(crate::size_release::PendingReleases::default());
+    // The daemon lane: the phone's `list-workspaces` answers lose their null members, and one
+    // the phone asked again for is not queued twice (workspaces_trim.rs).
+    let workspaces_trim = matches!(policy, LinePolicy::Daemon(_))
+        .then(|| Arc::new(crate::workspaces_trim::WorkspacesTrim::default()));
+    let trim_workspaces = workspaces_trim.clone();
+    let supersede_workspaces = workspaces_trim.clone();
 
     let side_completion = Arc::new(crate::side_completion::SideCompletion::default());
     // Clear pending mutation authority before the service closes, even if its
@@ -712,6 +718,10 @@ async fn splice(
                     }
                     let line = completed.answer(line);
                     let Some(line) = reply_policy.reply(line) else { continue };
+                    let line = match &trim_workspaces {
+                        Some(trim) => trim.reply(line),
+                        None => line,
+                    };
                     let Some(line) = exposed_daemon_line(line, daemon_exposure.as_ref()) else { continue };
                     if daemon_lines.send(line).await.is_err() {
                         return;
@@ -853,6 +863,11 @@ async fn splice(
                 if let Some(canonical) = canonical {
                     line = canonical;
                 }
+                if let Some(trim) = &workspaces_trim
+                    && !matches!(verdict, Verdict::Refuse(_))
+                {
+                    trim.observe_request(&line);
+                }
                 // A reply to a terminal notification is answered locally. Keep it
                 // in the input task so it cannot be confused with an ordinary rewrite.
                 if matches!(verdict, Verdict::Forward)
@@ -937,6 +952,10 @@ async fn splice(
         tokio::select! {
             line = lines_rx.recv() => match line {
                 Some(line) => {
+                    // An answer the phone has since asked for again, and gave up on (workspaces_trim.rs).
+                    if supersede_workspaces.as_ref().is_some_and(|trim| trim.superseded(&line)) {
+                        continue;
+                    }
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
                     if sender.send(Bytes::from(line)).await.is_err() {
                         // The phone is gone (its close frame, a removed phone). Its
@@ -966,6 +985,9 @@ async fn splice(
                 // The phone closed or broke policy; drain what the daemon
                 // already answered, briefly, then end.
                 while let Ok(Some(line)) = tokio::time::timeout(std::time::Duration::from_millis(200), lines_rx.recv()).await {
+                    if supersede_workspaces.as_ref().is_some_and(|trim| trim.superseded(&line)) {
+                        continue;
+                    }
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
                         let _ = sender.send(Bytes::from(line)).await;
                     }
@@ -974,6 +996,9 @@ async fn splice(
             }
             _ = &mut from_daemon => {
                 while let Ok(line) = lines_rx.try_recv() {
+                    if supersede_workspaces.as_ref().is_some_and(|trim| trim.superseded(&line)) {
+                        continue;
+                    }
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
                         let _ = sender.send(Bytes::from(line)).await;
                     }
