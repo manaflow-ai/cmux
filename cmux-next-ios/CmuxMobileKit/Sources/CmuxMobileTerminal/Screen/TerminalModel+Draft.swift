@@ -48,9 +48,9 @@ extension TerminalModel {
     public func adoptComposer(from previous: TerminalModel) {
         if composerText.isEmpty {
             if !previous.composerText.isEmpty {
-                composerText = previous.composerText
+                putBackComposerText(previous.composerText)
             } else if let held = previous.heldComposerSend {
-                composerText = held.text
+                putBackComposerText(held.text)
                 composerNotice = TerminalConnectionState.inputNotSentNotice
             }
         }
@@ -60,7 +60,7 @@ extension TerminalModel {
     /// A cold start (or a host built with nothing before it): the tab's draft from disk.
     public func restoreDraft(_ text: String?) {
         guard composerText.isEmpty, let text, !text.isEmpty else { return }
-        composerText = text
+        putBackComposerText(text)
     }
 }
 #endif
