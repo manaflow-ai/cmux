@@ -44,13 +44,26 @@ public enum LayoutSizingBatch {
         }
     }
 
+    /// Pending split-sizing overrides in `pane`'s own split tree (never touches live pointer drags or other columns/rows).
+    static func pendingSplitSizingSplits(containing pane: PaneID, in model: LayoutModel) -> Set<SplitID> {
+        guard let layout = model.daemonScreens.first(where: { $0.layout.contains(pane) })?.layout else { return [] }
+        let tree: SplitNode? = switch layout {
+        case let .splits(root): root
+        case let .columns(columns): columns.first { $0.root.contains(pane) }?.tree(containing: pane)
+        }
+        guard let tree else { return [] }
+        return Set(model.splitOverrides.compactMap { split, override in
+            override.kind == .pendingSplitSizing && tree.ratio(of: split) != nil ? split : nil
+        })
+    }
+
     static func handOffClose(_ pane: PaneID, existing: PaneCloseHold, in model: LayoutModel) -> PendingPaneClose {
         let close = PendingPaneClose(pane: pane, successor: nil, transaction: .make())
         model.paneCloses[pane]?.transaction = close.transaction
         model.paneCloses[pane]?.settled = false
         model.paneCloses[pane]?.handedOff = false
         model.closeFocus.rekeyClosed(from: existing.transaction, to: close)
-        model.supersedeSentRatios(existing.splits)
+        model.supersedeSentRatios(existing.splits.union(pendingSplitSizingSplits(containing: pane, in: model)))
         model.supersedeSentWidths(existing.columns)
         model.showOverlaid()
         return close

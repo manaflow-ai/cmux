@@ -6,6 +6,24 @@ import Testing
 @testable import CmuxNextDaemonService
 @testable import CmuxNextLayout
 
+extension LayoutIntent {
+    var endedRatioChanges: [(CmuxNextLayout.SplitID, Double)] {
+        switch self {
+        case let .setSplitRatio(split, ratio, _, .ended): [(split, ratio)]
+        case let .setLayoutSizes(values, _): values.compactMap { if case let .ratio(s, r) = $0 { (s, r) } else { nil } }
+        default: []
+        }
+    }
+
+    var endedWidthChanges: [(CmuxNextLayout.ColumnID, Double)] {
+        switch self {
+        case let .setColumnWidth(column, _, width, _, .ended): [(column, width)]
+        case let .setLayoutSizes(values, _): values.compactMap { if case let .width(c, _, w) = $0 { (c, w) } else { nil } }
+        default: []
+        }
+    }
+}
+
 /// Client-side state-machine regression suite for split/close equalization races,
 /// legacy sizing batching, instant browser-split cancel wakeup, and zoomed covered-pane eviction
 /// (`CMUX-2278` / `CMUX-2281`).

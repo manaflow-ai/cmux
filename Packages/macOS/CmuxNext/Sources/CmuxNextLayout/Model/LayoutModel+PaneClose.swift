@@ -38,7 +38,7 @@ extension LayoutModel {
         // The sizes this close leaves supersede sent sizes the daemon has not acknowledged yet for the
         // same splits and columns (an earlier close's flush): those apply after the closes in `overlaid`
         // and would hold the chain at the older sizes until their reply. Rust names them under the sizing.
-        supersedeSentRatios(affectedSplits)
+        supersedeSentRatios(affectedSplits.union(LayoutSizingBatch.pendingSplitSizingSplits(containing: pane, in: self)))
         supersedeSentWidths(affectedColumns)
         showOverlaid()
         if focusedPane == pane, let successor = close.successor { focus(successor, notify: false) }

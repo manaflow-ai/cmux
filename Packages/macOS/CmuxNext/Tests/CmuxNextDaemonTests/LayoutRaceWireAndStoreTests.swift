@@ -128,6 +128,7 @@ struct LayoutRaceWireAndStoreTests {
         {
           "event": "layout-changed",
           "screen": 2,
+          "active_pane": 10,
           "layout_revision": 43,
           "layout": {"type": "leaf", "pane": 10}
         }
@@ -139,7 +140,8 @@ struct LayoutRaceWireAndStoreTests {
         }
         #expect(screenID == ScreenID(rawValue: 2))
         #expect(delta.layoutRevision == 43)
-        _ = store.apply(batch: [DaemonEventEnvelope(sequence: 1, event: event)])
+        let followup = store.apply(batch: [DaemonEventEnvelope(sequence: 1, event: event)])
+        #expect(followup == .none)
         #expect(screen.layoutRevision == 43)
     }
 
