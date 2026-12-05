@@ -2622,6 +2622,9 @@ export function NewTabScreen(props: Props) {
   const folderStrip = (
     <div className="nt-location" data-project-pending={projectPending || undefined} onPointerDownCapture={touch}>
       <ComposerContext
+        // As the chat composer says it (Composer.tsx): without it the New Tab page's strip never listed Cloud v2's
+        // machines under Add project ("None yet") and never read their list for a Cloud draft.
+        cloudV2={cloudV2On(snapshot.catalog)}
         summary={{
           ...chipSnapshot.summary,
           sessionId: chipSnapshot.summary?.sessionId ?? "",
