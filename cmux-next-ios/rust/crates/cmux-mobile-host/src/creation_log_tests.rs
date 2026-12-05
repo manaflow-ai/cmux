@@ -95,6 +95,17 @@ fn a_reason_is_one_bounded_line() {
 }
 
 #[test]
+fn a_reason_carries_no_control_characters_into_the_log() {
+    // A reason is written with Display (tracing's `%`): an escape or a tab would reach the log raw.
+    let record = refused(
+        br#"{"cmd":"create-workspace"}"#,
+        crate::policy::error_line(None, "forbidden", "bad\u{1b}[31mred\tand\u{7}bell").as_bytes(),
+    );
+    assert!(!record.reason.chars().any(char::is_control), "{:?}", record.reason);
+    assert!(record.reason.contains("bad [31mred and bell"));
+}
+
+#[test]
 fn every_refusal_hostd_answers_is_written_to_its_log() {
     let request = br#"{"id":"m3","cmd":"create-workspace","name":"secret-project","cwd":"/etc"}"#;
     let answer = crate::policy::error_line(

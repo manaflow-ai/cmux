@@ -123,6 +123,12 @@ public struct WorkspacesList: View {
     /// A remembered Mac that is no longer listed reads as All Macs.
     var scope: MacScope { MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs) }
     private var scopedMac: MacDevice? { scope.macID.flatMap { id in macs.first { $0.id == id } } }
+    /// An offline Mac this phone can start cmux on (its standby helper is connected), the picked Mac first.
+    private var startableMac: MacDevice? {
+        guard store.startMac != nil else { return nil }
+        let offline = macs.filter { !$0.isOnline && store.macStarts.phase($0.id) != .unavailable }
+        return offline.first { $0.id == store.activeTeam?.pickedMacID } ?? offline.first
+    }
     private var target: MacDevice? {
         scope.newWorkspaceMac(available: creator.availableMacs, fallback: creator.targetMac)
     }
@@ -1061,26 +1067,30 @@ public struct WorkspacesList: View {
     /// (`ClearOfFloatingBanner`): with every Mac offline that banner is the moon "Offline · Retry" pill,
     /// which covered the moon (Aziz, TestFlight, 2026-12-04).
     private var asleepNote: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "moon.zzz")
-                .font(.system(size: 28))
-                .foregroundStyle(theme.colors.label)
-                .accessibilityHidden(true)
-            // The service only knows no Mac has cmux connected (quit, restarting, no network
-            // or asleep): never claim the Mac sleeps (Aziz, 2026-11-25: "it says mac is asleep incorrect").
-            Text("Your Macs are offline")
-                .font(theme.type.emptyTitle)
-                .foregroundStyle(theme.colors.label)
-            Text("Open cmux on a Mac and make sure it's awake and online to open its workspaces.")
-                .font(theme.type.rowSubtitle)
-                .foregroundStyle(theme.colors.label2)
-                .multilineTextAlignment(.center)
+        VStack(spacing: 16) {
+            VStack(spacing: 8) {
+                Image(systemName: "moon.zzz")
+                    .font(.system(size: 28))
+                    .foregroundStyle(theme.colors.label)
+                    .accessibilityHidden(true)
+                // The service only knows no Mac has cmux connected (quit, restarting, no network
+                // or asleep): never claim the Mac sleeps (Aziz, 2026-11-25: "it says mac is asleep incorrect").
+                Text("Your Macs are offline")
+                    .font(theme.type.emptyTitle)
+                    .foregroundStyle(theme.colors.label)
+                Text("Open cmux on a Mac and make sure it's awake and online to open its workspaces.")
+                    .font(theme.type.rowSubtitle)
+                    .foregroundStyle(theme.colors.label2)
+                    .multilineTextAlignment(.center)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("workspaces.asleep.note")
+            // A Mac whose standby helper is connected: start cmux on it from here.
+            if let mac = startableMac { MacStartLine(store: store, macID: mac.id, macName: displayName(mac)) }
         }
         .frame(maxWidth: .infinity)
         .modifier(ClearOfFloatingBanner())
         .padding(.bottom, 28)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("workspaces.asleep.note")
     }
 
     /// The list's empty state. Every Mac offline is the inbox's call (`asleepNote`): here only
@@ -1099,6 +1109,10 @@ public struct WorkspacesList: View {
                 primary: { createTapStart(on: target.id) }
             )
             .accessibilityIdentifier("workspaces.empty.all")
+        } else if inbox.asleepNote == .emptyPage, let mac = startableMac {
+            // A Mac whose standby helper is connected: Start cmux on it (``OfflineMacEmptyState``).
+            OfflineMacEmptyState(store: store, macID: mac.id, macName: displayName(mac),
+                                 offline: MacOfflineCopy(macName: displayName(mac), shows: .workspaces))
         } else if inbox.asleepNote == .emptyPage {
             EmptyState(
                 symbol: "moon.zzz",
@@ -1125,8 +1139,8 @@ public struct WorkspacesList: View {
             // Home's words for the same Mac (``MacOfflineCopy``).
             let offline = MacOfflineCopy(macName: displayName(mac), shows: .workspaces,
                                          lastSeen: RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: mac.lastSeenAt))
-            EmptyState(symbol: MacOfflineCopy.symbol, title: "\(offline.title)", message: "\(offline.message)")
-                .accessibilityIdentifier("workspaces.empty.offline")
+            // With Start cmux when the Mac's standby helper is connected (``OfflineMacEmptyState``).
+            OfflineMacEmptyState(store: store, macID: mac.id, macName: displayName(mac), offline: offline)
         case .failed:
             EmptyState(
                 symbol: "bolt.horizontal.circle",
