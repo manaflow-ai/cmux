@@ -650,13 +650,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         store.takeRequestedTab(workspaceID)
         if workspaceTab(id) == nil { refreshTabs() }
         guard workspaceTab(id) != nil else { return }
-        if route != nil { route = nil }
-        if showsAgentChats { showsAgentChats = false }
-        if palette != nil { palette = nil }
-        if choosingAgent { choosingAgent = false }
-        if showingScreenSharing { showingScreenSharing = false }
-        if renamingTab != nil { renamingTab = nil }
-        if forkingTab != nil { forkingTab = nil }
+        closeCovers()
         if selectedTabID != id {
             ConnectTimeline.shared.event("tab_activate", detail: id)
             selectedTabID = id
@@ -665,6 +659,26 @@ public final class WorkspaceTabsSource: TabsDataSource {
         store.noteOpened(tabID: id, in: workspaceID)
         // The screen leaves the grid for it (`WorkspaceScreen`).
         openedTab = id
+    }
+
+    /// Closes what of this workspace is over its page, as leaving the page would: a pushed page
+    /// (Screens, Panes, a group's page, the Chats list) with its own questions, and every sheet,
+    /// alert and dialog `sheetCoversPage` counts. Each is cancelled, never confirmed.
+    private func closeCovers() {
+        if route != nil { route = nil }
+        if renamingScreen != nil { renamingScreen = nil }
+        if pendingLayoutUndo != nil { pendingLayoutUndo = nil }
+        if showsAgentChats { showsAgentChats = false }
+        if palette != nil { palette = nil }
+        if choosingAgent { choosingAgent = false }
+        if showingScreenSharing { showingScreenSharing = false }
+        if movingTab != nil { movingTab = nil }
+        if addingToGroupTab != nil { addingToGroupTab = nil }
+        if savedGroupsChooser != nil { savedGroupsChooser = nil }
+        if renamingTab != nil { renamingTab = nil }
+        // The close's question waits on the person's answer: answered "no", the tab stays.
+        resolvePendingClose(false)
+        if forkingTab != nil { forkingTab = nil }
     }
 
     /// Closes the tab on the Mac, then here. TabsKit keeps the card hidden
