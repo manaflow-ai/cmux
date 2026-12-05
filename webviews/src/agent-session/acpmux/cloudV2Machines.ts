@@ -45,6 +45,11 @@ export const CLOUD_V2_MACHINES_FRESH_MS = 20_000;
 /// How long after a read that heard nothing the next is held back: each read starts and ends a chat of the bridge
 /// and waits for its word, and a bridge that says nothing (an older one) would hold every list read that long.
 export const CLOUD_V2_MACHINES_RETRY_MS = 60_000;
+/// The waits before a read that could not ask at all is tried again: a page's first read comes before its
+/// connection to acpmux is up, and the bridge was never asked. Such a read is no silence of the bridge's, so it
+/// never holds the next reads back for CLOUD_V2_MACHINES_RETRY_MS (a fresh New Tab then showed the current
+/// Cloud's list and plan for a minute: every size pickable, "None yet" under Folder on a Cloud machine).
+export const CLOUD_V2_MACHINES_UNASKED_MS = [300, 600, 1200, 2400];
 
 /// The rows of a bridge answer or update (`_meta`), undefined when it carries no list.
 export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefined {
@@ -177,7 +182,12 @@ export function cloudV2MachineOption(pick: CloudV2MachinePick): string {
 }
 
 /// The app's host for the machine list (`call` of cloudMachines.ts) with Cloud v2 in front. `host` is the app's own.
-export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: () => number = Date.now): Call {
+export function cloudV2MachinesCall(
+  port: CloudV2MachinesPort,
+  host: Call,
+  now: () => number = Date.now,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Call {
   let last: { at: number; rows: CloudV2MachineRow[] } | undefined;
   let running: Promise<CloudV2MachineRow[] | undefined> | undefined;
   let failed: number | undefined;
@@ -196,24 +206,32 @@ export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: 
     if (running) return running;
     if (failed !== undefined && now() - failed < CLOUD_V2_MACHINES_RETRY_MS) return Promise.resolve(last?.rows);
     let heardRows: CloudV2MachineRow[] | undefined;
-    const reading = port
-      .told((meta) => {
-        const rows = cloudV2MachineRows(meta);
-        if (!rows) return false;
-        heardRows = rows;
-        listError = cloudV2MachinesError(meta);
-        plan = cloudV2Plan(meta) ?? plan;
-        return true;
-      })
-      .then(
-        () => heardRows,
-        () => heardRows,
-      )
-      .then((rows) => {
-        running = undefined;
-        failed = rows ? undefined : now();
-        return rows ? keep(rows) : undefined;
-      });
+    const heard = (meta: unknown) => {
+      const rows = cloudV2MachineRows(meta);
+      if (!rows) return false;
+      heardRows = rows;
+      listError = cloudV2MachinesError(meta);
+      plan = cloudV2Plan(meta) ?? plan;
+      return true;
+    };
+    // True once the bridge was asked (it answered, or said nothing in its time); false when no ask could be made.
+    const asked = (): Promise<boolean> =>
+      port.told(heard).then(
+        () => true,
+        () => false,
+      );
+    const reading = (async () => {
+      let reached = await asked();
+      for (const ms of CLOUD_V2_MACHINES_UNASKED_MS) {
+        if (reached || heardRows) break;
+        await wait(ms);
+        reached = await asked();
+      }
+      running = undefined;
+      // Only a bridge that was asked and said nothing holds the next reads back.
+      failed = heardRows || !reached ? undefined : now();
+      return heardRows ? keep(heardRows) : undefined;
+    })();
     running = reading;
     return reading;
   };

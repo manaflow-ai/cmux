@@ -250,3 +250,48 @@ test("a machine with no folder worth a row is still listed, with its home", () =
   expect(cloudV2PickFolder("/home/dev")).toBe("/home/dev");
   expect(cloudV2PickFolder(undefined)).toBeUndefined();
 });
+
+test("a read that could not ask (the page's connection is not up yet) asks again, and never holds the next reads back", async () => {
+  // v15: a fresh New Tab's first read came before its connection; the list then stayed the current Cloud's for a
+  // minute (every size pickable, "None yet" under Folder on a Cloud machine).
+  let tries = 0;
+  const waits: number[] = [];
+  const told: CloudV2MachinesPort["told"] = async (heard) => {
+    tries += 1;
+    if (tries < 3) throw new Error("no client");
+    heard(meta([paint]));
+  };
+  const host = async () => ({ signedIn: true, loaded: true, machines: [{ id: "v1", name: "old", stage: "ready" }] });
+  const port: CloudV2MachinesPort = { on: () => true, told, ask: async () => ({}), confirmDelete: () => true };
+  const call = cloudV2MachinesCall(
+    port,
+    host,
+    () => 1_000,
+    async (ms) => void waits.push(ms),
+  );
+  expect(cloudMachinesFromReply(await call("cloudMachine.list", {}))).toEqual([
+    { id: "m_1", name: "paint", stage: "ready", size },
+  ]);
+  expect(waits).toEqual([300, 600]);
+
+  // Never reachable: the app's own list is the answer, and the very next read asks again (no minute's hold).
+  let never = 0;
+  const down = cloudV2MachinesCall(
+    {
+      ...port,
+      told: async () => {
+        never += 1;
+        throw new Error("no client");
+      },
+    },
+    host,
+    () => 1_000,
+    async () => {},
+  );
+  expect(cloudMachinesFromReply(await down("cloudMachine.list", {}))).toEqual([
+    { id: "v1", name: "old", stage: "ready" },
+  ]);
+  const after = never;
+  await down("cloudMachine.list", {});
+  expect(never).toBeGreaterThan(after);
+});
