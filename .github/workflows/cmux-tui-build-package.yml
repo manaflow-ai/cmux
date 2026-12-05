@@ -307,6 +307,9 @@ jobs:
   build:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
+      CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+      CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+      CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
       # The R2 cargo cache's bucket (note-210c); only a feat-cmux-next build holds the credentials.
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       # The cmux server's release public keys (decision SV-R1), compiled into
