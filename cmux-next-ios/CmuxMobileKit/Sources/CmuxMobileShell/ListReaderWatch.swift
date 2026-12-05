@@ -166,7 +166,9 @@ struct ListReaderWatch: Equatable {
                 case .dragging: how = "drag"
                 case .moving, .coasting: how = "moving"
                 }
-                lastShiftDetail = "\(how)|\(id)|\(said)"
+                // Tenths of a point: the offset's change and the layout's move of the row, which say
+                // whether the list scrolled under a finger that was not moving or a row above resized.
+                lastShiftDetail = "\(how)|\(id)|do\(Int((offset - lastOffset) * 10))|re\(Int((now - measured.y) * 10))|\(said)"
                 if shiftLog.count < 64 { shiftLog.append("n\(samples):\(Int(shift * 10)):\(said)") }
             }
             if let index = place[id], aboveKey(index) != lastAbove { aboveChanges += 1 }
