@@ -7,6 +7,8 @@ import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextWindowRules
 
+private typealias JSONValue = CmuxNextSettings.JSONValue
+
 /// Puts a viewer quote in its chat's composer as a card (viewer-comments-DESIGN.md), through the
 /// design mode highlight's own paths, so both make the same card: the agent chat that opened the
 /// file gets ``AgentPaneDesignSelection`` chips; else the Chief Home composer of `window` gets the
