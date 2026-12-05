@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { MODEL_ROUTE_THREAD_ENV, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import { MODEL_LOGIN_NEEDED_CODE, MODEL_ROUTE_THREAD_ENV, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { toOptions } from "../apps/machine/src/agents/options.ts";
 import { CODEX_ROUTE_PROVIDER, HARNESSES, codexRouteArgs, harnessCommand } from "../apps/machine/src/agents/registry.ts";
 import { modelRoute } from "../server/control/src/features/model-route.ts";
@@ -64,12 +64,14 @@ const mr = modelRoute();
 const dataDir = tempDir("codex-route-");
 const LOG = join(dataDir, "fake-acp.log");
 const seen: { path: string; headers: Record<string, string> }[] = [];
+let refuse = false;
 const upstream = Bun.serve({
   port: 0,
   fetch(req) {
     const headers: Record<string, string> = {};
     req.headers.forEach((v, k) => (headers[k] = v));
     seen.push({ path: new URL(req.url).pathname, headers });
+    if (refuse) return Response.json({ error: { message: "Incorrect API key provided" } }, { status: 401 });
     return Response.json({ id: "r1", model: "gpt-x", usage: { input_tokens: 1, output_tokens: 1 } });
   },
 });
@@ -123,6 +125,15 @@ test("a Codex thread started on the person's own login runs on the route, named 
   expect((await call()).status).toBe(200);
   expect(seen.at(-1)).toMatchObject({ path: "/openai/v1/responses", headers: { authorization: `Bearer ${KEY}` } });
   expect(seen.at(-1)!.headers[MODEL_ROUTE_THREAD_HEADER]).toBeUndefined();
+
+  // A key the provider refuses: the turn ends with the code a client shows its sign-in for, naming whose login it was.
+  refuse = true;
+  expect((await call()).status).toBe(401);
+  refuse = false;
+  const err = app.control.events(t.id).map((e) => e.ev).find((e) => e.t === "error" && (e as { code?: string }).code === MODEL_LOGIN_NEEDED_CODE) as { message: string; details: unknown } | undefined;
+  expect(err).toMatchObject({ details: { family: "openai", reason: "rejected" } });
+  expect(err!.message).toContain("OpenAI refused");
+  expect(err!.message).not.toContain(KEY);
 
   // A ChatGPT sign-in sent for the same chat (a refresh, or a change of login): the plan's own backend, with its account.
   const put = await fetch(`${app.url}/v1/model-route/threads/${t.id}/credentials`, { method: "PUT", body: JSON.stringify({ env: { CMUX_CHATGPT_ACCESS_TOKEN: "plan-token-SECRET", CMUX_CHATGPT_ACCOUNT_ID: "acct_9" }, expiresAt: Date.now() + 60_000 }) });
