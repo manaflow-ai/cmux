@@ -233,6 +233,9 @@ extension DaemonStore {
         let batch = driver.inbox.take()
         guard !batch.isEmpty else { return }
         let connected = batch.contains { if case .connected = $0.event { true } else { false } }
+        // The first tree's hops on main: this drain (a frame after the pump's first event), the resync's task, and the
+        // return from the snapshot read each wait for the main queue (startup-matrix, update launch).
+        if !isLoaded, connected { DaemonLaunchTimings.shared.mark("daemon.store_first_drain") }
         // A snapshot that failed past its retry budget is retried on the
         // next daemon event (something changed), not on a timer.
         let followup = apply(batch: batch)
@@ -302,8 +305,10 @@ extension DaemonStore {
         // task-owner: at most one resync at a time (isResyncing); its snapshot request has a deadline
         Task { @MainActor in
             var failed = false
+            if !isLoaded { DaemonLaunchTimings.shared.mark("daemon.store_first_resync_task") }
             do {
                 let (tree, barrier) = try await driver.connection.snapshot()
+                if !isLoaded { DaemonLaunchTimings.shared.mark("daemon.store_first_snapshot_back") }
                 // The comparison with the last applied snapshot reads the whole tree: off the main
                 // thread. Main applies only what differs (or everything, when the memo cannot vouch).
                 let diff = await snapshotDiff(of: tree)
