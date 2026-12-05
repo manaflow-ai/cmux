@@ -648,10 +648,10 @@ fn an_agents_message_tells_the_app_how_to_answer_and_the_persons_goes_as_typed()
     assert_eq!(with_reply_hint("hi", None, None, None, false, false, true), "hi");
     assert_eq!(with_reply_hint("hi", Some("  "), None, None, false, true, true), "hi");
     let hinted =
-        with_reply_hint("hi", Some("cosmic-gray/claude-sr2-coord"), None, None, false, false, true);
+        with_reply_hint("hi", Some("cosmic-gray/claude-gw-coord"), None, None, false, false, true);
     assert!(
         hinted.starts_with(
-            "From another agent (cosmic-gray/claude-sr2-coord), not the person:\nhi\n\n"
+            "From another agent (cosmic-gray/claude-gw-coord), not the person:\nhi\n\n"
         ),
         "{hinted}"
     );
@@ -660,7 +660,7 @@ fn an_agents_message_tells_the_app_how_to_answer_and_the_persons_goes_as_typed()
     assert!(named.starts_with("From another agent (desktop-zoe, claude), not the person:\nhi"));
     let claimed = with_reply_hint("hi", Some("bot"), None, None, true, false, true);
     assert!(claimed.starts_with("From a program that calls itself bot, not the person:\nhi"));
-    assert!(hinted.contains("`acpmux send 'cosmic-gray/claude-sr2-coord' '<your reply>'`"));
+    assert!(hinted.contains("`acpmux send 'cosmic-gray/claude-gw-coord' '<your reply>'`"));
     let quoted = with_reply_hint("hi", Some("it's"), None, None, false, false, true);
     assert!(quoted.contains(r"`acpmux send 'it'\''s' "), "{quoted}");
 }
@@ -749,7 +749,7 @@ async fn only_a_deliverable_sender_is_routable() {
     session.meta.lock().unwrap().name = "work-f5".into();
     assert!(hub.reply_routable("work-f5"));
     assert!(hub.reply_routable("vm-1/lane"));
-    assert!(hub.reply_routable("cosmic-gray/claude-sr2-coord"));
+    assert!(hub.reply_routable("cosmic-gray/claude-gw-coord"));
     assert!(!hub.reply_routable("lane-vm-2"));
     assert!(!hub.reply_routable("merge-audit"));
     assert!(!hub.reply_routable("vm-1/"));

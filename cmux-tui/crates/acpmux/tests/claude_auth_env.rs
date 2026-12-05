@@ -371,7 +371,7 @@ async fn the_daemons_turn_values_never_reach_an_agent() {
 /// A Chief turn or compactor runs a fresh Claude process per turn; its
 /// preset's SUBROUTER_SESSION_KEY with SUBROUTER_SESSION_HEADER=1 must reach
 /// the API as `X-Subrouter-Session`, next to the route's own header lines,
-/// or the sr2 gateway spreads the turns over accounts and their prompt
+/// or the gateway spreads the turns over upstreams and their prompt
 /// cache goes cold (a226: 43% of Chief turns rewrote 38k-83k tokens). A
 /// preset without the opt-in (a subagent, one long session) sends none, and
 /// the daemon's own turn values never become a header.
@@ -1180,8 +1180,11 @@ async fn session_info_names_host_sign_in_route_settings_and_limits() {
     let env = json!({
         "CLAUDE_CONFIG_DIR": home,
         "ANTHROPIC_AUTH_TOKEN": "status-secret-token",
-        "ANTHROPIC_BASE_URL": "http://sr2-gateway.example:4016",
+        "ANTHROPIC_BASE_URL": "http://model-gateway.example:4016",
     });
+    // The deployment's gateway (`model_gateway.rs`), named in acpmux's home.
+    let gateway = json!({"name": "Team gateway", "hostLabels": ["model-gateway"]});
+    std::fs::write(dir.join("model-gateway.json"), gateway.to_string()).unwrap();
     let profile = json!({"argv": ["python3", FAKE_CLAUDE], "kind": "claude-stdio", "env": env});
     let d = start(&dir, json!({"claude": profile}), &[]).await;
     let mut rpc = Rpc::connect(&d.socket).await;
@@ -1202,7 +1205,7 @@ async fn session_info_names_host_sign_in_route_settings_and_limits() {
     // `host` means a chat on another machine to clients: a local chat's detail has none.
     assert!(info.get("host").is_none_or(Value::is_null), "{info}");
     assert_eq!(info["authSource"], "Auth token (ANTHROPIC_AUTH_TOKEN, from its profile)", "{info}");
-    assert_eq!(info["route"], "SR2 gateway (sr2-gateway.example:4016)", "{info}");
+    assert_eq!(info["route"], "Team gateway (model-gateway.example:4016)", "{info}");
     let settings: Vec<&str> = info["settingsSources"]
         .as_array()
         .unwrap_or_else(|| panic!("settingsSources: {info}"))

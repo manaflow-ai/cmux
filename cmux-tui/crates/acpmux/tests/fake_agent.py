@@ -146,7 +146,7 @@ no reset, as a model endpoint that refuses every request on a spent account limi
 FAKE_UPSTREAM_URL=<url>: every prompt is a model call to a fake Anthropic upstream at <url> (the
 529-storm chaos test's, tests/hub_integration/auto_resume_529_chaos.rs); see `upstream_turn`.
 FAKE_CAPACITY_FILE=<path>: while <path> exists, every prompt, `/compact` too, fails with a capacity
-error, in turn the provider's 529 overloaded, the SR2 gateway's 503 "no non-exhausted accounts"
+error, in turn the provider's 529 overloaded, the model gateway's 503 "no non-exhausted accounts"
 and the worker gateway's 502 "at its call limit": an overload storm. Each prompt's text is appended
 to <path>.seen, one JSON string per line, so a test sees what reached the model.
 FAKE_PROMPT_ERROR=<message>: every prompt fails with <message> as its error, as a harness's
@@ -1043,13 +1043,13 @@ def handle_prompt(rid, params):
         failed_once.add(sid)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": text.removeprefix("recover-once: ")}})
         return
-    # "cap-fail-once: X" fails that prompt once per session with the SR2 gateway's capacity
+    # "cap-fail-once: X" fails that prompt once per session with the model gateway's capacity
     # error (every pooled account exhausted for a moment); the session's next prompt runs.
     if text.startswith("cap-fail-once:") and sid not in failed_once:
         failed_once.add(sid)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: 503 no non-exhausted claude accounts available. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:4016). (error type server_error, HTTP 503)"}})
         return
-    # "cap-fail-three: X" keeps the SR2 capacity error across the first three
+    # "cap-fail-three: X" keeps the gateway capacity error across the first three
     # turns.  The fourth prompt succeeds so liveness tests can verify that a
     # successful turn clears a session's stuck state.
     if (text.startswith("cap-fail-three:") or sid in cap_failures) and cap_failures.get(sid, 0) < 3:
@@ -1900,7 +1900,7 @@ def handle_prompt(rid, params):
     if text.startswith("overloaded:"):
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}"}})
         return
-    # "cap-fail-then-exit": the SR2 gateway's capacity error, then the agent exits.
+    # "cap-fail-then-exit": the model gateway's capacity error, then the agent exits.
     if text == "cap-fail-then-exit":
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: 503 no non-exhausted claude accounts available. (error type server_error, HTTP 503)"}})
         time.sleep(0.05)

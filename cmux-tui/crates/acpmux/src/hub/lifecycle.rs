@@ -179,7 +179,7 @@ impl Hub {
         }
         let family = crate::config::derive_family(agent, &profile);
         // The store an adopt reads: every Claude Code profile's is Claude's, whatever its family
-        // (`claude-sr2`); the chat keeps `family` and the profile it was asked on.
+        // (`claude-gw`); the chat keeps `family` and the profile it was asked on.
         let store_family = crate::config::store_family(agent, &profile);
         // The starter whose limits this chat takes (`start_mode.rs`, "Inherit"): a sub-session's
         // parent, a starter in full access, or any starter under `holdAgentStartsToStarter`. Else

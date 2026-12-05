@@ -239,12 +239,12 @@ pub fn workspace_id(
     }
 }
 
-/// The env keys a session pool key never weighs (`hub/pool` `key_env`): the sr2 person mark says
+/// The env keys a session pool key never weighs (`hub/pool` `key_env`): the gateway person mark says
 /// who made the chat, and the workspace (`CMUX_WORKSPACE_ID`) where it shows, not what its agent
 /// runs. A pooled agent starts before any chat names a workspace, and `cmux agents chat new` names
 /// it where New Agent Chat sends `workspaceId`: counted, every Chief-started chat started cold
 /// (cmux#74099).
-pub const POOL_KEY_IGNORES: [&str; 2] = [crate::sr2_priority::PERSON_ENV, "CMUX_WORKSPACE_ID"];
+pub const POOL_KEY_IGNORES: [&str; 2] = [crate::gateway_priority::PERSON_ENV, "CMUX_WORKSPACE_ID"];
 
 /// `env` with no key the pool weighs but the workspace's ([`POOL_KEY_IGNORES`]).
 fn weighed(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {

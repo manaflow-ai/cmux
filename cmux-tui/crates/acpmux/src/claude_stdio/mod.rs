@@ -619,7 +619,7 @@ fn pinned_mode(argv: &[String]) -> Option<&str> {
 /// fresh chat acpmux sets no start mode for): Bypass permissions when the profile's argv passes
 /// `--dangerously-skip-permissions`, else [`OWN_MODE`]. That flag is the profile pinning its mode
 /// (`hub/start_mode.rs` `profile_sets_mode`), so acpmux sets no start mode over it; spawned with
-/// `--permission-mode auto` beside it, a `claude-sr2` chat ran in Auto though the composer named
+/// `--permission-mode auto` beside it, a `claude-gw` chat ran in Auto though the composer named
 /// Bypass permissions. A `--permission-mode` the argv pins still wins (`spawn_mode`).
 pub fn unchosen_mode(profile: &HarnessProfile) -> &'static str {
     if profile.argv.iter().any(|a| a == "--dangerously-skip-permissions") {

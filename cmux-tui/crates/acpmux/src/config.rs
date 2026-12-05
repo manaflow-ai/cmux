@@ -1089,7 +1089,7 @@ pub fn name_agent(name: &str) -> String {
 }
 
 /// The harness store a profile's conversations live in, which adopt reads (`adopt::find`):
-/// its family when that names one, else `claude` for any Claude Code profile (`claude-sr2`,
+/// its family when that names one, else `claude` for any Claude Code profile (`claude-gw`,
 /// a router's), whatever family it declares. All of those run Claude Code on one store layout.
 pub fn store_family(name: &str, profile: &HarnessProfile) -> String {
     let family = derive_family(name, profile);

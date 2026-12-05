@@ -58,7 +58,7 @@ impl Hub {
         if family.is_empty() {
             return Ok(None);
         }
-        // A profile name (`claude-sr2`) reads its store family's store, as `new_session` does.
+        // A profile name (`claude-gw`) reads its store family's store, as `new_session` does.
         let family = {
             let cfg = self.config.read().await;
             cfg.resolve_harness(family)
@@ -493,7 +493,7 @@ pub(super) fn session_store(stores: &StoreFamilies, m: &SessionMeta) -> Option<S
 
 /// The session in `sessions` that adopted or ran `agent_session_id` in store `family`, on
 /// whichever profile: adopting the chat again opens it, on the profile it recorded (a
-/// `claude-sr2` chat adopted as `claude` stays on `claude-sr2`).
+/// `claude-gw` chat adopted as `claude` stays on `claude-gw`).
 pub(super) fn adopted_in(
     sessions: &HashMap<String, Arc<Session>>,
     stores: &StoreFamilies,

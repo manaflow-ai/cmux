@@ -125,7 +125,7 @@ async fn process_death_quotes_the_last_stderr_line() {
     assert_eq!(hub.session_summary(&session)["status"], "disconnected");
 }
 
-/// A harness that dies while it starts (a wrapper such as `sr2 claude` that
+/// A harness that dies while it starts (a wrapper such as `gw claude` that
 /// refuses, a CLI that is not signed in) fails `session/new` with its own
 /// last stderr line, not a bare "agent process closed" (the Chief's
 /// "session/new: agent process closed", 2026-10-19, said nothing of why).

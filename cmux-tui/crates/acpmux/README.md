@@ -596,7 +596,7 @@ last hour. A number acpmux could not read is null, never zero, and an unknown ca
 chat it adopted or revived without seeing its launch) or count never raises a warning. A peer's
 row names the peer's session (`<peer>/<name>`) in its commands. Each warning names the step that answers it (`actions`: `[{label, command, pending}]`, the one
 to try first first; nothing is done automatically): no cap, rotate onto a capped profile
-(`sessions rotate NAME --harness claude-sr2`, a dry run until `--yes`, which rotates); a large context, compact it (`cmux agent send NAME
+(`sessions rotate NAME --harness claude-gw`, a dry run until `--yes`, which rotates); a large context, compact it (`cmux agent send NAME
 /compact`) or rotate to a fresh session (`sessions rotate NAME`); many subagents, open
 the session and, to stop it, `cmux agent session cancel NAME`. `cmux agent ls` marks such a row `warn`
 in a WARN column, shown only while some row has one; `cmux agent ls --wide` names each rule with its
@@ -967,7 +967,7 @@ session when its name is of the same family, a `NAME-N` name (the newest other `
 `NAME-K`), or an `area=A` tag (the newest other session of that area, live or changed in the
 last week). When the new session's profile, launcher, model, effort or autocompact cap differs
 from P's, it prints one warning line naming both. A start with no `-m` or `-p` that would land
-on the default harness where P ran a named profile (`claude-sr2`, not what `claude` resolves to)
+on the default harness where P ran a named profile (`claude-gw`, not what `claude` resolves to)
 is refused, except when only the area matches (a coordinator's helpers share an area; the same
 `role=` tag too refuses). `--harness-from P` starts on exactly P's profile, preset, model and effort; `-m`
 starts on another harness on purpose.

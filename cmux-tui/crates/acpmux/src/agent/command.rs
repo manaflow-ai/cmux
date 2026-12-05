@@ -310,9 +310,9 @@ fn build_harness_command(
     // So is the manifest's tool listing (`session_manifest.rs`).
     env.remove(crate::session_manifest::RECORDED_ENV);
     env.remove(crate::session_manifest::CODEX_ENV);
-    // A person's chat asks sr2 for its reserve (`sr2_priority.rs`): the mark is the daemon's,
-    // for the request header below only.
-    let sr2_person = env.remove(crate::sr2_priority::PERSON_ENV).as_deref() == Some("1");
+    // A person's chat asks the model gateway for its reserve (`gateway_priority.rs`): the mark
+    // is the daemon's, for the request header below only.
+    let person_chat = env.remove(crate::gateway_priority::PERSON_ENV).as_deref() == Some("1");
     // OpenCode asked to ask (`opencode_ask.rs`): its config is set below.
     let opencode_ask = env.remove(crate::opencode_ask::MARKER).is_some();
     // The person's `agents.envExclude` (agent_env.rs): removed last, below.
@@ -643,11 +643,12 @@ fn build_harness_command(
         if let Some(headers) = crate::subrouter_session::custom_headers(get) {
             cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
         }
-        // The sr and sr2 launchers reach their gateway with no base URL of their own.
+        // The sr launcher and a model gateway's launchers reach their gateway with no base URL of
+        // their own.
         let launcher = [Some(program.as_str()), Some(name), family]
             .into_iter()
             .flatten()
-            .any(|p| crate::sr2_priority::is_sr2_launcher(p) || is_sr_launcher(p));
+            .any(|p| crate::model_gateway::is_launcher(p) || is_sr_launcher(p));
         // Interactive or background (subrouter_priority.rs), after the lines already set; only
         // on a gateway's route, never on a direct Anthropic request.
         let env = command_env_with(&cmd, !remote_environment);
@@ -655,21 +656,23 @@ fn build_harness_command(
         if let Some(headers) = crate::subrouter_priority::custom_headers(get, launcher) {
             cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
         }
-        // sr2 cost labels (sr2_cost_labels.rs), over the lines set just above.
+        // Model gateway cost labels (gateway_labels.rs), over the lines set just above.
         let env = command_env_with(&cmd, !remote_environment);
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-        if let Some(headers) = crate::sr2_cost_labels::custom_headers(get) {
+        if let Some(headers) = crate::gateway_labels::custom_headers(get) {
             cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
         }
-        // sr2 person priority (sr2_priority.rs), over the lines set just above. Never a
-        // mark the daemon's own env carries.
-        cmd.env_remove(crate::sr2_priority::PERSON_ENV);
+        // Model gateway person priority (gateway_priority.rs), over the lines set just above.
+        // Never a mark the daemon's own env carries.
+        cmd.env_remove(crate::gateway_priority::PERSON_ENV);
         let env = command_env_with(&cmd, !remote_environment);
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-        let sr2_launcher = crate::sr2_priority::is_sr2_launcher(program)
-            || crate::sr2_priority::is_sr2_launcher(name)
-            || family.is_some_and(crate::sr2_priority::is_sr2_launcher);
-        if let Some(headers) = crate::sr2_priority::custom_headers(get, sr2_launcher, sr2_person) {
+        let gateway_launcher = crate::model_gateway::is_launcher(program)
+            || crate::model_gateway::is_launcher(name)
+            || family.is_some_and(crate::model_gateway::is_launcher);
+        if let Some(headers) =
+            crate::gateway_priority::custom_headers(get, gateway_launcher, person_chat)
+        {
             cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
         }
     }
