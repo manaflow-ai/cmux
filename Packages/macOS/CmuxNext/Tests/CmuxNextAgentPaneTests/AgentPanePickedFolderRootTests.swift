@@ -64,17 +64,21 @@ struct AgentPanePickedFolderRootTests {
         #expect(model.transport.addedRoots == [folder])
     }
 
-    /// A page script's `workspace.useFolder` with no person behind it widens nothing: the folder
-    /// stays outside until the person acts.
-    @Test func aPickWithoutThePersonGrantsNothing() async throws {
+    /// A pick with no gesture left (another frame spent it, or it aged on a loaded Mac) still lets
+    /// the chat start there: a folder under home is the chat's own to start in (cmux#74853). It
+    /// trusts nothing and carries no gesture to the chat's first prompt.
+    @Test func aPickWithoutAGestureStillLetsTheChatStartThere() async throws {
         let (folder, cleanup) = try makeProject()
         defer { cleanup() }
         let model = AgentPaneModel(host: NoHost())
         model.transport.homeFolder = "/nonexistent-home-\(UUID().uuidString)"
         let reply = await model.respond(to: .useFolder(folder, confirm: false))
         #expect(status(reply) == "ok")
-        #expect(model.transport.addedRoots.isEmpty)
-        #expect(await startPasses(model, in: folder).passes == false)
+        #expect(model.transport.addedRoots == [folder])
+        let start = await startPasses(model, in: folder)
+        #expect(start.passes, "the picked folder is refused: transport.path_outside_roots")
+        #expect(model.transport.pickCredit.take(connection: model.transport.current, now: model.transport.gestures.uptime,
+                                                lifetime: AgentPaneUserGestures.lifetime) == nil, "no gesture, no credit")
     }
 
     /// The home folder stays the answer to the home question: a plain pick of it grants nothing.
