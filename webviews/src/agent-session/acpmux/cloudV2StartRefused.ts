@@ -137,7 +137,8 @@ export function cloudV2SetupConnected(
   sessionId: string | null | undefined,
 ): CloudStartProgress | undefined {
   if (start?.state !== "failed" || !start.cloudSetup) return start;
-  return cloudV2RefusedConnected(cloudV2RefusedCard(start) ? start : { ...start, key: cloudV2RefusedKey(sessionId) });
+  const late = start.key.startsWith(CLOUD_V2_REFUSED_KEY);
+  return cloudV2RefusedConnected(late ? start : { ...start, key: cloudV2RefusedKey(sessionId) });
 }
 
 /// The family whose connection the Set up Cloud card over the shown Cloud v2 chat waits for, or undefined: no such
