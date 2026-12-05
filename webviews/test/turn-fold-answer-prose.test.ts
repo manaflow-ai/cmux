@@ -17,13 +17,17 @@ const ANSWER =
   "- **The less likely part is forking a warm process.** drumsd can freeze a running environment and start copies of it.\n" +
   "- **What to skip:** drumsd itself and its tenant isolation.\n\n" +
   "I'm passing this to the helper switching Prism views on by default.";
-const RECEIPT = "I've sent the Prism helper the comparison. It's an extra measurement and doesn't hold up landing prism#40.";
+const RECEIPT =
+  "I've sent the Prism helper the comparison. It's an extra measurement and doesn't hold up landing prism#40.";
 
 const send = (minutes: number) =>
   activity(
     [
       tool("SendMessage", "other", "completed", {
-        inputSummary: JSON.stringify({ to: "prism-views-default", message: "An extra input for prism#40 (P3 mounts)." }),
+        inputSummary: JSON.stringify({
+          to: "prism-views-default",
+          message: "An extra input for prism#40 (P3 mounts).",
+        }),
       }),
     ],
     minutes,

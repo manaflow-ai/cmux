@@ -58,12 +58,18 @@ const sentOn = (): AcpmuxRow[] => [
   activity(
     [
       tool("SendMessage", "other", "completed", {
-        inputSummary: JSON.stringify({ to: "prism-views-default", message: "An extra input for prism#40 (P3 mounts)." }),
+        inputSummary: JSON.stringify({
+          to: "prism-views-default",
+          message: "An extra input for prism#40 (P3 mounts).",
+        }),
       }),
     ],
     19,
   ),
-  assistant("I've sent the Prism helper the comparison. It's an extra measurement and doesn't hold up landing prism#40.", 17),
+  assistant(
+    "I've sent the Prism helper the comparison. It's an extra measurement and doesn't hold up landing prism#40.",
+    17,
+  ),
   summary(16, { durationMs: 16_000, toolCount: 1, status: "completed" }),
 ];
 

@@ -5203,7 +5203,14 @@ function answerProse(body: readonly AcpmuxRow[], answer: AcpmuxRow | undefined):
     else if (!(row.kind === "activity" && !isWork(row))) break;
   }
   const before = body[at];
-  if (sends > 0 && before && before !== answer && isReply(before) && !before.incoming && before.inBackground === undefined)
+  if (
+    sends > 0 &&
+    before &&
+    before !== answer &&
+    isReply(before) &&
+    !before.incoming &&
+    before.inBackground === undefined
+  )
     kept.push(before.id);
   return kept;
 }
