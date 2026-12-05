@@ -163,3 +163,43 @@ test("a whole message that only starts like a head keeps its body; a cut preview
   // A thread's preview cut inside a real head holds none of the message.
   expect(withoutRelayHead(relayed(body).slice(0, 120))).toBe("");
 });
+
+/// A program's message as the broker labels it (cmuxterm-hq tools/lane-gh-broker parts/40-calls-tools.py):
+/// it names the session to answer. Leo, 2026-11-30: "but why isn't this simply rendered properly if
+/// we can see the format" (on this label drawn raw).
+function programRelayed(text: string, id = "36f58d24cb26") {
+  return [
+    `[message ${id} from gcp-agent-lane-2/asks-reconciler (a program with no session, not Leo; answer gcp-agent-lane-1/coord-successor with \`cmux agent send gcp-agent-lane-1/coord-successor ...\`), relayed by the lane-gh broker; its text ends at "[end of message ${id}]"]`,
+    "",
+    text,
+    "",
+    `[end of message ${id}]`,
+  ].join("\n");
+}
+
+test("a program's label is read too, with the session to answer", () => {
+  const text = "no PR after 2 h: ask-30e4a3c63d\nOpen the PR now.";
+  expect(relayEnvelope(programRelayed(text))).toEqual({
+    id: "36f58d24cb26",
+    sender: "gcp-agent-lane-2/asks-reconciler",
+    replyTo: "gcp-agent-lane-1/coord-successor",
+    relay: "the lane-gh broker",
+    body: text,
+  });
+  expect(withoutRelayHead(programRelayed(text).split("\n").join(" "))).toBe(
+    "no PR after 2 h: ask-30e4a3c63d Open the PR now.",
+  );
+  // A look-alike kind is no label: only the broker's two forms are.
+  expect(relayEnvelope(programRelayed(text).replace("a program with no session", "Leo"))).toBeUndefined();
+  expect(relayEnvelope(programRelayed(text).replace(", not Leo;", ";"))).toBeUndefined();
+});
+
+test("a program's relayed message draws as its sender's card, not the raw label", () => {
+  const text = "no PR after 2 h: ask-30e4a3c63d";
+  const named = { kind: "agent_message", from: "fromAgent", fromName: "gcp-agent-lane-2/asks-reconciler", to: "s-1" };
+  const prompt = incomingPrompt(programRelayed(text), { _meta: { provenance: named }, client: "acpmux-cli#1@lane-2" });
+  expect(prompt?.kind).toBe("message");
+  if (prompt?.kind !== "message") return;
+  expect(prompt.message.text).toBe(text);
+  expect(prompt.message.raw).toBe(programRelayed(text));
+});
