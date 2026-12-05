@@ -9,6 +9,7 @@ enum AgentPanePageHost {
     static func makePage(root: URL, testRoot: Bool = false, provider: AgentPageProvider, renderRate: AgentPaneRenderRate,
                          chromium: (any PageChromiumHosting)?, panelProvider: (any PageProvider)? = nil,
                          resources: AgentPageResources? = nil, chatModel: AgentPaneModel? = nil) -> PageWebView? {
+        AgentPaneLaunchTimings.shared.mark("agent_pane.page_host_create_start")
         // The agent page's files live in this module's bundle, not the page host's.
         PageID.registerBundledRoot(root, for: PageDescriptor.agent.id)
         // A chat's rows over the pane's v2 handle (AgentPaneChatRows): the longer prefix wins.
