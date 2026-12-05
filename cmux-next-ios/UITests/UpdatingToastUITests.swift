@@ -16,7 +16,8 @@ import XCTest
 /// - the toast waits the shared 10 s bound (`QuietStatusGate.threshold`; it has nothing to tap): no look
 ///   shows it before 9 s, a look between 3 s and 9 s shows nothing, it shows by 13.5 s (the bound and a
 ///   busy host's slack), and it goes once the list answers; a list that answers in 4 s says nothing;
-/// - the toast sits above the first row, under the top bar, and covers no row;
+/// - the toast is at the top and covers nothing: Home's list moves down by at least its height (its
+///   first pinned chat, `home.pin.stress-0`), and on Workspaces it floats above the first row's text;
 /// - VoiceOver hears "Updating…" once while it stays up (`CMUX_MOBILE_ANNOUNCEMENT_PROBE`);
 /// - "Reconnecting…" and "Updating…" at once show only "Reconnecting…";
 /// - a pull to refresh shows only its wheel: the toast goes while the wheel turns (#74996).
@@ -73,6 +74,7 @@ final class UpdatingToastUITests: XCTestCase {
         var line = Timeline(start: start)
         var shotBefore = false
         var shotShowing = false
+        var topBefore: CGFloat?
         var announcedWhileUp: String?
         while line.now < update + 8 {
             let seen = line.look(app, page)
@@ -80,12 +82,13 @@ final class UpdatingToastUITests: XCTestCase {
                 // The rows, updating, before the bound: nothing says it.
                 attach(app, "\(name)-0-before-\(look)")
                 shotBefore = true
+                topBefore = seen.firstTop
             }
             if seen.toast != nil, !shotShowing {
                 // Let the toast's entrance finish before the frame.
                 settle(0.6)
                 attach(app, "\(name)-1-showing-\(look)")
-                checkPlace(app, page: page, name: "\(name)-\(look)")
+                checkPlace(app, page: page, name: "\(name)-\(look)", topBefore: topBefore)
                 shotShowing = true
             }
             if shotShowing, seen.toast != nil, seen.t - (line.toastAt ?? 0) > 3, announcedWhileUp == nil {
@@ -224,6 +227,8 @@ final class UpdatingToastUITests: XCTestCase {
             let rows: Bool
             /// The toast's frame, nil when it is not on screen.
             let toast: CGRect?
+            /// The top of the list's first item: Home's first pinned chat, Workspaces' first row.
+            var firstTop: CGFloat?
         }
 
         /// One snapshot of the whole screen per look, read in memory: an element that goes between two
@@ -236,7 +241,7 @@ final class UpdatingToastUITests: XCTestCase {
             // A read that fails says nothing about the screen: not "the toast went".
             guard let root = try? app.snapshot() else {
                 missed += 1
-                return Look(t: t, rows: false, toast: nil)
+                return Look(t: t, rows: false, toast: nil, firstTop: nil)
             }
             var all: [XCUIElementSnapshot] = []
             Self.flatten(root, into: &all)
@@ -272,7 +277,8 @@ final class UpdatingToastUITests: XCTestCase {
                     strayFirstSeen = nil
                 }
             }
-            return Look(t: t, rows: rows, toast: toast?.frame)
+            let first = all.first { page == .home ? $0.identifier == "home.pin.stress-0" : $0.identifier.hasPrefix("workspace.row.") }
+            return Look(t: t, rows: rows, toast: toast?.frame, firstTop: first?.frame.minY)
         }
 
         private static func flatten(_ element: XCUIElementSnapshot, into all: inout [XCUIElementSnapshot]) {
@@ -287,31 +293,41 @@ final class UpdatingToastUITests: XCTestCase {
         }
     }
 
-    /// The toast is the top one: under the top bar, above the first row, covering none.
+    /// The toast is the top one: under the top bar, above the list's first item, covering none.
+    /// `topBefore`: that item's top before the toast came.
     @MainActor
-    private func checkPlace(_ app: XCUIApplication, page: Page, name: String) {
-        // A snapshot: the toast's frame and words from one read.
+    private func checkPlace(_ app: XCUIApplication, page: Page, name: String, topBefore: CGFloat?) {
+        // Snapshots: each frame and the toast's words from one read.
         guard let toast = try? app.descendants(matching: .any)[page.toastID].snapshot() else {
             XCTFail("\(name): the toast went before its place was read")
             return
         }
         let frame = toast.frame
-        let row = page == .home ? app.buttons["home.row.stress-0"]
+        let first = page == .home ? app.buttons["home.pin.stress-0"]
             : app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row.")).firstMatch
-        let tabBar = app.tabBars.firstMatch
+        let firstFrame = (try? first.snapshot())?.frame
+        let screen = app.frame.height
         note("\(name)-place", "toast=\(Int(frame.minY))-\(Int(frame.maxY)) x=\(Int(frame.minX))-\(Int(frame.maxX)) "
-             + "row=\(row.exists ? "\(Int(row.frame.minY))" : "-") tabBar=\(tabBar.exists ? "\(Int(tabBar.frame.minY))" : "-") "
-             + "screen=\(Int(app.frame.height))")
-        XCTAssertLessThan(frame.midY, app.frame.height / 3, "\(name): the toast is not at the top (\(frame))")
-        if row.exists, row.isHittable {
-            if page == .home {
-                // Home's list makes room for its toast (`cmuxMobileBanner`'s inset).
-                XCTAssertLessThanOrEqual(frame.maxY, row.frame.minY + 1, "\(name): the toast covers the first row")
+             + "first=\(firstFrame.map { "\(Int($0.minY))-\(Int($0.maxY))" } ?? "-") firstBefore=\(topBefore.map { "\(Int($0))" } ?? "-") "
+             + "screen=\(Int(screen))")
+        XCTAssertLessThan(frame.midY, screen / 3, "\(name): the toast is not at the top (\(frame))")
+        guard let firstFrame else {
+            XCTFail("\(name): no first item to place the toast against\n\(app.debugDescription)")
+            return
+        }
+        if page == .home {
+            // Home's list makes room for its toast (`cmuxMobileBanner`'s inset): its first pinned chat
+            // moved down by at least the toast's height.
+            if let topBefore {
+                XCTAssertGreaterThanOrEqual(firstFrame.minY - topBefore, frame.height - 1,
+                                            "\(name): the list moved \(Int(firstFrame.minY - topBefore)) pt for a \(Int(frame.height)) pt toast")
             } else {
-                // Workspaces' toast floats over the list's top, as its Reconnecting… does (SPEC 7.4: the
-                // rows stay put when it comes and goes), over the section's title: never the row's text.
-                XCTAssertLessThan(frame.maxY, row.frame.midY, "\(name): the toast covers the first row's text")
+                XCTFail("\(name): no look before the toast measured the first pinned chat")
             }
+        } else {
+            // Workspaces' toast floats over the list's top, as its Reconnecting… does (SPEC 7.4: the
+            // rows stay put when it comes and goes), over the section's title: never the row's text.
+            XCTAssertLessThan(frame.maxY, firstFrame.midY, "\(name): the toast covers the first row's text")
         }
         XCTAssertTrue(toast.label.contains("Updating"), "\(name): the toast says \(toast.label)")
     }
