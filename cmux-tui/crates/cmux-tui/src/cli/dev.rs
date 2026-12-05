@@ -67,6 +67,11 @@ pub(super) fn run_if_requested(args: &[String], surface: Surface) -> Option<i32>
     if surface != Surface::Cmux {
         return None;
     }
+    // `cmux dev stress-mock`: hundreds of mock Codex chats in a tagged DEV app (stress_mock.rs).
+    #[cfg(unix)]
+    if let Some(code) = super::stress_mock::run_if_requested(args, surface) {
+        return Some(code);
+    }
     LAUNCHERS.iter().find_map(|launcher| {
         requested_rest(args, launcher).map(|rest| run_launcher(launcher, rest))
     })

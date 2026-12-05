@@ -98,6 +98,15 @@ public enum TerminalConnectionState: Sendable, Equatable {
         }
     }
 
+    /// Whether the link is on its way (connecting or reconnecting), not given up or offline: the
+    /// quiet line's spinner shows only then.
+    public var isReaching: Bool {
+        switch self {
+        case .connecting, .reattaching: true
+        case .offline, .failed, .attached: false
+        }
+    }
+
     /// A dropped tab (reattaching, or its Mac offline): a warm surface keeps
     /// its last frame live and readable under no overlay; the title pill says
     /// what is going on.
@@ -221,6 +230,9 @@ public protocol TerminalSession: AnyObject {
     /// ``TerminalScrollPlace``), so a session that attaches with the latest
     /// screen first asks for at least that much history at once. Others ignore it.
     func requestHistoryRows(_ rows: Int)
+    /// When this session last took a key to send (``TerminalOutputBurst/now()``), so the
+    /// screen can show the key's echo without the burst hold. Nil: it does not say.
+    var lastKeyAt: TimeInterval? { get }
 }
 
 extension TerminalSession {
@@ -256,6 +268,8 @@ extension TerminalSession {
     public func requestHistoryRows(_ rows: Int) {}
 
     public var hostGridOwnerName: String? { nil }
+
+    public var lastKeyAt: TimeInterval? { nil }
 }
 
 /// Follows DEC private modes 47, 1047 and 1049 in a byte stream, across chunk
