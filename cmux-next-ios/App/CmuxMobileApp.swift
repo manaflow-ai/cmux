@@ -121,6 +121,8 @@ struct CmuxMobileApp: App {
                 SpinnerLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
+            } else if TerminalProjectionDemoRoot.isRequested {
+                TerminalProjectionDemoRoot()
             } else if ShellScreenSharingLink.isRequested {
                 ShellScreenSharingLink()
             } else if TerminalFloodBenchRoot.isRequested {
