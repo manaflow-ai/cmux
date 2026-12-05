@@ -80,6 +80,10 @@ public final class IPhoneHostService {
         var browserHosts: (any MobileHostBrowserHosting)?
         /// The app's simulator surface sources for the phone's streamed phone tabs; nil when it cannot stream simulators.
         var surfaceHosts: (any MobileHostSurfaceHosting)?
+        /// Where starting cmux from a phone keeps its standby key and `standby.json` (per bundle id); nil: it cannot.
+        var standbyDirectory: URL?
+        /// The login item that keeps this Mac listed and starts the app for a paired phone; nil in tests.
+        var standbyAgent: MobileStandbyAgent?
         var cloudLinks: @Sendable () async -> MobileHostCloudLinks = { MobileHostCloudLinks() }
         /// Test-only (DEBUG): phones this tagged test instance trusts without the prompt.
         var pairingSeed: IPhonePairingSeed?
@@ -128,6 +132,7 @@ public final class IPhoneHostService {
         launch.chiefSession = chief?.session
         launch.chiefSocket = chief?.socket
         launch.buildSpace = dependencies.buildSpace.space
+        launch.standbyDirectory = dependencies.standbyDirectory
         return launch
     }
 
@@ -147,14 +152,14 @@ public final class IPhoneHostService {
     /// (Session Info's Remote Control row shows only then). Observed: set once by `wire`.
     public internal(set) var servesPhones = false
     private(set) var account: Account?
-    private(set) var state = MobileHostState()
+    internal(set) var state = MobileHostState()
     /// The account's phones on the mobile service (Settings > Mobile's list with Remove).
     private(set) var knownPhones: [MobileHostKnownPhone] = []
     /// Which phones may hold an acpmux credential is known: ``knownPhones`` is the signed-in
     /// account's list, read since it signed in, or iPhone connections are off (none may).
     @ObservationIgnored private(set) var phonesKnown = false
     /// The setting has been read once (``allowed`` false before that is not "off").
-    @ObservationIgnored private var allowedRead = false
+    @ObservationIgnored private(set) var allowedRead = false
     /// Why the last list read or removal failed, shown under the list; nil when it worked.
     private(set) var phonesError: String?
     /// The phones the signed-in user allowed on this Mac (cmux-next-ios verify/phone-approvals.md).
@@ -213,6 +218,25 @@ public final class IPhoneHostService {
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var followingAccount: Task<Void, Never>?
+    /// Follows `mobile.startFromPhone`; cancelled when the app stops (the login item stays as the setting says).
+    @ObservationIgnored var followingStartFromPhone: Task<Void, Never>?
+    /// `mobile.startFromPhone` as last read.
+    @ObservationIgnored var startFromPhone = false
+    /// The login item as the last ``applyStandby()`` left it (Settings > Mobile's line).
+    internal(set) var standbyAgentStatus: MobileStandbyAgent.Status = .off
+    /// Whether starting cmux from a phone applies now: the setting, iPhone connections on, signed in, not removed.
+    internal(set) var standbyApplies: Bool?
+    /// An account was signed in at some point this launch: before that, nil may be a session still restoring,
+    /// which must not turn the login item off.
+    @ObservationIgnored var standbyAccountSeen = false
+    /// Reads Wake for network access for the sleep line; tests give their own.
+    @ObservationIgnored var wakeForNetworkAccess: @MainActor () -> Bool? = { WakeForNetworkAccess.current() }
+    /// Where a phone link holds off idle sleep (`phone.keepAwakeWhileConnected`); tests record it instead.
+    @ObservationIgnored var setPhoneLinked: @MainActor (Bool) -> Void = { KeepAwakeService.shared.setPhoneLinked($0) }
+    /// The two minutes a phone's last link still counts as linked (a relink after a network change finds the Mac awake).
+    @ObservationIgnored var phoneLinkGrace: Task<Void, Never>?
+    @ObservationIgnored var phoneLinkedNow = false
+    @ObservationIgnored var phoneLinkClock: any Clock<Duration> = ContinuousClock()
     /// The user and team hostd runs for now (the toggle on); a name or email change does not restart it.
     @ObservationIgnored private var running: String?
     /// Counts the starts ``reconcile()`` makes: a start lets the Mac sleep only while no newer one has
@@ -297,6 +321,7 @@ public final class IPhoneHostService {
                     || next.sessionExposureAvailable != before.sessionExposureAvailable {
                     sessionExposureRevision &+= 1
                 }
+                if next.phones.isEmpty != before.phones.isEmpty { self.phoneLinksChanged(linked: !next.phones.isEmpty) }
                 if next.phase == .removed, before.phase != .removed { self.recordRemoval() }
                 if next.phase == .deviceIDTaken, before.phase != .deviceIDTaken { self.renewDeviceID() }
                 // The list follows what hostd reports: online, and each phone that comes or goes.
@@ -398,6 +423,7 @@ public final class IPhoneHostService {
             clearRemoval()
         }
         self.account = account
+        if account != nil { standbyAccountSeen = true }
         phonesKnown = false
         loadPaired(signedOut: signedOut)
         reconcile()
@@ -591,6 +617,9 @@ public final class IPhoneHostService {
         running = nil
         following?.cancel()
         followingAccount?.cancel()
+        followingStartFromPhone?.cancel()
+        phoneLinkGrace?.cancel()
+        setPhoneLinked(false)
         applying?.cancel()
         identityRetry?.cancel()
         pairingWatch?.cancel()
@@ -658,6 +687,7 @@ public final class IPhoneHostService {
 
     private func reconcile() {
         updateKeepAwake()
+        applyStandby()
         let want = allowed ? account : nil
         let key = want.map { "\($0.userID)\u{0}\($0.teamID)" }
         // A Keychain wait leaves `running` nil with a retry pending: turning connections off or

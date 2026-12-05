@@ -167,7 +167,8 @@ import Testing
         #expect(object["type"] as? String == "devices")
         #expect(object["denied"] as? [[String: String]] == [["id": "p2", "identity_key": Self.identity]])
         let listed = try #require(object["devices"] as? [[String: String]])
-        #expect(listed == [["id": "p1", "identity_key": Self.identity, "approval_key": Self.approval]])
+        // The name goes to hostd for `standby.json` (starting cmux from a phone names who asked).
+        #expect(listed == [["id": "p1", "identity_key": Self.identity, "approval_key": Self.approval, "name": "Aziz's iPhone"]])
         let params = devices.approversParams(macDevice: "mac-1")
         #expect(params["macDevice"] as? String == "mac-1")
         #expect((params["approvers"] as? [[String: String]]) == [["id": "p1", "publicKey": Self.approval, "name": "Aziz's iPhone"]])

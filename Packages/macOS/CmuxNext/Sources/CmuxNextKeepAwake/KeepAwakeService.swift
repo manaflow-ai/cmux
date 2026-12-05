@@ -73,6 +73,7 @@ public final class KeepAwakeService {
                 // One write, so the hold never drops between the fields.
                 var next = self.policy
                 (next.agents, next.phone) = (sessions.keepAwake, sessions.phoneKeepAwake)
+                next.phoneWhileConnected = sessions.phoneKeepsAwakeWhileConnected
                 // Some local agent runs a turn: an acpmux session works (with or without a tab showing it), or a tab
                 // has agent hooks or an OSC 7501 `working` record. Other machines' agents keep that machine awake.
                 next.agentsWorking = chatWorks || facts.contains(where: \.agentsWorking)
@@ -86,6 +87,12 @@ public final class KeepAwakeService {
     /// iPhones can reach this Mac now (`IPhoneHostService`).
     public func setIPhoneServing(_ serving: Bool) {
         policy.iPhoneServing = serving
+    }
+
+    /// A phone is linked to this Mac, or was under two minutes ago (`IPhoneHostService`): with
+    /// `phone.keepAwakeWhileConnected` on, that holds on battery too.
+    public func setPhoneLinked(_ linked: Bool) {
+        policy.phoneLinked = linked
     }
 
     /// The Keep Mac Awake action: a second run turns it off.

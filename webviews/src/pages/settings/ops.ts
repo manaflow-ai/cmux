@@ -387,6 +387,14 @@ export type IPhoneHostState = {
   /** "Blocked requests: N" after Don't Allow quieted prompts (or too many asked); null when none. */
   blocked?: string | null;
   blocked_help?: string;
+  /** Starting cmux from a phone (mobile.startFromPhone): the line while the setting applies, else null. */
+  standby_title?: string;
+  standby?: string | null;
+  /** `on`, `needs_approval` or `failed` while the setting applies; null otherwise. */
+  standby_state?: string | null;
+  /** What a sleeping Mac means for phones, with Wake for network access as the Mac reads it; null while off. */
+  sleep_title?: string;
+  sleep?: string | null;
 };
 
 /** `ComputerUseSetup.Phase` in the app. */

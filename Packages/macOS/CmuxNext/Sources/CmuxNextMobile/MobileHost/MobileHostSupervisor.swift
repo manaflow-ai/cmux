@@ -74,6 +74,8 @@ public actor MobileHostSupervisor {
     /// The last `appearance` line (this Mac's theme and wallpaper): the same for every account, sent
     /// on every change and to each new hostd.
     private var appearanceLine: Data?
+    /// `mobile.startFromPhone` as it applies (nil until the app says), replayed to each hostd launch.
+    var standbyEnabled: Bool?
     /// The account the running hostd serves (its launch's user), nil with none running.
     private var processUser: String?
     private let clock: any Clock<Duration>
@@ -81,7 +83,7 @@ public actor MobileHostSupervisor {
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
     private var state = MobileHostState()
     private var run: Task<Void, Never>?
-    private var process: MobileHostProcess?
+    private(set) var process: MobileHostProcess?
     private struct ExposureWaiter {
         var sessionID: String
         var allowed: Bool
@@ -486,6 +488,8 @@ public actor MobileHostSupervisor {
         if let phoneCredentialsLine { child.send(phoneCredentialsLine) }
         if let line = needsYouForHostd(user: inputs.launch.userID) { child.send(line) }
         if let appearanceLine { child.send(appearanceLine) }
+        // After the devices line, so the first standby.json lists the paired phones.
+        if let standbyEnabled { child.send(MobileHostLaunch.standbyLine(enabled: standbyEnabled)) }
         await tokens.request()
         await sendAcpmux(child, inputs: inputs)
     }

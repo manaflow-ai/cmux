@@ -82,5 +82,42 @@ export default settingsPageEntry({
       },
       "A phone already connected: the same How to Connect line stays for a second phone.",
     ),
+    "start-from-phone-on": variant(
+      {
+        ...base,
+        status: "Online · Phones connected: 0",
+        standby_title: "Starting cmux From Your Phone",
+        standby:
+          "On. When cmux isn't open, your paired phones can start it in the background. Last started from “Aziz's iPhone”.",
+        standby_state: "on",
+        sleep_title: "When This Mac Sleeps",
+        sleep:
+          "Your phone can't reach or wake this Mac while it's asleep. Wake for network access is on, which helps only devices on the same network.",
+      },
+      "Let Your Phone Start cmux on (mobile.startFromPhone): the login item runs, and the last phone that started cmux is named. The sleep line says plainly that a phone cannot wake a sleeping Mac.",
+    ),
+    "start-from-phone-needs-approval": variant(
+      {
+        ...base,
+        standby_title: "Starting cmux From Your Phone",
+        standby: "Waiting for you to allow cmux in System Settings > General > Login Items.",
+        standby_state: "needs_approval",
+        sleep_title: "When This Mac Sleeps",
+        sleep: "Your phone can't reach or wake this Mac while it's asleep. Wake for network access is off.",
+      },
+      "The setting is on but macOS has cmux's login item turned off: the line says where to allow it.",
+    ),
+    "start-from-phone-refused": variant(
+      {
+        ...base,
+        standby_title: "Starting cmux From Your Phone",
+        standby:
+          "On. When cmux isn't open, your paired phones can start it in the background. The last request, from “Old iPhone”, was refused.",
+        standby_state: "on",
+        sleep_title: "When This Mac Sleeps",
+        sleep: "Your phone can't reach or wake this Mac while it's asleep.",
+      },
+      "A refused wake (an unpaired or stale request) is named, so the person sees who asked.",
+    ),
   },
 });

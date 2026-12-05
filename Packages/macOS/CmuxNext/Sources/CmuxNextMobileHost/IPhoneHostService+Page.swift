@@ -41,7 +41,46 @@ extension IPhoneHostService {
             "pair_deny_title": .string(IPhoneHostStrings.pairDeny),
             "blocked": allowed && prompts.blocked > 0 ? .string(IPhoneHostStrings.blocked(prompts.blocked)) : .null,
             "blocked_help": .string(IPhoneHostStrings.blockedHelp),
+            // Starting cmux from a phone (`mobile.startFromPhone`): shown while the setting applies.
+            "standby_title": .string(IPhoneHostStrings.standbyTitle),
+            "standby": standbyText.map(JSONValue.string) ?? .null,
+            "standby_state": standbyStateName.map(JSONValue.string) ?? .null,
+            // A sleeping Mac, said plainly while phones can reach it (with Wake for network access as the Mac reads it).
+            "sleep_title": .string(IPhoneHostStrings.sleepTitle),
+            "sleep": allowed ? .string(Self.sleepText(wakeForNetworkAccess: wakeForNetworkAccess())) : .null,
         ]
+    }
+
+    /// The standby line: nil while the setting does not apply.
+    var standbyText: String? {
+        guard standbyApplies == true else { return nil }
+        switch standbyAgentStatus {
+        case .needsApproval: return IPhoneHostStrings.standbyNeedsApproval
+        case .failed, .notInBuild: return IPhoneHostStrings.standbyFailed
+        case .off, .on: break
+        }
+        if state.standby?.state == .failed { return IPhoneHostStrings.standbyFailed }
+        guard let wake = state.standby?.lastWake, !wake.name.isEmpty else { return IPhoneHostStrings.standbyOn }
+        let last = wake.result == .refused ? IPhoneHostStrings.standbyLastRefused(wake.name) : IPhoneHostStrings.standbyLastStarted(wake.name)
+        return "\(IPhoneHostStrings.standbyOn) \(last)"
+    }
+
+    /// `on`, `needs_approval` or `failed` while the setting applies; nil otherwise (tests and the page's data attribute).
+    var standbyStateName: String? {
+        guard standbyApplies == true else { return nil }
+        switch standbyAgentStatus {
+        case .needsApproval: return "needs_approval"
+        case .failed, .notInBuild: return "failed"
+        case .off, .on: return state.standby?.state == .failed ? "failed" : "on"
+        }
+    }
+
+    static func sleepText(wakeForNetworkAccess: Bool?) -> String {
+        switch wakeForNetworkAccess {
+        case true?: "\(IPhoneHostStrings.sleepUnreachable) \(IPhoneHostStrings.sleepWompOn)"
+        case false?: "\(IPhoneHostStrings.sleepUnreachable) \(IPhoneHostStrings.sleepWompOff)"
+        case nil: IPhoneHostStrings.sleepUnreachable
+        }
     }
 
     /// `mobile.allowIPhoneConnections` as the service follows it (Settings > Accounts > iPhone's switch).
