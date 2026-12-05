@@ -590,6 +590,8 @@ impl Hub {
             // A load's replay of the chat's history is kept nowhere, but for the modes and options
             // it reports and the end of a tool call the live log left open (`unread_records.rs`).
             if d == "in" && crate::unread_records::unread_replay(&kind) {
+                // A chat that shows its past from this replay holds it for the load's length.
+                super::load_history::keep(&tap_session, &kind, &value);
                 let closes = crate::unread_records::replayed_tool_end(&value).filter(|(id, _)| {
                     tap_session
                         .unclosed_tools

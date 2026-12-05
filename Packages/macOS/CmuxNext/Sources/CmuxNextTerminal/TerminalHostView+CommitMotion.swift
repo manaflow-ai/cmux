@@ -20,7 +20,10 @@ extension TerminalHostView: PaneCommitMotionRiding {
     /// The surface may have its new size from this turn's layout, before the motion began: its grid goes now.
     public func paneCommitMotionDidBegin() {
         commitMotionRides += 1
-        current?.updateSurfaceSize()
+        commitMotionGeneration &+= 1
+        guard let current else { return }
+        current.updateSurfaceSize()
+        current.framePresenter?.refreshCommitMotion(for: current, generation: commitMotionGeneration)
     }
 
     /// A size the hold kept shows in the presenter's next pass, once no motion moves the pane: a waiting request runs one

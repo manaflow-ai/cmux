@@ -2980,6 +2980,15 @@ def main():
                 for _ in range(int(os.environ.get("FAKE_LOAD_REPLAY_CHUNKS", "1"))):
                     update(params["sessionId"], {"sessionUpdate": "agent_message_chunk",
                                                  "content": {"type": "text", "text": os.environ["FAKE_LOAD_REPLAY_REPLY"]}})
+            # FAKE_LOAD_REPLAY_FILE=<path>: the history also holds one later turn per line of that
+            # file (`prompt<TAB>reply`), read at each load: what another process ran since.
+            later = os.environ.get("FAKE_LOAD_REPLAY_FILE")
+            if later and os.path.exists(later):
+                with open(later) as f:
+                    for line in f.read().splitlines():
+                        asked, _, said = line.partition("\t")
+                        update(params["sessionId"], {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": asked}})
+                        update(params["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": said}})
             # FAKE_LOAD_ANSWER=<json>: the load answers with that result, as an `agy` whose account
             # had not loaded answers: its start mode, fewer modes and options, no models.
             if os.environ.get("FAKE_LOAD_ANSWER"):

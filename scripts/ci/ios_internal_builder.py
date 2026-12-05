@@ -47,6 +47,8 @@ import urllib.request
 
 REPO = "manaflow-ai/cmux"
 BUILD_WORKFLOW = ".github/workflows/ios-internal-nightly.yml"
+# The plain cmux record's (com.cmux.app) TestFlight build of each head INTERNAL builds (dispatched beside it).
+CMUX_TESTFLIGHT_WORKFLOW = ".github/workflows/ios-cmux-testflight.yml"
 BUILD_JOB = "archive"
 BUILDER_REF = "refs/heads/rc/cnx-ios-builder"
 MIN_FREE_BYTES = 40 * 1024 ** 3
@@ -739,21 +741,30 @@ def _dispatch_once(args: list[str], runner, sleep):
 
 
 def cmd_dispatch(sha: str, base: str, runner=subprocess.run, sleep=time.sleep, clock=time.time,
-                 api_wait: dt.timedelta = DISPATCH_API_WAIT, submittable: bool = False) -> int:
+                 api_wait: dt.timedelta = DISPATCH_API_WAIT, submittable: bool = False,
+                 workflow: str = BUILD_WORKFLOW) -> int:
     """Dispatch BUILD_WORKFLOW on BUILDER_REF for `sha`, waiting out a spent or failing API like the plan does
     (a bare `gh workflow run` meets the same limit and loses the head the plan just picked). `submittable`: the
-    build App Review may take, gated as an internal-submission (the builder's own input; nightlies leave it off)."""
-    args = ["-X", "POST", f"repos/{REPO}/actions/workflows/{Path(BUILD_WORKFLOW).name}/dispatches",
+    build App Review may take, gated as an internal-submission (the builder's own input; nightlies leave it off).
+    `workflow`: another builder on BUILDER_REF that takes the same sha and base, CMUX_TESTFLIGHT_WORKFLOW (the
+    plain cmux record's TestFlight build of the same head)."""
+    if workflow not in (BUILD_WORKFLOW, CMUX_TESTFLIGHT_WORKFLOW):
+        raise ValueError(f"dispatch: {workflow} is not a builder on {BUILDER_REF}")
+    if submittable and workflow != BUILD_WORKFLOW:
+        raise ValueError("dispatch: --submittable is cmux INTERNAL's App Review build only")
+    args = ["-X", "POST", f"repos/{REPO}/actions/workflows/{Path(workflow).name}/dispatches",
             "-f", f"ref={BUILDER_REF.removeprefix('refs/heads/')}", "-f", f"inputs[sha]={sha}",
             "-f", f"inputs[base]={base}"] + (["-f", "inputs[submittable]=true"] if submittable else [])
     try:
         with_api_wait(lambda: _dispatch_once(args, runner, sleep), api_wait, f"the dispatch of {sha[:12]}",
                       runner=runner, sleep=sleep, clock=clock)
     except GitHubUnavailable as error:
-        print(f"::error title=cmux INTERNAL dispatch lost::{sha[:12]}: GitHub API unavailable for {api_wait}: "
+        what = "cmux INTERNAL" if workflow == BUILD_WORKFLOW else "cmux TestFlight"
+        print(f"::error title={what} dispatch lost::{sha[:12]}: GitHub API unavailable for {api_wait}: "
               f"{str(error)[:200]}; the next push plans again")
         return 1
-    line = f"dispatched cmux-next-ios INTERNAL {sha} (base {base or 'none'}){' (submittable)' if submittable else ''}"
+    lane = "INTERNAL" if workflow == BUILD_WORKFLOW else "cmux (com.cmux.app)"
+    line = f"dispatched cmux-next-ios {lane} {sha} (base {base or 'none'}){' (submittable)' if submittable else ''}"
     print(line)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
@@ -968,6 +979,8 @@ def main(argv: list[str]) -> int:
     d.add_argument("--sha", required=True)
     d.add_argument("--base", default="")
     d.add_argument("--submittable", action="store_true", help="the App Review candidate build (gated internal-submission)")
+    d.add_argument("--workflow", default=BUILD_WORKFLOW, choices=(BUILD_WORKFLOW, CMUX_TESTFLIGHT_WORKFLOW),
+                   help="the builder to dispatch (default cmux INTERNAL's)")
     s = sub.add_parser("stamp")
     s.add_argument("--project-yml", type=Path, default=Path(PROJECT_YML))
     s.add_argument("--last", default=None)
@@ -981,7 +994,7 @@ def main(argv: list[str]) -> int:
     if args.cmd == "plan":
         return cmd_plan(args.head, args.repo, force=args.force)
     if args.cmd == "dispatch":
-        return cmd_dispatch(args.sha, args.base, submittable=args.submittable)
+        return cmd_dispatch(args.sha, args.base, submittable=args.submittable, workflow=args.workflow)
     if args.cmd == "stamp":
         return cmd_stamp(args.project_yml, args.last)
     if args.cmd == "admit":
