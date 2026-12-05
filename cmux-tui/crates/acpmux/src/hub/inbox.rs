@@ -1,18 +1,16 @@
 //! Part of `Hub`; see `hub/mod.rs`. Every chat's inbox: another agent's message never becomes a
 //! turn or a steer of its own. Leo, 2026-10-29: "im the only one that steers... shouldn't some
 //! of these messages like... you can turn on steer or queue or whatever?", "i feel like messages
-//! should kinda act as pseudo threads within threads/side chats?" (a coordinator had 319 agent
-//! messages queued as turns behind a turn the person's steers kept going).
+//! should kinda act as pseudo threads within threads/side chats?" (319 queued, a coordinator).
 //!
 //! Another agent's message (`digest.rs` `agent_sender`) that is text only ([`takes`]) goes into
 //! the chat's inbox, apart from its queue: an `inbox` record in its log, in a thread
 //! ([`thread_key`]): the `_meta.acpmux.topic` or `pr` its sender gave, else its sender and the
 //! pull request its first line names, else its sender. An image, an upload, a slash command, a
 //! sub-session family message and a Web one are no inbox items: each still runs as before. So
-//! far only a plain send is ([`plain_send`]), from this host or forwarded by a peer daemon or the
-//! mesh relay: a team message, a correction under a supersede key, a steer-only send, a `cmux agent message`
-//! (the cmux daemon delivers and tracks it) and the prompts acpmux makes itself (lane reports,
-//! task cards, a paused pair's release, a watch's wake: [`watch_wake`]) still queue.
+//! far only a plain send is ([`plain_send`]), from this host, a peer daemon or the mesh relay: a
+//! team message, a correction under a supersede key, a steer-only send, a `cmux agent message`
+//! and acpmux's own prompts (lane reports, task cards, [`watch_wake`]) still queue.
 //!
 //! Those still steer into a running turn, but never while one of the person's prompts waits
 //! behind it ([`persons_prompt_waits`]; `turns.rs`, checked again as the steer is written,
@@ -181,6 +179,8 @@ use shown::display_sender_name;
 pub(crate) use shown::{address_of_shown, readdress};
 #[path = "inbox_ride_along.rs"]
 mod ride_along;
+#[path = "inbox_seen_merge.rs"]
+pub(super) mod seen_merge;
 #[path = "inbox_surge.rs"]
 mod surge;
 #[path = "inbox_topic.rs"]
