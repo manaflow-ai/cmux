@@ -3,7 +3,8 @@ import XCTest
 /// T18 (Aziz, 2026-12-04, with a recording of the agent chat's send arrow popping in and out): "make
 /// the appearance of the send button and disappearance of it have a nice but subtle transition just
 /// like the ChatGPT app does". Every composer whose send button comes and goes with the draft
-/// (`ComposerSendMotion`): the agent chat's, voice mode's button cross-fading with it, and Chief's.
+/// (`ComposerSendMotion`): the agent chat's, voice mode's button cross-fading with it, Chief's and New
+/// Message's; and the terminal's, whose send stays and turns on and off.
 ///
 /// Each case runs light and dark, slowly enough that a `video` run shows every transition on its
 /// own: the first letter brings send, deleting to empty takes it away, a word typed and deleted
@@ -152,7 +153,72 @@ final class ComposerSendTransitionUITests: XCTestCase {
         }
     }
 
+    /// Home's New Message sheet uses Chief's composer (`ConversationComposerView`): the same motion
+    /// before any conversation exists.
+    @MainActor func testNewMessageSendComesAndGoesWithTheDraft() {
+        for look in ["light", "dark"] {
+            let app = launch(look, demo: "new-message-mac-only")
+            let compose = app.buttons["home.compose"]
+            XCTAssertTrue(compose.waitForExistence(timeout: 30), "\(look): Home's compose button\n\(app.debugDescription)")
+            compose.tap()
+            let field = app.textViews["conversation.composer.text"]
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "\(look): New Message's message bar\n\(app.debugDescription)")
+            field.tap()
+            pause(1.2)
+            let send = app.buttons["conversation.composer.send"].firstMatch
+            XCTAssertFalse(shown(send), "\(look): an empty message shows no send button")
+
+            mark("\(look) new message: first letter")
+            field.typeText("h")
+            XCTAssertTrue(wait(for: send, shown: true), "\(look): the first letter brings send\n\(app.debugDescription)")
+            pause(1.2)
+            attach(app, "\(look)-new-message-typed")
+
+            mark("\(look) new message: delete to empty")
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            XCTAssertTrue(wait(for: send, shown: false), "\(look): an emptied message takes send away\n\(app.debugDescription)")
+            pause(1.2)
+            app.terminate()
+        }
+    }
+
+    /// The terminal's send circle always shows (it rides the field's last line); a draft turns it on
+    /// (accent fill) with the same motion, and an emptied draft turns it off.
+    @MainActor func testTerminalSendTurnsOnAndOffWithTheDraft() {
+        for look in ["light", "dark"] {
+            let app = launch(look, demo: "ws-terminal-idle")
+            let field = app.textViews["terminal.composer.field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): the terminal composer\n\(app.debugDescription)")
+            field.tap()
+            pause(1.2)
+            let send = app.buttons["terminal.composer.send"].firstMatch
+            XCTAssertTrue(send.exists, "\(look): the send circle shows with no draft")
+            XCTAssertFalse(send.isEnabled, "\(look): with no draft it is off")
+
+            mark("\(look) terminal: first letter")
+            field.typeText("l")
+            XCTAssertTrue(waitEnabled(send, true), "\(look): the first letter turns send on")
+            pause(1.2)
+            attach(app, "\(look)-terminal-typed")
+
+            mark("\(look) terminal: delete to empty")
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            XCTAssertTrue(waitEnabled(send, false), "\(look): an emptied draft turns send off")
+            pause(1.2)
+            app.terminate()
+        }
+    }
+
     // MARK: Helpers
+
+    @MainActor private func waitEnabled(_ element: XCUIElement, _ want: Bool, timeout: TimeInterval = 2) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if element.isEnabled == want { return true }
+            pause(0.05)
+        }
+        return element.isEnabled == want
+    }
 
     @MainActor private func launch(_ look: String, demo: String, voice: Bool = false) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
