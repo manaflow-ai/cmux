@@ -47,7 +47,13 @@ import { groupVariants, variantClass } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
-import { type QuickFamily, type QuickModel, type QuickSearchSection, familyTabs, leadRoute } from "./quickModelMenuModel";
+import {
+  type QuickFamily,
+  type QuickModel,
+  type QuickSearchSection,
+  familyTabs,
+  leadRoute,
+} from "./quickModelMenuModel";
 import { QuickModelColumns } from "./QuickModelColumns";
 import { EffortPicker } from "./EffortPicker";
 import { PickerChoiceGroup } from "./PickerChoiceGroup";
@@ -158,7 +164,10 @@ function choiceClasses(models: readonly ModelChoice[], running: string | undefin
     if (list) list.push(model);
     else members.set(key, [model]);
   }
-  const classes = new Map<string, { members: readonly ModelChoice[]; groupOf: ReadonlyMap<ModelChoice, ModelChoice> }>();
+  const classes = new Map<
+    string,
+    { members: readonly ModelChoice[]; groupOf: ReadonlyMap<ModelChoice, ModelChoice> }
+  >();
   for (const [key, list] of members) {
     classes.set(key, { members: list, groupOf: groupsOf(list, running) });
   }
@@ -203,10 +212,7 @@ const quickRowKept = new WeakMap<QuickRowReads, WeakMap<ModelChoice, Map<string,
 
 /// A query's sections, kept by its matches (the search index gives the same array for the same query) and
 /// what the rows read: a deleted letter lists the same sections, and the rows they made, again.
-const quickSectionsKept = new WeakMap<
-  readonly unknown[],
-  WeakMap<QuickRowReads, Map<string, QuickSearchSection[]>>
->();
+const quickSectionsKept = new WeakMap<readonly unknown[], WeakMap<QuickRowReads, Map<string, QuickSearchSection[]>>>();
 
 /// The compact menu's search for `found` (a search index's matches, in catalog order), one section per
 /// harness: a model several providers serve is one row, at its best-ranked provider's; rows name their

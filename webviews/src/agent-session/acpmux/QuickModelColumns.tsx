@@ -102,7 +102,11 @@ const searchListKept = new WeakMap<
   readonly QuickSearchSection[],
   { rail: readonly QuickFamily[]; running: string | undefined; list: ModelList }
 >();
-function keptSearchList(sections: readonly QuickSearchSection[], rail: readonly QuickFamily[], running: string | undefined) {
+function keptSearchList(
+  sections: readonly QuickSearchSection[],
+  rail: readonly QuickFamily[],
+  running: string | undefined,
+) {
   const kept = searchListKept.get(sections);
   if (kept && kept.rail === rail && kept.running === running) return kept.list;
   const list = searchModelList(searchSectionGroups(sections, rail, running));
@@ -2241,9 +2245,7 @@ function Columns({
                         onLand={() => pickLevel(choice.id)}
                       >
                         <span className="acpmux-cols-name">{choice.name}</span>
-                        <span className="acpmux-cols-check">
-                          {levelChosen && choice.id === level && <CheckIcon />}
-                        </span>
+                        <span className="acpmux-cols-check">{levelChosen && choice.id === level && <CheckIcon />}</span>
                       </SettingsRow>
                     ))}
                     {offers.length > 0 && <div className="acpmux-cols-caption">{t("picker.provider")}</div>}
