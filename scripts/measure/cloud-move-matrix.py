@@ -201,6 +201,10 @@ def make_folder(root: Path, name: str, kind: str) -> Path:
 
 # ---------------------------------------------------------------- steps
 
+# The harness id the claude rows start on (--claude-profile); empty: claude itself.
+CLAUDE_PROFILE = ""
+
+
 class Scenario:
     def __init__(self, cli: Cli, harness: str, name: str, folder: Path, out: Path, machine: str):
         self.cli, self.harness, self.name, self.folder, self.out, self.machine = cli, harness, name, folder, out, machine
@@ -220,7 +224,7 @@ class Scenario:
 
     def start(self) -> bool:
         words = ["chat", "--on", "here", "--cwd", str(self.folder), "--name", f"cmm-{os.getpid()}-{self.harness}-{self.name}",
-                 "--harness", self.harness, "--no-focus", "--prompt", PROMPT, "--wait", "--timeout", f"{SEND_S}s",
+                 "--harness", CLAUDE_PROFILE if self.harness == "claude" and CLAUDE_PROFILE else self.harness, "--no-focus", "--prompt", PROMPT, "--wait", "--timeout", f"{SEND_S}s",
                  "--json"]
         if self.harness == "claude":
             words[words.index("--no-focus"):words.index("--no-focus")] = ["--mode", "bypassPermissions"]
@@ -516,6 +520,8 @@ def main() -> int:
                     help="drive an installed app anyway: only on a test Mac of your own, never a person's app")
     ap.add_argument("--control-socket", default="", help="the app's control socket (a side copy's)")
     ap.add_argument("--harness", default="claude", help="claude, codex, or both: claude,codex")
+    ap.add_argument("--claude-profile", default="",
+                    help="the harness id the claude rows start on (a cmux models profile); default: claude")
     ap.add_argument("--scenario", default="clean", help="comma list, or all, or light")
     ap.add_argument("--machine", default="", help="a Cloud machine of yours to use; default: make one, delete it after")
     ap.add_argument("--work", default="", help="where throwaway folders go (default: a new /tmp folder)")
@@ -567,6 +573,8 @@ def main() -> int:
             machine = made = new_machine(cli, out)
             receipt["new_machine_ms"] = round((time.monotonic() - t0) * 1000)
             print(f"CMM machine {made} made in {receipt['new_machine_ms']} ms", flush=True)
+        global CLAUDE_PROFILE
+        CLAUDE_PROFILE = args.claude_profile
         for harness in args.harness.split(","):
             for name in names:
                 kind, only, fn, _ = SCENARIOS[name]
