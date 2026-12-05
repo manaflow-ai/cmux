@@ -26,9 +26,6 @@ struct ChatComposer: View {
     var placeholderOverride: String?
     /// Sending answers the pending permission with a denial plus this message.
     var denyingPermission = false
-    /// Window y the slash-command list may not rise above (under the chat's header and
-    /// what the bottom stack shows over the composer); nil when the host does not say.
-    var suggestionsCeiling: CGFloat?
     /// The cmux commands this chat offers (`/status`, `/fork`, `/continue`), listed before the
     /// agent's own, and what runs one when it is sent alone: nil when it ran, else the refusal
     /// shown over the composer (the draft stays). Empty: none offered.
@@ -42,6 +39,8 @@ struct ChatComposer: View {
     /// An attachment tapped before sending: previewed full screen.
     @State private var preview: FilePreviewRequest?
     @State private var sendCount = 0
+    /// A prompt went to the agent: the transcript brings the reader to it, as the Mac's send does.
+    @Environment(\.chatPromptSent) private var promptSent
     @State private var planMode = false
     /// Accessibility sizes give the model pill its own row (`card`).
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -51,8 +50,8 @@ struct ChatComposer: View {
     /// Set by a tap on the collapsed capsule: the text field only exists
     /// when expanded, so focus can only move into it after it is built.
     @State private var expandRequested = false
-    /// The slash-command list's bottom edge, window y (its height bound's floor).
-    @State private var suggestionsBottom: CGFloat?
+    /// Accessibility sizes put a slash command's description under its name.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hasContent: Bool { !trimmed.isEmpty || !attachments.isEmpty }
@@ -67,7 +66,10 @@ struct ChatComposer: View {
     @State private var placedCollapsible: Bool?
 
     var body: some View {
-        VStack(spacing: 8) {
+        // The list over the card, sized from the height the composer is offered (the bottom
+        // stack's room less what shows over the composer, `BottomStackColumn`) and the card's
+        // height alone (`ComposerSuggestionsLayout`); the @ mention list keeps its own height.
+        ComposerSuggestionsLayout(spacing: 8) {
             if !slashMatches.isEmpty {
                 slashSuggestions
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -78,10 +80,15 @@ struct ChatComposer: View {
             card
         }
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: collapsed)
+        // A list coming, going or changing its rows moves the stack's top on the composer's spring,
+        // the one the transcript rides (`DrawnHeightReporter`). Typing gives no animation: the list
+        // was drawn whole at once over the rows, which then rose to it over the spring (I36's
+        // accessory row on a 16e, 2026-12-04).
+        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: suggestionsShown)
         .animation(.cmuxMobileSnappy.unlessReduceMotion, value: attachments)
         .filePreview($preview)
         // Photos and videos, as the Mac's composer takes both (a video goes with its frames).
-        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .lazyPhotosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
                 let (files, refused) = Self.readFiles(urls)
@@ -226,9 +233,11 @@ struct ChatComposer: View {
                 // keyboard's Return sends, Shift-Return starts a new line.
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
                                   onPasteAttachments: pasteAttachments)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-                    .padding(.bottom, 6)
+                    // ChatGPT's draft line: its first baseline 34 pt under the card's top, the
+                    // text 16 pt in (ChatComposerMetrics).
+                    .padding(.horizontal, ChatComposerMetrics.textInset)
+                    .padding(.top, ChatComposerMetrics.textTop)
+                    .padding(.bottom, ChatComposerMetrics.textBottom)
                     .onAppear { if expandRequested { focus.wrappedValue = true } }
                 // At accessibility sizes the pill takes a row of its own over the controls: beside
                 // them it was cut to "Op…" and the context ring's "24%" was clipped (I35 audit).
@@ -246,7 +255,7 @@ struct ChatComposer: View {
                     Text(placeholder)
                         .lineLimit(1)
                         .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: ChatComposerMetrics.target, alignment: .leading)
                         .contentShape(.rect)
                         .onTapGesture { expand() }
                         .accessibilityAddTraits(.isButton)
@@ -261,24 +270,29 @@ struct ChatComposer: View {
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
                 // dictates into the field): with no draft, the send circle is the voice
                 // button (ChatGPT's composer); while the agent runs it sits beside Stop.
+                // With voice mode hidden (UnfinishedFeature.voice, v1) an empty composer ends
+                // with nothing: the send arrow comes with a draft, as ChatGPT's does.
                 if primaryState == .empty || primaryState == .stop, voice.isAvailable { voiceButton }
-                if primaryState != .empty || !voice.isAvailable { primaryButton }
+                if primaryState != .empty { primaryButton }
             }
-            .padding(.horizontal, 8)
-            // CMUX-46: the collapsed "Reply to <agent>" capsule is the 44 pt row plus 2 pt each
-            // side, 48 pt: the card's minimum and a true capsule at its 24 pt radius (6 pt each
-            // side drew it 56 pt tall, rounder at the ends than a capsule and too thick). The row
-            // keeps its 44 pt targets and grows with Dynamic Type.
-            .padding(.bottom, collapsed ? 2 : 8)
-            .padding(.top, collapsed ? 2 : 0)
+            // The controls' 44 pt targets 1 pt in from the card's edges: `+` and send centred
+            // 23 pt from the side and the bottom, as in ChatGPT's composer (I60). At rest the
+            // capsule is the 44 pt row plus 1 pt each side, 46 pt (CMUX-46: a true capsule, its
+            // row keeping 44 pt targets and growing with Dynamic Type).
+            .padding(.horizontal, ChatComposerMetrics.edge)
+            .padding(.bottom, ChatComposerMetrics.edge)
+            .padding(.top, collapsed ? ChatComposerMetrics.edge : 0)
         }
-        .frame(minHeight: collapsed ? 48 : 96, alignment: .bottom)
+        .frame(minHeight: collapsed ? ChatComposerMetrics.restHeight : ChatComposerMetrics.draftHeight, alignment: .bottom)
         // Its own height whatever it is offered: a min-height frame offered
         // less takes the offer, and the grown draft ran outside the rounded
         // card (user report 2026-11-12, the same rule as the terminal composer).
         .fixedSize(horizontal: false, vertical: true)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
-        .padding(.horizontal, collapsed ? 20 : 12)
+        .glassEffect(.regular, in: .rect(cornerRadius: collapsed ? ChatComposerMetrics.restHeight / 2 : ChatComposerMetrics.cardRadius,
+                                         style: .continuous))
+        // ChatGPT's widths: 24 pt from the screen's sides with the keyboard down, 12 pt with it up.
+        .padding(.horizontal, ChatComposerMetrics.sideMargin(keyboardUp: focus.wrappedValue))
+        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: focus.wrappedValue)
     }
 
     private var placeholder: String {
@@ -355,17 +369,13 @@ struct ChatComposer: View {
                 }
             }
         } label: {
+            // ChatGPT's `+`: an 18 pt cross of 2 pt bars on the card, no circle behind it.
             Image(systemName: "plus")
-                .font(.system(size: 17))
+                .font(.system(size: ChatComposerMetrics.plusSize, weight: .regular))
                 .foregroundStyle(.primary)
-                .frame(width: 36, height: 36)
-                .background(collapsed ? Color.clear : Color.cmuxMobileFill, in: .circle)
-                // A 44 pt target around the 36 pt circle; the padding outside the menu
-                // keeps the row's layout.
-                .frame(width: 44, height: 44)
+                .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
                 .contentShape(.rect)
         }
-        .padding(-4)
         .accessibilityLabel("Add")
     }
 
@@ -553,11 +563,10 @@ struct ChatComposer: View {
                 .font(.system(size: style.isFilled ? 15 : 17, weight: style.isFilled ? .semibold : .regular))
                 .foregroundStyle(active ? Color.cmuxMobileOnAccent : Color.primary)
                 .symbolEffect(.variableColor.iterative, isActive: active)
-                .frame(width: 36, height: 36)
+                .frame(width: ChatComposerMetrics.sendCircle, height: ChatComposerMetrics.sendCircle)
                 .cmuxMobilePressBackground(style.fillColor, in: .circle)
-                .padding(4)
+                .padding((ChatComposerMetrics.target - ChatComposerMetrics.sendCircle) / 2)
                 .contentShape(.circle)
-                .padding(-4)
         }
         .buttonStyle(.cmuxPressFillInLabel)
         .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
@@ -575,21 +584,22 @@ struct ChatComposer: View {
             case .empty: break
             }
         } label: {
+            // ChatGPT's send: a 13 x 15 pt arrow of 1.7 pt strokes on a 32 pt filled circle.
             Image(systemName: state == .stop ? "stop.fill" : "arrow.up")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: state == .stop ? ChatComposerMetrics.stopSize : ChatComposerMetrics.arrowSize,
+                              weight: state == .stop ? .semibold : .medium))
                 .foregroundStyle(state == .empty ? Color(uiColor: .tertiaryLabel) : Color.cmuxMobileOnAccent)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 36, height: 36)
+                .frame(width: ChatComposerMetrics.sendCircle, height: ChatComposerMetrics.sendCircle)
                 .cmuxMobilePressBackground(state == .empty ? Color.cmuxMobileFill : Color.cmuxMobileAccent, in: .circle)
                 .overlay {
                     if state == .queue {
                         Circle().strokeBorder(.secondary, lineWidth: 2).padding(-4)
                     }
                 }
-                // 36 pt drawn, 44 pt to touch.
-                .padding(4)
+                // 32 pt drawn, 44 pt to touch.
+                .padding((ChatComposerMetrics.target - ChatComposerMetrics.sendCircle) / 2)
                 .contentShape(.circle)
-                .padding(-4)
         }
         .buttonStyle(.cmuxPressFillInLabel)
         .disabled(state == .empty)
@@ -632,6 +642,7 @@ struct ChatComposer: View {
         text = ""
         attachments = []
         sendCount += 1
+        promptSent.run()
         if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
     }
 
@@ -663,6 +674,11 @@ struct ChatComposer: View {
         return own + store.availableCommands.filter { !names.contains($0.name.lowercased()) }
     }
 
+    /// What the list over the card shows: the slash commands' row count, or an `@` mention list.
+    private var suggestionsShown: [Int] {
+        [slashMatches.count, ComposerMention(text: text) == nil ? 0 : 1]
+    }
+
     private var slashMatches: [ACPAvailableCommand] {
         guard text.hasPrefix("/"), !text.contains(" ") else { return [] }
         let query = text.dropFirst().lowercased()
@@ -671,40 +687,53 @@ struct ChatComposer: View {
         return prefix.isEmpty ? commands.filter { $0.name.lowercased().contains(query) } : prefix
     }
 
-    /// Every matching command, in a list as tall as its rows while they fit between the
-    /// ceiling and the composer card, scrolling past that (`SlashSuggestionsBound`).
+    /// Every matching command, in a list as tall as its rows while they fit in the room over
+    /// the composer card, scrolling past that (`ComposerSuggestionsLayout`).
     private var slashSuggestions: some View {
-        let bound = SlashSuggestionsBound(ceiling: suggestionsCeiling, bottom: suggestionsBottom)
-        return CappedHeightLayout(maxHeight: bound.maxHeight) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(slashMatches) { command in
-                        Button {
-                            text = "/\(command.name) "
-                        } label: {
-                            HStack {
-                                Text("/\(command.name)").font(.body.monospaced())
-                                Text(command.description).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                                Spacer()
-                            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(slashMatches) { command in
+                    Button {
+                        text = "/\(command.name) "
+                    } label: {
+                        slashRow(command)
                             .padding(.horizontal, 16)
                             .frame(minHeight: SlashSuggestionsBound.minRowHeight)
                             .contentShape(.rect)
-                        }
-                        .buttonStyle(.cmuxPressFill)
                     }
+                    .buttonStyle(.cmuxPressFill)
                 }
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
         .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
-        // The card's top, which only the keyboard or the resting place moves (the
-        // stack is bottom-aligned), so the list's own height never feeds back here.
-        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY }) { bottom in
-            if suggestionsBottom != bottom { suggestionsBottom = bottom }
-        }
         .padding(.horizontal, 12)
+        .layoutValue(key: CappedSuggestionList.self, value: true)
+    }
+
+    /// A command's name stays whole on one line (it shrinks before it would break), and its
+    /// description gives way first: truncated beside the name, or under it at accessibility
+    /// sizes, where "/status" broke into "sta-" and "tus" (I35 audit).
+    @ViewBuilder
+    private func slashRow(_ command: ACPAvailableCommand) -> some View {
+        let name = Text("/\(command.name)").font(.body.monospaced())
+            .lineLimit(1).minimumScaleFactor(0.5).layoutPriority(1)
+        let description = Text(command.description).font(.footnote).foregroundStyle(.secondary)
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                name
+                description.lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+        } else {
+            HStack {
+                name
+                description.lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
     }
 
     private func mentionMatches(_ mention: ComposerMention) -> [TerminalArtifact] {
@@ -775,6 +804,35 @@ struct ChatComposer: View {
         }
         photoItems = []
     }
+}
+
+/// The agent chat composer's geometry, measured off ChatGPT's iPhone composer (I60: its empty,
+/// typing and typed states on a 17 Pro Max, in points).
+enum ChatComposerMetrics {
+    /// Every control's touch target.
+    static let target: CGFloat = 44
+    /// The controls' targets sit this far in from the card's edges, so `+` and send are centred
+    /// 23 pt from the side and the bottom.
+    static let edge: CGFloat = 1
+    /// The capsule at rest: the 44 pt row plus `edge` each side.
+    static let restHeight: CGFloat = target + 2 * edge
+    /// The card with a draft line: the line above the row.
+    static let draftHeight: CGFloat = 92
+    /// The card's corners once it holds a draft.
+    static let cardRadius: CGFloat = 20
+    /// The draft's text: 16 pt in from the sides, its first baseline 34 pt under the card's top.
+    static let textInset: CGFloat = 16
+    static let textTop: CGFloat = 18
+    static let textBottom: CGFloat = 8
+    /// The `+` glyph's point size: an 18 pt cross of 2 pt bars.
+    static let plusSize: CGFloat = 22
+    /// Send's filled circle and its arrow (13 x 15 pt ink, medium weight); stop's square.
+    static let sendCircle: CGFloat = 32
+    static let arrowSize: CGFloat = 16
+    static let stopSize: CGFloat = 13
+
+    /// The card's distance from the screen's sides: 24 pt, 12 pt with the keyboard up.
+    static func sideMargin(keyboardUp: Bool) -> CGFloat { keyboardUp ? 12 : 24 }
 }
 
 /// Messages waiting for the current turn to end, above the composer or the
@@ -1011,3 +1069,13 @@ extension ComposerVoiceStyle {
     }
 }
 #endif
+
+/// What the chat does once the composer sends a prompt (`AgentChatBottomStack` sets it): a reader
+/// scrolled up is brought to the prompt (I57; the Mac's `scrollToBottomOnSend`).
+struct ChatPromptSentAction {
+    let run: @MainActor () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var chatPromptSent = ChatPromptSentAction(run: {})
+}

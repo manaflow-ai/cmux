@@ -114,9 +114,48 @@ public protocol MacLink: AnyObject, Sendable {
     /// is idle: with Align Keepalives on, the heartbeat probes it on the
     /// keepalive beat (``KeepaliveBeat``).
     var trafficAgo: Duration? { get }
+    /// The Rust link's report now (path label, candidates, round trip, keystroke echo, throughput);
+    /// nil when the link cannot say.
+    var linkReading: LinkReading? { get }
+}
+
+/// One reading of a link's report (`cmux_mobile_link::link_report::LinkReport`), as plain values.
+public struct LinkReading: Equatable, Sendable {
+    /// `webrtc`, `wireguard` or `tailnet`.
+    public var transport: String
+    /// The path label's stable name: `direct-lan`, `direct-internet`, `direct-tailnet`, `turn`,
+    /// `turn-tls`, `https-relay` or `none`.
+    public var path: String
+    public var localCandidate: String?
+    public var remoteCandidate: String?
+    public var rttMillis: UInt32?
+    public var rttP50Millis: UInt32?
+    public var echoMillis: UInt32?
+    public var echoP50Millis: UInt32?
+    public var echoSamples: UInt64
+    public var sendBytesPerSecond: UInt64
+    public var receiveBytesPerSecond: UInt64
+
+    public init(transport: String, path: String, localCandidate: String? = nil, remoteCandidate: String? = nil,
+                rttMillis: UInt32? = nil, rttP50Millis: UInt32? = nil, echoMillis: UInt32? = nil,
+                echoP50Millis: UInt32? = nil, echoSamples: UInt64 = 0, sendBytesPerSecond: UInt64 = 0,
+                receiveBytesPerSecond: UInt64 = 0) {
+        self.transport = transport
+        self.path = path
+        self.localCandidate = localCandidate
+        self.remoteCandidate = remoteCandidate
+        self.rttMillis = rttMillis
+        self.rttP50Millis = rttP50Millis
+        self.echoMillis = echoMillis
+        self.echoP50Millis = echoP50Millis
+        self.echoSamples = echoSamples
+        self.sendBytesPerSecond = sendBytesPerSecond
+        self.receiveBytesPerSecond = receiveBytesPerSecond
+    }
 }
 
 extension MacLink {
+    public var linkReading: LinkReading? { nil }
     public var connectedPath: LinkPathKind? { nil }
     public var peerScope: String { "" }
     public var receivedAgo: Duration? { nil }

@@ -17,6 +17,10 @@ public final class WorkspaceSync {
         didSet { tabsBySurface = nil }
     }
     public private(set) var identity: String?
+    /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line), nil until
+    /// the line's setup answered. The daemon's own features (`agent-session-start-app-tab-v1`)
+    /// are listed here, never in the Mac host's `version` list (`AppStore.macCapabilities`).
+    @ObservationIgnored public private(set) var daemonCapabilities: Set<String>?
     public private(set) var lastError: String? {
         didSet { if lastError != oldValue { onErrorChanged?() } }
     }
@@ -169,6 +173,7 @@ public final class WorkspaceSync {
         if line == nil {
             lastError = nil
             identity = nil
+            daemonCapabilities = nil
         }
         if let oldClient { await oldClient.close() }
         guard let line else { return }
@@ -246,6 +251,8 @@ public final class WorkspaceSync {
         arrangementStale = true
         listsKnown = false
         listsPages = false
+        // This line's daemon says what it serves in its own setup answer.
+        daemonCapabilities = nil
         self.macID = macID
         let client = prepared.client
         self.client = client
@@ -287,6 +294,7 @@ public final class WorkspaceSync {
         if let error = transportError {
             lastError = LinkController.reason(error)
             identity = nil
+            daemonCapabilities = nil
             await closeFailedClient(client)
             onChannelLost?(owner)
             return
@@ -298,6 +306,7 @@ public final class WorkspaceSync {
                 return
             }
             identity = setup.identity
+            daemonCapabilities = setup.capabilities
             listsKnown = setup.listsKnown
             listsPages = setup.pages
             // A reconnect's list counts a prompt only by its own time (a turn already running
@@ -687,7 +696,7 @@ public final class WorkspaceSync {
     }
 
     private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws
-        -> (identity: String?, agents: AgentStates, listsKnown: Bool, pages: Bool) {
+        -> (identity: String?, capabilities: Set<String>?, agents: AgentStates, listsKnown: Bool, pages: Bool) {
         _ = try check(replies[0].get())
         let identify = try check(replies[1].get())["data"] as? [String: Any]
         _ = try check(replies[2].get())
@@ -698,8 +707,10 @@ public final class WorkspaceSync {
             }
         }
         let identity = identify.map { "\($0["app"] as? String ?? "cmux-tui") \($0["version"] as? String ?? "") protocol \($0["protocol"] as? Int ?? 0)" }
-        let capabilities = identify?["capabilities"] as? [String] ?? []
-        return (identity, agents, capabilities.contains(Self.knownCapability), capabilities.contains(Self.pagesCapability))
+        let listed = identify?["capabilities"] as? [String]
+        let capabilities = listed ?? []
+        return (identity, listed.map(Set.init), agents, capabilities.contains(Self.knownCapability),
+                capabilities.contains(Self.pagesCapability))
     }
 
     public func refresh() async {
