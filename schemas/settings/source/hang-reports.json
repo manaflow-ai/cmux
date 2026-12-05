@@ -43,6 +43,50 @@
       ]
     },
     {
+      "name": "performanceDetail",
+      "section": "home",
+      "group": {
+        "key": "settings.group.performanceDetail",
+        "text": "Performance Detail"
+      },
+      "note": "Settings > Privacy and Security > Performance Detail: the opt-in standing recording `cmux app perf doctor` reads (Leo 2026-11-30: \"we should be able to keep having opt in logs and whatever and have good tools (hell even have cmux doctor or some shit) output useful logs and timing measurements and be able to see where our frames and cpu/ram go\"). Off by default; nothing leaves the process.",
+      "rows": [
+        {
+          "key": "diagnostics.performanceDetail",
+          "note": "Whether the app keeps its perf probes on with no expiry and a perf.record window open (PerfProbes.setStanding): each signpost pass's count, total and share of the main thread, and the stalls over 100 ms with stacks symbolicated in-process. `cmux app perf doctor` reads them; `--record 60s` takes a fresh window. Function names and timings only, never user content; held in memory, never written or sent. Cost while on: one clock read per signpost begin and one lock per end. Agents may not change it (privacy).",
+          "title": {
+            "key": "settings.diagnostics.performanceDetail",
+            "text": "Record Performance Detail"
+          },
+          "help": {
+            "key": "settings.diagnostics.performanceDetail.help",
+            "text": "Times each pass and keeps the stacks of stalls for cmux doctor. Stays on this Mac; nothing is sent."
+          },
+          "summary": {
+            "key": "settings.diagnostics.performanceDetail.summary",
+            "text": "Stays on this Mac. Timings and function names only."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "performance",
+            "perf",
+            "profile",
+            "profiler",
+            "timing",
+            "lag",
+            "slow",
+            "stall",
+            "hang",
+            "doctor",
+            "diagnostics",
+            "signpost"
+          ],
+          "swift_owner": "PerformanceDetailSetting"
+        }
+      ]
+    },
+    {
       "name": "usagePatterns",
       "section": "home",
       "group": {
