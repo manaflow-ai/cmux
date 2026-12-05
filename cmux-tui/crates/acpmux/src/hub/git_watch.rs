@@ -9,7 +9,11 @@
 //! `.git/worktrees/`): a checkout, a switch or a branch rename rewrites HEAD
 //! there. No timers and no polling, as `settings_watch.rs`: the event thread
 //! gathers a burst and only signals; one task on the runtime reads the git
-//! state of every attached session and moves the watch to their folders. A
+//! state of every attached session and moves the watch to their folders. An
+//! attach or a detach reads only the sessions it newly holds: one already held
+//! has its HEAD watched, and its folder's walk up to `.git` is kept, so a
+//! client opening chat after chat no longer reads every held chat's git state
+//! again each time (3.4% of the daemon's CPU with 25 live chats). A
 //! session whose branch differs from the last one acpmux saw gets a `git`
 //! record, which watchers hear as `_acpmux/session_changed` kind `git`. An
 //! attach or a detach signals too, so the watch follows the chats clients
@@ -52,6 +56,9 @@ impl Drop for GitWatchState {
 struct Watched {
     watcher: notify::RecommendedWatcher,
     dirs: HashSet<PathBuf>,
+    /// Each held session's folder and its HEAD's folder at the read that
+    /// started holding it, by session id.
+    heads: HashMap<String, (PathBuf, Option<PathBuf>)>,
 }
 
 impl Hub {
@@ -63,6 +70,9 @@ impl Hub {
             return;
         };
         let (tx, rx) = std::sync::mpsc::channel();
+        // Set by the watch's thread before it signals: a HEAD changed (or the
+        // watcher may have dropped events), so every held chat reads again.
+        let head_changed = Arc::new(AtomicBool::new(false));
         let watcher = match notify::recommended_watcher(move |event| {
             let _ = tx.send(event);
         }) {
@@ -72,16 +82,23 @@ impl Hub {
                 return;
             }
         };
-        let watched = Arc::new(StdMutex::new(Watched { watcher, dirs: HashSet::new() }));
+        let watched = Arc::new(StdMutex::new(Watched {
+            watcher,
+            dirs: HashSet::new(),
+            heads: HashMap::new(),
+        }));
         let (signal, mut wakes) = wake_slot();
         *self.git_watch.signal.lock().unwrap_or_else(|p| p.into_inner()) = Some(signal.clone());
         let hub = Arc::downgrade(self);
+        let changed = head_changed.clone();
         let task = handle.spawn(async move {
             while wakes.recv().await.is_some() {
                 while wakes.try_recv().is_ok() {}
                 let Some(hub) = hub.upgrade() else { break };
+                let all = changed.swap(false, Ordering::SeqCst);
                 let held = hub.held_sessions();
-                let cwds: Vec<PathBuf> = held.iter().map(|(_, cwd)| cwd.clone()).collect();
+                let cwds: Vec<(String, PathBuf)> =
+                    held.iter().map(|(s, cwd)| (s.id.clone(), cwd.clone())).collect();
                 // A session with no branch kept yet (this daemon just started)
                 // starts from the last one its log told.
                 let unseeded: Vec<Option<String>> = {
@@ -93,10 +110,13 @@ impl Hub {
                 let watched = watched.clone();
                 let reader = hub.clone();
                 let Ok((read, told)) = tokio::task::spawn_blocking(move || {
-                    let read = read_and_watch(&watched, cwds);
+                    let read = read_and_watch(&watched, &cwds, all);
                     let told: Vec<_> = unseeded
                         .into_iter()
-                        .map(|id| id.and_then(|id| reader.git_branch_told(&id)))
+                        .zip(&read)
+                        .map(|(id, read)| {
+                            id.filter(|_| read.is_some()).and_then(|id| reader.git_branch_told(&id))
+                        })
                         .collect();
                     (read, told)
                 })
@@ -105,14 +125,16 @@ impl Hub {
                     break;
                 };
                 for (((session, _), branch), told) in held.iter().zip(read).zip(told) {
-                    hub.git_branch_read(session, told, branch);
+                    if let Some(branch) = branch {
+                        hub.git_branch_read(session, told, branch);
+                    }
                 }
             }
         });
         *self.git_watch.task.lock().unwrap_or_else(|p| p.into_inner()) = Some(task);
         let thread = std::thread::Builder::new()
             .name("acpmux-git-watch".into())
-            .spawn(move || run(&rx, &signal));
+            .spawn(move || run(&rx, &signal, &head_changed));
         if let Err(e) = thread {
             tracing::warn!("git watch thread cannot start: {e}");
         }
@@ -209,13 +231,36 @@ impl Hub {
     }
 }
 
-/// The watch moved to the folders' HEADs, then each folder's branch: read
-/// after the watch is in place, so a checkout between the two is not missed.
-fn read_and_watch(watched: &StdMutex<Watched>, cwds: Vec<PathBuf>) -> Vec<Option<String>> {
-    let wanted: HashSet<PathBuf> = cwds.iter().filter_map(|cwd| head_dir(cwd)).collect();
+/// The watch moved to the held folders' HEADs, then the branch of each folder
+/// `held` newly holds (or of each one, `all`): read after the watch is in
+/// place, so a checkout between the two is not missed. `None` for a session
+/// held before and read then: its HEAD is watched, and a change to it reads
+/// every one again (`all`).
+fn read_and_watch(
+    watched: &StdMutex<Watched>,
+    held: &[(String, PathBuf)],
+    all: bool,
+) -> Vec<Option<Option<String>>> {
+    let mut fresh = vec![false; held.len()];
     {
         let mut watched = watched.lock().unwrap_or_else(|p| p.into_inner());
-        let Watched { watcher, dirs } = &mut *watched;
+        let Watched { watcher, dirs, heads } = &mut *watched;
+        let mut kept = HashMap::with_capacity(held.len());
+        for ((id, cwd), fresh) in held.iter().zip(&mut fresh) {
+            let head = match heads.remove(id) {
+                // A folder outside a repository has no HEAD to watch: read it
+                // each time, so a `git init` there shows at the next attach.
+                Some((was, head)) if !all && was == *cwd && head.is_some() => head,
+                _ => {
+                    *fresh = true;
+                    head_dir(cwd)
+                }
+            };
+            kept.insert(id.clone(), (cwd.clone(), head));
+        }
+        *heads = kept;
+        let wanted: HashSet<PathBuf> =
+            heads.values().filter_map(|(_, head)| head.clone()).collect();
         dirs.retain(|dir| {
             wanted.contains(dir) || {
                 let _ = watcher.unwatch(dir);
@@ -230,7 +275,10 @@ fn read_and_watch(watched: &StdMutex<Watched>, cwds: Vec<PathBuf>) -> Vec<Option
             }
         }
     }
-    cwds.iter().map(|cwd| GitState::read(cwd).branch).collect()
+    held.iter()
+        .zip(fresh)
+        .map(|((_, cwd), fresh)| fresh.then(|| GitState::read(cwd).branch))
+        .collect()
 }
 
 /// A change to a HEAD file (git renames `HEAD.lock` over it).
@@ -240,7 +288,11 @@ fn is_head(path: &Path) -> bool {
 
 /// Ends when the watcher is dropped (the channel closes), or when the task
 /// is gone (the runtime stopped or the hub dropped).
-fn run(rx: &std::sync::mpsc::Receiver<notify::Result<notify::Event>>, signal: &WakeTx) {
+fn run(
+    rx: &std::sync::mpsc::Receiver<notify::Result<notify::Event>>,
+    signal: &WakeTx,
+    head_changed: &AtomicBool,
+) {
     let matters = |event: notify::Result<notify::Event>| match event {
         // A watcher error may have dropped events: read again.
         Err(_) => true,
@@ -267,8 +319,11 @@ fn run(rx: &std::sync::mpsc::Receiver<notify::Result<notify::Event>>, signal: &W
             }
         }
         // Only a signal: the read runs on the runtime, never here.
-        if changed && !wake(signal) {
-            return;
+        if changed {
+            head_changed.store(true, Ordering::SeqCst);
+            if !wake(signal) {
+                return;
+            }
         }
         if closed {
             return;
