@@ -68,6 +68,8 @@
     ],
     // Model, effort and access chips in one row under the box, as the app's composer has them.
     "agentPane.composerLook": "studio",
+    // A new thread starts in the same composer (parity table, composer): the New Tab page draws this look too.
+    "agentPane.composerLookOnNewTab": true,
     // An empty thread puts its composer in the middle of the page (the draft hero).
     "agentPane.emptyChatComposerPosition": "center",
     // The empty box reads as the app's does, not cmux's "Type / for commands" (parity table, composer:

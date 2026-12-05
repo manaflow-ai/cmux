@@ -22,6 +22,12 @@
       "title" : "Composer Look",
       "type" : "string"
     },
+    "agentPane.composerLookOnNewTab" : {
+      "default" : false,
+      "description" : "The New Tab page's message box uses the composer look too.",
+      "title" : "Composer Look on New Tab",
+      "type" : "boolean"
+    },
     "agentPane.composerPlaceholder" : {
       "default" : "",
       "description" : "The text shown in an empty message box. Empty uses cmux's own.",
