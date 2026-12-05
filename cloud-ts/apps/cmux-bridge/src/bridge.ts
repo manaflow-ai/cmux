@@ -1030,7 +1030,7 @@ export class Bridge {
         if (s.turn) s.turn.failed = ev.message;
         // A start refused while its machine was placed (a plan limit reached since the bridge asked).
         if (live && ev.code) {
-          s.refusal = gateRefusal({ code: ev.code, message: ev.message, ...(ev.details ? { details: ev.details } : {}) });
+          s.refusal = gateRefusal({ code: ev.code, message: ev.message, ...(ev.details ? { details: ev.details } : {}) }, s.agent);
           this.announce(s);
         }
         return;

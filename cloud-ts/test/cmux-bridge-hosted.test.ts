@@ -201,3 +201,20 @@ test.each([
     b.stop();
   }
 }, 30_000);
+
+test("a model login nobody sent again is Set up Cloud for the chat's agent", () => {
+  expect(gateCode("cloud_model_login_needed")).toBe("cloud_setup_required");
+  // The model route names its API family: the card names the agent that signs in to it.
+  expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login", details: { family: "anthropic", reason: "missing" } })).toEqual({
+    code: "cloud_setup_required",
+    message: "no login",
+    details: { family: "claude", reason: "missing" },
+  });
+  expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login", details: { family: "openai" } }).details).toEqual({ family: "codex" });
+  // No family said: the chat's own agent.
+  expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login" }, "codex")).toEqual({ code: "cloud_setup_required", message: "no login", details: { family: "codex" } });
+  // A refusal that already names the agent keeps it.
+  expect(gateRefusal({ code: "cloud_setup_required", message: "m", details: { family: "claude" } }, "codex").details).toEqual({ family: "claude" });
+  // A start that could not finish keeps its own code: the card's plain failure with Retry.
+  expect(gateRefusal({ code: "cloud_start_failed", message: "the start was lost" }, "claude")).toEqual({ code: "cloud_start_failed", message: "the start was lost" });
+});

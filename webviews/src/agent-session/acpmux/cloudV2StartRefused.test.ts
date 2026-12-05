@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { cloudStartOpened } from "./cloudStartOpened";
-import { cloudStartBegun, type CloudStartProgress } from "./cloudStartProgress";
+import { cloudStartBegun, cloudStartWayOn, type CloudStartProgress } from "./cloudStartProgress";
 import { cloudV2StartRefused } from "./cloudV2StartRefused";
 
 const SETUP = {
@@ -39,4 +39,29 @@ test("nothing changes without a refusal, without a card, or for a card that alre
   expect(cloudV2StartRefused(undefined, { refusal: SETUP })).toBeUndefined();
   const ended = cloudV2StartRefused(start, { refusal: SETUP })!;
   expect(cloudV2StartRefused(ended, { refusal: { code: "cloud_plan_required" } })).toBe(ended);
+});
+
+test("a model login nobody sent again, as the bridge says it, is Set up Cloud for the agent", () => {
+  // cloud-ts/apps/cmux-bridge/src/refusals.ts: `cloud_model_login_needed` reaches the page as the card's own code.
+  const ended = cloudV2StartRefused(opened(), {
+    threadId: "th_1",
+    refusal: {
+      code: "cloud_setup_required",
+      message: "Claude's login for Cloud is missing.",
+      details: { family: "claude", reason: "missing" },
+    },
+  })!;
+  expect(ended).toMatchObject({ state: "failed", code: "cloud_setup_required", cloudSetup: { family: "claude" } });
+});
+
+test("a start that could not finish is a plain failure with Retry, in Cloud's words", () => {
+  const words = "Cloud could not start this chat: the machine stopped answering.";
+  const ended = cloudV2StartRefused(opened(), {
+    threadId: "th_1",
+    stage: "harness",
+    refusal: { code: "cloud_start_failed", message: words, details: { retryable: true } },
+  })!;
+  expect(ended).toMatchObject({ state: "failed", code: "cloud_start_failed", message: words });
+  expect(ended.cloudSetup).toBeUndefined();
+  expect(cloudStartWayOn(ended)).toEqual(["retry", "run-here"]);
 });
