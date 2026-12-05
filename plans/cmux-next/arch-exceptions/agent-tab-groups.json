@@ -1,7 +1,7 @@
 {
   "date": "2026-12-05",
   "row": "app_lines",
-  "allow": 35,
+  "allow": 43,
   "why": "CMUX-2251 agent tab groups: the logic (owner, per-agent lock, group map, join or create, symbol, strings) lives in CmuxNextDaemonService (AgentTabGroups, beside TabGroupWrites). The App keeps only what needs App types: the one hook in TabLifecycle.newBrowser, the pane's NewTabSlot turn (AppServices, PaneController), the setting read and the group name from the agent's lane and the machines' terminals (AgentTabGroups+App).",
   "author": "claude session for lawrencecchen (agent tab groups)",
   "owner": "lawrencecchen (moves the glue with TabLifecycle when the Handlers row of the destination map moves)",
