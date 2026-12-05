@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
@@ -401,6 +401,25 @@ export type GithubMeta = {
   device?: { userCode: string; verificationUri: string; state: GithubDevicePoll["state"] };
 };
 
+/**
+ * What changes when this computer's gh accounts do: gh's own `hosts.yml` (a login, a logout, a switch, a
+ * refreshed token all rewrite it), as its time and size. None for a gh named outright (CMUX_CLOUD_V2_GH: a
+ * wrapper or a test's, which keeps no file this can watch) and when the file cannot be read: gh is asked then.
+ */
+export function ghAccountsMark(env: Env = process.env): string | undefined {
+  if (env.CMUX_CLOUD_V2_GH) return undefined;
+  const folder = env.GH_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "gh");
+  try {
+    const st = statSync(join(folder, "hosts.yml"));
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** How long gh's accounts, read and found to be what the thread has, are taken as unchanged while `hosts.yml` is. */
+export const GH_UNCHANGED_MS = 10 * 60_000;
+
 /** How long a read of the start's GitHub field begun ahead of the start stands in for a new one. */
 export const FIELDS_FRESH_MS = 60_000;
 
@@ -409,6 +428,8 @@ export class GithubLogin {
   private readonly sent = new Map<string, string>();
   /** The git identity each thread was last sent, as text. */
   private readonly sentIdentity = new Map<string, string>();
+  /** When each thread's accounts were last compared with gh's, and gh's `hosts.yml` then (`ghAccountsMark`). */
+  private readonly compared = new Map<string, { at: number; mark: string }>();
   private readonly statuses = new Map<string, GithubMeta>();
   private readonly devices = new Map<string, GithubDeviceStart & { state: GithubDevicePoll["state"] }>();
 
@@ -474,6 +495,8 @@ export class GithubLogin {
     const a = fields.github?.accounts;
     this.sent.set(threadId, a?.length ? accountsPrint(a) : fields.github?.token ? fingerprint(fields.github.token) : "");
     this.sentIdentity.set(threadId, identityPrint(fields.github?.identity));
+    const mark = a?.length ? ghAccountsMark(this.env) : undefined;
+    if (mark) this.compared.set(threadId, { at: Date.now(), mark });
   }
 
   private body(accounts: GithubAccount[]) {
@@ -484,7 +507,7 @@ export class GithubLogin {
 
   /** The identity alone, when it changed here or this process has not sent it (a login is not needed for it). */
   private async refreshIdentity(threadId: string): Promise<void> {
-    const identity = gitIdentity(this.env);
+    const identity = await gitIdentitySoon(this.env);
     if (!identity || this.sentIdentity.get(threadId) === identityPrint(identity)) return;
     this.note(threadId, await this.client.call<GithubThreadStatus>("PUT", `/v1/github/threads/${threadId}/login`, { identity }));
     this.sentIdentity.set(threadId, identityPrint(identity));
@@ -504,12 +527,24 @@ export class GithubLogin {
         await this.refreshIdentity(threadId);
         return;
       }
-      const accounts = ghAccounts(this.env);
-      if (!accounts || this.sent.get(threadId) === accountsPrint(accounts)) return await this.refreshIdentity(threadId);
-      const body = this.body(accounts);
+      // gh takes about half a second a call and this runs before every prompt: while its own file is as it was
+      // when the thread's accounts were last compared, they are not read again.
+      const mark = ghAccountsMark(this.env);
+      const before = this.compared.get(threadId);
+      if (mark && before && before.mark === mark && this.sent.has(threadId) && Date.now() - before.at < GH_UNCHANGED_MS) return await this.refreshIdentity(threadId);
+      const accounts = await ghAccountsSoon(this.env);
+      const same = () => mark && this.compared.set(threadId, { at: Date.now(), mark });
+      if (!accounts || this.sent.get(threadId) === accountsPrint(accounts)) {
+        if (accounts) same();
+        return await this.refreshIdentity(threadId);
+      }
+      const identity = await gitIdentitySoon(this.env);
+      const token = activeToken(accounts);
+      const body = { ...(token ? { token } : {}), accounts, ...(identity ? { identity } : {}) };
       this.note(threadId, await this.client.call<GithubThreadStatus>("PUT", `/v1/github/threads/${threadId}/login`, body));
       this.sent.set(threadId, accountsPrint(accounts));
       this.sentIdentity.set(threadId, identityPrint(body.identity));
+      same();
     } catch (e) {
       // GitHub is not what the prompt waits for: a control plane without the feature, or a refused token, says so in `status`.
       this.log?.(`github login: ${(e as Error).message}`);
