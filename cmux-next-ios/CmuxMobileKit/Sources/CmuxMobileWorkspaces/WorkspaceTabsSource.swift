@@ -111,6 +111,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored var lastNeighbourWebView: ContinuousClock.Instant?
     /// The chrome insets the pages were last laid out with, for cards.
     @ObservationIgnored private var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
+    /// The page's top inset (the status bar and the page's top bar): the page notice sits under it.
+    private(set) var pageTopInset: CGFloat = 62
     /// The page size (`rememberPageSize`): observed, so the cards follow a rotation.
     var pageHeight: CGFloat = 874
     var pageWidth: CGFloat = 402
@@ -1288,6 +1290,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     func remember(_ insets: EdgeInsets, pageSize: CGSize) {
         if insets != lastInsets { lastInsets = insets }
+        if insets.top != pageTopInset { pageTopInset = insets.top }
         rememberPageSize(pageSize)
     }
 
@@ -1836,7 +1839,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The Mac's wording (`terminal.restart.button`, `action.tab.restart`).
     public static let restartShellTitle = "Restart Shell Here"
 
-    /// Whether the page shows `tab` as a shell that ended ("Process exited" by the composer, with
+    /// Whether the page shows `tab` as a shell that ended ("Process exited" in the top toast, with
     /// Restart Shell Here, as on the Mac): its Mac's live list says so. Last-known rows (a cold
     /// launch, a link still coming up) may name a shell the Mac has started again since: until
     /// the Mac answers, the page shows the terminal opening (its last frame).
