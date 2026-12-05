@@ -38,14 +38,15 @@ enum ScreenCommands {
         let handle = workspace.handle
         let intent = content?.beginFocusIntent()
         let extended = daemon.supports(DaemonCapability.screenMetadata.rawValue)
-        let options = SpawnOptions(cwd: cwd, workspace: workspace.key)
+        let targetSize = content.flatMap { workspaceProjectedNewScreenTerminalSize($0, nextScreenCount: workspace.screens.count + 1) }
+        let options = SpawnOptions(cwd: cwd, size: targetSize, workspace: workspace.key)
         Task {
             do {
                 let surface: SurfaceID
                 if extended {
                     surface = try await connection.newScreen(in: handle, spec: spec, options: options).surface
                 } else {
-                    surface = try await connection.newScreen(in: handle).surface
+                    surface = try await connection.newScreen(in: handle, size: targetSize).surface
                 }
                 content?.expectFocus(on: surface, generation: intent)
             } catch {

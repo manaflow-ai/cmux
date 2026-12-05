@@ -114,7 +114,7 @@ struct AgentTabContent {
     /// the page stays clear, until its next frame there. Its own parked frame first, at the size it shows at.
     private func coverMove(of view: AgentPaneView) {
         let paneView = pane.view
-        let size = pane.services.newTabSpares.openingSize(of: view) ?? paneView.contentHost.bounds.size
+        let size = pane.services.newTabSpares.openingSize(of: view) ?? paneTargetTerminalContentSize(pane, addingTab: false) ?? paneView.contentHost.bounds.size
         view.coverMove(in: paneView, size: size, limit: paneLaunchImageLimit, mark: { BenchSpans.mark($0) })
     }
 }

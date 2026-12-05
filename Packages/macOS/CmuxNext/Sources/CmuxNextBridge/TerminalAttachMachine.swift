@@ -101,16 +101,15 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
     /// An event that re-attaches (the connection back, a key, focus) came while an attach was
     /// in flight: if that attach fails, the next one opens at once instead of after the backoff.
     private var reattachRequested = false
-    private let initialSize: CellSize
+    private let initialSize: CellSize?
+    private let claimsOnAttach: Bool
     private let untilLive: LinkStatus? // what the view says until its first replay: `restoring`, `starting` or nothing
     private var lastAttempt = 0
 
-    /// `restoring`: the view attaches to a terminal that already runs (a relaunch or a reopened tab);
-    /// `creating`: to one the daemon has not confirmed yet (a new split or tab). It says `restoring` or
-    /// `starting` until its first replay instead of nothing.
-    public init(initialSize: CellSize, visible: Bool = true, restoring: Bool = false, creating: Bool = false) {
-        self.initialSize = initialSize
-        self.visible = visible
+    /// `restoring`/`creating`: status until first replay. `targetSize`: when visible, seeds `desiredSize`.
+    public init(initialSize: CellSize?, targetSize: CellSize? = nil, visible: Bool = true, restoring: Bool = false, creating: Bool = false, claimsOnAttach: Bool = false) {
+        self.initialSize = initialSize; self.visible = visible; self.claimsOnAttach = claimsOnAttach
+        if visible, let targetSize { self.desiredSize = targetSize }
         untilLive = creating ? .starting : restoring ? .restoring : nil
     }
 
@@ -188,9 +187,8 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         phase = .live(link)
         wentLive = true
         reattachRequested = false
-        // The attach itself reported the size it opened with.
         reportedSize = pending.size
-        claimed = false
+        claimed = claimsOnAttach && visible && pending.size != nil && pending.size == announcedSize && pending.size == desiredSize
         var effects = announce(.connected)
         // Hidden while it attached (a background tab, a re-attach while parked): the size its attach
         // reported does not count toward the grid.
@@ -358,7 +356,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         var wait = byEvent ? 0 : max(failed, autoReconnects - 1)
         if stillRestoring, autoReconnects <= Self.quietRestoreReconnects { wait = min(wait, Self.restoreBackoffCap) }
         lastAttempt += 1
-        var pending = Pending(attempt: lastAttempt, failures: 1, size: desiredSize ?? initialSize, link: nil,
+        var pending = Pending(attempt: lastAttempt, failures: 1, size: visible ? (desiredSize ?? initialSize) : nil, link: nil,
                               reconnects: byEvent ? 0 : failed)
         pending.waitsBackoff = wait > 0
         phase = .reattaching(pending)
@@ -464,7 +462,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
 
     private mutating func newPending(failures: Int) -> Pending {
         lastAttempt += 1
-        return Pending(attempt: lastAttempt, failures: failures, size: desiredSize ?? initialSize, link: nil)
+        return Pending(attempt: lastAttempt, failures: failures, size: visible ? (desiredSize ?? initialSize) : nil, link: nil)
     }
 
     private mutating func setPending(_ pending: Pending) {
