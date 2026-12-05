@@ -133,13 +133,20 @@ impl QueuedPrompt {
         self.held || self.awaiting_owner
     }
 
-    /// Another agent's message, or acpmux's inbox notice of such messages (`inbox.rs`): no
-    /// prompt of the person's, so a failed turn's hold lets it go by itself (`digest.rs`
-    /// `retry_held_agent_messages`) and never waits for the person's Resume. A notice held
-    /// as the person's prompt sat under "Paused after an error" until Resume (Leo, 2026-11-05:
-    /// "Why is the thing still queued? ... don't show these kinds of things").
+    /// Another agent's message, acpmux's inbox notice of such messages (`inbox.rs`), or a surge
+    /// digest of them (`surge_triage.rs`): no prompt of the person's, so a failed turn's hold lets
+    /// it go by itself (`digest.rs` `retry_held_agent_messages`) and never waits for the person's
+    /// Resume. A notice held as the person's prompt sat under "Paused after an error" until Resume
+    /// (Leo, 2026-11-05: "Why is the thing still queued? ... don't show these kinds of things").
+    /// A surge digest has no agent sender, so it was held as the person's prompt: a coordinator
+    /// whose turns hit "429 no non-exhausted claude accounts" spent its three retries and then
+    /// sat on "queue paused" for 19 hours with the digest undelivered (2026-11-30
+    /// 03:24Z; Leo: the coordinators were "stuck ... doing nothing").
     pub(super) fn goes_in_by_itself(&self) -> bool {
-        self.run.agent.is_some() || super::inbox::is_notice(self.run.provenance.as_ref())
+        let provenance = self.run.provenance.as_ref();
+        self.run.agent.is_some()
+            || super::inbox::is_notice(provenance)
+            || super::surge_triage::is_digest(provenance)
     }
 
     /// Whether a failed turn's hold of it waits for the person's Resume (`queue_paused`). Another

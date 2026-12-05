@@ -400,7 +400,7 @@ jobs:
           MAX_CASES_PER_SHARD: "800"
           MAX_SHARDS: "32"
           # A push's full render runs a slice of the full split, not all of it (2026-11-23, Leo 2026-11-21 ~03:55Z:
-          # "id rather we simply cut shit now and revisit later"). Most pushes that render everything touch no
+          # "id rather we simply cut stuff now and revisit later"). Most pushes that render everything touch no
           # entry: a string catalog, a theme or a CI sweep that edits every workflow (9 of 15 runs, 23:23Z-00:55Z
           # 11-22, each 17 shards; full renders were about 75% of the workflow's runner time). Each such push
           # renders PUSH_FULL_SHARDS shards of the 17, and the next one the next slice (by run number), so a

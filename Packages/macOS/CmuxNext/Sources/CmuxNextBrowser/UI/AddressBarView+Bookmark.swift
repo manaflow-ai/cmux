@@ -29,9 +29,26 @@ extension AddressBarView {
     /// the pointer is.
     func updateStarVisibility() {
         let hidden = starButton.state == .hidden || state.phase == .editing
+        // Annotate Page sits left of the star: on any web page, and hidden while you type, as the star.
+        let annotateHidden = !annotatePageAvailable || state.phase == .editing
         updateQuietIcons(fade: nil)
-        guard starButton.isHidden != hidden else { return }
+        guard starButton.isHidden != hidden || annotateButton.isHidden != annotateHidden else { return }
         starButton.isHidden = hidden
+        annotateButton.isHidden = annotateHidden
         updateBadgeSpace()
+    }
+
+    /// Sets the Annotate Page button for the page on screen: shown on a page it can annotate, blue while on.
+    public func setAnnotatePage(available: Bool, on: Bool) {
+        annotateButton.isOn = on
+        guard annotatePageAvailable != available else { return }
+        annotatePageAvailable = available
+        updateStarVisibility()
+    }
+
+    /// The Annotate Page button was pressed.
+    public var onAnnotatePage: (() -> Void)? {
+        get { annotateButton.onPress }
+        set { annotateButton.onPress = newValue }
     }
 }
