@@ -15,7 +15,8 @@ import Foundation
 /// - `tabs.agentTabGroups` (on by default) turns it off. The App opens the tab and calls ``place(_:of:from:leavesPane:daemon:after:name:track:)``
 ///   (`AgentTabGroups+App`).
 @MainActor
-public enum AgentTabGroups {
+public struct AgentTabGroups {
+    public init() {}
     /// Who opened a tab: an agent session (acpmux) or, for an agent with no session id, the terminal it runs in.
     public struct Owner: Hashable, Sendable {
         public let key: String
