@@ -4696,7 +4696,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => setCloudV2Mover(undefined);
   }, [cloudV2MovePortLatest]);
   // What the row reads of the chat on screen: whether it is the bridge's, and the bridge's word of a moved chat.
-  const cloudV2PlaceSession = snapshot.summary?.sessionId;
+  // The snapshot's own id first: a summary need not carry one, and the row asks by the snapshot's.
+  const cloudV2PlaceSession = snapshot.sessionId ?? snapshot.summary?.sessionId;
   const cloudV2PlaceOnBridge = snapshot.summary?.harness === CLOUD_V2_HARNESS;
   const cloudV2PlaceMoved = snapshot.summary?.cloudV2?.moved;
   useEffect(() => {
