@@ -196,6 +196,141 @@
         "ko": {"stringUnit": {"state": "translated", "value": "Tailscale 앱을 통해 tailnet을 사용합니다. 기본 제공 연결은 꺼진 상태로 유지됩니다."}},
         "ja": {"stringUnit": {"state": "translated", "value": "Tailscale アプリ経由で tailnet を使用します。ビルトインの接続はオフのままです。"}}
       }
+    },
+    "mobile.workspaceCreation.failed": {
+      "comment": "Toast title: a new workspace on the Mac (its name) failed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't create a workspace on %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Workspace auf %@ konnte nicht erstellt werden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de créer un espace de travail sur %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر إنشاء مساحة عمل على %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se pudo crear un espacio de trabajo en %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法在 %@ 上建立工作區"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法在 %@ 上创建工作区"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 워크스페이스를 만들지 못했습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ でワークスペースを作成できませんでした"}}
+      }
+    },
+    "mobile.workspaceCreation.lostConnection": {
+      "comment": "Toast detail: the link to the Mac (its name) dropped before it answered a new workspace.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The connection to %@ dropped before it answered."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Verbindung zu %@ ist abgebrochen, bevor eine Antwort kam."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "La connexion à %@ a été coupée avant sa réponse."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "انقطع الاتصال بـ %@ قبل أن يصل ردّه."}},
+        "es": {"stringUnit": {"state": "translated", "value": "La conexión con %@ se cortó antes de que respondiera."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "與 %@ 的連線在回應前中斷了。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "与 %@ 的连接在响应前断开了。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@의 응답을 받기 전에 연결이 끊겼습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ から応答が届く前に接続が切れました。"}}
+      }
+    },
+    "mobile.workspaceCreation.notConnected": {
+      "comment": "Toast detail: this iPhone has no link to the Mac (its name) now.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "This iPhone isn't connected to %@ right now."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dieses iPhone ist gerade nicht mit %@ verbunden."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Cet iPhone n’est pas connecté à %@ pour le moment."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "هذا الـ iPhone غير متصل بـ %@ الآن."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Este iPhone no está conectado a %@ en este momento."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這部 iPhone 目前未連線到 %@。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这台 iPhone 目前未连接到 %@。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone은 지금 %@에 연결되어 있지 않습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この iPhone は現在 %@ に接続されていません。"}}
+      }
+    },
+    "mobile.workspaceCreation.macBusy": {
+      "comment": "Toast detail: the Mac (its name) was busy and made no workspace.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@ was busy and didn't make it."}},
+        "de": {"stringUnit": {"state": "translated", "value": "%@ war ausgelastet und hat ihn nicht erstellt."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%@ était occupé et ne l’a pas créé."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "كان %@ مشغولًا ولم يُنشئها."}},
+        "es": {"stringUnit": {"state": "translated", "value": "%@ estaba ocupado y no lo creó."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%@ 忙碌中，未能建立。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 正忙，未能创建。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@이(가) 바빠서 만들지 못했습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ がビジー状態だったため、作成されませんでした。"}}
+      }
+    },
+    "mobile.workspaceCreation.macSaid": {
+      "comment": "Toast detail: the Mac's (first argument, its name) own refusal (second argument, its words).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%1$@ said: %2$@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%1$@ meldet: %2$@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%1$@ a répondu : %2$@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ردّ %1$@: %2$@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%1$@ dijo: %2$@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%1$@ 回應：%2$@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%1$@ 回复：%2$@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%1$@의 응답: %2$@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%1$@ の応答: %2$@"}}
+      }
+    },
+    "mobile.workspaceCreation.task.composer": {
+      "comment": "Toast: New Task couldn't start on the Mac (its name); the task is back in the New Task composer.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't start the task on %@. It's back in New Task."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Aufgabe konnte auf %@ nicht gestartet werden. Sie ist wieder in „Neue Aufgabe“."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de lancer la tâche sur %@. Elle est de retour dans Nouvelle tâche."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر بدء المهمة على %@. أُعيدت إلى «مهمة جديدة»."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se pudo iniciar la tarea en %@. Volvió a Nueva tarea."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法在 %@ 上開始任務。任務已回到「新任務」。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法在 %@ 上开始任务。任务已回到“新任务”。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 작업을 시작하지 못했습니다. 새 작업으로 돌아갔습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ でタスクを開始できませんでした。「新しいタスク」に戻しました。"}}
+      }
+    },
+    "mobile.workspaceCreation.task.drafts": {
+      "comment": "Toast: New Task couldn't start on the Mac (its name); the task is saved in Drafts.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't start the task on %@. It's saved in Drafts."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Aufgabe konnte auf %@ nicht gestartet werden. Sie ist in den Entwürfen gespeichert."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de lancer la tâche sur %@. Elle est enregistrée dans les brouillons."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر بدء المهمة على %@. حُفظت في المسودات."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se pudo iniciar la tarea en %@. Se guardó en Borradores."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法在 %@ 上開始任務。已儲存到草稿。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法在 %@ 上开始任务。已保存到草稿。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 작업을 시작하지 못했습니다. 임시 저장함에 저장했습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ でタスクを開始できませんでした。下書きに保存しました。"}}
+      }
+    },
+    "mobile.workspaceCreation.task.mayHaveStarted": {
+      "comment": "Toast: New Task's agent may already run on the Mac (its name), so the task is not handed back.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The task may have started on %@. Check its workspaces before starting it again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Aufgabe wurde auf %@ vielleicht schon gestartet. Prüfe die Workspaces, bevor du sie erneut startest."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "La tâche a peut-être démarré sur %@. Vérifiez ses espaces de travail avant de la relancer."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ربما بدأت المهمة على %@. تحقّق من مساحات العمل فيه قبل بدئها مرة أخرى."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Puede que la tarea ya haya empezado en %@. Revisa sus espacios de trabajo antes de iniciarla de nuevo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "任務可能已在 %@ 上開始。再次開始前，請先檢查它的工作區。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "任务可能已在 %@ 上开始。再次开始前，请先检查它的工作区。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 작업이 이미 시작되었을 수 있습니다. 다시 시작하기 전에 워크스페이스를 확인하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ でタスクがすでに開始されている可能性があります。もう一度開始する前に、ワークスペースを確認してください。"}}
+      }
+    },
+    "mobile.workspaceCreation.retryUnavailable": {
+      "comment": "Toast: Retry on a failed new workspace, but the Mac isn't linked now.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't retry: the Mac isn't connected"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Erneuter Versuch nicht möglich: Der Mac ist nicht verbunden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de réessayer : le Mac n’est pas connecté"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّرت إعادة المحاولة: جهاز Mac غير متصل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se pudo reintentar: el Mac no está conectado"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法重試：Mac 未連線"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法重试：Mac 未连接"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "다시 시도할 수 없습니다: Mac이 연결되어 있지 않습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "再試行できませんでした: Mac が接続されていません"}}
+      }
     }
   },
   "version": "1.0"
