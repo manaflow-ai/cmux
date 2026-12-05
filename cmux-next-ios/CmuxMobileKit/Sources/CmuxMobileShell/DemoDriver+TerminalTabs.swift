@@ -1,4 +1,5 @@
 #if os(iOS) && DEBUG
+import CmuxMobileBrowserStream
 import CmuxMobileModel
 import CmuxMobileTerminal
 import UIKit
@@ -19,8 +20,17 @@ extension DemoDriver {
     ///   a cold launch: every placeholder page (`cold`) gets its session in place, as
     ///   `liveDataChanged` swaps a placeholder host for the live one (the mock shell, held in its
     ///   tab's state).
+    /// - `CMUX_MOBILE_DEMO_STREAMED_BROWSER`: the page (and any browser tab made here) is the Mac's
+    ///   browser streamed, from a synthetic Mac (`BrowserEventsDemoTransport` scenes: `resize`, a
+    ///   page at the phone's size; `keyboard`, the same page focusing a field every few seconds),
+    ///   with its key bar over the keyboard: Aziz's browser tab whose key bar stayed up over the
+    ///   terminal he switched to (2026-12-04).
     func terminalTabs() async {
         let env = ProcessInfo.processInfo.environment
+        if let scene = env["CMUX_MOBILE_DEMO_STREAMED_BROWSER"], !scene.isEmpty {
+            let transport = BrowserEventsDemoTransport(scene: scene)
+            StreamedBrowserDirectory.shared.opener = { transport }
+        }
         let tabs = shell.terminalTabs
         let mac = "Demo Mac"
         let all = env["CMUX_MOBILE_DEMO_TERMINAL_STATE"] ?? "attached"

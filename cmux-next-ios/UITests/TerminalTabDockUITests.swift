@@ -83,6 +83,28 @@ final class TerminalTabDockUITests: XCTestCase {
     @MainActor func testKeyboardThenSwipeDark() throws { try keyboardThenSwipe("dark") }
     @MainActor func testKeyboardThenSwipeLight() throws { try keyboardThenSwipe("light") }
 
+    // MARK: The browser's key bar (Aziz, 2026-12-04)
+
+    /// "when I'm focused in the browser keyboard with the shortcuts bar up, and switch to terminal
+    /// after that, it stays": the page is the Mac's browser streamed (a synthetic Mac), its
+    /// keyboard and key bar up, then another tab by each route (a swipe back and forward, a chip
+    /// near and two away to the agent chat, a grid pick, a new browser tab, Back to Workspaces).
+    /// The key bar and the keyboard go with the browser tab, and the terminal's own composer takes
+    /// typing with no key bar of the browser's over it.
+    @MainActor func testBrowserKeyBarLeavesWithItsTabDark() throws { try browserKeyBarLeaves("dark") }
+    @MainActor func testBrowserKeyBarLeavesWithItsTabLight() throws { try browserKeyBarLeaves("light") }
+
+    /// The same by the quick slide's dock.
+    @MainActor func testBrowserKeyBarQuickSlideDark() throws { try browserKeyBarQuickSlide("dark") }
+    @MainActor func testBrowserKeyBarQuickSlideLight() throws { try browserKeyBarQuickSlide("light") }
+
+    /// The browser tab beside the terminal on screen (a live page, mounted) whose page focuses a
+    /// field by itself: the keyboard and the key bar never rise over the terminal. Then the
+    /// terminal's keyboard up and a swipe to the browser: the terminal's keyboard goes, and the
+    /// browser's comes on its Keyboard button.
+    @MainActor func testBrowserBesideTheTerminalDark() throws { try browserBesideTheTerminal("dark") }
+    @MainActor func testBrowserBesideTheTerminalLight() throws { try browserBesideTheTerminal("light") }
+
     // MARK: Walks
 
     @MainActor
@@ -314,6 +336,257 @@ final class TerminalTabDockUITests: XCTestCase {
         }
     }
 
+    @MainActor
+    private func browserKeyBarLeaves(_ look: String) throws {
+        defer { attachStops() }
+        let app = launch(look: look, start: "t-strip-docs", browser: "resize")
+        XCTAssertTrue(app.descendants(matching: .any)["browser.stream"].firstMatch.waitForExistence(timeout: 30),
+                      "\(look): the streamed page\n\(app.debugDescription)")
+        pause(2.0)
+        // Back to zsh and forward to the long-titled terminal by a swipe; chips to each; a chip
+        // two tabs away to the agent chat; a grid pick.
+        let routes: [(name: String, tab: String)] = [("swipe-back", "t-strip-zsh"), ("swipe-forward", "t-strip-long"),
+                                                     ("chip-near", "t-strip-zsh"), ("chip-next", "t-strip-long"),
+                                                     ("chip-chat", "t-strip-greeting"), ("grid", "t-strip-zsh")]
+        for (n, route) in routes.enumerated() {
+            let label = "\(look)-bar-\(n + 1)-\(route.name)"
+            guard raiseBrowserKeyBar(app, label) else { continue }
+            switch route.name {
+            case "swipe-back": page(app, forward: false)
+            case "swipe-forward": page(app, forward: true)
+            case "grid":
+                let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
+                if tabs.waitForExistence(timeout: 5) { tabs.tap() }
+                pause(1.2)
+                if let point = gridCard(app, Self.titles[route.tab]!) {
+                    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+                } else {
+                    XCTFail("\(label): no card to pick\n\(app.debugDescription)")
+                }
+            default: tapChip(app, route.tab)
+            }
+            waitActive(app, route.tab)
+            checkBarGone(app, label, tab: route.tab)
+            backToBrowser(app)
+        }
+        // A new browser tab: its address field takes the keyboard, with no key bar of the page left.
+        if raiseBrowserKeyBar(app, "\(look)-bar-7-new-browser-tab") {
+            if openNewTabMenu(app) {
+                let row = app.buttons["tabs.newTabMenu.browser"]
+                if row.waitForExistence(timeout: 3) {
+                    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.frame.midX, dy: row.frame.midY)).tap()
+                } else {
+                    XCTFail("\(look): no New Browser Tab row\n\(app.debugDescription)")
+                }
+                pause(2.0)
+                let bar = app.buttons["browser.key.done"].exists
+                let typing = app.keyboards.firstMatch.exists
+                shoot(app.screenshot(), "\(look)-bar-7-new-browser-tab-1-address")
+                stops.append("\(look)-bar-7-new-browser-tab-1-address\t\(bar ? "MISSING: the first page's key bar over the new tab's address field" : "ok")\t-")
+                XCTAssertFalse(bar, "\(look): the first page's key bar stayed over the new tab's address field (keyboard \(typing))")
+                dismissKeyboard(app)
+                for _ in 0..<2 where app.keyboards.count > 0 {
+                    let cancel = app.buttons.matching(NSPredicate(format: "label ==[c] 'Cancel'")).firstMatch
+                    if cancel.exists { cancel.tap() }
+                    pause(0.8)
+                }
+            }
+        }
+        // Back to Workspaces from the browser with its keyboard up.
+        backToBrowser(app)
+        if raiseBrowserKeyBar(app, "\(look)-bar-8-workspaces") {
+            let back = app.buttons.matching(NSPredicate(format: "label ==[c] 'Back' OR label ==[c] 'Workspaces'")).firstMatch
+            if back.waitForExistence(timeout: 5) { back.tap() }
+            _ = app.tabBars.firstMatch.waitForExistence(timeout: 10)
+            pause(1.5)
+            checkBarGone(app, "\(look)-bar-8-workspaces", tab: nil)
+        }
+    }
+
+    @MainActor
+    private func browserKeyBarQuickSlide(_ look: String) throws {
+        defer { attachStops() }
+        let app = launch(look: look, start: "t-strip-docs", browser: "resize", extra: ["-devswitch.tabs.quickSlide", "dock"])
+        XCTAssertTrue(app.descendants(matching: .any)["browser.stream"].firstMatch.waitForExistence(timeout: 30),
+                      "\(look): the streamed page\n\(app.debugDescription)")
+        pause(2.0)
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        for (n, tab) in ["t-strip-long", "t-strip-zsh"].enumerated() {
+            let label = "\(look)-slide-\(n + 1)-\(short(tab))"
+            guard raiseBrowserKeyBar(app, label) else { continue }
+            let s = strip.frame
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let cell = (app.frame.width - 32) / CGFloat(Self.order.count + 1)
+            let index = CGFloat(Self.order.firstIndex(of: tab)!)
+            origin.withOffset(CGVector(dx: app.frame.midX, dy: s.midY)).press(
+                forDuration: 0.7, thenDragTo: origin.withOffset(CGVector(dx: 16 + (index + 0.5) * cell, dy: s.midY)),
+                withVelocity: 400, thenHoldForDuration: 0.6)
+            pause(1.0)
+            waitActive(app, tab)
+            checkBarGone(app, label, tab: tab)
+            backToBrowser(app)
+        }
+    }
+
+    @MainActor
+    private func browserBesideTheTerminal(_ look: String) throws {
+        defer { attachStops() }
+        // The page focuses a field 2 s after it opens, blurs it 3 s later, six times.
+        let app = launch(look: look, start: "t-strip-zsh", browser: "keyboard")
+        checkDock(app, "\(look)-beside-0-zsh", tab: "t-strip-zsh")
+        var rose: [String] = []
+        let start = Date()
+        while Date().timeIntervalSince(start) < 9 {
+            if app.buttons["browser.key.done"].exists { rose.append("key bar at \(Int(Date().timeIntervalSince(start))) s") }
+            if app.keyboards.count > 0 { rose.append("keyboard at \(Int(Date().timeIntervalSince(start))) s") }
+            if !rose.isEmpty { break }
+            pause(0.5)
+        }
+        shoot(app.screenshot(), "\(look)-beside-1-zsh-while-the-page-focuses")
+        let beside = rose.isEmpty ? "ok" : "MISSING: the browser beside raised its " + rose.joined(separator: ", ") + " over the terminal"
+        stops.append("\(look)-beside-1-zsh-while-the-page-focuses\t\(beside)\t-")
+        XCTAssertTrue(rose.isEmpty, "\(look): the browser tab beside zsh raised its keyboard over the terminal: \(rose)")
+        dismissKeyboard(app)
+        checkDock(app, "\(look)-beside-2-zsh", tab: "t-strip-zsh")
+
+        // The terminal's keyboard, then a swipe to the browser.
+        let field = app.textViews["terminal.composer.field"]
+        if field.waitForExistence(timeout: 5) {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+            shoot(app.screenshot(), "\(look)-beside-3-zsh-typing")
+        }
+        page(app, forward: true)
+        waitActive(app, "t-strip-docs")
+        pause(1.0)
+        let terminalKeyboard = app.keyboards.count > 0 && !app.buttons["browser.key.done"].exists
+        shoot(app.screenshot(), "\(look)-beside-4-browser")
+        stops.append("\(look)-beside-4-browser\t\(terminalKeyboard ? "MISSING: the terminal's keyboard stayed over the browser" : "ok")\t-")
+        XCTAssertFalse(terminalKeyboard, "\(look): the terminal's keyboard stayed up over the browser tab")
+        // The browser's own keyboard and key bar still come on its Keyboard button.
+        dismissKeyboard(app)
+        let up = raiseBrowserKeyBar(app, "\(look)-beside-5-browser-keyboard")
+        stops.append("\(look)-beside-5-browser-keyboard\t\(up ? "ok" : "MISSING: no key bar on the browser's Keyboard button")\t-")
+        // And back to the terminal: it goes.
+        page(app, forward: false)
+        waitActive(app, "t-strip-zsh")
+        checkBarGone(app, "\(look)-beside-6-zsh", tab: "t-strip-zsh")
+    }
+
+    /// On the browser tab: its Keyboard button, then the keyboard and the key bar (Hide Keyboard)
+    /// up. Shot and kept as a stop.
+    @MainActor
+    @discardableResult
+    private func raiseBrowserKeyBar(_ app: XCUIApplication, _ label: String) -> Bool {
+        let done = app.buttons["browser.key.done"]
+        if !done.exists {
+            let button = app.buttons.matching(identifier: "browser.keyboard").allElementsBoundByIndex
+                .first { $0.exists && app.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+            guard let button else {
+                XCTFail("\(label): no Keyboard button on the browser tab\n\(app.debugDescription)")
+                return false
+            }
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        let up = done.waitForExistence(timeout: 8) && app.keyboards.firstMatch.waitForExistence(timeout: 3)
+        dismissContinuousPathTip(app)
+        shoot(app.screenshot(), "\(label)-0-browser-keyboard")
+        XCTAssertTrue(up, "\(label): the browser's keyboard and key bar did not come up\n\(app.debugDescription)")
+        return up
+    }
+
+    /// After a route away from the browser: no key bar of the browser's and no keyboard over the
+    /// tab on screen; on a terminal its dock is whole and its composer takes typing, with no key
+    /// bar over it.
+    @MainActor
+    private func checkBarGone(_ app: XCUIApplication, _ label: String, tab: String?) {
+        let done = app.buttons["browser.key.done"]
+        let deadline = Date().addingTimeInterval(3)
+        while (done.exists || app.keyboards.count > 0), Date() < deadline { pause(0.25) }
+        let bar = done.exists, keyboard = app.keyboards.count > 0
+        let active = activeID(app) ?? "-"
+        let place = tab.map { short($0) } ?? "workspaces"
+        shoot(app.screenshot(), "\(label)-1-\(place)")
+        var problems: [String] = []
+        if bar { problems.append("the browser's key bar stayed") }
+        if keyboard { problems.append("the keyboard stayed") }
+        if let tab, active != tab { problems.append("active tab \(active), expected \(tab)") }
+        let gone = problems.isEmpty ? "ok" : "MISSING: " + problems.joined(separator: "; ")
+        stops.append("\(label)-1-\(place)\t\(gone)\t-")
+        XCTAssertTrue(problems.isEmpty, "\(label): \(problems.joined(separator: "; "))")
+        guard let tab, Self.terminals.contains(tab) else { return }
+        checkDock(app, "\(label)-2-\(short(tab))-dock", tab: tab)
+        // The terminal's composer takes typing, and no key bar of the browser's rides its keyboard.
+        let field = app.textViews["terminal.composer.field"]
+        guard field.waitForExistence(timeout: 5) else { return }
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let focus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+        let typing = XCTWaiter().wait(for: [focus], timeout: 5) == .completed
+        if typing { field.typeText("ok") }
+        pause(0.6)
+        let typed = (field.value as? String)?.contains("ok") ?? false
+        let barOverTerminal = done.exists
+        shoot(app.screenshot(), "\(label)-3-\(short(tab))-typing")
+        var missing: [String] = []
+        if !typing { missing.append("the field did not take the keyboard") }
+        if !typed { missing.append("the text did not reach the field") }
+        if barOverTerminal { missing.append("the browser's key bar over the terminal's keyboard") }
+        let verdict = missing.isEmpty ? "ok" : "MISSING: " + missing.joined(separator: "; ")
+        stops.append("\(label)-3-\(short(tab))-typing\t\(verdict)\t-")
+        XCTAssertEqual(verdict, "ok", "\(label): the terminal's composer")
+        // Leave the draft empty and the keyboard down for the next route.
+        if typed { for _ in 0..<2 { field.typeText(XCUIKeyboardKey.delete.rawValue) } }
+        dismissKeyboard(app)
+    }
+
+    /// Back on the browser tab (a chip), its keyboard down.
+    @MainActor
+    private func backToBrowser(_ app: XCUIApplication) {
+        dismissKeyboard(app)
+        if activeID(app) != "t-strip-docs" {
+            tapChip(app, "t-strip-docs")
+            waitActive(app, "t-strip-docs")
+        }
+        pause(1.0)
+    }
+
+    /// The New Tab menu, from the strip's New Tab button (a tap, so the tab on screen stays): at
+    /// its own frame, else where the chips' live offset puts it (iOS 27.2 can leave the strip's
+    /// frames where the row rested before, `tapChip`).
+    @MainActor
+    private func openNewTabMenu(_ app: XCUIApplication) -> Bool {
+        let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
+        let button = app.buttons["tabs.strip.new"].firstMatch
+        guard button.waitForExistence(timeout: 5) else {
+            XCTFail("no New Tab button\n\(app.debugDescription)")
+            return false
+        }
+        var frames = [button.frame]
+        if let active = chips(app).first(where: { $0.isSelected }) {
+            frames.append(button.frame.offsetBy(dx: app.frame.midX - active.frame.midX, dy: 0))
+        }
+        for frame in frames where !menu.exists {
+            let x = min(max(frame.midX, 20), app.frame.width - 20)
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: frame.midY)).tap()
+            _ = menu.waitForExistence(timeout: 2)
+        }
+        if !menu.exists { XCTFail("the New Tab menu did not open\n\(app.debugDescription)") }
+        return menu.exists
+    }
+
+    /// The keyboard's first-use "slide to type" card, when it shows.
+    @MainActor
+    private func dismissContinuousPathTip(_ app: XCUIApplication) {
+        for owner in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
+            let button = owner.buttons["Continue"].firstMatch
+            if button.waitForExistence(timeout: 0.5), button.isHittable {
+                button.tap()
+                pause(0.8)
+                return
+            }
+        }
+    }
+
     // MARK: The dock
 
     /// The dock on the page shown now: every control there, inside the window, reached by a touch and drawn.
@@ -401,8 +674,9 @@ final class TerminalTabDockUITests: XCTestCase {
 
     @MainActor
     private func launch(look: String, start: String, states: String = TerminalTabDockUITests.serverConnecting, all: String = "attached",
-                        script: String = "", extra: [String] = []) -> XCUIApplication {
+                        script: String = "", browser: String? = nil, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
+        if let browser { app.launchEnvironment["CMUX_MOBILE_DEMO_STREAMED_BROWSER"] = browser }
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_PANES"] = "1"
@@ -454,9 +728,15 @@ final class TerminalTabDockUITests: XCTestCase {
     @MainActor
     private func dismissKeyboard(_ app: XCUIApplication) {
         guard app.keyboards.count > 0 else { return }
-        // By its point: XCUITest calls every dock key unhittable (cmux#74743).
+        // The browser's key bar's Hide Keyboard, else the terminal's keyboard key, by its point:
+        // XCUITest calls every dock key unhittable (cmux#74743).
+        let done = app.buttons["browser.key.done"]
         let key = app.descendants(matching: .any)["terminal.key.keyboard"]
-        if key.exists { key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        if done.exists {
+            done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        } else if key.exists {
+            key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
         pause(0.6)
     }
 
