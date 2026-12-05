@@ -1,7 +1,7 @@
 //! sr2 person priority: a chat a person started asks the sr2 gateway for the
 //! last usable Claude accounts, so agent lanes that drain the pool never lock
 //! the person out of their own chats (Leo, 2026-11-23: "man i cant even
-//! fucking talk to the gui chats rn cuz of alleged "overload@"). The pool's
+//! talk to the gui chats rn cuz of alleged "overload@"). The pool's
 //! "no non-exhausted claude accounts" 503 is what Claude Code shows as
 //! "529 Overloaded".
 //!
