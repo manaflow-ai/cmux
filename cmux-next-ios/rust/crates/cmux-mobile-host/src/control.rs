@@ -321,6 +321,11 @@ pub enum Inbound {
         desktops: bool,
         links: Vec<CloudLink>,
     },
+    /// The person's "Let Your Phone Start cmux" switch (`mobile.startFromPhone`,
+    /// `standby_setup.rs`); off until this line.
+    Standby {
+        enabled: bool,
+    },
 }
 
 impl Inbound {
@@ -442,6 +447,13 @@ pub enum Event {
         allowed: bool,
         reason: String,
     },
+    /// Where starting cmux from a phone stands (`standby_setup.rs`): `on`, `off` or `failed`
+    /// with a short reason, and the last wake the standby helper judged.
+    StandbyState {
+        state: String,
+        reason: Option<String>,
+        last_wake: Option<crate::standby::WakeRecord>,
+    },
 }
 
 /// Writes `event` as one stdout line when supervised; otherwise nothing.
@@ -481,6 +493,8 @@ pub struct Supplied {
     /// Simulator surface sources the app starts for the `surface` service.
     pub surface: std::sync::Arc<crate::browser::BrowserBroker>,
     pub session_exposure: watch::Receiver<SessionExposure>,
+    /// The person's "Let Your Phone Start cmux" switch, once the app sent it.
+    pub standby: watch::Receiver<Option<bool>>,
 }
 
 /// Reads stdin until it ends, then exits the process (the app is gone).
@@ -490,6 +504,7 @@ pub fn spawn_stdin_reader() -> Supplied {
     let (devices_tx, devices) = watch::channel(None);
     let (identity_tx, identity) = watch::channel(None);
     let (exposure_tx, session_exposure) = watch::channel(load_session_exposure());
+    let (standby_tx, standby) = watch::channel(None);
     let initial = exposure_tx.borrow().clone();
     emit_exposure_state(&initial);
     let browser = std::sync::Arc::new(crate::browser::BrowserBroker::new(std::sync::Arc::new(emit)));
@@ -586,6 +601,9 @@ pub fn spawn_stdin_reader() -> Supplied {
                 }
                 Some(Inbound::SurfaceFailed { request, reason }) => surfaces.answer(request, Err(reason)),
                 Some(Inbound::SurfaceGone { tab }) => surfaces.gone(&tab),
+                Some(Inbound::Standby { enabled }) => {
+                    standby_tx.send_replace(Some(enabled));
+                }
                 None => tracing::warn!("ignoring an unknown control line"),
             }
         }
@@ -593,7 +611,7 @@ pub fn spawn_stdin_reader() -> Supplied {
         crate::size_release::stop_and_release(crate::size_release::EXIT_WAIT).await;
         std::process::exit(0);
     });
-    Supplied { token, acpmux, devices, identity, browser, surface, session_exposure }
+    Supplied { token, acpmux, devices, identity, browser, surface, session_exposure, standby }
 }
 
 /// The wire name of a transport.
@@ -887,6 +905,52 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Event::Waiting { reason: "x".into(), retry_in_seconds: 2 }).unwrap(),
             r#"{"type":"waiting","reason":"x","retry_in_seconds":2}"#
+        );
+    }
+
+    /// The standby switch and its state line (PROTOCOL.md "Starting cmux from a phone").
+    #[test]
+    fn standby_lines() {
+        assert_eq!(
+            Inbound::parse(r#"{"type":"standby","enabled":true}"#),
+            Some(Inbound::Standby { enabled: true })
+        );
+        assert_eq!(
+            Inbound::parse(r#"{"type":"standby","enabled":false}"#),
+            Some(Inbound::Standby { enabled: false })
+        );
+        assert_eq!(Inbound::parse(r#"{"type":"standby"}"#), None);
+        // A devices line from an app that names its phones, and one from an older app that does not.
+        let named = Inbound::parse(
+            r#"{"type":"devices","devices":[{"id":"p","identity_key":"04","approval_key":"04","name":"Aziz's iPhone"}],"denied":[]}"#,
+        );
+        let Some(Inbound::Devices(trust)) = named else { panic!("devices line did not parse") };
+        assert_eq!(trust.devices[0].name, "Aziz's iPhone");
+        let unnamed = Inbound::parse(
+            r#"{"type":"devices","devices":[{"id":"p","identity_key":"04","approval_key":"04"}],"denied":[]}"#,
+        );
+        let Some(Inbound::Devices(trust)) = unnamed else { panic!("devices line did not parse") };
+        assert_eq!(trust.devices[0].name, "");
+        assert_eq!(
+            serde_json::to_string(&Event::StandbyState { state: "on".into(), reason: None, last_wake: None })
+                .unwrap(),
+            r#"{"type":"standby_state","state":"on","reason":null,"last_wake":null}"#
+        );
+        let wake = crate::standby::WakeRecord {
+            at_ms: 5,
+            phone_device_id: "p".into(),
+            name: "Phone".into(),
+            result: crate::standby::WakeResult::Refused,
+            reason: Some(crate::standby::Refusal::Stale),
+        };
+        assert_eq!(
+            serde_json::to_string(&Event::StandbyState {
+                state: "on".into(),
+                reason: None,
+                last_wake: Some(wake)
+            })
+            .unwrap(),
+            r#"{"type":"standby_state","state":"on","reason":null,"last_wake":{"atMs":5,"phoneDeviceId":"p","name":"Phone","result":"refused","reason":"stale"}}"#
         );
     }
 }

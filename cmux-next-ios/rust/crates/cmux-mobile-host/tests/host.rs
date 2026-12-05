@@ -1281,6 +1281,7 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
             approval_key: String::new(),
             kind: PeerKind::Mac,
             grants,
+            ..Default::default()
         }],
         denied: vec![],
     };
