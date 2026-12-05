@@ -992,6 +992,23 @@
   letter-spacing: -0.005em;
 }
 
+/* A section header's actions (GroupHeader; Cloud Environments' Refresh beside Add environment, issue
+   74462): the rule above draws text buttons 30 px tall but skips icon buttons, which stayed 28 and
+   top-aligned, so Refresh sat high beside its label. The icon button takes the same square, the
+   actions center on one line, and the lead-in starts on its title's edge, not 2 px left of it. */
+:root[data-settings-look="refined"] .settings .group-actions {
+  align-items: center;
+}
+:root[data-settings-look="refined"] .settings .group-actions > .ui-button.ui-btn[data-icon] {
+  width: var(--look-px-30);
+  height: var(--look-px-30);
+  min-height: var(--look-px-30);
+  padding: 0;
+}
+:root[data-settings-look="refined"] .settings .group-header .group-heading > .row-help {
+  margin-inline-start: var(--grid-half-step);
+}
+
 :root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .danger, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add),
 :root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, [data-icon], .ui-select-button, .ui-dialog-button, .link-button, .customize-progress__next, .customize-progress__more, .customize-progress__open, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .models-dialog-close) {
   border: 1px solid var(--look-control-line);
