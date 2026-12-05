@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { floorOnce, floorRoute, mintSendTrace, modelFloor, readSendTrace, sendTraceRows, sendTraceTable, p50, snappyParts, snappyReport, snappyRun, SNAPPY_PARTS, stepParts } from "./cloud-start-trace.ts";
+import { floorOnce, floorRoute, hopDurations, mintSendTrace, modelFloor, readSendTrace, sendTraceRows, sendTraceTable, p50, snappyParts, snappyReport, snappyRun, SNAPPY_PARTS, stepParts } from "./cloud-start-trace.ts";
 
 const marks = { create: 0, created: 2658, running: 2701, login: 3082, login_ready: 3082, session_start: 6320, session_ready: 10089, send: 10092, sent: 10558, first_text: 14000 };
 
@@ -110,5 +110,32 @@ describe("send trace (one journey send as one W3C trace)", () => {
     let route = "";
     expect(await readSendTrace(async (_m: string, r: string) => ((route = r), { status: 200, body: [] }), "ab".repeat(16))).toEqual({ body: [] });
     expect(route).toBe(`/v1/cloud/start-traces/${"ab".repeat(16)}/chrome`);
+  });
+});
+
+describe("hopDurations", () => {
+  // Run 46529236535's codex stub: the CLI's [send, first_text] and the machine's own first_token time one stretch.
+  const span = (hop: any, source: any, start_ms: number, end_ms: number) => ({ hop, source, start_ms, end_ms });
+  const trace = {
+    trace: "t", machine: null, started_at: 0, total_ms: 52202, path: "create",
+    spans: [
+      span("first_token", "cli", 1796079967166, 1796079975841),
+      span("first_token", "machine", 1796079967412, 1796079974698),
+      span("network", "platform", 0, 2629),
+      span("network", "platform", 7000, 10080),
+      span("network", "cli", 20000, 20500),
+      span("boot", "platform", 0, 3328),
+      span("boot", "machine", 0, 9999),
+    ],
+  };
+
+  test("two clients timing one hop are not added: the first client source wins, as the platform reads it", () => {
+    expect(hopDurations(trace as any).first_token).toBe(8675);
+  });
+
+  test("the platform wins a hop; network adds the platform's parts and one client's", () => {
+    const d = hopDurations(trace as any);
+    expect(d.boot).toBe(3328);
+    expect(d.network).toBe(2629 + 3080 + 500);
   });
 });
