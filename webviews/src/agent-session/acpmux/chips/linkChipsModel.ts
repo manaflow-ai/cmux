@@ -62,7 +62,7 @@ export function githubPageTitle(href: string): string | undefined {
       return path ? `${repo} · ${path}` : a ? `${repo} · ${a}` : repo;
     }
     case "compare":
-      return a ? `${repo} · ${a}` : repo;
+      return a ? `${repo} · ${parts.slice(1).join("/")}` : repo;
     case "releases":
       return a === "tag" && b ? `${repo} · ${b}` : repo;
     case "discussions":
