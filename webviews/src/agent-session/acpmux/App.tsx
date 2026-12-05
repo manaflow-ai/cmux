@@ -602,7 +602,9 @@ import {
   cloudV2Sessions,
   cloudV2Summary,
   cloudV2BrowserOpen,
+  type CloudV2Meta,
   cloudV2Terminal,
+  cloudV2TerminalOpen,
   isCloudV2Chat,
 } from "./cloudV2";
 import { CLOUD_V2_OPTION, cloudV2Meta, cloudV2Offload, splitCloudV2Options } from "./cloudV2Moves";
@@ -9308,13 +9310,52 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const readTabState = (pair = false) =>
     callNative("pane.tabState", pair ? { terminalSwitch: true } : undefined).then(setHeaderState);
   const refreshTabState = () => void readTabState().catch(() => undefined);
+  // A Cloud v2 chat shown without the bridge's word of its machine (opened from the list, a second pane, a page
+  // reload: none heard the live updates) reads it from the chat's journal as it is shown, so Terminal and Browser
+  // have their machine by the time they are clicked: a click that had to ask first opened nothing.
+  const v2Shown = isCloudV2Chat(snapshot.summary) ? snapshot.sessionId : undefined;
+  const v2Known = Boolean(snapshot.summary?.cloudV2?.terminal && snapshot.summary?.cloudV2?.browser);
+  const v2Working = snapshot.isWorking;
+  useEffect(() => {
+    if (!v2Shown || v2Known) return;
+    let live = true;
+    const ask = () => void directClient.current?.cloudV2Recall().catch(() => undefined);
+    ask();
+    // The route of a machine still starting comes a little later.
+    let left = 8;
+    const timer = window.setInterval(() => {
+      if (live && left-- > 0) ask();
+      else window.clearInterval(timer);
+    }, 4000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [v2Shown, v2Known, v2Working]);
   // Terminal and Browser change what is beside the chat: [+] follows once the split lands.
-  const runSplitAction = (id: string, cwd: string | undefined, mode: QuickActionMode) => {
+  const runSplitAction = (id: string, cwd: string | undefined, mode: QuickActionMode, recalled?: CloudV2Meta) => {
     // A Cloud v2 chat's terminal is its machine's shell (cloudV2.ts): the bridge names the command that opens it,
     // and it runs in a terminal tab here. A split in this Mac's folder would be a shell on the wrong computer.
-    const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2Terminal(snapshot.summary) : undefined;
+    // A v2 chat this page heard nothing of yet (opened from the list, or in a second pane) asks the chat's journal
+    // for the bridge's last word first (direct.ts cloudV2Recall), then runs the action again with it.
+    const v2Lacks =
+      isCloudV2Chat(snapshot.summary) &&
+      ((id === HEADER_ACTIONS.terminal && !cloudV2Terminal(snapshot.summary)) ||
+        (id === HEADER_ACTIONS.browser && typeof cloudV2BrowserOpen(snapshot.summary, cloudV2Label) !== "object"));
+    if (v2Lacks && !recalled && directClient.current) {
+      void directClient.current
+        .cloudV2Recall()
+        .catch(() => undefined)
+        .then((meta) => runSplitAction(id, cwd, mode, meta ?? {}));
+      return;
+    }
+    const v2Summary =
+      recalled && snapshot.summary
+        ? { ...snapshot.summary, cloudV2: { ...snapshot.summary.cloudV2, ...recalled } }
+        : snapshot.summary;
+    const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2TerminalOpen(v2Summary, cloudV2Label) : undefined;
     if (v2Terminal) {
-      ignoreFailure(callNative("tab.open", { kind: "terminal", text: v2Terminal, run: true }));
+      ignoreFailure(callNative("tab.open", v2Terminal));
       window.setTimeout(refreshTabState, 400);
       return;
     }
@@ -9324,7 +9365,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       return;
     }
     // Its Browser is the Cloud browser: a tab here whose localhost is the machine's (cloudV2.ts `cloudV2BrowserOpen`).
-    const v2Browser = id === HEADER_ACTIONS.browser ? cloudV2BrowserOpen(snapshot.summary, cloudV2Label) : undefined;
+    const v2Browser = id === HEADER_ACTIONS.browser ? cloudV2BrowserOpen(v2Summary, cloudV2Label) : undefined;
     if (v2Browser === "starting") {
       // Not connected yet: the machine is still starting, or the bridge has not named its route.
       notices.transient(t("runElsewhere.disconnected"));

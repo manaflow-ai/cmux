@@ -283,6 +283,12 @@ final class ShellModel {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
             mock.failNextForPerson = true
         }
+        // `CMUX_MOBILE_MOCK_EMPTY_GROUPS=1` (with `CMUX_MOBILE_MOCK_GROUPS=1`): the mock Mac Studio also
+        // lists two groups no workspace is in, one open and one folded (EmptyGroupFoldUITests).
+        let environment = ProcessInfo.processInfo.environment
+        if environment["CMUX_MOBILE_MOCK_GROUPS"] == "1", environment["CMUX_MOBILE_MOCK_EMPTY_GROUPS"] == "1" {
+            mock.listedGroups = AppStore.mockListedGroups
+        }
         offlineCreation = mockMode ? mock : UnavailableWorkspaceCreationBackend()
         #else
         offlineCreation = UnavailableWorkspaceCreationBackend()
