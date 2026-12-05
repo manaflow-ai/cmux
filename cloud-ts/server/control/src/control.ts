@@ -105,8 +105,20 @@ export class Control {
   readonly machines = new Map<string, Machine>();
   private links = new Map<string, Link>();
   private linkWaiters = new Map<string, { res: (l: Link) => void; rej: (e: Error) => void }[]>();
-  /** The last numbered session message taken from each machine (see LinkSeq). */
+  /**
+   * The last numbered session message taken from each machine (see LinkSeq). Also in SQL (`link_seq`): a plane
+   * that restarted while a machine's link was down still knows what it has, so the agent sends the rest again
+   * (a turn end lost with the link would otherwise leave its chat working for ever).
+   */
   private linkSeq = new Map<string, LinkSeq>();
+  /**
+   * The session start each thread still waits on (sent, not yet answered by `session.ready`). Memory only: it
+   * carries the session's environment. A machine that links again gets it again (its agent joins a start under
+   * way, and answers one it already finished), so a start sent into a dying link, or to an agent that restarted,
+   * is not lost.
+   */
+  private pendingStart = new Map<string, { machineId: string; msg: Extract<ToMachine, { op: "session.start" }>; sends: number }>();
+  private startSweep: (() => void) | null = null;
   private threads = new Map<string, ThreadInfo>();
   private bySession = new Map<string, string>(); // sessionId -> threadId
   private subs = new Map<string, Set<Subscriber>>(); // threadId -> subscribers
@@ -130,6 +142,11 @@ export class Control {
     for (const t of o.store.threads(1000)) {
       this.threads.set(t.id, t);
       this.bySession.set(t.sessionId, t.id);
+    }
+    o.store.sql.exec("CREATE TABLE IF NOT EXISTS link_seq (machine_id TEXT PRIMARY KEY, epoch TEXT NOT NULL, n INTEGER NOT NULL) WITHOUT ROWID");
+    for (const r of o.store.sql.all<{ machine_id: string; epoch: string; n: number }>("SELECT machine_id, epoch, n FROM link_seq")) {
+      if (this.machines.has(r.machine_id)) this.linkSeq.set(r.machine_id, [r.epoch, r.n]);
+      else o.store.sql.run("DELETE FROM link_seq WHERE machine_id = ?", r.machine_id);
     }
     const self = this;
     this.ctx = {
@@ -170,6 +187,8 @@ export class Control {
         await this.republish();
         await this.nudgeUnlinked();
       });
+    // A start whose session was sent by an earlier life of this plane has nothing here that could send it again.
+    this.startSweep = this.rt.timers.every(15_000, () => this.endLostStarts(), { when: () => this.lostStarts().length > 0 });
     if (o.idlePauseMs)
       this.idleTimer = this.rt.timers.every(Math.min(o.idlePauseMs, 30_000), () => this.pauseIdle(), {
         when: () => [...this.machines.values()].some((m) => m.state === "ready" && !m.pooled && !m.keep),
@@ -403,6 +422,8 @@ export class Control {
     this.linkWaiters.delete(id);
     this.links.delete(id);
     this.linkSeq.delete(id);
+    this.o.store.sql.run("DELETE FROM link_seq WHERE machine_id = ?", id);
+    for (const [tid, p] of this.pendingStart) if (p.machineId === id) this.pendingStart.delete(tid);
     this.setMachine(m, { state: "deleted" });
     this.machines.delete(id);
     this.refillPool();
@@ -494,6 +515,7 @@ export class Control {
       const last = this.linkSeq.get(machineId);
       if (last && last[0] === msg.seq[0] && msg.seq[1] <= last[1]) return;
       this.linkSeq.set(machineId, msg.seq);
+      this.o.store.sql.run("INSERT OR REPLACE INTO link_seq (machine_id, epoch, n) VALUES (?, ?, ?)", machineId, msg.seq[0], msg.seq[1]);
     }
     switch (msg.op) {
       case "hello": {
@@ -505,6 +527,7 @@ export class Control {
         if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
         for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
         this.linkWaiters.delete(machineId);
+        this.resendStarts(machineId, link);
         return;
       }
       case "warm":
@@ -518,6 +541,7 @@ export class Control {
         // The harness's own session id: what a machine that lost the session loads it by.
         if (msg.acpSessionId) t.acpSessionId = msg.acpSessionId;
         if (msg.options) t.options = msg.options;
+        this.pendingStart.delete(tid);
         if (msg.resumed) this.setThread(t, {});
         else this.mark(tid, "session_ready");
         return;
@@ -530,6 +554,8 @@ export class Control {
         if (msg.ev.t === "text" && t.marks.first_text === undefined) this.mark(tid, "first_text");
         if (msg.ev.t === "turn_end" && t.marks.turn_end === undefined) this.mark(tid, "turn_end");
         if (msg.ev.t === "status") this.setThread(t, { status: msg.ev.status });
+        // The start failed on the machine (no such harness, a harness that would not start): nothing to send again.
+        if (msg.ev.t === "status" && msg.ev.status === "error") this.pendingStart.delete(tid);
         // The pickers and the context numbers ride on the thread too, so a list or a
         // composer shows them without reading the log.
         if (msg.ev.t === "config") this.setThread(t, { options: msg.ev.options });
@@ -634,8 +660,9 @@ export class Control {
   private mark(threadId: string, k: Exclude<keyof StartMarks, "path">) {
     const t = this.threads.get(threadId);
     const t0 = this.t0.get(threadId);
-    if (!t || t0 === undefined) return;
-    t.marks[k] = Math.round((performance.now() - t0) * 10) / 10;
+    if (!t) return;
+    // A plane that restarted since the start no longer has its clock: the wall clock since the record was made.
+    t.marks[k] = t0 !== undefined ? Math.round((performance.now() - t0) * 10) / 10 : Math.max(0, Date.now() - t.createdAt);
     this.setThread(t, {});
   }
 
@@ -789,13 +816,13 @@ export class Control {
     // Cancelled while the machine was still coming up: the session starts, the first prompt does not run.
     const dropPrompt = this.cancelledStart.delete(t.id) && !!promptId;
     if (dropPrompt) {
-      link.send({ op: "session.start", sessionId: t.sessionId, agent: t.agent, model: t.model ?? undefined, effort: t.effort ?? undefined, mode: t.mode ?? undefined, cwd, env, config: t.config ?? undefined });
+      this.sendStart(t, m.id, link, { op: "session.start", sessionId: t.sessionId, agent: t.agent, model: t.model ?? undefined, effort: t.effort ?? undefined, mode: t.mode ?? undefined, cwd, env, config: t.config ?? undefined });
       this.mark(t.id, "session_sent");
       this.append(t.id, { t: "turn_end", stop: "cancelled" });
       this.setThread(t, { status: "idle" });
       return;
     }
-    link.send({
+    this.sendStart(t, m.id, link, {
       op: "session.start",
       sessionId: t.sessionId,
       agent: t.agent,
@@ -812,6 +839,51 @@ export class Control {
     });
     this.mark(t.id, "session_sent");
     if (promptId) this.mark(t.id, "prompt_sent");
+  }
+
+  /** Sends a session's start on the machine's link as it is now, and keeps it until the machine says the session is ready. */
+  private sendStart(t: ThreadInfo, machineId: string, link: Link, msg: Extract<ToMachine, { op: "session.start" }>) {
+    this.pendingStart.set(t.id, { machineId, msg, sends: 1 });
+    // The link the placement waited for may have been replaced while the folder, repository or environment was readied.
+    (this.links.get(machineId) ?? link).send(msg);
+  }
+
+  /** A machine linked (again): the starts it has not answered go again. Its agent takes the same start once. */
+  private resendStarts(machineId: string, link: Link) {
+    for (const [tid, p] of this.pendingStart) {
+      if (p.machineId !== machineId) continue;
+      const t = this.threads.get(tid);
+      if (!t || t.status === "error" || t.marks.session_ready !== undefined) {
+        this.pendingStart.delete(tid);
+        continue;
+      }
+      // An agent that keeps losing the start is not going to take it: the start's own limit ends the thread.
+      if (p.sends >= 4) continue;
+      p.sends++;
+      this.log(`machine ${machineId} linked again before session ${t.sessionId} was ready: its start is sent again`);
+      link.send(p.msg);
+    }
+  }
+
+  /** Threads whose session start was sent by an earlier life of this plane and never answered. */
+  private lostStarts(): ThreadInfo[] {
+    const out: ThreadInfo[] = [];
+    for (const t of this.threads.values())
+      if (t.status === "starting" && t.marks.session_sent !== undefined && t.marks.session_ready === undefined && !this.pendingStart.has(t.id)) out.push(t);
+    return out;
+  }
+
+  /**
+   * Ends a start this plane cannot finish: it restarted after the session's start went out, so it no longer holds
+   * what to send again. The agent gets a while to answer on its own (it may have taken the start before the
+   * restart); after that the thread says so, in the code a client offers Retry for, instead of starting for ever.
+   */
+  private endLostStarts(graceMs = Number(this.ctx.env.CLOUD_TS_LOST_START_GRACE_MS) || 150_000) {
+    if (Date.now() - this.startedAt < graceMs) return;
+    for (const t of this.lostStarts()) {
+      this.append(t.id, { t: "error", message: "The start was interrupted by a control plane restart. Send the prompt again.", code: "cloud_start_failed", details: { retryable: true } });
+      this.setThread(t, { status: "error" });
+    }
   }
 
   /** The thread's machine link, resuming a paused machine first. */
@@ -996,6 +1068,7 @@ export class Control {
   shutdown() {
     this.idleTimer?.();
     this.pingTimer?.();
+    this.startSweep?.();
     for (const f of this.features) f.shutdown?.(this.ctx);
     this.o.store.flush();
   }

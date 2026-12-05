@@ -19,6 +19,7 @@ import type {
   ToolContent,
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
+import { MODEL_LOGIN_EVENT } from "@cloud-ts/protocol/ext/model-route";
 import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import { SharedBrowser } from "./browser-shared.ts";
@@ -1007,6 +1008,12 @@ export class Bridge {
       case "info":
         return this.update(s, { ...obj(ev.raw), sessionUpdate: "session_info_update", ...(ev.title !== undefined ? { title: ev.title } : {}) });
       case "raw": {
+        // The control plane no longer holds this chat's model login (it restarted) and the agent's model call is
+        // waiting for it: send it again (protocol ext/model-route.ts MODEL_LOGIN_EVENT).
+        if (ev.kind === MODEL_LOGIN_EVENT) {
+          if (live && s.threadId) void this.logins.deliver(s.id, s.threadId, s.agent, s.model);
+          return;
+        }
         // What the machine had no event for, as the harness sent it: a session update it does
         // not know goes on as one, an adapter's own notification under its own method.
         const data = obj(ev.data);
