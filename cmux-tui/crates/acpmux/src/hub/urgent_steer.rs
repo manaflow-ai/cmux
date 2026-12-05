@@ -51,7 +51,7 @@ pub(super) fn carries_blocker(provenance: Option<&Value>) -> bool {
     provenance
         .and_then(|p| p.get("threads"))
         .and_then(Value::as_array)
-        .is_some_and(|threads| threads.iter().any(|t| t["blocker"] == true))
+        .is_some_and(|threads| threads.iter().any(|t| t.get("blocker").and_then(Value::as_bool) == Some(true)))
 }
 
 /// The calls a `FOREGROUND_WORK` answer lists as still running in the foreground: a shell or a
@@ -104,7 +104,7 @@ impl Hub {
                 let mut moved = false;
                 for tool in &running {
                     match hub.background_session(&session, Some(tool), true).await {
-                        Ok(v) => moved |= v["backgrounded"] == true,
+                        Ok(v) => moved |= v.get("backgrounded").and_then(Value::as_bool) == Some(true),
                         Err(e) => tracing::debug!(tool = %tool, error = %e.message, "urgent-steer: background refused"),
                     }
                 }
@@ -121,7 +121,7 @@ impl Hub {
                 let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
                 let stopped = matches!(
                     tokio::time::timeout(STEP_NOW_WAIT, ask).await,
-                    Ok(Ok(v)) if v["interrupted"] == true
+                    Ok(Ok(v)) if v.get("interrupted").and_then(Value::as_bool) == Some(true)
                 );
                 tracing::warn!(session = %session.id, turn = %turn_id, step, stopped, "urgent-steer: a blocker's steer sat unread; stopped the agent's step for it");
                 hub.append(
