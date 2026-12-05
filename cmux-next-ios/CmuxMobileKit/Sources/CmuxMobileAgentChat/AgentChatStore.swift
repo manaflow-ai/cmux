@@ -449,6 +449,7 @@ public final class AgentChatStore {
         task?.cancel()
         chunkFlush?.cancel()
         spill?.discard()
+        newerSpill?.discard()
         for window in subagentSpills.values { window.rows.discard() }
     }
 
@@ -1489,11 +1490,11 @@ public final class AgentChatStore {
     private func replaysSpilledTurn(_ event: AgentSessionEvent) -> Bool {
         switch event {
         case .userMessage(_, _, let turnId, _, _):
-            inSpilledTurn = spilledTurnIDs.contains(turnId)
+            inSpilledTurn = spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
             return inSpilledTurn
         case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _), .turnSeq(let turnId, _),
              .promptSeq(let turnId, _), .promptFrom(let turnId, _):
-            return spilledTurnIDs.contains(turnId)
+            return spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
         case .update:
             return inSpilledTurn
         default:
@@ -1581,7 +1582,9 @@ public final class AgentChatStore {
     func residentBytes() -> Int {
         let encoder = JSONEncoder()
         let shown = (try? encoder.encode(turns))?.count ?? 0
-        let waiting = spill.flatMap { try? encoder.encode($0.rowsInMemory()) }?.count ?? 0
+        let waiting = (spill.flatMap { try? encoder.encode($0.rowsInMemory()) }?.count ?? 0)
+            + (newerSpill.flatMap { try? encoder.encode($0.rowsInMemory()) }?.count ?? 0)
+            + newerSpilled.reduce(0) { $0 + $1.id.utf8.count * 2 + 1 }
         let onDisk = spilledTurnIDs.reduce(0) { $0 + $1.utf8.count }
             + spilledTurns.reduce(0) { $0 + $1.id.utf8.count + 1 }
             + (spilledFirstPrompt?.utf8.count ?? 0)
@@ -1596,8 +1599,9 @@ public final class AgentChatStore {
         // A page on its way (from disk or the Mac) goes in front of the turns shown: spilling
         // now would put newer turns on disk below it, and bring them back above it. A gap
         // being filled goes in among them: the turns around it stay until it is filled.
-        guard !isLoadingEarlier, gapFiller == nil else { return 0 }
-        var end = turns.count - keeping
+        guard !isLoadingEarlier, !isLoadingNewer, gapFiller == nil else { return 0 }
+        // With newer turns on disk the window is the turns before them (`spillNewer`).
+        var end = (newerEdge ?? turns.count) - keeping
         if let protecting, let index = turns.firstIndex(where: { $0.id == protecting }) { end = min(end, index) }
         if let live = turns.prefix(max(end, 0)).firstIndex(where: { turn in
             turn.status == .running || Self.openPermission(turn) != nil || Self.openQuestion(turn) != nil
@@ -1619,6 +1623,156 @@ public final class AgentChatStore {
         refreshEarlierHistory()
         refreshDerived()
         return end
+    }
+
+    // MARK: Spill, newer side
+    //
+    // A reader far up in the history holds the turns around them; the newer ones go to disk too,
+    // except the newest (`liveKeep`, and every turn from a running one or an open ask on), which
+    // stay in memory so live records always have their turn. `turns` is then the reader's window
+    // followed by those newest turns, with the turns on disk between them (`newerEdge`): a list
+    // shows the window only (`shownTurns`) and reads the next page as the reader nears its end.
+
+    /// The newest turns that never go to disk.
+    public static let liveKeep = 20
+    /// Turns kept below the reader's when newer ones go to disk, and how many must lie below
+    /// before any do.
+    public static let newerKeep = 80
+    public static let newerTrigger = 120
+
+    /// Newer turns that left memory: a stack with the oldest on top (the one next to the window).
+    @ObservationIgnored private(set) var newerSpill: RowSpill<AgentTurn>?
+    /// Turns in it.
+    public private(set) var newerOnDisk = 0
+    public private(set) var isLoadingNewer = false
+    /// Each of them, oldest first, with whether it completed.
+    @ObservationIgnored private var newerSpilled: [(id: String, completed: Bool)] = []
+    @ObservationIgnored private var newerSpilledIDs: Set<String> = []
+    /// The first of the newest turns kept in memory while turns before it are on disk.
+    @ObservationIgnored private var liveFirstID: String?
+    /// `collapseToNewest` asked for while a page was on its way back: done when it lands.
+    @ObservationIgnored private var collapsesWhenLoaded = false
+    @ObservationIgnored public var makeNewerSpill: @MainActor () -> RowSpill<AgentTurn> = {
+        .forThisRun("agent-chat-newer", scope: UUID().uuidString, pageSize: 20, maxRows: 100_000)
+    }
+
+    /// Where the newest turns start in `turns` while turns before them are on disk (nil: none are).
+    private var newerEdge: Int? {
+        guard newerOnDisk > 0 else { return nil }
+        return liveFirstID.flatMap { id in turns.lastIndex { $0.id == id } } ?? turns.count
+    }
+
+    /// The turns a list shows: all of them, or the reader's window while newer ones are on disk.
+    public var shownTurns: ArraySlice<AgentTurn> {
+        guard let edge = newerEdge else { return turns[...] }
+        return turns[..<edge]
+    }
+
+    /// Moves the turns more than `keeping` below `reader` (the last turn the reader sees) to
+    /// disk, short of the newest ones. Scrolling down brings them back (`loadNewer`).
+    @discardableResult
+    public func spillNewer(below reader: String, keeping: Int = AgentChatStore.newerKeep) -> Int {
+        guard !isLoadingEarlier, !isLoadingNewer, gapFiller == nil,
+              let at = turns.firstIndex(where: { $0.id == reader }) else { return 0 }
+        let start = at + 1 + keeping
+        var end = newerEdge ?? (turns.count - Self.liveKeep)
+        guard start < end else { return 0 }
+        if newerOnDisk == 0 {
+            // A running turn, one with an open ask, and every turn after it stay.
+            if let live = turns[start...].firstIndex(where: { turn in
+                turn.status == .running || Self.openPermission(turn) != nil || Self.openQuestion(turn) != nil
+            }) {
+                end = min(end, live)
+            }
+            guard start < end else { return 0 }
+            liveFirstID = turns[end].id
+        }
+        let spill = newerSpill ?? makeNewerSpill()
+        newerSpill = spill
+        let newer = Array(turns[start..<end])
+        // Oldest first: these are older than every turn already there, so they go on top.
+        spill.push(newer)
+        diffs.forget(newer)
+        let entries: [(id: String, completed: Bool)] = newer.map { ($0.id, $0.status == .completed) }
+        newerSpilled.insert(contentsOf: entries, at: 0)
+        newerSpilledIDs.formUnion(newer.map(\.id))
+        newerOnDisk += newer.count
+        turns.removeSubrange(start..<end)
+        revision &+= 1
+        refreshDerived()
+        return newer.count
+    }
+
+    /// The reader nears the end of the window: the next page of newer turns comes back.
+    public func loadNewer() {
+        guard newerOnDisk > 0, !isLoadingNewer, !isLoadingEarlier, let newerSpill else { return }
+        isLoadingNewer = true
+        Task { @MainActor [weak self] in
+            let page = await newerSpill.pop()
+            self?.restoreNewer(page)
+        }
+    }
+
+    /// A page of newer turns (oldest first) goes back after the window, before the newest turns.
+    private func restoreNewer(_ page: [AgentTurn]) {
+        isLoadingNewer = false
+        let edge = newerEdge ?? turns.count
+        newerOnDisk = page.isEmpty ? 0 : max(0, newerOnDisk - page.count)
+        newerSpilled.removeFirst(min(page.count, newerSpilled.count))
+        newerSpilledIDs.subtract(page.map(\.id))
+        if newerOnDisk == 0 {
+            newerSpilled = []
+            newerSpilledIDs = []
+            liveFirstID = nil
+        }
+        let shown = Set(turns.map(\.id))
+        let back = page.filter { !shown.contains($0.id) }
+        if !back.isEmpty {
+            turns.insert(contentsOf: back, at: min(edge, turns.count))
+            for turn in back {
+                replayedIDs.insert(turn.id)
+                for row in turn.rows { replayedIDs.insert(row.id) }
+            }
+            lastChangeWasReplay = true
+        }
+        revision &+= 1
+        refreshDerived()
+        if collapsesWhenLoaded {
+            collapsesWhenLoaded = false
+            collapseToNewest()
+        }
+    }
+
+    /// The reader goes to the newest turn (Jump to bottom, a prompt sent): the window and the
+    /// newer turns on disk all become older history, on disk in order, and `turns` is the newest
+    /// turns alone. Nothing is read back: the jump costs the same however much is on disk.
+    public func collapseToNewest() {
+        guard newerOnDisk > 0, let newerSpill, let edge = newerEdge else { return }
+        guard !isLoadingNewer, !isLoadingEarlier, gapFiller == nil else {
+            collapsesWhenLoaded = isLoadingNewer
+            return
+        }
+        let spill = spill ?? makeSpill()
+        self.spill = spill
+        let window = Array(turns[..<edge])
+        if turnsOnDisk == 0, !sourceHasEarlier { spilledFirstPrompt = window.first?.prompt ?? spilledFirstPrompt }
+        spill.push(window.reversed())
+        spill.adopt(newerSpill)
+        diffs.forget(window)
+        spilledTurns += window.map { ($0.id, $0.status == .completed) }
+        spilledTurns += newerSpilled
+        spilledTurnIDs.formUnion(window.map(\.id))
+        spilledTurnIDs.formUnion(newerSpilledIDs)
+        turnsOnDisk += window.count + newerOnDisk
+        turns.removeFirst(edge)
+        self.newerSpill = nil
+        newerOnDisk = 0
+        newerSpilled = []
+        newerSpilledIDs = []
+        liveFirstID = nil
+        revision &+= 1
+        refreshEarlierHistory()
+        refreshDerived()
     }
 
     /// A page of spilled turns (newest first) goes back in front of the shown ones.

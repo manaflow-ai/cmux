@@ -658,6 +658,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var committedTurns: Set<String> = []
     /// Steady: turns built but not in the list yet.
     private(set) var steadyWaitingTurns = 0
+    /// Steady: turns after the last one in the list that wait for their heights (a page of newer
+    /// turns read back from disk).
+    private(set) var steadyWaitingBelow = 0
     /// Steady: turns that waited `steadyWaitSeconds` with nothing going in are put in as they are
     /// (rows without a height at their estimates, as the classic core does): a row that cannot be
     /// measured must not hold older history back.
@@ -777,6 +780,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         shownTurns = [:]
         committedTurns = []
         steadyWaitingTurns = 0
+        steadyWaitingBelow = 0
         steady?.reset()
         fadeIn = []
         heldOnce = []
@@ -823,6 +827,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             if screensAbove.isFinite, screensAbove < AgentChatStore.readAheadScreens { earlier.load() }
             return
         }
+        // Newer turns on disk come back the same way, toward the reader scrolling down.
+        if steady != nil, readsAhead, source.pagesHistory, loaded, !surface.holdsTranscript, store.newerOnDisk > 0,
+           !store.isLoadingNewer, steadyWaitingBelow == 0 {
+            let screensBelow = collectionView.pagedScreensToEdge(.down)
+            if screensBelow.isFinite, screensBelow < AgentChatStore.readAheadScreens { store.loadNewer() }
+        }
         guard readsAhead, source.pagesHistory, loaded, !surface.holdsTranscript, store.hasEarlierHistory, !store.isLoadingEarlier else { return }
         // Steady: the page that landed goes in first; the next is asked for from where the reader is then.
         guard steadyWaitingTurns == 0 else { return }
@@ -838,6 +848,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         scrollDelegate?.scrollViewDidEndDragging?(scrollView, willDecelerate: decelerate)
         if !decelerate {
             spillIfResting()
+            spillAroundReader()
             steadyTrimLayouts(window: Self.steadyLayoutWindow)
         }
     }
@@ -845,6 +856,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         scrollDelegate?.scrollViewDidEndDecelerating?(scrollView)
         spillIfResting()
+        spillAroundReader()
         steadyTrimLayouts(window: Self.steadyLayoutWindow)
     }
 
@@ -859,9 +871,52 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         store.spillOlder(keeping: AgentChatStore.windowKeep)
     }
 
+    /// Whether newer turns wait on disk below the last row (the list's end is not the chat's).
+    var endsBeforeNewest: Bool { source.pagesHistory && store.newerOnDisk > 0 }
+
+    /// The reader goes to the newest turn (Jump to bottom): with newer turns on disk, the list
+    /// becomes the newest turns at once, and what the reader left is older history.
+    func showNewest() {
+        guard endsBeforeNewest else { return }
+        store.collapseToNewest()
+        reload()
+    }
+
+    /// The first and last turns with a row on screen.
+    private func turnsOnScreen() -> (first: String, last: String)? {
+        let visible = collectionView.indexPathsForVisibleItems.map(\.item)
+        guard let low = visible.min(), let high = visible.max(), high < shownIDs.count,
+              let first = rows[shownIDs[low]]?.turnID, let last = rows[shownIDs[high]]?.turnID else { return nil }
+        return (first, last)
+    }
+
+    /// Steady: a reader in the middle of a long history holds the turns around them. Past
+    /// `factor` times the trigger on either side, the far turns go to disk (`spillNewer`,
+    /// `spillOlder`); scrolling toward them reads them back a page at a time. At rest `factor`
+    /// is 1; while the list moves it is 2, so a long fling stays bounded without a reload per page.
+    private func spillAroundReader(factor: Int = 1, keeping: Int? = nil) {
+        guard steady != nil, source.pagesHistory, loaded, !surface.following, !surface.holdsTranscript,
+              steadyWaitingTurns == 0, steadyWaitingBelow == 0, let seen = turnsOnScreen() else { return }
+        let shown = store.shownTurns
+        guard let first = shown.firstIndex(where: { $0.id == seen.first }),
+              let last = shown.lastIndex(where: { $0.id == seen.last }) else { return }
+        if keeping != nil || shown.endIndex - 1 - last > AgentChatStore.newerTrigger * factor {
+            store.spillNewer(below: seen.last, keeping: keeping ?? AgentChatStore.newerKeep)
+        }
+        let keepAbove = keeping ?? AgentChatStore.windowKeep
+        if keeping != nil || first - shown.startIndex > AgentChatStore.windowTrigger * factor, first - keepAbove > shown.startIndex {
+            store.spillOlder(keeping: 0, protecting: shown[first - keepAbove].id)
+        }
+    }
+
     /// A memory warning: every turn above the one the reader is on goes to disk.
     func relieveMemoryPressure() {
         guard source.pagesHistory else { return }
+        if steady != nil, !surface.following {
+            spillAroundReader(keeping: AgentChatStore.pressureKeep)
+            steadyTrimLayouts(window: 60, always: true)
+            return
+        }
         let reading = surface.following ? nil
             : layout.firstRow(below: collectionView.contentOffset.y + collectionView.adjustedContentInset.top).flatMap { rows[$0.id]?.turnID }
         store.spillOlder(keeping: AgentChatStore.pressureKeep, protecting: reading)
@@ -985,6 +1040,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             _ = surface.disclosures.revision
             _ = surface.find?.currentBlock
             _ = store.hasEarlierHistory
+            _ = store.newerOnDisk
             _ = store.startLabels
             _ = DiffViewedStore.shared.isViewed(Self.viewedProbe)
         } onChange: { [weak self, weak store, weak surface] in
@@ -1049,9 +1105,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             guard let row = rows[id], case .editedFiles(let changes) = row.kind else { continue }
             if lookup.viewedShown[id] != ChatNativeRowActions.viewed(changes) { forced.insert(id) }
         }
+        // A reader back on the newest turn (a prompt sent, a chat opened again) with newer turns
+        // on disk: the window they were reading becomes older history (`collapseToNewest`).
+        if source.pagesHistory, surface.following, store.newerOnDisk > 0 { store.collapseToNewest() }
         let turns = source.turns()
-        var built = builder.build(turns: turns, pendingPermission: store.pendingPermission,
-                                  askOpen: store.pendingPermission != nil || store.pendingQuestion != nil,
+        // While newer turns are on disk the list ends before the newest ones, and so before their asks.
+        let endsEarly = source.pagesHistory && store.newerOnDisk > 0
+        var built = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
+                                  askOpen: !endsEarly && (store.pendingPermission != nil || store.pendingQuestion != nil),
                                   permissionBarHidden: surface.permissionBarHidden,
                                   earlierHistory: source.pagesHistory && store.hasEarlierHistory,
                                   startLabels: store.startLabels,
@@ -1229,13 +1290,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         reweigh = []
         reweighTurns = []
-        var waitingTurns: ArraySlice<String> = []
+        var waitingTurns: [String] = []
         var waitingRows = 0
         if steady != nil {
             let settled = steadyCommit(staged, streamsOffScreen: streamsOffScreen)
             ids = settled.ids
             items = settled.items
-            waitingTurns = staged[..<settled.boundary]
+            waitingTurns = Array(staged[..<settled.boundary]) + Array(staged[settled.end...])
             for turnID in waitingTurns { waitingRows += shownTurns[turnID]?.ids.count ?? 0 }
             // A row that changed while it waits has no cell and is not in the list to reconfigure.
             if !changed.isEmpty || !forced.isEmpty {
@@ -1244,6 +1305,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             }
             ChatPerfSignal.gauge("chat.rows", Double(ids.count))
             ChatPerfSignal.gauge("chat.rowsWaiting", Double(waitingRows))
+            ChatPerfSignal.gauge("chat.turnsInMemory", Double(store.turns.count))
+            ChatPerfSignal.gauge("chat.turnsOnDiskOlder", Double(store.turnsOnDisk))
+            ChatPerfSignal.gauge("chat.turnsOnDiskNewer", Double(store.newerOnDisk))
         }
         layout.trailingGap = ChatTranscriptBuilder.trailingGap(after: built.last?.rows.last)
         if ids.count + heldRows.count + waitingRows < rows.count {
@@ -1341,7 +1405,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         queueWarmUp(weighed)
         spillIfResting()
         // After the layout pass that places what this reload put in.
-        if (source.pagesHistory && store.hasEarlierHistory && !store.isLoadingEarlier) || source.earlier?.canLoad() == true {
+        if (source.pagesHistory && store.hasEarlierHistory && !store.isLoadingEarlier) || source.earlier?.canLoad() == true
+            || (endsBeforeNewest && !store.isLoadingNewer) {
             Task { @MainActor [weak self] in self?.readAheadIfNear() }
         }
     }
@@ -1503,15 +1568,30 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// newest first and within a bound (`steadySyncRows`, `steadySyncSeconds`); past the bound a row
     /// shows at its estimate and is measured with the waiting ones.
     private func steadyCommit(_ staged: [String], streamsOffScreen: (ChatRow) -> Bool)
-        -> (ids: [String], items: [ChatTranscriptLayout.Item], boundary: Int) {
-        guard let steady else { return ([], [], staged.count) }
+        -> (ids: [String], items: [ChatTranscriptLayout.Item], boundary: Int, end: Int) {
+        guard let steady else { return ([], [], staged.count, staged.count) }
         let screen = collectionView.bounds.height > 0 ? collectionView.bounds.height : 900
         let firstCommitted = staged.firstIndex { committedTurns.contains($0) }
         let opens = firstCommitted == nil
-        var boundary = staged.count
+        // Turns after the last one in the list (a page of newer turns back from disk, the newest
+        // turns once none is left there) go in once their heights are known, as older ones do
+        // above: the reader is on their way to them. The chat's own newest turn is live and goes
+        // in at once, as does everything for a reader following the newest row.
+        var end = staged.count
+        if let lastCommitted = staged.lastIndex(where: { committedTurns.contains($0) }), !surface.following {
+            end = lastCommitted + 1
+            while end < staged.count {
+                if let turn = shownTurns[staged[end]] {
+                    let live = end == staged.count - 1 && !endsBeforeNewest
+                    guard turn.unready.isEmpty || steadyForcesWaiting || live else { break }
+                }
+                end += 1
+            }
+        }
+        var boundary = end
         var rowsIn = 0
         var heightIn: CGFloat = 0
-        for index in staged.indices.reversed() {
+        for index in (0..<end).reversed() {
             guard let turn = shownTurns[staged[index]] else { continue }
             let shownBefore = firstCommitted.map { index >= $0 } ?? false
             if !shownBefore {
@@ -1529,7 +1609,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let cellWidth = layout.columnWidth
         var budget = Self.steadySyncRows
         var late: [String] = []
-        var index = staged.count - 1
+        var index = end - 1
         while index >= boundary {
             let turnID = staged[index]
             index -= 1
@@ -1576,6 +1656,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         for id in late { queue(id) }
         var ahead = 0
+        var below = end
+        while below < staged.count, ahead < Self.steadyAhead {
+            if let turn = shownTurns[staged[below]] {
+                for id in turn.ids where turn.unready.contains(id) {
+                    ahead += 1
+                    queue(id)
+                }
+            }
+            below += 1
+        }
         var above = boundary - 1
         while above >= 0, ahead < Self.steadyAhead {
             if let turn = shownTurns[staged[above]] {
@@ -1595,33 +1685,36 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         var ids: [String] = []
         var items: [ChatTranscriptLayout.Item] = []
-        for index in boundary..<staged.count {
+        for index in boundary..<end {
             guard let turn = shownTurns[staged[index]] else { continue }
             ids += turn.ids
             items += turn.items
         }
-        committedTurns = Set(staged[boundary...])
+        committedTurns = Set(staged[boundary..<end])
         steadyWaitingTurns = boundary
+        steadyWaitingBelow = staged.count - end
         steadyForcesWaiting = false
-        if boundary == 0 {
+        let waiting = boundary + staged.count - end
+        if waiting == 0 {
             steadyWaitCheck?.cancel()
             steadyWaitCheck = nil
         } else if steadyWaitCheck == nil {
-            let waitingAt = boundary
+            let waitingAt = waiting
             steadyWaitCheck = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(Self.steadyWaitSeconds))
                 guard !Task.isCancelled, let self else { return }
                 self.steadyWaitCheck = nil
-                guard self.steadyWaitingTurns > 0 else { return }
+                let waitingNow = self.steadyWaitingTurns + self.steadyWaitingBelow
+                guard waitingNow > 0 else { return }
                 // Nothing went in for the whole wait: put the waiting turns in as they are.
-                if self.steadyWaitingTurns >= waitingAt {
+                if waitingNow >= waitingAt {
                     self.steadyForcesWaiting = true
                     ChatPerfSignal.count("chat.forcedIn")
                 }
                 self.reload()
             }
         }
-        return (ids, items, boundary)
+        return (ids, items, boundary, end)
     }
 
     /// Native layouts (attributed text and frames) are kept for the rows around the reader. A row
@@ -1642,9 +1735,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// As the reader moves through a long transcript, the rows ahead get their native layouts back
     /// off the main thread before their cells are asked for.
     private func steadyWarmNear() {
-        guard steady != nil, shownIDs.count > Self.steadyLayoutWindow * 3 else { return }
+        guard steady != nil, shownIDs.count > 200 else { return }
         guard let first = collectionView.indexPathsForVisibleItems.first?.item, abs(first - steadyWarmedAt) >= 24 else { return }
         steadyWarmedAt = first
+        spillAroundReader(factor: 2)
+        guard shownIDs.count > Self.steadyLayoutWindow * 3 else { return }
         let from = max(0, min(shownIDs.count, first - 120)), to = min(shownIDs.count, first + 160)
         guard from < to else { return }
         prepare(Array(shownIDs[from..<to]), urgent: false)

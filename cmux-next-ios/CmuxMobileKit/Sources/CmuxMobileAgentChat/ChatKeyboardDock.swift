@@ -581,14 +581,20 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     }
 
     private var distanceFromBottom: CGFloat {
-        bottomOffset.y - scrollView.contentOffset.y
+        // The list ends before the chat's newest turn (newer turns wait on disk): its end is not
+        // the bottom, and resting there follows nothing.
+        if list.endsBeforeNewest { return bottomOffset.y - scrollView.contentOffset.y + Self.farFromBottom }
+        return bottomOffset.y - scrollView.contentOffset.y
     }
+
+    /// Added to a distance from the bottom while newer turns wait on disk below the list's end.
+    private static let farFromBottom: CGFloat = 100_000
 
     /// The distance from the bottom with the rubber band clamped off: a
     /// pull past either end is not a scroll away from the newest turn.
     private var scrolledDistanceFromBottom: CGFloat {
-        JumpToBottomVisibility.distance(offsetY: scrollView.contentOffset.y,
-                                        minOffsetY: -pinnedTop, maxOffsetY: bottomOffset.y)
+        JumpToBottomVisibility.distance(offsetY: scrollView.contentOffset.y, minOffsetY: -pinnedTop,
+                                        maxOffsetY: bottomOffset.y + (list.endsBeforeNewest ? Self.farFromBottom : 0))
     }
 
     /// The finger is pulling a docked keyboard down (an interactive
@@ -1313,7 +1319,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // A following chat is on its newest row or on its way there (a chase, Jump to bottom).
             let following = surface.following && positionedInitially && !scrollView.isTracking
             shown = jumpVisibility.update(offsetY: following ? bottomOffset.y : scrollView.contentOffset.y, minOffsetY: -pinnedTop,
-                                          maxOffsetY: bottomOffset.y, keyboardDragging: keyboardDragging)
+                                          maxOffsetY: bottomOffset.y + (list.endsBeforeNewest ? Self.farFromBottom : 0),
+                                          keyboardDragging: keyboardDragging)
         }
         guard surface.showJump != shown else { return }
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
@@ -1347,6 +1354,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// laid out there first, then written each frame toward the newest row as it is that frame.
     private func jumpToBottom(animated: Bool) {
         stopChase()
+        // Newer turns on disk: the list becomes the chat's newest turns first (nothing is read back).
+        list.showNewest()
         // Laid out where the reader is, not following yet: a pending layout moves nothing.
         view.layoutIfNeeded()
         surface.following = true

@@ -92,6 +92,23 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
         }
     }
 
+    /// Moves every row of `other` onto this spill, one page at a time (never more than a page in
+    /// memory): `other`'s top row goes in first and its last row ends on top here. For a spill
+    /// stacked the other way (`AgentChatStore`'s newer turns: oldest on top), that is this
+    /// spill's own order, newest on top. Runs after every push and pop already queued on both.
+    public func adopt(_ other: RowSpill) {
+        queue.async {
+            other.queue.sync {
+                while true {
+                    let page = other.read()
+                    if page.isEmpty { break }
+                    write(page.reversed())
+                }
+                try? FileManager.default.removeItem(at: other.directory)
+            }
+        }
+    }
+
     /// Reads up to `count` rows below the newest `skipping`, newest first, and leaves them on disk
     /// (a filtered list looks further back for matches without taking the rows off the stack).
     public func peek(skipping: Int, count: Int) async -> [Row] {
