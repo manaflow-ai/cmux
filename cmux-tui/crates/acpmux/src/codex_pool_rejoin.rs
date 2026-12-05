@@ -349,7 +349,9 @@ impl Rejoin {
                 Some(_) => {
                     self.next += 1;
                     let own = format!("{OWN_ID}retry.{}", self.next);
-                    request["id"] = Value::String(own.clone());
+                    if let Some(fields) = request.as_object_mut() {
+                        fields.insert("id".into(), Value::String(own.clone()));
+                    }
                     self.retries.insert(own, tid.clone());
                 }
             }

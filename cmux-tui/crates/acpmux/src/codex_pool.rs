@@ -277,7 +277,7 @@ pub fn key(
 ) -> String {
     let bytes = serde_json::to_vec(&json!([uid, program, args, server_env])).unwrap_or_default();
     let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
-    digest.as_ref()[..12].iter().map(|b| format!("{b:02x}")).collect()
+    digest.as_ref().iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
 
 /// Where the pool's sockets are: `<home>/run/codex-pool`, or a short private folder under `/tmp`
@@ -495,7 +495,8 @@ pub fn subcommand(args: &[OsString]) -> Option<Result<()>> {
 
 fn after_dashes(args: &[OsString]) -> Result<(String, Vec<String>)> {
     let at = args.iter().position(|a| a == "--").map_or(0, |i| i + 1);
-    let mut words = args[at..].iter().map(|a| a.to_string_lossy().into_owned());
+    let mut words =
+        args.get(at..).unwrap_or_default().iter().map(|a| a.to_string_lossy().into_owned());
     let program = words.next().ok_or_else(|| anyhow!("no Codex program after `--`"))?;
     Ok((program, words.collect()))
 }
@@ -577,7 +578,7 @@ pub fn shard_socket(home: &Path, uid: u32, key: &str, shard: usize) -> PathBuf {
 /// The file that remembers which server a chat was on, so it goes back there when it wakes.
 fn chat_memo(dir: &Path, key: &str, chat: &str) -> PathBuf {
     let digest = ring::digest::digest(&ring::digest::SHA256, chat.as_bytes());
-    let short: String = digest.as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let short: String = digest.as_ref().iter().take(8).map(|b| format!("{b:02x}")).collect();
     dir.join(format!("{key}.chat-{short}"))
 }
 
@@ -998,8 +999,8 @@ async fn join(mut ws: Ws, handshake: &[Value], resumes: &[Value]) -> Result<(Ws,
     for (i, msg) in handshake.iter().enumerate() {
         let mut msg = msg.clone();
         let own = msg.get("id").is_some().then(|| format!("{OWN_ID}replay.{i}"));
-        if let Some(own) = &own {
-            msg["id"] = Value::String(own.clone());
+        if let (Some(own), Some(fields)) = (&own, msg.as_object_mut()) {
+            fields.insert("id".into(), Value::String(own.clone()));
         }
         ws.send(Message::Text(msg.to_string().into())).await?;
         if let Some(own) = own {
@@ -1040,7 +1041,7 @@ async fn answers(
                         if let Some(error) = msg.get("error") {
                             eprintln!(
                                 "acpmux codex-link: {} on the new server: {error}",
-                                msg["id"]
+                                msg.get("id").unwrap_or(&Value::Null)
                             );
                         }
                     } else {
