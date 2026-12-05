@@ -284,3 +284,17 @@ fn a_new_folder_is_never_laid_over_one_with_files() {
     assert_eq!(std::fs::read(into.join("someone.txt")).unwrap(), b"theirs\n");
     assert_eq!(siblings(&into), Vec::<String>::new());
 }
+
+/// A plain folder past the cap is `TooLarge` from the walk itself, before every file under it is
+/// listed (`export/folder.rs` `walk`): a home folder that is no repository was walked whole on
+/// every retry (a NIGHTLY, 2026-12-03). The cap still lets a folder under it through whole.
+#[test]
+fn a_plain_folder_past_the_cap_stops_the_walk() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, bytes) in [("a/one.txt", 600usize), ("b/two.txt", 600), ("c/three.txt", 600)] {
+        write(&root.path().join(name), &vec![b'x'; bytes], 0o644);
+    }
+    let error = folder::read(root.path(), 1000).expect_err("past the cap");
+    assert!(error.downcast_ref::<folder::TooLarge>().is_some(), "{error:#}");
+    let Folder::Plain(_) = folder::read(root.path(), 1800).unwrap() else { panic!("a tar") };
+}
