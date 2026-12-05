@@ -98,7 +98,7 @@ describe("feedback tracker contract", () => {
 
   test("without an agent the meta has no agent key", async () => {
     answer(201, contract.responses[0].body);
-    const { agent: _agent, ...meta } = report.meta;
+    const meta = { ...report.meta, agent: undefined };
     await forwardCliFeedback({ ...report, meta }, tracker);
     const body = JSON.parse(String(calls[0].init.body)) as { meta: Record<string, string> };
     expect(body.meta).toEqual({ cliVersion: "cmux 0.1.0", os: "macos aarch64" });
