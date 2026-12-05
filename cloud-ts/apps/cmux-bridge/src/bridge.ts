@@ -28,6 +28,7 @@ import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
 import { defaultMachineSize } from "./github.ts";
 import { FolderError } from "../../../packages/client/src/folder.ts";
+import { gateRefusal } from "./refusals.ts";
 import { type Json, RpcError, type RpcPeer } from "./rpc.ts";
 import { type SessionRecord, SessionStore } from "./state.ts";
 
@@ -55,6 +56,8 @@ export type BridgeOptions = {
   token?: string;
   /** The team to act in, for a credential that is not bound to one (an account JWT). */
   team?: string;
+  /** A tagged dev build's data space (`dev:<slug>`), sent on every request and socket. */
+  space?: string;
   /** With no `token`: the command that prints the cmux account's token (auth.ts). */
   tokenCommand?: string[];
   /** The shell command that opens a thread's machine terminal, less its `--thread ID` (config.ts `terminalCommand`). */
@@ -170,7 +173,7 @@ export class Bridge {
     private readonly peer: RpcPeer,
     private readonly o: BridgeOptions,
   ) {
-    const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team };
+    const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
     this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
     this.client = new CloudClient(opts);
     this.browser = new BrowserProxy(streamDial(opts), (line) => this.log(line));
@@ -473,11 +476,14 @@ export class Bridge {
    */
   private refusalOf(e: unknown): Refusal | undefined {
     if (!(e instanceof CloudError)) return undefined;
-    if (e.status === 401) {
+    const said = e.refusal ? gateRefusal({ code: e.refusal.code, message: e.message, ...(e.refusal.details ? { details: e.refusal.details } : {}) }) : undefined;
+    if (said && said.code !== "not_signed_in") return said;
+    if (said || e.status === 401) {
       if (!this.auth.byCommand) return undefined; // a fixed token: nothing the cmux sign-in fixes
-      return { code: "not_signed_in", message: this.failure(e) };
+      // The backend's own words when it has a reason of its own (single sign-on); else the bridge's.
+      return { code: "not_signed_in", message: e.refusal?.code === "auth.sso_required" ? e.message : this.failure(e) };
     }
-    return e.refusal ? { code: e.refusal.code, message: e.message, ...(e.refusal.details ? { details: e.refusal.details } : {}) } : undefined;
+    return undefined;
   }
 
   private failure(e: unknown): string {
@@ -983,7 +989,7 @@ export class Bridge {
         if (s.turn) s.turn.failed = ev.message;
         // A start refused while its machine was placed (a plan limit reached since the bridge asked).
         if (live && ev.code) {
-          s.refusal = { code: ev.code, message: ev.message, ...(ev.details ? { details: ev.details } : {}) };
+          s.refusal = gateRefusal({ code: ev.code, message: ev.message, ...(ev.details ? { details: ev.details } : {}) });
           this.announce(s);
         }
         return;

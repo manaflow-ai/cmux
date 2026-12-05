@@ -582,3 +582,13 @@ export function cloudV2StartPush(
         : undefined;
   }
 }
+
+/// Whether a `cloudMachine.list` answered from the bridge may say the person is signed in. The bridge signs in as
+/// the cmux account, so the app's own word stands: an app that says signed out is signed out whatever the bridge
+/// listed, and a list the bridge could not read (`error`: no account, a refused team) says nothing of sign-in.
+/// Only then does a bridge that answered count, for an app reply that names no state (an older app).
+export function cloudV2ListSignedIn(own: unknown, listError?: string): boolean {
+  const said = (own as { signedIn?: unknown } | null | undefined)?.signedIn;
+  if (said === false || listError) return false;
+  return true;
+}

@@ -25,7 +25,7 @@ import type { EnvironmentBuild, EnvironmentBuildResponse, EnvironmentInfo } from
 import type { GithubConnectResponse, GithubReposResponse, GithubStatus, GithubThreadStatus } from "@cloud-ts/protocol/ext/github";
 import type { LimitsResponse, MachineLifecycleResponse, SnapshotInfo, SparesResponse } from "@cloud-ts/protocol/ext/lifecycle";
 import type { RepoCdResponse, RepoListResponse, RepoSpec } from "@cloud-ts/protocol/ext/repo";
-import { type CloudClient, CloudError } from "./index.ts";
+import { type CloudClient, CloudError, liveUrl } from "./index.ts";
 
 // The operations behind both the CLI (apps/cli) and the MCP tools (mcp.ts): one function per
 // verb, plain JSON in and out (snake_case keys, like the current Cloud's answers), so a command
@@ -392,8 +392,7 @@ export class Ops {
     };
     if (this.o.watch === "poll" || typeof WebSocket === "undefined") void poll();
     else {
-      const u = new URL("/v1/live", this.client.o.baseUrl.replace(/^http/, "ws"));
-      if (this.client.o.token) u.searchParams.set("token", this.client.o.token);
+      const u = liveUrl(this.client.o);
       ws = new WebSocket(u);
       let fellBack = false;
       const fallback = () => {
@@ -477,8 +476,7 @@ export class Ops {
 
   private async sendLive(m: ToControl) {
     if (this.o.sendLive) return this.o.sendLive(m);
-    const u = new URL("/v1/live", this.client.o.baseUrl.replace(/^http/, "ws"));
-    if (this.client.o.token) u.searchParams.set("token", this.client.o.token);
+    const u = liveUrl(this.client.o);
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(u);
       ws.onopen = () => {

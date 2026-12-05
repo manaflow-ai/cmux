@@ -30,8 +30,8 @@ async function jwt(claims: Record<string, unknown>) {
   return `${head}.${body}.${b64(sig)}`;
 }
 
-/** What `cmux --json auth token` prints for a signed-in account. */
-const printed = (token: string) => JSON.stringify({ access_token: token, expires_in: 600, api_origin: "https://cmux-api.test", team: "t1" });
+/** What `cmux --json auth token` prints for a signed-in account, acting in the person's own team (the bridge names no team for it). */
+const printed = (token: string) => JSON.stringify({ access_token: token, expires_in: 600, api_origin: "https://cmux-api.test", team: "team_0123456789abcdef0123" });
 
 beforeAll(async () => {
   mkdirSync(dir, { recursive: true });

@@ -99,7 +99,7 @@ function flags(argv: string[]): Record<string, string | true> {
 
 async function term(f: Record<string, string | true>) {
   const o = optionsFromEnv({ ...process.env, ...(typeof f.url === "string" ? { CMUX_CLOUD_V2_URL: f.url } : {}) });
-  const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team };
+  const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
   accountAuth(opts, o.tokenCommand);
   const client = new CloudClient(opts);
   let machineId = typeof f.machine === "string" ? f.machine : undefined;

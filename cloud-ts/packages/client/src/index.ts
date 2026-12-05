@@ -20,8 +20,22 @@ export type ClientOpts = {
   token?: string;
   /** The team to act in (id or the provider's id), for a credential that is not bound to one. */
   team?: string;
+  /** A tagged dev build's data space (`dev:<slug>`): sent as `x-cmux-build-space`, and `?space=` on a socket. */
+  space?: string;
   fetch?: typeof fetch;
 };
+
+/**
+ * The socket URL of `path` with who asks in its query, as a browser cannot set headers on an
+ * upgrade: `?token=`, `?team=` and `?space=` (the hosted backend reads exactly these).
+ */
+export function liveUrl(o: Pick<ClientOpts, "baseUrl" | "token" | "team" | "space">, path = "/v1/live"): URL {
+  const u = new URL(path, o.baseUrl.replace(/^http/, "ws"));
+  if (o.token) u.searchParams.set("token", o.token);
+  if (o.team) u.searchParams.set("team", o.team);
+  if (o.space) u.searchParams.set("space", o.space);
+  return u;
+}
 
 export class CloudClient {
   constructor(readonly o: ClientOpts) {}
@@ -30,6 +44,7 @@ export class CloudClient {
     const h: Record<string, string> = { "content-type": "application/json" };
     if (this.o.token) h.authorization = `Bearer ${this.o.token}`;
     if (this.o.team) h["x-cmux-team"] = this.o.team;
+    if (this.o.space) h["x-cmux-build-space"] = this.o.space;
     return h;
   }
 
@@ -52,6 +67,7 @@ export class CloudClient {
     const h: Record<string, string> = {};
     if (this.o.token) h.authorization = `Bearer ${this.o.token}`;
     if (this.o.team) h["x-cmux-team"] = this.o.team;
+    if (this.o.space) h["x-cmux-build-space"] = this.o.space;
     const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, { method, headers: h, body: body as BodyInit | undefined });
     if (r.ok) return r;
     const j = (await r.json().catch(() => null)) as { error?: string; code?: unknown; details?: unknown } | null;
@@ -148,9 +164,7 @@ export class LiveSocket {
   }
 
   private open() {
-    const u = new URL("/v1/live", this.o.baseUrl.replace(/^http/, "ws"));
-    if (this.o.token) u.searchParams.set("token", this.o.token);
-    if (this.o.team) u.searchParams.set("team", this.o.team);
+    const u = liveUrl(this.o);
     const ws = new WebSocket(u);
     this.ws = ws;
     ws.onopen = () => {

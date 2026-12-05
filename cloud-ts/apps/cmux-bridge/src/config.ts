@@ -63,6 +63,7 @@ export function optionsFromEnv(env: Record<string, string | undefined> = process
     baseUrl: controlPlaneUrl(env),
     token: env.CMUX_CLOUD_V2_TOKEN || undefined,
     team: env.CMUX_CLOUD_V2_TEAM || undefined,
+    space: buildSpace(env),
     tokenCommand: tokenCommand(env.CMUX_CLOUD_V2_TOKEN_COMMAND),
     terminalCommand: terminalCommand(env) ?? terminalLauncher(env, stateDir),
     agent: (env.CMUX_CLOUD_V2_AGENT || "claude") as AgentKind,
@@ -70,6 +71,19 @@ export function optionsFromEnv(env: Record<string, string | undefined> = process
     statePath: join(stateDir, "sessions.json"),
     models: (env.CMUX_CLOUD_V2_MODELS || "").split(",").filter(Boolean),
   };
+}
+
+/**
+ * A tagged dev build's data space, from the variable the app sets for every child it starts
+ * (CMUX_BUILD_SPACE, `dev:<slug>`; cmux-tui/crates/cmux-build-space). Nightly and stable set none.
+ * A value that is not a space is refused: the bridge does not start, so a dev build never falls
+ * back to nightly's data.
+ */
+export function buildSpace(env: Record<string, string | undefined>): string | undefined {
+  const value = env.CMUX_BUILD_SPACE ?? env.CMUX_MOBILE_BUILD_SPACE;
+  if (value === undefined) return undefined;
+  if (!/^dev:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(value)) throw new Error("CMUX_BUILD_SPACE is not a build space (dev:<slug>): Cloud v2 does not start");
+  return value;
 }
 
 const sh = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
@@ -98,7 +112,7 @@ export function terminalCommand(env: Record<string, string | undefined>, bun = p
   // The control plane this bridge resolved (`controlPlaneUrl`), named outright: the terminal tab's
   // own environment must not pick another one.
   const named: Record<string, string | undefined> = { ...env, CMUX_CLOUD_V2_URL: controlPlaneUrl(env) };
-  const vars = ["CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN_COMMAND", "CMUX_CLOUD_V2_TEAM"].flatMap((k) => (named[k] ? [`${k}=${sh(named[k]!)}`] : []));
+  const vars = ["CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN_COMMAND", "CMUX_CLOUD_V2_TEAM", "CMUX_BUILD_SPACE"].flatMap((k) => (named[k] ? [`${k}=${sh(named[k]!)}`] : []));
   return ["env", ...vars, "BUN_OPTIONS=", selfCommand(bun, compiled), "term"].join(" ");
 }
 
@@ -112,7 +126,7 @@ export function terminalLauncher(env: Record<string, string | undefined>, stateD
   if (!env.CMUX_CLOUD_V2_TOKEN) return undefined;
   const file = join(stateDir, "term");
   const named: Record<string, string | undefined> = { ...env, CMUX_CLOUD_V2_URL: controlPlaneUrl(env) };
-  const vars = ["CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN", "CMUX_CLOUD_V2_TEAM", "CMUX_CLOUD_V2_STATE"].flatMap((k) => (named[k] ? [`export ${k}=${sh(named[k]!)}`] : []));
+  const vars = ["CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN", "CMUX_CLOUD_V2_TEAM", "CMUX_CLOUD_V2_STATE", "CMUX_BUILD_SPACE"].flatMap((k) => (named[k] ? [`export ${k}=${sh(named[k]!)}`] : []));
   try {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     writeFileSync(file, ["#!/bin/sh", "# Written by the cmux Cloud v2 bridge: opens a machine's terminal with the bridge's settings.", ...vars, "unset BUN_OPTIONS CMUX_CLOUD_V2_TOKEN_COMMAND", `exec ${self} term "$@"`, ""].join("\n"), { mode: 0o700 });
