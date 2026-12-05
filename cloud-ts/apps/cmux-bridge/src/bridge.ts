@@ -25,6 +25,7 @@ import { backendMissing } from "./config.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
+import { defaultMachineSize } from "./github.ts";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { type Json, RpcError, type RpcPeer } from "./rpc.ts";
 import { type SessionRecord, SessionStore } from "./state.ts";
@@ -289,13 +290,21 @@ export class Bridge {
     return list;
   }
 
+  /** A new chat's machine size: CMUX_CLOUD_V2_SIZE when set, else the person's setting, else the bridge's own. */
+  private defaultSize(): MachineSize {
+    const env = this.o.env ?? process.env;
+    return env.CMUX_CLOUD_V2_SIZE ? this.o.size : ((defaultMachineSize(env) as MachineSize | undefined) ?? this.o.size);
+  }
+
   private async newSession(p: Json) {
     const cwd = typeof p.cwd === "string" ? p.cwd : undefined;
     const id = `cv2_${crypto.randomUUID().replaceAll("-", "")}`;
     const rec: SessionRecord = {
       agent: this.o.agent,
       mode: "default",
-      size: this.o.size,
+      // The person's default size (Settings, Default Machine Size) when the environment names none; a pick of
+      // the chat's own replaces it (`cloud_machine_size`).
+      size: this.defaultSize(),
       cwd,
       // A folder on this computer goes to the machine with the start (folders.ts); with that off,
       // a GitHub checkout names the repository the machine clones.
