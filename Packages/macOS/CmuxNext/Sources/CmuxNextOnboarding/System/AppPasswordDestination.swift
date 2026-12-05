@@ -1,32 +1,25 @@
-import CmuxNextBrowser
-import CmuxNextBrowserImport
+public import CmuxNextBrowser
+public import CmuxNextBrowserImport
 import Foundation
 
 /// Imported passwords go to the target profile's Chromium password store
 /// (`CEFEngine.importPasswords`, fork API 15), the store autofill reads,
-/// encrypted with cmux's own "cmux Safe Storage" key. A target id that is not
-/// a browser profile is refused, never sent to the default profile instead. Passwords stay
-/// `SecretBytes` the whole way: the rows point into them, and they are zeroed
-/// as soon as the shim has copied them. With a `hold`, every password stays
-/// until the store replies (up to `CEFRuntime.passwordImportTimeout`), since
-/// only the reply says which conflict: those are kept for the person's
-/// Replace (cx-dwg.6) and the rest are zeroed then. A reply of -1 counts is
-/// the store's failure, never counts.
-struct AppPasswordDestination: PasswordDestination {
-    let available: Bool
-    var hold: PasswordConflictHold?
-    let write: @MainActor @Sendable (ChromiumPasswordRows, BrowserProfileID) async throws -> ChromiumPasswordWriteResult
+/// encrypted with cmux's own "cmux Safe Storage" key.
+public struct AppPasswordDestination: PasswordDestination {
+    public let available: Bool
+    public var hold: PasswordConflictHold?
+    public let write: @MainActor @Sendable (ChromiumPasswordRows, BrowserProfileID) async throws -> ChromiumPasswordWriteResult
 
-    init(available: Bool, hold: PasswordConflictHold? = nil,
-         write: @escaping @MainActor @Sendable (ChromiumPasswordRows, BrowserProfileID) async throws -> ChromiumPasswordWriteResult) {
+    public init(available: Bool, hold: PasswordConflictHold? = nil,
+                write: @escaping @MainActor @Sendable (ChromiumPasswordRows, BrowserProfileID) async throws -> ChromiumPasswordWriteResult) {
         self.available = available
         self.hold = hold
         self.write = write
     }
 
-    var isAvailable: Bool { available }
+    public var isAvailable: Bool { available }
 
-    func add(_ logins: [ImportedLogin], toProfile profileID: String) async throws -> PasswordStoreReply {
+    public func add(_ logins: [ImportedLogin], toProfile profileID: String) async throws -> PasswordStoreReply {
         guard let profile = BrowserProfileRecord.engineProfile(for: profileID) else { throw PasswordImporter.Failure.storeUnavailable }
         // The password pointers are valid while `logins` is alive; the defer keeps it alive past the write.
         defer { withExtendedLifetime(logins) {} }
@@ -41,7 +34,6 @@ struct AppPasswordDestination: PasswordDestination {
             throw CancellationError()
         } catch {
             zeroAll()
-            // Chromium not running, its store refused the batch, or no reply in time: no value or site in the reason.
             throw PasswordImporter.Failure.storeUnavailable
         }
         if let hold {
