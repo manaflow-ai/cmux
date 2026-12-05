@@ -899,6 +899,7 @@ const top: Record<string, Cmd> = {
       setup: "s",
       "setup-file": "s",
       env: "m",
+      unset: "m",
       "git-token-file": "s",
       size: "s",
       spares: "s",
@@ -948,7 +949,12 @@ const top: Record<string, Cmd> = {
           return c.ops.environmentGet({ environment: need("show ENV") });
         case "update":
         case "set":
-          return c.ops.environmentUpdate({ ...(await body()), environment: need("update ENV [--setup SCRIPT] [--env K=V]... [--wait]"), name: str(f.name) });
+        {
+          // Values are never read back, so an update sets the names given and keeps the others.
+          const { env, ...b } = await body();
+          const unset = typeof f.unset === "string" ? f.unset.split(MULTI_SEP) : undefined;
+          return c.ops.environmentUpdate({ ...b, set_env: env, remove_env: unset, environment: need("update ENV [--setup SCRIPT] [--env K=V]... [--unset K]... [--wait]"), name: str(f.name) });
+        }
         case "build":
           return c.ops.environmentBuild({ environment: need("build ENV [--wait]"), wait: !!f.wait, timeout_s });
         case "log":

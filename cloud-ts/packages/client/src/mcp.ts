@@ -569,6 +569,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
         ref: refProp,
         setup: str("The setup script."),
         env: envVars,
+        set_env: { ...envVars, description: "Variables to set, keeping the others (values are write-only, so prefer this to env)." },
+        remove_env: { type: "array", items: { type: "string" }, description: "Variable names to remove." },
         git_token: str("A new git credential."),
         size: sizeProp,
         spares: int("Machines kept booted from the snapshot.", { minimum: 0, maximum: 5 }),

@@ -14,7 +14,12 @@
 // composer's do (#47676). The list is read when it mounts, on Refresh and after each save; it does not poll.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { EnvironmentNetwork, EnvironmentScript, EnvironmentValues } from "../../cloud/EnvironmentFields";
-import { environmentPatch, type CloudEnvironment, type EnvironmentClient } from "../../cloud/environmentModel";
+import {
+  environmentPatch,
+  writeOnlyVariables,
+  type CloudEnvironment,
+  type EnvironmentClient,
+} from "../../cloud/environmentModel";
 import { EnvironmentStore } from "../../cloud/environmentStore";
 import { environmentErrorKeys, useEnvironmentReads } from "../../cloud/environmentView";
 import { L } from "../../cloud/strings";
@@ -357,15 +362,24 @@ function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
                   deriveStillTrying={deriveStillTrying}
                 />
               </Part>
-              <Part name="variables" title={t(L.envVariables)}>
-                <EnvironmentValues draft={draft} store={editor} strings={strings} secrets={false} />
-              </Part>
-              <Part name="secrets" title={t(L.envSecrets)}>
-                <EnvironmentValues draft={draft} store={editor} strings={strings} secrets />
-              </Part>
-              <Part name="network" title={t(L.envNetwork)}>
-                <EnvironmentNetwork draft={draft} store={editor} strings={strings} />
-              </Part>
+              {writeOnlyVariables(original) ? (
+                // Cloud v2: every value is a write-only variable in the machine's environment; no network part.
+                <Part name="variables" title={t(L.envVariables)}>
+                  <EnvironmentValues draft={draft} store={editor} strings={strings} secrets />
+                </Part>
+              ) : (
+                <>
+                  <Part name="variables" title={t(L.envVariables)}>
+                    <EnvironmentValues draft={draft} store={editor} strings={strings} secrets={false} />
+                  </Part>
+                  <Part name="secrets" title={t(L.envSecrets)}>
+                    <EnvironmentValues draft={draft} store={editor} strings={strings} secrets />
+                  </Part>
+                  <Part name="network" title={t(L.envNetwork)}>
+                    <EnvironmentNetwork draft={draft} store={editor} strings={strings} />
+                  </Part>
+                </>
+              )}
             </>
           )}
         </fieldset>

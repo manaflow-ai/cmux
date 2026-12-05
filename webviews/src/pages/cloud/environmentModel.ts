@@ -16,6 +16,10 @@ export type CloudEnvironment = {
    *  not answer it yet, so until it does a secret that already has hosts is the only proof (see
    *  `secretRoutesSupported`). */
   secret_routes?: boolean;
+  /** `v2`: the environment is Cloud v2's (cloud-ts, `cloud.backend: v2`; the daemon's environments_v2.rs). There
+   *  every value is one write-only variable set in the chat machine's environment, answered as `secrets` with no
+   *  hosts; plain `env_vars` and `network` do not exist (`writeOnlyVariables`). */
+  backend?: "v2";
 };
 /** The header a secret with `hosts` goes in; `format` holds `{value}`, which the edge replaces with the value. */
 export type SecretHeader = { name: string; format: string };
@@ -136,6 +140,13 @@ export function storedEnvironment(environment: CloudEnvironment): CloudEnvironme
       ...(header ? { header: { name: header.name, format: header.format } } : {}),
     })),
   };
+}
+
+/** Cloud v2 keeps one kind of value: write-only variables, sealed at rest and set in the machine's environment.
+ *  The editor shows them as one "Environment variables" list (the write-only `secrets` rows), with no separate
+ *  plain-variable or network part. */
+export function writeOnlyVariables(environment: CloudEnvironment | undefined): boolean {
+  return environment?.backend === "v2";
 }
 
 /** Whether this Cloud service keeps where a secret is sent. A service without it drops `hosts` and `header` and

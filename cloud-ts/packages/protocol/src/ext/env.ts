@@ -40,7 +40,7 @@ export type EnvironmentInfo = {
   createdBy: string | null;
   repo: RepoSpec & { url: string };
   setup: string;
-  /** Names only; values are never returned. */
+  /** Names only; values are never returned. Every value is sealed at rest (`CLOUD_TS_ENV_KEK`). */
   envKeys: string[];
   hasGitToken: boolean;
   size: MachineSize;

@@ -515,7 +515,7 @@ async function handle(m: ToMachine) {
       const shell = process.env.SHELL ?? "/bin/sh";
       const proc = Bun.spawn(m.cmd ?? [shell, "-l"], {
         cwd: termCwd(home, [m.sessionId ? sessions.get(m.sessionId)?.cwd : undefined, m.sessionId ? index[m.sessionId]?.cwd : undefined, m.cwd]),
-        env: { ...process.env, TERM: "xterm-256color" },
+        env: { ...process.env, ...m.env, TERM: "xterm-256color" },
         terminal: {
           cols: m.cols,
           rows: m.rows,

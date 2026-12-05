@@ -959,14 +959,20 @@ export class Control {
     }
   }
 
-  /** What a machine that no longer holds the thread's session loads it from (after a restart from disk). */
-  private resumeOf(t: ThreadInfo): SessionResume | undefined {
-    if (!t.acpSessionId) return undefined;
+  /** The values a thread's processes on its machine get again (features' `sessionEnv`): a resumed agent and the chat's terminal. */
+  private threadEnv(t: ThreadInfo): Record<string, string> | undefined {
     let env: Record<string, string> | undefined;
     for (const f of this.features) {
       const more = f.sessionEnv?.(t, this.ctx);
       if (more) env = { ...env, ...more };
     }
+    return env;
+  }
+
+  /** What a machine that no longer holds the thread's session loads it from (after a restart from disk). */
+  private resumeOf(t: ThreadInfo): SessionResume | undefined {
+    if (!t.acpSessionId) return undefined;
+    const env = this.threadEnv(t);
     return {
       ...(env ? { env } : {}),
       agent: t.agent,
@@ -1129,7 +1135,10 @@ export class Control {
     if (this.machines.get(machineId)?.state === "paused") await this.resumeMachine(machineId);
     const link = await this.waitLink(machineId);
     const t = threadId ? this.threads.get(threadId) : undefined;
-    const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
+    // The chat's shell gets what its agent gets: its folder, and the environment's values (`threadEnv`), which
+    // the machine only holds in memory and so is sent each time.
+    const env = t && t.machineId === machineId ? this.threadEnv(t) : undefined;
+    const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}), ...(env ? { env } : {}) } : {};
     const open: ToMachine = { op: "term.open", termId, cols, rows, ...place };
     this.termOwners.set(termId, { machineId, sub, open });
     link.send(open);
