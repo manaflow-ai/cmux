@@ -105,7 +105,7 @@ export function coreRoutes(control: Control): Routes {
         const promptId = await control.prompt(t.id, b.text ?? "", { content: b.content, steer: b.steer });
         return json({ ok: true, promptId });
       } catch (e) {
-        return json({ error: (e as Error).message }, 400);
+        return failed(e, 400);
       }
     },
     "POST /v1/threads/:id/cancel": (req, rc) => {

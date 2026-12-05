@@ -18,13 +18,15 @@ export type MachineRow = {
   folders: string[];
 };
 
-export type MachineList = { machines: MachineRow[]; error?: string };
+/** `sizes`: the sizes the backend offers this person (`GET /v1/capabilities`), for the page's size menu. */
+export type MachineList = { machines: MachineRow[]; sizes?: { id: string; allowed: boolean }[]; error?: string };
 
 /** What this file needs of the control plane's client. */
 export type MachineClient = {
   machines(): Promise<MachineInfo[]>;
   threads(): Promise<ThreadInfo[]>;
   machineAction(id: string, action: "pause" | "resume" | "delete"): Promise<unknown>;
+  call?<T>(method: string, path: string): Promise<T>;
 };
 
 const MAX_FOLDERS = 12;
@@ -79,8 +81,14 @@ export function machineRows(machines: MachineInfo[], threads: ThreadInfo[]): Mac
 /** The list as it is now. A failed read is an empty list that says why. */
 export async function machineList(client: MachineClient): Promise<MachineList> {
   try {
-    const [machines, threads] = await Promise.all([client.machines(), client.threads().catch(() => [] as ThreadInfo[])]);
-    return { machines: machineRows(machines, threads) };
+    const [machines, threads, caps] = await Promise.all([
+      client.machines(),
+      client.threads().catch(() => [] as ThreadInfo[]),
+      // Which sizes the plan includes, as the backend says it; a backend that does not say leaves the menu as it was.
+      client.call ? client.call<{ sizes?: { id: string; allowed: boolean }[] }>("GET", "/v1/capabilities").catch(() => undefined) : undefined,
+    ]);
+    const sizes = Array.isArray(caps?.sizes) ? caps.sizes.map((x) => ({ id: x.id, allowed: x.allowed === true })) : undefined;
+    return { machines: machineRows(machines, threads), ...(sizes ? { sizes } : {}) };
   } catch (e) {
     return { machines: [], error: (e as Error).message };
   }

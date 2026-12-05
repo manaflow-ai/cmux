@@ -365,3 +365,12 @@ test("the bridge program itself takes `cloud` and `mcp`", async () => {
   expect(answers.find((a) => a.id === 1)?.result.serverInfo.name).toBe("cmux-cloud-v2");
   expect(answers.find((a) => a.id === 2)?.result.structuredContent).toMatchObject({ ok: true });
 }, 60_000);
+
+test("doctor says when the plan's machines are all taken, where the backend names the cap", async () => {
+  const { machineRoom } = await import("../apps/cmux-bridge/src/cli-cloud");
+  const plan = { cloud: true, enforced: true, upgrade: null };
+  expect(machineRoom(plan)).toEqual({});
+  expect(machineRoom({ ...plan, machines: null })).toEqual({});
+  expect(machineRoom({ ...plan, machines: { max: 20, held: 3 } })).toEqual({ machines: { held: 3, max: 20 }, at_machine_limit: false });
+  expect(machineRoom({ ...plan, machines: { max: 20, held: 20 } })).toEqual({ machines: { held: 20, max: 20 }, at_machine_limit: true });
+});

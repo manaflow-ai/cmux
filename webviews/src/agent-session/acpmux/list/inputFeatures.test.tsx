@@ -395,6 +395,42 @@ for (const list of LISTS) {
       expect(chat.following.at(-1)).toBe(true);
     });
 
+    test("back at the latest row, the owner hears the row to keep from with the follow, before a frame", async () => {
+      // The client lets go of its oldest records while the view follows, and never above the row to keep
+      // from (direct.ts `setKeepFrom`). Told a frame after the follow, a record that landed in between shed
+      // by the count alone and cut rows the view shows (test/agent-pane-older-paging-return-keeps-rows.test.ts).
+      const heard: string[] = [];
+      const chat = await mount(list, {
+        onFollowingChange: (next) => heard.push(`follows ${next}`),
+        onKeepFrom: (id) => heard.push(`keeps ${id}`),
+      });
+      const last = (word: string) => heard.filter((said) => said.startsWith(word)).at(-1);
+      await chat.wheel(-300);
+      // Scrolled up, the client is told no row: it sheds nothing there.
+      expect(last("follows ")).toBe("follows false");
+      expect(last("keeps ")).toBe("keeps null");
+      heard.length = 0;
+      // The reader's scroll back, and no frame after it: what the client knows as the next record lands.
+      await act(async () => {
+        const event = new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: 300 });
+        Object.defineProperty(event, "timeStamp", { value: now });
+        chat.scroller.querySelector(".acpmux-row")!.dispatchEvent(event);
+        chat.move(300);
+        chat.scroller.dispatchEvent(new dom.window.Event("scroll"));
+      });
+      expect(chat.scroller.scrollTop).toBe(scrollerEnd(chat.scroller));
+      expect(last("follows ")).toBe("follows true");
+      // The row told is the view's oldest: the first row that begins in the view, or the one its top edge cuts.
+      const ids = chat.rows.map((row) => row.id);
+      const begins = [...chat.scroller.querySelectorAll<HTMLElement>(".acpmux-row")]
+        .filter((node) => screenY(node) >= 0)
+        .sort((a, b) => screenY(a) - screenY(b))[0]!;
+      const first = ids.indexOf(begins.dataset.rowId!);
+      const kept = ids.indexOf((last("keeps ") ?? "").slice("keeps ".length));
+      expect(first).toBeGreaterThan(0);
+      expect([first - 1, first]).toContain(kept);
+    });
+
     test("down at the scroller's end, in a view that does not follow, it follows again with no scroll event", async () => {
       // Leo, 2026-11-11 (ask-9d22a47adb): "I scroll down to the bottom. I have to, like, scroll down again
       // because it didn't realize" (test/transcript-reader-end-follows.test.tsx has the shipped list's way there).
