@@ -10,7 +10,8 @@ public import CmuxNextTerminal
 /// (`mobile.terminalSizing`, `mobile.terminalSizingOrder`), the keys the iPhone's sheet writes
 /// through the daemon (`set-host-size-policy`), so a change on either shows on both.
 @MainActor
-public enum ConnectedDevicesAction {
+public struct ConnectedDevicesAction {
+    public init() {}
     public static let action: ActionID = "terminal.connectedDevices"
 
     /// A tab's right-click leaves Connected Devices… out unless another view shows the tab's

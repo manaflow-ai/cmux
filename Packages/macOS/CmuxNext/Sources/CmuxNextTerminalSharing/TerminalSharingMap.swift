@@ -6,7 +6,8 @@ public import CmuxNextTerminal
 /// The daemon's shared sizing (`size-state`) as a terminal view shows it: the dimensions chip's
 /// notice and the Connected Devices popover's model. Feature UI never imports the daemon; this
 /// module maps its state for the terminal view (plans/cmux-next/sync-ux/DESIGN.md 2.6).
-public nonisolated enum TerminalSharingMap {
+public nonisolated struct TerminalSharingMap {
+    public nonisolated init() {}
     /// This Mac in the terminal's shared sizing: views name it, and their attach joins
     /// `shared-sizing-v1` (size states for the chip, and the Mac's name on other devices).
     /// Read once, off the main actor (MacName).
