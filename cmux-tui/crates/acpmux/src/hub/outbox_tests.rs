@@ -682,3 +682,68 @@ fn a_failed_start_bounces_its_queued_sends_once() {
     assert!(failed.try_recv().is_err());
     assert_eq!(outbox.get("d-3").map(|d| d.state), Some(State::Queued));
 }
+
+/// Explicit cancellation and age-based expiration fail and bounce unsettled deliveries (skipping
+/// already-settled and projection-only entries) and update the `pastBound` gauge.
+#[test]
+fn cancel_and_expire_older_than_bounce_unsettled_and_update_past_bound_gauge() {
+    let outbox = Outbox::default();
+    let (to, mut failed) = tokio::sync::mpsc::unbounded_channel();
+    assert!(outbox.on_failed(to));
+
+    let now = crate::store::now_ms();
+    let bound_ms = RETRY_TAIL_CAP_SECS * 1000;
+
+    let mut old_a = delivery(1);
+    old_a.created_at = now.saturating_sub(bound_ms + 60_000);
+    old_a.error = Some("bridge.undelivered: ENOENT".into());
+    outbox.add(old_a).unwrap();
+
+    let mut old_b = delivery(2);
+    old_b.created_at = now.saturating_sub(bound_ms + 120_000);
+    outbox.add(old_b).unwrap();
+
+    let mut fresh = delivery(3);
+    fresh.created_at = now.saturating_sub(10_000);
+    outbox.add(fresh).unwrap();
+
+    let mut done = delivery(4);
+    done.created_at = now.saturating_sub(bound_ms + 300_000);
+    done.state = State::Delivered;
+    outbox.add(done).unwrap();
+
+    let mut proj = delivery(5);
+    proj.created_at = now.saturating_sub(bound_ms + 300_000);
+    proj.state = State::Held;
+    proj.request["_meta"]["acpmux"]["forwardProjection"] = json!({"text": "x"});
+    outbox.remember_forward(proj).unwrap();
+
+    assert_eq!(outbox.stats()["pastBound"], 2);
+
+    // Cancel one by id; repeating it is a no-op.
+    let (cancelled_a, changed, _) = outbox.cancel("d-1", "expired by test").unwrap();
+    assert!(changed);
+    assert_eq!(cancelled_a.state, State::Failed);
+    assert!(cancelled_a.error.as_deref().unwrap_or("").contains("expired by test"));
+    assert!(cancelled_a.error.as_deref().unwrap_or("").contains("bridge.undelivered: ENOENT"));
+    assert!(!outbox.cancel("d-1", "again").unwrap().1);
+    assert!(outbox.cancel("missing", "x").is_none());
+    assert_eq!(outbox.stats()["pastBound"], 1);
+
+    // Expire remaining deliveries older than the 30m bound.
+    let expired = outbox.expire_older_than(bound_ms, now, "past 30m bound");
+    assert_eq!(expired.len(), 1);
+    assert_eq!(expired[0].0.id, "d-2");
+    assert_eq!(expired[0].0.state, State::Failed);
+    assert_eq!(outbox.stats()["pastBound"], 0);
+    assert_eq!(outbox.get("d-3").map(|d| d.state), Some(State::Queued));
+    assert_eq!(outbox.get("d-4").map(|d| d.state), Some(State::Delivered));
+    assert_eq!(outbox.get("d-5").map(|d| d.state), Some(State::Held));
+
+    let mut bounced = vec![];
+    while let Ok(d) = failed.try_recv() {
+        bounced.push(d.id);
+    }
+    bounced.sort();
+    assert_eq!(bounced, vec!["d-1", "d-2"]);
+}

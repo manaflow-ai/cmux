@@ -132,3 +132,35 @@ fn a_message_past_its_day_is_expired() {
     assert!(expired(&d, 1_000 + RETRY_FOR_MS));
     assert!(!expired(&delivery(1_000, true), 1_000 + 10 * RETRY_FOR_MS));
 }
+
+/// Resuming a `projection_only` intent after daemon restarts must keep its persisted attempt
+/// budget instead of starting `RETRY_DELAYS_SECS` over from index 0: an intent at attempt 7 gets
+/// only the remaining tail delays, and one already past the schedule settles on its next try.
+#[test]
+fn a_projection_intent_keeps_its_retry_budget_across_restarts() {
+    let hub =
+        Hub::new(crate::config::Config::default(), Box::new(crate::store::MemoryStore::default()));
+    let mut partial = delivery(1_000, true);
+    partial.id = "proj-partial".into();
+    partial.state = State::Held;
+    partial.attempts = 7;
+    hub.outbox.remember_forward(partial.clone()).unwrap();
+    let mut delays = cancel::initial_delays(&hub, &partial.id);
+    let mut tail = 0;
+    let remaining: Vec<u64> = RETRY_DELAYS_SECS[7..].to_vec();
+    for want in remaining {
+        assert_eq!(retry_delay(&mut delays, &mut tail, &partial, 2_000), Some(want));
+        partial.attempts += 1;
+    }
+    assert_eq!(retry_delay(&mut delays, &mut tail, &partial, 2_000), None);
+
+    let mut exhausted = delivery(1_000, true);
+    exhausted.id = "proj-exhausted".into();
+    exhausted.state = State::Held;
+    exhausted.attempts = (RETRY_DELAYS_SECS.len() as u32) + 9;
+    hub.outbox.remember_forward(exhausted.clone()).unwrap();
+    let mut delays = cancel::initial_delays(&hub, &exhausted.id);
+    let mut fresh = RETRY_DELAYS_SECS.iter();
+    assert_eq!(retry_delay(&mut delays, &mut tail, &exhausted, 2_000), None);
+    assert_eq!(retry_delay(&mut fresh, &mut tail, &exhausted, 2_000), None);
+}
