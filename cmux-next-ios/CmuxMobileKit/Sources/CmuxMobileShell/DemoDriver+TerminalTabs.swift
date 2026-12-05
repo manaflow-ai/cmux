@@ -15,7 +15,10 @@ extension DemoDriver {
     ///   default `attached`, the mock shell's own).
     /// - `CMUX_MOBILE_DEMO_TAB_STATES`: a tab's own state over that, `t-strip-solo=connecting,...`.
     /// - `CMUX_MOBILE_DEMO_TAB_SCRIPT`: link changes later, `SECONDS:TAB=STATE;...` from the open
-    ///   (a reconnect: `8:t-strip-solo=attached`).
+    ///   (a reconnect: `8:t-strip-solo=attached`). `SECONDS:*=live` is the Mac's tree arriving after
+    ///   a cold launch: every placeholder page (`cold`) gets its session in place, as
+    ///   `liveDataChanged` swaps a placeholder host for the live one (the mock shell, held in its
+    ///   tab's state).
     func terminalTabs() async {
         let env = ProcessInfo.processInfo.environment
         let tabs = shell.terminalTabs
@@ -43,6 +46,12 @@ extension DemoDriver {
         for step in Self.demoTabScript(env["CMUX_MOBILE_DEMO_TAB_SCRIPT"] ?? "") {
             if step.at > elapsed { await pause(step.at - elapsed) }
             elapsed = max(elapsed, step.at)
+            if step.tab == "*", step.state == "live" {
+                tabs.sessionProvider = { _, _ in MockTerminalSession() }
+                tabs.hasLiveSession = { _, _ in true }
+                tabs.liveDataChanged()
+                continue
+            }
             guard let link = Self.demoLinkState(step.state, mac: mac) else { continue }
             tabs.model(forTabID: step.tab)?.demoConnection(link)
         }
