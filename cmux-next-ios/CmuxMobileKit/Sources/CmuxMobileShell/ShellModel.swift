@@ -87,7 +87,6 @@ final class ShellModel {
     /// `comparisonTypeMismatch` when the nested stack joins this path.
     var workspacesPath: [Workspace] = [] {
         didSet {
-            updateListBarItemsHeld()
             updateInteractiveOpen()
             updateShownMacs()
         }
@@ -99,21 +98,8 @@ final class ShellModel {
     var workspacesSplit = false {
         didSet {
             guard workspacesSplit != oldValue else { return }
-            updateListBarItemsHeld()
             updateInteractiveOpen()
         }
-    }
-    /// A workspace opened or kept beside the list (``workspacesSplit``) is still open: the stack
-    /// that replaces the split when iPhone Duo folds is built with it already pushed, and the
-    /// list under it declares no bar buttons until the list shows again. Declared there, the
-    /// system's floating bar on the cover display could keep the list's three buttons, empty,
-    /// over the workspace's composer (3 of 24 fold cycles with an agent chat open). An iPhone
-    /// never shows the split, so it never holds them.
-    private(set) var workspacesListBarItemsHeld = false
-
-    private func updateListBarItemsHeld() {
-        let held = workspacesPath.isEmpty ? false : (workspacesSplit || workspacesListBarItemsHeld)
-        if held != workspacesListBarItemsHeld { workspacesListBarItemsHeld = held }
     }
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }

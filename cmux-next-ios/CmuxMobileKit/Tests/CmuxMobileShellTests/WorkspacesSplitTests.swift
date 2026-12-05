@@ -58,46 +58,6 @@ import UIKit
         #expect(shell.sidebar.allowsInteractiveOpen)
     }
 
-    /// A fold builds the stack with the open workspace already pushed, and the list under it
-    /// declares no bar buttons until it shows again: declared there, the cover display's floating
-    /// bar could keep them, empty, over the workspace. Another workspace opened from the page keeps
-    /// the hold; going back to the list ends it.
-    @Test func aWorkspaceKeptOpenAcrossAFoldHoldsTheListsBarItemsUntilTheListShows() throws {
-        let shell = makeShell()
-        shell.workspacesSplit = true
-        try openWorkspace(shell)
-        #expect(shell.workspacesListBarItemsHeld)
-        shell.workspacesSplit = false
-        #expect(shell.workspacesListBarItemsHeld, "folded: the workspace covers the list")
-        shell.workspacesPath = [try #require(shell.store.workspaces.last)]
-        #expect(shell.workspacesListBarItemsHeld, "another workspace from the page still covers it")
-        shell.workspacesPath = []
-        #expect(!shell.workspacesListBarItemsHeld, "back on the list, its buttons are back")
-    }
-
-    /// A workspace pushed over the list, as on every iPhone, never holds the list's bar buttons:
-    /// the push and the pop keep their bar as before.
-    @Test func aWorkspacePushedOverTheListNeverHoldsItsBarItems() throws {
-        let shell = makeShell()
-        try openWorkspace(shell)
-        #expect(!shell.workspacesListBarItemsHeld)
-        shell.workspacesPath = []
-        try openWorkspace(shell)
-        #expect(!shell.workspacesListBarItemsHeld)
-    }
-
-    /// Unfolding with a pushed workspace puts it beside the list, so the next fold builds the stack
-    /// with it pushed again: the hold starts with the unfold.
-    @Test func unfoldingWithAPushedWorkspaceHoldsTheBarItemsForTheNextFold() throws {
-        let shell = makeShell()
-        try openWorkspace(shell)
-        #expect(!shell.workspacesListBarItemsHeld)
-        shell.workspacesSplit = true
-        #expect(shell.workspacesListBarItemsHeld)
-        shell.workspacesSplit = false
-        #expect(shell.workspacesListBarItemsHeld)
-    }
-
     /// Unfolding never opens the Teams drawer by itself (coder/xum#7431's bug: every fold opened
     /// its drawer over the chat).
     @Test func changingLayoutNeverOpensTheTeamsDrawer() {
@@ -118,24 +78,6 @@ import UIKit
             if let presented = next.presentedViewController { queue.append(presented) }
         }
         return found
-    }
-
-    /// The Workspaces stack in `controller`'s tree: the navigation controller with `count` pages.
-    func workspacesStack(in controller: UIViewController, count: Int) -> UINavigationController? {
-        var queue = [controller]
-        while let next = queue.popLast() {
-            if let nav = next as? UINavigationController, nav.viewControllers.count == count { return nav }
-            queue.append(contentsOf: next.children)
-        }
-        return nil
-    }
-
-    /// The bar buttons a page declares, wherever UIKit keeps them.
-    func barItems(of page: UIViewController) -> Int {
-        let item = page.navigationItem
-        let groups = item.leadingItemGroups + item.centerItemGroups + item.trailingItemGroups
-        return (item.leftBarButtonItems ?? []).count + (item.rightBarButtonItems ?? []).count
-            + groups.reduce(0) { $0 + $1.barButtonItems.count }
     }
 
     /// The real tab view with a workspace open, folded and unfolded by its size classes, as
@@ -169,8 +111,6 @@ import UIKit
         try await settle { tabs.isTabBarHidden }
         #expect(tabs.isTabBarHidden, "folded, the workspace is pushed over the list and hides the bar")
         #expect(shell.workspacesPath.count == 1, "the workspace stays open folded")
-        let folded = try #require(workspacesStack(in: host, count: 2), "folded, the stack has the list and the workspace")
-        #expect(barItems(of: folded.viewControllers[0]) == 0, "the list under the workspace declares no bar buttons")
 
         layout(true)
         try await settle { !tabs.isTabBarHidden }
@@ -178,11 +118,38 @@ import UIKit
         #expect(shell.workspacesPath.count == 1, "the workspace stays open unfolded")
     }
 
-    /// Folded with a workspace open, then back to the list: the list's bar buttons come back.
-    @Test func backOnTheListAfterAFoldItsBarButtonsReturn() async throws {
+    /// Every page in `controller`'s tree.
+    func pages(in controller: UIViewController) -> [UIViewController] {
+        var found: [UIViewController] = []
+        var queue = [controller]
+        while let next = queue.popLast() {
+            found.append(next)
+            queue.append(contentsOf: next.children)
+        }
+        return found
+    }
+
+    /// The bar buttons a page declares.
+    func barItemCount(_ page: UIViewController) -> Int {
+        let item = page.navigationItem
+        let groups = item.leadingItemGroups + item.centerItemGroups + item.trailingItemGroups
+        return (item.leftBarButtonItems ?? []).count + (item.rightBarButtonItems ?? []).count
+            + groups.reduce(0) { $0 + $1.barButtonItems.count }
+    }
+
+    /// iPhone Duo folding: UIKit collapses the split view before SwiftUI replaces it with the stack,
+    /// and the cover display's floating bar takes the bar buttons of the column the collapse puts
+    /// on top. With a workspace open that is the workspace, never the list: the floating bar took
+    /// the list's three buttons and kept them, empty, under the workspace's composer.
+    @Test func collapsingTheSplitKeepsTheOpenWorkspaceOnTop() async throws {
         let shell = makeShell()
+        shell.workspacesSplit = true
         try openWorkspace(shell)
-        let host = UIHostingController(rootView: ShellTabs(shell: shell))
+        // The split as the inner display has it; only UIKit's traits turn compact below, as the
+        // fold does before SwiftUI's update.
+        let host = UIHostingController(rootView: WorkspacesScreen(shell: shell)
+            .environment(\.horizontalSizeClass, .regular)
+            .environment(\.verticalSizeClass, .regular))
         host.traitOverrides.horizontalSizeClass = .regular
         host.traitOverrides.verticalSizeClass = .regular
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
@@ -195,16 +162,18 @@ import UIKit
                 try await Task.sleep(for: .milliseconds(10)) // test: lets SwiftUI's update and UIKit's next turn run
             }
         }
-        try await settle { shell.workspacesSplit }
-        host.traitOverrides.horizontalSizeClass = .compact
-        try await settle { workspacesStack(in: host, count: 2) != nil }
-        let stack = try #require(workspacesStack(in: host, count: 2))
-        #expect(barItems(of: stack.viewControllers[0]) == 0)
+        func split() -> UISplitViewController? { pages(in: host).lazy.compactMap { $0 as? UISplitViewController }.first }
+        func listPage() -> UIViewController? { pages(in: host).first { barItemCount($0) >= 2 } }
+        try await settle { split() != nil && listPage()?.viewIfLoaded?.window != nil }
+        let splitView = try #require(split())
+        #expect(!splitView.isCollapsed)
+        #expect(listPage()?.viewIfLoaded?.window != nil, "beside the workspace, the list is on screen")
 
-        shell.workspacesPath = []
-        try await settle { stack.viewControllers.count == 1 && barItems(of: stack.viewControllers[0]) > 0 }
-        #expect(stack.viewControllers.count == 1)
-        #expect(barItems(of: stack.viewControllers[0]) >= 2, "Teams, and the filter and New Workspace group")
+        host.traitOverrides.horizontalSizeClass = .compact
+        try await settle { splitView.isCollapsed }
+        try await settle { listPage()?.viewIfLoaded?.window == nil }
+        #expect(splitView.isCollapsed)
+        #expect(listPage()?.viewIfLoaded?.window == nil, "collapsed, the open workspace is on top of the list")
     }
 }
 #endif
