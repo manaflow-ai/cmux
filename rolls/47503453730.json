@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47503453730",
+  "recorded_at": "2026-12-05T09:34:56Z",
+  "reason": "cmux-tui e0d8681668a6 changes the image's cmux-tui (pinned e43aae80f553)",
+  "dry_run": false,
+  "cmux_tui": "e0d8681668a66189637f45b96cf29acc0e50b3d5",
+  "fixes": [
+    {
+      "sha": "e2d9598d3c0fc29aa97b08ba9717e027e65351c3",
+      "mergedAt": "2026-12-04T22:31:48-08:00",
+      "subject": "fix(acpmux): a daemon ends agent hosts left in an ended macos login (#74384)"
+    },
+    {
+      "sha": "eaee9bbab38f5c6682046b8d12f97289d586105b",
+      "mergedAt": "2026-12-04T22:28:12-08:00",
+      "subject": "fix(acpmux): a sign-in failure checks whether the daemon's macos login ended (#74382)"
+    },
+    {
+      "sha": "24ef636fd9019192a1b0f1c3ba8c8dc8c352b76c",
+      "mergedAt": "2026-12-04T22:28:06-08:00",
+      "subject": "fix(acpmux): an in-place restart keeps its handed listeners (#74386)"
+    },
+    {
+      "sha": "c33cbac18eec57a513cf9a72099af72035aea7c8",
+      "mergedAt": "2026-12-04T22:27:58-08:00",
+      "subject": "fix(acpmux): a degraded model reply keeps the configured model list (#74430)"
+    },
+    {
+      "sha": "3a0b5cf7486ee786485c09365490b478dc02d4b7",
+      "mergedAt": "2026-12-04T22:27:53-08:00",
+      "subject": "fix(acpmux): count a claude sign-in file only when it holds a sign-in (#74381)"
+    },
+    {
+      "sha": "8fbebe2b3a0df3e4092adfd0e3562acb5442704b",
+      "mergedAt": "2026-12-04T22:27:47-08:00",
+      "subject": "fix(cmux-tui): clippy passes on macos (#74344)"
+    },
+    {
+      "sha": "7433a16962c6812eec6a45099cabc6d1619cdd1a",
+      "mergedAt": "2026-12-04T22:25:29-08:00",
+      "subject": "Cloud Codex keeps half a ChatGPT token life with the Mac off (#74902)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T09:34:56Z",
+    "snapshot_id": "sh-5c5908f9afbf400381b4c6ca64cb3cc1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47503453730): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "bed17d0966f3dc2b618519518f59e2bacdf36e67",
+    "image": "cloud-native-auto-e0d86816-47503453730-1",
+    "revision": "ci-47503453730-1",
+    "at": "2026-12-05T09:34:56Z"
+  },
+  "rolled_back": false
+}
