@@ -229,7 +229,13 @@ class GitHubBlockedPublishTests(unittest.TestCase):
         subprocess.run(["git", "clone", "-q", str(self.mirror), str(self.work)],
                        check=True, capture_output=True, timeout=30)
         _git(self.work, "remote", "set-url", "origin", "https://github.com/manaflow-ai/cmux.git")
-        shutil.copytree(ROOT / "scripts", self.work / "scripts")
+        shutil.copytree(ROOT / "scripts" / "ci", self.work / "scripts" / "ci")
+        for rel in ("scripts/cmux-next/fetch-release-notes-span.sh",
+                    "scripts/cmux-next/lib/origin-net.sh",
+                    "scripts/cmux-next/release-notes.py"):
+            dst = self.work / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dst)
         (self.work / ".github").mkdir(exist_ok=True)
         (self.work / ".github" / "release-thanks.json").write_text(
             '{"maintainers": [], "bots": [], "exclude_companies": []}
