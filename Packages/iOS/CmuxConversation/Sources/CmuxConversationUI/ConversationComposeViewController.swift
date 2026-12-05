@@ -179,8 +179,8 @@ public final class ConversationComposeViewController: UIViewController {
         // Rows scrolling under the bars soften with UIKit's own scroll edge effect (never a drawn
         // blur), as Messages' list does: To: and the bar are its edge elements (``installEdgeEffects()``).
         if #available(iOS 26.0, *) {
-            suggestionsTable.topEdgeEffect.style = .soft
-            suggestionsTable.bottomEdgeEffect.style = .soft
+            suggestionsTable.topEdgeEffect.style = Self.edgeStyle
+            suggestionsTable.bottomEdgeEffect.style = Self.edgeStyle
         }
         suggestionsTable.backgroundColor = ConversationTheme.background
         suggestionsTable.isHidden = true
@@ -307,6 +307,21 @@ public final class ConversationComposeViewController: UIViewController {
         table.contentInset = insets
         table.verticalScrollIndicatorInsets = insets
         if atRest { table.contentOffset.y = -insets.top }
+    }
+
+    /// The style of the list's edges under To: and the message bar, and of a conversation's under
+    /// To:. iOS 27: the automatic style, a navigation bar's. Apple's guidance: "Prefer the automatic
+    /// scroll edge effect style. Where possible, use the default automatic style of the scroll edge
+    /// effect" (HIG, Scroll views). To: and the bar are glass capsules with their text inside the
+    /// glass, and UIKit ends an edge under glass alone at the glass's middle in either style; within
+    /// that, the automatic style fades the rows further than the soft one (iOS 27.2, iPhone 16e and
+    /// 17 Pro Max, light and dark: 0.15-0.26 of the rows showed just over To: against 0.36-0.51,
+    /// 0.65-0.84 over To:'s upper half against 0.88-0.98, 0.40-0.67 under the bar's lower half
+    /// against 0.59-0.84). iOS 26 keeps the soft style (not measured there).
+    @available(iOS 26.0, *)
+    static var edgeStyle: UIScrollEdgeEffect.Style {
+        if #available(iOS 27.0, *) { return .automatic }
+        return .soft
     }
 
     /// The native scroll edge effect under the sheet's bars (iOS 26): To: is the list's top edge
