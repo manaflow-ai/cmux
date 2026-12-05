@@ -469,8 +469,8 @@ fn a_turn_refused_before_its_agent_starts_ends_the_wait_with_its_error() {
     fake.reads = VecDeque::from([vec![item(1, "user", "go"), refused]]);
     let outcome = run_turn(&mut fake, &send, Duration::from_secs(600));
     assert_eq!(error(&outcome), ("chat.turn_failed", 1));
-    let Outcome::Failed { error, .. } = &outcome else { unreachable!() };
-    assert!(error.to_string().contains("sandbox refused the folder"), "{error}");
+    let Outcome::Failed { error: failure, .. } = &outcome else { unreachable!() };
+    assert!(failure.to_string().contains("sandbox refused the folder"), "{failure}");
     assert_eq!(fake.slices.len(), 1, "one wait, no slice run out");
 
     let mut fake = Fake::new(receipt);
