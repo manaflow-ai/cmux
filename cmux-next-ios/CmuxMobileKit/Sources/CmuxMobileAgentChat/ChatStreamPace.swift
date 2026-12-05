@@ -34,7 +34,7 @@ final class ChatStreamPace {
     /// At most one reveal in this time (every second frame at 120 Hz).
     static let minStep = 1.0 / 70
     /// A run with no word break longer than this comes out by the character.
-    static let longWord = 24
+    nonisolated static let longWord = 24
 
     /// Developer builds pace unless the switch says `off`; every other build, and unit tests
     /// (which count reloads per chunk), show each chunk as it arrives.
