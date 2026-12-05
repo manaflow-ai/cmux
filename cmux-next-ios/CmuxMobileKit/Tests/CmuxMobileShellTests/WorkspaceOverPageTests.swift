@@ -15,7 +15,7 @@ import UIKit
 /// the next turn, during the pop's transition. SwiftUI kept an empty page under UIKit's Back
 /// while its path was empty, so a link from a terminal page left a black page (only Back and the
 /// tab bar) that never filled in. LinkOverOpenWorkspaceUITests shows the screen.
-@MainActor @Suite struct WorkspaceOverPageTests {
+@MainActor @Suite(.serialized) struct WorkspaceOverPageTests {
     func makeShell() -> ShellModel {
         let auth = CmuxMobileAuthModel.live(environment: ["CMUX_MOBILE_MOCK_AUTH": "1"], bundleIdentifier: "dev.cmux.mobile.tests",
                                             devTag: nil, devBuild: false)
