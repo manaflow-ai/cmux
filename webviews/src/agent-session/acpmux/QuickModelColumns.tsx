@@ -14,6 +14,7 @@ import React, { Fragment, useCallback, useContext, useEffect, useLayoutEffect, u
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { AgentMark } from "../shared/AgentMark";
 import { Popover, type UiVirtualAnchor } from "../../ui/Popover";
+import { Button } from "../../ui/Button";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusRoute } from "../../ui/focusRoute";
 import { DrivenList, DrivenRow } from "../../ui/DrivenList";
@@ -1653,7 +1654,8 @@ function Columns({
   const tabEmpty = !query && !!shown && !shown.cloudSoon && rows.length === 0;
   return (
     <>
-      <button
+      <Button
+        bare
         ref={(node) => {
           button.current = node;
           trigger.current = node;
@@ -1679,7 +1681,7 @@ function Columns({
         }}
       >
         {children}
-      </button>
+      </Button>
       <Popover
         id={press["aria-controls"]}
         open={open}
