@@ -195,7 +195,7 @@ public final class RemoteLocalhostService {
             func allows(_ url: URL) -> Bool {
                 guard case .active(let port, _, let current) = self else { return false }
                 return url.scheme == "http" && url.host == "localhost" && url.port == Int(port)
-                    && url.path == "/callback" && url.user == nil && url.password == nil && current()
+                    && Self.callbackPaths.contains(url.path) && url.user == nil && url.password == nil && current()
             }
         }
 

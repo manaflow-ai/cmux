@@ -106,6 +106,12 @@ function gallerySignIn(agent: LoginAgent, approve: boolean, fail?: LoginFailure,
               }
             : {}),
         };
+      // Codex's Sign in with ChatGPT: OpenAI's page, back to its listener on the machine.
+      if (agent === "codex" && approve) {
+        const autoUrl =
+          "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback";
+        return { loginId: "gallery-login", url: autoUrl, autoUrl, callbackPort: 1455, needsCode: false };
+      }
       // Gemini and OpenCode have no sign-in page (the card never starts one).
       if (agent === "gemini" || agent === "opencode") throw new LoginStepError("unsupported");
       return { loginId: "gallery-login", ...DEVICE_PAGES[agent], needsCode: false };
@@ -340,6 +346,14 @@ export default componentEntry({
       play: async (ctx) => {
         await ctx.click({ selector: ".cv-turn-error__primary" });
         await ctx.waitFor(() => ctx.document.querySelector(".cv-turn-signin .signin-code"));
+      },
+    },
+    "codex-approve": {
+      props: { signIn: "codex", approve: true },
+      note: "Sign in to Codex now signs in with ChatGPT in the browser: OpenAI's page opens in a tab bound to the machine, and the card waits for the approve, with no device code and no code to paste.",
+      play: async (ctx) => {
+        await ctx.click({ selector: ".cv-turn-error__primary" });
+        await ctx.waitFor(() => ctx.document.querySelector(".cv-turn-signin__text"));
       },
     },
     "gemini-sign-in": {

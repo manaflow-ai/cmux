@@ -118,3 +118,9 @@ package final class ChatMachineSignInTab {
         for key in localhost.endSignInApproval(owner: owner, machine: machine) { closeTab(key) }
     }
 }
+
+extension RemoteLocalhostService.SignInBinding.Callback {
+    /// The redirect paths of the automatic pages (`AgentPaneSignInPage.callbackPort`): Claude's,
+    /// Google's and Codex's Sign in with ChatGPT.
+    static let callbackPaths: Set<String> = ["/callback", "/oauth2callback", "/auth/callback"]
+}

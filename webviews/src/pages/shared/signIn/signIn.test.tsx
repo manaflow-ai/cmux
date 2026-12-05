@@ -166,6 +166,12 @@ test("the adapter reads each way of finishing and checks the page", () => {
   expect(adapter.parseSignInStart({ ...base, url: auto, autoUrl: auto, callbackPort: 54545 })?.way).toEqual({
     kind: "approve",
   });
+  // Codex's Sign in with ChatGPT (acpmux `chatgpt::codex_login`): no code, the approve returns to its
+  // own listener at /auth/callback.
+  const codex = "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback";
+  expect(adapter.parseSignInStart({ ...base, url: codex, autoUrl: codex, callbackPort: 1455 })?.way).toEqual({
+    kind: "approve",
+  });
   // The port must match the daemon's, or the person pastes the code.
   expect(adapter.parseSignInStart({ ...base, url: auto, autoUrl: auto, callbackPort: 1 })?.way).toEqual({
     kind: "paste",

@@ -1,5 +1,5 @@
 // User-visible behavior of Settings > Models and its connection dialogs.
-import { afterAll, afterEach, expect, jest, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import { chatgptDeviceError, mockChatGPTDevice, mockModels, runMockModels, advanceMockClaudeToken } from "./mockModels";
 import type { ModelsState } from "./ops";
@@ -9,6 +9,16 @@ import type { Rendered } from "./testing";
 const restore = installDom();
 afterAll(() => restore());
 const { renderPage, changeValue, click, settle } = await import("./testing");
+const { chatgptSignIn } = await import("./providerCatalog");
+
+// ChatGPT signs in in the browser by default; these tests keep its device code form (off for now,
+// `chatgptSignIn.device`) covered. chatgptBrowserSignIn.test.tsx covers the default.
+beforeEach(() => {
+  chatgptSignIn.device = true;
+});
+afterEach(() => {
+  chatgptSignIn.device = false;
+});
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -1745,7 +1755,7 @@ const providerDialogCopy = [
   [
     "chatgpt",
     "Connect with ChatGPT",
-    "cmux will use your ChatGPT plan to run Codex models. Sign in with ChatGPT and enter the device code to connect.",
+    "cmux will use your ChatGPT plan to run Codex models. Sign in with ChatGPT in the browser to connect.",
     "Connect",
   ],
   [

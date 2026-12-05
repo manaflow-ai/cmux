@@ -7,8 +7,10 @@
 // provider's approve page, with nothing else): its approve redirects to Claude's own listener there,
 // so Claude signs in with no code (cmux only carries the bytes; it never reads the code or keeps a
 // token). Where the host cannot open that tab (WebKit, a machine without remote localhost), and on
-// "Paste a code instead", Claude's other page gives a code to paste back. Codex's page asks for the
-// code the card shows, copied on the start. Use an API key, a link
+// "Paste a code instead", Claude's other page gives a code to paste back. Codex signs in with ChatGPT
+// the same way (its browser login's /auth/callback on the machine) with no code to paste: a host
+// without that tab fails it rather than offer a paste. Codex's device code (CMUX_CODEX_DEVICE_AUTH=1)
+// asks for the code the card shows, copied on the start. Use an API key, a link
 // beside it, saves one on the machine instead. Grok signs in like Codex (a page and a code) and takes
 // no saved key, so it has no Use an API key; Gemini takes a key only, so Use an API key is its one
 // button. Use cmux's gateway, a third link shown only when the machine's team has the gateway (acpmux
@@ -231,6 +233,14 @@ export function CloudSignIn({
           void signIn.openOnMachine(auto).then((opened) => {
             if (mine !== generation.current) return;
             if (!opened) {
+              // Codex's browser sign-in has no code to paste: its approve can only reach the
+              // machine's own listener, so a host without the machine-bound tab cannot sign it in.
+              if (signIn.agent !== "claude") {
+                open.current = undefined;
+                signIn.cancel(login.loginId);
+                setStage({ at: "failed", failure: "failed" });
+                return;
+              }
               signIn.open(login.url);
               setStage({ at: "code", login });
               return;
@@ -434,9 +444,12 @@ export function CloudSignIn({
             {cancelButton}
           </span>
           <span className="cv-turn-signin__text">{t("turn.signIn.approve")}</span>
-          <button type="button" className="cv-turn-error__offer-link" onClick={() => pasteInstead(stage.login)}>
-            {t("turn.signIn.pasteInstead")}
-          </button>
+          {/* Only Claude's other page gives a code; Codex's browser sign-in ends on the approve alone. */}
+          {agent === "claude" && (
+            <button type="button" className="cv-turn-error__offer-link" onClick={() => pasteInstead(stage.login)}>
+              {t("turn.signIn.pasteInstead")}
+            </button>
+          )}
         </div>
       );
     case "code":

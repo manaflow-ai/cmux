@@ -89,7 +89,7 @@ import Testing
       "signed_in":true,"enabled":true,"default_for":["claude"],"serves_cloud":true}],"spread":true}
     """.utf8)
 
-    private func make(daemon: Daemon, keys: Keys = Keys(), opened: Opened = Opened(),
+    func make(daemon: Daemon, keys: Keys = Keys(), opened: Opened = Opened(),
                       waitForReady: @escaping @MainActor () async -> Void = {},
                       waitForDevice: @escaping @Sendable () async -> Data = { Data(#"{"status":"cancelled"}"#.utf8) },
                       spread: (read: @MainActor () -> Bool, write: @MainActor (Bool) async throws -> Void)? = nil,
@@ -191,7 +191,7 @@ import Testing
             cloudClaudeApproval: approval, harnesses: harnesses)
     }
 
-    private var click: PageCallContext {
+    var click: PageCallContext {
         PageCallContext(page: "cmux.settings", origin: "page", confirmed: false, opid: "op", userGesture: true, gestureEvent: 1)
     }
 

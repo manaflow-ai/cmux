@@ -56,20 +56,24 @@ public struct AgentPaneSignInPage {
     /// Chromium tab of this app whose localhost is the chat's machine (``AgentPaneModel/onOpenSignInOnMachine``).
     static let chatMachineBrowser = "cmux-chat-machine"
 
-    /// The port of Claude's own listener when `url` is its automatic page: an ``allowed(_:)`` page
-    /// whose one `redirect_uri` is exactly `http://localhost:<port>/callback` (acpmux's
-    /// `agent_login::parse::auto_url`). Nil for any other page.
+    /// The port of the agent's own listener when `url` is its automatic page: an ``allowed(_:)`` page
+    /// whose one `redirect_uri` is exactly `http://localhost:<port>/callback` (Claude),
+    /// `/oauth2callback` (Google) or `/auth/callback` (Codex's Sign in with ChatGPT on
+    /// auth.openai.com; acpmux's `agent_login::parse::auto_url`). Nil for any other page.
     public static func callbackPort(_ url: URL) -> UInt16? { Self().claudeCallbackPort(url) }
 
     public func claudeCallbackPort(_ url: URL) -> UInt16? {
-        guard allowed(url, forClaude: true) || (allowed(url) && url.host?.lowercased() == "accounts.google.com"),
+        guard allowed(url, forClaude: true)
+                || (allowed(url) && ["accounts.google.com", "auth.openai.com"].contains(url.host?.lowercased())),
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
         let redirects = items.filter { $0.name == "redirect_uri" }
         guard redirects.count == 1, let redirect = redirects[0].value,
               redirect.hasPrefix("http://localhost:") else { return nil }
         let rest = redirect.dropFirst("http://localhost:".count)
         let digits: Substring
-        if rest.hasSuffix("/callback") {
+        if rest.hasSuffix("/auth/callback") {
+            digits = rest.dropLast("/auth/callback".count)
+        } else if rest.hasSuffix("/callback") {
             digits = rest.dropLast("/callback".count)
         } else if rest.hasSuffix("/oauth2callback") {
             digits = rest.dropLast("/oauth2callback".count)

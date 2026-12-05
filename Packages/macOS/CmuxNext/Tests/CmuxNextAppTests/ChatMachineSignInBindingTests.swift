@@ -57,6 +57,12 @@ struct ChatMachineSignInBindingTests {
         #expect(service.storePlan(for: tab, url: callback) == .derived)
         #expect(service.storePlan(for: tab, url: wrongPort) == .blank)
         #expect(service.storePlan(for: tab, url: wrongPath) == .blank)
+        // Codex's Sign in with ChatGPT returns to /auth/callback (acpmux `chatgpt::codex_login`); Google's to /oauth2callback.
+        let codex = try #require(URL(string: "http://localhost:8100/auth/callback?code=test&state=s"))
+        let google = try #require(URL(string: "http://localhost:8100/oauth2callback?code=test"))
+        #expect(service.storePlan(for: tab, url: codex) == .derived)
+        #expect(service.storePlan(for: tab, url: google) == .derived)
+        #expect(service.storePlan(for: tab, url: try #require(URL(string: "http://localhost:8100/auth/other"))) == .blank)
 
         current = false
         #expect(service.storePlan(for: tab, url: callback) == .blank)

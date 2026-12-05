@@ -6,127 +6,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "سيستخدم cmux اشتراكك في ChatGPT للوصول إلى نماذج Codex. تسجيل الدخول باستخدام ChatGPT وأدخل رمز الجهاز للاتصال."
+            "value" : "سيستخدم cmux اشتراكك في ChatGPT للوصول إلى نماذج Codex. سجّل الدخول باستخدام ChatGPT في المتصفح للاتصال."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux će koristiti tvoju pretplatu na ChatGPT za pristup opciji modeli Codex. Prijavi se putem ChatGPT i unesi kod uređaja za povezivanje."
+            "value" : "cmux će koristiti tvoju pretplatu na ChatGPT za pristup opciji modeli Codex. Prijavi se putem ChatGPT u pregledniku za povezivanje."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux bruger dit abonnement på ChatGPT til at tilgå Codex-modeller. Log ind med ChatGPT, og indtast enhedskoden for at oprette forbindelse."
+            "value" : "cmux bruger dit abonnement på ChatGPT til at tilgå Codex-modeller. Log ind med ChatGPT i browseren for at oprette forbindelse."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux verwendet dein Abo für ChatGPT für den Zugriff auf Modelle von Codex. Mit ChatGPT anmelden und den Gerätecode eingeben, um dich zu verbinden."
+            "value" : "cmux verwendet dein Abo für ChatGPT für den Zugriff auf Modelle von Codex. Melde dich im Browser mit ChatGPT an, um dich zu verbinden."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux will use your ChatGPT plan to run Codex models. Sign in with ChatGPT and enter the device code to connect."
+            "value" : "cmux will use your ChatGPT plan to run Codex models. Sign in with ChatGPT in the browser to connect."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux usará tu suscripción a ChatGPT para acceder a los modelos de Codex. Iniciar sesión con ChatGPT e introduce el código del dispositivo para conectarte."
+            "value" : "cmux usará tu suscripción a ChatGPT para acceder a los modelos de Codex. Inicia sesión con ChatGPT en el navegador para conectarte."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux utilisera votre abonnement ChatGPT pour accéder à des modèles Codex. Se connecter avec ChatGPT et saisissez le code de l’appareil pour vous connecter."
+            "value" : "cmux utilisera votre abonnement ChatGPT pour accéder à des modèles Codex. Connectez-vous avec ChatGPT dans le navigateur pour vous connecter."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux userà il tuo abbonamento a ChatGPT per accedere a modelli Codex. Accedi con ChatGPT e immetti il codice del dispositivo per connetterti."
+            "value" : "cmux userà il tuo abbonamento a ChatGPT per accedere a modelli Codex. Accedi con ChatGPT nel browser per connetterti."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmuxはお使いのChatGPTのサブスクリプションを使用してCodexモデルにアクセスします。ChatGPTでサインインし、デバイスコードを入力して接続してください。"
+            "value" : "cmuxはお使いのChatGPTのサブスクリプションを使用してCodexモデルにアクセスします。ブラウザでChatGPTにサインインして接続してください。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux នឹងប្រើ ការជាវ ChatGPT របស់អ្នក ដើម្បីចូលប្រើ ម៉ូដែល Codex។ ចូលដោយប្រើ ChatGPT ហើយបញ្ចូលកូដឧបករណ៍ដើម្បីភ្ជាប់។"
+            "value" : "cmux នឹងប្រើ ការជាវ ChatGPT របស់អ្នក ដើម្បីចូលប្រើ ម៉ូដែល Codex។ ចូលដោយប្រើ ChatGPT នៅក្នុងកម្មវិធីរុករក ដើម្បីភ្ជាប់។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux에서 ChatGPT 구독로 Codex 모델에 액세스합니다. ChatGPT로 로그인하고 기기 코드를 입력해 연결하세요."
+            "value" : "cmux에서 ChatGPT 구독로 Codex 모델에 액세스합니다. 브라우저에서 ChatGPT로 로그인해 연결하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux bruker abonnementet ditt på ChatGPT for å få tilgang til modeller fra Codex. Logg på med ChatGPT og skriv inn enhetskoden for å koble til."
+            "value" : "cmux bruker abonnementet ditt på ChatGPT for å få tilgang til modeller fra Codex. Logg på med ChatGPT i nettleseren for å koble til."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux użyje Twojej subskrypcji ChatGPT, aby uzyskać dostęp do modeli Codex. Zaloguj się przez ChatGPT i wpisz kod urządzenia, aby się połączyć."
+            "value" : "cmux użyje Twojej subskrypcji ChatGPT, aby uzyskać dostęp do modeli Codex. Zaloguj się przez ChatGPT w przeglądarce, aby się połączyć."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O cmux usará sua assinatura de ChatGPT para acessar os modelos de Codex. Entrar com ChatGPT e digite o código do dispositivo para conectar."
+            "value" : "O cmux usará sua assinatura de ChatGPT para acessar os modelos de Codex. Entre com o ChatGPT no navegador para conectar."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux будет использовать вашу подписку на ChatGPT для доступа к следующему: модели Codex. Войти через ChatGPT и введите код устройства, чтобы подключиться."
+            "value" : "cmux будет использовать вашу подписку на ChatGPT для доступа к следующему: модели Codex. Войдите через ChatGPT в браузере, чтобы подключиться."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux จะใช้การสมัครใช้บริการ ChatGPT ของคุณเพื่อเข้าถึงโมเดล Codex ลงชื่อเข้าใช้ด้วย ChatGPTแล้วกรอกรหัสอุปกรณ์เพื่อเชื่อมต่อ"
+            "value" : "cmux จะใช้การสมัครใช้บริการ ChatGPT ของคุณเพื่อเข้าถึงโมเดล Codex ลงชื่อเข้าใช้ด้วย ChatGPT ในเบราว์เซอร์เพื่อเชื่อมต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux Codex modellerine erişmek için ChatGPT aboneliğinizi kullanacak. ChatGPT ile oturum aç ve bağlanmak için cihaz kodunu girin."
+            "value" : "cmux Codex modellerine erişmek için ChatGPT aboneliğinizi kullanacak. Bağlanmak için tarayıcıda ChatGPT ile oturum açın."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux використає вашу підписку на ChatGPT для доступу до такого: моделі Codex. Увійти через ChatGPT і введіть код пристрою, щоб підключитися."
+            "value" : "cmux використає вашу підписку на ChatGPT для доступу до такого: моделі Codex. Увійдіть через ChatGPT у браузері, щоб підключитися."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux sẽ dùng gói đăng ký ChatGPT của bạn để truy cập mô hình Codex. Đăng nhập bằng ChatGPT rồi nhập mã thiết bị để kết nối."
+            "value" : "cmux sẽ dùng gói đăng ký ChatGPT của bạn để truy cập mô hình Codex. Đăng nhập bằng ChatGPT trong trình duyệt để kết nối."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux 将使用你的ChatGPT订阅访问Codex模型。使用ChatGPT登录，然后输入设备代码以连接。"
+            "value" : "cmux 将使用你的ChatGPT订阅访问Codex模型。在浏览器中使用ChatGPT登录以连接。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux 將使用你的ChatGPT訂閱存取Codex模型。使用ChatGPT登入，再輸入裝置代碼以連接。"
+            "value" : "cmux 將使用你的ChatGPT訂閱存取Codex模型。在瀏覽器中使用ChatGPT登入以連接。"
           }
         }
       }
