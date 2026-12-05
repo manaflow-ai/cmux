@@ -1,6 +1,6 @@
 import AppKit
 import CmuxHomeCore
-import CmuxNextDesign
+@testable import CmuxNextDesign
 @testable import CmuxNextHome
 import CmuxNextTestSupport
 import Testing
@@ -55,6 +55,50 @@ import Testing
         let editor = sheet.view.window?.firstResponder as? NSText
         #expect(editor != nil && editor?.delegate === sheet.name, "the name field does not have the keyboard")
         sheet.cancel(nil)
+    }
+
+    /// The user, 2026-12-04: "the New Chief modal gets stuck: can't cancel (esc/Cancel) or create a Chief". The app
+    /// keeps no reference to a sheet it presents (`TopHomePageView.presentNewChief`): the overlay held it weakly, so the
+    /// controller was gone as the dialog showed, and Cancel, Escape and Create reached nothing. Each of the three, on a
+    /// sheet only the presentation holds, ends it: the dialog leaves, `onFinish` runs once, and Create's opened Chief
+    /// is the one `onFinish` hears (it opens).
+    @Test(arguments: ["cancel", "escape", "create"])
+    func aSheetOnlyItsPresentationHoldsAnswersCancelEscapeAndCreate(_ press: String) async throws {
+        let window = Self.window()
+        defer { Self.close(window) }
+        let created = ConversationID("conv_scout")
+        var finished: [ConversationID?] = []
+        weak var shown: HomeNewChiefSheet?
+        do {
+            let sheet = HomeNewChiefSheet()
+            sheet.onCreate = { _, _ in .opened(created) }
+            sheet.onFinish = { finished.append($0) }
+            HomeSheetPresenter().present(sheet, over: window)
+            shown = sheet
+        }
+        #expect(shown != nil, "the dialog shows while its controller is gone")
+        let host = try #require(WindowOverlayHost.existingHost(for: window))
+        #expect(host.presentedHandles.count == 1)
+        let content = try #require(host.presentedHandles.first?.content)
+        let buttons = AANestedGroupsGalleryTests.all(content).compactMap { $0 as? ThemedBezelButton }
+        switch press {
+        case "cancel":
+            try #require(buttons.first { $0.keyHint == .escape }).performClick(nil)
+        case "escape":
+            let escape = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: host.panel.windowNumber,
+                context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+            #expect(host.panel.performKeyEquivalent(with: escape), "Escape found no Cancel")
+        default:
+            let editor = try #require(host.panel.firstResponder as? NSTextView, "the name field does not have the keyboard")
+            editor.insertText("Scout", replacementRange: editor.selectedRange())
+            let create = try #require(buttons.first { $0 is ThemedDefaultButton })
+            #expect(create.isEnabled, "Create stays off with a name typed")
+            create.performClick(nil)
+            for _ in 0..<200 where finished.isEmpty { await Task.yield() }
+        }
+        #expect(host.presentedHandles.isEmpty, "\(press) left the dialog up")
+        #expect(finished == [press == "create" ? created : nil], "\(press): onFinish heard \(finished)")
     }
 
     private static func window() -> NSWindow {
