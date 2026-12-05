@@ -337,9 +337,19 @@ async fn the_panes_switch_stops_the_chats_waiting_continuation_and_a_fork_beside
             .count();
         let stopped = kinds(&hub).iter().filter(|k| *k == "auto_resume_stopped").count();
         if replaces {
-            assert_eq!((resumed, stopped), (0, 1), "the switched-from chat went on: {:?}", kinds(&hub));
+            assert_eq!(
+                (resumed, stopped),
+                (0, 1),
+                "the switched-from chat went on: {:?}",
+                kinds(&hub)
+            );
         } else {
-            assert_eq!((resumed, stopped), (1, 0), "a fork beside the chat stopped it: {:?}", kinds(&hub));
+            assert_eq!(
+                (resumed, stopped),
+                (1, 0),
+                "a fork beside the chat stopped it: {:?}",
+                kinds(&hub)
+            );
         }
         hub.shutdown_all().await;
     }
