@@ -82,6 +82,32 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         backAndCheck(app, from: "ws-cmux", "restore-busy")
     }
 
+    /// The control for the case above: the same busy Mac and launch with nothing to restore, on the
+    /// list. Its `NAVHANG` line next to the restore's says whether the restore itself holds the main thread.
+    @MainActor
+    func testBusyLaunchWithoutRestoreControl() {
+        let pingLog = "/tmp/cmux-navbar-ping-\(UUID().uuidString).jsonl"
+        defer { try? FileManager.default.removeItem(atPath: pingLog) }
+        let started = Date().timeIntervalSince1970
+        let app = launch("dark", tab: "workspaces", extra: ["-devswitch.stress.mockAgents", "on"],
+                         env: ["CMUX_MOBILE_STRESS_MOCK": "500", "CMUX_MOBILE_STRESS_MOCK_RATE": "8",
+                               "CMUX_MOBILE_PING_LOG": pingLog, "CMUX_MOBILE_PING_MS": "100"])
+        XCTAssertTrue(app.collectionViews["workspaces.list"].waitForExistence(timeout: 40), "the list\n\(app.debugDescription)")
+        let shown = Date().timeIntervalSince1970
+        // As long as the restore case's launch took to its page, so both windows hold the same work.
+        pause(3)
+        let holds = readHolds(pingLog, after: started)
+        let summary = "launch-to-list=\(String(format: "%.1f", shown - started))s holds>=100ms=\(holds.count) "
+            + "holds>=250ms=\(holds.filter { $0.ms >= 250 }.count) worstMs=\(Int(holds.map { $0.ms }.max() ?? 0)) "
+            + "heldMs=\(Int(holds.map { $0.ms }.reduce(0, +)))"
+        print("NAVHANG busy-no-restore \(summary)")
+        let note = XCTAttachment(string: summary + "\n" + holds.map { "\(String(format: "%.3f", $0.t)) \(Int($0.ms)) ms" }.joined(separator: "\n"))
+        note.name = "busy-no-restore-main-thread"
+        note.lifetime = .keepAlways
+        add(note)
+        assertRootBar(app, "busy-no-restore-root")
+    }
+
     /// Home's Chief is opened by a notification the same way (`open(target: .chief)`, `nav-route-chief`)
     /// from the Workspaces tab, and hides the bar: Back leaves Home with its bar.
     @MainActor
@@ -203,7 +229,9 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         }
         app.launchArguments += extra
         app.launch()
-        app.passFirstRunSetup()
+        // Setup is marked done: a page of it would show at once, so the wait for one stays short (it
+        // counts in the busy launch's time to the page).
+        app.passFirstRunSetup(appearTimeout: 1)
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "the app runs")
         return app
     }
