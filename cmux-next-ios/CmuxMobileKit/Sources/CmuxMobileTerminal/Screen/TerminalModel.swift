@@ -360,7 +360,7 @@ public final class TerminalModel {
                 composerSendRefused = true
             } else if let held = heldComposerSend, composerText.isEmpty,
                ProcessInfo.processInfo.systemUptime - held.at <= Self.heldComposerSendWindow {
-                composerText = held.text
+                putBackComposerText(held.text)
             }
             heldComposerSend = nil
         case .hostGrid, .hostGridOwner:
@@ -655,7 +655,7 @@ public final class TerminalModel {
         if composerSending {
             composerSendRefused = true
         } else if composerText.isEmpty {
-            composerText = text
+            putBackComposerText(text)
         }
     }
 
@@ -724,9 +724,25 @@ public final class TerminalModel {
         return true
     }
 
-    /// The person edited the draft: an old "not sent" note no longer applies to it.
+    /// The draft changed (the composer's `onChange`). The person's own edit means an old "not
+    /// sent" note no longer applies to it; the text this page put back itself
+    /// (``putBackComposerText(_:)``) is not an edit, so the note stays until the person edits.
     func composerEdited() {
+        guard composerText != composerTextPutBack else { return }
+        composerTextPutBack = nil
         if composerNotice != nil { composerNotice = nil }
+    }
+
+    /// The text this page last put into the composer itself, not typed by the person.
+    @ObservationIgnored private var composerTextPutBack: String?
+
+    /// Puts `text` into the composer for the person: a send that was not sent coming back, a
+    /// draft carried over from the page this one replaces, or the tab's draft from disk. The
+    /// composer's change for it is not an edit (``composerEdited()``): the "not sent" line it
+    /// comes with stays (#74240's cold launch put the text back and cleared the line at once).
+    func putBackComposerText(_ text: String) {
+        composerTextPutBack = text
+        composerText = text
     }
 
     private func sendAttachments(pressReturn: Bool) {
