@@ -45,9 +45,11 @@ await requireBrowserLane("reply-video-row-fit-browser.test.ts", async () => {
   const SOURCES = ["https://raw.githubusercontent.com/", "https://github.com/user-attachments/assets/"];
   const ELSEWHERE = "https://media.example.com/recordings/login-flow-walkthrough.mp4";
   const at = Date.now() - 60_000;
+  // A sent prompt draws as Markdown only when it is written in it (promptMarkdown.ts), as this one is.
+  const text = `The same flow from the [docs site](https://docs.example.com/login):\n\n${ELSEWHERE}`;
   const rows = [
-    { id: "ask", kind: "user", version: 1, at, text: `The same flow from the docs site:\n\n${ELSEWHERE}` },
-    { id: "answer", kind: "assistant", version: 1, at: at + 1_000, text: `The same flow from the docs site:\n\n${ELSEWHERE}` },
+    { id: "ask", kind: "user", version: 1, at, text },
+    { id: "answer", kind: "assistant", version: 1, at: at + 1_000, text },
   ];
 
   for (const name of Object.keys(engines) as (keyof typeof engines)[])
