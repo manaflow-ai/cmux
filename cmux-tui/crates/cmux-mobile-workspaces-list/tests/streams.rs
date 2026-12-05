@@ -78,6 +78,15 @@ enum Step {
         mac: usize,
         at: usize,
     },
+    /// The app sees a row close and come back with a new value before the
+    /// list shows it gone (`remove_rows` then `upsert_rows`, or two resets),
+    /// with a plan in between or not.
+    Blip {
+        mac: usize,
+        at: usize,
+        via_reset: bool,
+        prepare_between: bool,
+    },
     NeedsYou {
         mac: usize,
         at: usize,
@@ -126,6 +135,9 @@ fn step() -> impl Strategy<Value = Step> {
         2 => (mac.clone(), at.clone()).prop_map(|(mac, at)| Step::Close { mac, at }),
         4 => (mac.clone(), at.clone(), 0u8..6).prop_map(|(mac, at, title)| Step::Title { mac, at, title }),
         2 => (mac.clone(), at.clone()).prop_map(|(mac, at)| Step::Shape { mac, at }),
+        2 => (mac.clone(), at.clone(), any::<bool>(), any::<bool>()).prop_map(
+            |(mac, at, via_reset, prepare_between)| Step::Blip { mac, at, via_reset, prepare_between }
+        ),
         3 => (mac.clone(), at.clone(), any::<bool>()).prop_map(|(mac, at, on)| Step::NeedsYou { mac, at, on }),
         1 => mac.clone().prop_map(|mac| Step::Reset { mac }),
         2 => (mac.clone(), at, any::<bool>()).prop_map(|(mac, at, folded)| Step::PhoneFold { mac, at, folded }),
@@ -332,6 +344,34 @@ impl World {
                     ws.rev += 1;
                     let input = ws.input();
                     store.upsert_rows(&mac.mac, vec![input]);
+                }
+            }
+            Step::Blip { mac: m, at, via_reset, prepare_between } => {
+                let Some(key) = self.macs[m].ws_mut(at).map(|ws| ws.key.clone()) else {
+                    return;
+                };
+                let mac = &self.macs[m];
+                if via_reset {
+                    let rest = mac.live.iter().filter(|ws| ws.key != key).map(|ws| ws.input());
+                    store.reset_rows(&mac.mac, rest.collect());
+                } else {
+                    store.remove_rows(&mac.mac, vec![key.clone()]);
+                }
+                if prepare_between {
+                    self.prepare(store);
+                }
+                let mac = &mut self.macs[m];
+                if let Some(ws) = mac.live.iter_mut().find(|ws| ws.key == key) {
+                    ws.shape = (ws.shape + 1) % 3;
+                    ws.rev += 1;
+                }
+                if via_reset {
+                    send_rows(store, mac);
+                } else if let Some(ws) = mac.live.iter().find(|ws| ws.key == key) {
+                    store.upsert_rows(&mac.mac, vec![ws.input()]);
+                    // An upsert lists an arriving row last; the daemon's
+                    // re-read puts it back in its place (values unchanged).
+                    send_rows(store, mac);
                 }
             }
             Step::NeedsYou { mac: m, at, on } => {
