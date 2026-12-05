@@ -114,9 +114,9 @@ import { subagentDisplayName, subagentTaskLabel } from "./subsessions";
 import { BackgroundTaskTail } from "./BackgroundTaskTail";
 import { TrayAgentDetail, TrayLineFold } from "./TrayLineDetail";
 import { StopButton } from "./SubagentGroup";
-import { ResumeControl, type ResumeActions } from "./ResumeControl";
-import { canResume } from "./resumeState";
-import { useResume } from "./useResume";
+import { ResumeButton, ResumeControl, ResumeNote, type ResumeActions } from "./ResumeControl";
+import { canResume, resumeVersion } from "./resumeState";
+import { useResumeRuns } from "./useResume";
 import { SubagentHarnessContext, ticking } from "./subagentGroupModel";
 import { Elapsed } from "./Elapsed";
 import { commandStatus, itemStart, trayItemKey, type TrayItem, SILENT_TURN_ICON } from "./runningTray";
@@ -154,7 +154,7 @@ import { deckOf, hatHeaderLook, hideOf } from "./hatHeader.experiment";
 import { type HatLineArm, hatLineLook } from "./hatLine.experiment";
 import { HatHeadDeck } from "./HatHeadDeck";
 import "./hatHeader.css";
-import { DoneMark, DoneCheck } from "./DoneMark";
+import { DoneCheck, DoneMark } from "./DoneMark";
 import { Spinner } from "../conversation/icons";
 import { crownGroups, formatCrownBadge } from "./crownModel";
 import "./crownHat.css";
@@ -281,6 +281,9 @@ export const SubagentTray = memo(function SubagentTray({
   const hatHeight = useHatHeight();
   // Lines expand in place (TrayLineDetail.tsx); a click never navigates.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  // The crown's stopped lines' Resume runs, by subagent id (useResume.ts): busy while acpmux has one,
+  // else the note a refusal leaves, which the line shows where its time was (ResumeControl.tsx).
+  const crownResumes = useResumeRuns();
   const toggleLine = useCallback(
     (key: string) =>
       setExpanded((current) => {
@@ -1299,10 +1302,24 @@ export const SubagentTray = memo(function SubagentTray({
       };
     }
     // A stopped subagent's Resume takes Stop's slot, as on the tray's lines (ResumeControl.tsx).
-    if (item.kind === "agent" && resume && canResume(item.agent, resume.retryCapabilities)) {
-      return { control: <CrownResume agent={item.agent} actions={resume} />, menuItem: undefined };
+    if (item.kind === "agent" && resume?.resumeAgent && canResume(item.agent, resume.retryCapabilities)) {
+      const { agent } = item;
+      const resumeAgent = resume.resumeAgent;
+      const version = resumeVersion(agent);
+      const busy = Boolean(crownResumes.shown(agent.id, version)?.busy);
+      return {
+        control: <ResumeButton busy={busy} onResume={() => crownResumes.run(agent, version, resumeAgent)} />,
+        menuItem: undefined,
+      };
     }
     return { control: undefined, menuItem: undefined };
+  }
+
+  /// A refused Resume's note (acpmux said why), shown in the line's time place until the row changes.
+  function crownResumeNote(item: TrayItem): ReactNode {
+    if (item.kind !== "agent") return undefined;
+    const key = crownResumes.shown(item.agent.id, resumeVersion(item.agent))?.key;
+    return key ? <ResumeNote note={key} /> : undefined;
   }
 
   function crownStateGlyph(status: SubagentStatus, stopControl: ReactNode): ReactNode {
@@ -1402,6 +1419,7 @@ export const SubagentTray = memo(function SubagentTray({
       const isActive = status === "running" || status === "idle";
       const isQuietDone = status === "done" || status === "stopped";
       const time = crownItemTime(single);
+      const note = crownResumeNote(single);
       const { control: stopControl, menuItem } = crownStopFor(single);
       const onDirect = openCrownItem(single);
       const stateWord =
@@ -1439,7 +1457,7 @@ export const SubagentTray = memo(function SubagentTray({
               {/* The spinner is aria-hidden: a running or idle one says its state to a screen reader here. */}
               {isActive && <span className="acpmux-agent-line__sr">{stateWord}</span>}
             </span>
-            {time !== undefined && <span className="acpmux-crown__time">{time}</span>}
+            {(note || time !== undefined) && <span className="acpmux-crown__time">{note ?? time}</span>}
           </Button>
           {crownStateGlyph(status, stopControl)}
           {renderCrownTools()}
@@ -1519,6 +1537,7 @@ export const SubagentTray = memo(function SubagentTray({
     const isQuietDone = status === "done" || status === "stopped";
     const isActionableState = status === "waiting" || status === "failed" || status === "stopped";
     const time = crownItemTime(item);
+    const note = crownResumeNote(item);
     const onDirect = openCrownItem(item);
     const { control: stopControl, menuItem } = crownStopFor(item);
     const stateWord =
@@ -1549,7 +1568,9 @@ export const SubagentTray = memo(function SubagentTray({
             )}
           </span>
           {!isActionableState && <span className="acpmux-agent-line__sr">{stateWord}</span>}
-          {time !== undefined && <span className="acpmux-crown__time acpmux-agent-line__time">{time}</span>}
+          {(note || time !== undefined) && (
+            <span className="acpmux-crown__time acpmux-agent-line__time">{note ?? time}</span>
+          )}
         </Button>
         {crownStateGlyph(status, stopControl)}
         <span className="acpmux-crown__nav-arrow" aria-hidden="true">
@@ -2305,9 +2326,3 @@ const SESSION_STATUS: Record<StartedSession["state"], SubagentStatus> = {
   failed: "failed",
   idle: "done",
 };
-
-/// A crown line's Resume (useResume.ts): just the button, in Stop's 24px slot; the state word says the rest.
-function CrownResume({ agent, actions }: { agent: Subagent; actions: ResumeActions }) {
-  const { button } = useResume(agent, actions);
-  return button ?? null;
-}
