@@ -269,7 +269,11 @@ impl MachineCallGate for ConfiguredGate {
         // With direct sends on here, a circuit opens without the control grant: its one
         // request that needs none is a direct send (`MESH_SEND`), which checks the switch and
         // the book again itself. Every other request still needs the grant, read below.
-        if !crate::server::mesh_direct::switch_on(&hub).await {
+        // A read grant for the asking machine opens a circuit too: its reads are checked
+        // against the grant per request below. Read first, so it records no needless ask.
+        if !crate::machine_files::read_granted_any(from)
+            && !crate::server::mesh_direct::switch_on(&hub).await
+        {
             granted(host.clone()).await?;
         }
         let (near, far) = tokio::io::duplex(PIPE_BYTES);
@@ -284,6 +288,10 @@ impl MachineCallGate for ConfiguredGate {
                 if method == MESH_SEND {
                     let hub = weak.upgrade().ok_or_else(|| refused("service.off", "stopping"))?;
                     return crate::server::mesh_direct::run_from(&hub, &from, &params).await;
+                }
+                // A read a read grant covers runs under that grant alone (`machine_read_grant.rs`).
+                if method == FILES_CALL && crate::machine_files::read_grant_covers(&from, &params) {
+                    return crate::machine_files::run_read_granted(&from, &params).await;
                 }
                 // The grant is read again for every request, so one taken back stops a circuit
                 // that was opened while it held.
