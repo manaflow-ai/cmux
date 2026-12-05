@@ -212,8 +212,7 @@ extension AgentTabGroups {
     /// A page's new tab (a link or pop-up tab) of a tab in its agent's group joins that group (``joiningOpener(_:of:daemon:ledger:track:)``).
     static func joiningOpener(_ child: SurfaceID, of opener: TabModel, services: AppServices) {
         guard services.settings?.snapshot.agentTabGroups ?? AgentTabGroupsSetting.fallback, let pane = services.locateTab(model: opener)?.1 else { return }
-        let registry = services.registry
-        let ledger = services.cache.agentMarks.agentTabGroups
+        let registry = services.registry, ledger = services.cache.agentMarks.agentTabGroups
         if let work = joiningOpener(child, of: opener, daemon: services.daemon(for: pane), ledger: ledger, track: { registry.track($0) }) { registry.track(work) }
     }
 }
