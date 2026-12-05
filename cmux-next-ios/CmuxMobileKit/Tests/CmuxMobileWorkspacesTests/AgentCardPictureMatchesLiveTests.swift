@@ -363,7 +363,8 @@ import UIKit
                                                  topInset: Self.topInset, bottomInset: Self.bottomInset, scale: scale, layoutScale: screen)
             try #require(key.isDrawable)
             let picture = try #require(AgentCardRasterizer.render(feed, key))
-            try #require(picture.size == Self.page, "picture \(picture.size)")
+            // Whole pixels: at a card's scale the page's height rounds up by under a pixel.
+            try #require(picture.size.width == Self.page.width && abs(picture.size.height - Self.page.height) * scale < 1, "picture \(picture.size)")
 
             let label = resolution == "screen" ? name : "\(name)-card"
             if let png = liveImage.pngData() { Attachment.record(png, named: "\(label)-live.png") }
