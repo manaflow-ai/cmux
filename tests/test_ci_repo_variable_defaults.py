@@ -144,8 +144,8 @@ def default_chain_reaches_literal(text: str, end: int) -> bool:
     while True:
         chained = re.match(r"\s*\|\|\s*vars\.[A-Z0-9_]+", rest)
         if chained is None:
-            return re.match(r"\s*\|\|\s*(?:'[^']+'|fromJSON\('\[\s*\"[^\"']+\"(?:\s*,\s*\"[^\"']+\")*\s*\]'\))",
-                            rest) is not None
+            return re.match(r"\s*\|\|\s*(?:'[^']+'|fromjson\('\[\s*\"[^\"']+\"(?:\s*,\s*\"[^\"']+\")*\s*\]'\))",
+                            rest, re.I) is not None
         rest = rest[chained.end():]
 
 

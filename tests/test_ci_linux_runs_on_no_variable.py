@@ -32,9 +32,10 @@ MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
 LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs|github)\.)", re.I)
+# The tail may name the pool as one label or as a literal label list led by it (the Docker jobs' cmux-has-netem, #73705).
 OVERFLOW_SWITCH = re.compile(
-    r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'cmux-linux'|fromJSON\('\[\"cmux-linux\",\"cmux-has-netem\"\]'\))\s*}}\s*$"
-)
+    r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'cmux-linux'|fromjson\('\[\s*\"cmux-linux\"(?:\s*,\s*\"[^\"']+\")*\s*\]'\))"
+    r"\s*}}\s*$", re.I)
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
@@ -170,6 +171,9 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.LINUX_RUNNER || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        for tail in ("fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}", "fromJSON('[\"cmux-linux\", \"cmux-has-netem\"]') }}"):
+            self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || " + tail)))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || fromJSON('[\"blacksmith-4vcpu\"]') }}")))
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
         # The scan reads real workflows: at REMAINING == {} it must still see Linux runs-on lines to judge.
