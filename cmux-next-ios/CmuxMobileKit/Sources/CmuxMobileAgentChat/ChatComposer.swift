@@ -454,13 +454,16 @@ struct ChatComposer: View {
             if store.currentModelID != nil || !store.models.isEmpty { modelSubmenu }
             if !store.modes.isEmpty { modeSubmenu }
             if let effort = store.effortOption, !effort.options.isEmpty { effortSubmenu(effort) }
-            otherAgentsSection
+            // Above the other agents: with the keyboard up the menu is short, and below a list of
+            // three agents Fork Conversation… sat under the fold on an iPhone 16e (2026-12-05).
+            // The agent list scrolls; the action a person reaches for does not.
             if let fork {
                 Section {
                     Button("Fork Conversation…", systemImage: "arrow.triangle.branch") { fork() }
                         .accessibilityIdentifier("agentChat.composer.fork")
                 }
             }
+            otherAgentsSection
         } label: {
             // Model and effort when they fit; at large text sizes the model alone.
             ViewThatFits(in: .horizontal) {
