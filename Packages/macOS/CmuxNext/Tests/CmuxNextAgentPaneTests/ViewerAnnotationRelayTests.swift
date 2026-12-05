@@ -55,6 +55,33 @@ struct ViewerAnnotationRelayTests {
         #expect(ViewerAnnotationRelay.checkedId(of: ["op": "remove"], scope: .file(path: "/r.md")) == nil)
     }
 
+    /// A file no live chat opened still takes "Add to chat": the put and a comment are kept by the
+    /// viewer (taken, so its comment editor stays open), and the send goes to the unowned path (Chief's
+    /// quote) with its comment.
+    @Test func withNoChatTheViewerKeepsItAndTheSendGoesToTheUnownedPath() {
+        var sent: [JSONValue] = []
+        let relay = ViewerAnnotationRelay(chat: { _ in nil }, unowned: { sent.append($0); return true })
+        let scope = ViewerAnnotationScope.file(path: "/r.md")
+        #expect(relay.annotate(put(path: "/r.md"), scope: scope, owner: .opener(path: "/r.md")))
+        #expect(relay.annotate(put(path: "/r.md"), scope: scope, owner: nil))
+        #expect(relay.annotate(["op": "remove", "id": "a1"], scope: scope, owner: nil))
+        #expect(sent.isEmpty)
+        var send = put(path: "/r.md", op: "send")
+        if case .object(var change) = send, case .object(var annotation)? = change["annotation"] {
+            annotation["annotation"] = "tighten this"
+            change["annotation"] = .object(annotation)
+            send = .object(change)
+        }
+        #expect(relay.annotate(send, scope: scope, owner: nil))
+        #expect(sent.count == 1 && sent.first?["annotation"] == "tighten this" && sent.first?["text"] == "words")
+    }
+
+    /// Without an unowned path, a send no chat can take is refused, so the viewer keeps it.
+    @Test func withNoChatAndNoUnownedPathASendIsRefused() {
+        let relay = ViewerAnnotationRelay { _ in nil }
+        #expect(!relay.annotate(put(path: "/r.md", op: "send"), scope: .file(path: "/r.md"), owner: nil))
+    }
+
     /// A viewer gets its file's list when it subscribes and after each chat report; another file's
     /// viewer gets nothing.
     @Test func aChatReportReachesTheViewersOfItsFile() {
