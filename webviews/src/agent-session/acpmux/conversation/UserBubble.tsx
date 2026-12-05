@@ -28,13 +28,13 @@ import {
   memo,
   useCallback,
   useContext,
-  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  useEffect,
 } from "react";
 import type { AcpmuxRow, PromptContentPart, PromptImage } from "../model";
 import { useT } from "../i18n";
@@ -66,7 +66,6 @@ import { forkWithFeedback, ROW_ICON } from "./messageActionsModel";
 import { TurnActionsContext, type QueuedActions } from "./turnActions";
 import { pickedSkillsOf, withSkillDollars, withoutSkillDollars, type SkillCatalog } from "../slashCommands";
 import { SkillWordsContext } from "./skillWords";
-import { tourBubbleText } from "../repoTour/tourModel";
 import { SentVideoTile } from "./SentVideoTile";
 import { sentVideoFor, sentVideoOf, sentVideosOf, withoutRepeatedVideos, type SentVideo } from "./sentVideos";
 import { recordedFiles, isImageOriginal, linkedImagePath, sentImageSize, withoutFileNotes } from "./userBubbleModel";
@@ -100,10 +99,8 @@ export function UserBubble({
   );
   // Read before the frames go: a video's note and first frame are its tile (sentVideos.ts).
   const videos = useMemo(() => sentVideosOf(given), [given]);
-  // A repo tour's prompt reads as its first line; the rest is agent instructions (repoTour/).
   const text = useMemo(
     () =>
-      tourBubbleText(givenText) ??
       withoutSkillDollars(
         withoutAttachedFileNotes(
           withoutFramesNotes(

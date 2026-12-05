@@ -259,6 +259,7 @@ key = "cmux.acpmux.recentSlashCommands"
 
 [[storage_key]]
 key = "cmux.acpmux.repoTour.dismissed.v1"
+retired = "the repo tour offer was removed (Lawrence, 2026-12-04); a folder's Not now on it no longer matters"
 
 [[storage_key]]
 key = "cmux.acpmux.resolvedAliases"

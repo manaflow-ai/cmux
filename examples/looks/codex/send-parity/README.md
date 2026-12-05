@@ -46,7 +46,6 @@ lives here as an opt-in New Tab page (`customize/`, a `cmux.newtab/1` app), not 
 | The project name drawn as a dotted underline in the sentence, caret-less | `Menu` draws as the host's menu button; the scene has no inline text control |
 | The project chooser's full list (projects with no chat yet, New project, No folder, remote browse) | No op lists projects; the list is the folders of `chat.list` |
 | Answering an ask in place, Ready for review (a chat's pull request title) | `chat.list` gives `state` and pull request ids, no ask body or title; rows only open the chat |
-| The repo tour offer under the line | No op for it |
 
 ## What the reference does on send
 
