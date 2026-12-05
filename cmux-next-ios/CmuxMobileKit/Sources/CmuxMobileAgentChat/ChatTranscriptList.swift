@@ -1312,8 +1312,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 if rows[row.id] != row {
                     let isNew = rows[row.id] == nil
                     if !isNew { changed.append(row.id) }
-                    revisions.bump(row.id)
-                    rows[row.id] = row
+                    // On the lookup itself: through this list's `rows` and `revisions` (a get and a
+                    // set) each write copied the whole dictionary, once per row of a page that came
+                    // back from disk: 1 s of a 20,000 pt/s fling through 600 turns (the scroll bench).
+                    lookup.revisions.bump(row.id)
+                    lookup.rows[row.id] = row
                     if loaded, isNew, !store.isReplayed(Self.storeID(row)) { fadeIn.insert(row.id) }
                     if loaded, row.turnID == runningTurn, lookup.eligible(row), !streamsOffScreen(row) {
                         lookup.layouts.makeNow(row, revision: revisions[row.id] ?? 0, expanded: lookup.expanded(row.id))
