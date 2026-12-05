@@ -257,7 +257,7 @@ import { AskTracker, pendingReader, SIDE_SESSION_METHOD } from "./needsYou/asks"
 import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
-import { cloudV2Meta } from "./cloudV2";
+import { cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
@@ -17030,6 +17030,34 @@ export class AcpmuxDirectClient {
     if (!sessionId) return undefined;
     return this.request("session/set_config_option", { sessionId, configId, value });
   }
+  /// The bridge's latest word of the drawn Cloud v2 chat (its machine, terminal and browser), read from the chat's
+  /// journal: a chat opened from the list, or in a second pane, heard none of the bridge's live updates, and its
+  /// Terminal and Browser said "not connected" for a machine that was up. Kept on the summary; needs no gesture.
+  async cloudV2Recall(): Promise<CloudV2Meta | undefined> {
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return undefined;
+    const page = await this.typed("_acpmux/events", {
+      sessionId,
+      beforeSeq: Number.MAX_SAFE_INTEGER,
+      limit: 8,
+      kinds: [SESSION_INFO_KIND],
+    });
+    let latest: CloudV2Meta | undefined;
+    let at = -1;
+    for (const event of records(page?.events)) {
+      const meta = cloudV2Meta(sessionUpdate(event)?._meta);
+      const seq = typeof event.seq === "number" ? event.seq : 0;
+      if (meta && seq >= at) {
+        latest = meta;
+        at = seq;
+      }
+    }
+    if (latest && this.summary && this.actingSessionId === sessionId) {
+      this.summary = { ...this.summary, cloudV2: { ...this.summary.cloudV2, ...latest } };
+      this.emit();
+    }
+    return latest;
+  }
   /// What Cloud v2's bridge tells a chat in no folder unasked (cloudV2GitHub.ts: the repository picker): a session
   /// of `harness` nobody sees is started, each `_meta` of its `session_info_update`s goes to `heard` until it
   /// answers true or `waitMs` is over, and the session is ended. Read from the journal: needs no gesture.
@@ -17052,6 +17080,31 @@ export class AcpmuxDirectClient {
     } finally {
       this.discard(sessionId);
     }
+  }
+  /// Whether Cloud let chat `sessionId`'s start in (cloudV2.ts `cloudV2Admission`): the bridge says so on the chat
+  /// as soon as it asked Cloud's plan gates, before anything else of the start. The refusal, or undefined once it
+  /// is let in, the chat has gone, or `waitMs` is over (the chat then says what happened, as before). Read from
+  /// the journal: needs no gesture.
+  async cloudV2Admitted(sessionId: string, waitMs = 8000): Promise<CloudV2Refusal | undefined> {
+    for (const end = Date.now() + waitMs; Date.now() < end && !this.closed;) {
+      const page = await this.typed("_acpmux/events", {
+        sessionId,
+        beforeSeq: Number.MAX_SAFE_INTEGER,
+        limit: 8,
+        kinds: [SESSION_INFO_KIND],
+      }).catch(() => null);
+      if (page === null) return undefined;
+      // Newest first: a refusal stands until the chat's next prompt, so the latest word is the answer.
+      const said = records(page?.events)
+        .map((event) => ({ seq: Number(event.seq) || 0, meta: cloudV2Meta(sessionUpdate(event)?._meta) }))
+        .sort((left, right) => right.seq - left.seq)
+        .map((entry) => cloudV2Admission(entry.meta))
+        .find((entry) => entry !== undefined);
+      if (said === true) return undefined;
+      if (said) return said;
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+    return undefined;
   }
   /// Asks Cloud v2's bridge with no chat on screen (cloudV2GitHub.ts: the repository picker): a session of
   /// `harness` nobody sees, the one option, the bridge's whole answer, and the session ended. The ticket is taken

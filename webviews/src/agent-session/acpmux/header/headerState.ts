@@ -301,7 +301,11 @@ export function setHeaderState(value: unknown, view: string | null = null): void
   appPlaces.set(view, { place: appNext.place, moveTargets: appNext.moveTargets });
   const { place: _place, ...unplaced } = appNext;
   const shown = shownPlace(view, appNext);
-  const next: HeaderState = { ...unplaced, ...(shown.place ? { place: shown.place } : {}), moveTargets: shown.moveTargets };
+  const next: HeaderState = {
+    ...unplaced,
+    ...(shown.place ? { place: shown.place } : {}),
+    moveTargets: shown.moveTargets,
+  };
   if (JSON.stringify(next) === JSON.stringify(current)) return;
   // The App's own reply or push (version 1 and up) is what the next page load starts from.
   if (version > 0) saveLook(next);
