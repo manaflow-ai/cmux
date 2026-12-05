@@ -26,6 +26,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -145,7 +146,9 @@ def seed(daemon):
     ids, groups = {}, {}
     names = list(SEED_LOOSE) + [n for _, _, _, members in SEED_GROUPS for n in members]
     for name in names:
-        made = daemon.op("workspace.create", {"name": name}, mutate=True) or {}
+        # A workspace as a person makes one (the CLI's default): the daemon refuses a create that names no
+        # initial content ("validation.invalid: initial_content required").
+        made = daemon.op("workspace.create", {"name": name, "initial_content": "terminal"}, mutate=True) or {}
         ws = (made.get("value") or made).get("workspace_id")
         if not ws:
             raise LegError(f"workspace.create {name}: no workspace_id in {json.dumps(made)[:200]}")
@@ -207,24 +210,49 @@ def mac_order(daemon, ids, groups, local):
     return out, section, top
 
 
+def axe_on_path():
+    """Puts AXe on PATH (scripts/install-axe-ci.sh: the pinned, checksummed archive, signed ad hoc), the way the
+    scanner capture's runner jobs do. A fleet host need not have it installed: aws-m4pro-8 had none (step
+    fd96cfc7, 2026-12-04), and every `axe` call then raised FileNotFoundError before the first check."""
+    if shutil.which("axe"):
+        return
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install-axe-ci.sh")
+    done = subprocess.run(["bash", script], capture_output=True, text=True, timeout=300)
+    home = done.stdout.strip().splitlines()[-1] if done.returncode == 0 and done.stdout.strip() else ""
+    if not home or not os.path.exists(os.path.join(home, "axe")):
+        raise LegError(f"AXe could not be installed (install-axe-ci.sh exit {done.returncode}: "
+                       f"{(done.stderr or done.stdout).strip()[-200:]})")
+    os.environ["PATH"] = home + os.pathsep + os.environ.get("PATH", "")
+
+
 class Phone:
     """The paired phone, driven with AXe."""
 
     def __init__(self, simctl, udid, bundle_id, phone_env, phone_log):
         self.simctl, self.udid, self.bundle_id, self.env, self.log = simctl, udid, bundle_id, phone_env, phone_log
+        # Each seeded group's name by its id: a header the tree gives no identifier is found by its name.
+        self.group_names = {}
+        # The last tree read (`nodes`), kept for the failure's evidence.
+        self.last_raw = ""
 
     def launch(self, appearance="light"):
+        """Relaunches the app on Workspaces. `-cmuxMobile.setupComplete YES` pins setup as done (the UI tests'
+        argument): the sign-in made the account's preferences live, which hold no setup flag yet, so a plain
+        relaunch opened setup's first page and the list never showed (step 510d75d6, 2026-12-04)."""
         since = time.monotonic()
         subprocess.run(self.simctl + ["terminate", self.udid, self.bundle_id], capture_output=True)
         subprocess.run(self.simctl + ["launch", self.udid, self.bundle_id, "-cmux-mobile-no-restore",
+                                      "-cmuxMobile.setupComplete", "YES",
                                       "-cmux-mobile-tab", "workspaces", "-cmuxMobile.settings.appearance", appearance],
                        env=self.env, check=True, capture_output=True)
         self.log.wait_at(re.compile(r"live data on"), 60, since=since)
 
     def nodes(self):
         try:
-            raw = subprocess.run(["axe", "describe-ui", "--udid", self.udid], capture_output=True, text=True,
-                                 timeout=60).stdout or "[]"
+            done = subprocess.run(["axe", "describe-ui", "--udid", self.udid], capture_output=True, text=True, timeout=60)
+            raw = done.stdout or "[]"
+            # AXe's own words when it printed no tree (exit status and stderr), for the failure's evidence.
+            self.last_raw = done.stdout or json.dumps({"axe_exit": done.returncode, "stderr": done.stderr[-2000:]})
             tree = json.loads(raw)
         except (ValueError, subprocess.TimeoutExpired):
             return []
@@ -241,8 +269,24 @@ class Phone:
         return f.get("x", 0), f.get("y", 0), f.get("width", 0), f.get("height", 0)
 
     def header(self, gid, nodes=None):
-        return next((n for n in (nodes or self.nodes()) if n.get("AXUniqueId") == f"workspace.group.{gid}"
-                     and self.frame(n)[3] > 0), None)
+        """A group's header on screen: by its identifier (`workspace.group.<id>`), else by its name, which no
+        seeded row's name starts with (the tree of a hosted SwiftUI cell need not carry the identifier)."""
+        nodes = nodes or self.nodes()
+        found = next((n for n in nodes if n.get("AXUniqueId") == f"workspace.group.{gid}" and self.frame(n)[3] > 0), None)
+        name = self.group_names.get(gid)
+        if found or not name:
+            return found
+        return next((n for n in nodes if self.frame(n)[3] > 0 and Phone.named(n.get("AXLabel") or "", name)), None)
+
+    @staticmethod
+    def named(label, name):
+        return label == name or label.startswith(name + ",") or label.startswith(name + " ")
+
+    def summary(self, nodes):
+        """What the tree held, for a failure: its node count and the labelled or identified nodes on screen."""
+        seen = [f"{n.get('AXUniqueId') or '-'}:{(n.get('AXLabel') or '')[:40]}" for n in nodes
+                if (n.get("AXUniqueId") or n.get("AXLabel")) and self.frame(n)[3] > 0]
+        return f"{len(nodes)} nodes; " + " | ".join(seen[:40])
 
     def rows(self, names, nodes=None):
         """The seeded rows on screen, by name."""
@@ -250,7 +294,7 @@ class Phone:
         for n in nodes or self.nodes():
             label = n.get("AXLabel") or ""
             for name in names:
-                if (label == name or label.startswith(name + ",") or label.startswith(name + " ")) and self.frame(n)[3] > 0:
+                if Phone.named(label, name) and self.frame(n)[3] > 0:
                     found.setdefault(name, n)
         return found
 
@@ -319,6 +363,7 @@ def side_by_side_tool(work):
 
 def mac_order_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, tag, mac_app, sock, home, screens, out,
                   work, note):
+    axe_on_path()
     phone = Phone(simctl, udid, bundle_id, phone_env, phone_log)
     record = {"captures": [], "checks": {}}
     sbs = side_by_side_tool(work)
@@ -375,10 +420,16 @@ def mac_order_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, tag, ma
         ship, docs = groups["Ship"], groups["Docs"]
         ship_rows, docs_rows = SEED_GROUPS[0][3], SEED_GROUPS[1][3]
 
+        phone.group_names = {gid: name for name, gid in groups.items()}
         phone.launch("light")
         listed = phone.wait(lambda n: phone.header(ship, n) and phone.header(docs, n) and phone.rows(SEED_LOOSE, n), 60)
         if not listed:
-            raise LegError("the phone never listed the seeded groups and rows in 60 s")
+            # The tree the leg read last, as evidence: what the phone's accessibility said it showed.
+            with open(os.path.join(out, "mac-order-fail-ax.json"), "w") as f:
+                f.write(phone.last_raw)
+            nodes = phone.nodes()
+            raise LegError("the phone never listed the seeded groups and rows in 60 s (mac-order-fail-ax.json: "
+                           f"{phone.summary(nodes)})")
         time.sleep(1.5)
         capture("seed", ids, groups, daemon, local)
 
