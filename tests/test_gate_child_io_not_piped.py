@@ -8,14 +8,19 @@ child blocks in its write of output that nobody reads yet, and the timeout never
 hook's own time limit then lets a push go on with no verdict. That pipe size cannot be set from a test, and on a
 healthy machine subprocess.run's selector loop never deadlocks, so this test checks the property that prevents the
 hang at each call: a stand-in for the child, first on PATH, refuses (exit 97) when any of its fds 0, 1 or 2 is a
-pipe, and otherwise answers as the real tool would.
+pipe, and otherwise answers as the real tool would. The fast tier's worker gets the pushed refs on stdin; its
+stand-in (the supervisor's sys.executable) reports whether that stdin is a pipe.
 
   python3 tests/test_gate_child_io_not_piped.py
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -26,6 +31,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / "scripts/ci/generated_files_guard.py"
 GATE = ROOT / "scripts/cmux-next/prepush-gate.py"
+FAST_TIER = ROOT / "scripts/cmux-next/prepush_fast_tier.py"
 sys.path.insert(0, str(ROOT / "tests"))
 import git_fixture_env  # noqa: E402
 from real_git import real_git  # noqa: E402
@@ -50,6 +56,14 @@ elif name == "ruby":
 elif name == "actionlint":
     print(sys.argv[-2] + ":3:1: a problem [syntax-check]")
     sys.exit(1)
+"""
+# A stand-in for the fast tier's worker (the supervisor starts it as `sys.executable -I prepush_fast_tier.py --worker`):
+# it says whether its stdin is a pipe and what refs it read, in the JSON the supervisor folds into its receipt.
+WORKER_STANDIN = """
+import json, os, stat, sys
+fifo = stat.S_ISFIFO(os.fstat(0).st_mode)
+print(json.dumps({"checks": [{"name": "stdin", "status": "failed" if fifo else "passed", "detail": ""}],
+                  "stdin_fifo": fifo, "stdin_refs": sys.stdin.read()}))
 """
 # Larger than one 512-byte pipe on both sides: 40 lines of 100 bytes.
 BIG = "".join(f"{i:04d} " + "x" * 94 + "\n" for i in range(40))
@@ -119,6 +133,29 @@ class GateChildIoNotPipedTest(unittest.TestCase):
     def test_gate_actionlint_syntax(self):
         found = self.gate.actionlint_syntax(str(self.bin_dir / "actionlint"), ".github/workflows/x.yml", BIG)
         self.assertEqual(found, {"3:1: a problem [syntax-check]"})
+
+    def test_fast_tier_worker_refs(self):
+        tier = load("prepush_fast_tier_io", FAST_TIER)
+        worker = self.bin_dir / "worker-python"
+        worker.write_text(f"#!{sys.executable} -I\n{WORKER_STANDIN}")
+        worker.chmod(0o755)
+        sha = "1" * 40
+        refs = "".join(f"refs/heads/topic-{i}-{'x' * 60} {sha} refs/heads/topic-{i}-{'x' * 60} {'0' * 40}\n"
+                       for i in range(5))
+        self.assertGreater(len(refs.encode()), 512)
+        os.environ.pop("CMUX_FAST_TIER_DISABLED", None)  # restored with the rest of os.environ (setUp)
+        handlers = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        printed = io.StringIO()
+        try:
+            with mock.patch.object(sys, "executable", str(worker)), mock.patch.object(sys, "stdin", io.StringIO(refs)), \
+                    contextlib.redirect_stdout(printed):
+                tier.main(["--repo", str(self.repo), "--remote", "origin"])
+        finally:
+            for signum, handler in handlers.items():
+                signal.signal(signum, handler)
+        receipt = json.loads(printed.getvalue().strip().splitlines()[-1])
+        self.assertIs(receipt.get("stdin_fifo"), False, receipt)
+        self.assertEqual(receipt.get("stdin_refs"), refs)
 
 
 if __name__ == "__main__":
