@@ -26,7 +26,7 @@ public enum AgentTabGroups {
     }
 
     /// One agent's group in one pane of one machine: two machines can both have `pane:1` and terminal `1`.
-    fileprivate struct Slot: Hashable {
+    fileprivate nonisolated struct Slot: Hashable {
         let machine: String
         let owner: String
         let pane: String
