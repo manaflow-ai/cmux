@@ -40,8 +40,6 @@ async function onClient(client: LiveClient, msg: Ext, ctx: FeatureCtx) {
 
 export const termFeature: Feature = {
   name: "term",
-  // Bun only: the relay keeps each open stream (channel map, flow-control counters) in memory.
-  runtimes: ["bun"],
   binNs: TERM_NS,
   routes(ctx): Routes {
     const call = async (id: string, p: Principal | null, type: string, body?: unknown) => {

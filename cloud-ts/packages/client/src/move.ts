@@ -101,18 +101,20 @@ export type BringBackResult = {
 };
 
 export function blobs(client: CloudClient): BlobIO {
-  const f = client.o.fetch ?? fetch;
-  const auth: Record<string, string> = client.o.token ? { authorization: `Bearer ${client.o.token}` } : {};
+  // As every other call goes (`client.raw`): with the team and the build space beside the token. Sent with the
+  // token alone, a chunk was refused (401) by a backend that tells a dev build's account by its build space,
+  // and no folder was ever copied there.
+  const sent = (what: string, r: Promise<Response>) =>
+    r.catch((e) => {
+      throw e instanceof CloudError ? new CloudError(e.status, `chunk ${what} failed (${e.status}${e.message ? `: ${e.message}` : ""})`, e.noRoute, e.refusal) : e;
+    });
   return {
     missing: (shas) => client.call<{ missing: string[] }>("POST", "/v1/move/blobs/missing", { shas }).then((r) => r.missing),
     async put(sha, data) {
-      const r = await f(`${client.o.baseUrl}/v1/move/blobs/${sha}`, { method: "PUT", headers: auth, body: data as unknown as BodyInit });
-      if (!r.ok) throw new CloudError(r.status, `chunk upload failed (${r.status})`);
+      await sent("upload", client.raw("PUT", `/v1/move/blobs/${sha}`, data));
     },
     async get(sha) {
-      const r = await f(`${client.o.baseUrl}/v1/move/blobs/${sha}`, { headers: auth });
-      if (!r.ok) throw new CloudError(r.status, `chunk download failed (${r.status})`);
-      return new Uint8Array(await r.arrayBuffer());
+      return new Uint8Array(await (await sent("download", client.raw("GET", `/v1/move/blobs/${sha}`))).arrayBuffer());
     },
   };
 }
