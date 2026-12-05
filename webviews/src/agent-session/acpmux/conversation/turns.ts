@@ -987,7 +987,7 @@ export function turnViewFrom(
   while (settleFrom > 0 && (!nextSteps[settleFrom - 1]!.settled || nextSteps[settleFrom - 1]!.outOfOrder))
     settleFrom -= 1;
   reusedRows = Math.min(reusedRows, settleNextSteps(out, nextSteps, settleFrom));
-  markLater(nextSteps, rows, starts, ends);
+  markLater(nextSteps, out, rows, starts, ends);
   reusedRows = Math.min(reusedRows, markFailureHarnesses(out, failures, harnessSwitches));
   reusedRows = Math.min(reusedRows, markRecovered(out, failures, lastCompleted));
   // Drawn rows start with `previous.rows`' first `reusedRows`, except the two the reused boundary put
@@ -1150,10 +1150,13 @@ type NextStepAt = {
 /// prompt went after the card inside its own turn, steered in (a hidden bookkeeping notice aside) or
 /// not sent yet. Read from the turns,
 /// not the drawn rows: another agent's message steered into the asking turn draws no prompt row after
-/// the card, and the question then waited nowhere above the composer (cmux#38964 review). Only the
-/// newest card is read (`waitingAsks`).
+/// the card, and the question then waited nowhere above the composer (cmux#38964 review). A prompt
+/// inside the card's own turn counts only when its turn drew something under the card: a wrap-up card
+/// is drawn under the turn's last reply, so it is still the chat's last row and pinning it would show
+/// the question twice (cmux#38964). Only the newest card is read (`waitingAsks`).
 function markLater(
   cards: NextStepAt[],
+  out: readonly AcpmuxRow[],
   rows: readonly AcpmuxRow[],
   starts: readonly number[],
   ends: TurnView["ends"],
@@ -1166,9 +1169,13 @@ function markLater(
   // A card drawn under a later reply, or after the turn's last row, carries that row's time, not when
   // the agent asked: a message steered in after a wrap-up call, then answered, came before the card.
   const asked = askedAt.get(card.row) ?? card.row.at;
-  let later = card.turn < lastTurn && drawn > (ends[card.turn]?.count ?? drawn);
+  const turnEnd = ends[card.turn]?.count ?? drawn;
+  let later = card.turn < lastTurn && drawn > turnEnd;
+  // The turn's summary and a running turn's live line are not drawn under the card: a running turn's
+  // wrap-up card goes over its live line, still the last thing the turn drew.
+  const under = out.slice(card.at + 1, turnEnd).some((row) => row.kind !== "turnSummary" && row.kind !== THINKING);
   // ends: `at` rises by one each pass, to rows.length
-  for (let at = starts[card.turn]! + 1; at < rows.length && !later; at += 1) {
+  for (let at = starts[card.turn]! + 1; at < rows.length && !later && under; at += 1) {
     const row = rows[at]!;
     later =
       row.kind === "user" &&

@@ -105,9 +105,9 @@ describe("a waiting question pins above the composer once any prompt follows it"
     expect(surfaces(rows)).toEqual({ hat: [], pinned: [QUESTION] });
   });
 
-  // A wrap-up card drawn under the turn's last reply takes that reply's time, though the agent asked
-  // at the wrap-up call: the steered message between the two still came after the question.
-  test("another agent's message steered in after a wrap-up call, then answered: pinned, while it runs and after", () => {
+  // A wrap-up card is drawn under the turn's last reply (over the live line while it runs): the chat's
+  // last row, so pinning it would show the question twice (cmux#38964's report).
+  test("another agent's message steered in after a wrap-up call, then answered: the card is the last row, not pinned", () => {
     const wrapUp = () =>
       line("w1", "activity", {
         items: [
@@ -130,11 +130,11 @@ describe("a waiting question pins above the composer once any prompt follows it"
       { ...peer("m1", "Pushed abc123; CI is running."), steer: "landed" } as AcpmuxRow,
       line("a2", "assistant", { text: "Noted, CI is running." }),
     ];
-    expect(surfaces(rows, true)).toEqual({ hat: [], pinned: [QUESTION] });
-    expect(surfaces([...rows, line("s1", "turnSummary", { status: "completed" })])).toEqual({
-      hat: [],
-      pinned: [QUESTION],
-    });
+    expect(surfaces(rows, true)).toEqual({ hat: [], pinned: [] });
+    const ended = [...rows, line("s1", "turnSummary", { status: "completed" })];
+    const drawn = turnViewFrom(ended, new Set()).rows.filter((row) => row.kind !== "turnSummary");
+    expect(drawn.at(-1)?.nextStep?.ask.question).toBe(QUESTION);
+    expect(surfaces(ended)).toEqual({ hat: [], pinned: [] });
   });
 
   // An activity row's time is when its first item started: a message steered in after a Bash call

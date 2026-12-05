@@ -52,21 +52,13 @@ const codeModeTurn = chat([
   summary(4, { status: "completed", durationMs: 9_000, toolCount: 1 }),
 ]);
 
-// Another agent's message steered into the turn after its wrap-up call, and the agent answered it
-// (#38964): the question still waits on the person, pinned above the composer under "Needs your
-// input", with its Dismiss. Before, it waited nowhere above the composer.
-const steeredAfterWrapUp = chat([
+// The agent's reply asked, then another agent's message was steered into the same turn and the agent
+// answered it under the card (#38964): the question still waits on the person, pinned above the
+// composer under "Needs your input", with its Dismiss. Before, it waited nowhere above the composer.
+const steeredAfterAsk = chat([
   user("Why does capture stop on lock?", 6),
-  activity(
-    [
-      tool("mcp__acpmux__wrap_up", "other", "completed", {
-        inputSummary: JSON.stringify({
-          recap: "The lock screen pauses the capture session, not acpmux.",
-          ask: "Do you mean computer use, still working while the Mac is locked?",
-          actions: ["Yes, computer use", "No, the capture"],
-        }),
-      }),
-    ],
+  assistant(
+    "The lock screen pauses the capture session, not acpmux.\n\n[taste] Do you mean computer use, still working while the Mac is locked?\n- Yes, computer use\n- No, the capture",
     5,
   ),
   user("Pushed abc123; the focused checks are running.", 4.5, {
@@ -113,8 +105,8 @@ export default agentPaneEntry({
       snapshot: codeModeTurn,
     },
     "waiting-after-steer": {
-      note: "Another agent's message steered in after the wrap-up and answered: the question pins above the composer.",
-      snapshot: steeredAfterWrapUp,
+      note: "Another agent's message steered in after a reply that asked, and answered: the question pins above the composer.",
+      snapshot: steeredAfterAsk,
     },
     "wrap-up-click": {
       note: "The same turn on the in-page mock acpmux, so a click on an answer sends it as the next prompt.",
