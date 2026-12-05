@@ -149,6 +149,8 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         let cardMaterial = CardMaterial(tokens, lift: ChromeTunables.opaqueOverlayLift.value,
                                         minimumOpacity: ChromeTunables.cardOpacity.value)
         let tooltip = TooltipSurface(tokens, lift: ChromeTunables.opaqueOverlayLift.value)
+        // The solid popup surface, which a web menu's glass also mixes from (glass.css --glass-float-surface).
+        let popupSurface = tokens.opaqueOverlayFill(lift: ChromeTunables.opaqueOverlayLift.value)
         variables = [
             "--cmux-surface-background": Self.css(page),
             "--cmux-surface-token": Self.css(surface),
@@ -170,7 +172,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             "--cmux-elevated-background": Self.css(tokens.elevatedBackground),
             // The solid surface of menus, popovers and tooltips (`--surface-popup`), the same
             // opaque fill as native overlays (`Palette.popupSurface`).
-            "--cmux-popup-surface": Self.css(tokens.opaqueOverlayFill(lift: ChromeTunables.opaqueOverlayLift.value)),
+            "--cmux-popup-surface": Self.css(popupSurface),
             // The tooltip's frosted tint and its ink (`TooltipSurface`, the native tooltip's): the
             // popup surface at the least alpha that keeps the ink 4.5:1 over any backdrop, never
             // solid; the ink is the text unless a low-contrast theme needs it pushed.
@@ -181,10 +183,10 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             // and secondary text 4.5:1 over any backdrop, and its rim.
             "--cmux-card-tint": Self.css(cardMaterial.tint),
             "--cmux-card-rim": Borders.drawsLines ? Self.css(cardMaterial.rim) : "transparent",
-            // A menu's veil (``GlassMenuMaterial/webClear(for:)``) as the share a web menu's own glass lets through:
+            // A menu's veil (``GlassMenuMaterial/webClear(for:popupSurface:)``) as the share a web menu's own glass lets through:
             // glass.css lays the menu tint at 100% - (100% - its level tint) × this, so a web menu is as much denser
             // as a native one, and its own inks read over any page.
-            "--cmux-menu-clear": Self.menuClear(tokens),
+            "--cmux-menu-clear": Self.menuClear(tokens, popupSurface: popupSurface),
             "--cmux-glass-ink-secondary": Self.glassInkSecondary(tokens),
             "--cmux-text": Self.css(tokens.textPrimary),
             "--cmux-text-secondary": Self.css(tokens.textSecondary),
@@ -600,10 +602,10 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         "\(Int((GlassMenuMaterial.webSecondaryInk(for: tokens) * 100).rounded()))%"
     }
 
-    /// `--cmux-menu-clear` for `tokens` (``GlassMenuMaterial/webClear(for:)``), to 3 decimals: 1 where the theme keeps
-    /// the 40% veil, 1/6 at the 90% cap.
-    static func menuClear(_ tokens: ThemeTokens) -> String {
-        String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), GlassMenuMaterial.webClear(for: tokens))
+    /// `--cmux-menu-clear` for `tokens` (``GlassMenuMaterial/webClear(for:popupSurface:)``), to 3 decimals: 1 where the
+    /// theme keeps the 40% veil, 1/6 at the 90% cap. `popupSurface` is the `--cmux-popup-surface` a web menu's glass mixes from.
+    static func menuClear(_ tokens: ThemeTokens, popupSurface: ThemeRGB) -> String {
+        String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), GlassMenuMaterial.webClear(for: tokens, popupSurface: popupSurface))
     }
 
     /// `rgba(r, g, b, a)` with 0-255 channels.

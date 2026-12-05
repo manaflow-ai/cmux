@@ -139,6 +139,13 @@ struct TokensRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct WebClearRequest {
+    tokens: material::MaterialTokens,
+    popup_surface: color::ThemeRgb,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GlassRequest {
     tokens: material::MaterialTokens,
     veil: f64,
@@ -206,7 +213,7 @@ struct SystemItemsRequest {
 /// | `textSizeAction` | `{base, scale, current, inMenuBar, wasSized}` | `{action, pointSize?}` |
 /// | `material` | `{}` | the material's constants |
 /// | `veil` | `{tokens}` | number |
-/// | `webClear` | `{tokens}` | `{value, css}` |
+/// | `webClear` | `{tokens, popupSurface}` | `{value, css}` |
 /// | `webSecondaryInk` | `{tokens}` | `{value, css}` |
 /// | `glass` | `{tokens, veil, page}` | colour |
 /// | `menuCornerRadius` | `{surface}` | number |
@@ -284,10 +291,11 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             reply(&material::veil_for(&r.tokens))
         }
         "webClear" => {
-            let r: TokensRequest = parse(request)?;
-            Ok(
-                json!({ "value": material::web_clear(&r.tokens), "css": material::web_clear_css(&r.tokens) }),
-            )
+            let r: WebClearRequest = parse(request)?;
+            Ok(json!({
+                "value": material::web_clear(&r.tokens, r.popup_surface),
+                "css": material::web_clear_css(&r.tokens, r.popup_surface),
+            }))
         }
         "webSecondaryInk" => {
             let r: TokensRequest = parse(request)?;

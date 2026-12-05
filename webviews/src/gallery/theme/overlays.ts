@@ -173,10 +173,11 @@ export function glassSecondaryInkCss(tokens: ThemeTokens): string {
  * through, beside its level tint, that the theme keeps. It starts at the native veil's, (1 − veil) / (1 − 40%), and
  * goes down in 0.02 steps, at most to the cap's 1/6, until the page's own inks read on that glass over a white and a
  * black page: the text at 4.5:1 and the glass secondary ink (the text at 68%) at 3:1, each plus the headroom.
- * glass.css lays a menu's own tint at 100% − (100% − its level tint) × this. */
+ * glass.css lays a menu's own tint at 100% − (100% − its level tint) × this, mixed from the popup surface
+ * (--glass-float-surface, the opaque overlay fill), so the glass is fit against that same surface. */
 export function menuClear(tokens: ThemeTokens): number {
   const base = tokens.isDark ? MENU_WEB_TINT.dark : MENU_WEB_TINT.light;
-  const surface = withAlpha(tokens.surfaceBackground, 1);
+  const surface = opaqueOverlayFill(tokens, OPAQUE_OVERLAY_LIFT);
   const primary = withAlpha(tokens.textPrimary, 1);
   const wants = Math.min(4.5 + MENU_CONTRAST_HEADROOM, contrast(primary, surface) - 0.05);
   const floor = (1 - MENU_MAXIMUM_VEIL) / (1 - MENU_VEIL);

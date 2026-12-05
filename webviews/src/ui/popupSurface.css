@@ -218,7 +218,7 @@
 /* A quick-open palette (the ledger's) is a dialog but floats like a popup: it takes the popup tint, not
    the sheet veil, so the page's text never ghosts through its search row. */
 .ui-dialog.ui-glass.ui-glass-transient {
-  --glass-tint: color-mix(in srgb, var(--glass-surface) var(--ds-transient-web-tint), transparent);
+  --glass-tint: color-mix(in srgb, var(--glass-float-surface) var(--ds-transient-web-tint), transparent);
 }
 
 /* Menu sections and separators look the same in every host (dogfood 2026-10-09: the agent pane's reasoning menu drew
