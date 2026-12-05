@@ -1,5 +1,5 @@
 import CmuxNextActions
-@testable import CmuxNextApp
+@testable import CmuxNextDaemonService
 import Testing
 
 /// CMUX-2251: the tabs an agent opens join that agent's group in the pane. Only a run an agent made has an owner;
