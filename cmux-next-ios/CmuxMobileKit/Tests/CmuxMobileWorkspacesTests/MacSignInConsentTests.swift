@@ -333,6 +333,7 @@ import WebKit
             native.seedWindow = .zero
             native.siteData = { _, _, url, _ in asked += 1; return SiteDataFrames.signedIn(url) }
             native.macHandsSiteData = { _ in true }
+            native.macHasSiteDataSwitch = { _ in true }
             return native
         }
         let native = make()
@@ -363,6 +364,7 @@ import WebKit
             native.seedWindow = .zero
             native.siteData = { _, _, url, _ in SiteDataFrames.signedIn(url) }
             native.macHandsSiteData = { _ in true }
+            native.macHasSiteDataSwitch = { _ in true }
             return native
         }
         let native = make()
