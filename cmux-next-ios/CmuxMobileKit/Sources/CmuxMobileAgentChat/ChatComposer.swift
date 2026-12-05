@@ -1068,7 +1068,6 @@ extension ComposerVoiceStyle {
         }
     }
 }
-#endif
 
 /// What the chat does once the composer sends a prompt (`AgentChatBottomStack` sets it): a reader
 /// scrolled up is brought to the prompt (I57; the Mac's `scrollToBottomOnSend`).
@@ -1079,3 +1078,4 @@ struct ChatPromptSentAction {
 extension EnvironmentValues {
     @Entry var chatPromptSent = ChatPromptSentAction(run: {})
 }
+#endif
