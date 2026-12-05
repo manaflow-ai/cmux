@@ -218,18 +218,11 @@ public final class HomeChiefSettingsView: NSView {
         addFullWidth(vault)
         gap(after: vault)
         // The disclosure and what it opens are one group: the gap after it holds open or closed.
-        let diagnosticsGroup = NSStackView()
-        diagnosticsGroup.orientation = .vertical
-        diagnosticsGroup.alignment = .leading
-        diagnosticsGroup.spacing = Metrics.space3
+        let diagnosticsGroup = HomeChiefFormGroup()
         addFullWidth(diagnosticsGroup)
         gap(after: diagnosticsGroup)
         buildDiagnostics()
-        for view in [diagnosticsRow(), diagnostics] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            diagnosticsGroup.addArrangedSubview(view)
-            view.widthAnchor.constraint(equalTo: diagnosticsGroup.widthAnchor).isActive = true
-        }
+        for view in [diagnosticsRow(), diagnostics] { diagnosticsGroup.add(view) }
         // Settings: how the Chief works and looks, one group per kind (cmux issue 74459: Agent, Automations, Appearance),
         // then All Chief Settings, a row of its own; the rest is there.
         filling = .settings

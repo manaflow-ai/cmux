@@ -146,7 +146,7 @@ final class HomeChiefSettingsTabs: NSStackView {
     /// One tile: the glyph over the name, centered.
     private final class Pill: HomeChiefCardButton {
         static let width: CGFloat = 84
-        static let height: CGFloat = 52
+        static let height: CGFloat = 56
         static let gap: CGFloat = 8
         static let corner: CGFloat = 10
         static var font: NSFont { Typography.system(size: TypeScale.detail, weight: TypeScale.regular) }
@@ -162,7 +162,7 @@ final class HomeChiefSettingsTabs: NSStackView {
             setAccessibilityRole(.radioButton)
             setAccessibilityLabel(title)
             glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            glyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+            glyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 17, weight: .medium)
             glyph.setAccessibilityElement(false)
             label.stringValue = title
             label.font = Self.font
@@ -189,7 +189,8 @@ final class HomeChiefSettingsTabs: NSStackView {
                 layer?.backgroundColor = (isPressed || isChosen ? Palette.pressedFill : isHovering ? Palette.hoverFill : Palette.groupFill).cgColor
                 // The chosen tile is the strongest: primary ink on the pressed fill. Not the accent, which some themes draw grey.
                 let ink = isChosen || isHovering ? Palette.textPrimary : Palette.textSecondary
-                glyph.contentTintColor = ink
+                // The glyph in the theme's lit ink, as Messages tints its contact card's actions.
+                glyph.contentTintColor = Palette.litGlyph
                 label.themeColor = { ink }
             }
         }

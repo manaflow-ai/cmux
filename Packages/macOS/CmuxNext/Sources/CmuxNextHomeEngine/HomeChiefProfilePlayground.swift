@@ -55,6 +55,9 @@ public enum HomeChiefProfilePlayground {
         colors.bezelStyle = .rounded
         colors.image = NSImage(systemSymbolName: "paintpalette", accessibilityDescription: "Chat Colors")
         card.addAppearanceRow("Chat Colors", control: colors)
+        // The sample automations show at once, not after the engine's read: a still capture takes them.
+        card.automationRows.show(SampleEngine.sampleAutomations)
+        card.showsAutomations = true
         card.setName("Chief")
         card.setPrimary(true)
         let profile = HomeChiefProfileView(settings: card)
@@ -77,10 +80,12 @@ public enum HomeChiefProfilePlayground {
 
         func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot { try await read() }
 
-        func automations() async throws(HomeChiefEngineError) -> [ChiefAutomation] {
-            [ChiefAutomation(id: "a1", name: "PR sweep: surface ready, close merged", trigger: .schedule(cron: "*/30 * * * *"), paused: true),
-             ChiefAutomation(id: "a2", name: "Morning summary", trigger: .schedule(cron: "0 9 * * *"))]
-        }
+        static let sampleAutomations = [
+            ChiefAutomation(id: "a1", name: "PR sweep: surface ready, close merged", trigger: .schedule(cron: "*/30 * * * *"), paused: true),
+            ChiefAutomation(id: "a2", name: "Morning summary", trigger: .schedule(cron: "0 9 * * *")),
+        ]
+
+        func automations() async throws(HomeChiefEngineError) -> [ChiefAutomation] { Self.sampleAutomations }
 
         func updateAutomation(_ id: String, _ action: ChiefAutomationAction) async throws(HomeChiefEngineError) -> [ChiefAutomation] {
             try await automations()

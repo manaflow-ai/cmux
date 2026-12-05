@@ -31,8 +31,11 @@ extension HomeChiefSettingsView {
         nameField.setAccessibilityLabel(HomeEngineStrings.name)
         nameField.placeholderString = HomeEngineStrings.name
         nameField.font = Typography.body
-        let box = ThemedFieldBox(field: nameField, height: Metrics.controlHeight)
-        let name = Self.row(HomeEngineStrings.name, box, fills: true)
+        // The name as a row's value, as Messages shows one: no box, at the trailing edge, in the secondary ink until edited.
+        nameField.alignment = .right
+        nameField.textColor = Palette.textSecondary
+        let box = ThemedFieldBox(field: nameField, height: Metrics.controlHeight, drawsChrome: false)
+        let name = Self.valueRow(HomeEngineStrings.name, box)
         let row = NSStackView(views: [avatarButton, name])
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -91,6 +94,12 @@ extension HomeChiefSettingsView {
         if fills != true, control is NSSwitch || (control is NSButton && !(control is NSPopUpButton)) {
             return trailingRow(title, control)
         }
+        // A picker is the row's value (cmux issue 74459, Messages' and iOS Settings' rows): plain, its title at the
+        // trailing edge with the chevron, the whole rest of the row its click target.
+        if let picker = control as? ThemedPopUpButton {
+            picker.isPlain = true
+            return valueRow(title, picker)
+        }
         let label = ThemedLabel(wrappingLabelWithString: title)
         label.font = Typography.body
         label.preferredMaxLayoutWidth = labelWidth
@@ -119,6 +128,25 @@ extension HomeChiefSettingsView {
             spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
             row.addArrangedSubview(spacer)
         }
+        return row
+    }
+
+    /// One line: the title at the leading edge, hugging its words; `value` takes the rest, its content at the trailing edge.
+    static func valueRow(_ title: String, _ value: NSView) -> NSView {
+        let label = ThemedLabel(labelWithString: title)
+        label.font = Typography.body
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        value.translatesAutoresizingMaskIntoConstraints = false
+        value.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = NSStackView(views: [label, value])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = labelGap
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.controlHeight).isActive = true
+        value.trailingAnchor.constraint(equalTo: row.trailingAnchor).isActive = true
         return row
     }
 
@@ -157,7 +185,7 @@ extension HomeChiefSettingsView {
         onResize()
     }
 
-    /// The closed disclosure over the diagnostics: its title, then the triangle, one click target.
+    /// The closed disclosure over the diagnostics: its title, then the triangle at the row's trailing edge, one click target.
     func diagnosticsRow() -> NSView {
         diagnosticsToggle.setButtonType(.pushOnPushOff)
         diagnosticsToggle.bezelStyle = .disclosure
@@ -166,19 +194,19 @@ extension HomeChiefSettingsView {
         diagnosticsToggle.target = self
         diagnosticsToggle.action = #selector(toggleDiagnostics)
         diagnosticsToggle.setAccessibilityLabel(HomeEngineStrings.diagnostics)
-        let title = HomeChiefLinkButton(title: HomeEngineStrings.diagnostics, target: self, action: #selector(clickDiagnosticsTitle))
-        // One control for VoiceOver and Tab: the triangle (named Diagnostics, with its expanded
-        // state); the title is a larger click target for the pointer only. A button is never an
-        // element itself, its cell is, so the cell is the one to hide.
-        title.cell?.setAccessibilityElement(false)
-        title.refusesFirstResponder = true
-        title.ink = .secondary
-        title.textFont = Typography.header
-        // The title is the section's header at the column's edge; the triangle follows it.
-        let row = NSStackView(views: [title, diagnosticsToggle])
+        // A row of its group, as Classifier is (cmux issue 74459): its title a label at the leading edge, the triangle
+        // at the trailing edge, a click anywhere on the row toggles it.
+        let label = ThemedLabel(labelWithString: HomeEngineStrings.diagnostics)
+        label.font = Typography.body
+        label.setAccessibilityElement(false)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        let row = NSStackView(views: [label, spacer, diagnosticsToggle])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = Metrics.space1
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.controlHeight).isActive = true
+        row.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(clickDiagnosticsTitle)))
         return row
     }
 
@@ -190,7 +218,7 @@ extension HomeChiefSettingsView {
         for label in [stats, replies, brain] {
             label.font = Typography.caption
             label.ink = .secondary
-            label.preferredMaxLayoutWidth = Self.width - 2 * Self.inset
+            label.preferredMaxLayoutWidth = Self.groupWidth
             label.translatesAutoresizingMaskIntoConstraints = false
             diagnostics.addArrangedSubview(label)
             label.widthAnchor.constraint(equalTo: diagnostics.widthAnchor).isActive = true
