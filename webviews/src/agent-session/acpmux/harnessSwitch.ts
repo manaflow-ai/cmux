@@ -1,4 +1,10 @@
-import { errorMessage, isHostRefusal, startCancelled, switchFailedText, startErrorMessage } from "./transportErrors";
+import {
+  isHostRefusal,
+  optionFailedText,
+  startCancelled,
+  switchFailedText,
+  startErrorMessage,
+} from "./transportErrors";
 import { logStartFailure, startFailureCause, startFailureCode, isConnectionLoss } from "./startFailure";
 import type { ComposerAttachment } from "./attachments";
 import { agentName } from "./agents";
@@ -65,7 +71,7 @@ export type SwitchPort = {
           name?: string | null;
           category?: string | null;
           currentValue?: string | null;
-          options?: readonly { value: string }[];
+          options?: readonly { value: string; name?: string | null }[];
         }[];
       }
     | undefined;
@@ -977,8 +983,13 @@ export class HarnessSwitch {
     if (this.intent !== intent) return;
     const applied: Promise<void>[] = [];
     // A pick the host refuses (transport refusal) says so; other refusals stay quiet.
-    const pickRefused = (error: unknown) => {
-      if (isHostRefusal(error)) this.handlers.notice?.(errorMessage(error));
+    // The notice names the option and the choice as the menu showed them ("Couldn't set Effort to High: ..."),
+    // never the bare reason, which said to click "the choice" again without saying which.
+    const pickRefused = (configId: string, value: string) => (error: unknown) => {
+      if (!isHostRefusal(error)) return;
+      const option = live?.configOptions?.find((item) => item.id === configId);
+      const choice = option?.options?.find((item) => item.value === value)?.name || value;
+      this.handlers.notice?.(optionFailedText(option?.name || undefined, choice, error));
     };
     const ticket = (key: string) => intent.tickets.get(key) ?? Promise.resolve(undefined);
     // A pick held before the session named its options (a New Tab combo's effort or Fast) goes under
@@ -1012,20 +1023,23 @@ export class HarnessSwitch {
       applied.push(
         ticket(`config:${configId}`)
           .then((t) => port.setConfig(pick.configId, pick.value, t))
-          .then(() => {
-            settled.options.push({
-              configId: pick.configId,
-              ...(current !== undefined && { from: current }),
-              value: pick.value,
-            });
-          }, pickRefused),
+          .then(
+            () => {
+              settled.options.push({
+                configId: pick.configId,
+                ...(current !== undefined && { from: current }),
+                value: pick.value,
+              });
+            },
+            pickRefused(pick.configId, pick.value),
+          ),
       );
     }
     for (const [configId, value] of intent.direct ?? [])
       applied.push(
         ticket(`config:${configId}`)
           .then((t) => port.setConfig(configId, value, t))
-          .catch(pickRefused),
+          .catch(pickRefused(configId, value)),
       );
     // Prompts go after the picks, so the first turn runs on what the user chose.
     await Promise.all(applied);
