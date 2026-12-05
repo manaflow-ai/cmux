@@ -3251,10 +3251,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_publish_guard.py
 
-      - name: Validate nightly-next R2/CDN publish with GitHub API blocked
-        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
-        run: python3 tests/test_nightly_next_github_blocked_publish.py
-
       - name: Validate lint-class webview checks are fixed forward on the nightly
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_lint_fix_forward.py

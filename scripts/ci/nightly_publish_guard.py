@@ -185,14 +185,13 @@ def _repo_matches(git_dir: str, repo: str) -> bool:
 
 
 def local_list(repo: str, ref: str, path: str) -> Optional[str]:
-    """Read path at ref from a local non-shallow git mirror (NIGHTLY_KNOWN_BAD_GIT_DIRS) before asking GitHub.
+    """Read path at ref from a local non-shallow git mirror (NIGHTLY_KNOWN_BAD_GIT_DIRS) before calling gh.
 
-    When NIGHTLY_KNOWN_BAD_GIT_DIRS is unset, default directories are only read if their origin URL matches
-    repo, so tests using a synthetic --repo still exercise the GitHub fallback.
+    When NIGHTLY_KNOWN_BAD_GIT_DIRS is unset, default directories are read only when their origin URL
+    matches repo, so tests with a synthetic --repo continue exercising the gh fallback.
     """
     explicit = "NIGHTLY_KNOWN_BAD_GIT_DIRS" in os.environ
-    default = f"/Users/Shared/cmux-build-fleet/git/cmux.git:{os.environ.get('GITHUB_WORKSPACE', '')}"
-    for git_dir in os.environ.get("NIGHTLY_KNOWN_BAD_GIT_DIRS", default).split(":"):
+    for git_dir in _known_bad_git_dirs():
         if not git_dir or not os.path.isdir(git_dir):
             continue
         if not explicit and not _repo_matches(git_dir, repo):
@@ -243,12 +242,16 @@ def build_commit(repo: str, build: str) -> str:
     raise RuntimeError(f"build {build}'s commit is unreadable")
 
 
+def _known_bad_git_dirs() -> list[str]:
+    default = f"/Users/Shared/cmux-build-fleet/git/cmux.git:{os.environ.get('GITHUB_WORKSPACE', '')}"
+    return os.environ.get("NIGHTLY_KNOWN_BAD_GIT_DIRS", default).split(":")
+
+
 def local_history(commits: list[str]) -> Optional[str]:
     """The first local repository (NIGHTLY_KNOWN_BAD_GIT_DIRS, colon-separated; default the host's mirror, then
     the job's checkout) that is not shallow and holds every commit, else None. A shallow one could call a
     listed commit absent, so it is never used."""
-    default = f"/Users/Shared/cmux-build-fleet/git/cmux.git:{os.environ.get('GITHUB_WORKSPACE', '')}"
-    for path in os.environ.get("NIGHTLY_KNOWN_BAD_GIT_DIRS", default).split(":"):
+    for path in _known_bad_git_dirs():
         if not path or not os.path.isdir(path):
             continue
         try:

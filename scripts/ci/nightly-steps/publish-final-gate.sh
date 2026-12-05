@@ -41,30 +41,26 @@ var() {
   tr '\n' ' ' < "$RUNNER_TEMP/var.err"; return 1
 }
 if [ "$TRACK" = nightly-next ]; then
-  # R2 switches.json comes first (RFD 0265: NIGHTLY publish without GitHub);
-  # GitHub's NIGHTLY_NEXT_WRITER Actions variable stays as the fallback when R2
-  # is unconfigured or switches.json is not seeded yet.
-  switches_py="${PUBLISH_TOOLING:+${PUBLISH_TOOLING}/ci/nightly_next_switches.py}"
-  [ -n "$switches_py" ] || switches_py="$(dirname "$0")/../nightly_next_switches.py"
   status=3
   writer=""
-  r2_err=""
-  if [ -n "${R2_ENDPOINT:-}" ] && [ -n "${NIGHTLY_NEXT_R2_BUCKET:-}" ] \
-      && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] \
-      && [ -f "$switches_py" ]; then
+  hook_err=""
+  if [ -n "${NIGHTLY_NEXT_SWITCH_READER:-}" ] && [ -x "$NIGHTLY_NEXT_SWITCH_READER" ]; then
+    hook_err_file="$(mktemp)"
     status=0
-    writer="$(python3 "$switches_py" read writer 2>"$RUNNER_TEMP/r2-writer.err")" || status=$?
-    if [ "$status" != 0 ] && [ "$status" != 3 ]; then
-      r2_err="$(tr '\n' ' ' < "$RUNNER_TEMP/r2-writer.err")"
-      echo "::warning::reading NIGHTLY_NEXT_WRITER from R2 failed (${r2_err:-unknown error}); falling back to GitHub variable" >&2
+    writer="$("$NIGHTLY_NEXT_SWITCH_READER" read writer 2>"$hook_err_file")" || status=$?
+    if [ "$status" = 0 ]; then
+      writer="$(tr -d '[:space:]' < <(printf '%s\n' "$writer"))"
+      echo "NIGHTLY_NEXT_WRITER read live from switch reader: ${writer:-<empty>}"
+    elif [ "$status" != 3 ]; then
+      hook_err="$(tr '\n' ' ' < "$hook_err_file")"
+      echo "::warning::switch reader writer check failed (${hook_err:-unknown error}); falling back to repository variable"
     fi
+    rm -f "$hook_err_file"
   fi
-  if [ "$status" = 0 ]; then
-    echo "NIGHTLY_NEXT_WRITER read live from R2 switches.json: '${writer:-<empty>}'"
-  else
+  if [ "$status" != 0 ]; then
     if [ -z "${WRITER_TOKEN:-}" ]; then
-      if [ -n "$r2_err" ]; then
-        refuse "NIGHTLY_NEXT_WRITER is unreadable from R2 ($r2_err) and no release App token is available"
+      if [ -n "$hook_err" ]; then
+        refuse "NIGHTLY_NEXT_WRITER read live is unreadable (switch reader: $hook_err; no release App token)"
       fi
       refuse "the release App token could not be minted, so NIGHTLY_NEXT_WRITER is unreadable"
     fi

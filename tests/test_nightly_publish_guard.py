@@ -432,5 +432,63 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(calls, 1)
 
 
+    def test_writer_switch_reader_hook_short_circuits_and_falls_back_on_exit_3(self):
+        script = ROOT / "scripts/ci/nightly-steps/publish-final-gate.sh"
+
+        with tempfile.TemporaryDirectory() as temp:
+            hook = Path(temp) / "switch-reader"
+            hook.write_text("#!/usr/bin/env bash\nif [ \"$1\" = read ] && [ \"$2\" = writer ]; then echo linux; exit 0; fi\nexit 1\n")
+            hook.chmod(0o755)
+            bin_dir = Path(temp) / "bin"
+            bin_dir.mkdir()
+            calls = Path(temp) / "gh-calls"
+            gh = bin_dir / "gh"
+            gh.write_text(f"#!/usr/bin/env bash\necho x >> {calls}\nexit 1\n")
+            gh.chmod(0o755)
+            out_file = Path(temp) / "out"
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", TRACK="nightly-next",
+                       NIGHTLY_NEXT_SWITCH_READER=str(hook), RUNNER_TEMP=temp, GITHUB_REPOSITORY="o/r",
+                       GITHUB_OUTPUT=str(out_file), GITHUB_STEP_SUMMARY=str(Path(temp) / "sum"),
+                       SOURCE="own", NIGHTLY_BUILD="1", BUILD_SHA="abc", WRITER_READ_BACKOFF_SECONDS="0")
+            env.pop("WRITER_TOKEN", None)
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("stand_down=true", out_file.read_text())
+            self.assertFalse(calls.exists())
+
+            # Exit 3 from hook falls back cleanly to WRITER_TOKEN + gh api.
+            hook.write_text("#!/usr/bin/env bash\nexit 3\n")
+            gh.write_text(f"#!/usr/bin/env bash\necho x >> {calls}\necho linux\n")
+            out_file.unlink()
+            env["WRITER_TOKEN"] = "t"
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("stand_down=true", out_file.read_text())
+            self.assertTrue(calls.exists())
+
+    def test_read_list_prefers_local_git_mirror(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp) / "mirror"
+            subprocess.run(["git", "init", "-b", "feat-cmux-next", str(repo)],
+                           check=True, capture_output=True, timeout=30)
+            subprocess.run(["git", "-C", str(repo), "config", "maintenance.auto", "false"],
+                           check=True, capture_output=True, timeout=30)
+            (repo / ".github").mkdir()
+            payload = '{"bad": []}\n'
+            (repo / ".github/nightly-known-bad.json").write_text(payload)
+            subprocess.run(["git", "-C", str(repo), "add", ".github/nightly-known-bad.json"],
+                           check=True, capture_output=True, timeout=30)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@e",
+                            "commit", "-m", "init"], check=True, capture_output=True, timeout=30)
+            old = os.environ.get("NIGHTLY_KNOWN_BAD_GIT_DIRS")
+            os.environ["NIGHTLY_KNOWN_BAD_GIT_DIRS"] = str(repo)
+            try:
+                self.assertEqual(guard.read_list("o/r", "feat-cmux-next", ".github/nightly-known-bad.json"), payload)
+            finally:
+                if old is None:
+                    os.environ.pop("NIGHTLY_KNOWN_BAD_GIT_DIRS", None)
+                else:
+                    os.environ["NIGHTLY_KNOWN_BAD_GIT_DIRS"] = old
+
 if __name__ == "__main__":
     unittest.main()

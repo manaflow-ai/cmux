@@ -201,10 +201,6 @@ path = "tests/test_nightly_next_gates.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_next_github_blocked_publish.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_next_guard.py"
 lane = "linux-guard"
 

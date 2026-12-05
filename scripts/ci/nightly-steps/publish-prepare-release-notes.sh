@@ -73,10 +73,8 @@ Automated ${CHANNEL} build for \`${NOTES_HEAD:0:7}\` from \`${NOTES_BRANCH}\`.
 Published commit: \`${NOTES_HEAD}\`.
 ${downloads}
 EOF
-# nightly-next builds its appcast summary and PR list purely from local git below
-# (scripts/cmux-next/release-notes.py) and never publishes nightly-notes.md; skipping
-# the GitHub release/compare/GraphQL queries here keeps the R2/CDN publish path off
-# api.github.com (RFD 0265 step 3c). Classic and RC tracks keep nightly_release_notes.py.
+# nightly-next builds its appcast changelog and PR list below from local git
+# via scripts/cmux-next/release-notes.py and does not publish nightly-notes.md.
 if [ "$NIGHTLY_TRACK" != nightly-next ]; then
   # Older builds on this rolling release bundle GNU libintl in the ghostty
   # CLI helper; keep the LGPL source notice while the source is attached.
