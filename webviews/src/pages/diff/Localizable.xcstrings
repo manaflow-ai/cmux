@@ -24762,127 +24762,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add an optional comment…"
+            "value": "Add a comment"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "أضف تعليقًا اختياريًا…"
+            "value": "أضف تعليقًا"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dodajte neobavezan komentar…"
+            "value": "Dodaj komentar"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tilføj en valgfri kommentar…"
+            "value": "Tilføj en kommentar"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Optionalen Kommentar hinzufügen…"
+            "value": "Kommentar hinzufügen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Añade un comentario opcional…"
+            "value": "Añade un comentario"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ajouter un commentaire facultatif…"
+            "value": "Ajouter un commentaire"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Aggiungi un commento facoltativo…"
+            "value": "Aggiungi un commento"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "コメントを追加（任意）…"
+            "value": "コメントを追加"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "បន្ថែមមតិ (ស្រេចចិត្ត)…"
+            "value": "បន្ថែមមតិ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "선택적 댓글 추가…"
+            "value": "댓글 추가"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Legg til en valgfri kommentar…"
+            "value": "Legg til en kommentar"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dodaj opcjonalny komentarz…"
+            "value": "Dodaj komentarz"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Adicione um comentário opcional…"
+            "value": "Adicione um comentário"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Добавьте комментарий (необязательно)…"
+            "value": "Добавьте комментарий"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เพิ่มความคิดเห็น (ไม่บังคับ)…"
+            "value": "เพิ่มความคิดเห็น"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "İsteğe bağlı yorum ekleyin…"
+            "value": "Yorum ekle"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Додайте коментар (необов’язково)…"
+            "value": "Додайте коментар"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Thêm bình luận (không bắt buộc)…"
+            "value": "Thêm bình luận"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "添加可选评论…"
+            "value": "添加评论"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "新增選填留言…"
+            "value": "新增評論"
           }
         }
       }
