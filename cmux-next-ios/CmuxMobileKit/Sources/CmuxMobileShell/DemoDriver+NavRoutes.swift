@@ -23,9 +23,9 @@ extension DemoDriver {
             shell.tab = .home
             await pause(1.0)
             navRouteLog("stall start")
-            Thread.sleep(forTimeInterval: 1.5)
+            Self.holdMainThread(1.5)
             shell.open(target: target)
-            Thread.sleep(forTimeInterval: 1.5)
+            Self.holdMainThread(1.5)
             navRouteLog("stall end")
         case "nav-route-mid-push":
             shell.tab = .workspaces
@@ -54,6 +54,11 @@ extension DemoDriver {
             break
         }
         navRouteLog("\(name) done")
+    }
+
+    /// The main thread busy, as under a stall: no frame is drawn and nothing else runs meanwhile.
+    private static func holdMainThread(_ seconds: TimeInterval) {
+        Thread.sleep(forTimeInterval: seconds)
     }
 
     private func navRouteLog(_ line: String) {
