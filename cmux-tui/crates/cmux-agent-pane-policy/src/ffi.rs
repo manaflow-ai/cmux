@@ -229,6 +229,9 @@ impl Pane {
 ///   ([`crate::pull_request::view`]).
 /// - `pull_request` `{kind, rollup, failingOnBase?}`: a check rollup counted
 ///   the way `AgentPanePullRequest` counts it ([`crate::pull_request::call`]).
+/// - `reply_request` `{method, params?}` or `{table: true}`: `{"request": case|null}`,
+///   a reply link request checked the way `AgentPaneReplyRequest` reads it
+///   ([`crate::reply_request::call`]).
 pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
     let text = |key: &str| request.get(key).and_then(Value::as_str);
     match op {
@@ -317,6 +320,7 @@ pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
         "agent_pane_document" => crate::agent_pane_tunables::document(request).ok_or(ERR_INVALID),
         "pull_request_view" => crate::pull_request::call_view(request).ok_or(ERR_INVALID),
         "pull_request" => crate::pull_request::call(request).ok_or(ERR_INVALID),
+        "reply_request" => crate::reply_request::call(request).ok_or(ERR_INVALID),
         // A pane's own op without a pane.
         op if PANE_OPS.contains(&op) => Err(ERR_NULL),
         _ => Err(ERR_UNKNOWN_OP),
