@@ -82,7 +82,21 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         for screen in screens {
             let app = launch(a, screen.arguments, env: screen.env)
             pause(screen.settle)
-            record(app, a, screen.name, towardTop: screen.towardTop)
+            // A diff's code starts below its pinned file header and never passes under the bar (a hard
+            // cut at the header by design, DiffCodeList's `.hard` style): recorded, not asserted.
+            record(app, a, screen.name, towardTop: screen.towardTop, expectsEdge: screen.name != "diff")
+            if screen.name == "file-preview" {
+                // Source: the file's text in a SwiftUI scroll view under the same bar.
+                let bar = app.navigationBars.firstMatch
+                let source = bar.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Source")).firstMatch
+                if source.waitForExistence(timeout: 5) {
+                    source.tap()
+                    pause(2)
+                    record(app, a, "file-source", towardTop: false)
+                } else {
+                    XCTFail("\(a): the preview's Source\n\(app.debugDescription)")
+                }
+            }
             app.terminate()
         }
     }
@@ -94,14 +108,14 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
     /// with the edge probe's report and the bar's bottom. `towardTop`: the screen opens at its end (a
     /// chat), so the drags pull the content down toward its top.
     @MainActor
-    private func record(_ app: XCUIApplication, _ a: String, _ screen: String, towardTop: Bool) {
+    private func record(_ app: XCUIApplication, _ a: String, _ screen: String, towardTop: Bool, expectsEdge: Bool = true) {
         let name = "\(a)-\(screen)"
         save(app, "\(name)-0-open")
         let sign: CGFloat = towardTop ? 1 : -1
         var pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)] = []
         var reports: [String] = []
         for k in 1...3 {
-            drag(app, by: sign * (k == 1 ? app.frame.height * 0.4 : 40))
+            drag(app, by: sign * (k == 1 ? app.frame.height * 0.2 : 40))
             pause(1.2)
             let (shown, report) = save(app, "\(name)-\(k)-mid")
             reports.append(report)
@@ -117,13 +131,14 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         }
         guard !pairs.isEmpty else { return }
         let profile = EdgeProfile(pairs: pairs, points: app.frame.size)
-        let bar = barFrame(app)
+        let bar = barFrame(app, report: reports.first ?? "")
         let line = profile.summary(barBottom: bar?.maxY)
         print("CMUX_EDGE_PROFILE \(name) \(line)")
         let text = XCTAttachment(string: line)
         text.name = "profile-\(name).txt"
         text.lifetime = .keepAlways
         add(text)
+        guard expectsEdge else { return }
 
         // The system's edge covers the top bar: UIKit's edge effect view on screen reaches past the
         // bar's bottom (on TabsKit's pages it ended above the bar's row: 102 pt on a 17 Pro Max under a
@@ -142,13 +157,23 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         }
     }
 
-    /// The top bar's frame: the navigation bar, or the row of TabsKit's top bar (its Tabs button).
+    /// The top bar's frame: the navigation bar, the row of TabsKit's top bar (its Tabs button), or a
+    /// screen's own header (Chief's): the top edge container at the top of the screen in the probe's
+    /// report.
     @MainActor
-    private func barFrame(_ app: XCUIApplication) -> CGRect? {
+    private func barFrame(_ app: XCUIApplication, report: String) -> CGRect? {
         let bar = app.navigationBars.firstMatch
         if bar.exists, bar.frame.minY < app.frame.height * 0.3 { return bar.frame }
         let tabs = tabsButton(app)
         if tabs.exists, tabs.frame.minY < app.frame.height * 0.3 { return tabs.frame }
+        for line in report.split(separator: "\n") where line.hasPrefix("container;top;") {
+            let fields = line.split(separator: ";")
+            guard fields.count >= 4 else { continue }
+            let f = fields[3].split(separator: ",").compactMap { Double($0) }
+            if f.count == 4, abs(f[0]) < 1, abs(f[1]) < 1, f[2] > Double(app.frame.width) * 0.5, f[3] < Double(app.frame.height) * 0.3 {
+                return CGRect(x: f[0], y: f[1], width: f[2], height: f[3])
+            }
+        }
         return nil
     }
 
