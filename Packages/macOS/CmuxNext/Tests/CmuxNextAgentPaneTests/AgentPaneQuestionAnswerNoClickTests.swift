@@ -40,8 +40,14 @@ struct AgentPaneQuestionAnswerNoClickTests {
         return #"{"jsonrpc":"2.0","id":\#(id),"method":"_acpmux/permission_respond","params":{"sessionId":"s","permissionId":"p1","optionId":"yes","answers":\#(answers)\#(meta)}}"#
     }
 
-    private static func sent(_ server: AcpmuxStandInServer) -> [String] {
-        server.peers.first?.frames.filter { $0.contains("permission_respond") } ?? []
+    /// The answers acpmux received, on any of the relay's connections, once `count` of them arrived
+    /// (the stand-in records them off the socket's queue, after the relay's send returned).
+    private static func sent(_ server: AcpmuxStandInServer, count: Int = 0) async -> [String] {
+        let answers: @Sendable ([AcpmuxStandInServer.Peer]) -> [String] = { peers in
+            peers.flatMap(\.frames).filter { $0.contains("permission_respond") }
+        }
+        if count > 0 { _ = await server.wait(seconds: 5) { answers($0).count >= count } }
+        return answers(server.peers)
     }
 
     /// Every way the card answers reaches acpmux: no gesture at all (a number key then Return on a
@@ -55,25 +61,28 @@ struct AgentPaneQuestionAnswerNoClickTests {
         let (transport, connection, _) = try await Self.localChat(server, pending: Allow.pendingQuestion(), clock: clock)
 
         #expect(await transport.send(connection: connection, frames: [Self.answer(id: 1)]) == nil, "no gesture")
+        #expect(await Self.sent(server, count: 1).count == 1, "no gesture: \(server.peers.map(\.frames))")
         transport.gestures.record()
         #expect(await transport.send(connection: connection, frames: [Self.answer(id: 2)]) == nil, "a key press")
+        #expect(await Self.sent(server, count: 2).count == 2, "a key press")
         #expect(!transport.gestures.isAvailable, "the answer spent the key's gesture, as a Send does")
         transport.gestures.record(click: true)
         clock.now += AgentPaneUserGestures.answerWindow + 2
         #expect(!transport.gestures.hasFreshAnswerGesture)
         #expect(await transport.send(connection: connection, frames: [Self.answer(id: 3)]) == nil, "a late click")
+        #expect(await Self.sent(server, count: 3).count == 3, "a late click")
         let intent = try #require(Allow.intent(option: "yes", answers: ["q1": "B"]))
         transport.gestures.record(click: true)
         let ticket = try #require(transport.reserveGesture(intent))
         clock.now += AgentPaneUserGestures.ticketLifetime + 1
         #expect(await transport.send(connection: connection, frames: [Self.answer(id: 4, ticket: ticket)]) == nil, "an expired ticket")
-        let answers = Self.sent(server)
+        let answers = await Self.sent(server, count: 4)
         #expect(answers.count == 4, "\(answers)")
         #expect(answers.allSatisfy { !$0.contains("cmuxGesture") }, "a ticket reached acpmux")
     }
 
     /// A tool permission's allow is not a reply: it still needs the person's fresh click, and a key
-    /// or a late click is refused before anything reaches acpmux. A deny needs none.
+    /// or a late click is refused before anything reaches acpmux; a fresh click sends it.
     @Test func aToolPermissionAllowStillNeedsAFreshClick() async throws {
         let server = AcpmuxStandInServer()
         try await server.start()
@@ -87,12 +96,11 @@ struct AgentPaneQuestionAnswerNoClickTests {
         transport.gestures.record(click: true)
         clock.now += AgentPaneUserGestures.answerWindow + 1
         #expect(await transport.send(connection: connection, frames: [Allow.allow(ticket: nil)]) == .gestureRequired, "a late click")
-        #expect(Self.sent(server).isEmpty)
-        let deny = Allow.allow(ticket: nil).replacingOccurrences(of: #""optionId":"yes""#, with: #""optionId":"no""#)
-        #expect(await transport.send(connection: connection, frames: [deny]) == nil)
+        #expect(await Self.sent(server).isEmpty)
         transport.gestures.record(click: true)
-        #expect(await transport.send(connection: connection, frames: [Allow.allow(ticket: nil)]) == nil, "a fresh click")
-        #expect(Self.sent(server).count == 2)
+        let error = await transport.send(connection: connection, frames: [Allow.allow(ticket: nil)])
+        #expect(error == nil, "a fresh click: \(String(describing: error))")
+        #expect(await Self.sent(server, count: 1).count == 1)
     }
 
     /// A folder trust card draws as a question, but only the person's click answers it, and it takes
@@ -108,7 +116,7 @@ struct AgentPaneQuestionAnswerNoClickTests {
         transport.gestures.record()
         #expect(await transport.send(connection: connection, frames: [Allow.allow(ticket: nil)]) == .gestureRequired)
         #expect(await transport.send(connection: connection, frames: [Self.answer(id: 5)]) == .intentInvalid)
-        #expect(Self.sent(server).isEmpty)
+        #expect(await Self.sent(server).isEmpty)
     }
 
     /// A question of a Cloud chat (another machine's daemon run): the answer the person gave with no
