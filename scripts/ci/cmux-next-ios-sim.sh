@@ -84,7 +84,7 @@
 #               (24 hex; the same commit and config=, which is required), passed by the fleet
 #               worker as the input ui-products (CMUX_CI_UI_PRODUCTS, the build's evidence.zip):
 #               `xcodebuild test-without-building -xctestrun` on this host's iPhone, no FFI,
-#               xcodegen or app build and no launch check. Only warm ui= suites (no only=,
+#               xcodegen or app build. The ordinary isolated launch check still runs. Only warm ui= suites (no only=,
 #               cold suites, duress=, net= or profile). The controller pins the input to JOB.
 #             video   record the UI tests' iPhone screen (simctl recordVideo)
 #               to ui-video.mp4 in the artifact: before/after videos of a change;
@@ -1161,10 +1161,13 @@ sim_boot_appearance() {
 # provisioned by hand). Bump the version and the zip's sha256 together.
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
-xcodegen_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-next-ios-sim-xcodegen.XXXXXX")"
 # The helper caches per host, authenticates when a token or gh is there, and verifies the sha256.
-xcodegen="$(bash "$(dirname "${BASH_SOURCE[0]}")/fetch-xcodegen.sh" "$xcodegen_version" "$xcodegen_sha256" "$xcodegen_dir")" || exit 3
-[[ -x "$xcodegen" ]] || exit 3
+# A consumer of prebuilt test products never generates or compiles the project.
+if [[ -z "$ui_products_job" ]]; then
+  xcodegen_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-next-ios-sim-xcodegen.XXXXXX")"
+  xcodegen="$(bash "$(dirname "${BASH_SOURCE[0]}")/fetch-xcodegen.sh" "$xcodegen_version" "$xcodegen_sha256" "$xcodegen_dir")" || exit 3
+  [[ -x "$xcodegen" ]] || exit 3
+fi
 if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   if [[ -n "${CMUX_CI_XCODE_APP:-}" ]]; then
     export DEVELOPER_DIR="$CMUX_CI_XCODE_APP/Contents/Developer"
@@ -1248,33 +1251,52 @@ note "# cmux-next-ios simulator step ($mode)"
 note ""
 note "- commit: $(git rev-parse HEAD)"
 note "- host: $(hostname -s), $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores, macOS $(sw_vers -productVersion)"
-note "- Xcode: $(xcodebuild -version | tr '\n' ' ')"
-note "- xcodegen: $xcodegen_version (pinned, sha256 verified)"
+xcode_identity="$(xcodebuild -version | tr '\n' ' ')"
+note "- Xcode: $xcode_identity"
+if [[ -z "$ui_products_job" ]]; then
+  note "- xcodegen: $xcodegen_version (pinned, sha256 verified)"
+else
+  note "- xcodegen: skipped (prebuilt UI products)"
+fi
 [[ ${#family_settings[@]} -eq 0 ]] ||
   note "- simulator: $device_name, App Review's 13-inch iPad: every app built ${family_settings[*]} (iPhone-only, compatibility mode, as ios-review-gate.yml's iPad leg)"
 
 # --- UI products from a ui-build step (test ui=... products=JOB) ------------
-# The build's evidence.zip, restored digest-checked by the worker: its Build/Products (the apps and the
-# .xctestrun) go to this step's work directory, and the build and launch sections below are skipped.
+# The worker checks the artifact digest. The consumer checks the build identity and exact
+# xctestrun before extracting the products. It still runs the ordinary isolated launch check.
 ui_xctestrun=""
 if [[ -n "$ui_products_job" ]]; then
   t0=$SECONDS
   dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
+  [[ ${#family_settings[@]} -eq 0 ]] || { echo "error: prebuilt UI products do not carry a device-family override" >&2; exit 3; }
   mkdir -p "$work/ui-products"
-  unzip -q -o "$CMUX_CI_UI_PRODUCTS" ui-products.tar.gz ui-build.json -d "$work/ui-products" ||
-    { echo "error: the ui-products input is not a ui-build evidence.zip (no ui-products.tar.gz)" >&2; exit 3; }
+  unzip -q -o "$CMUX_CI_UI_PRODUCTS" ui-build.json -d "$work/ui-products" ||
+    { echo "error: the ui-products input has no ui-build.json" >&2; exit 3; }
+  descriptor="$(python3 -I - "$work/ui-products/ui-build.json" "$(git rev-parse HEAD)" "$ui_config" "$xcode_identity" <<'PY'
+import json, re, sys
+with open(sys.argv[1]) as f:
+    info = json.load(f)
+if (info.get("schema"), info.get("sha"), info.get("config"), info.get("xcode")) != ("cmux.ios-ui-build.v2", *sys.argv[2:]):
+    raise SystemExit("error: UI products build identity mismatch (schema, source, configuration or Xcode)")
+name = info.get("xctestrun")
+if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]*iphonesimulator[A-Za-z0-9_.-]*\.xctestrun", name):
+    raise SystemExit("error: invalid UI products xctestrun name")
+print(name)
+PY
+)" || exit 3
+  unzip -q -o "$CMUX_CI_UI_PRODUCTS" ui-products.tar.gz -d "$work/ui-products" ||
+    { echo "error: the ui-products input has no ui-products.tar.gz" >&2; exit 3; }
   tar -xzf "$work/ui-products/ui-products.tar.gz" -C "$work/ui-products"
   rm -f "$work/ui-products/ui-products.tar.gz"
-  built_sha="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$work/ui-products/ui-build.json")"
-  built_config="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["config"])' "$work/ui-products/ui-build.json")"
-  [[ "$built_sha" == "$(git rev-parse HEAD)" && "$built_config" == "$ui_config" ]] ||
-    { echo "error: products $ui_products_job are $built_config at $built_sha, not $ui_config at $(git rev-parse HEAD)" >&2; exit 3; }
-  ui_xctestrun="$(find "$work/ui-products/Products" -maxdepth 1 -name '*iphonesimulator*.xctestrun' | head -n 1)"
-  [[ -n "$ui_xctestrun" ]] || { echo "error: products $ui_products_job hold no .xctestrun" >&2; exit 3; }
+  ui_xctestrun="$work/ui-products/Products/$descriptor"
+  [[ -f "$ui_xctestrun" ]] || { echo "error: products $ui_products_job hold no declared .xctestrun" >&2; exit 3; }
+  configuration="$ui_config"
+  app="$work/ui-products/Products/$configuration-iphonesimulator/CmuxMobileApp.app"
+  bundle_id="$(python3 -I -c 'import plistlib,sys; v=plistlib.load(open(sys.argv[1], "rb"))["CFBundleIdentifier"]; assert isinstance(v, str) and v; print(v)' "$app/Info.plist")" || exit 3
   ui_prebuild_status=0
   note "- UI products: ui-build job $ui_products_job ($ui_config), restored in $((SECONDS - t0)) s; no build on this host"
 fi
-if [[ -z "$ui_products_job" ]]; then  # (not indented) the build and the app's launch, through "handoff" below
+if [[ -z "$ui_products_job" ]]; then  # compile only if products were not supplied
 
 # --- Build ------------------------------------------------------------------
 t0=$SECONDS
@@ -1385,6 +1407,9 @@ if [[ "$mode" == ui-build ]]; then
   [[ "$ui_config" != Demo ]] || ui_build_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
   ffi_s=$((SECONDS - t0))
   ios_sim_dd_guard "$dd_root/dd-ui"
+  # Keep incremental compilation products, but make the test descriptor generation-specific.
+  products="$dd_root/dd-ui/Build/Products"
+  rm -f "$products/"*iphonesimulator*.xctestrun
   ui_t0=$SECONDS
   status=0
   ui_build_for_testing "${ui_build_args[@]}" || status=$?
@@ -1392,15 +1417,25 @@ if [[ "$mode" == ui-build ]]; then
   [[ $status -eq 0 ]] || { tail -40 "$work/ui-build.log"; note "- UI test build: exit $status"; exit 1; }
   ios_sim_built
   xcodebuild_s=$((SECONDS - ui_t0))
-  products="$dd_root/dd-ui/Build/Products"
-  ls "$products"/*iphonesimulator*.xctestrun >/dev/null 2>&1 || { echo "error: build-for-testing left no .xctestrun in $products" >&2; exit 1; }
+  ui_descriptors=("$products/"*iphonesimulator*.xctestrun)
+  [[ ${#ui_descriptors[@]} -eq 1 && -f "${ui_descriptors[0]}" ]] ||
+    { echo "error: build-for-testing must leave exactly one .xctestrun in $products" >&2; exit 1; }
+  descriptor="${ui_descriptors[0]##*/}"
+  [[ -d "$products/$ui_config-iphonesimulator/CmuxMobileApp.app" ]] ||
+    { echo "error: build-for-testing left no $ui_config simulator app" >&2; exit 1; }
   pack_t0=$SECONDS
   tar -czf "$out/ui-products.tar.gz" -C "$dd_root/dd-ui/Build" Products
   pack_s=$((SECONDS - pack_t0))
   build_s=$((SECONDS - t0))
-  printf '{"schema": "cmux.ios-ui-build.v1", "sha": "%s", "config": "%s", "host": "%s", "build_seconds": %s, "ffi_xcodegen_seconds": %s, "build_for_testing_seconds": %s, "pack_seconds": %s, "bytes": %s}\n' \
-    "$(git rev-parse HEAD)" "$ui_config" "$(hostname -s)" "$build_s" "$ffi_s" "$xcodebuild_s" "$pack_s" \
-    "$(stat -f %z "$out/ui-products.tar.gz")" >"$out/ui-build.json"
+  python3 -I - "$(git rev-parse HEAD)" "$ui_config" "$(hostname -s)" "$xcode_identity" "$descriptor" \
+    "$build_s" "$ffi_s" "$xcodebuild_s" "$pack_s" "$(stat -f %z "$out/ui-products.tar.gz")" >"$out/ui-build.json" <<'PY'
+import json, sys
+sha, config, host, xcode, descriptor, *numbers = sys.argv[1:]
+print(json.dumps(dict(schema="cmux.ios-ui-build.v2", sha=sha, config=config, host=host,
+                      xcode=xcode, xctestrun=descriptor,
+                      **dict(zip(("build_seconds", "ffi_xcodegen_seconds", "build_for_testing_seconds",
+                                  "pack_seconds", "bytes"), map(int, numbers))))))
+PY
   note "- ui-build ($ui_config): $build_s s (FFI + xcodegen $ffi_s s, build-for-testing $xcodebuild_s s, pack $pack_s s), ui-products.tar.gz $(du -h "$out/ui-products.tar.gz" | cut -f1)"
   (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip)
   cat "$summary"
@@ -1703,6 +1738,7 @@ if [[ -n "$ui_prebuild_pid" ]]; then
   fi
 fi
 compile_close
+fi  # end local build; the launch check below is shared with restored products
 sim_boot_and_wait --set "$sims" "$udid"
 if [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 && -f "${CMUX_CI_SIM_STATE:-/nonexistent}/fallback" ]]; then
   note "- simulators: stock (slimming fell back: $(head -c 300 "$CMUX_CI_SIM_STATE/fallback"))"
@@ -1760,7 +1796,7 @@ if [[ -n "${CMUX_CI_SIMSLIM:-}" && -x "${CMUX_CI_SIMSLIM}" ]] &&
 else
   rm -f "$out/simulator-memory.json"
 fi
-fi  # the build and the app's launch (skipped with products=JOB)
+
 
 # --- handoff: the simulator check, signed in ---------------------------------
 # The agent account the worker keeps for simulator sign-in (hq build-fleet README, "Sign-in"):

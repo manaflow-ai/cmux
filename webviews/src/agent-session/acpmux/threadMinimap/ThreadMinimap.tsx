@@ -31,6 +31,7 @@ import {
   scrollRunning,
 } from "./scrollMotion";
 import { RAIL_SCROLLS_ATTRIBUTE } from "./railWheel";
+import { hideOnReaderWheel, ReaderQuiet } from "./readerWheel";
 import type { MoverRide, TranscriptMover } from "./transcriptMover";
 import { wheelPixels } from "../wheelPassThrough";
 import { retryIndexWhileOpen } from "./indexRetry";
@@ -609,6 +610,8 @@ function ThreadMinimapView({
   /// A press is under way: the focus it brings is not keyboard focus.
   const pressing = useRef(false);
   const scrub = useRef<{ pointer: number; y: number; moved: boolean; at?: number } | undefined>(undefined);
+  /// The card a wheel of the transcript put away stays away until the pointer moves (readerWheel.ts).
+  const [readerQuiet] = useState(() => new ReaderQuiet());
   /// Last clientY of the pointer over the list while on the rail: when the list scrolls under a
   /// still pointer, the row now under it is the hovered one.
   const pointerY = useRef<number | undefined>(undefined);
@@ -1295,6 +1298,8 @@ function ThreadMinimapView({
   const cardTurn: MinimapTurn | undefined = cardRow === undefined ? undefined : turns.at(cardRow);
   // A pending tick (model.ts pendingCount) has no prompt yet: its card shows a blank line, and the words fade in once the index or a page names it (PreviewCard `pending`).
   const showCard = railVisible && cardOpen && cardTurn !== undefined;
+  const cardShown = useRef(false);
+  cardShown.current = showCard;
   // A card open on a pending tick asks for the prompt index, naming every pending tick in one read; the rail's one ask per chat (askPromptIndex) bounds it, and nothing runs per token.
   // An ask that did not name them is asked again with capped backoff while the card stays open (RFD 0199 §5, indexRetry.ts).
   const cardPending = showCard && cardTurn?.pending === true;
@@ -1437,6 +1442,30 @@ function ThreadMinimapView({
     node.addEventListener("wheel", wheeled, { capture: true, passive: true });
     return () => node.removeEventListener("wheel", wheeled, { capture: true });
   }, [scroller]);
+  // The reader wheeling the transcript puts the card away: with the pointer parked on the rail, the
+  // card used to follow the row the ticks moved under it and sat over the lines being read (Leo: "bro
+  // the text getting overly hidden bug is here again"). It comes back when the pointer moves on the
+  // rail (readerWheel.ts). The wheel over the strip browses the rail; keyboard focus keeps its card.
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    return hideOnReaderWheel(
+      node,
+      (at) => {
+        if (scrub.current?.moved || (!cardShown.current && pointerY.current === undefined)) return;
+        const active = node.ownerDocument.activeElement;
+        const keyHeld =
+          active instanceof HTMLElement &&
+          (rail.current?.contains(active) || card.current?.contains(active)) &&
+          keyboardFocused(active);
+        if (keyHeld) return;
+        readerQuiet.hold(at);
+        setHovered(undefined);
+        dismiss();
+      },
+      (target) => target instanceof Node && strip.current?.contains(target) === true,
+    );
+  }, [scroller, readerQuiet, dismiss]);
   useLayoutEffect(() => {
     const node = list.current;
     // A hidden rail unmounts its list and the next mounts at its top, so the cached offset goes too and the new list is placed from 0.
@@ -1557,7 +1586,8 @@ function ThreadMinimapView({
   const actions = useMemo<TickActions>(
     () => ({
       enter(index) {
-        if (scrub.current?.moved) return;
+        // Ticks a wheel of the transcript moved under a still pointer: the card stays away.
+        if (scrub.current?.moved || readerQuiet.quiet) return;
         setReduce(reducedMotion());
         setHovered(index);
         setCardRow(index);
@@ -1608,7 +1638,7 @@ function ThreadMinimapView({
         jump(index, "click");
       },
     }),
-    [intend, dismiss, jump],
+    [intend, dismiss, jump, readerQuiet],
   );
 
   /// Each tick's row by its prompt's key, built once per change of the ticks (new prompt, older turns, a cut), never per token.
@@ -1823,6 +1853,7 @@ function ThreadMinimapView({
           onPointerLeave={(event) => {
             if (scrub.current?.moved) return;
             pointerY.current = undefined;
+            readerQuiet.clear();
             wave?.release();
             setHovered(undefined);
             // Into the card keeps it; elsewhere it goes this frame.
@@ -1946,6 +1977,11 @@ function ThreadMinimapView({
             }}
             onPointerMove={(event) => {
               pointerY.current = event.clientY;
+              // After a wheel of the transcript put the card away, only a real move brings it back.
+              if (readerQuiet.quiet && !scrub.current) {
+                if (!readerQuiet.moved(event.clientX, event.clientY)) return;
+                if (inTickContent(event, event.currentTarget)) actions.enter(indexAt(event.clientY));
+              }
               const state = scrub.current;
               if (!inTickContent(event, event.currentTarget)) {
                 if (!state?.moved) {
