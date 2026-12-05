@@ -3,14 +3,13 @@ from __future__ import annotations
 
 import re
 
-# `gh run view --log` prepends the job and step to the runner's timestamp.
-TIMESTAMP = re.compile(r"^(?:[^\t]*\t[^\t]*\t)?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
+TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 SCRIPT_ECHO = "\x1b[36;1m"
 
 
-def log_sections(text: str, *, keep_annotations: bool = False) -> list[tuple[str, bool, list[str]]]:
+def log_sections(text: str) -> list[tuple[str, bool, list[str]]]:
     """Return each step's command, error flag and actual output lines.
 
     GitHub echoes the script in cyan or shows an action's `with:` inputs in
@@ -48,7 +47,7 @@ def log_sections(text: str, *, keep_annotations: bool = False) -> list[tuple[str
         command, failed, lines = steps[-1]
         if line.startswith("##[error]"):
             steps[-1] = (command, True, lines)
-        lines.append(line if keep_annotations else line.removeprefix("##[error]"))
+        lines.append(line.removeprefix("##[error]"))
     return steps
 
 
