@@ -194,7 +194,7 @@ build_at() {
   mkdir -p "$run_dir/app" "$run_dir/out"
   local cfg=(); [[ "$config" == release ]] && cfg=(--release)
   say "queueing the fleet build of ${ref:0:12} ($config)"
-  out="$(cmux-ci build cmux --ref "$ref" --tag "$tag" ${cfg[@]+"${cfg[@]}"} \
+  out="$(cmux-ci build cmux --ref "$ref" --tag "$tag" --production --workspace "move-trial" ${cfg[@]+"${cfg[@]}"} \
     --reason "move-trial: build on the fleet, run the trial on this Mac" 2>>"$log")" || return 1
   printf '%s\n' "$out" >>"$log"
   job="$(printf '%s\n' "$out" | /usr/bin/python3 -c 'import json, sys
