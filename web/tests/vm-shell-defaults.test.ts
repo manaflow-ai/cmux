@@ -150,7 +150,8 @@ describe("lazy nvm (nvm-lazy.sh)", () => {
     const profile = path.join(shellDir, "nvm-lazy.sh");
     const emptyBin = path.join(work, "empty-bin");
     mkdirSync(emptyBin, { recursive: true });
-    const r = await sh(`. ${JSON.stringify(profile)}; printf '%s|%s|' "$(node)" "\${NVM_LOADED:-0}"; nvm ls; printf '|%s' "\${NVM_LOADED:-0}"`, { NVM_DIR: nvmDir, PATH: emptyBin });
+    const bashBin = (await runChild("bash", ["-c", "command -v bash"])).stdout.trim() || "/bin/bash";
+    const r = await sh(`. ${JSON.stringify(profile)}; printf '%s|%s|' "$(node)" "\${NVM_LOADED:-0}"; nvm ls; printf '|%s' "\${NVM_LOADED:-0}"`, { NVM_DIR: nvmDir, PATH: emptyBin }, bashBin);
     expect(r.out).toBe("v24.1.0|0|real nvm ls\n|1");
   });
 });

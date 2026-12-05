@@ -456,6 +456,9 @@ describe("promote step on production", () => {
       rmSync(record, { force: true });
       const env = { PATH: `${bin}:${process.env.PATH}`, FREESTYLE_KEY_SECRET: "s3cr3t-key", RUNNER_TEMP: dir, OUT_DIR: path.join(dir, "out"), CHANNEL: channel, SNAPSHOT: ID(300), SNAPSHOT_VAR: "CLOUD_FREESTYLE_SNAPSHOT", CMUX_UITEST_STACK_EMAIL: email, CMUX_UITEST_STACK_PASSWORD: email && "pw", GH_TOKEN: email && "t" };
       const result = await runChild("bash", ["-e", "-c", step.run!], { env, cwd: path.join(dir, "web") });
+      if (result.status !== 0) {
+        throw new Error(`promote step exited ${result.status}\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
+      }
       expect(result.status).toBe(0);
       expect(`${result.stdout}${result.stderr}`).not.toContain("s3cr3t-key");
       return readFileSync(record, "utf8").trim().split("\n");
