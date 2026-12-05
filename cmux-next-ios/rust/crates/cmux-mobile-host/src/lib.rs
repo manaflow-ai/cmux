@@ -23,6 +23,7 @@ pub(crate) mod cloud_acp;
 pub mod config;
 pub mod control;
 pub(crate) mod creation_log;
+pub mod daemon_ready;
 pub mod host;
 pub mod link_board;
 pub mod link_deflate;
