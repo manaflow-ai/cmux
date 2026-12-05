@@ -66,6 +66,12 @@ pub const SERVE_ARG: &str = "codex-pool-serve";
 pub const THREAD_ENV: &str = "ACPMUX_CODEX_POOL_THREAD_ENV";
 /// `0` turns pooling off (daemon or profile env).
 pub const SWITCH_ENV: &str = "ACPMUX_CODEX_POOL";
+/// A reload (`thread/resume`) answered slower than this, or with an error, trips the pool: later
+/// chats keep their own resident app-server for [`TRIP_COOLDOWN`] and the reason is logged. A
+/// shared server's resume is ~13 ms, so this is a sick server, not a busy one.
+pub const SLOW_RESUME: Duration = Duration::from_secs(5);
+/// How long a tripped pool stays off. `ACPMUX_CODEX_POOL=1` (profile or daemon env) ignores a trip.
+pub const TRIP_COOLDOWN: Duration = Duration::from_secs(600);
 /// A server with no loaded thread for this long ends.
 pub const SERVER_IDLE: Duration = Duration::from_secs(180);
 /// How long a pooled server keeps a thread no chat is subscribed to (Codex's default is 60 s).
@@ -424,6 +430,58 @@ pub struct Filter {
     /// Broadcasts about a thread not known yet, held while one of the chat's own requests may
     /// still name it (the server may say a thread started before it answers its start).
     held: Vec<Value>,
+    /// When each pending `thread/resume` was sent, to time the reload.
+    resumed_at: HashMap<String, std::time::Instant>,
+}
+
+/// The reason a reload counts as a failure: an error answer, or one slower than [`SLOW_RESUME`].
+pub fn resume_trouble(elapsed: Duration, error: Option<&str>) -> Option<String> {
+    match error {
+        Some(e) => Some(format!("thread/resume failed: {e}")),
+        None if elapsed > SLOW_RESUME => Some(format!(
+            "thread/resume took {} ms (over {} ms)",
+            elapsed.as_millis(),
+            SLOW_RESUME.as_millis()
+        )),
+        None => None,
+    }
+}
+
+fn trip_file(home: &Path) -> Option<PathBuf> {
+    socket_for(home, uid(), "x").parent().map(|d| d.join("tripped"))
+}
+
+/// Turn the pool off for [`TRIP_COOLDOWN`]: chats that start later run their own app-server, which
+/// stays resident as before. Logs why.
+pub fn trip(home: &Path, reason: &str) {
+    eprintln!(
+        "acpmux codex-link: keeping Codex threads resident (own app-server per chat) for {}s: {reason}",
+        TRIP_COOLDOWN.as_secs()
+    );
+    if let Some(f) = trip_file(home) {
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let _ = std::fs::write(f, format!("{now}\n{reason}\n"));
+    }
+}
+
+/// The reason the pool is tripped now, if it is.
+pub fn tripped(home: &Path, now_secs: u64) -> Option<String> {
+    let text = std::fs::read_to_string(trip_file(home)?).ok()?;
+    let mut lines = text.lines();
+    let at: u64 = lines.next()?.trim().parse().ok()?;
+    (now_secs.saturating_sub(at) < TRIP_COOLDOWN.as_secs())
+        .then(|| lines.next().unwrap_or("unknown").to_owned())
+}
+
+/// Whether the profile's or the daemon's env forces the pool on (`ACPMUX_CODEX_POOL=1`).
+fn forced_on(env: &BTreeMap<String, String>) -> bool {
+    let on = |v: Option<&str>| v.is_some_and(|v| matches!(v.trim(), "1" | "true" | "on"));
+    on(env.get(SWITCH_ENV).map(String::as_str)) || on(std::env::var(SWITCH_ENV).ok().as_deref())
 }
 
 fn id_key(id: &Value) -> String {
@@ -437,6 +495,9 @@ impl Filter {
         let Some(id) = msg.get("id").cloned() else { return };
         if matches!(method.as_str(), "thread/start" | "thread/resume" | "thread/fork") {
             with_thread_env(msg, thread_env);
+            if method == "thread/resume" {
+                self.resumed_at.insert(id_key(&id), std::time::Instant::now());
+            }
             self.pending.insert(id_key(&id), method);
         }
     }
@@ -449,6 +510,12 @@ impl Filter {
                 return Vec::new();
             }
             if self.pending.remove(&id_key(id)).is_some() {
+                if let Some(at) = self.resumed_at.remove(&id_key(id)) {
+                    let error = msg.pointer("/error/message").and_then(Value::as_str);
+                    if let Some(why) = resume_trouble(at.elapsed(), error) {
+                        trip(&crate::config::home(), &why);
+                    }
+                }
                 if let Some(tid) = msg.pointer("/result/thread/id").and_then(Value::as_str) {
                     self.mine.insert(tid.to_owned());
                     self.foreign.remove(tid);
@@ -570,6 +637,16 @@ fn link_main(args: &[OsString]) -> Result<()> {
     let binary = fingerprint(&program, None);
     // The daemon pools only a Codex that can (`serves_unix`); a relay started another way, or
     // after Codex was replaced by an older one, asks too (once per binary: the answer is kept).
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    if !forced_on(&env)
+        && let Some(why) = tripped(&crate::config::home(), now)
+    {
+        eprintln!("acpmux codex-link: pool tripped ({why}); running this chat's own app-server");
+        return Err(exec_own(&program, &launch));
+    }
     if !pools(&crate::config::home(), &program, &binary) {
         eprintln!(
             "acpmux codex-link: this Codex cannot serve the shared app-server (it needs {}.{}.{} or later); running this chat's own",
