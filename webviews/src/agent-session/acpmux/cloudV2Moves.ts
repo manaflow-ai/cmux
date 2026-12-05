@@ -5,6 +5,7 @@
 /// acpmux passes to a harness, and its answer's `_meta["cmux.cloud"]` says where a move or the GitHub status
 /// stands. Off (no `cloud-v2` harness in the catalog) nothing here runs and every call site takes its old path.
 
+import { isSecretEnvName } from "./cloudOptions/envVars";
 import type { CloudStart } from "./cloudRun";
 import { CLOUD_V2_HARNESS } from "./cloudV2";
 import type { OffloadKind } from "./environments";
@@ -73,6 +74,9 @@ export function cloudV2StartOptions(request: CloudStart): Record<string, string>
   const references: Record<string, string> = {};
   for (const variable of request.envVars ?? []) {
     if (!variable.name) continue;
+    // A secret (the app's mark or its name's shape, kept with the pick) never goes as a plain variable: Cloud v2
+    // has no vault to send it through, so it is left out here, before the bridge is told its name.
+    if (variable.secret || isSecretEnvName(variable.name)) continue;
     if (variable.value !== undefined) variables[variable.name] = variable.value;
     else if (variable.secretRef?.startsWith("folder:")) references[variable.name] = variable.secretRef;
   }

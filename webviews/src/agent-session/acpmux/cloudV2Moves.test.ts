@@ -123,6 +123,11 @@ test("the Cloud options of a start become the bridge's options, set on the opene
       { name: "API_URL", value: "https://example.test" },
       // Picked from the chat's folder: named by reference, the value never leaves the page (the bridge reads it).
       { name: "MODE", scope: "folder", secretRef: "folder:.env#MODE" },
+      // The app marked it secret, though its name does not look like one: never a plain variable, so left out.
+      { name: "SIGNING_PHRASE", scope: "folder", secretRef: "folder:.env#SIGNING_PHRASE", secret: true },
+      // A credential-shaped name is left out too, by reference or by value.
+      { name: "OPENAI_API_KEY", scope: "folder", secretRef: "folder:.env#OPENAI_API_KEY" },
+      { name: "DB_PASSWORD", scope: "dependency", value: "typed-here" },
       // A saved environment's variables are that environment's own on Cloud v2: no option of the start.
       { name: "", scope: "dependency", secretRef: "env:env_1" },
       { name: "DEP", scope: "dependency", secretRef: "env:env_1" },
@@ -134,6 +139,7 @@ test("the Cloud options of a start become the bridge's options, set on the opene
     [CLOUD_V2_OPTION.env]: JSON.stringify({ API_URL: "https://example.test" }),
     [CLOUD_V2_OPTION.envRefs]: JSON.stringify({ MODE: "folder:.env#MODE" }),
   });
+  expect(JSON.stringify(options)).not.toMatch(/SIGNING_PHRASE|OPENAI_API_KEY|DB_PASSWORD|typed-here/);
   expect(cloudV2StartOptions({ task: "fix it" } as Parameters<typeof cloudV2StartOptions>[0])).toEqual({});
   expect(splitCloudV2Options({ ...options, effort: "high" })).toEqual({
     held: { effort: "high" },
