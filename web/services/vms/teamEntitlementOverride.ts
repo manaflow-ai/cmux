@@ -24,9 +24,47 @@ export type TeamEntitlementOverride = {
   readonly planLabel: string | null;
   /** Agreed monthly price in US cents. Recorded only; Stripe billing is unchanged. */
   readonly monthlyPriceCents: number | null;
+  /** Keep the team's VMs awake: disables cmux idle auto-pause and Freestyle runtime caps. */
+  readonly neverSleep?: boolean | null;
 };
 
 export const TEAM_ENTITLEMENT_OVERRIDE_METADATA_KEY = "cmuxEntitlementOverride";
+
+/** Teams whose Cloud VMs must never auto-pause unless explicitly overridden to false. */
+export const DEFAULT_NEVER_SLEEP_TEAM_IDS: ReadonlySet<string> = new Set([
+  "93a7d4c3-ff5e-4616-a70c-a6621102c3f5", // https://github.com/manaflow-ai/cmux/issues/69635
+]);
+
+/** Whether a team's Cloud VMs should never auto-sleep. */
+export function isTeamNeverSleep(input: {
+  readonly override?: TeamEntitlementOverride | null;
+  readonly teamId?: string | null;
+}): boolean {
+  if (input.override?.neverSleep === true) return true;
+  if (input.override?.neverSleep === false) return false;
+  return typeof input.teamId === "string" && DEFAULT_NEVER_SLEEP_TEAM_IDS.has(input.teamId);
+}
+
+/**
+ * Whether a machine's teams keep it awake: its owner team or its billing team.
+ * Create, wake and the idle cron all use this one scope. `override` is the
+ * billing team's deal; `overrides` maps team ids to an explicit `neverSleep`.
+ */
+export function isVmNeverSleep(input: {
+  readonly ownerTeamId?: string | null;
+  readonly billingTeamId?: string | null;
+  readonly override?: TeamEntitlementOverride | null;
+  readonly overrides?: ReadonlyMap<string, boolean>;
+}): boolean {
+  const team = (teamId: string | null | undefined, override?: TeamEntitlementOverride | null) => {
+    if (!teamId) return false;
+    const explicit = input.overrides?.get(teamId);
+    if (explicit !== undefined) return explicit;
+    return isTeamNeverSleep({ override, teamId });
+  };
+  return team(input.ownerTeamId, input.ownerTeamId === input.billingTeamId ? input.override : null)
+    || team(input.billingTeamId, input.override);
+}
 
 /** Machine sizes an override may name: the image ladder, 4 GB through 64 GB. */
 export const TEAM_OVERRIDE_MEMORY_OPTIONS_MB: readonly number[] = [4096, 8192, 16384, 24576, 32768, 65536];
@@ -75,6 +113,7 @@ export function parseTeamEntitlementOverrideInput(raw: unknown): TeamEntitlement
   if (planLabel !== null && planLabel.length > bounds.planLabelLength) {
     throw new TeamEntitlementOverrideInvalidError("planLabel", `planLabel must be at most ${bounds.planLabelLength} characters`);
   }
+  const neverSleep = optionalBoolean(record, "neverSleep");
   const override: TeamEntitlementOverride = {
     maxActiveVms: boundedInteger(record, "maxActiveVms", bounds.maxActiveVms),
     poolVcpus: boundedInteger(record, "poolVcpus", bounds.poolVcpus),
@@ -82,6 +121,7 @@ export function parseTeamEntitlementOverrideInput(raw: unknown): TeamEntitlement
     maxMemoryMb,
     planLabel,
     monthlyPriceCents: boundedInteger(record, "monthlyPriceCents", bounds.monthlyPriceCents),
+    ...(neverSleep !== null ? { neverSleep } : {}),
   };
   return isEmptyOverride(override) ? null : override;
 }
@@ -107,6 +147,7 @@ export function teamEntitlementOverrideFromUnknown(raw: unknown): TeamEntitlemen
   const planLabel = typeof record.planLabel === "string" && record.planLabel.trim()
     ? record.planLabel.trim().slice(0, bounds.planLabelLength)
     : null;
+  const neverSleep = typeof record.neverSleep === "boolean" ? record.neverSleep : null;
   const override: TeamEntitlementOverride = {
     maxActiveVms: lenientInteger(record.maxActiveVms, bounds.maxActiveVms),
     poolVcpus: lenientInteger(record.poolVcpus, bounds.poolVcpus),
@@ -114,17 +155,19 @@ export function teamEntitlementOverrideFromUnknown(raw: unknown): TeamEntitlemen
     maxMemoryMb: maxMemoryMb !== null && TEAM_OVERRIDE_MEMORY_OPTIONS_MB.includes(maxMemoryMb) ? maxMemoryMb : null,
     planLabel,
     monthlyPriceCents: lenientInteger(record.monthlyPriceCents, bounds.monthlyPriceCents),
+    ...(neverSleep !== null ? { neverSleep } : {}),
   };
   return isEmptyOverride(override) ? null : override;
 }
 
-/** Whether the override changes any machine limit (label and price do not). */
+/** Whether the override changes any machine limit or lifecycle policy (label and price do not). */
 export function overrideChangesLimits(override: TeamEntitlementOverride | null | undefined): boolean {
   return !!override && (
     override.maxActiveVms !== null ||
     override.poolVcpus !== null ||
     override.poolMemoryMb !== null ||
-    override.maxMemoryMb !== null
+    override.maxMemoryMb !== null ||
+    typeof override.neverSleep === "boolean"
   );
 }
 
@@ -143,10 +186,11 @@ const OVERRIDE_KEYS: readonly (keyof TeamEntitlementOverride)[] = [
   "maxMemoryMb",
   "planLabel",
   "monthlyPriceCents",
+  "neverSleep",
 ];
 
 function isEmptyOverride(override: TeamEntitlementOverride): boolean {
-  return OVERRIDE_KEYS.every((key) => override[key] === null);
+  return OVERRIDE_KEYS.every((key) => override[key] === null || override[key] === undefined);
 }
 
 function boundedInteger(
@@ -158,6 +202,15 @@ function boundedInteger(
   if (value === undefined || value === null) return null;
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < bounds.min || value > bounds.max) {
     throw new TeamEntitlementOverrideInvalidError(field, `${field} must be an integer from ${bounds.min} to ${bounds.max}`);
+  }
+  return value;
+}
+
+function optionalBoolean(record: Record<string, unknown>, field: string): boolean | null {
+  const value = record[field];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "boolean") {
+    throw new TeamEntitlementOverrideInvalidError(field, `${field} must be a boolean or null`);
   }
   return value;
 }

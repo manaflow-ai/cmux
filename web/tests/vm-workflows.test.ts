@@ -2003,8 +2003,9 @@ describe("VM Effect workflows", () => {
 
     expect(error).toBe(resumeError);
     expect(execCalls).toBe(0);
-    expect(statusCalls).toBe(1);
-    expect(resumeCalls).toBe(1);
+    // Initial paused probe + post-error probe + post-retry probe (with 1 recovery retry).
+    expect(statusCalls).toBe(3);
+    expect(resumeCalls).toBe(2);
   });
 
   test("exec preflight fails with VmNotFoundError when resumed status persistence updates no row", async () => {
@@ -5961,7 +5962,9 @@ describe("VM Effect workflows", () => {
     );
 
     expect(error).toBe(resumeError);
-    expect(resumeCalls).toBe(1);
+    // The machine still reads paused after the failed resume, so the wake
+    // retries once before rolling back (https://github.com/manaflow-ai/cmux/issues/69635).
+    expect(resumeCalls).toBe(2);
     expect(openAttachCalls).toBe(0);
 
     const [vm] = await sql<{ status: string }[]>`

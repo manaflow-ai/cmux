@@ -36,9 +36,11 @@ LIVE = re.compile(r"^(?:vars|needs|matrix)\.|^fromJSON\(.*\b(?:vars|needs|matrix
 # A workflow_call or dispatch input is the caller's choice only when nothing follows it; with a
 # literal after it (Fast checks' `runner`), an empty input means the literal.
 INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
-# The persistent Linux pool's label (cmux-linux): a runner group, not one size, so naming it
-# literally is reading the pool. Only this exact label; any other literal still fails.
-POOL_LABELS = frozenset({"'cmux-linux'"})
+# The persistent Linux pools' labels: cmux-linux, and the owned lane-host pool's cmux-lane-host-linux
+# (ci-guards' four light guard jobs since #71832, twin of feat-cmux-next's #70563). Each is a runner
+# group, not one size, so naming it literally is reading the pool. Only these exact labels; any other
+# literal still fails.
+POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'"})
 POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
@@ -47,6 +49,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'app-compile-fleet'}),
     'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
      {'compile-check'}),
+    'rfd0135-gates.yml': ('one-job high-memory JIT VM: one acpmux rustc outgrows a shared Linux slot even at CARGO_BUILD_JOBS=1, so no pool size fits it (#73949, owned-pool-unfit; linux-pickers-gone)',
+     {'gates'}),
     'cla.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
      {'CLAAssistant'}),
     'cla-policy-guard.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
@@ -379,6 +383,7 @@ class RuleTests(unittest.TestCase):
             fork + "fromJSON(github.run_attempt > 1 && needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on)",
             # The persistent pool's label, after the fork branches.
             fork + "'cmux-linux'",
+            fork + "'cmux-lane-host-linux'",
             fork + "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
                    "github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-linux'",
         ):
