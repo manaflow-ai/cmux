@@ -26,8 +26,13 @@ public struct TelemetryPreference {
         defaults.object(forKey: key) as? Bool
     }
 
+    /// Posted (on the default center) after ``setUserChoice(_:defaults:)``, so the uplink re-reads it
+    /// at once instead of watching every `UserDefaults` change.
+    public static let didChange = Notification.Name("dev.cmux.telemetry.preferenceDidChange")
+
     /// Stores the choice; nil clears it.
     public static func setUserChoice(_ shared: Bool?, defaults: UserDefaults = .standard) {
         if let shared { defaults.set(shared, forKey: key) } else { defaults.removeObject(forKey: key) }
+        NotificationCenter.default.post(name: didChange, object: nil)
     }
 }

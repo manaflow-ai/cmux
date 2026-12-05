@@ -63,6 +63,28 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 - Server-added fields: `received_at`, `colo`, `audience`, `user_id` (team only), `api_version`, `environment`.
 - Time: durations are monotonic on the phone; `at` is the phone clock, `received_at` the timeline to trust.
 
+## Uplink
+
+`TelemetryUplink` (Packages/Shared/CmuxTelemetryUplink) is the one door: `submit(_:)` from any thread returns at once.
+
+- **Outbox:** `telemetry-outbox.json` in Application Support, at most 1 MB (oldest dropped first), nothing older than 7
+  days, kept across kills. Written a few seconds after records arrive and when the app leaves the front.
+- **Sends:** batches of at most 100 records and 64 KB. When the app comes to the front, 3 s after records arrive while it
+  is in front, when it enters the background (one short background task, no new background mode), and at once when the
+  outbox passes 32 KB or 100 records. The backoff wait and the 3 s wait are timers only in the foreground. Low Data Mode
+  and Low Power Mode defer a send (never collection) until the outbox passes 256 KB.
+- **Who:** `TelemetryEnablement`: TestFlight always; App Store and Production builds for the cmux team or when
+  `TelemetryPreference.appStoreShares()` (the Share diagnostics choice, else the App Store default); Debug builds only
+  with `CMUX_TELEMETRY_UPLINK=1` or Settings → Developer → Switches → Telemetry uplink. Off drops records at once and
+  deletes the outbox and its file.
+- **Kill switch:** `/v1/health` `telemetry: {enabled, sample_every}`, read once per foreground and at most every 15
+  minutes. `enabled: false` stops collection and clears the outbox (the dial is still read, so it can come back on);
+  `sample_every: N` keeps one in N non-failure `link_event` records and multiplies their `sample_rate` by N.
+- **Link events:** `ConnectivityTelemetry` kept records become `link_event`s (`LinkEventTelemetry`): fixed-vocabulary keys
+  from the catalog only, never a text field or `detail`.
+- **Auth:** the Stack bearer when signed in (refreshed once on a 401), no `Authorization` header otherwise, through the
+  app's own `LiveAPI` base URL, build space and token provider.
+
 ## Connection ledger (the flakiness question)
 
 Per Mac link, while the app is in the foreground, every millisecond is exactly one of:

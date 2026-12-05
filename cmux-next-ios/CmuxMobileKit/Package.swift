@@ -42,6 +42,8 @@ let package = Package(
         .package(path: "../../Packages/Shared/CmuxAuthRuntime"),
         // Connectivity observability: verbose for the cmux team, sampled for everyone.
         .package(path: "../../Packages/Shared/CmuxConnectivityTelemetry"),
+        // The iPhone's telemetry uplink: disk outbox, upload to the mobile API (docs/OBSERVABILITY.md).
+        .package(path: "../../Packages/Shared/CmuxTelemetryUplink"),
         .package(path: "../../Packages/Shared/CMUXAuthCore"),
         .package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),
         // Safari-style tabs (workspaces) and the Messages-style conversation (Chief).
@@ -181,6 +183,7 @@ let package = Package(
             .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
             .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
+            .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
         ]),
         .target(
@@ -261,6 +264,7 @@ let package = Package(
                 .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
                 .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
+                .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             ]
         ),
         .testTarget(name: "CmuxMobileListKitTests", dependencies: ["CmuxMobileListKit"]),
@@ -300,6 +304,7 @@ let package = Package(
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
+            .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
         ]),
         // The instant-list perf bench (small vs god fixtures, budgets and the 1.2x rule):
