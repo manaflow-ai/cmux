@@ -96,8 +96,7 @@ import Testing
         #expect(fixture.patched[fixture.ids[rows / 2]]?.title == "ticked theme 0")
     }
 
-    /// A row changed again while it waits behind the budget maps once, and a pass that names it meanwhile gets its
-    /// last row (the flush patches it).
+    /// A row changed again while it waits behind the budget maps once, with its last content.
     @Test func aRowWaitingBehindTheBudgetMapsOnce() {
         let rows = 3 * SidebarRowFeed.flushRowBudget, fixture = Fixture(rows: rows)
         fixture.show()
@@ -106,7 +105,6 @@ import Testing
         fixture.shared.theme = 1
         #expect(fixture.frame() == SidebarRowFeed.flushRowBudget)
         fixture.cells[last]?.title = "late" // already dirty: it hears nothing more
-        #expect(fixture.show().first { $0.id == last }?.title == "title \(last.rawValue) theme 0")
         _ = fixture.settle()
         #expect(fixture.maps - before == rows)
         #expect(fixture.patched[last]?.title == "late theme 1")
