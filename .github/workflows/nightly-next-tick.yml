@@ -98,6 +98,10 @@ jobs:
       # main's promote-nightly-next.
       actions: write
       contents: read
+    # Every gh rate-limit wait in this job stops at 5 minutes: a 3600 s default wait
+    # cannot finish inside the 40-minute bound above.
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "300"
     steps:
       # Leo's checkout-429 order: 0 github.com git fetches. The four checkouts below were this job's (a branch
       # checkout 150 deep and the tooling, each with a retry), every tick. The host's cmux mirror serves both when
@@ -515,6 +519,7 @@ jobs:
               while read -r c; do
                 if (( reads++ >= ${TICK_STALL_CAUSE_READS:-40} )); then capped=1; break; fi
                 verdict="$(gh api "repos/$GITHUB_REPOSITORY/commits/$c/statuses?per_page=100" --jq '[.[] | select(.context == "cmux-next/compile" or .context == "nightly-golden/compile")] | group_by(.context) | map(.[0]) | (map(select(.state == "failure" or .state == "error")) | .[0]) as $f | if $f then "failure \($f.target_url // "")" elif any(.[]; .state == "success") then "success" else "none" end' 2>/dev/null || true)"
+                [[ "$verdict" =~ ^(failure|success|none) ]] || verdict=""
                 case "$verdict" in
                   failure*) red="$c" red_url="${verdict#failure}"; red_url="${red_url# }" ;;
                   success) break ;;
