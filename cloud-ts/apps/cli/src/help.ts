@@ -229,7 +229,7 @@ const ENV = `usage: cloud-ts env ls [--json]
                     [--env NAME=VALUE]... [--git-token-file PATH] [--size SIZE] [--spares N]
                     [--fetch-on-start] [--no-build] [--wait] [--timeout DURATION]
        cloud-ts env show ENV
-       cloud-ts env update ENV [the flags of new] [--name NEW_NAME] [--wait]
+       cloud-ts env update ENV [the flags of new] [--unset NAME]... [--name NEW_NAME] [--wait]
        cloud-ts env build ENV [--wait] [--timeout DURATION]
        cloud-ts env log ENV [--build BUILD_ID] [--since OFFSET] [--follow]
        cloud-ts env rm ENV --yes
@@ -242,6 +242,8 @@ repo, runs the script and is snapshotted. \`start-chat --environment ENV\` boots
 snapshot, so the repo and its dependencies are there before the agent starts. Changing the repo,
 ref, setup, env or size rebuilds it; chats keep booting from the old snapshot meanwhile.
 
+  --env NAME=VALUE  On update, sets that variable and keeps the others; --unset NAME removes one.
+                Values are sealed at rest, never shown back, and kept out of build logs.
   --wait        Wait for the build: exits 0 when it is ready, 1 when it failed, 3 on --timeout
   env log       The newest build's log; --follow tails a running build
   --spares N    Machines kept booted from the snapshot, so a new chat claims one with no boot
