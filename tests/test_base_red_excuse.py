@@ -476,6 +476,63 @@ class FixedAfterTestedBase(unittest.TestCase):
                 self.assertIn("not fixed after its tested base", said)
 
 
+class FixedAfterTestedBaseRedElsewhere(unittest.TestCase):
+    """hq#48560 and hq#48604, 2026-12-05: main's go workflow was red at 'go vet' for minutes at the PRs' tested bases
+    and at 'go test' ever since, so the newest base verdict and the first one after the tested base were red, at a step
+    the head never failed. The head's red step was the base's at the tested base and passes after it: excused, on a
+    land as on a base merge. A first verdict after it that fails the head's own step still refuses."""
+
+    LINT = "Run lint"
+
+    def red_elsewhere(self, **kwargs):
+        gh = FixedAfterTestedBaseGitHub(**kwargs)
+        for job, run, sha in ((2, 20, NEW_BASE_SHA), (4, 32, FIX_SHA)):
+            gh.jobs[job] = failed_job(job, run, sha)
+            gh.jobs[job]["steps"][2]["conclusion"] = "success"
+            gh.jobs[job]["steps"].append({"name": self.LINT, "status": "completed", "conclusion": "failure"})
+            gh.logs[job] = log(SWIFT, self.LINT, "##[error]lint: Sources/Other.swift:3:1: error: unused")
+        gh.base_runs[0]["conclusion"] = "failure"
+        return gh
+
+    def judged(self, gh):
+        try:
+            return "excused", excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        except excuse.Refused as refused:
+            return "refused", str(refused)
+
+    def test_a_step_red_at_the_tested_base_and_green_after_it_is_excused_while_the_base_is_red_elsewhere(self):
+        verdict, said = self.judged(self.red_elsewhere())
+        self.assertEqual(verdict, "excused", said)
+        line = "\n".join(said)
+        self.assertIn(f"excused '{SWIFT}': red on its tested base, fixed after it (fix in {STALE_TESTED_BASE}..{FIX_SHA}: "
+                      f"feat-cmux-next run 32 at {FIX_SHA} is the first verdict after the tested base, green on every "
+                      f"step this head failed ({TEST_STEP}), red elsewhere: the base's own; red at or before it in run 30",
+                      line)
+
+    def test_a_first_verdict_after_it_red_on_the_heads_own_step_still_refuses(self):
+        gh = self.red_elsewhere()
+        gh.jobs[4]["steps"][2]["conclusion"] = "failure"
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "refused")
+        self.assertIn("not fixed after its tested base", said)
+        self.assertIn("on a step this head failed", said)
+
+    def test_a_base_not_red_at_the_tested_base_still_refuses(self):
+        verdict, said = self.judged(self.red_elsewhere(red="success"))
+        self.assertEqual(verdict, "refused")
+        self.assertIn("not fixed after its tested base", said)
+
+    def test_steps_green_in_wants_every_failed_step_passed_once(self):
+        head = failed_job(1, 10, HEAD)
+        base = failed_job(2, 20, BASE_SHA)
+        self.assertIsNone(excuse.steps_green_in(head, base))
+        base["steps"][2]["conclusion"] = "success"
+        self.assertEqual(excuse.steps_green_in(head, base), [TEST_STEP])
+        base["steps"].append({"name": TEST_STEP, "conclusion": "failure"})
+        self.assertIsNone(excuse.steps_green_in(head, base))
+        self.assertIsNone(excuse.steps_green_in({**head, "steps": []}, base))
+
+
 class TwoWorkflowGitHub(FakeGitHub):
     """FakeGitHub with a second workflow (8, its head run 11), GraphQL refused, and glaeda-gh's sweep guard on job-list
     reads: past GUARD distinct lists read live it refuses as glaeda-gh does. live_lists: the run ids read live."""
