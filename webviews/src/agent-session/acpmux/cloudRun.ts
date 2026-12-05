@@ -59,6 +59,12 @@ export type CloudStart = {
   mcpServers?: string[];
 };
 
+/// The variables as the app's `cloud.startChat` takes them: without the page's own `secret` note (types.ts), so
+/// what the app is sent, and a start's key, are what they were before the note existed.
+export function appEnvVars(vars: readonly CloudEnvVar[]): Omit<CloudEnvVar, "secret">[] {
+  return vars.map(({ secret: _secret, ...rest }) => rest);
+}
+
 /// Folder a Cloud chat starts in: the chat's Mac project, copied over, else the machine's home with
 /// nothing copied (no project, or a folder that is home or above, never copied). Leo, 2026-10-31:
 /// "whenever i start a
@@ -362,7 +368,7 @@ export async function startCloudChat(
   if (planMax) params.planMax = planMax;
   if (start.size) params.size = start.size;
   if (start.snapshot) params.snapshot = start.snapshot;
-  if (start.envVars?.length) params.envVars = start.envVars;
+  if (start.envVars?.length) params.envVars = appEnvVars(start.envVars);
   if (start.mcpServers) params.mcpServers = start.mcpServers;
   if (start.autoLanding) {
     keepCloudLanding(start.autoLanding, key);
@@ -439,7 +445,7 @@ export function cloudStartFingerprint(start: CloudStart): string {
     // The Cloud options: another size, snapshot, variables or servers is another start; none keeps the key.
     ...(start.size ? [`size:${start.size}`] : []),
     ...(start.snapshot ? [`snapshot:${start.snapshot}`] : []),
-    ...(start.envVars?.length ? [`env:${JSON.stringify(start.envVars)}`] : []),
+    ...(start.envVars?.length ? [`env:${JSON.stringify(appEnvVars(start.envVars))}`] : []),
     ...(start.mcpServers ? [`mcp:${start.mcpServers.join(",")}`] : []),
   ]);
   // FNV-1a over two 32-bit lanes: a short stable name for the entry, never the prompt.

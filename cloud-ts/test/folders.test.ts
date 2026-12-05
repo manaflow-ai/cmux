@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { FOLDER_MAX_BYTES } from "@cloud-ts/protocol/ext/folder";
@@ -7,7 +7,7 @@ import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { restoreFolder } from "../apps/machine/src/ext/folder.ts";
 import { FolderError, isProjectFolder, prepareFolder, uploadFolder } from "../packages/client/src/folder.ts";
 import { type BlobIO, sha256 } from "../packages/client/src/move-git.ts";
-import { start } from "../server/control/src/main.ts";
+import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 import { git, tmp as tempReal } from "./repo-fixture.ts";
 import { removeDir } from "./tmp.ts";
 
@@ -17,7 +17,7 @@ import { removeDir } from "./tmp.ts";
 // HTTP as a VM would.
 
 const dir = tempReal("cloud-ts-folders-");
-let app: Awaited<ReturnType<typeof start>>;
+let app: Plane;
 const kept: Record<string, string | undefined> = {};
 
 beforeAll(async () => {
@@ -322,6 +322,8 @@ test("through the bridge: the chat's folder is the machine's working folder, wit
   expect((await app.control.exec(t.machineId!, ["git", "status", "--porcelain=v1", "--untracked-files=all"], t.cwd!)).stdout.replace(/\n$/, "")).toBe(status(repo).split("\n").filter((l) => !l.endsWith("deploy.pem")).join("\n"));
   expect(await sh("git", "rev-parse", "--abbrev-ref", "HEAD")).toBe("feat/x");
   expect(await sh("pwd")).toBe(t.cwd!);
+  // How the folder came is said in the chat's events, where `cloud status` reads it.
+  expect(app.control.events(threadId, 0).map((e) => e.ev).find((ev) => ev.t === "raw" && ev.kind === "folder")).toMatchObject({ data: { mode: "copied" } });
   // A write on the machine stays there.
   await sh("sh", "-c", "echo machine > made-on-machine.txt");
   expect(existsSync(join(repo, "made-on-machine.txt"))).toBe(false);

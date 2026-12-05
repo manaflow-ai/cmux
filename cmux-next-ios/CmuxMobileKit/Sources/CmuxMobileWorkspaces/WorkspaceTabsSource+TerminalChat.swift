@@ -311,7 +311,7 @@ struct TerminalChatPage<Terminal: View>: View {
                 if let chatSession {
                     AgentChatTranscript(
                         store: source.terminalChatStore(tab, in: workspace, chatSession: chatSession, faces: faces),
-                        surface: source.surface("\(tab.id)#chat"), topInset: topInset + 8, onUserScroll: reportScroll)
+                        surface: source.surface("\(tab.id)#chat"), topInset: topInset + 8, chromeBottom: topInset, onUserScroll: reportScroll)
                         .background(CmuxMobileChatBackdrop())
                 } else {
                     CmuxSpinner(label: Text("Opening chat…"))
