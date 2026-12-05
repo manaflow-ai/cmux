@@ -12,6 +12,9 @@ export const PREWARM_EVERY_MS = 5 * 60_000;
 /** How long "this backend has no prewarm" (or could not say) is believed before it is asked again. */
 export const PREWARM_OFF_MS = 5 * 60_000;
 
+/** How long a draft's ask waits for the backend to have it before it is answered anyway. */
+export const PREWARM_ASK_WAIT_MS = 8_000;
+
 export type PrewarmTarget = { size?: MachineSize; agent?: string };
 export type PrewarmState = "made" | "starting" | "ready" | "off" | "refused" | "failed" | "recent";
 export type PrewarmAnswer = { state: PrewarmState; code?: string; machineId?: string };

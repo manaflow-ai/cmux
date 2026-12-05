@@ -11,7 +11,7 @@ import { type GithubPicker, GithubLogin, githubPicker } from "./github.ts";
 import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
 import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
-import { Prewarmer, prewarmTarget } from "./prewarm.ts";
+import { PREWARM_ASK_WAIT_MS, Prewarmer, prewarmTarget } from "./prewarm.ts";
 import type { SessionRecord, SessionStore } from "./state.ts";
 
 // What a Cloud v2 chat does beyond its turns, and the one channel the composer page has to ask
@@ -159,9 +159,14 @@ export class Extras {
         this.lists.set(s.id, { at: Date.now(), list: await machinesAsk(this.host.client, value) });
         return;
       case CLOUD.prewarm: {
-        // The person writes a Cloud draft: a standby for the start that follows. Answered at once, said to nobody.
+        // The person writes a Cloud draft: a standby for the start that follows. Said to nobody. Answered once the
+        // backend has the ask (or PREWARM_ASK_WAIT_MS passed): the page asks from a session of its own and ends it
+        // on the answer, which ends this process, and an ask still on its way then never arrived.
         const target = prewarmTarget(value);
-        void this.prewarmer.warm({ size: target.size ?? this.host.defaultSize?.() ?? this.host.size, agent: target.agent ?? (this.env.CMUX_CLOUD_V2_AGENT || "claude") });
+        const warm = this.prewarmer.warm({ size: target.size ?? this.host.defaultSize?.() ?? this.host.size, agent: target.agent ?? (this.env.CMUX_CLOUD_V2_AGENT || "claude") });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([warm, new Promise<void>((done) => (timer = setTimeout(done, Number(this.env.CMUX_CLOUD_V2_PREWARM_ASK_WAIT_MS) || PREWARM_ASK_WAIT_MS)))]);
+        clearTimeout(timer);
         return;
       }
     }
