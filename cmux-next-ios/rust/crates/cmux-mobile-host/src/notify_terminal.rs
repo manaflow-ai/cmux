@@ -405,6 +405,9 @@ pub async fn run(socket: PathBuf, places: Arc<Places>, reporter: Reporter) {
     let mut classifier = TerminalClassifier::default();
     let mut backoff = Duration::from_secs(2);
     loop {
+        // A cold Mac: the daemon is not up yet. Waiting for the app's word, not the backoff, means
+        // the watch starts the moment it is (a backoff grown to 30 s while it started held pushes).
+        crate::daemon_ready::ready().await;
         match watch_once(&socket, &places, &reporter, &mut classifier).await {
             Ok(()) => backoff = Duration::from_secs(2),
             Err(reason) => {

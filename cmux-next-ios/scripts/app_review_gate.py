@@ -255,8 +255,10 @@ APPS_WITHOUT_SUBSCRIPTIONS = re.compile(r"\bappsWithoutSubscriptions\s*:\s*Set<S
 # app shows no plan, price, purchase, restore or manage control and calls no StoreKit API: the
 # review notes and the store listing promise none, and the selling rules do not apply.
 BILLING_ENABLED = re.compile(r"\bstatic\s+let\s+billingEnabled\s*=\s*(true|false)\b")
-# What review notes or a listing must not promise while billing is off.
-BILLING_OFF_PROMISES = re.compile(r'"Subscribe"|"Restore Purchases"|"Manage Subscription"|"Plans?"|\bSandbox\b|\bIn-app purchases?\b', re.I)
+# What review notes or a listing must not promise while billing is off: a selling control, the
+# Sandbox, or an "In-app purchases:" section. Saying the purchases are removed (the 2.1(b) reply)
+# promises none.
+BILLING_OFF_PROMISES = re.compile(r'"Subscribe"|"Restore Purchases"|"Manage Subscription"|"Plans?"|\bSandbox\b|^In-app purchases?:', re.I | re.M)
 # Blockers the app already had when pushes and pull requests started failing on
 # new ones; a fix removes its entry, and nothing is ever added to dodge a red.
 KNOWN_BLOCKERS_FILE = "cmux-next-ios/AppStoreReview/known-blockers.json"
@@ -267,7 +269,7 @@ APPSTORE_BUNDLE_ID = "com.cmux.app"
 # Each lane's shipping configuration and the bundle its binary must carry: the
 # appstore lane is the public app, the internal lane TestFlight's cmux INTERNAL.
 # internal-submission is cmux INTERNAL's build judged as an App Store
-# submission (Leo, 2026-11-22: "i NEED this shit on THE FUCKING APP STORE"):
+# submission (Leo, 2026-11-22: "i NEED this stuff on the app store"):
 # the TestFlight configuration and bundle, held to the appstore lane's
 # strictness (configuration and bundle in project.yml, signed entitlements,
 # the VPN API, asc validate). The ordinary internal lane stays as it was.

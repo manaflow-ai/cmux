@@ -127,8 +127,9 @@ public struct WorkspaceScreen: View {
                 if showsGrid { showsGrid = false }
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
-            .background(InteractivePopEnabler())
+            .navigationBarOwned(.hidden)
+            // The back swipe: from the leading edge only, ahead of the page's own drags there.
+            .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
             .onAppear {
@@ -298,6 +299,7 @@ public struct WorkspaceScreen: View {
         case .chatFace(let id, let chat): source.swapTerminalChat(id, to: chat ? .chat : .terminal)
         case .rename(let id, let shown): source.renamingTab = shown ? source.workspaceTab(id) : nil
         case .screenSharing(let shown): source.showingScreenSharing = shown
+        case .screenSharingTab: source.openScreenSharingTab()
         case nil: break
         }
     }
@@ -330,6 +332,8 @@ public final class WorkspaceDemoDirector {
         case rename(String, Bool)
         /// The Screen Sharing sheet, open or closed.
         case screenSharing(Bool)
+        /// The Screen Sharing tab (the sheet's Open as Tab).
+        case screenSharingTab
     }
 
     public private(set) var command: Command?
@@ -358,50 +362,6 @@ final class SourceHolder {
     }
 }
 
-/// SwiftUI disables the navigation controller's back swipes while the bar
-/// is hidden. A workspace hides the bar (TabsKit draws its own chrome, with
-/// the back chevron bottom-leading) but must still swipe back like any
-/// pushed screen: this re-enables the edge pop and, on iOS 26, the
-/// full-width content pop, every time SwiftUI could have reset them (appear
-/// and layout), with a delegate that allows them only when there is
-/// something to pop.
-private struct InteractivePopEnabler: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.enable() }
-
-    final class Controller: UIViewController, UIGestureRecognizerDelegate {
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            enable()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            enable()
-        }
-
-        func enable() {
-            guard let navigation = navigationController else { return }
-            if let pop = navigation.interactivePopGestureRecognizer {
-                pop.isEnabled = true
-                pop.delegate = self
-            }
-            if #available(iOS 26.0, *), let content = navigation.interactiveContentPopGestureRecognizer {
-                content.isEnabled = true
-                content.delegate = self
-            }
-        }
-
-        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard (navigationController?.viewControllers.count ?? 0) > 1 else { return false }
-            // Not from the terminal's key bar (R4-1): its keys scroll and its
-            // joystick drags sideways.
-            let window = view.window
-            return !NavigationPopExclusion.shared.excludes(NavigationPopExclusion.startPoint(of: recognizer, in: window), in: window)
-        }
-    }
-}
-
 /// The grid's top row: back to the workspace list, and which workspace this
 /// is (TabsKit draws More on the trailing side at the same height). Its own
 /// view, so the workspace's title and tab count it reads re-run only this row
@@ -410,6 +370,9 @@ struct WorkspaceGridHeader: View {
     let source: WorkspaceTabsSource
     /// TabsKit's top-control metrics, so Back matches More and the bottom bar.
     private let metrics = TabsKitTheme.mobile.metrics
+    /// Back's leading edge in the window: past the iPad window controls' corner as the page's
+    /// Back is (`TabsKitTheme.Metrics.topLeading`), so it stays in one place on page and grid.
+    @State private var backX: CGFloat = TabsKitTheme.mobile.metrics.topSideInset
 
     var body: some View {
         ZStack {
@@ -439,11 +402,23 @@ struct WorkspaceGridHeader: View {
                 .accessibilityLabel("Workspaces")
                 Spacer()
             }
+            .padding(.leading, backX - metrics.topSideInset)
         }
         // One control row tall, like TabsKit's top row, so Back stays level with its trailing controls.
         .frame(height: metrics.overviewTopControl)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, metrics.topSideInset)
         .padding(.top, 4)
+        .background {
+            // Up to the window's top edge, so the corner is the window's and the row's top is
+            // the reader's height less the row.
+            GeometryReader { window in
+                Color.clear.onChange(of: metrics.topLeading(rowY: window.size.height - metrics.overviewTopControl,
+                                                            corner: window.containerCornerInsets.topLeading), initial: true) { _, x in
+                    backX = x
+                }
+            }
+            .ignoresSafeArea()
+        }
     }
 
     private var macLine: String {

@@ -203,6 +203,40 @@ extension CloudFrontedChats {
         }
         return true
     }
+    /// A cmux browser beside chat tab `chat` whose localhost is `machine`'s, reached through the proxy the Cloud v2
+    /// bridge runs on this Mac (``RemoteLocalhostService/setProxyMachine(_:name:port:username:password:)``): the Cloud browser
+    /// of a Cloud v2 chat, placed and bound as ``openBrowser(machine:in:besideChat:split:url:onOpened:services:)`` does
+    /// for a Cloud machine's daemon. A chat whose tab is not shown is refused in words.
+    static func openProxyBrowser(_ machine: AgentPaneOpenTabMachine, beside chat: AgentTabKey, url: URL?, services: AppServices) {
+        guard let (_, pane) = chat.machine.isEmpty ? services.locateTab(chat.key) : services.locateTab(chat.key, onMachine: chat.machine),
+              let source = services.paneController(for: pane) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return }
+        if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return }
+        let localhost = services.remoteLocalhost, id = RemoteLocalhostService.proxyMachinePrefix + machine.id
+        guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password) else {
+            services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return
+        }
+        let cef = BrowserEngineTag.cef.rawValue, focus: FocusState.Target = url == nil ? .addressBar : .content, profile = source.signInProfile()
+        makeProxyBoundPage(machine: id, url: url, profile: profile.engine, services: services) { [weak source] page in
+            guard let source else { return page.close() }
+            var handed = false
+            let opened = placeBrowser(in: source, besideChat: true, split: nil, focusing: focus, services: services) { target, placed in
+                handed = true; localhost.expectPage(page, machine: id)
+                let made = target.newBrowserTab(url: url, engine: cef, adopting: page, background: placed != nil, profile: profile.wire, placementOwner: placed != nil) { placed?($0) }
+                if !made { page.close() }; return made
+            }
+            if !opened, !handed { page.close() }
+        }
+    }
+    private static func makeProxyBoundPage(machine id: String, url: URL?, profile: BrowserProfileID, services: AppServices, then: @escaping @MainActor (any BrowserTab) -> Void) {
+        let localhost = services.remoteLocalhost, cache = services.cache
+        // task-owner: one proxy-bound CEF page built and handed to `then`; ends once handed over.
+        Task {
+            guard let config = await localhost.boundConfiguration(forProxyMachine: id, url: url, base: BrowserTabConfiguration(profile: profile, navigationGuard: .noLoopback)) else {
+                services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return
+            }
+            do { then(try await cache.makeCEFTab(config)) } catch { services.registry.refuse(CloudStrings.errorText(error)) }
+        }
+    }
     static func openWebLinkIfCloud(_ url: URL, from source: PaneController?, background: Bool, revealing: Bool, adopting page: (any BrowserTab)?, prepare: (@MainActor () -> Bool)?, profile: String?, shownHere: (@MainActor (SurfaceID) -> Void)? = nil, services: AppServices?) -> Bool {
         guard page == nil, prepare == nil, profile == nil, shownHere == nil, let source, let services, let cloud = cloudChat(shownBy: source.selectedTab, services: services), let session = services.machines.session(cloud.machine), CloudChatFocus.routesBrowserScheme(url.scheme) else { return false }
         if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return true }
@@ -216,6 +250,11 @@ extension CloudFrontedChats {
         guard let bound = services.remoteLocalhost.boundMachine(ofTab: openerKey) else { return false }
         if case .adoptTab(let child, _) = intent { services.remoteLocalhost.expectPage(child, machine: bound); return false }
         guard case .openURL(let url, let disposition) = intent, CloudChatFocus.routesBrowserScheme(url.scheme) else { return false }
+        // A tab of a Cloud v2 machine's browser opens its links in tabs of that same machine.
+        if services.remoteLocalhost.isProxyMachine(bound) {
+            makeProxyBoundPage(machine: bound, url: url, profile: page.profileID, services: services) { child in services.remoteLocalhost.expectPage(child, machine: bound); place(url, disposition, child) }
+            return true
+        }
         guard let cloud = services.machines.session(bound) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true }
         makeBoundPage(for: cloud.daemon, url: url, profile: page.profileID, services: services) { child in services.remoteLocalhost.expectPage(child, machine: bound); place(url, disposition, child) }
         return true

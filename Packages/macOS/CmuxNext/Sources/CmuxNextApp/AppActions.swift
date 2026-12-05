@@ -134,7 +134,7 @@ enum AppActions {
     }
 
     /// After the first frame at launch (startup-under-100ms): binders no setting, restored tab (no page provider) or first-frame view reads, and no rule amends.
-    static func bindDeferred(_ services: AppServices, laps: LaunchBinderLaps = LaunchBinderLaps()) { let registry = services.registry, context = AppActionContext(services: services)
+    static func bindDeferred(_ services: AppServices, laps: LaunchBinderLaps = LaunchBinderLaps()) { let registry = services.registry, context = AppActionContext(services: services); let before = Set(registry.actions.map(\.id))
         HistoryHandlers.bind(into: registry, context: context); laps.lap("post_frame.HistoryHandlers"); StashHandlers.bind(into: registry, context: context); laps.lap("post_frame.StashHandlers")
         BookmarkHandlers.bind(into: registry, context: context); laps.lap("post_frame.BookmarkHandlers"); BookmarkIconHandlers.bind(into: registry, context: context); laps.lap("post_frame.BookmarkIconHandlers")
         ServerHandlers.bind(into: registry, context: context); laps.lap("post_frame.ServerHandlers"); VaultHandlers.bind(into: registry, context: context); laps.lap("post_frame.VaultHandlers")

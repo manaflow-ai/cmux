@@ -69,7 +69,7 @@ import {
 import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { postNative } from "./native";
-import { rememberHarnessPick, rememberPick, useLastModelLookup } from "./lastPick";
+import { rememberPick, rememberHarnessPick, useLastModelLookup } from "./lastPick";
 import { chatStartPick, useChatStartPick } from "./chatStartPick";
 import {
   cloudPickerEntries,
@@ -79,6 +79,15 @@ import {
   pickerOnCloud,
   useCloudFamilies,
 } from "./cloudPickerEntries";
+import {
+  cloudV2Agent,
+  cloudV2ModelName,
+  cloudV2On,
+  cloudV2PendingChip,
+  cloudV2PickerCatalog,
+  cloudV2PickerEntries,
+  isCloudV2Chat,
+} from "./cloudV2";
 import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
 import { defaultModel } from "./harnessSwitch";
 import { catalogRow } from "./catalogRow";
@@ -248,7 +257,7 @@ export function ComposerPickers({
   setupPollMs,
   showPlan = true,
   catalogRefresh,
-  pickerCatalog,
+  pickerCatalog: pickerCatalogIn,
   holdsModePick = false,
   holdsStartMode = false,
   startsChat = false,
@@ -257,6 +266,11 @@ export function ComposerPickers({
   acpmuxPerf.render("composer:pickers");
   const reasoningMenu = useComposerContribution(modelPickerLayoutFrom, undefined);
   const t = useT();
+  // A Cloud v2 chat's models (`claude/claude-opus-5-5`) are named and levelled as its agent's (cloudV2.ts).
+  const pickerCatalog = useMemo(
+    () => pickerCatalogIn && cloudV2PickerCatalog(pickerCatalogIn, (bare) => modelIdName(bare, t)),
+    [pickerCatalogIn, t],
+  );
   const lastFastValue = useRef<{ scope: string; value: string } | undefined>(undefined);
   // Context usage rides on the model chip's tooltip unless hidden (composerSettings.ts).
   // The model button is the row's one model control (Leo 2026-10-20): it names model and effort ("Opus 5.5  Medium") and opens the compact menu (Effort, More models, Account, and Fast mode when freely toggleable). Paid or non-toggleable Fast stays in the model menu.
@@ -272,11 +286,11 @@ export function ComposerPickers({
   // Usage updates reach the chip's context note without the pane (liveSummary.ts): pickers render only when the whole percent moves.
   const contextPercent = useLiveSummaryValue(summary, contextPercentOf);
   // The rail lists harnesses set up here (Leo 2026-10-11): one whose launcher check failed stays behind the rail's + unless this chat runs it. A failed model probe alone (a timeout) keeps it.
-  // Once a chat has a message (`locked`), a pick of another harness's model is held for the next message, which forks (Leo 2026-10-22: "why did you guys even remove the fucking harness model
+  // Once a chat has a message (`locked`), a pick of another harness's model is held for the next message, which forks (Leo 2026-10-22: "why did you guys even remove the harness model
   // picker"; Leo 2026-11-06: "it should only need to necessarily fork when you enter a message on
   // that new model"). Debug Settings' "Allow switching harness in a started chat" (`harnessSwitch`) switches in place.
-  // A message, not the start row: a New Tab's deferred chat draws its start row before any prompt (Leo 2026-10-31: "IM SAYING I CANT
-  // FUCKING SEE ANY HARNESS"), and a New Tab never fixes the harness.
+  // A message, not the start row: a New Tab's deferred chat draws its start row before any prompt (Leo 2026-10-31: "Im saying I cant
+  // see any harness"), and a New Tab never fixes the harness.
   const locked =
     !startsChat &&
     !harnessSwitch &&
@@ -307,13 +321,22 @@ export function ComposerPickers({
   const cloudServed = cloudSetup?.served;
   const cloudSwitch = onCloud && locked && !forks;
   // On Cloud, never this Mac's list: no listed machine agents leaves the picker empty.
-  const legacyCloud = onCloud && !cloudServed;
+  // Cloud v2 on (cloudV2.ts): its bridge harness is no agent to pick, on Cloud or on this Mac. A Cloud picker then lists the machine's agents, each pickable (v2's machines carry them; this Cloud's connections say nothing about v2), and a chat already on v2 lists its own entry under its agent's name.
+  const v2 = cloudV2On(snapshot.catalog);
+  const v2Entries = v2
+    ? cloudV2PickerEntries(allEntries, summary, (agent) => allEntries.find((entry) => entry.id === agent)?.name)
+    : allEntries;
+  const legacyCloud = onCloud && !cloudServed && !v2;
   // A Cloud picker lists only the Cloud machine's agents; this Mac's launch profiles (claude-sr2) stay out, served or not (cmux#66503).
-  const pickerEntries = legacyCloud
-    ? cloudPickerEntries(allEntries)
-    : onCloud && cloudServed
-      ? cloudServedEntries(allEntries, cloudServed)
-      : allEntries;
+  const pickerEntries = v2
+    ? onCloud && !isCloudV2Chat(summary)
+      ? cloudPickerEntries(v2Entries)
+      : v2Entries
+    : legacyCloud
+      ? cloudPickerEntries(allEntries)
+      : onCloud && cloudServed
+        ? cloudServedEntries(allEntries, cloudServed)
+        : allEntries;
   // On Cloud, Claude Code and Codex are pickable once a connection serves their family; the rest show signed out with Cloud's set up button (cloudPickerEntries.ts `useCloudFamilies`).
   const cloudFamilies = useCloudFamilies(legacyCloud && !cloudSetup);
   const cloudSetUpNeeded = legacyCloud ? cloudSignedOut(pickerEntries, cloudFamilies.families) : undefined;
@@ -935,7 +958,13 @@ export function ComposerPickers({
   // "claude-opus-5-5", a profile that lists models without names): the model catalog's row (from
   // any harness, catalogModel), else the session's own name when that is more than its id, else a
   // name read off the id ("Opus 5.5").
-  const ownName = model?.name && model.name !== model.id ? model.name : undefined;
+  // A v2 chat's own name for its model is the bridge's, often the id again (cloudV2.ts `cloudV2ModelName`).
+  const ownName =
+    model?.name && model.name !== model.id
+      ? isCloudV2Chat(summary)
+        ? cloudV2ModelName(model.id, model.name, undefined, () => "") || undefined
+        : model.name
+      : undefined;
   const reportedName = shown
     ? // Only the exact row: "claude-opus-5-5[1m]" keeps its wide-context name (modelIdName).
       ((catalogModel?.id === shown || catalogModel?.release === shown ? catalogModel?.name : undefined) ??
@@ -977,21 +1006,32 @@ export function ComposerPickers({
   // The chip's model and name as one pair, so its logo (provider, chipFace.ts) never names another
   // model than its text. No id: the chip names the harness only.
   const startingPick = starting && chipHarness ? startingId(chipHarness) : undefined;
+  // A Cloud v2 chat whose start is pending names the picked agent's model, as the New Tab's chip did, never the
+  // bridge profile ("CV Cloud V2", cloudV2.ts `cloudV2PendingChip`).
+  const v2Chip = cloudV2PendingChip(
+    { ...(chipHarness ? { harness: chipHarness } : {}), ...(shown ? { model: shown } : {}) },
+    switching || !summary?.sessionId,
+    allEntries,
+    (bare) => kinRows(bare).find((row) => row?.id === bare || row?.release === bare)?.name ?? modelIdName(bare, t),
+    (agent) => ({ id: startingId(agent), name: startingModel(agent) }),
+  );
   const named: { id?: string; name: string | undefined } = listedName
     ? { id: listedModel, name: listedName }
-    : opensListed
-      ? { name: harnessOnly ?? t(PICKER_LABELS.model) }
-      : defaulted || unreported
-        ? starting
-          ? { id: startingPick, name: starting }
-          : resolvedName
-            ? { id: resolvedId, name: resolvedName }
-            : { name: harnessOnly ?? t(PICKER_LABELS.model) }
-        : runningName
-          ? { id: runningModel ?? shown, name: runningName }
-          : starting
+    : v2Chip
+      ? { ...(v2Chip.id ? { id: v2Chip.id } : {}), name: v2Chip.name ?? t(PICKER_LABELS.model) }
+      : opensListed
+        ? { name: harnessOnly ?? t(PICKER_LABELS.model) }
+        : defaulted || unreported
+          ? starting
             ? { id: startingPick, name: starting }
-            : { name: harnessOnly };
+            : resolvedName
+              ? { id: resolvedId, name: resolvedName }
+              : { name: harnessOnly ?? t(PICKER_LABELS.model) }
+          : runningName
+            ? { id: runningModel ?? shown, name: runningName }
+            : starting
+              ? { id: startingPick, name: starting }
+              : { name: harnessOnly };
   const modelName = named.name;
   // Until the session reports options (new chat, agent starting), the effort chip draws what this
   // harness's chats last showed (chipMemory.ts) and the access chip acpmux's start-mode answer
@@ -1559,7 +1599,10 @@ export function ComposerPickers({
     : undefined;
   // The chip's logo, name and effort, made once (chipFace.ts): a held other-harness model with its
   // level; else the model this chat runs or starts on, with this chat's level.
-  const chipMark = chipHarness;
+  // A Cloud v2 chat's mark is its agent's, never the bridge profile's monogram.
+  const chipMark = isCloudV2Chat({ ...(chipHarness ? { harness: chipHarness } : {}) })
+    ? (v2Chip?.mark ?? cloudV2Agent(shown))
+    : chipHarness;
   const chipFace = held
     ? faceFor(held.model, heldName ?? held.harness, held.harness, heldDetail ? { detail: heldDetail } : {})
     : faceFor(named.id, modelName ?? t(PICKER_LABELS.model), chipMark, {
