@@ -25,7 +25,7 @@ struct ConversationHeaderPresentationTests {
 
     /// A conversation shown under New Message's To: (no header of its own) takes the system's top
     /// edge, in the style New Message's list takes under the same field: iOS 27's automatic one, a
-    /// navigation bar's (the soft one ended its blur halfway down To:).
+    /// navigation bar's (ConversationComposeViewController.edgeStyle).
     @Test func underAnotherScreensFieldTheTopEdgeIsTheLists() {
         let controller = makeController()
         defer { controller.store.stop() }

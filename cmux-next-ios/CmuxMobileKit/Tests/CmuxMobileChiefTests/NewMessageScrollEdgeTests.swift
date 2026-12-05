@@ -83,8 +83,8 @@ import UIKit
         #expect(bottom.first?.edge == .bottom)
         #expect(!list.topEdgeEffect.isHidden)
         #expect(!list.bottomEdgeEffect.isHidden)
-        // iOS 27: the automatic style, a navigation bar's: the soft one ended its blur halfway down
-        // To: and the bar (ConversationComposeViewController.edgeStyle).
+        // iOS 27: the automatic style, a navigation bar's, which fades the rows under To: and the
+        // bar further than the soft one (ConversationComposeViewController.edgeStyle).
         if #available(iOS 27.0, *) {
             #expect(list.topEdgeEffect.style == .automatic)
             #expect(list.bottomEdgeEffect.style == .automatic)
