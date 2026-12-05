@@ -1331,8 +1331,10 @@ export function ModelPicker(given: ModelPickerProps) {
       ),
     [harnesses, missingHere, offered, staleHere, harness],
   );
+  // Only for the compact menu: the full picker searches `searchIndex`.
+  const hasQuickMenu = quick !== undefined;
   const quickIndex = useMemo(() => {
-    if (!modelsNeeded) return undefined;
+    if (!modelsNeeded || !hasQuickMenu) return undefined;
     // Counted for tests, as `modelPicker:index`.
     acpmuxPerf.render("modelPicker:quickIndex");
     return new ModelSearchIndex(
@@ -1340,7 +1342,7 @@ export function ModelPicker(given: ModelPickerProps) {
       (entry) => choicesFor(entry, lang),
       (entry) => entry.name,
     );
-  }, [modelsNeeded, quickSearchable, lang]);
+  }, [modelsNeeded, hasQuickMenu, quickSearchable, lang]);
   // One answer per typed text while what it reads stays the same: the menu asks again on each of its
   // renders (its row count reads `find("")`), and the same text is the same rows. A query handed in
   // already parsed (a typed /model command) is searched as given.
