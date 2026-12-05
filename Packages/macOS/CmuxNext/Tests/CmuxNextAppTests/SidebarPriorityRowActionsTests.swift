@@ -4,6 +4,7 @@ import CmuxNextAgentActivity
 import CmuxNextFocus
 @testable import CmuxNextAgentLanes
 @testable import CmuxNextApp
+import CmuxNextBridge
 import CmuxNextDesign
 import CmuxNextPalette
 import CmuxNextSidebar
@@ -70,7 +71,10 @@ struct SidebarPriorityRowActionsTests {
             }
             let (requests, sink) = AsyncStream.makeStream(of: String.self)
             self.requests = requests
-            chats = AgentPriorityChats(marks: AgentPriorityMarks(defaults: nil), stores: [store], archive: { socket, id in
+            // Its own archived list: the app's one (`AgentTurnStateStore.shared`) is every fixture's, and a sibling test
+            // that archives "done" in parallel took the chat off this fixture's rows.
+            chats = AgentPriorityChats(marks: AgentPriorityMarks(defaults: nil), stores: [store],
+                                       archivedChats: AgentTurnStateStore.ArchivedChats(), archive: { socket, id in
                 sink.yield("\(socket) \(id)")
                 if refuseArchive { throw ArchiveRefused() }
             }, unarchive: { socket, id in sink.yield("unarchive \(socket) \(id)") })
@@ -266,7 +270,9 @@ struct SidebarPriorityRowActionsTests {
         #expect(offRequest == "\(Self.socket) done")
         let offToasts = center.toasts(in: window)
         #expect(offToasts.isEmpty, "v2 off offered an Undo")
+        // The chat lists again before the second half: the archive also put it in the Archived fold's list.
         fixture.chats.marks.unarchive("done")
+        fixture.chats.archivedChats.set("done", nil)
 
         center.v2 = true
         let archivedOn = fixture.registry.perform(Row.archive.actionID, invocation: run)
