@@ -54,5 +54,10 @@ extension CloudAgentCredentials {
             guard case .refused(let reason) = self else { return false }
             return [".reauth_required", ".signed_out"].contains { reason.hasSuffix($0) }
         }
+
+        /// This Mac's acpmux keeps a subscription login (a Claude setup token, a ChatGPT plan) off the
+        /// machine session (`cmux_cloud_start_core::sign_in_on_vm`, flag `CMUX_CLOUD_SIGN_IN_ON_VM`): the
+        /// chat starts or moves with no credential and signs in on the machine's own card.
+        public var signsInOnMachine: Bool { self == .refused(reason: "connections.sign_in_on_machine") }
     }
 }

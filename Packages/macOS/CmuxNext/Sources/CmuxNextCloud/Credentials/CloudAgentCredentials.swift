@@ -522,9 +522,20 @@ public final class CloudAgentCredentials {
         if connection?.endpointCredentials == true || connection?.kind == CloudAgentCredential.chatGPTPlan {
             // No other route serves an endpoint or ChatGPT plan pick: a read this Mac's acpmux did not answer
             // for a moment (``retryingUnavailable(_:)``) is read again before the start is refused.
-            return try await Self.retryingUnavailable { try await self.credential(forConnection: picked, model: model, harness: harness) }
+            return try await Self.retryingUnavailable { try await self.credentialOrSignInOnMachine(picked, model: model, harness: harness) }
         }
         return try? await credential(forConnection: picked, model: model, harness: harness)
+    }
+
+    /// ``credential(forConnection:model:harness:)``, or nil when acpmux answers that the connection signs in
+    /// on the machine itself (``Failure/signsInOnMachine``): the start goes with no token, nothing is tracked.
+    private func credentialOrSignInOnMachine(_ id: String, model: String?, harness: String?) async throws -> CloudAgentCredential? {
+        do {
+            return try await credential(forConnection: id, model: model, harness: harness)
+        } catch let failure as Failure where failure.signsInOnMachine {
+            Self.logger.notice("cloud credential: \(id, privacy: .public) signs in on the machine")
+            return nil
+        }
     }
 
     /// The credential for a connection Cloud first use picked (``CloudSetup/launchReadiness(harness:model:account:readyClaude:)``),
@@ -575,7 +586,7 @@ public final class CloudAgentCredentials {
     /// Reads the launch credential for a choice already made, including when prewarming the agent.
     package func launchCredential(for choice: CloudSetup.Choice, harness: String?, model: String?) async throws -> CloudAgentCredential? {
         guard case .connection(let id, _, let instance) = choice else { return nil }
-        let credential = try await credential(forConnection: id, model: model, harness: harness)
+        guard let credential = try await credentialOrSignInOnMachine(id, model: model, harness: harness) else { return nil }
         if choice.requiresCredentialInstance {
             guard let expected = instance.flatMap(UUID.init(uuidString:)),
                   credential.instance.flatMap(UUID.init(uuidString:)) == expected else {

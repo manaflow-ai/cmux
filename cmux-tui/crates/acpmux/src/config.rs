@@ -1617,6 +1617,12 @@ pub struct PageRuleConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
+    /// `cloudSignInOnVm`: subscription logins (a Claude setup token, a ChatGPT or other plan) sign
+    /// in on the Cloud machine itself, and `_acpmux/connections/credential` never hands one to a
+    /// Cloud start or move (`cmux_cloud_start_core::sign_in_on_vm`). Unset: on unless the env
+    /// `CMUX_CLOUD_SIGN_IN_ON_VM` says off; `false` turns it off ([`Config::cloud_sign_in_on_vm`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_sign_in_on_vm: Option<bool>,
     /// Opt-in agent service v2 surfaces (`books`, `list`, `chat`, `peers`, `start`).
     #[serde(rename = "acpmux.v2", default, skip_serializing_if = "V2Surfaces::is_empty")]
     pub acpmux_v2: V2Surfaces,
@@ -2257,3 +2263,11 @@ pub fn web_url_for_session(url: &str, session: &str) -> String {
 #[cfg(test)]
 #[path = "config_web_url_tests.rs"]
 mod web_url_tests;
+
+impl Config {
+    /// Whether subscription logins sign in on the Cloud machine only: `cloudSignInOnVm` in the
+    /// config when set, else `CMUX_CLOUD_SIGN_IN_ON_VM` (on unless it says off).
+    pub fn cloud_sign_in_on_vm(&self) -> bool {
+        self.cloud_sign_in_on_vm.unwrap_or_else(cmux_cloud_start_core::sign_in_on_vm::enabled)
+    }
+}
