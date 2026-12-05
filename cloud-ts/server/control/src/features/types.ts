@@ -35,6 +35,12 @@ export type LiveClient = {
   principal: Principal | null;
   /** Binary frame to this client (see protocol/src/ext/bin.ts). Absent on a transport without binary frames. */
   sendBin?(ns: string, payload: Uint8Array): void;
+  /**
+   * A name for this socket that outlives the control plane's memory (edge: kept with the socket). Absent on a
+   * long-lived process, where the object itself is the identity. State a feature must find again after a
+   * memory drop is stored under it (streams.ts) and resolved with `FeatureCtx.clientById`.
+   */
+  readonly id?: string;
 };
 
 export interface FeatureCtx {
@@ -58,6 +64,21 @@ export interface FeatureCtx {
   readonly timers: Timers;
   /** Keep the control plane in memory until `p` settles (work that outlives its request). */
   waitUntil(p: Promise<unknown>): void;
+  /** The connected live client with this `LiveClient.id`. Absent where sockets have no such id. */
+  clientById?(id: string): LiveClient | undefined;
+  /**
+   * Answer a request to this control plane's own HTTP API in process, as the caller the request's headers
+   * name. Present where the control plane cannot reach itself over the network (edge: an object behind a
+   * front that it must not call back through). Absent: fetch the public origin.
+   */
+  localFetch?(req: Request): Promise<Response>;
+  /**
+   * A suffix for a token or state this control plane hands out and later receives on a request that names no
+   * team (a machine's HTTP call, a model route call, an OAuth callback). A stateless front reads it to find
+   * this control plane again (edge: "~<team object>"). Empty on a single process. It is routing, never proof:
+   * the value is still checked here.
+   */
+  routeTag(): string;
 }
 
 /** A machine about to join the running set: a create (no record yet) or a resume. */
@@ -98,10 +119,24 @@ export interface Feature {
     a: { thread: ThreadInfo; machine: MachineInfo; req: CreateThreadRequest },
     ctx: FeatureCtx,
   ): Promise<{ cwd?: string; env?: Record<string, string>; context?: string } | void>;
+  /**
+   * The environment a session of this thread is given again when its machine lost it (the agent restarted): what
+   * `beforeSessionStart` gave it and can be made again without the start's request. Called for each prompt,
+   * so it must be cheap and make nothing new each time.
+   */
+  sessionEnv?(thread: ThreadInfo, ctx: FeatureCtx): Record<string, string> | undefined;
   onThreadCreated?(thread: ThreadInfo, principal: Principal | null, ctx: FeatureCtx): void;
   onThreadEvent?(thread: ThreadInfo, e: StoredEvent, ctx: FeatureCtx): void;
   onMachineExt?(machineId: string, msg: Ext, ctx: FeatureCtx): void;
   onClientExt?(client: LiveClient, msg: Ext, ctx: FeatureCtx): void;
+  /**
+   * Client Ext messages that are a standing registration of the socket that sent them ("I serve these folders",
+   * "I am a host"), which the feature keeps in memory. A runtime that drops memory while sockets stay
+   * connected (edge) stores the socket's latest message of each `keep` type and hands it to `onClientExt` again
+   * (without an id, so nothing is answered twice) after a wake-up. `drop` maps a type that ends a registration to
+   * the kept type it ends. The handler must be idempotent.
+   */
+  readonly stickyExt?: { readonly ns: string; readonly keep: readonly string[]; readonly drop?: Readonly<Record<string, string>> };
   /** Binary frames, routed by namespace: only the feature whose `binNs` equals the frame's ns gets it. */
   readonly binNs?: string;
   onMachineBin?(machineId: string, payload: Uint8Array, ctx: FeatureCtx): void;

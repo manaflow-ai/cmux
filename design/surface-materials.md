@@ -72,9 +72,9 @@ What the rule means in practice:
 
 Leo, 2026-11-11, on the context card over the composer beside the model picker and the native menus:
 
-> Like, man, it's really f***ing ugly when it mixes like this, you know?
+> Like, man, it's really ugly when it mixes like this, you know?
 
-> The whole point is to have things show through to show off the f***ing art. The point is, the
+> The whole point is to have things show through to show off the art. The point is, the
 > styles mix and they don't look good. So they need to look good.
 
 His reference is the account menu of a desktop chat app: one translucent surface, one radius, one row rhythm.
