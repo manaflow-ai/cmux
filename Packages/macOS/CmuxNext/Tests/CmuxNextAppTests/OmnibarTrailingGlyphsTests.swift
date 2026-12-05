@@ -213,11 +213,9 @@ import Testing
     /// The toolbar buttons' boxes are a tab tall at every density, as the tab bar's ⋮ above them (Lawrence 2026-11-23: "all
     /// buttons need to have same derived size, which is same height as the tabs"; before, Compact's padding around each
     /// glyph, Lucas 2026-11-18), centered on the bar to the 2x pixel. The bar is a tab tall too (Lucas 2026-12-04), so
-    /// the boxes and the bar share one top and bottom. Back, Forward and Reload show behind a debug switch.
+    /// the boxes and the bar share one top and bottom.
     @Test(arguments: DensityPreset.allCases)
     func theToolbarButtonsAreATabTall(preset: DensityPreset) throws {
-        HeliumChromeParityTests.showNavigation(true)
-        defer { HeliumChromeParityTests.showNavigation(nil) }
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }
