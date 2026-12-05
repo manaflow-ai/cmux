@@ -280,6 +280,18 @@ impl Mux {
         if want == 0 {
             return Vec::new();
         }
+        // Ended terminals give back a PTY they still hold first: none should hold one (an end
+        // releases it), so any found is a leak, reported (the 2026-12-04 PTY LEAK held 165).
+        let released = self.release_ended_terminal_ptys();
+        if released > 0 {
+            self.report_internal_diagnostic(format!(
+                "PTYs low ({used} of {max} in use): {released} ended terminals still held a PTY"
+            ));
+        }
+        let want = want.saturating_sub(released);
+        if want == 0 {
+            return Vec::new();
+        }
         // Closed tabs' terminals waiting out the reap grace go first: no tab shows them, and a
         // burst of closes held the machine's PTYs with them until every new tab was refused
         // (STATUS 7938). Each ends through the reaper's own guarded close.
@@ -318,6 +330,16 @@ impl Mux {
                 Vec::new()
             }
         }
+    }
+
+    /// Releases the PTY of each ended terminal that still holds one; returns how many did.
+    fn release_ended_terminal_ptys(&self) -> usize {
+        let ended: Vec<Arc<Surface>> = {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.terminal_catalog.values().filter(|surface| surface.is_dead()).cloned().collect()
+        };
+        // Outside the state lock: each release takes its terminal's runtime lock.
+        ended.iter().filter(|surface| surface.release_ended_pty()).count()
     }
 
     /// Ends up to `want` terminals that no tab shows and that wait out the reap grace, longest
