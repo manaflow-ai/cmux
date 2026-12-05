@@ -10,7 +10,8 @@ import Testing
 /// Chromium, drawn in the pane's own window (in-tree pages, the default), and its WebKit view is made only when
 /// needed (https://github.com/manaflow-ai/cmux/pull/74366). The gesture monitor looked for the person's click in
 /// that WebKit view, found none, recorded no gesture, and the link's open (``AgentPaneNavigation/openOutside``,
-/// which spends the click) refused every link.
+/// which spends the click) refused every link. https://github.com/manaflow-ai/cmux/pull/74249 judges the click in
+/// the Chromium page's own view; these tests pin that.
 ///
 /// The person's click on the Chromium page in the pane's window is their gesture, and the link it clicks opens;
 /// a click another process posts, or no click at all, still opens nothing.
