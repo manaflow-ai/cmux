@@ -346,7 +346,6 @@ public final class ActionRegistry {
     /// fault.
     public private(set) var uncataloguedBindings: [ActionID] = []
 
-
     /// The descriptor a bind takes for `id`, or nil (noting `id` in ``uncataloguedBindings``)
     /// when the catalog does not have it.
     func bindingDescriptor(for id: ActionID) -> ActionDescriptor? {
