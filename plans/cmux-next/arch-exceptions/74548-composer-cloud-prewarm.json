@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-04",
+  "row": "app_lines",
+  "allow": 125,
+  "why": "Cloud composer prep (https://github.com/manaflow-ai/cmux/pull/74548): the prep's state machine (keys, order, adoption, retry, account and folder-change checks) and the FSEvents folder-change query live in CmuxNextCloud (CloudComposePrepLedger, CloudFolderChanges, with tests). The App keeps only what needs App types: the copy step through CloudStartChat.copyFolder and services.machines, the agent prewarm through CloudStartChat.beginPrewarm (now shared with the Send's openUploaded instead of duplicated), the Send's adoption task in CloudStartChat, and the AgentPageChats wiring.",
+  "author": "claude session taking over the 73990 Cloud start workspace (PR 74548)",
+  "owner": "Cloud start owner (moves the copy and warm steps when CloudStartChat leaves CmuxNextApp, Cloud row of the destination map)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at e5c9f70d098ef87ff06da8451befca1938af18b2",
+  "expiry": "2027-03-04"
+}
