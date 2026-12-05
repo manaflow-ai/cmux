@@ -147,9 +147,13 @@ public final class AgentPaneCloudMachines {
         public var size: Size?
         /// The workspace registry shared by this VM's app and acpmux links.
         public var cloudRegistryID: String?
-        public init(id: String, name: String, stage: String, evictAt: Date? = nil, size: Size? = nil, cloudRegistryID: String? = nil) {
+        /// The record's `capabilities.fork` as the platform last answered it (``CloudMachine/declaredCapabilities``):
+        /// whether a new chat started from this machine may go to a fork of it (RFD 0168, acpmux fork_place.rs).
+        public var fork: Bool
+        public init(id: String, name: String, stage: String, evictAt: Date? = nil, size: Size? = nil, cloudRegistryID: String? = nil, fork: Bool = false) {
             (self.id, self.name, self.stage, self.evictAt, self.size) = (id, name, stage, evictAt, size)
             self.cloudRegistryID = cloudRegistryID
+            self.fork = fork
         }
 
         /// vCPUs, memory and disk; each nil when the record does not say.
@@ -364,6 +368,8 @@ extension AgentPaneCloudMachineRequest {
                 // vCPUs, memory and disk (cloudMachines.ts `size`), for the composer's machine card.
                 if let size = machine.size?.reply, !size.isEmpty { row["size"] = size }
                 if let id = machine.cloudRegistryID { row["cloudRegistryId"] = id }
+                // Sent only when true (cloudMachines.ts `fork`): absent reads as not forkable.
+                if machine.fork { row["fork"] = true }
                 return row
             }
             var value: [String: Any] = ["signedIn": inventory.signedIn, "loaded": inventory.loaded, "machines": rows, "complete": inventory.complete && inventory.machines.count <= Self.maximumListed]

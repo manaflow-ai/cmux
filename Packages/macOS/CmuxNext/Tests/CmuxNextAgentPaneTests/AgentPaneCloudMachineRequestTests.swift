@@ -44,6 +44,25 @@ struct AgentPaneCloudMachineRequestTests {
         #expect(Self.request("cloudMachine.list", ["account": "other"]) == .unsupported("cloudMachine.list"))
     }
 
+    /// RFD 0168 2b: a row says `fork: true` only when the record's `capabilities.fork` does
+    /// (webviews cloudMachines.ts `fork`, autoWhereModel.ts `autoParent`); absent reads as not forkable.
+    @Test func aForkableMachinesRowSaysFork() async throws {
+        let machines = AgentPaneCloudMachines()
+        machines.list = {
+            .init(signedIn: true, loaded: true, machines: [
+                .init(id: "vm-1", name: "fork me", stage: "ready", fork: true),
+                .init(id: "vm-2", name: "no fork", stage: "ready"),
+            ])
+        }
+        let reply = await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())
+        let value = try #require(reply["value"] as? [String: Any])
+        let rows = try #require(value["machines"] as? [[String: Any]])
+        #expect(rows.count == 2)
+        #expect(rows[0]["fork"] as? Bool == true)
+        #expect(rows[1]["fork"] == nil)
+        #expect(JSONSerialization.isValidJSONObject(reply))
+    }
+
     @Test func theListAnswersTheAppsRowsAndIsPassive() async throws {
         let machines = AgentPaneCloudMachines()
         let gestures = AgentPaneUserGestures()

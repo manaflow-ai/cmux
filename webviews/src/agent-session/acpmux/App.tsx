@@ -286,6 +286,7 @@ import {
 import {
   AUTO_LOOK,
   autoAddingMachineLine,
+  autoParent,
   autoTargets,
   decideAuto,
   landingMove,
@@ -5742,9 +5743,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const decision = { page };
     autoDecided.current = decision;
     setAutoArrival({ page, landing: "deciding" });
+    // AutoCloud on, from a chat on a Cloud machine: the daemon may put the new chat on a fork of that
+    // machine (RFD 0168, acpmux fork_place.rs); the page passes the machine, its fork capability and
+    // this start's key, and decides nothing.
+    const parent = autoCloud ? autoParent(cloudMachineID, accountMachines) : undefined;
     void decideAuto(
       directClient.current?.placeChat,
       autoTargets({ cloudOffered, ...(autoSignedIn !== undefined ? { signedIn: autoSignedIn } : {}) }),
+      parent ? { parent, key: crypto.randomUUID() } : undefined,
     ).then((landing) => {
       // The person picked another Where while the daemon answered: this decision is stale.
       if (autoDecided.current !== decision) return;
