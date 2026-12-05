@@ -453,7 +453,8 @@ class WorkflowTests(unittest.TestCase):
             env.pop("WRITER_TOKEN", None)
             result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("stand_down=true", out_file.read_text())
+            self.assertEqual(out_file.read_text(), "refused=true\n")
+            self.assertIn("Publication stood down", result.stdout)
             self.assertFalse(calls.exists())
 
             # Exit 3 from hook falls back cleanly to WRITER_TOKEN + gh api.
@@ -463,7 +464,8 @@ class WorkflowTests(unittest.TestCase):
             env["WRITER_TOKEN"] = "t"
             result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("stand_down=true", out_file.read_text())
+            self.assertEqual(out_file.read_text(), "refused=true\n")
+            self.assertIn("Publication stood down", result.stdout)
             self.assertTrue(calls.exists())
 
     def test_read_list_prefers_local_git_mirror(self):
