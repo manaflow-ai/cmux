@@ -13,7 +13,8 @@
 # a new hook release never fails a signing job.
 #
 # Usage: signing-runner-claim.sh   (no arguments; reads RUNNER_NAME,
-# GLAEDA_JOB_CLAIM and CMUX_FLEET_DIR, default /Users/Shared/cmux-build-fleet)
+# GLAEDA_JOB_CLAIM and CMUX_FLEET_DIR, default /Users/Shared/cmux-build-fleet;
+# CMUX_CLAIM_OS overrides `uname -s` for tests)
 set -euo pipefail
 
 FLEET_DIR="${CMUX_FLEET_DIR:-/Users/Shared/cmux-build-fleet}"
@@ -26,7 +27,9 @@ owned=""
 case "${RUNNER_NAME:-}" in
   *-glaeda|*-glaeda-*) owned="runner ${RUNNER_NAME} is a glaeda runner" ;;
 esac
-if [ -z "$owned" ] && [ -d "$FLEET_DIR" ]; then
+# The fleet directory marks an owned Mac only on macOS: a Linux runner can have the
+# same path and never holds a signing keychain, so it does not need the claim.
+if [ -z "$owned" ] && [ "${CMUX_CLAIM_OS:-$(uname -s)}" = Darwin ] && [ -d "$FLEET_DIR" ]; then
   owned="$FLEET_DIR exists"
 fi
 

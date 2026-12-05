@@ -1791,8 +1791,13 @@ class ClaimScriptTests(unittest.TestCase):
             ephemeral = self.run_claim(tmp, RUNNER_NAME="blacksmith-6vcpu-macos-26-abc")
             self.assertEqual(ephemeral.returncode, 0, ephemeral.stdout + ephemeral.stderr)
             self.assertIn("is ephemeral", ephemeral.stdout)
+            # A Linux runner with the fleet path (nightly.yml republish-nightly-deltas on a Linux JIT box) is not an
+            # owned Mac: no keychain, no claim.
+            linux = self.run_claim(tmp, RUNNER_NAME="linux-el-1", CMUX_FLEET_DIR=raw, CMUX_CLAIM_OS="Linux")
+            self.assertEqual(linux.returncode, 0, linux.stdout + linux.stderr)
+            self.assertIn("is ephemeral", linux.stdout)
             for env in ({"RUNNER_NAME": "cmux12-glaeda-3"}, {"RUNNER_NAME": "cmux12-glaeda"},
-                        {"RUNNER_NAME": "mini", "CMUX_FLEET_DIR": raw},
+                        {"RUNNER_NAME": "mini", "CMUX_FLEET_DIR": raw, "CMUX_CLAIM_OS": "Darwin"},
                         {"RUNNER_NAME": "cmux12-glaeda", "GLAEDA_JOB_CLAIM": "light"}):
                 with self.subTest(env):
                     refused = self.run_claim(tmp, **env)
