@@ -1181,7 +1181,22 @@ export class ListEngine {
     const landed = progress >= 1;
     if (landed) this.glide = undefined;
     else this.glideFrame = this.clock.frame(this.glideStep);
-    this.pass(undefined, false);
+    // The window's growth due in this frame joins the step (`growSoon`): the frame renders once, with
+    // the rows of the place the step puts the view. Apart, the growth rendered the place before it,
+    // and a step past those rows rendered the frame again.
+    const grows = this.growFrame !== undefined;
+    if (this.growFrame !== undefined) {
+      this.clock.cancelFrame(this.growFrame);
+      this.growFrame = undefined;
+      this.stepped = false;
+      this.guardFrames();
+    }
+    this.growing = grows;
+    try {
+      this.pass(undefined, false);
+    } finally {
+      this.growing = false;
+    }
     if (landed) this.rest();
   };
 
@@ -2512,6 +2527,8 @@ export class ListEngine {
     if (this.growFrame !== undefined) return;
     this.growFrame = this.clock.frame(() => {
       this.growFrame = undefined;
+      // A glide's step is due: it takes this growth with it (`glideStep`).
+      if (this.glideFrame !== undefined) return this.growSoon();
       this.stepped = false;
       if (!this.current || !this.drawn) return;
       // Until the window holds the history of a view at rest, a step with no input before it (a
