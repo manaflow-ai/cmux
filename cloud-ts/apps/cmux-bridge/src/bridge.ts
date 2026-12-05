@@ -781,6 +781,14 @@ export class Bridge {
     s.turn = undefined;
     s.steers.clear();
     if (turn.timer) clearTimeout(turn.timer);
+    // A start Cloud refused by a rule once its machine was placed (no model login reaches the machine, a limit
+    // reached since the bridge asked) ends as one refused at the gates does: Cloud's words on the chat and its code
+    // on the chat's state, so the page draws that code's own card. As a failed request the pane read the words for
+    // a cause instead ("team-unreachable" drew "could not reach its server").
+    if (stop === "error" && !turn.cancelled && s.refusal) {
+      this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: s.refusal.message } });
+      stop = "end_turn";
+    }
     if (stop === "error" && !turn.cancelled) {
       const e = new RpcError(-32603, turn.failed ?? "the Cloud agent failed");
       for (const r of turn.riders) r.reject(e);
