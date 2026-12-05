@@ -403,12 +403,12 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     func windowDidEndSheet(_ notification: Notification) { focus.send(.overlayClosed(.sheet)) }
 
     func windowDidMove(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
-    func windowDidEndLiveResize(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
+    func windowDidEndLiveResize(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove(); root.presettle.resized(root.contentHost, on: services.mainWork) }
     /// A resize with no live resize (Zoom, macOS tiling, an Accessibility client such as Rectangle,
     /// a display change) keeps the origin and never ends a live resize: it saves here (#25568).
     func windowDidResize(_ notification: Notification) {
         guard window?.inLiveResize != true else { return }
-        services.windows.recordSaver.geometryDidChange(state)
+        services.windows.recordSaver.geometryDidChange(state); root.presettle.resized(root.contentHost, on: services.mainWork)
     }
     func windowDidChangeScreen(_ notification: Notification) {
         services.windows.recordSaver.geometryDidChange(state)

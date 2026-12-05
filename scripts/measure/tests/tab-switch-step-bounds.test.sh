@@ -70,4 +70,16 @@ check "the log keeps the step's output" grep -q "TSW-TABLE row" "$tmp/bench.log"
 silent="$(grep -nE '>"\$tmp/(build|seeder)\.log"' "$script" || true)"
 check "no build step writes only to its own log" test -z "$silent"
 
+# 5. The app build requires the Chromium engine: the bench opens a Chromium tab in every round, and a build with no
+#    engine passed 45 minutes of build and failed at the first tab (#67441, 2026-11-30).
+mkdir -p "$tmp/src/scripts"
+cat >"$tmp/src/scripts/reload.sh" <<'SH'
+#!/usr/bin/env bash
+echo "REQUIRE_CEF=${CMUX_NEXT_REQUIRE_CEF:-unset} args=$*"
+SH
+chmod +x "$tmp/src/scripts/reload.sh"
+out="$(cd "$repo" && source scripts/measure/tab-switch.sh && prepare_build() { :; } && tsw_build_app "$tmp/src" "$tmp" tsw --release 2>&1)"
+echo "$out" | sed 's/^/  | /'
+check "the app build requires the Chromium engine" grep -q "^REQUIRE_CEF=1 args=--tag tsw --no-global-cli-links --release" <<<"$out"
+
 exit "$fail"

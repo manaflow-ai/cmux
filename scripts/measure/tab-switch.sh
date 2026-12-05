@@ -247,11 +247,15 @@ prepare_build() {
 }
 
 # The app build in SRC with scratch folder TMP and reload tag TAG; the rest goes to reload.sh. Run by tsw_step, in
-# its own subshell, so the cd stays there.
+# its own subshell, so the cd stays there. The bench opens a Chromium tab in every round, so the build requires the
+# engine (CMUX_NEXT_REQUIRE_CEF=1, as scripts/measure/require-chromium.sh's entries do): without it embed-cef.sh
+# warned in a log no step prints and exited 0, and a 45-minute build of #67441 on a fleet Mac ended at the bench's
+# first tab with "Chromium is not available in this build" (2026-11-30).
 tsw_build_app() { # SRC TMP TAG RELOAD-ARGS...
   local src="$1" tmp="$2" tag="$3"
   shift 3
-  cd "$src" && prepare_build "$tmp" && CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --no-global-cli-links "$@"
+  cd "$src" && prepare_build "$tmp" &&
+    CMUX_NEXT_REQUIRE_CEF=1 CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --no-global-cli-links "$@"
 }
 # The settle matrix's scale seeder, from this checkout's cmux-tui (its target folder stays warm between steps).
 tsw_build_seeder() {
@@ -335,6 +339,9 @@ PY_APP
     app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$tmp/build.log" | tail -n 1)"
     if [[ -z "$app" || ! -d "$app" ]]; then
       echo "$prefix build failed: no app path"
+      # The engine's fetch (ensure-cef.sh) or embed (embed-cef.sh) failing is said first, by its own line.
+      grep -m 1 -E "error: .*\(ensure-cef store parser\)|error: no Chromium CREDITS" "$tmp/build.log" \
+        | sed "s/^/$prefix the build requires the Chromium engine: /" || true
       grep -E "error:|BUILD FAILED" "$tmp/build.log" | head -n 60 || true
       tail -n 30 "$tmp/build.log"
       return 3

@@ -33,7 +33,7 @@ public final class TerminalSurfaceView: NSView {
     /// Which grid the surface renders and reports (``TerminalGridPolicy``):
     /// the PTY owner's announced grid once there is one; the view's grid is
     /// only reported.
-    private var geometry = TerminalGridPolicy(ownsGeometry: true)
+    var geometry = TerminalGridPolicy(ownsGeometry: true)
 
     /// The grid this view's pixel size fits (its last ``updateSurfaceSize(forceReport:)``),
     /// whatever grid the PTY owner announced. Nil before the first layout.
@@ -348,7 +348,7 @@ public final class TerminalSurfaceView: NSView {
     private(set) var isShown = false
     /// A forced grid report asked for while the view was not shown (`TerminalSession.init`, a new owner):
     /// it goes when the view is shown.
-    private var pendingForcedReport = false
+    var pendingForcedReport = false
 
     private func observeWindow(_ observe: Bool) {
         guard observe == windowObservers.isEmpty else { return }
@@ -448,7 +448,7 @@ public final class TerminalSurfaceView: NSView {
     }
 
     /// `size` in this view's backing pixels: AppKit's conversion, or ``backingScaleOverride``'s.
-    private func toBacking(_ size: NSSize) -> NSSize {
+    func toBacking(_ size: NSSize) -> NSSize {
         guard let scale = backingScaleOverride else { return convertToBacking(size) }
         return NSSize(width: size.width * scale, height: size.height * scale)
     }
@@ -585,7 +585,7 @@ public final class TerminalSurfaceView: NSView {
     }
 
     /// The grid Ghostty fits to the size it was given; nil when no whole cell fits.
-    private static func grid(fitting size: ghostty_surface_size_s) -> TerminalGridSize? {
+    static func grid(fitting size: ghostty_surface_size_s) -> TerminalGridSize? {
         size.columns > 0 && size.rows > 0 ? TerminalGridSize(columns: Int(size.columns), rows: Int(size.rows)) : nil
     }
 
@@ -612,7 +612,7 @@ public final class TerminalSurfaceView: NSView {
     }
 
     /// The model's grid: the owner's announced grid, else `shown` (the grid the committed bounds fit).
-    private func publish(size: ghostty_surface_size_s, grid shown: TerminalGridSize?) {
+    func publish(size: ghostty_surface_size_s, grid shown: TerminalGridSize?) {
         guard let model = session?.model else { return }
         if let grid = geometry.gridToRender ?? shown, model.grid != grid { model.grid = grid }
         let cell = CGSize(width: Int(size.cell_width_px), height: Int(size.cell_height_px))

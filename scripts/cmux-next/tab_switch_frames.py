@@ -1365,6 +1365,8 @@ class Harness:
                     if name in scenarios:
                         if _item.get("chat_perf") is not None:
                             switch["chat_perf"] = _item["chat_perf"]
+                        if _item.get("cpu_s") is not None:
+                            switch["cpu_s"] = _item["cpu_s"]
                         if setup:
                             switch["load_setup"] = setup
                         rows.setdefault((name, load), []).append(switch)
