@@ -13,12 +13,17 @@ import Testing
 /// write: the daemon answers a connection's lines in order. That page serves both newest-page reads that
 /// follow `.connected`: the store's first page (its default page size, as `ChiefSession` builds it) and
 /// ``ChiefHistorySync``'s first page (a Mac page).
-@MainActor @Suite(.timeLimit(.minutes(1))) struct ChiefFirstPageTests {
-    @Test func theOpeningPageIsAMacPage() {
-        #expect(ChiefDaemonBackend.Core.firstPage == ConversationStore.macPageSize)
+@Suite(.timeLimit(.minutes(1))) struct ChiefFirstPageTests {
+    /// `ConversationStore.macPageSize`, which is main-actor isolated: these tests read the backend
+    /// off the main actor, as the phone does.
+    static let macPage = 100
+
+    @MainActor @Test func theOpeningPageIsAMacPage() {
+        #expect(Self.macPage == ConversationStore.macPageSize)
+        #expect(ChiefDaemonBackend.Core.firstPage == Self.macPage)
     }
 
-    @Test func theStoreAndTheHistorySyncReadTheirFirstPagesFromTheOpeningWrite() async throws {
+    @MainActor @Test func theStoreAndTheHistorySyncReadTheirFirstPagesFromTheOpeningWrite() async throws {
         let daemon = FakeDaemon()
         for n in 1...60 { daemon.queueChiefMessage("message \(n)", deliverOn: "never") }
         let channel = WriteRecordingChannel(daemon: daemon)
@@ -28,11 +33,11 @@ import Testing
         try await waitUntil("the store's first page") { !store.messages.isEmpty }
         #expect(store.messages.count == ConversationStore.defaultPageSize)
         #expect(store.messages.last?.text == "message 60")
-        let synced = try await backend.history(beforeSeq: nil, limit: ConversationStore.macPageSize)
+        let synced = try await backend.history(beforeSeq: nil, limit: Self.macPage)
         #expect(synced.messages.count == 60)
         #expect(!synced.hasMore)
         #expect(channel.writes == [["subscribe", "conversation-snapshot"]])
-        #expect(channel.tails == [ConversationStore.macPageSize])
+        #expect(channel.tails == [Self.macPage])
         backend.close()
     }
 
@@ -42,8 +47,14 @@ import Testing
         let channel = WriteRecordingChannel(daemon: daemon)
         let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel))
         var events = backend.events().makeAsyncIterator()
-        try await Self.connected(&events)
-        _ = try await backend.history(beforeSeq: nil, limit: ConversationStore.macPageSize)
+        connecting: while let event = await events.next() {
+            switch event {
+            case .connected: break connecting
+            case .disconnected(let reason): throw ConversationBackendError(code: -1, message: reason)
+            default: continue
+            }
+        }
+        _ = try await backend.history(beforeSeq: nil, limit: Self.macPage)
         #expect(channel.writes == [["conversation-list"], ["subscribe", "conversation-snapshot"]])
         backend.close()
     }
@@ -55,7 +66,13 @@ import Testing
         let channel = WriteRecordingChannel(daemon: daemon)
         let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief")
         var events = backend.events().makeAsyncIterator()
-        try await Self.connected(&events)
+        connecting: while let event = await events.next() {
+            switch event {
+            case .connected: break connecting
+            case .disconnected(let reason): throw ConversationBackendError(code: -1, message: reason)
+            default: continue
+            }
+        }
         // Chief posts after the opening page: in the daemon's store, and as an event on the channel.
         daemon.queueChiefMessage("the nightly is green", deliverOn: "never")
         channel.push(["event": "conversation-changed", "conversation": "conv_chief", "rev": 1, "transaction": NSNull(),
@@ -67,18 +84,10 @@ import Testing
         while let event = await events.next() {
             if case .message = event { break }
         }
-        let page = try await backend.history(beforeSeq: nil, limit: ConversationStore.macPageSize)
+        let page = try await backend.history(beforeSeq: nil, limit: Self.macPage)
         #expect(page.messages.map(\.id) == ["msg_1"])
         #expect(channel.writes.last == ["conversation-snapshot"])
         backend.close()
-    }
-
-    static func connected(_ events: inout AsyncStream<ConversationBackendEvent>.AsyncIterator) async throws {
-        while let event = await events.next() {
-            if case .connected = event { return }
-            if case .disconnected(let reason) = event { throw ConversationBackendError(code: -1, message: reason) }
-        }
-        throw ConversationBackendError(code: -1, message: "events ended before connect")
     }
 }
 
