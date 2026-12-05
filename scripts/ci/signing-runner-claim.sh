@@ -24,6 +24,13 @@ KEYCHAIN_DIR="${CMUX_KEYCHAIN_DIR:-$HOME/Library/Keychains}"
 STALE_KEYCHAINS=(build.keychain cmux-next-dev-daily.keychain)
 
 owned=""
+# A Linux just-in-time runner (one job, then gone) holds no signing keychain and shares no Mac:
+# a stray $FLEET_DIR on its host must not read as an owned Mac (it failed every promote job).
+if [ "${RUNNER_OS:-}" = Linux ]; then
+  case "${RUNNER_NAME:-}" in
+    *-el-w*) echo "Signing runner: ${RUNNER_NAME} is a Linux just-in-time runner; no claim needed."; exit 0 ;;
+  esac
+fi
 case "${RUNNER_NAME:-}" in
   *-glaeda|*-glaeda-*) owned="runner ${RUNNER_NAME} is a glaeda runner" ;;
 esac
