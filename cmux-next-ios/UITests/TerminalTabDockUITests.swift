@@ -194,13 +194,12 @@ final class TerminalTabDockUITests: XCTestCase {
             pause(1.2)
             shoot(app.screenshot(), "\(look)-grid-\(n + 1)-\(short(tab))-overview")
             // The grid's card ("server, tab"); a bare title is the strip's chip, hidden under the grid.
-            let card = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "\(Self.titles[tab]!), tab")).firstMatch
-            if card.waitForExistence(timeout: 5), card.isHittable {
-                card.tap()
-            } else {
+            guard let point = gridCard(app, Self.titles[tab]!) else {
                 XCTFail("\(look) grid \(tab): no card to pick\n\(app.debugDescription)")
                 continue
             }
+            shoot(app.screenshot(), "\(look)-grid-\(n + 1)-\(short(tab))-card")
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
             waitActive(app, tab)
             checkDock(app, "\(look)-grid-\(n + 1)-\(short(tab))", tab: tab)
         }
@@ -455,8 +454,9 @@ final class TerminalTabDockUITests: XCTestCase {
     @MainActor
     private func dismissKeyboard(_ app: XCUIApplication) {
         guard app.keyboards.count > 0 else { return }
+        // By its point: XCUITest calls every dock key unhittable (cmux#74743).
         let key = app.descendants(matching: .any)["terminal.key.keyboard"]
-        if key.exists, key.isHittable { key.tap() }
+        if key.exists { key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
         pause(0.6)
     }
 
@@ -470,13 +470,67 @@ final class TerminalTabDockUITests: XCTestCase {
     @MainActor
     private func chips(_ app: XCUIApplication) -> [XCUIElementSnapshot] {
         guard let root = try? app.descendants(matching: .any)["tabs.strip"].snapshot() else { return [] }
+        return Self.nodes(root) { $0.hasPrefix("tabs.strip.chip.") }
+    }
+
+    /// The nodes under `root` whose identifier passes `keep`.
+    private static func nodes(_ root: XCUIElementSnapshot, _ keep: (String) -> Bool) -> [XCUIElementSnapshot] {
         var found: [XCUIElementSnapshot] = []
         func walk(_ node: XCUIElementSnapshot) {
-            if node.identifier.hasPrefix("tabs.strip.chip.") { found.append(node) }
+            if keep(node.identifier) { found.append(node) }
             node.children.forEach(walk)
         }
         walk(root)
         return found
+    }
+
+    /// `span` less the parts inside each of `blockers` (x ranges).
+    static func reachable(_ span: ClosedRange<CGFloat>, minus blockers: [ClosedRange<CGFloat>]) -> [ClosedRange<CGFloat>] {
+        var pieces = [span]
+        for block in blockers {
+            pieces = pieces.flatMap { piece -> [ClosedRange<CGFloat>] in
+                guard piece.overlaps(block) else { return [piece] }
+                var kept: [ClosedRange<CGFloat>] = []
+                if piece.lowerBound < block.lowerBound { kept.append(piece.lowerBound...block.lowerBound) }
+                if block.upperBound < piece.upperBound { kept.append(block.upperBound...piece.upperBound) }
+                return kept
+            }
+        }
+        return pieces
+    }
+
+    /// Where to tap the grid's card titled `title`, scrolled into view first: the point a little
+    /// below and left of its close button. The cards' own accessibility frames are the zoom's,
+    /// scaled and moved (iOS 27.2), but each card's close button sits at its card's top right.
+    @MainActor
+    private func gridCard(_ app: XCUIApplication, _ title: String) -> CGPoint? {
+        let label = "\(title), tab"
+        guard app.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch.waitForExistence(timeout: 5) else { return nil }
+        // Between the grid's header and its bottom bar.
+        let top: CGFloat = 130, bottom = app.frame.height - 170
+        for _ in 0..<6 {
+            guard let root = try? app.snapshot() else { return nil }
+            var close: CGRect?
+            func walk(_ node: XCUIElementSnapshot) {
+                if close != nil { return }
+                if node.children.contains(where: { $0.elementType == .button && $0.label.caseInsensitiveCompare(label) == .orderedSame }),
+                   let mark = node.children.first(where: { $0.identifier == "xmark" }) {
+                    close = mark.frame
+                    return
+                }
+                node.children.forEach(walk)
+            }
+            walk(root)
+            guard let mark = close else { return nil }
+            let point = CGPoint(x: mark.midX - 70, y: mark.minY + 110)
+            if point.y > top, point.y < bottom { return point }
+            // Drag the grid by the distance to its middle, held at the end so it does not fling.
+            let move = max(-400, min(400, point.y - (top + bottom) / 2))
+            let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: (top + bottom) / 2 + move / 2))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -move)), withVelocity: 250, thenHoldForDuration: 0.4)
+            pause(0.8)
+        }
+        return nil
     }
 
     @MainActor
@@ -484,34 +538,47 @@ final class TerminalTabDockUITests: XCTestCase {
         chips(app).first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
     }
 
-    /// Taps chip `id` where it is now: iOS 27.2 can leave the chips' accessibility frames where the
-    /// row rested before, all by the same amount, so it is placed from the active chip, which rests
-    /// in the middle (PagedTabStripUITests.liveFrame). A chip off the strip is reached by paging
-    /// toward it first.
+    /// Taps chip `id` where a finger reaches it now. iOS 27.2 can leave the chips' accessibility
+    /// frames where the row rested before, all by the same amount, so they are placed from the
+    /// active chip, which rests in the middle (PagedTabStripUITests.liveFrame). The tap lands on
+    /// the part of the chip inside the strip that the active chip and the New Tab button do not
+    /// cover (on a narrow phone New Tab sits over the next chips). A chip with no such part is
+    /// reached by paging toward it first.
     @MainActor
     private func tapChip(_ app: XCUIApplication, _ id: String) {
-        var turns = 0
-        while turns < 6 {
-            let snap = chips(app)
-            if let target = snap.first(where: { $0.identifier == "tabs.strip.chip.\(id)" }), let active = snap.first(where: { $0.isSelected }) {
-                let f = target.frame.offsetBy(dx: app.frame.midX - active.frame.midX, dy: 0)
-                if f.maxX > 70, f.minX < app.frame.width - 70 {
-                    let x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
-                    let note = XCTAttachment(string: "tap \(id) at x \(Int(x)) y \(Int(f.midY)); live \(f); own \(target.frame)")
-                    note.name = "tap-\(id)"
-                    note.lifetime = .keepAlways
-                    add(note)
-                    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: f.midY)).tap()
-                    return
+        for _ in 0..<8 {
+            if let root = try? app.descendants(matching: .any)["tabs.strip"].snapshot() {
+                let chips = Self.nodes(root) { $0.hasPrefix("tabs.strip.chip.") }
+                if let target = chips.first(where: { $0.identifier == "tabs.strip.chip.\(id)" }),
+                   let active = chips.first(where: { $0.isSelected }) {
+                    if target.identifier == active.identifier { return }
+                    let shift = app.frame.midX - active.frame.midX
+                    let f = target.frame.offsetBy(dx: shift, dy: 0)
+                    let strip = root.frame
+                    var blockers = [active.frame.offsetBy(dx: shift, dy: 0)]
+                    for new in Self.nodes(root, { $0 == "tabs.strip.new" }) {
+                        blockers += [new.frame, new.frame.offsetBy(dx: shift, dy: 0)]
+                    }
+                    let lo = max(f.minX, strip.minX + 2), hi = min(f.maxX, strip.maxX - 2)
+                    let pieces = lo < hi ? Self.reachable(lo...hi, minus: blockers.map { $0.minX...$0.maxX }) : []
+                    if let best = pieces.max(by: { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }),
+                       best.upperBound - best.lowerBound >= 18 {
+                        let x = (best.lowerBound + best.upperBound) / 2
+                        let note = XCTAttachment(string: "tap \(id) at x \(Int(x)) y \(Int(f.midY)); live \(f); own \(target.frame); strip \(strip); reachable \(pieces)")
+                        note.name = "tap-\(id)"
+                        note.lifetime = .keepAlways
+                        add(note)
+                        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: f.midY)).tap()
+                        return
+                    }
                 }
             }
-            // Not on screen: page toward it.
+            // Not where a finger reaches it: page toward it.
             let current = activeID(app).flatMap { Self.order.firstIndex(of: $0) } ?? 0
             page(app, forward: (Self.order.firstIndex(of: id) ?? 0) > current)
             pause(0.9)
-            turns += 1
         }
-        XCTFail("chip \(id) never came on screen")
+        XCTFail("chip \(id) never came where a finger reaches it")
     }
 
     @MainActor
