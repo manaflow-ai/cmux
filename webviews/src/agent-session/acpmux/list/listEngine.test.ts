@@ -867,6 +867,68 @@ describe("a window of a chat that goes on past its last row", () => {
     expect(rig.events.nearEnd).toBe(2);
   });
 
+  test("newer records the client let go of are not asked for again until the reader moves toward them", () => {
+    const { rig, rows } = windowed();
+    rig.update({ rows: rows.slice(0, 90), loadsNewer: true, heldFrom: 1, heldThrough: 900 });
+    expect(rig.events.nearEnd).toBe(0);
+    // A page that landed at the other end made the client let go of the newest 30 rows: the rows now end
+    // under six views past the view's foot. Asked for again, they came back and the other end went, with no end.
+    rig.update({ rows: rows.slice(0, 60), heldThrough: 600 });
+    expect(rig.events.nearEnd).toBe(0);
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    expect(rig.events.nearEnd).toBe(0);
+    // On the way up they are behind the reader: read back, the next older page made the client let go of them again.
+    rig.scroll(-40);
+    expect(rig.events.nearEnd).toBe(0);
+    rig.scroll(40);
+    expect(rig.events.nearEnd).toBe(1);
+  });
+
+  test("newer records the client let go of are asked for at once when the rows end in the view", () => {
+    const { rig, rows } = windowed();
+    rig.update({ rows: rows.slice(0, 90), loadsNewer: true, heldFrom: 1, heldThrough: 900 });
+    // The view's foot is at 1415 + 400: 28 rows end at 16 + 28 x 58 - 8, over it.
+    rig.update({ rows: rows.slice(0, 28), heldThrough: 280 });
+    expect(rig.events.nearEnd).toBe(1);
+  });
+
+  test("older records the client let go of are not asked for again until the reader moves toward them", () => {
+    const rows = makeRows(100);
+    const rig = makeRig({ rows, loadsOlder: true, heldFrom: 100 });
+    rig.render();
+    // A slow read up (a scrollbar's thumb) to 3,015 px under the first row: over six views of 400 px.
+    for (let step = 0; step < 120; step += 1) {
+      rig.scroll(-20, false);
+      rig.advance(200);
+    }
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    expect(rig.events.nearTop.length).toBe(0);
+    // A page that landed at the other end made the client let go of the oldest 20 rows, 1,160 px.
+    rig.update({ rows: rows.slice(20), heldFrom: 300 });
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    expect(rig.events.nearTop.length).toBe(0);
+    rig.scroll(40);
+    expect(rig.events.nearTop.length).toBe(0);
+    rig.scroll(-40);
+    expect(rig.events.nearTop.length).toBe(1);
+  });
+
+  test("a jump after the client let go of older records reads ahead of its place again", () => {
+    const rows = makeRows(100);
+    const rig = makeRig({ rows, loadsOlder: true, heldFrom: 100 });
+    rig.render();
+    for (let step = 0; step < 120; step += 1) {
+      rig.scroll(-20, false);
+      rig.advance(200);
+    }
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    rig.update({ rows: rows.slice(20), heldFrom: 300 });
+    expect(rig.events.nearTop.length).toBe(0);
+    expect(rig.engine.scrollToRow("row-40")).toBe(true);
+    rig.render();
+    expect(rig.events.nearTop.length).toBe(1);
+  });
+
   test("a chat whose rows reach its end asks for none", () => {
     const { rig } = windowed();
     rig.scroll(4000);
