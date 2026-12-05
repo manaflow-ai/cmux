@@ -329,27 +329,31 @@ struct DetentPaletteSheet: View {
     var body: some View {
         let typed = !query.trimmingCharacters(in: .whitespaces).isEmpty
         let tiles = source.paletteSuggestions(limit: 4)
-        Group {
-            if typed || scope == .tabs {
-                PaletteResultsList(rows: source.paletteRows(query, scope: scope), query: query, scope: scope) { source.pick($0) }
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 8)], spacing: 8) {
-                            ForEach(tiles) { command in
-                                PaletteBigTile(command: command) { source.pick(command) }
+        // The results over a field bar of their own, in one stable stack: the field kept in a
+        // safe-area inset of the switching results was rebuilt at the first typed letter, which
+        // took its focus (PaletteStylesUITests: "n", then no keyboard), and rows showed through it.
+        VStack(spacing: 0) {
+            ZStack {
+                if typed || scope == .tabs {
+                    PaletteResultsList(rows: source.paletteRows(query, scope: scope), query: query, scope: scope) { source.pick($0) }
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 8)], spacing: 8) {
+                                ForEach(tiles) { command in
+                                    PaletteBigTile(command: command) { source.pick(command) }
+                                }
                             }
+                            .padding(.horizontal, 14)
+                            .padding(.top, 14)
+                            let rest = source.paletteActionRows.filter { row in !tiles.contains { $0.id == row.id } }
+                            PaletteRowsStack(rows: rest, query: "", scope: scope, actionsTitle: "This tab") { source.pick($0) }
+                                .padding(.horizontal, 6)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.top, 14)
-                        let rest = source.paletteActionRows.filter { row in !tiles.contains { $0.id == row.id } }
-                        PaletteRowsStack(rows: rest, query: "", scope: scope, actionsTitle: "This tab") { source.pick($0) }
-                            .padding(.horizontal, 6)
                     }
                 }
             }
-        }
-        .safeAreaInset(edge: .bottom) {
+            .frame(maxHeight: .infinity)
             VStack(spacing: 8) {
                 PaletteField(query: $query, focus: $focused, scope: scope) {
                     source.pickFirst(source.paletteRows(query, scope: scope))
@@ -358,13 +362,13 @@ struct DetentPaletteSheet: View {
                 PaletteStylePicker()
             }
             .padding(.horizontal, 14)
+            .padding(.top, 8)
             .padding(.bottom, 6)
         }
         .presentationDetents([.medium, .large], selection: $detent)
         .presentationDragIndicator(.visible)
-        .onChange(of: focused) { _, focused in if focused { withAnimation { detent = .large } } }
-        .onChange(of: query) { _, query in if !query.isEmpty, detent != .large { withAnimation { detent = .large } } }
-        // A container of its own: an identifier on a plain stack would replace every child's.
+        // Focusing the field grows the sheet to large; typing never moves it again.
+        .onChange(of: focused) { _, focused in if focused, detent != .large { withAnimation { detent = .large } } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("palette")
     }
