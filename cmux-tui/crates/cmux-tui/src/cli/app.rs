@@ -66,6 +66,7 @@ mod run;
 mod settings;
 mod skew;
 mod space;
+pub(in crate::cli) mod timed_run;
 mod try_cmd;
 mod version;
 pub(super) mod wait;
@@ -145,37 +146,6 @@ const PERSON_ACTIONS: &[&str] = &[
 pub(in crate::cli) fn waiting_run_timeout(action: &str) -> Duration {
     if PERSON_ACTIONS.contains(&action) { PERSON_RUN_TIMEOUT } else { WAITING_RUN_TIMEOUT }
 }
-
-/// [`waiting_run_timeout`], lengthened by a run's `timeoutMs` argument (`cloud exec --timeout-ms 60000`): the app
-/// gives such a run that time plus 10 s (`ActionRunLimit.timed`), so the CLI waits 5 s past that. Only an action whose
-/// catalog entry takes `timeoutMs` gets it, bounded by that entry's own maximum, as the app reads it. Before, the CLI
-/// gave up at 45 s whatever the command's own limit.
-pub(in crate::cli) fn timed_run_timeout(action: &str, params: &Map<String, Value>) -> Duration {
-    let usual = waiting_run_timeout(action);
-    let Some(max) = super::action_hint::timeout_ms_max(action) else { return usual };
-    let asked = params
-        .get("args")
-        .and_then(Value::as_object)
-        .and_then(|args| super::action_hint::folded_arg(args, "timeoutMs"))
-        .and_then(whole_ms)
-        .filter(|&ms| ms >= 1);
-    asked.map_or(usual, |ms| (Duration::from_millis(ms.min(max)) + TIMED_RUN_SLACK).max(usual))
-}
-
-/// A whole number of milliseconds as the app reads one: a JSON integer or whole float, or its text.
-fn whole_ms(value: &Value) -> Option<u64> {
-    value
-        .as_u64()
-        .or_else(|| {
-            value
-                .as_f64()
-                .filter(|ms| ms.fract() == 0.0 && *ms >= 0.0 && *ms < 1e15)
-                .map(|ms| ms as u64)
-        })
-        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
-}
-/// The app's slack past `timeoutMs` (10 s) and 5 s for the answer to come back.
-const TIMED_RUN_SLACK: Duration = Duration::from_secs(15);
 const MAX_RESPONSE_BYTES: u64 = 16 << 20;
 /// Not-reached requests (`busy`, early `timeout`, reconnecting daemon) retry after
 /// `retry_after_ms` or this, doubling, until `run::not_run_deadline`.
@@ -897,12 +867,10 @@ pub(super) fn run_action(
     if !arguments.is_empty() {
         params.insert("args".into(), Value::Object(arguments));
     }
-    let wait = params.get("wait").and_then(Value::as_bool) == Some(true);
-    let timeout = if wait { timed_run_timeout(action, &params) } else { READ_TIMEOUT };
     Ok(AppCommand::Call {
         method: "action.run",
+        timeout: Some(timed_run::run_timeout(action, &params)),
         params: Value::Object(params),
-        timeout: Some(timeout),
         pick: None,
     })
 }

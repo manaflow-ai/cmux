@@ -434,51 +434,6 @@ fn invite_to_team_runs_the_home_action_and_waits_for_the_person() {
     assert_eq!(waiting_run_timeout("home.inviteToTeam"), PERSON_RUN_TIMEOUT);
 }
 
-/// `cmux cloud exec --timeout-ms MS` (and `cmux vm exec NAME --timeout-ms MS -- CMD`, which runs it) sends the
-/// app `timeoutMs` and waits past it. Before, the CLI refused the flag its own `vm exec --help` lists: "--timeout-ms
-/// is not an argument of `cloud exec`", and a command over 25 s could not run through the app at all.
-#[test]
-fn cloud_exec_sends_timeout_ms_and_waits_past_it() {
-    let run = |extra: &[&str]| {
-        let mut words = vec!["cloud", "exec", "--target", "machine:vm_1", "--command", "sleep 50"];
-        words.extend_from_slice(extra);
-        match parse(&args(&words)) {
-            Ok(Some(AppCommand::Call { method, params, timeout, .. })) => (method, params, timeout),
-            other => panic!("{words:?}: expected one action.run call, got {other:?}"),
-        }
-    };
-    let (method, params, timeout) = run(&["--timeout-ms", "60000"]);
-    assert_eq!(method, "action.run");
-    assert_eq!(params["action"], "cloud exec");
-    assert_eq!(params["args"]["timeoutMs"], "60000");
-    assert_eq!(params["args"]["command"], "sleep 50");
-    assert_eq!(
-        timeout,
-        Some(Duration::from_secs(75)),
-        "60 s, the app's 10 s past it, and 5 s for the answer"
-    );
-    // At most the Cloud API's 5 minutes; without the flag, the usual wait.
-    assert_eq!(run(&["--timeout-ms", "900000"]).2, Some(Duration::from_secs(315)));
-    assert_eq!(run(&[]).2, Some(WAITING_RUN_TIMEOUT));
-    assert_eq!(run(&["--timeout-ms", "1000"]).2, Some(WAITING_RUN_TIMEOUT));
-    // `cmux mcp` sends what the agent typed: a number, a whole float, or another spelling the app
-    // takes. An action the catalog gives no `timeoutMs` waits as usual.
-    let mcp = |args: Value| {
-        let params = json!({ "action": "cloud exec", "wait": true, "args": args });
-        timed_run_timeout("cloud exec", params.as_object().unwrap())
-    };
-    assert_eq!(mcp(json!({ "timeoutMs": 60000 })), Duration::from_secs(75));
-    assert_eq!(mcp(json!({ "timeoutMs": 60000.0 })), Duration::from_secs(75));
-    assert_eq!(mcp(json!({ "timeout_ms": "60000" })), Duration::from_secs(75));
-    assert_eq!(mcp(json!({ "timeoutMs": 60000.5 })), WAITING_RUN_TIMEOUT);
-    let other =
-        json!({ "action": "cloud files-list", "wait": true, "args": { "timeoutMs": 60000 } });
-    assert_eq!(
-        timed_run_timeout("cloud files-list", other.as_object().unwrap()),
-        WAITING_RUN_TIMEOUT
-    );
-}
-
 /// Every action the app's catalog marks `waitsForPerson` gets the person deadline here too: the
 /// CLI must not give up before the app does. Read from the catalog's dump, which the app's and
 /// cmux-action-catalog's tests both check against the catalog the app reads.

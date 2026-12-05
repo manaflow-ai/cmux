@@ -1998,11 +1998,7 @@ impl<B: Backend> Server<B> {
             Ok(run) => run,
             Err(error) => return tool_error(envelope(error, "not_run", None)),
         };
-        // A `timeoutMs` argument (`cloud exec`) lengthens the wait, as for the CLI.
-        let timeout = params.as_object().map_or_else(
-            || super::app::waiting_run_timeout(&tool.cli_name),
-            |run| super::app::timed_run_timeout(&tool.cli_name, run),
-        );
+        let timeout = super::app::timed_run::waiting(&tool.cli_name, &params);
         match self.backend.app("action.run", params, timeout, key.as_deref(), true) {
             Ok(value) => success(value, true),
             Err(failure) => failure_result(failure),
