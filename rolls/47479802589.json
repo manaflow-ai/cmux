@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47479802589",
+  "recorded_at": "2026-12-05T05:31:03Z",
+  "reason": "cmux-tui 984152a7efaf changes the image's cmux-tui (pinned ff3e11cdc7cc)",
+  "dry_run": false,
+  "cmux_tui": "984152a7efaf226bc9d2af832910e23635dbf317",
+  "fixes": [
+    {
+      "sha": "755bab4b385faf2821b8bf1288e035f21d4ee377",
+      "mergedAt": "2026-12-04T19:32:54-08:00",
+      "subject": "acpmux: bind the web listener again when its receive side is shut (#74782)"
+    },
+    {
+      "sha": "20fb3730fc976128d71c7a97ed1c447051c3a3a4",
+      "mergedAt": "2026-12-04T18:28:19-08:00",
+      "subject": "perf(next): Wave 1 & 2 scaling, scheduler, atomic tabs, unified motion, focus/scroll & explicit state machines (#74249)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T05:31:03Z",
+    "snapshot_id": "sh-e84bc9c64ca04ab089b289ad8706a874",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47479802589): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9bf606702397605fb3c4da685e275504674cc43b",
+    "image": "cloud-native-auto-984152a7-47479802589-1",
+    "revision": "ci-47479802589-1",
+    "at": "2026-12-05T05:31:03Z"
+  },
+  "rolled_back": false
+}
