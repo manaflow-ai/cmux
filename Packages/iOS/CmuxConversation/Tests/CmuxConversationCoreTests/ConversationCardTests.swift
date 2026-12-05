@@ -115,4 +115,30 @@ import Testing
         edited.cards = [.browser(try #require(ConversationBrowserCard(surface: .browser, step: "Sending")))]
         #expect(edited != live)
     }
+
+    /// The phone's message cache stores messages whole: cards survive it, and a cached
+    /// message from before cards (no `cards` key) reads as one without them.
+    @Test func cardsRoundTripThroughTheMessageCache() throws {
+        let cards: [ConversationCard] = [
+            .browser(try #require(ConversationBrowserCard(surface: .computer, step: "Clicking Send", live: true,
+                                                          target: .machine("vm_9"), url: URL(string: "https://example.com/a")))),
+            .signIn(try #require(ConversationSignInCard(site: "linkedin.com", url: URL(string: "https://www.linkedin.com/login")))),
+            .nextSteps(try #require(ConversationNextSteps(choices: ["One", "Two"]))),
+        ]
+        let original = message("m1", from: "chief", "Done.", cards: cards)
+        let data = try JSONEncoder().encode(original)
+        #expect(try JSONDecoder().decode(ConversationMessage.self, from: data) == original)
+        var object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object.removeValue(forKey: "cards")
+        let older = try JSONDecoder().decode(ConversationMessage.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(older.cards.isEmpty)
+        #expect(older.text == "Done.")
+    }
+
+    /// A reply to a message of cards only quotes the cards, never "Photo" (review of cmux #25858).
+    @Test func aCardOnlyMessageQuotesItsCards() throws {
+        var card = message("m2", from: "chief", "", cards: [.signIn(try #require(ConversationSignInCard(site: "linkedin.com")))])
+        card.previewText = ""
+        #expect(card.quoteText == "Secure Store: sign in to linkedin.com")
+    }
 }

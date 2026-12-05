@@ -48,6 +48,21 @@ impl Brain {
     }
 
     fn send_now(&mut self, call: SendCall) -> Result<String, String> {
+        // The owner schedules the message's op alone; a card rides the
+        // outbox entry, so a sign-in card sent later would vanish.
+        if call.sign_in.is_some() && call.delay_seconds.is_some() {
+            return Err("send: a sign-in card is sent now; drop delay_seconds".into());
+        }
+        // Checked before the length gate, so a refusal for length never
+        // holds a send that could not go anyway.
+        if call.delay_seconds.is_some()
+            && call
+                .attachments
+                .iter()
+                .any(|a| !a.starts_with("https://") && !a.starts_with("http://"))
+        {
+            return Err("send: a message sent later carries text and URLs; send files now".into());
+        }
         // The length gate: the first long send of a turn comes back for
         // Chief to cut; the next one posts (chief_kernel::replies). A send
         // marked `long` (a list the person asked for) posts the first time.
@@ -66,11 +81,6 @@ impl Brain {
                 serde_json::json!({"words": chief_kernel::replies::reply_words(call.text.as_deref().unwrap_or(""))}),
             );
             return Err(refusal);
-        }
-        // The owner schedules the message's op alone; a card rides the
-        // outbox entry, so a sign-in card sent later would vanish.
-        if call.sign_in.is_some() && call.delay_seconds.is_some() {
-            return Err("send: a sign-in card is sent now; drop delay_seconds".into());
         }
         let home = std::env::var_os("HOME").map(PathBuf::from);
         // Every attachment is checked before anything is posted, so a bad
@@ -178,16 +188,19 @@ impl Brain {
         // The text as a reply's (subagent links), then a URL line each.
         // The file manifest stays separate: attachment count must not
         // consume the message's text allowance.
-        let mut text = call
-            .text
-            .as_deref()
-            .map(|t| self.link_subagents(t.trim()))
-            .unwrap_or_default();
+        // Trailing `[next: …]` lines stay last, after the URL lines, so
+        // `reply_entry` still finds them and makes them chips (cards.rs).
+        let (prose, choices) =
+            super::cards::split_next_steps(call.text.as_deref().unwrap_or_default());
+        let mut text = self.link_subagents(prose.trim());
         for url in &urls {
             if !text.is_empty() {
                 text.push('\n');
             }
             text.push_str(url);
+        }
+        for choice in &choices {
+            text.push_str(&format!("\n[next: {choice}]"));
         }
         if text.len() > super::REPLY_BYTES {
             return Err(format!(
@@ -215,10 +228,14 @@ impl Brain {
             super::reply_entry(conversation, &key, &text)
         };
         if let Some(sign_in) = &call.sign_in {
-            entry.cards.push(cmux_conversation::Card::SignIn {
-                site: sign_in.site.clone(),
-                url: sign_in.url.clone(),
-            });
+            // The sign-in card first: the chips come last, under it.
+            entry.cards.insert(
+                0,
+                cmux_conversation::Card::SignIn {
+                    site: sign_in.site.clone(),
+                    url: sign_in.url.clone(),
+                },
+            );
         }
         if let (
             Some((_, parent, root)),

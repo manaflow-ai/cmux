@@ -386,8 +386,11 @@ public struct ConversationMessage: Sendable, Hashable, Codable, Identifiable {
     }
 
     /// The words a reply's quote of this message shows: ``previewText`` when set,
-    /// else `text`.
-    public var quoteText: String { previewText ?? text }
+    /// else `text`; a message of cards only quotes its cards' text.
+    public var quoteText: String {
+        let quoted = previewText ?? text
+        return quoted.isEmpty && !cards.isEmpty ? textWithCards : quoted
+    }
 
     /// A Send Later message still waiting on the server (or failed to send).
     public var isScheduled: Bool { scheduledAt != nil && seq == nil }

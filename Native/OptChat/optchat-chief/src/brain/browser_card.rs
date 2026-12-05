@@ -84,6 +84,10 @@ pub(crate) fn browser_step(step: &Value) -> Option<BrowserStep> {
             // `cmux [--json] cloud computer <op> --target machine:<id> …`.
             let words: Vec<&str> = command[at..].split_whitespace().collect();
             let op = words.get(2).copied().unwrap_or_default();
+            // `control` (who holds the desktop) and help are no step on it.
+            if op.is_empty() || op == "control" || op == "help" || op.starts_with('-') {
+                return None;
+            }
             let screenshot = (op == "screenshot" && done)
                 .then(|| out_path(&words))
                 .flatten();
@@ -180,7 +184,8 @@ fn browser_verb_line(verb: &str, url: Option<&str>) -> String {
 
 /// The step line of a Cloud computer op (`cloud_computer`, `cmux cloud computer`).
 fn computer_op_line(op: &str) -> String {
-    match op {
+    // The CLI spells two ops with hyphens (`list-windows`, `open-url`).
+    match op.replace('-', "_").as_str() {
         "screenshot" => "Taking a screenshot",
         "list_windows" => "Looking at the windows",
         "open_url" => "Opening a page",
@@ -301,8 +306,23 @@ fn out_path(words: &[&str]) -> Option<String> {
 
 /// `machine:<id>` named in a Cloud command (`cmux cloud exec --target machine:<id> …`).
 fn machine_target(command: &str) -> Option<String> {
-    let at = command.find("machine:")?;
-    let id: String = command[at + "machine:".len()..]
+    // `vm:<id>` names the same machine as `machine:<id>` (cloud_tools.rs).
+    // A prefix starts a word (`kvm:` is not `vm:`).
+    let find = |prefix: &str| {
+        command.match_indices(prefix).map(|(at, _)| at).find(|&at| {
+            command[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_ascii_alphanumeric())
+        })
+    };
+    let (at, prefix) = match (find("machine:"), find("vm:")) {
+        (Some(m), Some(v)) if v < m => (v, "vm:"),
+        (Some(m), _) => (m, "machine:"),
+        (None, Some(v)) => (v, "vm:"),
+        (None, None) => return None,
+    };
+    let id: String = command[at + prefix.len()..]
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
         .collect();
@@ -667,6 +687,21 @@ mod tests {
         assert_eq!(shot.surface, CardSurface::Computer);
         assert_eq!(shot.target.as_deref(), Some("machine:m_42"));
         assert_eq!(shot.screenshot.as_deref(), Some("/tmp/m.png"));
+        let control = bash(
+            "cmux cloud computer control request --target machine:m_42 --reason 'Sign in'",
+            None,
+            "running",
+        );
+        assert!(browser_step(&control).is_none());
+        assert!(browser_step(&bash("cmux cloud computer --help", None, "done")).is_none());
+        let open = browser_step(&bash(
+            "cmux cloud computer open-url --target vm:m_7 --url https://example.com",
+            None,
+            "running",
+        ))
+        .unwrap();
+        assert_eq!(open.step, "Opening a page");
+        assert_eq!(open.target.as_deref(), Some("machine:m_7"));
     }
 
     #[test]

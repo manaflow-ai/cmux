@@ -277,6 +277,36 @@ fn turn_tools_send_with_a_delay_queues_it_on_the_owner_and_posts_nothing_now() {
     );
 }
 
+/// A send with URL attachments keeps its `[next: …]` lines as chips: the URL
+/// lines go after the prose, not after the chips (review of cmux #25858).
+#[test]
+fn turn_tools_send_with_a_url_keeps_its_next_steps_as_chips() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "send me the link");
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.send(SendCall {
+            attachments: vec!["https://example.com/report".into()],
+            ..send("Here is the report.\n[next: Retry the export]")
+        })
+    })
+    .expect("send answers");
+    let posted = wait_send(&mut h, "Here is the report.");
+    let text = texts(&posted[0].1);
+    assert!(text.contains("https://example.com/report"), "{text}");
+    assert!(
+        !text.contains("[next:"),
+        "the chip line left the text: {text}"
+    );
+    assert!(
+        posted[0].1.iter().any(|p| matches!(p, Part::Card(_))),
+        "{posted:?}"
+    );
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+}
+
 /// `[next: …]` lines leave the text as chips, so the length gate counts only the prose.
 #[test]
 fn turn_tools_next_step_lines_do_not_count_against_the_length_gate() {

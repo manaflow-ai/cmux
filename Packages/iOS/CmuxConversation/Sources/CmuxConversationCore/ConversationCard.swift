@@ -239,3 +239,70 @@ extension ConversationMessage {
         ([text] + cards.map(\.fallbackText)).filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }
+
+// MARK: Codable (the phone's message cache stores `ConversationMessage` whole)
+
+/// A card in the message cache, tagged by `kind` as on the wire (`browser`, `sign_in`,
+/// `next_steps`). Decoding goes through the validating initializers, so a cached card is
+/// never one the wire would have dropped.
+extension ConversationCard: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case kind, surface, step, live, target, url, image, site, choices
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try c.decode(String.self, forKey: .kind)
+        let url = try c.decodeIfPresent(URL.self, forKey: .url)
+        switch kind {
+        case "browser":
+            let surface = try c.decode(ConversationBrowserCard.Surface.self, forKey: .surface)
+            guard let card = ConversationBrowserCard(
+                surface: surface,
+                step: try c.decode(String.self, forKey: .step),
+                live: try c.decodeIfPresent(Bool.self, forKey: .live) ?? false,
+                target: ConversationBrowserCard.Target(wire: try c.decodeIfPresent(String.self, forKey: .target)),
+                url: url,
+                image: try c.decodeIfPresent(ConversationAttachment.self, forKey: .image)
+            ) else {
+                throw DecodingError.dataCorruptedError(forKey: .step, in: c, debugDescription: "a browser card has a step")
+            }
+            self = .browser(card)
+        case "sign_in":
+            guard let card = ConversationSignInCard(site: try c.decode(String.self, forKey: .site), url: url) else {
+                throw DecodingError.dataCorruptedError(forKey: .site, in: c, debugDescription: "a sign-in card has a site")
+            }
+            self = .signIn(card)
+        case "next_steps":
+            guard let steps = ConversationNextSteps(choices: try c.decode([String].self, forKey: .choices)) else {
+                throw DecodingError.dataCorruptedError(forKey: .choices, in: c, debugDescription: "next steps have a choice")
+            }
+            self = .nextSteps(steps)
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "an unknown card kind \(kind)")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .browser(card):
+            try c.encode("browser", forKey: .kind)
+            try c.encode(card.surface, forKey: .surface)
+            try c.encode(card.step, forKey: .step)
+            try c.encode(card.live, forKey: .live)
+            try c.encodeIfPresent(card.target?.wire, forKey: .target)
+            try c.encodeIfPresent(card.url, forKey: .url)
+            try c.encodeIfPresent(card.image, forKey: .image)
+        case let .signIn(card):
+            try c.encode("sign_in", forKey: .kind)
+            try c.encode(card.site, forKey: .site)
+            try c.encodeIfPresent(card.url, forKey: .url)
+        case let .nextSteps(steps):
+            try c.encode("next_steps", forKey: .kind)
+            try c.encode(steps.choices, forKey: .choices)
+        }
+    }
+}
+
+extension ConversationBrowserCard.Surface: Codable {}
