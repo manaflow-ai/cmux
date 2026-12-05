@@ -41,6 +41,8 @@ export function installKeyProbe(doc: Document = document): void {
   const frame = () => {
     const p = pending;
     if (!p) return;
+    const phases = (globalThis as { __kpPhases?: unknown[] }).__kpPhases;
+    if (phases && phases.filter((e) => (e as unknown[])[0] === "raf").length < 6) phases.push(["raf", Math.round((performance.now() - p.t0) * 100) / 100]);
     const after = new MessageChannel();
     after.port1.onmessage = () => p.frameEnds.push(performance.now());
     after.port2.postMessage(0);
@@ -52,6 +54,7 @@ export function installKeyProbe(doc: Document = document): void {
       samples.push({
         busy_ms: Math.round(p.busy * 100) / 100,
         block_ms: Math.round(p.block * 100) / 100,
+        phases: (globalThis as { __kpPhases?: unknown[] }).__kpPhases ?? [],
         results_ms: Math.round(((p.frameEnds.find((end) => end > p.lastMutation) ?? p.lastMutation) - p.t0) * 100) / 100,
       });
       html.dataset.keyProbe = JSON.stringify(samples);
@@ -63,6 +66,8 @@ export function installKeyProbe(doc: Document = document): void {
   const start = (event: Event) => {
     if (pending) return;
     pending = { t0: event.timeStamp, lastMutation: 0, busy: 0, block: 0, frameEnds: [] };
+    (globalThis as { __kpT0?: number }).__kpT0 = event.timeStamp;
+    (globalThis as { __kpPhases?: unknown[] }).__kpPhases = [["key", Math.round((performance.now() - event.timeStamp) * 100) / 100]];
     quiet = 0;
     send();
     requestAnimationFrame(frame);

@@ -1,5 +1,5 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { useStableCallback } from "../../../agent-session/acpmux/stableCallback";
 import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
@@ -83,12 +83,20 @@ export function SettingsApp() {
     if (typed.current !== written.current) replaceSearch({ query: typed.current });
   }, [replaceSearch]);
   const shownQuery = useDeferredValue(query);
+  const kp = (globalThis as { __kpPhases?: unknown[] }).__kpPhases;
+  const kpRender = performance.now();
+  if (kp) kp.push(["render", query, shownQuery, Math.round((kpRender - ((globalThis as { __kpT0?: number }).__kpT0 ?? 0)) * 100) / 100]);
   const searching = shownQuery.trim() !== "" && query.trim() !== "";
 
   const sidebarModel = useMemo(
     () =>
       searching
-        ? buildSidebarSearch(shownQuery, state)
+        ? (() => {
+            const t0 = performance.now();
+            const m = buildSidebarSearch(shownQuery, state);
+            kp?.push(["search", shownQuery, Math.round((performance.now() - t0) * 100) / 100, m.items.length]);
+            return m;
+          })()
         : { sections: [], items: [], defaultActiveIndex: 0, totalCount: 0 },
     [searching, shownQuery, state],
   );
@@ -101,6 +109,14 @@ export function SettingsApp() {
     if (activeIndex !== null) setActiveIndex(null);
     if (selectedId !== null) setSelectedId(null);
   }
+  useLayoutEffect(() => {
+    const k = (globalThis as { __kpPhases?: unknown[] }).__kpPhases;
+    if (!k) return;
+    const t = performance.now();
+    k.push(["commit", query, shownQuery, Math.round((t - kpRender) * 100) / 100]);
+    document.body.getBoundingClientRect();
+    k.push(["layout", Math.round((performance.now() - t) * 100) / 100]);
+  });
   const resolvedActive = activeIndex ?? sidebarModel.defaultActiveIndex;
   const clampedActive = sidebarModel.items.length > 0 ? Math.min(resolvedActive, sidebarModel.items.length - 1) : 0;
 
