@@ -1,63 +1,24 @@
 import { useSyncExternalStore } from "react";
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
 import { Sheet } from "../../ui/Sheet";
 import { DialogButton, keyedIconProps } from "../../ui/DialogButton";
 import { ChevronLeft, ChevronRight, Close } from "../../agent-session/acpmux/conversation/icons";
 import type { Strings } from "../shared/i18n";
 import { EnvironmentNetwork, EnvironmentScript, EnvironmentValues } from "./EnvironmentFields";
 import type { EnvironmentSection } from "./environmentModel";
-import type { EnvironmentState, EnvironmentStore } from "./environmentStore";
+import type { EnvironmentStore } from "./environmentStore";
+import {
+  environmentErrorKeys as errorKeys,
+  environmentSectionKeys as sections,
+  useEnvironmentReads,
+} from "./environmentView";
 import { L } from "./strings";
 import "./environment.css";
-
-const errorKeys: Record<NonNullable<EnvironmentState["error"]>, string> = {
-  load: L.envLoadFailed,
-  save: L.envSaveFailed,
-  // Never shown as an alert: a read that found no Default is read again on its own (below).
-  missing: L.envStillLoading,
-  name: L.envNameRequired,
-  names: L.envInvalidNames,
-  script: L.envScriptTooLarge,
-  file: L.envFileFailed,
-  copy: L.envCopyFailed,
-  secret: L.envSecretRequired,
-  hosts: L.envInvalidHosts,
-  hostless: L.envSecretNoHosts,
-  header: L.envInvalidHeader,
-  route: L.envReservedHeader,
-  value: L.envInvalidValue,
-  retype: L.envSecretRetype,
-  dropped: L.envRouteDropped,
-  vaultDown: L.envVaultDown,
-  vaultHost: L.envVaultPublicSuffix,
-  vaultText: L.envVaultNotPlainText,
-  vaultUnreadable: L.envVaultUnreadable,
-  vaultRefused: L.envVaultRefused,
-  click: L.envSaveNeedsClick,
-};
-const sections = {
-  overview: L.envTitle,
-  network: L.envNetwork,
-  secrets: L.envSecrets,
-  script: L.envScript,
-  variables: L.envVariables,
-};
 
 export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; strings: Strings }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const { t } = strings;
   const { draft, original, section } = state;
-  // A failed read of the environment, or one that found no Default, is a read: the sheet asks again
-  // on its own, says nothing while it recovers and one quiet line once that lasts, with no button
-  // (Leo, 2026-11-22: "vacuous decisions like that should be just done"). A failed `create` is not a
-  // read (asking again makes an environment): it keeps its message and Retry.
-  const unread = state.open && !draft && (state.error === "load" || state.error === "missing");
-  const readAgain = unread && !store.retryCreates;
-  const loadRetry = useAutoRetry(readAgain, () => void store.retry(), { busy: state.loading });
-  // The suggested setup script is a read too: asked again on its own; writing one's own needs no wait.
-  const deriveRetry = useAutoRetry(state.open && !!state.deriveFailed, () => void store.derive(), {
-    busy: !!state.deriving,
-  });
+  const { unread, readAgain, readStillTrying, deriveStillTrying } = useEnvironmentReads(store, state);
   // One row of the grouped list (design/design-language.md "Sheets and settings lists"): the title on the
   // left, the current value on the right (cut with an ellipsis, whole in its tooltip), a chevron.
   const row = (target: EnvironmentSection, detail: string) => (
@@ -110,7 +71,7 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
         <div className="env-scroll">
           <fieldset className="env-body" disabled={state.saving}>
             {state.loading && !unread && <output>{t(L.loading)}</output>}
-            {readAgain && loadRetry.stillTrying && <p className="env-note env-still-trying">{t(L.envStillLoading)}</p>}
+            {readStillTrying && <p className="env-note env-still-trying">{t(L.envStillLoading)}</p>}
             {draft && original && (
               <>
                 {section === "overview" && (
@@ -178,7 +139,7 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
                     state={state}
                     store={store}
                     strings={strings}
-                    deriveStillTrying={deriveRetry.stillTrying}
+                    deriveStillTrying={deriveStillTrying}
                   />
                 )}
               </>
