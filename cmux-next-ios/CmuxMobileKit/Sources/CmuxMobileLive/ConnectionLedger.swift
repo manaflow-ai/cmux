@@ -204,6 +204,9 @@ public struct ConnectionLedger: Sendable {
     /// The Macs with a link session now, sorted.
     public var macIDs: [String] { links.keys.sorted() }
 
+    /// Whether the Mac's link is connected now: the hub's verdict then explains nothing.
+    public func isConnected(macID: String) -> Bool { links[macID]?.presence == .up }
+
     // MARK: Inputs
 
     /// The app came to the front or left it. Leaving closes every open window.

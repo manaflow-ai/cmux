@@ -169,8 +169,8 @@ Worker was deployed before its database migration; the message names it), `membe
 | Method + path | Body / result |
 | --- | --- |
 | `POST /v1/devices` | `{deviceId, kind, name, teamId, wgPublicKey?, machineId?, siblingDeviceIds?}` → `{device:{deviceId,ownerUserId,teamId,kind,name,wgPublicKey,machineId?,createdAt,updatedAt,lastSeenAt}}` (upsert; caller must be a team member; a deviceId owned by another user is `403 not_owner`). `machineId` (added 2026-10-21, "Machine id" above; every Mac list, `hello` and `presence` carries it, and omits the key for a Mac that has none) is a Mac's only: 32 lowercase hex digits, else `400`; omitted keeps the stored one. `siblingDeviceIds` (with `machineId`, at most 16 UUIDs) are the device ids of other cmux builds found on the same Mac (their `device-id` files): each that is a Mac of the caller with no machine id yet gets this one, so a deleted build's record is listed as that computer's; another owner's device, a phone or a Mac that reported its own machine id is never changed |
-| `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
-| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
+| `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?,awake?,lastPingAgeMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `awake`, `lastPingAgeMs` added in 0.21.0: "Mac liveness"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
+| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?,awake?,lastPingAgeMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `awake`, `lastPingAgeMs` added in 0.21.0: "Mac liveness"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
 | `GET /v1/teams/:teamId/prefs` | → `{color, emoji, transparent}` for the caller (per user per team; `transparent` added in 0.12.0, always `false` without an icon) |
 | `PUT /v1/teams/:teamId/prefs` | `{color?: "#RRGGBB", emoji?: string\|null, transparent?: boolean}`. `emoji` is the avatar glyph: `null` = automatic (team initial), `""` = none (color only), otherwise exactly one grapheme (letter, digit, symbol or emoji; not whitespace). `transparent` (0.12.0) draws that grapheme with no background; `true` needs one (`400` otherwise; `false` is always accepted), `color` stays stored as the fallback for clients that predate it, an `emoji` change to `null` or `""` turns it off, and a PUT that sets `color` without `transparent` (any older build) turns it off. Answers the stored `{color, emoji, transparent}` |
 | `POST /v1/teams` | `{name}` (1 to 64 characters, trimmed, no control characters; 3 a minute per user) → `{team:{id,name}}`: creates a Stack team with the caller as creator and first member, using the project's server key (Stack refuses client-side team creation), then grants the caller `team_admin` so the web team settings treat them as its admin. If that grant fails, the team is deleted again and the route answers `502 team_create_failed`. `503 team_creation_unavailable` when the Worker has no server key for the caller's project; `403`/`502 team_create_failed` when Stack refuses. New clients list, create, rename and delete teams through the web team API (`/api/teams`, docs/team-settings-and-invites.md); this route stays for older builds. |
@@ -184,7 +184,7 @@ Worker was deployed before its database migration; the message names it), `membe
 | `DELETE /v1/me` | → `{deleted:{devices:n}}` (0.7.0): purges everything the Worker stores for the caller (devices with their push tokens, team prefs) and evicts the caller's sockets: the caller's hub closes every socket with 4002 `removed` and forgets its devices and sessions. The app calls it first when the user deletes their account, then deletes the Stack account through cmux's account deletion (`DELETE <cmux API>/api/account`, as the main cmux app) |
 | `POST /v1/me/bootstrap` | `{teamId, devices:[{deviceId,kind,name}]}` (at most 4) → `{devices:[{device}\|{error}], macs:{macs}\|{error}, myMacs:{macs}\|{error}, ice:{iceServers,ttl,turn}\|{error}}`: the phone's launch in one round trip (added in 0.8.0). Each part is the response of its own route (`POST /v1/devices` with `teamId`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`, `GET /v1/ice`), run at once; a part's error does not fail the others. A 404 means an older service: make the separate calls |
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
-| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0 and `mailbox-withdraw-v1` from 0.20.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
+| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0 and `mailbox-withdraw-v1` from 0.20.0 and `mac-liveness-v1` from 0.21.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
@@ -265,8 +265,8 @@ not heard past `GONE_MS` with 4005 `silent` (reconnect: it is not a removal;
 hubs before 2026-11-29 sent 4002 `silent`, which hostd reads as a lost
 connection too).
 
-- server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below)
-- server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
+- server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?,awake?,lastPingAgeMs?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below; `awake`, `lastPingAgeMs`: "Mac liveness" below)
+- server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?,awake?,lastPingAgeMs?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; `awake` and `lastPingAgeMs` added in 0.21.0, "Mac liveness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
 - client → server → peer: `{"type":"signal","to":deviceId,"from":deviceId,"sessionId":uuid,"payload":P}`.
   A `from` other than the socket's own deviceId is refused with `bad_request`.
   On every forwarded signal the DO sets `"fromUserId": <sender's Stack userId>`,
@@ -482,6 +482,37 @@ without waking, so this costs nothing per ping.
   age at send time; it says nothing about later silence. The phone reads a
   fresh listing (the next `hello` or Mac route) to learn it again.
 - The hub's `online` and its rules for closing sockets do not change.
+
+### Mac liveness (API 0.21.0, `mac-liveness-v1`, backward compatible)
+
+The hub already judges whether a Mac was awake when a phone reports a connectivity incident ("Connectivity
+incidents" below). The phone's connection ledger (docs/OBSERVABILITY.md) needs the same verdict to excuse time
+the Mac spent asleep, so every Mac listing that carries `quietMs` (`hello`, `presence`, the two Mac routes and the
+bootstrap) now also carries, for an **online** Mac only:
+
+- `awake`: `true` when the Mac's open socket sent an application `ping` within 45 s (`ALIVE_WITHIN_MS`, three
+  15 s intervals); `false` when the socket pings but went quiet (a sleeping Mac keeps it half open); `null` when
+  it never pinged (a host that predates the pings, or a connect that has not pinged yet: a connect alone proves
+  nothing, a dark wake connects and goes back to sleep). Only the open socket speaks: an earlier socket's ping
+  says nothing about a reconnected Mac.
+- `lastPingAgeMs`: the hub's own age of that ping, at most 600000; absent when `awake` is `null`.
+
+It is the incident desk's rule, not a copy: both call `macVerdict` (`src/connectivity-alerts.ts`), with `since` =
+now minus 45 s here, and the incident's own window there. An offline Mac carries neither field (the phone reads
+`online:false`), and a hub that predates them sends neither: clients treat a missing field as no verdict. Old
+clients ignore both.
+
+**Pushed, not polled.** A `presence` frame is sent when the verdict flips awake to asleep, without waiting for the
+socket to close (the hub closes a pinging Mac's socket 90 s after its last ping, `GONE_MS`, and phones then hear
+it offline), and once more if the same socket pings again and the hub happens to look. Pings are answered by the
+runtime without waking the hub, so the hub cannot see the flip as it happens. It looks where it already wakes
+(an alarm for the reap, a request, a connect) and adds one alarm chain, only while a phone socket of the Mac's
+team is open: at the last ping plus 46 s, and again after each look that found the Mac awake. No phone
+listening, no extra alarm. **Staleness bound:** a flip is pushed at most about 1 s after the first look past the
+45 s mark, so within 46 s of the Mac's last ping when a phone is listening, and otherwise only on the next listing
+or at the 90 s reap. A frame says nothing about later silence or a later ping, so the phone treats `asleep` as
+holding for 120 s after the hub last said it (its Mac list refreshes at least every 30 s while a Mac is online),
+then as unknown.
 
 ### Link stats (`link_stat`; added 2026-11-21, backward compatible)
 
@@ -3221,7 +3252,8 @@ as `app_relaunched`, at the time it was last seen.
   whose Mac never pinged (a dark wake's connect, or a host that predates the pings:
   `mac_liveness_unknown`) are kept but never posted, start or end. A phone that could not reach the cmux
   service (`serviceReachable:false`) is always posted. Rollout: until a Mac runs a build with the pings,
-  its incidents are held.
+  its incidents are held. The same verdict reaches the phone in presence (`awake`, "Mac liveness" above), where
+  the connection ledger excuses the time a Mac was asleep (`excused_mac_asleep_ms`) by the same rule.
 - One Durable Object (`ConnectivityAlertDesk`) stores each incident under its own key for a week (at most 100
   per reporter) before answering, and keeps an ordered outbox of Slack calls sent after the answer. A start
   posts one message; its end edits that message and replies in its thread. A resend of a state already seen

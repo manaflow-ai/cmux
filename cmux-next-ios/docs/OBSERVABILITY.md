@@ -108,9 +108,15 @@ sign-out, and otherwise every 15 minutes of foreground time.
   `link_id` is random per link session; the Mac's id and name are never in a window.
 - Time is `ContinuousClock`; the one 5 s foreground tick of the incident reporter drives it (no second timer).
   It runs for everyone the uplink enables, not only the team.
-- **Not wired yet:** the hub's liveness verdict (`mac_asleep`, `mac_offline`) is a service-side judgement on the
-  phone's incident report; the phone has no way to read it. `ConnectionLedger.macLiveness` takes it and re-judges,
-  but until the service sends it a Mac that slept counts as `down_*`, not `excused_mac_asleep`.
+- **The hub's verdict** (`mac_asleep`) comes from the service in presence: `awake` in `hello`, `presence` and the Mac
+  lists (API 0.21.0, PROTOCOL.md "Mac liveness"), by the incident desk's own rule (`macVerdict`: a ping within 45 s).
+  `MacLivenessTracker` turns it into `ConnectionLedger.macLiveness`: `false` is `asleep` (`excused_mac_asleep_ms`);
+  `true`, `null` and a missing field (an older service, a host that never pinged) are no excuse, counted as before.
+  A ledger verdict covers a stretch back to the previous one and holds forward only until the next, so a held
+  `asleep` is said again at the incident reporter's tick (no timer of its own) until the service says otherwise or it
+  goes stale 120 s after the service last said it, when it ends with one `unknown`. An offline Mac stays presence
+  (`excused_mac_offline_ms`), and nothing is fed while the link is up. A verdict covers its stretch back to the
+  stretch's start, so a drop up to 45 s before the Mac's last ping may be excused with the sleep that followed it.
 
 ## Sentry
 
