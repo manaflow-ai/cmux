@@ -19,7 +19,11 @@ public struct ConnectionBannerState: Sendable, Hashable {
 
     public static func reconnecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac) }
     public static let offline = Self(symbol: "wifi.slash", showsSpinner: false, text: "Offline", offersRetry: true)
-    public static func macOffline(_ mac: String, identity: String? = nil) -> Self { Self(symbol: "moon.zzz", showsSpinner: false, text: "Offline", offersRetry: true, identity: identity ?? mac) }
+    /// The focused Mac is offline. `why`: the Mac's own reason, when it said one (`MacOfflineReason`'s
+    /// short words and symbol: "Asleep" under the moon, "cmux isn't open"); else "Offline" under the moon.
+    public static func macOffline(_ mac: String, identity: String? = nil, why: (text: String, symbol: String)? = nil) -> Self {
+        Self(symbol: why?.symbol ?? "moon.zzz", showsSpinner: false, text: why?.text ?? "Offline", offersRetry: true, identity: identity ?? mac)
+    }
     public static let connected = Self(symbol: "checkmark", showsSpinner: false, text: "Connected")
     /// The first dial since launch: it never connected, so not "Reconnecting".
     public static func connecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Connecting…", identity: identity ?? mac) }

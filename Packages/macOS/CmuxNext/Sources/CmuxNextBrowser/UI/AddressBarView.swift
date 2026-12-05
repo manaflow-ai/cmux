@@ -42,6 +42,9 @@ public final class AddressBarView: NSView {
     let field = AddressField()
     private let machineBadgeView = MachineBadgeView()
     let starButton = BookmarkStarButton()
+    let annotateButton = AnnotatePageButton()
+    /// Whether the page on screen can be annotated (`setAnnotatePage`).
+    var annotatePageAvailable = false
     /// The trailing badges (browser focus mode, machine, bookmark star); hidden ones take no room. The tab's
     /// browser profile is the toolbar's profile button, outside the bar (`BrowserToolbarButtonsView.profileBadge`).
     let focusModeBadgeView = FocusModeBadgeView()
@@ -50,7 +53,7 @@ public final class AddressBarView: NSView {
     /// Whether a narrow bar folds, instead of ``OmnibarNarrowFit/setting`` (tests).
     var foldsWhenNarrowOverride: Bool?
     private var foldsWhenNarrow: Bool { foldsWhenNarrowOverride ?? OmnibarNarrowFit.setting.value }
-    lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, starButton])
+    lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, annotateButton, starButton])
     // Built on first use in init (no IUO).
     private lazy var fieldToEdge = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -OmnibarStyle.trailingPadding)
     private lazy var fieldToBadge = field.trailingAnchor.constraint(equalTo: badges.leadingAnchor, constant: -OmnibarStyle.fieldTrailingGap)
@@ -206,6 +209,7 @@ public final class AddressBarView: NSView {
         machineBadgeView.isHidden = true
         focusModeBadgeView.isHidden = true
         starButton.isHidden = true
+        annotateButton.isHidden = true
         badges.orientation = .horizontal
         badges.spacing = 4
         badges.translatesAutoresizingMaskIntoConstraints = false
@@ -224,7 +228,7 @@ public final class AddressBarView: NSView {
             backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             density.bind(chip.leadingAnchor.constraint(equalTo: leadingAnchor)) { OmnibarStyle.chipLeading },
-            chip.centerYAnchor.constraint(equalTo: centerYAnchor),
+            density.bind(chip.centerYAnchor.constraint(equalTo: centerYAnchor)) { OmnibarStyle.chipCenterShift },
             density.bind(chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)) { OmnibarStyle.chipSize },
             density.bind(chip.heightAnchor.constraint(equalToConstant: 0)) { OmnibarStyle.chipSize },
 
@@ -329,6 +333,7 @@ public final class AddressBarView: NSView {
 
     func updateBadgeSpace() {
         let wanted = !machineBadgeView.isHidden || !starButton.isHidden || !focusModeBadgeView.isHidden
+            || !annotateButton.isHidden
         applyNarrowFit()
         let visible = wanted && !badges.isHidden
         guard fieldToBadge.isActive != visible else { return }
