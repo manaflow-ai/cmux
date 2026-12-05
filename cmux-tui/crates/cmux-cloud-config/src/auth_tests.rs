@@ -461,3 +461,31 @@ fn team_rows_show_only_the_accounts_own_default_team_as_personal() {
     );
     assert_eq!((both[1].title.as_str(), both[1].kind), ("leo@cmux.com's Team", TeamKind::Team));
 }
+
+#[test]
+fn own_auth_page_is_the_auth_web_origin_at_any_path() {
+    let own = "https://cmux.com";
+    for url in [
+        "https://cmux.com/handler/sign-in",
+        "https://cmux.com:443/handler/native-sign-in?after_auth_return_to=x",
+        "https://CMUX.com/handler/after-sign-in",
+        "https://cmux.com",
+    ] {
+        assert!(is_own_auth_page(url, own), "{url}");
+    }
+    for url in [
+        "https://www.cmux.com/handler/sign-in",
+        "http://cmux.com/handler/sign-in",
+        "https://cmux.com:8443/handler/sign-in",
+        "https://accounts.google.com/signin",
+        "https://github.com/login",
+        "about:blank",
+        "not a url",
+    ] {
+        assert!(!is_own_auth_page(url, own), "{url}");
+    }
+    // A dev build's local auth origin, with its port.
+    assert!(is_own_auth_page("http://localhost:4577/handler/sign-in", "http://localhost:4577/"));
+    assert!(!is_own_auth_page("http://localhost:3000/handler/sign-in", "http://localhost:4577"));
+    assert!(!is_own_auth_page("https://cmux.com/x", ""));
+}

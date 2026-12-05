@@ -195,6 +195,16 @@ fn launch_sign_in_and_identity_rules_answer_here() {
         &json!({"window": "popup", "defaultBrowser": null, "inApp": true}),
     );
     assert_eq!(place["place"], "popup");
+    let (_, own) = call(
+        c"cloud_auth_own_page",
+        &json!({"url": "https://cmux.com/handler/sign-in", "authWebOrigin": "https://cmux.com"}),
+    );
+    assert_eq!(own["own"], true);
+    let (_, own) = call(
+        c"cloud_auth_own_page",
+        &json!({"url": "https://accounts.google.com/signin", "authWebOrigin": "https://cmux.com"}),
+    );
+    assert_eq!(own["own"], false);
     let (_, scope) = call(
         c"cloud_auth_creation_scope",
         &json!({"previous": [null, null], "current": ["u", null]}),

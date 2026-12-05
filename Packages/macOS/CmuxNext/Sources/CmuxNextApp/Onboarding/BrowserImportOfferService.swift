@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextBrowser
 import CmuxNextBrowserImport
+import CmuxNextCloud
 import CmuxNextDesign
 import CmuxNextImportCards
 import CmuxNextSettings
@@ -57,13 +58,11 @@ final class BrowserImportOfferService {
 
     /// Wires a new browser page's chrome (`TabContentCache.onBrowserEntryCreated`).
     func attach(_ entry: BrowserEntry) {
-        entry.state.onPageFinished = { [weak self, weak entry] _ in
-            guard let self, let entry else { return }
-            pageFinished(in: entry)
-        }
+        entry.state.onPageFinished = { [weak self, weak entry] _ in if let self, let entry { pageFinished(in: entry) } }
     }
 
     private func pageFinished(in entry: BrowserEntry) {
+        if page(entry).isOwnSignIn { entry.chrome?.hideCookieImportOffer() }  // cmux's own sign-in: no card, also one shown or held before
         guard enabled, !shownThisLaunch, entry.state.hasKeyboard, state.offers(page(entry)) else { return }  // never over a terminal or chat
         // task-owner: one bounded read of the page's DOM (``BrowserSignInProbe``: isolated world, ends within 4 s); then the offer or nothing
         Task { [weak self, weak entry] in  // inherits this @MainActor method's isolation
@@ -86,7 +85,7 @@ final class BrowserImportOfferService {
         // No services (a test): an empty incognito set's answer, not off the record.
         let profile = BrowserProfileRecord.wireID(for: tab.profileID)
         let personal = !(services?.browserStores.offTheRecord.isOffTheRecord(tab.profileID) ?? false) && !tab.isAgentDriven && profile != AgentBrowserProfile.id
-        return BrowserImportOfferPage(isPersonal: personal, showsOtherNotice: entry.state.noticeText != nil, profile: profile)
+        return BrowserImportOfferPage(isPersonal: personal, showsOtherNotice: entry.state.noticeText != nil, profile: profile, isOwnSignIn: tab.state.url.map { services?.cloud.configuration.isOwnAuthPage($0) == true } ?? false)
     }
 
     /// Shows the card on `chrome` (also `debug.browser_import_offer show`, which skips the checks).
@@ -136,7 +135,7 @@ final class BrowserImportOfferService {
         update { $0.askAgain() }  // asked for: an earlier Not Now or showing no longer holds it back
         shownThisLaunch = false
         guard let entry = services?.cache.browsers.values.sorted(by: { $0.state.hasKeyboard && !$1.state.hasKeyboard }).first(where: { $0.chrome.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } == true }),
-              services?.browserImportEnabled == true, page(entry).isPersonal else { return }
+              services?.browserImportEnabled == true, page(entry).isPersonal, !page(entry).isOwnSignIn else { return }
         finder.find { [weak self, weak entry] found in if let self, !state.imported, let chrome = entry?.chrome { show(on: chrome, browsers: found) } }
     }
 
