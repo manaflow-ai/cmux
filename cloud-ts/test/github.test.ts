@@ -6,7 +6,7 @@ import { git, makeRepo } from "./repo-fixture.ts";
 import { machinesLifecycleFeature } from "../server/control/src/features/machines-lifecycle.ts";
 import { repos } from "../server/control/src/features/repos.ts";
 import type { CreateThreadRequest, MachineInfo, ThreadInfo, ToMachine } from "@cloud-ts/protocol";
-import { githubPaths, installGithubWiring } from "../apps/machine/src/ext/github.ts";
+import { applyGitIdentity, githubPaths, installGithubWiring } from "../apps/machine/src/ext/github.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 import {
   GITHUB_NS,
@@ -19,6 +19,7 @@ import {
   type GithubStatus,
   type GithubThreadOptions,
   type GithubThreadStatus,
+  cleanGitIdentity,
   parseRepoPath,
 } from "@cloud-ts/protocol/ext/github";
 import { type GithubTokenSource, GithubError, githubFeature, pkcs8FromPem } from "../server/control/src/features/github.ts";
@@ -36,6 +37,7 @@ function harness(env: Record<string, string | undefined> = ENV, tokenSource?: Gi
   const threads = new Map<string, ThreadInfo>();
   const machines = new Map<string, MachineInfo>();
   const sent: { machineId: string; m: ToMachine }[] = [];
+  const identities: { machineId: string; m: ToMachine }[] = [];
   const ctx = {
     sql: new BunSql(":memory:"),
     env,
@@ -44,7 +46,8 @@ function harness(env: Record<string, string | undefined> = ENV, tokenSource?: Gi
       listThreads: () => [...threads.values()],
       getMachine: (id: string) => machines.get(id),
     },
-    sendToMachine: (machineId: string, m: ToMachine) => (sent.push({ machineId, m }), true),
+    // The git identity goes beside the accounts: kept apart, so the tests of the accounts read as they did.
+    sendToMachine: (machineId: string, m: ToMachine) => ((m.op === "ext" && m.type === "identity" ? identities : sent).push({ machineId, m }), true),
     routeTag: () => "",
     waitUntil: () => {},
   } as unknown as FeatureCtx;
@@ -89,7 +92,7 @@ function harness(env: Record<string, string | undefined> = ENV, tokenSource?: Gi
     return t;
   };
   machines.set("m1", { id: "m1", name: "m1", size: "sm", state: "ready", driver: "local", createdAt: 0, lastActiveAt: 0, pooled: false, teamId: "t1" });
-  return { gh, feature, ctx, call, connect, thread, sent, advance: (ms: number) => (nowMs += ms), now: () => nowMs };
+  return { gh, feature, ctx, call, connect, thread, sent, identities, advance: (ms: number) => (nowMs += ms), now: () => nowMs };
 }
 
 describe("github feature", () => {
@@ -241,7 +244,7 @@ describe("github feature", () => {
     expect(await h.feature.credentialFor({ teamId: "t1", repo: "acme/app", sessionId: "s_other" })).toMatchObject({ source: "app" });
 
     const st = await h.call<GithubThreadStatus>("GET /v1/github/threads/:id", { params: { id: "a" } });
-    expect(st.body).toEqual({ githubLogin: "carried", githubUser: "octocat", repo: "acme/app", source: "login", needs: null });
+    expect(st.body).toEqual({ githubLogin: "carried", githubUser: "octocat", repo: "acme/app", source: "login", needs: null, identity: { name: "octocat", email: "octocat@users.noreply.github.com" } });
     const gone = await h.call<GithubThreadStatus>("DELETE /v1/github/threads/:id/login", { params: { id: "a" } });
     expect(gone.body).toEqual({ githubLogin: "not_carried", githubUser: null, repo: "acme/app", source: "app", needs: null });
     expect(h.sent.at(-1)).toEqual({ machineId: "m1", m: { op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId: t.sessionId } } });
@@ -281,6 +284,7 @@ describe("github feature", () => {
         { host: "github.com", user: "octocat", active: true },
         { host: "ghe.example.test", user: "carol", active: true },
       ],
+      identity: { name: "octocat", email: "octocat@users.noreply.github.com" },
     });
     expect(JSON.stringify(put.body)).not.toContain("ghp_");
     expect(await h.feature.credentialFor({ teamId: "t1", repo: "elsewhere/mine", sessionId: t.sessionId })).toMatchObject({ token: "ghp_person", source: "login" });
@@ -402,6 +406,34 @@ describe("github feature", () => {
     expect(await ask({})).toMatchObject({ code: "no_repo" });
   });
 
+  test("the git identity: what the client names goes to the machine, each missing field from the login, and alone with no login", async () => {
+    const h = harness();
+    // No login at all: the identity alone is taken and sent.
+    const t = h.thread("id1");
+    const alone = await h.call<GithubThreadStatus>("PUT /v1/github/threads/:id/login", { params: { id: "id1" }, body: { identity: { name: "Ada Lovelace", email: "ada@example.test" } } });
+    expect(alone.status).toBe(200);
+    expect(alone.body.identity).toEqual({ name: "Ada Lovelace", email: "ada@example.test" });
+    expect(h.identities.at(-1)).toEqual({ machineId: "m1", m: { op: "ext", ns: GITHUB_NS, type: "identity", body: { name: "Ada Lovelace", email: "ada@example.test" } } });
+    expect(h.sent.length).toBe(0); // nothing of a login
+    // Nothing at all is still refused.
+    expect((await h.call("PUT /v1/github/threads/:id/login", { params: { id: "id1" }, body: {} })).status).toBe(400);
+    // A name only, with a login: the address is GitHub's noreply one for that account.
+    const s2 = h.thread("id2");
+    const req: CreateThreadRequest & GithubThreadOptions = { agent: "echo", github: { token: "ghp_person", identity: { name: "Octo Cat" } } };
+    await h.feature.beforeSessionStart!({ thread: s2, machine: h.ctx.control.getMachine("m1")!, req }, h.ctx);
+    expect(h.identities.at(-1)!.m).toMatchObject({ type: "identity", body: { name: "Octo Cat", email: "octocat@users.noreply.github.com" } });
+    // No identity from the client and no login: nothing is sent.
+    const before = h.identities.length;
+    await h.feature.beforeSessionStart!({ thread: h.thread("id3"), machine: h.ctx.control.getMachine("m1")!, req: { agent: "echo", github: { login: "none" } } as CreateThreadRequest }, h.ctx);
+    expect(h.identities.length).toBe(before);
+    // A later start of the same session (a resume) sends it again without the client naming it.
+    await h.feature.beforeSessionStart!({ thread: t, machine: h.ctx.control.getMachine("m1")!, req: { agent: "echo" } }, h.ctx);
+    expect(h.identities.at(-1)!.m).toMatchObject({ type: "identity", body: { name: "Ada Lovelace", email: "ada@example.test" } });
+    // What git would not take on one line is dropped.
+    expect(cleanGitIdentity({ name: "a\nb", email: "<x@y>" })).toBeUndefined();
+    expect(cleanGitIdentity({ name: "  Ada  ", email: 7 })).toEqual({ name: "Ada" });
+  });
+
   test("parseRepoPath", () => {
     expect(parseRepoPath("acme/app.git")).toBe("acme/app");
     expect(parseRepoPath("/acme/app.git/info/lfs")).toBe("acme/app");
@@ -479,6 +511,30 @@ describe("github on the machine", () => {
   afterAll(() => {
     app?.stop();
     removeDir(dataDir, wiringHome);
+  });
+
+  test("the git identity is written where the machine has none, follows the person's computer, and never replaces one set on the machine", () => {
+    const home = tempDir("gh-ident");
+    try {
+      const get = (k: string) => Bun.spawnSync(["git", "config", "--file", join(home, ".gitconfig"), "--get", k]).stdout.toString().trim();
+      const set = (k: string, v: string) => Bun.spawnSync(["git", "config", "--file", join(home, ".gitconfig"), k, v]);
+      expect(applyGitIdentity(home, { name: "Ada Lovelace", email: "ada@example.test" })).toEqual(["name", "email"]);
+      expect([get("user.name"), get("user.email")]).toEqual(["Ada Lovelace", "ada@example.test"]);
+      // The same again writes nothing.
+      expect(applyGitIdentity(home, { name: "Ada Lovelace", email: "ada@example.test" })).toEqual([]);
+      // Changed on the person's computer: what this wrote is replaced.
+      expect(applyGitIdentity(home, { name: "Ada Lovelace", email: "ada@new.test" })).toEqual(["email"]);
+      expect(get("user.email")).toBe("ada@new.test");
+      // Set on the machine by the person: left alone, field by field.
+      set("user.name", "Machine Me");
+      expect(applyGitIdentity(home, { name: "Ada L.", email: "ada@newer.test" })).toEqual(["email"]);
+      expect([get("user.name"), get("user.email")]).toEqual(["Machine Me", "ada@newer.test"]);
+      // Nothing else of a git config is written.
+      expect(readFileSync(join(home, ".gitconfig"), "utf8")).not.toMatch(/signingkey|gpgsign|credential/i);
+      expect(applyGitIdentity(home, undefined)).toEqual([]);
+    } finally {
+      removeDir(home);
+    }
   });
 
   test("the person's token is in no database row and no chat event", () => {
@@ -595,7 +651,7 @@ describe("gh accounts and git through the helper, on the machine", () => {
       agent: "echo",
       prompt: "Reply with exactly: ok",
       repo: { owner: "acme", name: "app", ref: "main" },
-      github: { token: "ghp_person", accounts: ACCOUNTS },
+      github: { token: "ghp_person", accounts: ACCOUNTS, identity: { name: "Ada Lovelace", email: "ada@example.test" } },
     };
     const r = (await fetch(`${app.url}/v1/threads`, { method: "POST", body: JSON.stringify(body) }).then((x) => x.json())) as { thread: ThreadInfo };
     const end = Date.now() + 30_000;
@@ -618,6 +674,15 @@ describe("gh accounts and git through the helper, on the machine", () => {
     expect((await sh("git remote get-url origin", dir)).out).toBe(`${host.url}/acme/app.git`);
     expect(readFileSync(join(dir, ".git", "config"), "utf8")).not.toContain("ghp_");
     expect(host.seen.find((x) => x.repo === "acme/app")?.password).toBe("ghp_person");
+  }, 60_000);
+
+  test("the person's git identity is the machine user's, before the first turn ended", async () => {
+    const cfg = readFileSync(join(home, ".gitconfig"), "utf8");
+    expect(cfg).toContain("name = Ada Lovelace");
+    expect(cfg).toContain("email = ada@example.test");
+    // A commit made there is theirs, with no identity passed.
+    const r = await app.control.exec(thread.machineId!, ["/bin/sh", "-c", `unset GIT_CONFIG_GLOBAL; export HOME="${home}" GIT_CONFIG_NOSYSTEM=1; cd "${join(home, "repos", "acme", "app")}" && git commit -q --allow-empty -m who && git log -1 --format='%an <%ae>'`]);
+    expect(r.stdout.trim()).toBe("Ada Lovelace <ada@example.test>");
   }, 60_000);
 
   test("gh on the machine has every account of the computer, the active one active, in the machine user's own gh folder", async () => {

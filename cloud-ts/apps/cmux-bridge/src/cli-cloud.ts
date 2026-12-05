@@ -12,7 +12,7 @@ import { type AccountAuth, accountAuth } from "./auth.ts";
 import type { BridgeOptions } from "./bridge.ts";
 import { backendMissing, optionsFromEnv } from "./config.ts";
 import { folderStart, resumeProjections } from "./folders.ts";
-import { GithubLogin, defaultMachineSize } from "./github.ts";
+import { GithubLogin, defaultMachineSize, gitIdentity } from "./github.ts";
 import { Prewarmer } from "./prewarm.ts";
 import { type ModelLoginSource, commandLogin, envLogin, firstLogin, loginMayGoTo } from "./model-login.ts";
 
@@ -128,6 +128,11 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   const extra: Json = { clientRef: newId("cli") };
   // This computer's GitHub login rides to the machine as it does from the composer (`gh auth status` works there).
   if (a.github_login !== false) Object.assign(extra, new GithubLogin(c.client, c.env, c.log).startFields());
+  else {
+    // The login stays here; who the commits are by still goes (it is no secret).
+    const identity = gitIdentity(c.env);
+    Object.assign(extra, { github: { login: "not_carried", ...(identity ? { identity } : {}) } });
+  }
   // An environment by id or name where this backend lists them; a backend that does not takes the id as given.
   let envSel = environment;
   if (environment) {

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { newId } from "@cloud-ts/protocol";
@@ -6,6 +6,7 @@ import {
   GITHUB_ENV,
   GITHUB_NS,
   GITHUB_TOKEN_USER,
+  type GitIdentity,
   type GithubAccessDetail,
   type GithubAccount,
   type GithubAccountInfo,
@@ -16,6 +17,7 @@ import {
   type GithubTokenError,
   type GithubTokenRequest,
   type GithubTokenResult,
+  cleanGitIdentity,
   parseRepoPath,
 } from "@cloud-ts/protocol/ext/github";
 import type { MachineApi, MachineExt } from "./types.ts";
@@ -203,6 +205,52 @@ export function installGithubWiring(home: string, env: Record<string, string | u
     env.GIT_CONFIG_COUNT = String(n);
   }
   return p;
+}
+
+/**
+ * The person's git name and email into the machine user's global git config (`<home>/.gitconfig`), so a commit
+ * made here is theirs. Field by field: written where the config has none, or still has what this wrote before
+ * (the person changed it on their computer). A value the person set on the machine themselves is left alone.
+ * What this wrote is remembered beside the GitHub wiring. Returns the fields it wrote.
+ */
+export function applyGitIdentity(home: string, identity: GitIdentity | undefined): Array<"name" | "email"> {
+  if (!identity) return [];
+  const env = { ...process.env, HOME: home, GIT_TERMINAL_PROMPT: "0" };
+  for (const k of Object.keys(env)) if (/^GIT_CONFIG_/.test(k) || k === "XDG_CONFIG_HOME") delete (env as Record<string, string | undefined>)[k];
+  const git = (args: string[]) => {
+    try {
+      const r = Bun.spawnSync(["git", "config", "--global", ...args], { env, stdout: "pipe", stderr: "ignore" });
+      return { ok: r.exitCode === 0, out: r.stdout.toString().replace(/\r?\n$/, "") };
+    } catch {
+      return { ok: false, out: "" };
+    }
+  };
+  const mark = join(githubPaths(home).dir, "identity.json");
+  let wrote: GitIdentity = {};
+  try {
+    wrote = cleanGitIdentity(JSON.parse(readFileSync(mark, "utf8"))) ?? {};
+  } catch {}
+  const done: Array<"name" | "email"> = [];
+  for (const field of ["name", "email"] as const) {
+    const want = identity[field];
+    if (!want) continue;
+    const has = git(["--get", `user.${field}`]).out;
+    if (has === want) {
+      // Already theirs: remembered as ours only when this wrote it.
+      continue;
+    }
+    if (has && has !== wrote[field]) continue; // the person's own, set here
+    if (!git([`user.${field}`, want]).ok) continue;
+    wrote[field] = want;
+    done.push(field);
+  }
+  if (done.length) {
+    try {
+      mkdirSync(githubPaths(home).dir, { recursive: true });
+      writeFileSync(mark, `${JSON.stringify(wrote)}\n`, { mode: 0o600 });
+    } catch {}
+  }
+  return done;
 }
 
 // Only the machine agent wires itself; a test or tool that imports this file does not.
@@ -440,6 +488,10 @@ class GithubExt implements MachineExt {
         );
         this.accounts.set(b.sessionId, { accounts: ok, at: Date.now() });
         this.writeGh();
+        return;
+      }
+      case "identity": {
+        applyGitIdentity(api.home, cleanGitIdentity(msg.body));
         return;
       }
       case "seal": {
