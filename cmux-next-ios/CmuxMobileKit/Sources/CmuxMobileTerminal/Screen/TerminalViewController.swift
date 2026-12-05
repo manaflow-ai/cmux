@@ -3408,9 +3408,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // After this turn of the run loop: the system's hand-back of the keyboard is over.
             Task { @MainActor in
                 guard let self else { return }
-                surface.refusesFocus = false
+                self.surface.refusesFocus = false
                 // Another field of the page took it (the composer): down, as the person asked.
-                view.endEditing(true)
+                self.view.endEditing(true)
             }
         }
     }
