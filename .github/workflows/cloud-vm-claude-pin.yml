@@ -1,0 +1,205 @@
+name: Cloud VM Claude Code daily pin
+
+# Keeps cmux.cloud's baked Claude Code pin (images/cmux-vm/inputs.lock.json and
+# web/services/vms/images/devbox/Dockerfile on feat-cmux-next) automatically current with
+# Anthropic's official release manifest. Scheduled workflows only run from the default branch,
+# hence this file on main. Once a day it checks out feat-cmux-next, runs
+# `bun images/cmux-vm/pin-claude.ts --latest --write`, and when a newer release exists opens or
+# updates a single rolling PR (`bot/cmux-vm-claude-pin` -> `feat-cmux-next`) gated by
+# cloud-vm-image-canary.yml and web tests.
+on:
+  schedule:
+    - cron: "17 14 * * *"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Anthropic release channel to follow (latest or stable)
+        required: false
+        default: latest
+        type: choice
+        options: [latest, stable]
+      dry_run:
+        description: Check and print the planned bump without pushing or opening a PR
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: cloud-vm-claude-pin
+  cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  pin-pr:
+    name: Pin latest Claude Code for Cloud VMs
+    if: github.repository == 'manaflow-ai/cmux'
+    # Holds GLAEDA_ROUTE_APP_KEY, so no variable may move it (tests/test_ci_fork_runner_routing.py),
+    # and runs on an owned one-job secret JIT VM (tests/test_ci_secret_jobs_secret_jit.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "900"
+    steps:
+      - name: Checkout the gh rate-limit wait
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .gh-budget-tooling
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+          sparse-checkout-cone-mode: false
+
+      - name: Wait through GitHub API rate limits and 5xx in this job
+        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+
+      - name: Checkout feat-cmux-next
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: refs/heads/feat-cmux-next
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            images/cmux-vm
+            web/scripts
+            web/services/vms
+            scripts/ci/r2-cache.sh
+            scripts/ci/toolchain-archives.sha256
+            scripts/ci/toolchain-r2.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+
+      - name: Check and rewrite Claude Code pin
+        id: pin
+        env:
+          CHANNEL: ${{ inputs.channel || 'latest' }}
+          DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ ! -f images/cmux-vm/pin-claude.ts ]; then
+            echo "images/cmux-vm/pin-claude.ts is not on feat-cmux-next yet; skipping" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$CHANNEL" in
+            latest|stable) ;;
+            *) echo "::error::invalid channel $CHANNEL" >&2; exit 2 ;;
+          esac
+          write_args=(--write)
+          if [ "$DRY_RUN" = "true" ]; then
+            write_args=()
+          fi
+          bun images/cmux-vm/pin-claude.ts --latest --channel "$CHANNEL" "${write_args[@]}" | tee "$RUNNER_TEMP/pin.json"
+          unchanged="$(jq -er '.unchanged | tostring' "$RUNNER_TEMP/pin.json")"
+          from_ver="$(jq -er '.from.version' "$RUNNER_TEMP/pin.json")"
+          to_ver="$(jq -er '.to.version' "$RUNNER_TEMP/pin.json")"
+          to_sha="$(jq -er '.to.sha256' "$RUNNER_TEMP/pin.json")"
+          to_size="$(jq -er '.to.size | tostring' "$RUNNER_TEMP/pin.json")"
+          {
+            echo "from_version=$from_ver"
+            echo "to_version=$to_ver"
+            echo "to_sha256=$to_sha"
+            echo "to_size=$to_size"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$unchanged" = "true" ] || [ "$DRY_RUN" = "true" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Claude Code pin on feat-cmux-next: $from_ver -> $to_ver (unchanged=$unchanged, dry_run=$DRY_RUN)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint the pin PR token
+        id: app-token
+        if: steps.pin.outputs.changed == 'true'
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Push the pin and open or update the PR
+        if: steps.pin.outputs.changed == 'true'
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          FROM_VERSION: ${{ steps.pin.outputs.from_version }}
+          TO_VERSION: ${{ steps.pin.outputs.to_version }}
+          TO_SHA256: ${{ steps.pin.outputs.to_sha256 }}
+          TO_SIZE: ${{ steps.pin.outputs.to_size }}
+          CHANNEL: ${{ inputs.channel || 'latest' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APP_TOKEN" ]; then
+            echo "::error::no App token available; cannot push bot/cmux-vm-claude-pin" >&2
+            exit 1
+          fi
+          branch="bot/cmux-vm-claude-pin"
+          title="cmux-vm: bump Claude Code pin from ${FROM_VERSION} to ${TO_VERSION}"
+          stage_paths=(images/cmux-vm/inputs.lock.json web/services/vms/images/devbox/Dockerfile)
+          if [ -f web/services/vms/images/awaiting-rebake.json ]; then
+            stage_paths+=(web/services/vms/images/awaiting-rebake.json)
+          fi
+          git add "${stage_paths[@]}"
+          if git diff --cached --quiet; then
+            echo "No staged changes after pin-claude.ts; skipping push" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pr_json="$(GH_TOKEN="$APP_TOKEN" gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:${branch}&base=feat-cmux-next" --jq '.[0] // empty')"
+          pr_num=""
+          if [ -n "$pr_json" ]; then
+            pr_num="$(printf '%s\n' "$pr_json" | jq -r '.number // empty')"
+            pr_title="$(printf '%s\n' "$pr_json" | jq -r '.title // empty')"
+            pr_body="$(printf '%s\n' "$pr_json" | jq -r '.body // empty')"
+            pr_url="$(printf '%s\n' "$pr_json" | jq -r '.html_url // empty')"
+            if [ "$pr_title" = "$title" ] && printf '%s' "$pr_body" | grep -Fq "\`${TO_SHA256}\`"; then
+              mergeable_state="$(GH_TOKEN="$APP_TOKEN" gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_num" --jq '.mergeable_state // empty')"
+              if [ "$mergeable_state" != "dirty" ]; then
+                echo "Open PR #$pr_num ($pr_url) already pins $TO_VERSION ($TO_SHA256) and is not dirty ($mergeable_state); skipping redundant force-push" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
+          fi
+          git -c user.name="cmux claude pin bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "$title" -m "Automated daily Claude Code pin update ($CHANNEL channel) by $RUN_URL."
+          auth="$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git push --force --quiet "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$branch"
+          body="$(printf '%s\n' \
+            "## Summary" \
+            "Automated daily Claude Code pin update (\`$CHANNEL\` channel) for \`cmux.cloud\` VMs, generated by \`bun images/cmux-vm/pin-claude.ts --latest --channel $CHANNEL --write\`." \
+            "" \
+            "- Version: \`$FROM_VERSION\` -> \`$TO_VERSION\`" \
+            "- \`linux-x64\` sha256: \`$TO_SHA256\` (\`$TO_SIZE\` bytes)" \
+            "- Workflow run: $RUN_URL" \
+            "" \
+            "Once merged to \`feat-cmux-next\`, \`pinned-files-mirror.yml\` mirrors the binary to R2 and \`cloud-vm-image-roll.yml\` bakes, 5-clone smokes, and promotes the new snapshot automatically.")"
+          if [ -z "$pr_num" ]; then
+            url="$(GH_TOKEN="$APP_TOKEN" gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" \
+              -f head="$branch" -f base=feat-cmux-next -f title="$title" -f body="$body" --jq .html_url)"
+          else
+            url="$(GH_TOKEN="$APP_TOKEN" gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$pr_num" \
+              -f title="$title" -f body="$body" --jq .html_url)"
+          fi
+          echo "Claude Code pin PR: $url" >> "$GITHUB_STEP_SUMMARY"
