@@ -33,20 +33,38 @@ final class OnboardingShellHangUITests: XCTestCase {
         try? FileManager.default.removeItem(atPath: pingLog)
     }
 
-    @MainActor func testSetupThenTabsStayResponsiveDark() { walk("dark") }
-    @MainActor func testSetupThenTabsStayResponsiveLight() { walk("light") }
+    @MainActor func testSetupThenTabsStayResponsiveDark() { walk("dark", .stressFleet) }
+    @MainActor func testSetupThenTabsStayResponsiveLight() { walk("light", .stressFleet) }
+    @MainActor func testSetupThenTabsStayResponsiveLiveFloodDark() { walk("dark", .liveFlood) }
+
+    /// The busy Mac: the phone's stress fleet (500 rows in eight groups, a change every 125 ms through
+    /// `updateWorkspaces`), or the list rig's fake Mac on the real live path (`LiveFloodRig`: 545 rows,
+    /// 40 working agents whose titles change twice a second, a new workspace every second, Feed
+    /// notifications), which opens Workspaces itself when the shell opens.
+    enum Load: String { case stressFleet, liveFlood }
 
     /// One main-thread hold the ping log saw: when (host seconds) and how long.
     private struct Hold { let t: Double, ms: Double }
 
     @MainActor
-    private func walk(_ look: String) {
+    private func walk(_ look: String, _ load: Load) {
         XCUIDevice.shared.orientation = .portrait
         XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchEnvironment["CMUX_MOBILE_STRESS_MOCK"] = "500"
-        app.launchEnvironment["CMUX_MOBILE_STRESS_MOCK_RATE"] = "8"
+        switch load {
+        case .stressFleet:
+            app.launchEnvironment["CMUX_MOBILE_STRESS_MOCK"] = "500"
+            app.launchEnvironment["CMUX_MOBILE_STRESS_MOCK_RATE"] = "8"
+        case .liveFlood:
+            app.launchEnvironment["CMUX_MOBILE_LIST_SCREEN"] = "workspaces"
+            app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "0"
+            app.launchEnvironment["CMUX_MOBILE_LIST_SETTLE"] = "0"
+            app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD"] = "40"
+            app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_ROWS"] = "545"
+            app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_TITLE_HZ"] = "2"
+            app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_ADD_SECONDS"] = "1"
+        }
         app.launchEnvironment["CMUX_MOBILE_PING_LOG"] = pingLog
         app.launchEnvironment["CMUX_MOBILE_PING_MS"] = "100"
         app.launchEnvironment["CMUX_MOBILE_STALL_WATCHDOG"] = "1"
@@ -55,7 +73,7 @@ final class OnboardingShellHangUITests: XCTestCase {
                                 "-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO",
                                 "-cmux-mobile-setup-approval", "demo",
                                 "-cmuxMobile.settings.appearance", look,
-                                "-devswitch.stress.mockAgents", "on"]
+                                "-devswitch.stress.mockAgents", load == .stressFleet ? "on" : "off"]
         app.launch()
         defer { app.terminate() }
 
@@ -70,7 +88,8 @@ final class OnboardingShellHangUITests: XCTestCase {
         let ready = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " is ready")).firstMatch
         XCTAssertTrue(ready.waitForExistence(timeout: 15), "Connect your Mac says the Mac is ready\n\(app.debugDescription)")
         _ = XCTWaiter().wait(for: [XCTestExpectation(description: "the ride settles")], timeout: 1.5)
-        shot(app, "ONBOARDHANG-\(look)-connect-mac-ready")
+        let name = "ONBOARDHANG-\(load.rawValue)-\(look)"
+        shot(app, "\(name)-connect-mac-ready")
         let setupEnded = Date()
         cta.tap()
         let notNow = app.buttons["setup.notifications.not-now"]
@@ -87,7 +106,7 @@ final class OnboardingShellHangUITests: XCTestCase {
             let shown = shows.waitForExistence(timeout: 20)
             let seconds = Date().timeIntervalSince(start)
             switches.append((name, seconds))
-            print("ONBOARDHANG \(look) tap \(name): \(String(format: "%.2f", seconds)) s\(shown ? "" : " (never showed)")")
+            print("ONBOARDHANG \(load.rawValue) \(look) tap \(name): \(String(format: "%.2f", seconds)) s\(shown ? "" : " (never showed)")")
             XCTAssertTrue(shown, "\(name) never showed after its tap (\(String(format: "%.1f", seconds)) s)\n\(app.debugDescription)")
             XCTAssertLessThan(seconds, 3, "\(name) took \(String(format: "%.1f", seconds)) s to show after its tap")
         }
@@ -95,26 +114,29 @@ final class OnboardingShellHangUITests: XCTestCase {
         let settingsBar = app.navigationBars["Settings"]
         let homeBar = app.navigationBars["Home"]
         go(workspaces, "workspaces", shows: list)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", ".* #[0-9]{3}$")).firstMatch
-            .waitForExistence(timeout: 20), "the stress rows show\n\(app.debugDescription)")
-        shot(app, "ONBOARDHANG-\(look)-workspaces")
+        if load == .stressFleet {
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", ".* #[0-9]{3}$")).firstMatch
+                .waitForExistence(timeout: 20), "the stress rows show\n\(app.debugDescription)")
+        }
+        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "the busy Mac runs")], timeout: 3)
+        shot(app, "\(name)-workspaces")
         for round in 1...3 {
             go(settings, "settings-\(round)", shows: settingsBar)
-            if round == 1 { shot(app, "ONBOARDHANG-\(look)-settings") }
+            if round == 1 { shot(app, "\(name)-settings") }
             go(home, "home-\(round)", shows: homeBar)
-            if round == 1 { shot(app, "ONBOARDHANG-\(look)-home") }
+            if round == 1 { shot(app, "\(name)-home") }
             go(workspaces, "workspaces-\(round)", shows: list)
         }
-        shot(app, "ONBOARDHANG-\(look)-workspaces-after")
+        shot(app, "\(name)-workspaces-after")
 
         // The main thread from Continue on.
         let holds = readHolds(after: setupEnded.timeIntervalSince1970 - 1)
         let worst = holds.map(\.ms).max() ?? 0
         let over250 = holds.filter { $0.ms >= 250 }
-        let summary = "look=\(look) holds>=100ms=\(holds.count) holds>=250ms=\(over250.count) worstMs=\(Int(worst)) "
+        let summary = "load=\(load.rawValue) look=\(look) holds>=100ms=\(holds.count) holds>=250ms=\(over250.count) worstMs=\(Int(worst)) "
             + "heldMs=\(Int(holds.map(\.ms).reduce(0, +))) switches=" + switches.map { "\($0.0):\(String(format: "%.2f", $0.1))" }.joined(separator: ",")
         print("ONBOARDHANG \(summary)")
-        note(summary + "\n" + holds.map { "\(String(format: "%.3f", $0.t)) \(Int($0.ms)) ms" }.joined(separator: "\n"), "ONBOARDHANG-\(look)-main-thread")
+        note(summary + "\n" + holds.map { "\(String(format: "%.3f", $0.t)) \(Int($0.ms)) ms" }.joined(separator: "\n"), "\(name)-main-thread")
         XCTAssertLessThan(worst, 1000, "the main thread was held \(Int(worst)) ms at once after setup: \(summary)")
     }
 
