@@ -55,6 +55,7 @@ mod open;
 mod open_link;
 mod options;
 mod page;
+mod page_lease;
 mod passkey;
 mod perf_doctor;
 mod phone;

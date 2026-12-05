@@ -159,13 +159,24 @@ final class BrowserAgentLeaseCard: NSView {
 
 /// The agent's color around a page it drives: a thin inner line, the same color as its dot, that
 /// never takes a click (input is kept off the page by ``BrowserAgentLeaseBoard``, not by this view).
+/// While the pointer is on the page (its Take over card open), the page dims under the card, as the panes
+/// around a zoomed pane do (Lawrence 2026-12-04): the person sees at once that the page takes no input.
 final class BrowserAgentLeaseBorder: NSView {
+    /// The dim: the window's ground, opaque, faded in to `Palette.zoomDim` (a glass window's clear pane
+    /// fill would dim nothing).
+    private let veil = NSView()
+
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         layer?.borderWidth = Metrics.lineWidth(2)
         setAccessibilityElement(false)
+        veil.wantsLayer = true
+        veil.alphaValue = 0
+        veil.autoresizingMask = [.width, .height]
+        addSubview(veil)
+        applyVeilColor()
     }
 
     @available(*, unavailable)
@@ -173,6 +184,29 @@ final class BrowserAgentLeaseBorder: NSView {
 
     var color: NSColor = .clear {
         didSet { layer?.borderColor = color.withAlphaComponent(0.55).cgColor }
+    }
+
+    /// The page dims: the pointer is on it while the agent drives.
+    var dimmed = false {
+        didSet {
+            guard dimmed != oldValue else { return }
+            let amount = dimmed ? performWithTheme { Palette.zoomDim } : 0
+            Motion.overlays.animate(.paneDim, in: self) { veil.animator().alphaValue = amount }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        veil.frame = bounds
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyVeilColor()
+    }
+
+    private func applyVeilColor() {
+        performWithTheme { veil.layer?.backgroundColor = Palette.surfaceBackground.withAlphaComponent(1).cgColor }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }

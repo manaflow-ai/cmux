@@ -69,6 +69,12 @@ import Testing
                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         }
 
+        /// Lets the overlay render a lease change (it renders on the main actor's next turn after one), at
+        /// most a few turns, until `done`.
+        func rendered(_ done: () -> Bool) async {
+            for _ in 0..<20 where !done() { await Task.yield() }
+        }
+
         func enterExit(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
             NSEvent.enterExitEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
                                    context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
@@ -108,6 +114,35 @@ import Testing
         #expect(!f.blocks(f.enterExit(.mouseEntered, at: f.onPage)))
         #expect(f.board.hoveredTab == f.tab.id.rawValue, "the pointer over the driven page still opens its card")
         #expect(f.blocks(f.mouse(.mouseMoved, at: f.onPage)), "the page sees no hover of its own")
+    }
+
+    /// The page under the pointer dims while its agent drives it, under the Take over card (Lawrence
+    /// 2026-12-04: "overlays on top and dims it if user tries to hover on it"), and its keys stay off it;
+    /// the dim goes when the pointer leaves the page.
+    @Test func thePageUnderThePointerDimsAndTakesNoKeysWhileTheAgentDrives() async throws {
+        let f = Fixture()
+        defer { f.close() }
+        try f.expectPageShown()
+        f.board.follow(f.chrome)
+        let border = try #require(f.chrome.pageOverlays.views.lazy.compactMap { $0 as? BrowserAgentLeaseBorder }.first,
+                                  "a driven page has no agent overlay")
+        #expect(!border.dimmed, "the page dims before the pointer is on it")
+
+        #expect(f.blocks(f.mouse(.mouseMoved, at: f.onPage)))
+        await f.rendered { border.dimmed }
+        #expect(border.dimmed, "the page under the pointer does not dim")
+        // A field in the page has the keyboard, as a page's own text field does.
+        let field = NSTextField(frame: NSRect(x: 8, y: 8, width: 120, height: 22))
+        f.tab.contentView.addSubview(field)
+        defer { field.removeFromSuperview() }
+        try #require(f.window.makeFirstResponder(field), "the page's field did not take the keyboard")
+        let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: f.window.windowNumber,
+                                   context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
+        #expect(f.blocks(key), "a key reached the page the agent drives")
+
+        #expect(!f.blocks(f.mouse(.mouseMoved, at: f.offPage)))
+        await f.rendered { !border.dimmed }
+        #expect(!border.dimmed, "the page stays dimmed after the pointer left it")
     }
 }
 
