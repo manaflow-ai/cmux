@@ -58,8 +58,10 @@ public final class MockAgentSession: AgentSessionSource {
 
     /// The demo agent as a chat started with `model` and `effortOption` (its `currentValue` the
     /// level in force), reporting `models`: what a Mac's start of the phone's picks runs.
-    public convenience init(summary: AgentSessionSummary, models: [ACPModelInfo], model: String?, effortOption: ACPConfigOption?) {
-        self.init(summary: summary, richFirstTurn: false, history: false)
+    /// `history`: the demo's past turns too (a started chat on a Mac's catalog, mock data).
+    public convenience init(summary: AgentSessionSummary, models: [ACPModelInfo], model: String?, effortOption: ACPConfigOption?,
+                            richFirstTurn: Bool = false, history: Bool = false) {
+        self.init(summary: summary, richFirstTurn: richFirstTurn, history: history)
         if !models.isEmpty { modelList = models }
         if let model { currentModel = model } else if let first = models.first { currentModel = first.id }
         self.effortOption = effortOption
@@ -129,6 +131,9 @@ public final class MockAgentSession: AgentSessionSource {
         case .setModel(let id):
             currentModel = id
             emit(.modelsAvailable(modelList, current: id))
+        case .setHarness:
+            // A started chat keeps its agent (the composer opens a new chat on the other).
+            break
         case .retryWithModel(let model, let text, let attachments, let promptID):
             send(.setModel(model))
             send(.prompt(text: text, attachments: attachments, steer: false, promptID: promptID, resend: false))

@@ -221,11 +221,35 @@ public struct CmuxMobileToast: Sendable, Hashable, Identifiable {
     public let id = UUID()
     public let symbol: String?
     public let text: String
+    /// A second line under `text`: why, in plain words.
+    public let detail: String?
+    /// One button beside the text (Retry). A toast with one stays up longer and a tap on its
+    /// text doesn't dismiss it.
+    public let action: Action?
 
-    public init(symbol: String? = nil, text: String) {
+    public struct Action: Sendable, Hashable {
+        public let title: String
+        public let run: @MainActor @Sendable () -> Void
+        private let id = UUID()
+
+        public init(_ title: String, run: @escaping @MainActor @Sendable () -> Void) {
+            self.title = title
+            self.run = run
+        }
+
+        public static func == (lhs: Action, rhs: Action) -> Bool { lhs.id == rhs.id }
+        public func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    }
+
+    public init(symbol: String? = nil, text: String, detail: String? = nil, action: Action? = nil) {
         self.symbol = symbol
         self.text = text
+        self.detail = detail
+        self.action = action
     }
+
+    /// How long it stays up: long enough to read a reason and reach its button.
+    public var lifetime: Duration { action != nil ? .seconds(8) : detail != nil ? .seconds(5) : .seconds(3) }
 }
 
 extension View {
@@ -234,7 +258,7 @@ extension View {
     /// by the banner's height at every text size, so it covers nothing (R2-4).
     /// A swipe up or sideways, or a tap, hides it until the state changes.
     public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil) -> some View {
-        safeAreaInset(edge: .top, spacing: 0) { BannerHost(state: state, retry: retry) }
+        safeAreaInset(edge: .top, spacing: 0) { BannerHost(state: state, retry: retry, onDismiss: nil) }
     }
 
     /// Shows a toast under the top safe area for 3 s. One at a time; newest replaces.
@@ -243,11 +267,27 @@ extension View {
     }
 }
 
+/// A page's notice (``PageNotice``) as its screen's top toast, over the page: the connection
+/// banner's look and dismissal, which ``View/cmuxMobileBanner(_:retry:)`` shows taking its own
+/// room above a list. A dismissal hides it until it changes and runs the notice's `dismiss`.
+public struct ConnectionToast: View {
+    let notice: PageNotice?
+
+    public init(_ notice: PageNotice?) {
+        self.notice = notice
+    }
+
+    public var body: some View {
+        BannerHost(state: notice?.state, retry: notice?.action, onDismiss: notice?.dismiss)
+    }
+}
+
 /// The connection banner's slot: dismissible like every toast (`cmuxMobileDismissibleToast`); a
 /// dismissed state stays hidden until the state changes (to no banner, or to another one).
 private struct BannerHost: View {
     let state: ConnectionBannerState?
     let retry: (() -> Void)?
+    let onDismiss: (() -> Void)?
     @State private var dismissed: ConnectionBannerState?
 
     var body: some View {
@@ -256,7 +296,10 @@ private struct BannerHost: View {
                 ConnectionBanner(state, retry: retry)
                     .cmuxMobileDismissibleToast(entry: .top, announcement: state.text,
                                                tapDismisses: !(state.offersRetry && retry != nil)) {
-                        withAnimation(theme.motion.snappy.animation.unlessReduceMotion) { dismissed = state }
+                        withAnimation(theme.motion.snappy.animation.unlessReduceMotion) {
+                            dismissed = state
+                            onDismiss?()
+                        }
                     }
                     .padding(.top, 8)
                     .padding(.bottom, 8)
@@ -290,30 +333,72 @@ private struct ToastHost: View {
     var body: some View {
         ZStack {
             if let value = toast {
-                HStack(spacing: 8) {
-                    if let symbol = value.symbol { Image(systemName: symbol) }
-                    Text(value.text)
-                }
-                .font(theme.type.meta.weight(.semibold))
-                .foregroundStyle(theme.colors.label)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .frame(minHeight: 36)
-                .glassEffect(.regular, in: .capsule)
-                .padding(.top, 8)
-                .transition(.opacity.combined(with: .offset(y: -12)))
-                .id(value.id)
-                .task(id: value.id) {
-                    try? await Task.sleep(for: .seconds(3))
-                    if toast?.id == value.id { toast = nil }
-                }
-                // Swipe up or sideways (it came from the top), or tap; VoiceOver: Dismiss.
-                .cmuxMobileDismissibleToast(entry: .top, announcement: value.text) {
-                    if toast?.id == value.id { toast = nil }
-                }
+                card(value)
+                    .padding(.top, 8)
+                    .padding(.horizontal, 16)
+                    .transition(.opacity.combined(with: .offset(y: -12)))
+                    .id(value.id)
+                    .task(id: value.id) {
+                        try? await Task.sleep(for: value.lifetime)
+                        if toast?.id == value.id { toast = nil }
+                    }
+                    // Swipe up or sideways (it came from the top), or tap; VoiceOver: Dismiss.
+                    .cmuxMobileDismissibleToast(entry: .top, announcement: [value.text, value.detail].compactMap { $0 }.joined(separator: ". "),
+                                               tapDismisses: value.action == nil) {
+                        if toast?.id == value.id { toast = nil }
+                    }
             }
         }
         .animation(theme.motion.snappy.animation.unlessReduceMotion, value: toast)
+    }
+
+    /// One line in a capsule; with a reason or a button, a card: the text, its reason under it,
+    /// the button on the right (as the connection banner's Retry).
+    @ViewBuilder private func card(_ value: CmuxMobileToast) -> some View {
+        if value.detail == nil, value.action == nil {
+            HStack(spacing: 8) {
+                if let symbol = value.symbol { Image(systemName: symbol) }
+                Text(value.text)
+            }
+            .font(theme.type.meta.weight(.semibold))
+            .foregroundStyle(theme.colors.label)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(minHeight: 36)
+            .glassEffect(.regular, in: .capsule)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let symbol = value.symbol { Image(systemName: symbol) }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(value.text)
+                    if let detail = value.detail {
+                        Text(detail)
+                            .font(theme.type.meta)
+                            .foregroundStyle(theme.colors.label2)
+                            .accessibilityIdentifier("toast.detail")
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let action = value.action {
+                    Button(action.title) {
+                        if toast?.id == value.id { toast = nil }
+                        action.run()
+                    }
+                    .buttonStyle(.cmuxPressFill)
+                    .fixedSize()
+                    .accessibilityIdentifier("toast.action")
+                }
+            }
+            .font(theme.type.meta.weight(.semibold))
+            .foregroundStyle(theme.colors.label)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(minHeight: 36)
+            .glassEffect(.regular, in: .rect(cornerRadius: theme.metrics.cardRadius, style: .continuous))
+            .accessibilityElement(children: .contain)
+        }
     }
 }
 
