@@ -452,6 +452,62 @@ manaflow-ai/cmux#13742 (comment 6534420678).
 | Mutates or destroys objects the session does not own? | Only what the server on that port does with a request, as the same request through `browser` would. |
 | Reads local state the remote should not see? | What the loopback server serves, which `browser` already shows the phone. |
 
+## `site-data`: a Mac's sign-in for a page on the iPhone (consent per Mac, 2026-12-04)
+
+A Mac's browser page that opens in the phone's own browser (Open New Pages: On
+iPhone, the default since 2026-12-04, or Open on iPhone) can bring the Mac
+browser tab's cookies and local storage for that page's site, so it loads
+signed in as it is on the Mac (`site_data.rs`, PROTOCOL.md `site-data`; hq RFD
+0089). This hands the phone the person's own session cookies for one site, so
+it is gated twice: on the Mac and by the person on the phone.
+
+- **The Mac's gate.** Settings > Mobile > Share Cookies and Site Data on iPhone
+  (`mobile.siteDataHandoff`), off by default. While it is off hostd refuses
+  every ask (`off`) and lists only `site-data-switch-v1`, so the phone never
+  asks the person and says once, in one line, that the switch is off on that
+  Mac. Whether to turn the Mac's default on is Leo's decision (the TBD list);
+  this change does not flip it.
+- **The person's consent on the phone, per Mac.** Before a page's first load
+  the phone asks "Use your sign-in from <Mac>?" naming the Mac and the site:
+  Allow (this page), Always Allow (every page from this Mac), Don't Allow
+  (Never Allow for this Mac). Settings > Browser > Sign-ins from Macs lists
+  each Mac with its own Ask, Always Allow or Never Allow, keyed by the Mac's
+  device id (Aziz, 2026-12-04: per machine, not per site). Nothing is asked
+  of the Mac before that consent (`MacSignInConsentTests`). A page whose
+  consent was refused, whose Mac refused, or whose site ignores the cookies
+  loads signed out on the phone and stays there: no fall back to the stream.
+  No Face ID gate and no Mac-side notice (Aziz, 2026-12-04).
+- **What comes, what hostd refuses.** Only the tab's registrable domain:
+  cookies whose Domain is that site or below it and storage of its origins;
+  expiry capped at 24 hours from the hand-off, session cookies stay session
+  cookies, HttpOnly, Secure and SameSite kept; at most 300 cookies, 1,000
+  storage items and 2 MiB. hostd refuses a trigger other than the person's
+  two (`open_on_iphone`, `allowed_on_iphone`), a tab it does not list now (as
+  a remote client, so incognito workspaces are hidden), an incognito store,
+  the Agents profile, and every machine peer (a Mac or Cloud VM:
+  `not_offered`, whatever it was granted). It travels only over the paired
+  end-to-end link, like every other channel.
+- **On the phone.** The phone checks the same bounds again
+  (`SiteDataHandOff.bounded`) and sets what is left in that Mac's own data
+  store (`WKWebsiteDataStore(forIdentifier:)`, an id derived from the Mac's
+  device id): one Mac's sign-ins are never seen by another Mac's pages or by
+  pages the person opened on the phone alone. Values are never logged: the
+  logs say counts and refusal codes, the Mac id hashed, and the frame's
+  descriptions and mirror carry counts only (`SiteDataHandOffTests`).
+- **Taken away.** Never Allow for a Mac (the alert's Don't Allow, or
+  Settings) empties that Mac's store; Remove Sign-ins (per Mac) and Remove All
+  Sign-ins from Macs too. The Mac removed from the account, this iPhone
+  removed from every Mac (unpair) and signing out also delete the stores and
+  forget the choices (`MacSignIns.forget`, `forgetAll`).
+- **Nothing flows back.** The phone never sends cookies or storage to the
+  Mac; v1 is one frame from the Mac, then `eof`.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | No. hostd reads one browser tab's cookies and storage through the app, for that tab's own site, only after the person's consent on the phone and with the Mac's switch on. |
+| Mutates or destroys objects the session does not own? | No. The Mac's store is read, never written; the phone writes only its own per-Mac data store. |
+| Reads local state the remote should not see? | Only the person's own sign-in for the site of a page they chose to open on their own paired phone, never incognito or the Agents profile, never for a machine peer, capped at 24 hours on the phone. |
+
 ## `surface`: streamed simulator tabs (2026-10-22)
 
 A phone streams a Mac phone tab's iOS simulator (PROTOCOL.md `surface`,

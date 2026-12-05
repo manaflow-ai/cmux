@@ -363,6 +363,13 @@ public final class BrowserChromeView: NSView {
         reloadButton.target = self
         reloadButton.action = #selector(reloadOrStop)
         addressBar.onPageInfo = { [weak self] in self?.pageInfo.toggle() }
+        // The omnibar's Annotate Page button runs the toolbar button's action and follows its state.
+        addressBar.onAnnotatePage = { [weak self] in self?.toolbarButtons.onPress?(.designMode) }
+        toolbarButtons.onFacts = { [weak self] facts in
+            guard let self else { return }
+            let scheme = tab.state.url?.scheme?.lowercased()
+            addressBar.setAnnotatePage(available: ["http", "https", "file"].contains(scheme ?? ""), on: facts.designMode)
+        }
         addressBar.onEvent = { [weak self] event in self?.omnibarEvent(event) }
         addressBar.pageTitle = { [weak self] in self?.tab.state.title ?? self?.wakingAddress?.title }
         addressBar.onTypedHTTPSUpgrade = { [weak self] url in

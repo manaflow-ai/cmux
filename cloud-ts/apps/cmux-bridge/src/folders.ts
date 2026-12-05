@@ -58,6 +58,8 @@ export function resumeProjections(client: CloudClient, statePath: string, log: (
   const now = Date.now();
   for (const [id, v] of Object.entries(readServed(statePath))) {
     if (now - v.at >= SERVE_FOR_MS) continue;
+    // Called again and again by `cloud serve`: a folder served already keeps what it knows.
+    if (server?.has(id)) continue;
     try {
       serving(client, log).add(id, v.cwd);
     } catch (e) {
@@ -82,7 +84,7 @@ export async function folderStart(
   cwd: string,
   log: (line: string) => void,
   o: { statePath?: string; env?: Record<string, string | undefined> } = {},
-): Promise<{ field: FolderStart; send(): void }> {
+): Promise<{ field: FolderStart; send(): Promise<void> }> {
   const t0 = performance.now();
   let prepared: Awaited<ReturnType<typeof prepareFolder>>;
   try {
@@ -101,7 +103,7 @@ export async function folderStart(
     field,
     send() {
       clearTimeout(unused);
-      void sendFolder(client, field.id, prepared).then(
+      return sendFolder(client, field.id, prepared).then(
         (r) =>
           log(
             `folder ${prepared.name}: ${prepared.kind}, ${prepared.files} files, ${r.manifest.payload.size} bytes packed; ` +
@@ -123,7 +125,7 @@ function projectedStart(client: CloudClient, cwd: string, log: (line: string) =>
     field,
     send() {
       const url = `/v1/folders/${encodeURIComponent(id)}`;
-      void client.call("POST", url, { projection: src.projection() }).then(
+      return client.call("POST", url, { projection: src.projection() }).then(
         () => {
           // Said when the folder was added, before the control plane knew of its start: said again now that it does.
           serving(client, log).announce();

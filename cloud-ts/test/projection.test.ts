@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { ERRNO, serveP9 } from "../apps/machine/src/ext/projection-9p.ts";
 import { type Fetcher, ProjectedTree } from "../apps/machine/src/ext/projection.ts";
 import { ProjectionError, ProjectionSource, projectionHides } from "../packages/client/src/projection.ts";
-import { start } from "../server/control/src/main.ts";
+import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 import { git, tmp as tempReal } from "./repo-fixture.ts";
 import { removeDir } from "./tmp.ts";
 
@@ -18,7 +18,7 @@ import { removeDir } from "./tmp.ts";
 // them. The mount itself needs Linux and root: server/e2e (a real VM) covers it.
 
 const dir = tempReal("cloud-ts-projection-");
-let app: Awaited<ReturnType<typeof start>>;
+let app: Plane;
 const bridges: { close(): void }[] = [];
 const kept: Record<string, string | undefined> = {};
 

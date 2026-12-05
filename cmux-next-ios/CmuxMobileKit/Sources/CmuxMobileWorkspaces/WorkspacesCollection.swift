@@ -13,8 +13,8 @@ private let restoreLog = Logger(subsystem: "dev.cmux.mobile", category: "workspa
 enum WorkspacesListItem: Equatable {
     /// "Needs You", "Pinned", "Workspaces" / "Recent": a title that scrolls with the rows.
     case title(String)
-    /// Every Mac is asleep (All Macs, no search).
-    case asleep
+    /// Every Mac is offline (All Macs, no search), in the words the page shows.
+    case asleep(WorkspacesList.AllOfflineNote)
     /// A Mac workspace group's header.
     case group(WorkspaceGroupHeaderModel)
     /// Group by Folder: a folder's header over its loose rows.
