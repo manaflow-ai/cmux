@@ -151,18 +151,45 @@ import Testing
     final class Hold: @unchecked Sendable { var hub: AcpmuxHub? }
     let hold = Hold()
 
-    /// A dialer whose dials wait while `held` (a redial that hasn't come back yet).
+    /// A dialer whose dials wait while `held` (a redial that hasn't come back yet), and whose links
+    /// leave their probes unanswered while `silent` (a relay that went quiet; the link has not closed).
     final class GatedDialer: MacLinkDialer, @unchecked Sendable {
         private let lock = NSLock()
         private var isHeld = false
+        private var isSilent = false
         var held: Bool {
             get { lock.withLock { isHeld } }
             set { lock.withLock { isHeld = newValue } }
         }
+        var silent: Bool {
+            get { lock.withLock { isSilent } }
+            set { lock.withLock { isSilent = newValue } }
+        }
         func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
             while held { try await Task.sleep(for: .milliseconds(10)) }
-            return MockMacLink(transport: transport)
+            return QuietLink(MockMacLink(transport: transport), dialer: self)
         }
+    }
+
+    /// A mock link whose pings wait while its dialer is `silent`.
+    final class QuietLink: MacLink, @unchecked Sendable {
+        let base: MockMacLink
+        let dialer: GatedDialer
+        init(_ base: MockMacLink, dialer: GatedDialer) {
+            self.base = base
+            self.dialer = dialer
+        }
+        var transport: CmuxMobileTransport.TransportKind { base.transport }
+        var states: AsyncStream<LinkState> { base.states }
+        var connectedPath: LinkPathKind? { base.connectedPath }
+        func openChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+            try await base.openChannel(service: service, args: args)
+        }
+        func ping() async throws -> UInt32 {
+            while dialer.silent { try await Task.sleep(for: .milliseconds(10)) }
+            return try await base.ping()
+        }
+        func close() async { await base.close() }
     }
 
     /// A backend linked to `daemon`; a lost channel is replaced at once, as the coordinator binds
@@ -406,18 +433,28 @@ import Testing
         backend.creationReplyDeadline = .milliseconds(300)
         let link = backend.link
         daemon.withholdAfterApplying = ["create-workspace"]
+        // The path goes dark: the probe fails, the link is kept as the standby beside a redial,
+        // and neither the standby's probes nor the redial answer.
         daemon.onWithhold = {
             dialer.held = true
+            dialer.silent = true
             Task { @MainActor in link.send(.probeFailed(generation: link.dialGeneration, reason: "probe timed out")) }
+        }
+        defer {
+            dialer.silent = false
+            dialer.held = false
         }
         let first = sync.daemon
         let asked = request()
         let creating = Task { try await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .seconds(5)) }
-        // The answer times out while the link redials; then the link is back.
+        // The answer times out while the link is down.
         try await Task.sleep(for: .milliseconds(700))
         #expect(!link.phase.isConnected)
-        dialer.held = false
+        // The same link answers again (the standby is promoted, its channels as they were); the
+        // redial never comes back, so no new channel comes.
+        dialer.silent = false
         let made = try await creating.value
+        #expect(link.phase.isConnected)
         #expect(sync.daemon === first)
         #expect(made.id == asked.creationKey)
         #expect(daemon.sent("create-workspace").count == 2)
