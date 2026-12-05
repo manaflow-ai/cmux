@@ -5,7 +5,8 @@ import Foundation
 /// Only an App Store build honours it: the cmux team and TestFlight builds always send
 /// (docs/OBSERVABILITY.md, "Who sends"). Nil means the person has not chosen, and the build's
 /// default applies (the uplink owns that default).
-public enum TelemetryPreference {
+public struct TelemetryPreference {
+    public init() {}
     /// The `UserDefaults` key the Settings switch and the uplink share.
     public static let key = "diagnostics.share"
 
