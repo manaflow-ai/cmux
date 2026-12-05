@@ -214,7 +214,9 @@ on_host() { local f; f="$(pool_flag)"; REACH_AUTO_LEASE=0 reach $f "$host" "$@" 
 # The lane-gh broker relay a lane VM reaches the slot Macs through takes a command of at most 16384 bytes and carries
 # no stdin. So the command never carries host.sh: it names a commit on origin, and the host reads host.sh at that
 # commit from its own git (cached as bin/SHA/host.sh, so the common case is one round trip and no fetch).
-cmd_max=16384
+# IOS_LIVE_CMD_MAX raises it for a caller whose reach is plain ssh (no relay in between).
+cmd_max="${IOS_LIVE_CMD_MAX:-16384}"
+[[ "$cmd_max" =~ ^[1-9][0-9]{3,6}$ ]] || { echo "ios-live: bad IOS_LIVE_CMD_MAX $cmd_max (bytes)" >&2; exit 1; }
 repo_url="${IOS_LIVE_REPO_URL:-https://github.com/manaflow-ai/cmux.git}"
 
 # host_ref_pick: sets host_ref, a commit on origin whose scripts/ios-live/host.sh is the one beside this script: HEAD
@@ -328,6 +330,9 @@ ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
 make_patch() {
   local out="$1" top base="${2:-}" idx
   top="$(git rev-parse --show-toplevel)" || die "run from a cmux checkout"
+  # IOS_LIVE_BASE: a commit on origin to send the change against instead (a pushed head of a long branch, so the
+  # patch is only what is not pushed yet and fits the command).
+  [[ -n "$base" || -z "${IOS_LIVE_BASE:-}" ]] || base="$(git -C "$top" rev-parse -q --verify "${IOS_LIVE_BASE}^{commit}")" || die "IOS_LIVE_BASE ${IOS_LIVE_BASE} is no commit here"
   [[ -n "$base" ]] || base="$(git -C "$top" merge-base HEAD origin/feat-cmux-next)" || die "no merge base with origin/feat-cmux-next"
   idx="$(mktemp)"
   cp "$(git -C "$top" rev-parse --path-format=absolute --git-path index)" "$idx"
