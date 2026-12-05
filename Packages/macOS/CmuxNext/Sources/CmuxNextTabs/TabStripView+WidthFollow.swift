@@ -57,7 +57,7 @@ extension TabStripView {
         scrollOffset = TabScrollMath.clamp(scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth)
         if narrower, let slot = model.selectedID.flatMap({ slotIndex.slots[$0] }) {
             scrollOffset = TabScrollMath.offset(revealing: slot, current: scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth,
-                                                margin: metrics.scrollFadeWidth, fixedLeading: scrollMapping.band)
+                                                margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin, fixedLeading: scrollMapping.band)
         }
         writeFollowedFrames(slotsMoved: slotsMoved)
     }
