@@ -705,7 +705,9 @@ final class RemoteTmuxViewConnection {
         }
 
         // Bounded: an alive-but-slow server gets one longer retry before we decide
-        // the control stream is wedged and reconnect. Other query users opt out of
+        // the control stream has stopped answering. Over ssh that reconnects; over a
+        // transport that resumes its own stream it waits, and the stream asks for a
+        // fresh reconcile once it answers again. Other query users opt out of
         // reconnect-on-timeout so quit/new-workspace paths do not flap the stream.
         guard
             let sessOut = await reconcileListQuery(
