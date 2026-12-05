@@ -23,6 +23,12 @@ pub const LIST_WORKSPACES_PAGE_CAPABILITY: &str = "list-workspaces-page-v1";
 /// The rows one `limit` page carries at most, in bytes (at least one row): well under the
 /// 4 MiB frame cap (handbook: whole-list-reply-near-frame-cap).
 pub const LIST_WORKSPACES_PAGE_BYTES: usize = 64 * 1024;
+/// On every `limit` page that is not the whole tree: the daemon's tree revision, read before
+/// the page's rows. Pages that all name one value were read with no change between them, so
+/// the tree a client joins from them is the tree of that revision, which it sends back as
+/// `known.tree_revision` for an O(1) `unchanged`. Its own name, because a part alone is still
+/// not a tree to hold: a client that knows only `tree_revision` never holds a page's.
+const PAGE_TREE_REVISION: &str = "page_tree_revision";
 
 /// The `list-workspaces` reply: the tree plus the registry identity it
 /// belongs to. The launch snapshot stores the same value.
@@ -95,14 +101,39 @@ pub(super) fn list_workspaces_reply_since(
     if let Some(limit) = limit {
         let (mut reply, whole) = list_workspaces_reply_first(mux, limit, after, None)?;
         // A part of the tree is not a tree to hold: only a whole one gets the revision
-        // a later `known` sends back.
-        if whole {
-            reply.set("tree_revision", json!(tree_revision));
-        }
+        // a later `known` sends back. A part says which revision it was read at, under a
+        // name of its own, so a client that reads every part at one revision holds that.
+        let field = if whole { "tree_revision" } else { PAGE_TREE_REVISION };
+        reply.set(field, json!(tree_revision));
         return Ok(reply);
     }
     let mut reply = list_workspaces_reply(mux)?;
     reply.set("tree_revision", json!(tree_revision));
+    Ok(reply)
+}
+
+/// `list-workspaces` with `limit` and no `known`: the page (`list_workspaces_reply_first`),
+/// and on a page that is not the whole tree `page_tree_revision`, the daemon's tree revision
+/// read before the page's rows: a change that lands while the page is read moves the daemon's
+/// revision past the one the page names, so the next page names another, and a client that
+/// held this one is answered the tree, never `unchanged`. A whole reply is the reply from
+/// before the field, byte for byte. A remote device that must not see some workspaces gets no
+/// revision: its revision is a digest of every row it may see (`list_workspaces_reply_seen`),
+/// which would cost the whole tree on each page.
+pub(super) fn list_workspaces_reply_page(
+    mux: &Mux,
+    limit: usize,
+    after: usize,
+    remote_view: Option<&incognito_remote::Hidden>,
+) -> anyhow::Result<Value> {
+    if remote_view.is_some() {
+        return Ok(list_workspaces_reply_first(mux, limit, after, remote_view)?.0);
+    }
+    let tree_revision = mux.tree_revision();
+    let (mut reply, whole) = list_workspaces_reply_first(mux, limit, after, None)?;
+    if !whole {
+        reply.set(PAGE_TREE_REVISION, json!(tree_revision));
+    }
     Ok(reply)
 }
 

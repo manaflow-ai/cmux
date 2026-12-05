@@ -10,7 +10,7 @@ use cmux_json::JsonSet as _;
 use super::MutationRequest;
 use super::frontend_browser_history;
 use super::list_workspaces_reply;
-use super::list_workspaces_reply_first;
+use super::list_workspaces_reply_page;
 use super::list_workspaces_reply_since;
 use super::optional_surface_size;
 use super::origin_gate;
@@ -49,7 +49,8 @@ pub(super) struct KnownTree {
 ///
 /// With `known` (`list-workspaces-known-v1`), `{"unchanged": true, ...}` when the client's tree is
 /// current. With `limit` (`list-workspaces-limit-v1`), the first `limit` workspaces in sidebar
-/// order and `total`, up to a byte budget, from `after` with `next` (`list-workspaces-page-v1`).
+/// order and `total`, up to a byte budget, from `after` with `next` (`list-workspaces-page-v1`);
+/// a page that is not the whole tree names the revision it was read at, `page_tree_revision`.
 /// Without either, the reply is the same as before they existed, byte for byte.
 pub(super) fn list_workspaces(
     mux: &Arc<Mux>,
@@ -71,7 +72,7 @@ pub(super) fn list_workspaces(
             list_workspaces_reply_since(mux, known, limit, after, view)
         })?,
         (None, Some(limit)) => super::incognito_remote::list_with_one_view(mux, client, |view| {
-            Ok(list_workspaces_reply_first(mux, limit, after, view)?.0)
+            list_workspaces_reply_page(mux, limit, after, view)
         })?,
         (None, None) => list_workspaces_reply(mux)?,
     };

@@ -708,6 +708,39 @@ fn a_remote_devices_first_screen_counts_and_fills_with_what_it_may_see() {
 }
 
 #[test]
+fn a_remote_devices_list_workspaces_page_names_no_revision() {
+    // A `limit` page names the daemon's tree revision (`page_tree_revision`), which every
+    // change moves, an incognito workspace's too. A phone that must not see some workspaces
+    // holds a digest of the rows it is answered instead, and a page does not read them all:
+    // its pages name no revision, with `known` or without, and it reads them as before.
+    let mux = test_mux();
+    let app = app(&mux);
+    let private = create(&mux, &app, "private-page", true);
+    for name in ["one", "two", "three"] {
+        create(&mux, &app, name, false);
+    }
+    let phone = phone(&mux);
+    for request in [
+        json!({"id": "p", "cmd": "list-workspaces", "limit": 1}),
+        json!({"id": "p", "cmd": "list-workspaces", "limit": 1, "after": 1}),
+        json!({"id": "p", "cmd": "list-workspaces", "known": {}, "limit": 1}),
+        json!({"id": "p", "cmd": "list-workspaces", "known": {}, "limit": 1, "after": 1}),
+    ] {
+        let reply = line(&mux, &phone, request.clone());
+        assert_eq!(reply["ok"], true, "{request}: {reply}");
+        let page = &reply["data"];
+        assert_eq!(page["workspaces"].as_array().map(Vec::len), Some(1), "{request}: {page}");
+        assert!(page.get("page_tree_revision").is_none(), "{request}: {page}");
+        assert!(page.get("tree_revision").is_none(), "{request}: {page}");
+        assert!(!page.to_string().contains(&private), "{request}: {page}");
+        // The Mac's own connection, which sees every workspace, is told the revision.
+        let reply = line(&mux, &app, request.clone());
+        assert!(reply["data"]["page_tree_revision"].is_string(), "{request}: {reply}");
+    }
+    mux.shutdown();
+}
+
+#[test]
 fn a_remote_devices_known_moves_with_the_sidebar_order_it_sees() {
     // hq#8813: a `limit` page is taken in sidebar order, so the digest a
     // phone holds moves when the sidebar order of what it may see moves,
