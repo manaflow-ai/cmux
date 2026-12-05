@@ -214,7 +214,6 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
 
         avatar.backgroundColor = .cmuxMobileSurfaceRaised
         avatar.layer.cornerRadius = 20
-        avatar.layer.cornerCurve = .continuous
         avatar.isAccessibilityElement = false
         avatarGlyph.contentMode = .center
         avatarGlyph.tintColor = .label
@@ -293,7 +292,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         FeedRowCell.drawAsync(contentView)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: FeedRowCell, _: UITraitCollection) in
             cell.unread.layer.borderColor = UIColor.cmuxMobileBackground.resolvedColor(with: cell.traitCollection).cgColor
-            if let current = cell.current { cell.applyAvatar(current.harness, host: current.opensTerminal && AgentAvatarMark.terminalShapeEnabled ? .terminal : .chat) }
+            if let harness = cell.current?.harness { cell.applyAvatar(harness) }
         }
     }
 
@@ -331,10 +330,6 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        // A row reused while it springs in (FeedCollection.springIn) drops the spring and comes back whole.
-        layer.removeAllAnimations()
-        alpha = 1
-        transform = .identity
         selection.end()
         // A parked cell holds no web view (the list grants one again when the row shows on screen).
         setWebDemand(.none, mayTake: false)
@@ -372,7 +367,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
 
         avatar.frame = layout.avatar
         avatarGlyph.frame = avatar.bounds
-        applyAvatar(item.harness, host: item.opensTerminal && AgentAvatarMark.terminalShapeEnabled ? .terminal : .chat)
+        applyAvatar(item.harness)
         unread.isHidden = item.isRead
         unread.accessibilityElementsHidden = item.isRead
         unread.frame = CGRect(x: layout.avatar.maxX - 9 + 2, y: layout.avatar.minY - 2, width: 9, height: 9)
@@ -684,6 +679,14 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         composerText.value?.becomeFirstResponder()
     }
 
+    #if DEBUG
+    /// DEBUG: the open reply field (its capsule), for the list's frame recorder; nil when no reply is open.
+    var shownComposer: UIView? { composerMade && !composer.isHidden ? composer : nil }
+    #endif
+
+    /// The reply field has the keyboard.
+    var replyFocused: Bool { composerText.value?.isFirstResponder == true }
+
     private func applyFooter(_ layout: FeedRowLayout) {
         let styles = NativeTextStyles(category: traitCollection.preferredContentSizeCategory)
         let font = styles.font(.footnote)
@@ -857,11 +860,9 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     /// The sender's avatar (`AgentAvatarMark`): the agent's own mark on a circle tinted with its
     /// color, or a symbol on the raised gray circle. The images are drawn once per harness and
     /// shared, so a row only reads the cache.
-    /// A terminal agent's event (`FeedItem.opensTerminal`) sits in a rounded square, a chat's in a circle.
-    private func applyAvatar(_ harness: String, host: AgentAvatarHost) {
+    private func applyAvatar(_ harness: String) {
         let scale = traitCollection.displayScale
         let rendered = AgentAvatarMark.rendered(harness: harness, side: 40, scale: scale)
-        avatar.layer.cornerRadius = AgentAvatarMark.cornerRadius(side: 40, host: host)
         avatar.backgroundColor = rendered.fill
         avatarGlyph.image = rendered.glyph(dark: traitCollection.userInterfaceStyle == .dark)
     }
@@ -1313,7 +1314,7 @@ final class FeedQuestionCardView: UIView, UITextFieldDelegate {
             let before = row.chosen
             self.onInput?(.click(row: row.row))
             // The selection haptic as a row's choice changes (QuestionCard's `.sensoryFeedback(.selection)`).
-            if before != row.chosen || !before { CmuxMobileTheme.standard.haptics.selectionChanged() }
+            if before != row.chosen || !before { UISelectionFeedbackGenerator().selectionChanged() }
         }, for: .touchUpInside)
         row.isHidden = true
         rows.append(row)
@@ -1373,7 +1374,7 @@ final class FeedQuestionCardView: UIView, UITextFieldDelegate {
             button.addAction(UIAction { [weak self, weak button] _ in
                 guard let self, let id = button?.actionID else { return }
                 if id == "answer" {
-                    CmuxMobileTheme.standard.haptics.impact(.light, intensity: 1)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     self.onInput?(.submit)
                 } else {
                     self.onInput?(.nextItem)

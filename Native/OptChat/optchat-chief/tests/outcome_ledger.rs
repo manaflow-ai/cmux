@@ -40,6 +40,10 @@ fn script(chief: fn(usize, &str) -> Option<&'static str>) -> Script {
                 json!({"dir": "mux", "kind": "turn_end", "msg": {}}),
             ]
         };
+        // A second run of the subagent (a Chief tell sends it back to work).
+        if text.contains("REPORT-AGAIN") && !text.contains("<open-items>") {
+            return say("Landed the follow-up on feat-cmux-next.");
+        }
         // The subagent's own prompt (a Chief turn names the task too, in `<open-items>`).
         if text.contains("REPORT-TASK") && !text.contains("<open-items>") {
             return say("Landed the sidebar fix on feat-cmux-next.");
@@ -91,15 +95,36 @@ fn prompts(h: &Harness) -> Vec<String> {
         .collect()
 }
 
-/// a1 is spawned, reports, and the Chief's turn on its report ends.
-/// Whether the host posted a1's result to the chat itself.
-fn host_posted(h: &Harness) -> bool {
+/// The texts the host posted as subagent outcomes.
+fn host_posts(h: &Harness) -> Vec<String> {
     h.owner
         .lock()
         .unwrap()
         .sends()
-        .iter()
-        .any(|(key, text)| key == "host-outcome:a1" && text.starts_with("[a1] "))
+        .into_iter()
+        .filter(|(key, _)| key.starts_with("host-outcome:"))
+        .map(|(_, text)| text)
+        .collect()
+}
+
+/// Whether the host posted a1's result to the chat itself.
+fn host_posted(h: &Harness) -> bool {
+    host_posts(h).iter().any(|text| text.contains("a1"))
+}
+
+/// A host-posted outcome is one line per subagent, as the Chief writes them,
+/// with a body: never an empty `[a1]` and never the Chief's own `zoom(...)`
+/// tool call (Lawrence, 2026-12-01: "there's a regression to chief").
+fn assert_person_readable(post: &str) {
+    assert!(
+        !post.contains("zoom("),
+        "no Chief tool call in a bubble: {post:?}"
+    );
+    assert!(!post.contains("Full chat"), "no Chief log footer: {post:?}");
+    for line in post.lines() {
+        let body = line.split_once(':').map_or("", |(_, b)| b).trim();
+        assert!(!body.is_empty(), "a line with no outcome: {post:?}");
+    }
 }
 
 fn report_and_settle(h: &mut Harness) -> Arc<Spawner> {
@@ -109,6 +134,43 @@ fn report_and_settle(h: &mut Harness) -> Arc<Spawner> {
 /// As [`report_and_settle`], with the subagent's task `task` (its report
 /// follows the marker it names: REPORT-TASK or REPORT-QUESTION).
 fn report_task(h: &mut Harness, task: &str) -> Arc<Spawner> {
+    let spawner = report_unsettled(h, task);
+    h.settle_posts();
+    spawner
+}
+
+/// Steps inputs and fires due timers (a cut turn's resume) until the brain
+/// is idle with no timer due within a few seconds.
+fn settle_with_timers(h: &mut Harness) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "the brain did not settle: idle {}, timer {:?}, prompts {}, log {:?}",
+            h.brain.is_idle(),
+            h.brain
+                .next_timer()
+                .map(|t| t.saturating_duration_since(Instant::now())),
+            prompts(h).len(),
+            h.log().iter().rev().take(6).collect::<Vec<_>>()
+        );
+        if let Ok(input) = h.rx.recv_timeout(Duration::from_millis(20)) {
+            h.brain.step(input);
+            continue;
+        }
+        match h.brain.next_timer() {
+            Some(at) if at < Instant::now() + Duration::from_secs(5) => {
+                std::thread::sleep(at.saturating_duration_since(Instant::now()));
+                h.brain.on_timer();
+            }
+            _ if h.brain.is_idle() => return,
+            _ => {}
+        }
+    }
+}
+
+/// Spawns a1 on `task` and steps until its report is in the Chief log.
+fn report_unsettled(h: &mut Harness, task: &str) -> Arc<Spawner> {
     let spawner = Arc::new(Spawner::new(
         h.chat.clone(),
         h.agents.clone(),
@@ -147,7 +209,6 @@ fn report_task(h: &mut Harness, task: &str) -> Arc<Spawner> {
                 .step(Input::from(AgentEvent::SessionChanged(idle(&session))));
         }
     }
-    h.settle_posts();
     spawner
 }
 
@@ -479,6 +540,185 @@ fn a_host_posted_result_shows_in_the_chiefs_next_turn() {
     assert!(
         next.contains("host posted subagent a1's result; it is in the Chief log"),
         "the next turn is told the result was posted: {next}"
+    );
+}
+
+/// The turn that saw a report logs it, which clears the subagent's pending
+/// report: the host post that comes after that turn must still carry it.
+/// e770043b4ced read the cleared field, so every host post was an empty
+/// `[aN]` bubble with a `Full chat: zoom("aN")` footer.
+#[test]
+fn a_host_post_after_the_turn_that_saw_the_report_carries_its_text() {
+    let mut h = Harness::new(script(|_, _| None));
+    report_and_settle(&mut h);
+    h.brain.fire_outcome_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    let posts = host_posts(&h);
+    assert_eq!(posts.len(), 1, "one post: {posts:?}");
+    assert!(
+        posts[0].contains("Landed the sidebar fix on feat-cmux-next."),
+        "the report itself: {posts:?}"
+    );
+    assert_person_readable(&posts[0]);
+}
+
+/// Lawrence, 2026-12-01: the subagent's last turn died on a 429 with no text
+/// and its retries ran out; the Chief's own turn then failed on the same
+/// 429, and the host posted `[a1379] \nFull chat: zoom("a1379")`. The post
+/// says the subagent's real state instead, one line, with its title.
+#[test]
+fn an_empty_last_turn_and_a_failed_chief_turn_post_the_real_state_not_an_empty_bubble() {
+    // The subagent's turn dies on the 429 with no text; the Chief's turn
+    // fails too (a limit no retry clears, so it fails at once).
+    let mut h = Harness::new(Box::new(|_, blocks: &[Value]| {
+        let text = serde_json::to_string(blocks).unwrap_or_default();
+        let error = if text.contains("REPORT-EMPTY") && !text.contains("<open-items>") {
+            "API Error: Request rejected (429) · no non-exhausted claude accounts available"
+        } else {
+            "API Error: You've hit your weekly limit · resets Dec 2, 9am"
+        };
+        vec![
+            json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
+            json!({"dir": "mux", "kind": "turn_error", "msg": {"error": error}}),
+        ]
+    }));
+    h.brain
+        .set_upstream_resume_backoff(vec![Duration::from_millis(1)]);
+    h.brain.set_auto_resume(
+        Some(ResumePolicy {
+            max_attempts: 0,
+            ..ResumePolicy::default()
+        }),
+        None,
+    );
+    report_unsettled(
+        &mut h,
+        "Title: Pin animation polish\nREPORT-EMPTY polish the pin animation",
+    );
+    // The Chief's turn fails.
+    settle_with_timers(&mut h);
+    assert!(
+        h.owner
+            .lock()
+            .unwrap()
+            .sends()
+            .iter()
+            .any(|(_, t)| t.contains("weekly limit")),
+        "the setup must fail the Chief's turn"
+    );
+    h.brain.fire_outcome_checks_at(u64::MAX / 2);
+    settle_with_timers(&mut h);
+    let posts = host_posts(&h);
+    assert_eq!(posts.len(), 1, "the host tells it once: {posts:?}");
+    for post in posts {
+        assert_person_readable(&post);
+        assert!(post.contains("a1"), "{post:?}");
+        assert!(
+            post.contains("retries are exhausted"),
+            "its state: {post:?}"
+        );
+        assert!(post.contains("429"), "why it stopped: {post:?}");
+        assert!(post.contains("Pin animation polish"), "its title: {post:?}");
+    }
+    assert!(
+        !h.owner
+            .lock()
+            .unwrap()
+            .sends()
+            .iter()
+            .any(|(_, t)| t.trim_end().ends_with("[a1]") || t.contains("[a1] \n")),
+        "no empty report bubble"
+    );
+}
+
+/// A result a Chief post already named is not posted again by the host.
+#[test]
+fn a_result_the_chief_already_told_is_not_host_posted_again() {
+    let mut h = Harness::new(script(|_, prompt| {
+        prompt
+            .contains("[a1]")
+            .then_some("a1 landed the sidebar fix.")
+    }));
+    report_and_settle(&mut h);
+    h.brain.fire_outcome_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    assert!(host_posts(&h).is_empty(), "told once: {:?}", host_posts(&h));
+}
+
+/// The texts the owner took and shows (a refused op is not among them).
+fn shown_texts(h: &Harness) -> Vec<String> {
+    h.owner
+        .lock()
+        .unwrap()
+        .messages
+        .iter()
+        .filter_map(|m| match m.parts.first() {
+            Some(cmux_conversation::Part::Text { text, .. }) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Lawrence, 2026-12-01: "earlier message not posted (idempotency_conflict):
+/// this message's key was already used for other text" (15 times in
+/// host.log, last a1379 at 16:11). The host keyed an outcome post by the
+/// subagent alone (`host-outcome:a1379`), so the next report of the same
+/// subagent reused the key with other text and the owner refused it. Each
+/// report gets its own key: the second outcome shows.
+#[test]
+fn a_second_report_of_the_same_subagent_is_host_posted_too() {
+    let mut h = Harness::new(script(|_, _| None));
+    h.owner.lock().unwrap().ledger = Some(std::collections::BTreeMap::new());
+    let spawner = report_and_settle(&mut h);
+    h.brain.fire_outcome_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    assert!(
+        shown_texts(&h)
+            .iter()
+            .any(|t| t.contains("Landed the sidebar fix")),
+        "the first outcome shows: {:?}",
+        shown_texts(&h)
+    );
+
+    let worker = std::thread::spawn(move || spawner.tell("a1", "REPORT-AGAIN land the follow-up"));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut idle_sent = false;
+    while h
+        .log()
+        .iter()
+        .filter(|(_, t)| t.starts_with("[a1] "))
+        .count()
+        < 2
+    {
+        assert!(Instant::now() < deadline, "no second report: {:?}", h.log());
+        if let Ok(input) = h.rx.recv_timeout(Duration::from_millis(20)) {
+            h.brain.step(input);
+            continue;
+        }
+        if !idle_sent
+            && worker.is_finished()
+            && let Some(session) = sub_session(&h)
+        {
+            idle_sent = true;
+            h.brain
+                .step(Input::from(AgentEvent::SessionChanged(idle(&session))));
+        }
+    }
+    h.settle_posts();
+    assert_eq!(h.brain.untold_outcomes(), vec!["a1".to_owned()]);
+    h.brain.fire_outcome_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    let shown = shown_texts(&h);
+    assert!(
+        shown.iter().any(|t| t.contains("Landed the follow-up")),
+        "the second outcome shows, not refused as a reused key: {shown:?}"
+    );
+    assert!(
+        !h.log()
+            .iter()
+            .any(|(_, t)| t.contains("idempotency_conflict")),
+        "no refusal: {:?}",
+        h.log()
     );
 }
 

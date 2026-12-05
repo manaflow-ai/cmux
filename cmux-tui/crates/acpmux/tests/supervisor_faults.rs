@@ -585,10 +585,7 @@ fn update_handoff_the_daemon_waits_for_the_relaunched_app_and_follows_it() {
     let stopped = exits_within(&mut daemon.child, Duration::from_secs(15));
     assert!(stopped.is_some(), "the daemon did not follow the relaunched app");
     let log = fs::read_to_string(dir.join("daemon.log")).unwrap_or_default();
-    eprintln!(
-        "update-handoff: stop line: {:?}",
-        log.lines().filter(|l| l.contains("its app quit")).last()
-    );
+    eprintln!("update-handoff: stop line: {:?}", log.lines().rfind(|l| l.contains("its app quit")));
 }
 
 /// Without a marker an owner's exit is a quit: the daemon of idle chats stops 2 s after (the
@@ -694,4 +691,28 @@ fn update_handoff_a_swapped_daemon_follows_the_relaunched_app() {
         assert!(Instant::now() < deadline, "the swapped daemon did not follow the relaunched app");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// `supervisor.ownerApp` names the app launch the daemon follows (`ACPMUX_OWNER_APP_PID`), and is
+/// null for a daemon no app started. Another launch of the same app reads it to leave a newer
+/// launch's daemon alone (`AcpmuxPersonKey.swift`): two DEV launches that each handed the other's
+/// daemon off restarted it 267 times in 7 minutes (2026-12-01, try5).
+#[test]
+fn the_status_names_the_app_launch_the_daemon_follows() {
+    let dir = scratch("ownerapp");
+    let _shutdown = Shutdown(&dir);
+    let mut app = fake_app(None);
+    let pid = app.id().to_string();
+    let daemon = spawn_daemon(daemon_env::bin(), &dir, &[("ACPMUX_OWNER_APP_PID", pid.as_str())]);
+    daemon.ready(Duration::from_secs(60));
+    let owner = status(&dir).expect("the daemon answers")["supervisor"]["ownerApp"].clone();
+    end_child(&mut app);
+    assert_eq!(owner, json!({"pid": app.id(), "gone": false}), "the owner app is named");
+
+    let other = scratch("noowner");
+    let _other = Shutdown(&other);
+    let alone = spawn_daemon(daemon_env::bin(), &other, &[]);
+    alone.ready(Duration::from_secs(60));
+    let none = status(&other).expect("the daemon answers")["supervisor"].clone();
+    assert!(none["ownerApp"].is_null(), "a daemon no app started names none: {none}");
 }

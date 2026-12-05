@@ -1,7 +1,8 @@
 // l10n-allow-file: test fixture prompts and agent answers, not shipped UI.
 // The agent's own wrap-up call (acpmux's `wrap_up` tool, conversation/wrapUp.ts) draws as the
-// next-step box at the end of the turn: the recap, and the question with its answers when the turn
-// leaves a decision; the call's own row goes. Leo, 2026-11-03, watching Claude Code Desktop: "yo
+// next-step box at the end of the turn when the turn leaves a decision: the question with its
+// answers. The recap is not drawn (the agent writes it in its answer): a recap alone is a card with
+// no question, which draws nothing but still takes back an earlier question. The call's row goes. Leo, 2026-11-03, watching Claude Code Desktop: "yo
 // wtf i want this kind of feature in cmux-next too".
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
@@ -12,6 +13,7 @@ import { NEXT_STEP, turnView } from "../src/agent-session/acpmux/conversation/tu
 import { NextStepCard } from "../src/agent-session/acpmux/conversation/NextStepCard";
 import { execWrapUp, isWrapUp, shownQuestion, wrapUpAsk } from "../src/agent-session/acpmux/conversation/wrapUp";
 import { answerPrompt, pickedAnswer } from "../src/agent-session/acpmux/conversation/nextStepAsk";
+import { nextStepCardHeight } from "../src/agent-session/acpmux/permissions/cardHeight";
 
 const RECAP = "The grid reserves a 4:5 box while images load, so it no longer shifts. All 14 tests pass.";
 const call = (input: Record<string, unknown>, title = "mcp__acpmux__wrap_up", status = "completed") =>
@@ -30,11 +32,11 @@ const hasWrapUpRow = (rows: readonly AcpmuxRow[]) =>
   rows.some((row) => row.kind === "activity" && row.items?.some((item) => isWrapUp(item.tool)));
 
 describe("wrapUpAsk", () => {
-  test("reads the recap, the question and its answers under every name a harness gives the tool", () => {
+  test("reads the question and its answers under every name a harness gives the tool, not the recap", () => {
     const input = { recap: RECAP, ask: "Should I open a PR for this?", actions: ["Yes, open PR", "Not now"] };
     for (const title of ["mcp__acpmux__wrap_up", "mcp__cmux__acpmux_wrap_up"]) {
       const ask = wrapUpAsk(call(input, title).tool!);
-      expect(ask?.recap).toBe(RECAP);
+      expect(ask && "recap" in ask).toBe(false);
       expect(ask?.question).toBe("Should I open a PR for this?");
       expect(ask?.options.map((option) => option.label)).toEqual(["Yes, open PR", "Not now"]);
     }
@@ -42,17 +44,15 @@ describe("wrapUpAsk", () => {
     const codex = tool("acpmux.wrap_up", "other", "completed", {
       inputSummary: JSON.stringify({ server: "acpmux", tool: "wrap_up", arguments: input }),
     });
-    expect(wrapUpAsk(codex.tool!)?.recap).toBe(RECAP);
+    expect(wrapUpAsk(codex.tool!)?.question).toBe("Should I open a PR for this?");
   });
 
-  test("a question with no answers gets Yes and Not now; no question gets no buttons", () => {
+  test("a question with no answers gets Yes and Not now; a recap alone is a card with no question", () => {
     expect(wrapUpAsk(call({ recap: RECAP, ask: "Fix the cart too?" }).tool!)?.options.map((o) => o.key)).toEqual([
       "recap.yes",
       "recap.notNow",
     ]);
-    const alone = wrapUpAsk(call({ recap: RECAP }).tool!);
-    expect(alone?.question).toBe("");
-    expect(alone?.options).toEqual([]);
+    expect(wrapUpAsk(call({ recap: RECAP }).tool!)).toEqual({ tag: "wrap_up", question: "", options: [], rest: "" });
   });
 
   // Leo, 2026-11-19, on a pinned "[trust] Trust ~/fun/cmux for the new sub-session?": "odd looking".
@@ -99,7 +99,7 @@ describe("a wrap-up in the transcript", () => {
   test("draws the box under the answer, waiting, and drops the call's row", () => {
     const drawn = turnView(turn(input), new Set());
     const [card] = nextSteps(drawn);
-    expect(card?.nextStep?.ask.recap).toBe(RECAP);
+    expect(card?.nextStep?.ask.question).toBe("Should I open a PR for this?");
     expect(card?.nextStep?.answer).toBeUndefined();
     expect(hasWrapUpRow(drawn)).toBe(false);
     const kinds = drawn.map((row) => row.kind);
@@ -107,26 +107,55 @@ describe("a wrap-up in the transcript", () => {
     expect(drawn.find((row) => row.kind === "assistant")?.text).toBe("Done.");
   });
 
-  test("a click's prompt folds it to the answer, the recap kept", () => {
+  test("a click's prompt folds it to the answer", () => {
     const drawn = turnView([...turn(input), user("Yes, open PR", 1)], new Set());
-    expect(nextSteps(drawn)[0]?.nextStep).toMatchObject({ answer: "Yes, open PR", ask: { recap: RECAP } });
+    expect(nextSteps(drawn)[0]?.nextStep).toMatchObject({
+      answer: "Yes, open PR",
+      ask: { question: "Should I open a PR for this?" },
+    });
   });
 
-  test("a recap alone draws in every turn, with no answer to wait for", () => {
-    const drawn = turnView([...turn({ recap: RECAP }), user("thanks", 1)], new Set());
-    expect(nextSteps(drawn)[0]?.nextStep?.ask.recap).toBe(RECAP);
-    expect(nextSteps(drawn)[0]?.nextStep?.answer).toBeUndefined();
+  test("a recap alone draws nothing: no tool row, no text, no height", () => {
+    for (const rows of [turn({ recap: RECAP }), [...turn({ recap: RECAP }), user("thanks", 1)]]) {
+      const drawn = turnView(rows, new Set());
+      expect(hasWrapUpRow(drawn)).toBe(false);
+      expect(drawn.find((row) => row.kind === "assistant")?.text).toBe("Done.");
+      const steps = nextSteps(drawn);
+      expect(steps.map((row) => row.nextStep?.ask.question)).toEqual([""]);
+      expect(renderToStaticMarkup(createElement(NextStepCard, { ask: steps[0]!.nextStep!.ask }))).toBe("");
+      expect(nextStepCardHeight(steps[0]!.nextStep!.ask, 640)).toBe(0);
+      expect(JSON.stringify(drawn)).not.toContain(RECAP);
+    }
+  });
+
+  test("a recap alone after a question in the same turn takes the question back", () => {
+    const rows = turn(input);
+    rows.splice(3, 0, activity([call({ recap: RECAP })], 5));
+    const steps = nextSteps(turnView(rows, new Set()));
+    expect(steps.map((row) => row.nextStep?.ask.question)).toEqual([""]);
+  });
+
+  test("a later turn's recap alone settles an older card the person moved past", () => {
+    const rows = [
+      ...turn(input),
+      user("I opened it myself", 3),
+      assistant("Noted.", 2),
+      activity([call({ recap: RECAP })], 2),
+      summary(2, { status: "completed" }),
+    ] as AcpmuxRow[];
+    const [older] = nextSteps(turnView(rows, new Set()));
+    expect(older?.nextStep?.ask.question).toBe("Should I open a PR for this?");
+    expect(older?.nextStep?.superseded).toBe(true);
   });
 
   // Leo, 2026-11-06: another agent's message answers nothing; the question stays the person's.
-  test("another agent's notice after it keeps the recap and the question", () => {
+  test("another agent's notice after it keeps the question", () => {
     const drawn = turnView(
       [...turn(input), user("Report from a helper", 1, { incoming: { kind: "notice", text: "Done" } })],
       new Set(),
     );
     const step = nextSteps(drawn)[0]?.nextStep;
-    expect(step?.ask.recap).toBe(RECAP);
-    expect(step?.ask.question).not.toBe("");
+    expect(step?.ask.question).toBe("Should I open a PR for this?");
     expect(step?.answer).toBeUndefined();
   });
 
@@ -171,7 +200,7 @@ describe("a wrap-up from a code-mode script", () => {
 
   test("reads the card from the call_log and drops a script that only wrapped up", () => {
     const only = exec([wrapped]);
-    expect(wrapUpAsk(only.tool!)?.recap).toBe(RECAP);
+    expect(wrapUpAsk(only.tool!)?.question).toBe("Should I open a PR for this?");
     expect(execWrapUp(only.tool)?.only).toBe(true);
     const drawn = turnView(
       [
@@ -226,22 +255,25 @@ describe("a wrap-up from a code-mode script", () => {
   });
 });
 
-describe("NextStepCard with a recap", () => {
-  test("waiting: the recap, the question and the answers", () => {
+describe("NextStepCard for a wrap-up", () => {
+  test("waiting: the question and the answers, no recap", () => {
     const ask = wrapUpAsk(call(input()).tool!)!;
     const html = renderToStaticMarkup(
       createElement(NextStepCard, { ask, onAnswer: async () => undefined, registerKey: () => () => undefined }),
     );
-    expect(html).toContain("acpmux-next-step__recap");
-    expect(html.indexOf("acpmux-next-step__recap")).toBeLessThan(html.indexOf("acpmux-next-step__question"));
+    expect(html).not.toContain(RECAP);
+    expect(html).toContain("acpmux-next-step__question");
     expect(html.match(/acpmux-next-step__answer\b/g)).toHaveLength(2);
   });
 
-  test("a recap alone: the box with its text and no buttons", () => {
-    const ask = wrapUpAsk(call({ recap: RECAP }).tool!)!;
-    const html = renderToStaticMarkup(createElement(NextStepCard, { ask, onAnswer: async () => undefined }));
-    expect(html).toContain("acpmux-next-step--recap");
-    expect(html).not.toContain("<button");
+  test("an ask with no question draws nothing", () => {
+    const html = renderToStaticMarkup(
+      createElement(NextStepCard, {
+        ask: { tag: "wrap_up", question: "", options: [], rest: "" },
+        onAnswer: async () => undefined,
+      }),
+    );
+    expect(html).toBe("");
   });
 });
 

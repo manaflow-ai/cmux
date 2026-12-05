@@ -15,9 +15,22 @@ export ORIGIN_NET_SLEEP_S=0
 # A stand-in git: ls-remote fails (exit 128, as an unreachable host does) until $TMP/answer-after
 # calls, then prints the refs in $TMP/refs (none: an empty answer, exit 0).
 mkdir -p "$TMP/bin"
+# With $TMP/proxy set, git reports that proxy for github.com; with $TMP/proxy-dead too, every try
+# through it fails and a try without it (http.proxy set empty) answers.
 cat > "$TMP/bin/git" <<EOF
 #!/usr/bin/env bash
+if [[ \$1 == config ]]; then [[ -s "$TMP/proxy" ]] && cat "$TMP/proxy" && exit 0; exit 1; fi
 n=\$(( \$(cat "$TMP/calls" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$TMP/calls"
+direct=0
+for ((i = 0; i < \${GIT_CONFIG_COUNT:-0}; i++)); do
+  k=GIT_CONFIG_KEY_\$i v=GIT_CONFIG_VALUE_\$i
+  [[ \${!k} == http.proxy && -z \${!v} ]] && direct=1
+done
+echo "\$direct" >> "$TMP/routes"
+if [[ -e "$TMP/proxy-dead" ]] && (( ! direct )); then
+  echo "fatal: unable to access 'https://github.com/manaflow-ai/cmux/': Proxy CONNECT aborted" >&2
+  exit 128
+fi
 if (( n <= \$(cat "$TMP/answer-after") )); then
   echo "fatal: unable to access 'https://github.com/manaflow-ai/cmux/': Failed to connect to github.com port 443" >&2
   exit 128
@@ -26,7 +39,7 @@ cat "$TMP/refs" 2>/dev/null || true
 EOF
 chmod +x "$TMP/bin/git"
 run() { # <failures before an answer> <refs or ""> -> sets out, err, status, calls
-  rm -f "$TMP/calls"; echo "$1" > "$TMP/answer-after"; printf '%s' "$2" > "$TMP/refs"
+  rm -f "$TMP/calls" "$TMP/routes"; echo "$1" > "$TMP/answer-after"; printf '%s' "$2" > "$TMP/refs"
   status=0
   out="$(PATH="$TMP/bin:$PATH" remote_refs "$TMP" origin refs/tags/x 2> "$TMP/err")" || status=$?
   err="$(cat "$TMP/err")"; calls="$(cat "$TMP/calls")"
@@ -40,7 +53,7 @@ run 0 "$tag"
 # The remote does not answer twice, then does: the tag is found, nothing is missing.
 run 2 "$tag"
 [[ $status == 0 && $out == "$tag" && $calls == 3 ]] || fail "answered on try 3: status=$status calls=$calls out=$out"
-grep -q "try 1 of 4" <<<"$err" || fail "a retry names its try: $err"
+grep -q "try 1 of 4" < <(printf '%s\n' "$err") || fail "a retry names its try: $err"
 
 # The remote answers that it has no such tag: success with no lines (the caller says it is missing).
 run 0 ""
@@ -49,7 +62,49 @@ run 0 ""
 # The remote never answers: a failure that names the network, never an empty answer.
 run 9 "$tag"
 [[ $status == 128 && -z $out && $calls == 4 ]] || fail "never answered: status=$status calls=$calls out=$out"
-grep -q "the remote did not answer" <<<"$err" || fail "names the network: $err"
+grep -q "the remote did not answer" < <(printf '%s\n' "$err") || fail "names the network: $err"
+[[ $(tr -d '\n' < "$TMP/routes") == 0000 ]] || fail "no proxy configured: every try is the plain one: $(cat "$TMP/routes")"
+
+# Run 47442234064: the runner's loopback proxy stopped answering while github.com answered direct.
+# The second try goes without the proxy and answers.
+echo "http://127.0.0.1:18440" > "$TMP/proxy"; touch "$TMP/proxy-dead"
+run 0 "$tag"
+[[ $status == 0 && $out == "$tag" && $calls == 2 ]] || fail "dead proxy: status=$status calls=$calls out=$out err=$err"
+grep -q "without the proxy http://127.0.0.1:18440" < <(printf '%s\n' "$err") || fail "names the skipped proxy: $err"
+# A caller's own GIT_CONFIG_* stays in force on the direct try.
+rm -f "$TMP/calls" "$TMP/routes"; status=0
+out="$(PATH="$TMP/bin:$PATH" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.askPass GIT_CONFIG_VALUE_0=true remote_refs "$TMP" origin refs/tags/x 2> "$TMP/err")" || status=$?
+[[ $status == 0 && $out == "$tag" ]] || fail "caller config: status=$status err=$(cat "$TMP/err")"
+# The direct route is down too: tries alternate, proxy then direct, and the failure names the network.
+rm -f "$TMP/proxy-dead"
+run 9 "$tag"
+[[ $status == 128 && $calls == 4 && $(tr -d '\n' < "$TMP/routes") == 0101 ]] || fail "both down: status=$status routes=$(cat "$TMP/routes")"
+# A proxy that answers after one failure is kept for the third try.
+run 2 "$tag"
+[[ $status == 0 && $calls == 3 && $(tr -d '\n' < "$TMP/routes") == 010 ]] || fail "third try proxied: routes=$(cat "$TMP/routes")"
+rm -f "$TMP/proxy"
+
+# origin_tag keeps a yes: the second read of the same tag at the same commit asks no remote, a
+# missing tag is 1 and kept nowhere, no answer is 2, and a stamp for another commit asks again.
+rev=044877560be6ead1d76a464add312bef886d2024
+tag_run() { # <failures before an answer> <refs> <rev> -> status, calls
+  rm -f "$TMP/calls"; echo "$1" > "$TMP/answer-after"; printf '%s' "$2" > "$TMP/refs"
+  status=0
+  PATH="$TMP/bin:$PATH" origin_tag "$TMP" cmux-rbh-src-044877560be "$3" "$TMP/stamps" 2> "$TMP/err" || status=$?
+  calls="$(cat "$TMP/calls" 2>/dev/null || echo 0)"
+}
+tag_run 0 "" "$rev"
+[[ $status == 1 && $calls == 1 && ! -e $TMP/stamps/cmux-rbh-src-044877560be ]] || fail "missing tag: status=$status calls=$calls"
+tag_run 9 "$tag" "$rev"
+[[ $status == 2 && $calls == 4 ]] || fail "no answer: status=$status calls=$calls"
+tag_run 0 "$tag" "$rev"
+[[ $status == 0 && $calls == 1 ]] || fail "first yes: status=$status calls=$calls"
+tag_run 9 "$tag" "$rev"
+[[ $status == 0 && $calls == 0 ]] || fail "a kept yes reads no network: status=$status calls=$calls"
+tag_run 0 "$tag" "${rev/0/1}"
+[[ $status == 1 && $calls == 1 ]] || fail "a yes for another commit is no yes: status=$status calls=$calls"
+tag_run 0 "$tag" ""
+[[ $status == 0 && $calls == 1 ]] || fail "any commit: status=$status calls=$calls"
 
 # The notices script reads origin only through these helpers.
 notices="$ROOT/scripts/cmux-next/generate-third-party-notices.sh"
@@ -79,7 +134,7 @@ out=$(rbh_fetch_source "$r/full" "$r/a.git" "$old" "file://$r/gone" 2>&1) || fai
 [[ $(git -C "$r/a.git" rev-parse FETCH_HEAD) == "$old" && $(git -C "$r/a.git" rev-parse FETCH_HEAD:cmux-tui/crates/host/lib.rs) ]] || fail "in checkout: FETCH_HEAD"
 # Newer than the checkout: fetched beside it; the big unchanged file stays lent, not sent.
 out=$(rbh_fetch_source "$r/full" "$r/b.git" "$new" "file://$r/remote" 2>&1) || fail "beside: $out"
-grep -q "beside this checkout's objects" <<<"$out" || fail "beside: $out"
+grep -q "beside this checkout's objects" < <(printf '%s\n' "$out") || fail "beside: $out"
 [[ $(git -C "$r/b.git" rev-parse FETCH_HEAD) == "$new" ]] || fail "beside: FETCH_HEAD"
 git -C "$r/b.git" archive FETCH_HEAD cmux-tui/Cargo.toml cmux-tui/crates | tar -t | grep -q crates/host/lib.rs || fail "beside: archive"
 mv "$(git -C "$r/b.git" rev-parse --path-format=absolute --git-path objects/info/alternates)" "$r/alternates.off"
@@ -92,7 +147,7 @@ out=$(rbh_fetch_source "$r/shallow" "$r/c.git" "$third" "file://$r/remote" 2>&1)
 [[ ! -s "$(git -C "$r/c.git" rev-parse --path-format=absolute --git-path objects/info/alternates)" && $(git -C "$r/c.git" rev-parse FETCH_HEAD) == "$third" ]] || fail "shallow: lone fetch"
 # A failed lent fetch falls back to the lone fetch (here it fails too, and says so).
 out=$(ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/full" "$r/d.git" "$third" "file://$r/gone" 2>&1) && fail "gone remote succeeded"
-grep -q "fetching it alone" <<<"$out" || fail "fallback: $out"
+grep -q "fetching it alone" < <(printf '%s\n' "$out") || fail "fallback: $out"
 
 # No script reads a remote and swallows its failure (code, not a comment that names the pattern).
 swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -nE '^[^#]*ls-remote[^#]*(\|\| *true|2> */dev/null *\|)') || true)"

@@ -26,10 +26,10 @@ stand_down() {
 var() {
   local out delay
   local -a backoff
-  read -r -a backoff <<< "${WRITER_READ_BACKOFF_SECONDS:-5 15 30}"
+  read -r -a backoff < <(printf '%s\n' "${WRITER_READ_BACKOFF_SECONDS:-5 15 30}")
   for delay in "${backoff[@]}" ""; do
     if out="$(GH_TOKEN="$WRITER_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/variables/$1" --jq .value 2>"$RUNNER_TEMP/var.err")"; then
-      tr -d '[:space:]' <<<"$out"; return 0
+      tr -d '[:space:]' < <(printf '%s\n' "$out"); return 0
     fi
     if grep -q "HTTP 404" "$RUNNER_TEMP/var.err"; then return 3; fi
     # A transient network error (a TLS handshake timeout on run 46222275131, 2026-11-29, refused a good build and

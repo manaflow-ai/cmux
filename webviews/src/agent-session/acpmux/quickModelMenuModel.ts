@@ -9,6 +9,7 @@ import type { ChatAccountList, ChatAccounts } from "./chatAccounts";
 import { type Choice } from "./composerPickerModel";
 import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSettings";
 import { harnessIcon } from "../shared/harnessIcons";
+import { newestFirst } from "./modelRank";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
 
 /// What the model button's menu lists (Leo 2026-10-20: every composer's one model control): the
@@ -154,6 +155,9 @@ export type QuickModel = {
   /// Where a search lists the row's family: 0 (unset) its harness is set up here, 1 a pick sets it
   /// up first (installs or signs it in), 2 that harness lists the feed's models until it runs.
   rank?: number;
+  /// A search row's match strength (modelRank.ts `matchStrength`, 0 strongest): a family's
+  /// matches list stronger ones first, then each line's higher versions.
+  match?: number;
   /// Why a pick sets the row's harness up first ("Not installed", "Signed out"): its search
   /// heading says so.
   setupNote?: string;
@@ -196,6 +200,10 @@ export type QuickFamily = {
   /// The Claude Connect row that leads the tab (ClaudeConnectRow.tsx), while no Claude connection
   /// serves Cloud.
   connect?: ClaudeConnectRowProps;
+  /// The level a new chat of this harness starts on (`_acpmux/harnesses` `start.effort`: the one
+  /// picked last on it, else the catalog's): a pick of its model from another harness lands it,
+  /// never the other harness's level (cmux#74125).
+  startEffort?: string;
   /// A distinctly named launch configuration; choosing it changes the harness.
   launch?: boolean;
   /// The harness's probe failed (its catalog entry is unavailable): its catalog rows are stale, so
@@ -224,24 +232,17 @@ export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | 
   return tabOfAgent(family.id) ?? brand ?? family.id;
 };
 
-/// Harnesses that run another brand's models as a route of that brand's tab: Antigravity is
-/// Google's agent for Gemini models, so it is a route of the Gemini tab beside Gemini CLI, never a
-/// second tab (Lucas 2026-11-25: "we should probably just have the gemini symbol"). Keyed by the
-/// harness's agent (`agy`, `antigravity`, `antigravity-acp`), not its mark: both draw Gemini's.
+/// Harnesses that share another brand's rail tab: Antigravity is a route of the Gemini tab beside
+/// Gemini CLI, never a second tab (Lucas 2026-11-25: "we should probably just have the gemini
+/// symbol"). Keyed by the harness's agent (`agy`, `antigravity`, `antigravity-acp`), not its mark:
+/// both draw Gemini's. Each route still lists every model its harness reports (including Claude
+/// and GPT-OSS models offered by `agy`).
 const TAB_OF_AGENT: Readonly<Record<string, string>> = { antigravity: "gemini", agy: "gemini" };
 
 const tabOfAgent = (id: string | undefined) => {
   const agent = agentKey(id);
   return agent && Object.hasOwn(TAB_OF_AGENT, agent) ? TAB_OF_AGENT[agent] : undefined;
 };
-
-/// The brand whose tab the harness `id` is a route of, when that is another product's
-/// (Antigravity: Gemini). Its menu then lists only that brand's models there: agy also serves
-/// Claude Opus and Sonnet and GPT-OSS, which are no Gemini models (Lucas 2026-11-25: "no bleeding
-/// through other harnesses").
-export function hostTabBrand(id: string | undefined): string | undefined {
-  return tabOfAgent(id);
-}
 
 /// One tab of the symbols row: a model family and its routes (transports, logins, launch setups),
 /// never a tab per route.
@@ -328,11 +329,8 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   // catalog models are still listed), a working Antigravity route takes precedence unless the
   // current chat is already running on Gemini CLI.
   const hasWorkingAntigravity =
-    tab.key === GEMINI_TAB &&
-    tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
-  const preferredRoutes = hasWorkingAntigravity
-    ? tab.routes.filter((route) => route.id !== "gemini")
-    : tab.routes;
+    tab.key === GEMINI_TAB && tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
+  const preferredRoutes = hasWorkingAntigravity ? tab.routes.filter((route) => route.id !== "gemini") : tab.routes;
   // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
   // Claude Code route the person ran before, not the tab's first), while that route still lists models.
   const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
@@ -348,9 +346,10 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   );
 }
 
-/// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled,
-/// unavailable, and signed-out sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity
-/// is available in the same tab.
+/// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled and
+/// unavailable sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity is available in
+/// the same tab. Installed signed-out sibling routes stay visible so the person can switch to or
+/// sign in to them from the account card.
 export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
   if (!tab || tab.routes.length <= 1) return [];
   const hasWorkingAntigravity =
@@ -364,7 +363,6 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
       !route.notInstalled &&
       !route.setUp &&
       !route.unavailable &&
-      !route.logIn &&
       !(hasWorkingAntigravity && route.id === "gemini"),
   );
 }
@@ -452,7 +450,15 @@ export function searchGroups(
     .filter((group) => group.rows.length > 0)
     .map(({ id, name, rows }) => {
       const note = rows.find((row) => row.setupNote)?.setupNote;
-      return { id, name, ...(note ? { note } : {}), rows };
+      // A tab's routes' matches merged: ordered as one harness's are (modelRank.ts).
+      const ordered = [
+        ...newestFirst(
+          rows,
+          (row) => row.name,
+          (row) => row.match ?? 0,
+        ),
+      ];
+      return { id, name, ...(note ? { note } : {}), rows: ordered };
     })
     .map((group, index) => ({ group, index, rank: rank(group) }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
@@ -524,8 +530,15 @@ export function useAccountList(open: boolean, account: QuickMenu["account"]) {
           }
         : old,
     );
+    // The account picked last on a harness is the one its next chat starts on (cmux#74125: a New
+    // Tab, a switch back from another harness, a relaunch): acpmux's family binding, once this chat
+    // moved. Back on the default needs no binding.
+    const family = list?.family;
     accounts.set(sessionId, routeId).then(
-      () => pickFor.current === forSession && setSwitchFailed(false),
+      () => {
+        if (routeId && family) void accounts.setDefault?.(family, routeId).catch(() => undefined);
+        if (pickFor.current === forSession) setSwitchFailed(false);
+      },
       () => {
         if (pickFor.current !== forSession) return;
         setSwitchFailed(true);

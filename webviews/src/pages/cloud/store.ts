@@ -534,6 +534,15 @@ export class CloudStore {
     return this.account.checkout();
   }
 
+  /**
+   * "See plans" with a plan: the host confirms, then opens that plan's checkout (`cloud.billing.checkout {plan}`),
+   * which the platform answers with cmux.com's classic checkout (`/api/billing/checkout?plan=next_*`) when
+   * CLOUD_BILLING_CLASSIC_CHECKOUT is on. Payments not open (`cloud.billing.off`) turn "See plans" back into the link.
+   */
+  checkoutPlan(plan: string): Promise<void> {
+    return this.account.checkout(plan);
+  }
+
   /** Manage Billing beside the payment notice. */
   manageBilling(): Promise<void> {
     return this.account.manageBilling();

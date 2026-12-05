@@ -847,7 +847,7 @@ terminal <selector> send --text <message|-> [--wait idle|prompt|none] [--pattern
 terminal <selector> run [--pattern <regex>] [--timeout <d>] [--force] -- <command...>
 terminal <selector> state read
 terminal <selector> history read|clear
-terminal <selector> output read [--after <offset>] [--max-bytes <n>]
+terminal <selector> output read [--after <offset>|end] [--max-bytes <n>]
 terminal <selector> process show|wait
 terminal <selector> viewport scroll
 
@@ -974,10 +974,16 @@ builds serve both, so a probe can check a Nightly's banners from outside the app
 
 `terminal <selector> output read` returns a bounded plain-text window of the
 terminal's journaled output stream: `{text, start_offset, next_offset,
-complete}`. Offsets are `terminal.output` stream byte offsets; pass a previous
-`next_offset` as `--after` to resume exactly, and omit it to read from the
-earliest still-retained byte. `complete` is false when `--max-bytes` (default
-262144, maximum 4194304) truncated the window. The command works on live
+end_offset, complete}`. Offsets are `terminal.output` stream byte offsets; pass a previous
+`next_offset` as `--after` to resume exactly, `--after end` to read only output
+printed from now on, and omit it to read from the
+earliest still-retained byte (offset 0 when the whole stream is kept, near the
+end when only the in-memory tail is). `complete` means nothing more to read
+now, never that the terminal ended: it is false when `--max-bytes` (default
+262144, maximum 4194304, larger is refused as usage.invalid) or the
+projection's history budget cut the window (a shorter page; go on from
+`next_offset`), or when `gap` is true (a host reconnect lost earlier bytes).
+`next_offset` equal to `end_offset` is caught up. The command works on live
 terminals and on exited ones under both exit policies; after exit, reads
 before the durable exit snapshot's coverage answer with the snapshot's screen
 projection (`start_offset` 0), so the read never needs unbounded record

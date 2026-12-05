@@ -1627,8 +1627,9 @@ def cargo_signatures(lines: list[str]) -> dict[str, list[str]]:
     every run; run 43865211609's attempts), so an exact message would never match the same assertion failing again,
     while the site names the assertion as Swift's issue line does. The thread's name and id are dropped for the same
     reason. A test whose output names no panic (a process exit, a harness timeout) has none, so no quarantine can
-    excuse it."""
-    found: dict[str, list[str]] = {}
+    excuse it. Each test's sites are an ordered set (a dict): a test's output is the PR's, and a list's membership test
+    over a test that prints a panic site per line was quadratic in its log (PrLogReadersScale)."""
+    found: dict[str, dict[str, None]] = {}
     name = None
     for text in lines:
         if match := CARGO_OUTPUT.match(text):
@@ -1636,10 +1637,8 @@ def cargo_signatures(lines: list[str]) -> dict[str, list[str]]:
         elif text == "failures:" or text.startswith("test result: "):
             name = None
         elif name is not None and (match := CARGO_PANIC.match(text)):
-            site = f"panicked at {match.group(1)}"
-            if site not in found.setdefault(name, []):
-                found[name].append(site)
-    return found
+            found.setdefault(name, {})[f"panicked at {match.group(1)}"] = None
+    return {name: list(sites) for name, sites in found.items()}
 
 TAP_STATE_URL = "https://raw.githubusercontent.com/manaflow-ai/cmux/ci-test-health/tap-tests.json"
 TAP_MIN_OBSERVATIONS = 8

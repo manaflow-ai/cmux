@@ -64,6 +64,10 @@ FLAG_DEFINITION = re.compile(r"\badd_argument\(")
 # Scripts whose depth-limited fetches target a repository the script created
 # itself (git init into a temp or cache directory), never the caller's clone.
 OWN_REPOSITORY = {
+    "scripts/ci/cmux-next-steps/dev-daily-place-place-the-dev-compile-on-the-nearest-cache.sh":
+        "fetches only into $GAP_REPO, the `git init --bare` repository it just made",
+    "scripts/ci/cmux-next-steps/dev-landing-place-place-the-compile.sh":
+        "fetches only into $GAP_REPO, the `git init --bare` repository it just made",
     "scripts/ios-live/host.sh": "fetches only into $base_root/hostsh.git, the `git init --bare` repository ios-live's host_boot made",
     "scripts/measure/warm-tree.sh": "fetches into its own `git init --bare` scratch repository ($gitsrc)",
     "scripts/cmux-next/media/whats-new-clips.py": "pr_media_git_files fetches pr-media into its own `git init --bare` "
@@ -120,6 +124,8 @@ OWN_REPOSITORY = {
 TESTS_NOT_IN_THE_CHECKOUT = {
     "tests/test_ci_test_execution_registry.py": "the depth fetch is workflow text it asserts on, never run",
     "tests/test_cmux_next_fast_gates.py": "its depth fetches and clones run in its own fixture repositories",
+    "tests/test_fetch_no_recurse_submodules.py":
+        "the depth fetch is an ALLOWED key, a workflow line's text it matches, never run (#73166)",
 }
 # Git run in the repository root: `-C ROOT`, `cwd=ROOT`, `-C "$ROOT"` and the like.
 IN_ROOT = re.compile(r"""-C["']?,?\s*(str\()?\s*["']?\$?\{?(ROOT|REPO_ROOT|repo_root)\b|cwd=(str\()?(ROOT|REPO_ROOT)\b""")

@@ -40,7 +40,8 @@ fn repo() -> PathBuf {
 /// - `removal/<id>`: an action this crate removed that the exports still have; both leave its
 ///   row out of the exports' side.
 /// - `bindings/<list>`: binding fields of `key_binding_defaults.<list>` this crate changed, one JSON
-///   pointer into the list per line (`/2/when_text`); the dump keeps the old value of each.
+///   pointer into the list per line (`/2/when_text`), or `/` for the whole list when rows were
+///   added or removed; the dump keeps the old value of each.
 ///
 /// Text after a `#` is a note (which pull request, why). Only `fields/` reads its lines; the
 /// other files may be empty. Each marker fails once the export has what it waits for, naming the
@@ -239,7 +240,7 @@ fn awaiting_field_repin(rust: &mut Value, swift: &Value) {
 
 /// Binding fields of a `key_binding_defaults` list that this crate changed and the pinned app FFI
 /// does not have yet, as JSON pointers into the list, one per line of
-/// `awaiting-repin/bindings/<list>` (`/2/when_text`). Until the re-pin the dump keeps the old value
+/// `awaiting-repin/bindings/<list>` (`/2/when_text`; `/` is the whole list). Until the re-pin the dump keeps the old value
 /// of each; a listed field the dump already shows as this crate has it fails: the re-pin landed,
 /// so delete the marker.
 fn awaiting_bindings_repin(rust: &mut Value, swift: &Value) {
@@ -250,7 +251,11 @@ fn awaiting_bindings_repin(rust: &mut Value, swift: &Value) {
             "{path} lists no field: put one JSON pointer per line, or delete it"
         );
         for field in fields {
-            let pointer = format!("/key_binding_defaults/{list}{field}");
+            // `/` is the whole list: rows this crate added or removed.
+            let pointer = match field.as_str() {
+                "/" => format!("/key_binding_defaults/{list}"),
+                field => format!("/key_binding_defaults/{list}{field}"),
+            };
             let old = swift.pointer(&pointer).cloned().unwrap_or(Value::Null);
             let new = rust
                 .pointer_mut(&pointer)

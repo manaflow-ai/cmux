@@ -6,7 +6,7 @@
 //   Messages  text bubbles, questions, permission asks; a subagent report is one line.
 //   Normal    adds the tool rows and groups, folded.
 //   Thinking  adds the thoughts, opened.
-//   Verbose   adds every tool group opened, with its raw output.
+//   Verbose   adds every tool group opened, with its raw output, and each hook run (conversation/hookRun.ts).
 //
 // A pending question or permission ask shows at every level (messagesRows keeps them).
 //
@@ -45,6 +45,8 @@ export interface DetailParts {
   thoughts: boolean;
   thoughtsOpen: boolean;
   toolsOpen: boolean;
+  /// The hooks' runs draw (acpmux `hook_run`): what they added to the context, printed, decided.
+  hooks: boolean;
 }
 
 export function detailParts(detail: ChatDetail): DetailParts {
@@ -53,6 +55,7 @@ export function detailParts(detail: ChatDetail): DetailParts {
     thoughts: detail === "thinking" || detail === "verbose",
     thoughtsOpen: detail === "thinking" || detail === "verbose",
     toolsOpen: detail === "verbose",
+    hooks: detail === "verbose",
   };
 }
 
@@ -73,6 +76,9 @@ export function defaultDetailOf(raw: Readonly<Record<string, unknown>>): ChatDet
   if (isChatDetail(own)) return own;
   return detailFromLegacy(raw[PRESENTATION_KEY], raw[TRANSCRIPT_VIEW_KEY]) ?? "normal";
 }
+
+/// Whether a chat at this level draws its hooks' runs (`detailParts`).
+export const showsHooks = (detail: ChatDetail): boolean => detailParts(detail).hooks;
 
 /// Whether a chat at this level draws the model's thoughts (`detailParts`).
 export const showsThoughts = (detail: ChatDetail): boolean => detailParts(detail).thoughts;
