@@ -22,6 +22,13 @@ pub enum State {
 }
 
 impl State {
+    /// A failure that passes (the service did not take the key, the key or `standby.json` could not be written):
+    /// `run` tries again every 30 s while the setting is on, so the app's line says cmux keeps trying. `no_app` and
+    /// `no_standby_dir` are this build's, and no retry fixes them.
+    pub fn retries(&self) -> bool {
+        matches!(self, Self::Failed("register_failed" | "key_failed" | "write_failed"))
+    }
+
     pub fn event(&self, dir: Option<&Path>) -> Event {
         let (state, reason) = match self {
             Self::On => ("on", None),
@@ -206,7 +213,7 @@ pub async fn run(
                 let next = setup.enable(&api, devices.as_ref()).await;
                 control::emit(&next.event(setup.dir.as_deref()));
                 last_wake = setup.dir.as_deref().and_then(crate::standby::last_wake);
-                let retry = matches!(next, State::Failed("register_failed"));
+                let retry = next.retries();
                 state = Some(next);
                 if retry {
                     tokio::select! {
@@ -343,6 +350,16 @@ mod tests {
             Some(PathBuf::from("/Applications/cmux NEXT.app"))
         );
         assert_eq!(app_of(Path::new("/usr/local/bin/cmux-mobile-host")), None);
+    }
+
+    #[test]
+    fn only_failures_that_pass_are_retried() {
+        for reason in ["register_failed", "key_failed", "write_failed"] {
+            assert!(State::Failed(reason).retries(), "{reason}");
+        }
+        for state in [State::Failed("no_app"), State::Failed("no_standby_dir"), State::On, State::Off] {
+            assert!(!state.retries(), "{state:?}");
+        }
     }
 
     #[test]

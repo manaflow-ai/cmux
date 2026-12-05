@@ -7605,127 +7605,258 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't turn this on. Turn the setting off and on again to retry."
+            "value": "Not working yet. cmux keeps trying while this setting is on."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّر تشغيل هذا. أوقف الإعداد ثم شغّله مرة أخرى لإعادة المحاولة."
+            "value": "لا يعمل بعد. يواصل cmux المحاولة ما دام هذا الإعداد مفعّلًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nije moguće uključiti. Isključite i ponovo uključite postavku da pokušate ponovo."
+            "value": "Još ne radi. cmux nastavlja pokušavati dok je ova postavka uključena."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke slå dette til. Slå indstillingen fra og til igen for at prøve igen."
+            "value": "Virker ikke endnu. cmux bliver ved med at prøve, så længe denne indstilling er slået til."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Konnte nicht eingeschaltet werden. Schalte die Einstellung aus und wieder ein, um es erneut zu versuchen."
+            "value": "Funktioniert noch nicht. cmux versucht es weiter, solange diese Einstellung an ist."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudo activar. Desactiva y vuelve a activar el ajuste para reintentarlo."
+            "value": "Aún no funciona. cmux sigue intentándolo mientras este ajuste esté activado."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible d'activer cette option. Désactivez puis réactivez le réglage pour réessayer."
+            "value": "Pas encore actif. cmux continue d’essayer tant que ce réglage est activé."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile attivarlo. Disattiva e riattiva l'impostazione per riprovare."
+            "value": "Non funziona ancora. cmux continua a provare finché questa impostazione è attiva."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "オンにできませんでした。設定をオフにしてから再度オンにしてください。"
+            "value": "まだ動作していません。この設定がオンの間、cmux は試行を続けます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចបើកវាបានទេ។ បិទការកំណត់ ហើយបើកវាម្ដងទៀតដើម្បីព្យាយាមម្ដងទៀត។"
+            "value": "មិនទាន់ដំណើរការនៅឡើយ។ cmux បន្តព្យាយាម ខណៈការកំណត់នេះបើក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "켤 수 없습니다. 설정을 껐다가 다시 켜서 재시도하세요."
+            "value": "아직 작동하지 않습니다. 이 설정이 켜져 있는 동안 cmux가 계속 시도합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke slå dette på. Slå innstillingen av og på igjen for å prøve på nytt."
+            "value": "Virker ikke ennå. cmux fortsetter å prøve så lenge denne innstillingen er på."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się włączyć. Wyłącz i ponownie włącz ustawienie, aby spróbować ponownie."
+            "value": "Jeszcze nie działa. cmux próbuje dalej, dopóki to ustawienie jest włączone."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível ativar. Desative e ative o ajuste de novo para tentar outra vez."
+            "value": "Ainda não está funcionando. O cmux continua tentando enquanto este ajuste estiver ativado."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось включить. Выключите и снова включите настройку, чтобы повторить попытку."
+            "value": "Пока не работает. cmux продолжает попытки, пока этот параметр включён."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เปิดไม่ได้ ปิดการตั้งค่าแล้วเปิดใหม่เพื่อลองอีกครั้ง"
+            "value": "ยังไม่ทำงาน cmux จะพยายามต่อไปตราบที่การตั้งค่านี้เปิดอยู่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Açılamadı. Yeniden denemek için ayarı kapatıp tekrar açın."
+            "value": "Henüz çalışmıyor. Bu ayar açık olduğu sürece cmux denemeye devam eder."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося ввімкнути. Вимкніть і знову ввімкніть налаштування, щоб спробувати ще раз."
+            "value": "Ще не працює. cmux продовжує спроби, доки цей параметр увімкнено."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể bật. Tắt rồi bật lại cài đặt để thử lại."
+            "value": "Chưa hoạt động. cmux sẽ tiếp tục thử khi cài đặt này đang bật."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法开启。请关闭此设置后再重新开启以重试。"
+            "value": "尚未生效。只要此设置开启，cmux 会持续尝试。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法開啟。請關閉此設定後再重新開啟以重試。"
+            "value": "尚未生效。只要此設定開啟，cmux 會持續嘗試。"
+          }
+        }
+      }
+    },
+    "iphone.standby.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This copy of cmux can't be started from a phone."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن تشغيل هذه النسخة من cmux من هاتف."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ova kopija cmuxa ne može se pokrenuti s telefona."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kopi af cmux kan ikke startes fra en telefon."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Kopie von cmux kann nicht vom Telefon aus gestartet werden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta copia de cmux no se puede iniciar desde un teléfono."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette copie de cmux ne peut pas être lancée depuis un téléphone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questa copia di cmux non può essere avviata da un telefono."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この cmux はスマートフォンから起動できません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ច្បាប់ចម្លង cmux នេះ មិនអាចចាប់ផ្ដើមពីទូរសព្ទបានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 cmux는 휴대폰에서 시작할 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kopien av cmux kan ikke startes fra en telefon."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tej kopii cmux nie można uruchomić z telefonu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta cópia do cmux não pode ser iniciada pelo celular."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эту копию cmux нельзя запустить с телефона."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "สำเนา cmux นี้เริ่มจากโทรศัพท์ไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux'ın bu kopyası telefondan başlatılamaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цю копію cmux не можна запустити з телефона."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không thể khởi động bản cmux này từ điện thoại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法从手机启动此 cmux 副本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法從手機啟動此 cmux 副本。"
           }
         }
       }
@@ -8123,133 +8254,133 @@
         }
       }
     },
-    "iphone.sleep.unreachable": {
+    "iphone.sleep.noWake": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your phone can't reach or wake this Mac while it's asleep."
+            "value": "While this Mac is asleep, your phone can't wake it or start cmux on it."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يمكن لهاتفك الوصول إلى جهاز Mac هذا أو إيقاظه أثناء وجوده في وضع السكون."
+            "value": "أثناء سكون هذا الـ Mac، لا يستطيع هاتفك إيقاظه أو تشغيل cmux عليه."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vaš telefon ne može dosegnuti ni probuditi ovaj Mac dok spava."
+            "value": "Dok ovaj Mac spava, vaš telefon ga ne može probuditi niti na njemu pokrenuti cmux."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Din telefon kan ikke nå eller vække denne Mac, mens den sover."
+            "value": "Mens denne Mac sover, kan din telefon ikke vække den eller starte cmux på den."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dein Telefon kann diesen Mac im Ruhezustand weder erreichen noch wecken."
+            "value": "Solange dieser Mac im Ruhezustand ist, kann dein Telefon ihn weder wecken noch cmux darauf starten."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tu teléfono no puede conectarse a este Mac ni activarlo mientras está en reposo."
+            "value": "Mientras este Mac está en reposo, tu teléfono no puede activarlo ni iniciar cmux en él."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Votre téléphone ne peut ni joindre ni réveiller ce Mac lorsqu'il est en veille."
+            "value": "Tant que ce Mac est en veille, votre téléphone ne peut ni le réveiller ni y lancer cmux."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il telefono non può raggiungere né riattivare questo Mac mentre è in stop."
+            "value": "Mentre questo Mac è in stop, il telefono non può riattivarlo né avviarvi cmux."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このMacがスリープ中は、電話から接続することも起こすこともできません。"
+            "value": "このMacがスリープ中は、電話から起こすことも cmux を起動することもできません。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ទូរសព្ទរបស់អ្នកមិនអាចភ្ជាប់ ឬដាស់ Mac នេះបានទេ ពេលវាកំពុងដេក។"
+            "value": "ខណៈ Mac នេះកំពុងដេក ទូរសព្ទរបស់អ្នកមិនអាចដាស់វា ឬចាប់ផ្ដើម cmux នៅលើវាបានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 Mac이 잠자기 상태일 때는 휴대폰에서 연결하거나 깨울 수 없습니다."
+            "value": "이 Mac이 잠자기 상태일 때는 휴대폰으로 깨우거나 cmux를 시작할 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Telefonen din kan ikke nå eller vekke denne Macen mens den sover."
+            "value": "Mens denne Mac-en sover, kan ikke telefonen vekke den eller starte cmux på den."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Telefon nie może połączyć się z tym Makiem ani go obudzić, gdy jest uśpiony."
+            "value": "Gdy ten Mac jest uśpiony, telefon nie może go wybudzić ani uruchomić na nim cmux."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Seu celular não consegue acessar nem despertar este Mac enquanto ele está em repouso."
+            "value": "Enquanto este Mac está em repouso, seu celular não consegue despertá-lo nem abrir o cmux nele."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пока этот Mac спит, телефон не может подключиться к нему или разбудить его."
+            "value": "Пока этот Mac в режиме сна, телефон не может разбудить его или запустить на нём cmux."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "โทรศัพท์ของคุณเข้าถึงหรือปลุก Mac เครื่องนี้ไม่ได้ขณะที่หลับอยู่"
+            "value": "ขณะที่ Mac เครื่องนี้หลับอยู่ โทรศัพท์ของคุณจะปลุกหรือเริ่ม cmux บนเครื่องไม่ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu Mac uykudayken telefonunuz ona ulaşamaz veya onu uyandıramaz."
+            "value": "Bu Mac uykudayken telefonunuz onu uyandıramaz veya üzerinde cmux'ı başlatamaz."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Поки цей Mac спить, телефон не може підключитися до нього чи розбудити його."
+            "value": "Поки цей Mac у режимі сну, телефон не може розбудити його чи запустити на ньому cmux."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Điện thoại không thể kết nối hoặc đánh thức máy Mac này khi máy đang ngủ."
+            "value": "Khi máy Mac này đang ngủ, điện thoại của bạn không thể đánh thức nó hoặc mở cmux trên đó."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台 Mac 睡眠时，手机无法连接或唤醒它。"
+            "value": "此 Mac 睡眠时，你的手机无法唤醒它，也无法在上面启动 cmux。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這台 Mac 睡眠時，手機無法連線或喚醒它。"
+            "value": "此 Mac 睡眠時，你的手機無法喚醒它，也無法在上面啟動 cmux。"
           }
         }
       }

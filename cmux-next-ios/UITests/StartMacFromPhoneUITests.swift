@@ -6,12 +6,13 @@ import XCTest
 /// Aziz, 2026-12-04: "if the GUI on mac is cold, the iOS app should be able to warm it up and make it work".
 /// Before this, a Mac whose cmux was quit only said "Your Macs are offline. Open cmux on a Mac…": the phone had
 /// no way to start it. Now, when that Mac's standby helper is connected, Workspaces offers Start cmux; a tap shows
-/// "Starting cmux on {Mac}…" until the Mac comes online, or says why it did not start, with Try Again. A Mac with
-/// no helper (the setting off, or the Mac asleep) shows the plain offline state, with no button.
+/// "Starting cmux on {Mac}…" until the Mac comes online, or says why it did not start. Start cmux shows again only
+/// where asking again can help (too many starts, no answer, cmux slow to open), never as a bare "Try Again". A Mac
+/// with no helper (the setting off, or the Mac asleep) shows the plain offline state, with no button.
 ///
-/// Mock mode (`-cmux-mobile-mock-macs-offline YES`, `-cmux-mobile-mock-mac-standby starts|refuses`): the Mac
-/// Studio's helper is connected, and a start brings it online after 1.5 s or is refused. Each case attaches
-/// named screenshots (`start-mac-<case>-<step>-<look>`).
+/// Mock mode (`-cmux-mobile-mock-macs-offline YES`, `-cmux-mobile-mock-mac-standby starts|refuses|busy`): the Mac
+/// Studio's helper is connected, and a start brings it online after 4 s, is refused (not paired), or is refused
+/// for too many starts. Each case attaches named screenshots (`start-mac-<case>-<step>-<look>`).
 ///
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA --pool aziz \
 ///       --arg test --arg ui=StartMacFromPhoneUITests --arg video --artifact artifacts/ios-sim/evidence.zip
@@ -29,6 +30,8 @@ final class StartMacFromPhoneUITests: XCTestCase {
     @MainActor func testStartUnderKeptRowsDark() { startUnderKeptRows("dark") }
     @MainActor func testARefusedStartSaysSoLight() { refused("light") }
     @MainActor func testARefusedStartSaysSoDark() { refused("dark") }
+    @MainActor func testTooManyStartsOffersStartAgainLight() { busy("light") }
+    @MainActor func testTooManyStartsOffersStartAgainDark() { busy("dark") }
     @MainActor func testNoHelperNoButton() { noHelper("light") }
 
     // MARK: Cases
@@ -91,7 +94,28 @@ final class StartMacFromPhoneUITests: XCTestCase {
         let failed = text(app, "cmux didn't start on \(Self.mac)")
         XCTAssertTrue(failed.waitForExistence(timeout: 10), "\(name): the refusal\n\(app.debugDescription)")
         XCTAssertTrue(text(app, "\(Self.mac) doesn't allow this phone to start cmux. Open cmux on the Mac and pair again.").exists)
-        XCTAssertTrue(app.buttons["Try Again"].exists, "\(name): Try Again")
+        // Asking again gets the same refusal: no button, the line says what to do on the Mac.
+        XCTAssertFalse(app.buttons["Start cmux"].exists, "\(name): a button that cannot help\n\(app.debugDescription)")
+        XCTAssertFalse(app.buttons["Try Again"].exists, "\(name): a bare Try Again")
+        settle(1)
+        attach(app.screenshot(), "\(name)-\(look)")
+    }
+
+    /// Refused for too many starts: the line says to wait, and Start cmux is offered again (a real start, the
+    /// person's call: it opens cmux on the Mac).
+    @MainActor
+    private func busy(_ look: String) {
+        let name = "start-mac-busy"
+        let app = launch(look, ["-cmux-mobile-mock-no-workspaces", "YES", "-cmux-mobile-mock-mac-standby", "busy"])
+        defer { app.terminate() }
+        let start = app.buttons["Start cmux"]
+        guard start.waitForExistence(timeout: 30) else { return missing(app, "\(name)-\(look)") }
+        start.tap()
+        let failed = text(app, "cmux didn't start on \(Self.mac)")
+        XCTAssertTrue(failed.waitForExistence(timeout: 10), "\(name): the refusal\n\(app.debugDescription)")
+        XCTAssertTrue(text(app, "\(Self.mac) was asked to start cmux too often. Wait a minute before you start it again.").exists)
+        XCTAssertTrue(app.buttons["Start cmux"].exists, "\(name): Start cmux again\n\(app.debugDescription)")
+        XCTAssertFalse(app.buttons["Try Again"].exists, "\(name): a bare Try Again")
         settle(1)
         attach(app.screenshot(), "\(name)-\(look)")
     }

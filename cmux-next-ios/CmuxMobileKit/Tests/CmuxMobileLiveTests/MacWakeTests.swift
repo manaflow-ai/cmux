@@ -67,6 +67,8 @@ import Testing
         #expect(decoded.failure == .refused("not_paired"))
         #expect(MacWake.failure(LiveAPI.Failure(status: 409, code: "standby.unavailable", message: "")) == .unavailable)
         #expect(MacWake.failure(LiveAPI.Failure(status: 404, code: "not_found", message: "")) == .refused("not_found"))
+        // Too many starts is a refusal (no automatic retry hammers the limit), not a request that did not get through.
+        #expect(MacWake.failure(LiveAPI.Failure(status: 429, code: "rate_limited", message: "")) == .refused("rate_limited"))
         #expect(MacWake.failure(URLError(.notConnectedToInternet)) == .unreachable)
     }
 

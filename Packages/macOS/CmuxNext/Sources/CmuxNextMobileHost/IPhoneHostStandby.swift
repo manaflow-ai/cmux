@@ -45,6 +45,10 @@ final class IPhoneHostStandby {
     @ObservationIgnored var setPhoneLinked: @MainActor (Bool) -> Void = { KeepAwakeService.shared.setPhoneLinked($0) }
     /// The two minutes a phone's last link still counts (a relink after a network change finds the Mac awake).
     @ObservationIgnored var linkGrace = DemandTimer(owner: "iphone.phoneLinkGrace")
+    /// A login item macOS did not take is registered again after this, while the setting applies (no "turn it off
+    /// and on" for the person; hostd retries its own part the same way).
+    static let agentRetryDelay: Duration = .seconds(30)
+    @ObservationIgnored var agentRetry = DemandTimer(owner: "iphone.standbyAgentRetry")
     @ObservationIgnored private var linked = false
     @ObservationIgnored private var linkGeneration: UInt64 = 0
 
@@ -76,11 +80,24 @@ final class IPhoneHostStandby {
         let applies = setting && host.allowed && host.account != nil && !host.removed
         guard applies != self.applies else { return }
         self.applies = applies
-        if let agent = setup.agent { agentStatus = agent.apply(applies) }
+        applyAgent(applies)
         let supervisor = host.supervisor
         let directory = setup.directory
         // task-owner: one actor hop per change; the supervisor replays the newest to each hostd
         Task { await supervisor.setStandby(enabled: applies, directory: directory) }
+    }
+
+    /// Registers or removes the login item, and while the setting applies registers it again on its own after a
+    /// failure (``agentRetryDelay``) until macOS takes it or the setting stops applying.
+    private func applyAgent(_ on: Bool) {
+        agentRetry.cancel()
+        guard let agent = host?.dependencies?.standby.agent else { return }
+        agentStatus = agent.apply(on)
+        guard on, case .failed = agentStatus else { return }
+        agentRetry.schedule(after: Self.agentRetryDelay, reason: "the standby login item failed to register") { @MainActor [weak self] in
+            guard let self, applies == true else { return }
+            applyAgent(true)
+        }
     }
 
     /// hostd's first phone linked, or its last one went: a link counts for two more minutes after it ends.
@@ -105,6 +122,7 @@ final class IPhoneHostStandby {
     /// setting says.
     func stop() {
         following?.cancel()
+        agentRetry.cancel()
         linkGeneration &+= 1
         linkGrace.cancel()
         linked = false
@@ -123,37 +141,51 @@ final class IPhoneHostStandby {
         ]
     }
 
-    /// The standby line, with the last phone that asked; nil while the setting does not apply.
+    /// hostd's failures that no retry fixes: this build has no standby folder or no app bundle to start.
+    static let unsupportedReasons: Set<String> = ["no_standby_dir", "no_app"]
+
+    /// The standby line, with the last phone that asked; nil while the setting does not apply. A failure that passes
+    /// says cmux keeps trying (it does: ``applyAgent(_:)`` here, `standby_setup.rs` in hostd); one no retry fixes says
+    /// this copy of cmux can't.
     func line(reported: MobileHostStandby?) -> String? {
         guard applies == true else { return nil }
         switch agentStatus {
         case .needsApproval: return IPhoneHostStrings.standbyNeedsApproval
-        case .failed, .notInBuild: return IPhoneHostStrings.standbyFailed
+        case .notInBuild: return IPhoneHostStrings.standbyUnsupported
+        case .failed: return IPhoneHostStrings.standbyFailed
         case .off, .on: break
         }
-        if reported?.state == .failed { return IPhoneHostStrings.standbyFailed }
+        if reported?.state == .failed {
+            return Self.unsupportedReasons.contains(reported?.reason ?? "") ? IPhoneHostStrings.standbyUnsupported : IPhoneHostStrings.standbyFailed
+        }
         guard let wake = reported?.lastWake, !wake.name.isEmpty else { return IPhoneHostStrings.standbyOn }
         let last = wake.result == .refused
             ? IPhoneHostStrings.standbyLastRefused(wake.name) : IPhoneHostStrings.standbyLastStarted(wake.name)
         return "\(IPhoneHostStrings.standbyOn) \(last)"
     }
 
-    /// `on`, `needs_approval` or `failed` while the setting applies; nil otherwise (the page's data attribute).
+    /// `on`, `needs_approval`, `failed` (cmux keeps trying) or `unsupported` (this build can't) while the setting
+    /// applies; nil otherwise (the page's data attribute).
     func stateName(reported: MobileHostStandby?) -> String? {
         guard applies == true else { return nil }
         switch agentStatus {
         case .needsApproval: return "needs_approval"
-        case .failed, .notInBuild: return "failed"
-        case .off, .on: return reported?.state == .failed ? "failed" : "on"
+        case .notInBuild: return "unsupported"
+        case .failed: return "failed"
+        case .off, .on:
+            guard reported?.state == .failed else { return "on" }
+            return Self.unsupportedReasons.contains(reported?.reason ?? "") ? "unsupported" : "failed"
         }
     }
 
-    /// A sleeping Mac, said plainly: a phone cannot reach or wake it; Wake for network access as the Mac has it.
+    /// A sleeping Mac, said plainly: a phone cannot wake it or start cmux on it; Wake for network access as the Mac
+    /// has it. A fact about sleep, not a connection state; Stay Awake While a Phone Is Connected (Settings > Sessions,
+    /// `phone.keepAwakeWhileConnected`) is what keeps the Mac out of it.
     static func sleepText(wakeForNetworkAccess: Bool?) -> String {
         switch wakeForNetworkAccess {
-        case true?: "\(IPhoneHostStrings.sleepUnreachable) \(IPhoneHostStrings.sleepWompOn)"
-        case false?: "\(IPhoneHostStrings.sleepUnreachable) \(IPhoneHostStrings.sleepWompOff)"
-        case nil: IPhoneHostStrings.sleepUnreachable
+        case true?: "\(IPhoneHostStrings.sleepNoWake) \(IPhoneHostStrings.sleepWompOn)"
+        case false?: "\(IPhoneHostStrings.sleepNoWake) \(IPhoneHostStrings.sleepWompOff)"
+        case nil: IPhoneHostStrings.sleepNoWake
         }
     }
 }
