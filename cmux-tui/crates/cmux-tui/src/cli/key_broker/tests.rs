@@ -622,7 +622,7 @@ fn reply_to_machine_takes_no_store_and_via_needs_one() {
 /// tests/egress_seeded.json names this test for `cmux_tui::cli::key_broker`.
 #[test]
 fn the_live_client_sends_the_bootstrap_only_in_authorization() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let bootstrap = "SEEDkeyBrokerBootstrap-e81f";
     let account = "0123456789abcdef0123456789abcdef";
@@ -666,7 +666,7 @@ impl Sinks for SeededSinks {
 /// `keys connect` sends the bootstrap token only as the Cloudflare API's bearer, and no other token it holds.
 #[test]
 fn seeded_bootstrap_rides_only_as_the_cloudflare_bearer() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let sinks = SeededSinks {
         bootstrap: "SEEDkeyBrokerBootstrap-91d3",

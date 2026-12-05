@@ -704,10 +704,11 @@ regex-automata = "0.4"
 # reqwest and time are already in the dependency graph via iroh; declaring
 # them here adds no new transitive code. chatmux-relay uses reqwest for the
 # single pairing bootstrap POST and time for enrollment expiry parsing.
-# rustls-no-provider: ride the ring provider the tree already enables via
-# tungstenite instead of pulling in aws-lc-rs (cmake/nasm native builds).
+# rustls-no-provider: the process installs its provider itself. Every TLS client in the tree installs
+# rustls's aws-lc-rs provider (prefer-post-quantum: X25519MLKEM768 first, the hybrid key exchange every
+# cmux server offers); ring stays for signatures. aws-lc-sys builds with cc, no cmake or nasm.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "ring", "std", "tls12", "prefer-post-quantum"] }
 time = { version = "0.3", default-features = false, features = ["parsing", "std"] }
 jsonschema = { version = "0.34", default-features = false }
 # QuickJS-ng for the app host (one VM per app process). Exact pin: the app

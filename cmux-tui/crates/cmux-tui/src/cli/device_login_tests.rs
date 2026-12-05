@@ -340,7 +340,7 @@ fn names_and_export_lines() {
 /// `cmux_tui::cli::device_login`.
 #[test]
 fn seeded_secrets_ride_only_in_their_headers() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let access = "SEEDdeviceLoginAccess-41c2";
     let refresh = "SEEDdeviceLoginRefresh-8e07";

@@ -224,7 +224,7 @@ pub(crate) fn ws_redirect(host: &str) -> Option<(SocketAddr, Arc<rustls::ClientC
     let mut roots = rustls::RootCertStore::empty();
     roots.add(installed.ca.clone()).ok()?;
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .ok()?
@@ -265,7 +265,7 @@ impl Leaves {
         let cert = params.signed_by(&key, &self.issuer)?;
         let private = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
         let signing =
-            rustls::crypto::ring::default_provider().key_provider.load_private_key(private)?;
+            rustls::crypto::aws_lc_rs::default_provider().key_provider.load_private_key(private)?;
         Ok(Arc::new(CertifiedKey::new(vec![cert.der().clone()], signing)))
     }
 }
@@ -291,7 +291,7 @@ fn start() -> Result<Installed, Box<dyn std::error::Error>> {
     let ca = params.self_signed(&key)?.der().clone();
     let leaves = Leaves { issuer: Issuer::new(params, key), made: Mutex::new(HashMap::new()) };
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()

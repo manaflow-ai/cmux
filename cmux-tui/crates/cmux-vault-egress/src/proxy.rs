@@ -74,7 +74,7 @@ pub fn upstream_tls_from_os() -> io::Result<Arc<rustls::ClientConfig>> {
 pub fn upstream_tls_with_roots(
     roots: rustls::RootCertStore,
 ) -> io::Result<Arc<rustls::ClientConfig>> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(io::Error::other)?

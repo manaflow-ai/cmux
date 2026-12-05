@@ -72,7 +72,7 @@ pub struct Report {
 /// A client that follows redirects and sends no cmux headers (the URL is a third party's).
 pub fn client() -> Result<reqwest::Client> {
     // The workspace builds reqwest with `rustls-no-provider` (as `managed_codex::install`).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::client_builder("acpmux::range_fetch")
         .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::limited(10))

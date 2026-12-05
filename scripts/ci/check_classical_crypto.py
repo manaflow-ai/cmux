@@ -47,6 +47,9 @@ PATTERNS = {
     "ecdh-p256": r"P256\.KeyAgreement|p256::ecdh|[\"']ECDH[\"']|ring::agreement",
     "noise-hpke": r"\bsnow::|\bhpke::|boringtun|Noise_\w+_25519",
     "rsa": r"RSASSA-PKCS1|[\"']RS256[\"']|rsa::|RsaPrivateKey",
+    # rustls's ring provider has no ML-KEM: a TLS client built on it offers X25519 only. Use
+    # rustls::crypto::aws_lc_rs::default_provider() (X25519MLKEM768 first).
+    "tls-classical-kx": r"crypto::ring::default_provider",
 }
 COMPILED = re.compile("|".join(f"(?P<{name.replace('-', '_')}>{p})" for name, p in PATTERNS.items()))
 

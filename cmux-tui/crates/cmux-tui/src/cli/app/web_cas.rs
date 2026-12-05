@@ -155,7 +155,7 @@ pub(super) struct Http {
 
 impl Http {
     pub(super) fn new(base: &str) -> cmux_cas::Result<Self> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let client = cmux_egress::client_builder("cmux_tui::cli::app::web_cas")
             .timeout(REQUEST_TIMEOUT)

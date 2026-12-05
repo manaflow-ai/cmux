@@ -46,7 +46,7 @@ fn owner(status: u16, reply: &'static str) -> (String, Arc<Mutex<Vec<String>>>) 
 }
 
 fn run(input: Value) -> Value {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

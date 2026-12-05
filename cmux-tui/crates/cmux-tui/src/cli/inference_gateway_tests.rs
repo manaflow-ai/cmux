@@ -51,7 +51,7 @@ async fn fake_upstream(reply: &'static str) -> (String, tokio::task::JoinHandle<
 }
 
 fn test_client() -> reqwest::Client {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     reqwest::Client::new()
 }
 
@@ -646,7 +646,7 @@ fn busy_retry_after_is_full_jitter_within_its_bound() {
 /// tests/egress_seeded.json names this test for `cmux_tui::cli::inference_gateway`.
 #[tokio::test]
 async fn seeded_secrets_ride_only_where_the_gateway_needs_them() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let key = "SEEDgwUpstreamKey-77e1";
     let token = "SEEDgwBackendBearer-0b5a";
@@ -831,7 +831,7 @@ fn call_line_splits_head_from_stream() {
 /// the refresh and id tokens stay on the gateway (the access token is fresh), and so does the backend's machine id.
 #[tokio::test]
 async fn seeded_codex_login_rides_only_where_chatgpt_needs_it() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("{\"exp\":4102444800}");
     let access = format!("e30.{payload}.SEEDgatewayCodexAccess-3a1f");

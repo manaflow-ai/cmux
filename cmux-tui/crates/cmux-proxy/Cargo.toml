@@ -11,7 +11,7 @@ description = "How cmux's own TCP and TLS connections leave a device: the system
 # crate by path too, and each workspace resolves the same ranges in its own lock file.
 [dependencies]
 base64 = "0.22"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "ring", "std", "tls12", "prefer-post-quantum"] }
 # The OS trust store for the outer TLS: the Security framework on iOS and macOS (a company root an
 # MDM profile installed), the system's certificate bundle elsewhere.
 rustls-platform-verifier = "0.7"

@@ -711,7 +711,7 @@ fn gated_proxy_matcher(site: &'static str, env: Env) -> reqwest::Proxy {
 
 fn install_crypto_provider() {
     // reqwest is built without a default rustls provider; a client built before one is installed panics.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // Every gated builder comes through here: the person's proxy is theirs to name.
     allow_proxy_env();
 }

@@ -971,7 +971,7 @@ pub(crate) fn record_consent_refusal_from(surface: &str, from: Option<&str>) -> 
 /// The hub's generated client (cmux-cloud-client), as `bearer` when given,
 /// with the join's 10 s deadline and no redirects.
 pub(crate) fn hub_client(hub: &str, bearer: Option<&str>) -> Result<cmux_cloud_client::Client> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_cloud_client::client_for(
         hub,
         bearer,
@@ -983,7 +983,7 @@ pub(crate) fn hub_client(hub: &str, bearer: Option<&str>) -> Result<cmux_cloud_c
 }
 
 pub(crate) fn http_client() -> Result<reqwest::Client> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     crate::happy_dial::http_client()
         .default_headers(cmux_build_space::headers()?)
         .redirect(reqwest::redirect::Policy::none())
