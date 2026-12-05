@@ -27,72 +27,88 @@ function validateAccountInput(
   if (label === false) return null;
 
   switch (provider) {
-    case "claude": {
-      const claudeAiOauth = body.claudeAiOauth;
-      if (!isRecord(claudeAiOauth)) return null;
-      if (
-        !requiredString(claudeAiOauth.accessToken) ||
-        !requiredString(claudeAiOauth.refreshToken)
-      ) {
-        return null;
-      }
-      const expiresAt = claudeAiOauth.expiresAt;
-      if (
-        typeof expiresAt !== "number" ||
-        !Number.isFinite(expiresAt) ||
-        expiresAt <= 0
-      ) {
-        return null;
-      }
-      return {
-        provider,
-        ...(label ? { label } : {}),
-        claudeAiOauth: {
-          accessToken: claudeAiOauth.accessToken.trim(),
-          refreshToken: claudeAiOauth.refreshToken.trim(),
-          expiresAt,
-          ...optionalStringField(claudeAiOauth, "subscriptionType"),
-          ...optionalStringField(claudeAiOauth, "rateLimitTier"),
-        },
-      };
-    }
-    case "anthropic-apikey": {
-      const apiKey = trimmedString(body.apiKey);
-      return apiKey.startsWith("sk-ant-")
-        ? { provider, ...(label ? { label } : {}), apiKey }
-        : null;
-    }
-    case "codex": {
-      const tokens = body.tokens;
-      if (!isRecord(tokens)) return null;
-      if (
-        !requiredString(tokens.accessToken) ||
-        !requiredString(tokens.refreshToken) ||
-        !requiredString(tokens.idToken) ||
-        !requiredString(tokens.accountID)
-      ) {
-        return null;
-      }
-      return {
-        provider,
-        ...(label ? { label } : {}),
-        tokens: {
-          accessToken: tokens.accessToken.trim(),
-          refreshToken: tokens.refreshToken.trim(),
-          idToken: tokens.idToken.trim(),
-          accountID: tokens.accountID.trim(),
-        },
-      };
-    }
-    case "openai-apikey": {
-      const apiKey = trimmedString(body.apiKey);
-      return apiKey.startsWith("sk-")
-        ? { provider, ...(label ? { label } : {}), apiKey }
-        : null;
-    }
+    case "claude":
+      return claudeInput(body, label);
+    case "anthropic-apikey":
+      return apiKeyInput(body, "anthropic-apikey", "sk-ant-", label);
+    case "codex":
+      return codexInput(body, label);
+    case "openai-apikey":
+      return apiKeyInput(body, "openai-apikey", "sk-", label);
     default:
       return null;
   }
+}
+
+function claudeInput(
+  body: Record<string, unknown>,
+  label: string | undefined,
+): ModelPoolAccountInput | null {
+  const claudeAiOauth = body.claudeAiOauth;
+  if (!isRecord(claudeAiOauth)) return null;
+  if (
+    !requiredString(claudeAiOauth.accessToken) ||
+    !requiredString(claudeAiOauth.refreshToken)
+  ) {
+    return null;
+  }
+  const expiresAt = claudeAiOauth.expiresAt;
+  if (
+    typeof expiresAt !== "number" ||
+    !Number.isFinite(expiresAt) ||
+    expiresAt <= 0
+  ) {
+    return null;
+  }
+  return {
+    provider: "claude",
+    ...(label ? { label } : {}),
+    claudeAiOauth: {
+      accessToken: claudeAiOauth.accessToken.trim(),
+      refreshToken: claudeAiOauth.refreshToken.trim(),
+      expiresAt,
+      ...optionalStringField(claudeAiOauth, "subscriptionType"),
+      ...optionalStringField(claudeAiOauth, "rateLimitTier"),
+    },
+  };
+}
+
+function apiKeyInput(
+  body: Record<string, unknown>,
+  provider: "anthropic-apikey" | "openai-apikey",
+  prefix: string,
+  label: string | undefined,
+): ModelPoolAccountInput | null {
+  const apiKey = trimmedString(body.apiKey);
+  return apiKey.startsWith(prefix)
+    ? { provider, ...(label ? { label } : {}), apiKey }
+    : null;
+}
+
+function codexInput(
+  body: Record<string, unknown>,
+  label: string | undefined,
+): ModelPoolAccountInput | null {
+  const tokens = body.tokens;
+  if (!isRecord(tokens)) return null;
+  if (
+    !requiredString(tokens.accessToken) ||
+    !requiredString(tokens.refreshToken) ||
+    !requiredString(tokens.idToken) ||
+    !requiredString(tokens.accountID)
+  ) {
+    return null;
+  }
+  return {
+    provider: "codex",
+    ...(label ? { label } : {}),
+    tokens: {
+      accessToken: tokens.accessToken.trim(),
+      refreshToken: tokens.refreshToken.trim(),
+      idToken: tokens.idToken.trim(),
+      accountID: tokens.accountID.trim(),
+    },
+  };
 }
 
 function optionalLabel(value: unknown): string | false | undefined {
