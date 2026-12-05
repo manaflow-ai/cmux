@@ -276,10 +276,12 @@ struct ChiefComputerControlTests {
         #expect(store.state(.agent(Self.agent)) == .chief, "a reset lease (since_ms 0) lands")
     }
 
-    @Test func aMachineSourceOpensTheDesktopAndSendsNoInput() throws {
+    /// A Cloud machine's source opens its desktop and also types the popup screen's input on the machine
+    /// (`HomeChiefComputerRoute.machineInputCommand` through the machine API, #51244; keys and paste, #68980).
+    @Test func aMachineSourceOpensTheDesktopAndSendsInputOnTheMachine() throws {
         let services = Self.services()
         let source = try #require(services.chiefComputerControlSource(agent: nil, machine: Self.machine()))
-        #expect(source.send == nil)
+        #expect(source.send != nil)
         #expect(source.openInteractive != nil)
         #expect(services.chiefComputerControlSource(agent: nil, machine: nil) == nil)
         #expect(services.chiefComputerControlSource(agent: "not an agent", machine: nil) == nil)

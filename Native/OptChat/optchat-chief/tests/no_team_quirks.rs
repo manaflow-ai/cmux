@@ -30,9 +30,16 @@ const PEOPLE: &[&str] = &[
 /// (the `whats-new` skill) link to.
 const CMUX_PULLS: &str = "https://github.com/manaflow-ai/cmux/pull/";
 
+/// The one skill that names every agent's skip-all flag: it lists the levels so the
+/// person can pick one, and it says Chief never picks that level itself.
+const LEVELS_SKILL: (&str, &str) = ("skill agent-harnesses", "--dangerously-skip-permissions");
+
 fn assert_generic(what: &str, text: &str) {
     let text = text.replace(CMUX_PULLS, "");
     for word in TEAM_ONLY {
+        if (what, *word) == LEVELS_SKILL {
+            continue;
+        }
         assert!(!text.contains(word), "{what} names team-only {word:?}");
     }
     for name in PEOPLE {

@@ -142,12 +142,16 @@ import Foundation
     /// query's last delivery reached the reducer.
     var pendingQuery: Task<Void, Never>? { queryTask }
 
+    /// Optional input-aware resolver override (lets `AddressBarView` skip synchronous Chromium extension
+    /// keyword lookups on inputs that cannot start a keyword session, such as focus or page URL updates).
+    var resolverForInput: ((OmnibarInput) -> OmniboxResolver)?
+
     @discardableResult
     private func step(_ input: OmnibarInput) -> Bool {
         probe?("step.begin")
         defer { probe?("step.end") }
         let popupWasOpen = state.isPopupOpen
-        let transition = OmnibarReducer.reduce(state, input, resolver: resolver())
+        let transition = OmnibarReducer.reduce(state, input, resolver: resolverForInput?(input) ?? resolver())
         #if DEBUG
         let next = transition.state
         note("\(Self.traceLabel(input)) -> \(next.phase) elided \(next.elided) \(next.fieldText.debugDescription) \(next.edit.selection)")
