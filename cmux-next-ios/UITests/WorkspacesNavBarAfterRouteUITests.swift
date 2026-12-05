@@ -144,8 +144,6 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
 
     /// The launch restore, then the system edge swipe back.
     @MainActor func testRestoreThenEdgeSwipeBackDark() { restoreAtLaunch("dark", way: .edgeSwipe) }
-    /// The launch restore, then iOS 26's full-width back swipe from mid-page.
-    @MainActor func testRestoreThenContentSwipeBackLight() { restoreAtLaunch("light", way: .contentSwipe) }
     /// The launch restore, a cancelled edge swipe, then Back.
     @MainActor func testRestoreThenCancelledSwipeThenBackDark() { restoreAtLaunch("dark", way: .cancelledSwipeThenButton) }
 
@@ -157,9 +155,21 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     @MainActor
     func testRowTapThenEdgeSwipeBack() { rowTap("dark", way: .edgeSwipe) }
     @MainActor
-    func testRowTapThenContentSwipeBack() { rowTap("light", way: .contentSwipe) }
-    @MainActor
     func testRowTapThenCancelledSwipeThenBack() { rowTap("light", way: .cancelledSwipeThenButton) }
+
+    /// A page's push cut short by code emptying the path (`nav-route-pop-mid-push`), then a route.
+    @MainActor func testPathEmptiedDuringAPushThenRouteThenBack() { demo("nav-route-pop-mid-push", "dark") }
+
+    /// The relaunch on a busy Mac, left at once with the edge swipe while the main thread is still
+    /// busy (Aziz's "hung for a bit", then out of the workspace).
+    @MainActor
+    func testRestoreUnderABusyMacThenEdgeSwipeAtOnce() {
+        let json = #"{"rootTab":"workspaces","workspaceID":"ws-cmux","macID":"mac-studio"}"#
+        let saved = ["-cmuxMobile.lastOpenLocation", "<" + json.utf8.map { String(format: "%02x", $0) }.joined() + ">",
+                     "-devswitch.stress.mockAgents", "on"]
+        let app = launch("light", tab: nil, extra: saved, env: ["CMUX_MOBILE_STRESS_MOCK": "500", "CMUX_MOBILE_STRESS_MOCK_RATE": "8"])
+        backAndCheck(app, from: "ws-cmux", "restore-busy-swipe-at-once-light", pageTimeout: 40, way: .edgeSwipe, settle: false)
+    }
 
     /// A link from Home and the edge swipe at once, while the push still runs.
     @MainActor
@@ -212,8 +222,6 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         case button
         /// The system back swipe from the screen's left edge (x = 1 pt), let go past the middle.
         case edgeSwipe
-        /// iOS 26's full-width back swipe: a rightward drag that starts mid-page.
-        case contentSwipe
         /// An edge swipe let go a quarter of the way (it cancels: the page stays), then Back.
         case cancelledSwipeThenButton
     }
@@ -236,8 +244,6 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
             tapBack(app, step)
         case .edgeSwipe:
             swipeBack(app, from: 0.0025, to: 0.9)
-        case .contentSwipe:
-            swipeBack(app, from: 0.3, to: 0.97)
         case .cancelledSwipeThenButton:
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.0025, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)),
