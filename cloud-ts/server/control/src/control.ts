@@ -777,6 +777,8 @@ export class Control {
       if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) env = { ...env, [k]: v };
     }
     const context: string[] = [];
+    // The caller's own (a fork's conversation so far): to the agent with the first prompt, never into the log.
+    if (typeof req.context === "string" && req.context) context.push(req.context.slice(0, 200_000));
     if (t.repo) stage("clone");
     for (const f of this.features) {
       const r = await f.beforeSessionStart?.({ thread: t, machine: this.machineInfo(m), req }, this.ctx);

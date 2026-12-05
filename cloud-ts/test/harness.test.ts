@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ChatEvent, StoredEvent } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
@@ -140,6 +140,50 @@ test("a warm session takes the thread's model, effort and mode before its first 
   expect(said(await turn(next, "!config"))).toBe("model=alpha effort=medium mode=default fast=off");
   // What the host reports for the composer is the defaults too, not the last thread's choice.
   await until(() => h.ready === 1);
+});
+
+test("a machine's ~/chats holds its one chat's folder: a warm session's own folder goes when the chat names another, and no refill makes one", async () => {
+  // The chat names its folder (a folder of the person's computer brought over, a repository): the warm session's
+  // `chat_...` folder was never a chat's, and the refill after the start makes no folder either.
+  const h = makeHost();
+  const chats = join(h.dir, "chats");
+  const listed = () => readdirSync(chats).sort();
+  h.fill(1);
+  await until(() => h.ready === 1);
+  expect(listed()).toHaveLength(1);
+  expect(listed()[0]).toStartWith("chat_");
+  const own = join(chats, "folders", "s_1", "project");
+  mkdirSync(own, { recursive: true });
+  const s = await open(h, { cwd: own });
+  expect(s.warmHit).toBe(true);
+  expect(s.session.cwd).toBe(own);
+  await until(() => h.ready === 1); // the refill: a process, no folder
+  expect(listed()).toEqual(["folders"]);
+  expect(said(await turn(s, "hello"))).toBe("hello");
+  // A fork of that chat starts in the chat's folder on the warm process: still no second chat folder.
+  const fork = await open(h, { cwd: own });
+  expect(fork.warmHit).toBe(true);
+  expect(said(await turn(fork, "again"))).toBe("again");
+  await until(() => h.ready === 1);
+  expect(listed()).toEqual(["folders"]);
+
+  // A chat that names no folder takes the warm session's folder as its own, and that is the only one.
+  const bare = makeHost();
+  bare.fill(1);
+  await until(() => bare.ready === 1);
+  const warmFolder = readdirSync(join(bare.dir, "chats"));
+  const t = await open(bare);
+  expect(t.warmHit).toBe(true);
+  expect(t.session.cwd).toBe(join(bare.dir, "chats", warmFolder[0]!));
+  await until(() => bare.ready === 1);
+  expect(readdirSync(join(bare.dir, "chats"))).toEqual(warmFolder);
+
+  // Warm sessions replaced before any chat (the machine's identity arrived) leave no folder behind.
+  const early = makeHost();
+  early.fill(1);
+  await until(() => early.ready === 1);
+  early.shutdown();
+  expect(readdirSync(join(early.dir, "chats"))).toEqual([]);
 });
 
 test("a full model id picks the harness's alias for it", async () => {
