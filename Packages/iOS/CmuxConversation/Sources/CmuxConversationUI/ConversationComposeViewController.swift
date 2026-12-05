@@ -315,8 +315,8 @@ public final class ConversationComposeViewController: UIViewController {
     /// effect" (HIG, Scroll views). To: and the bar are glass capsules with their text inside the
     /// glass, and UIKit ends an edge under glass alone at the glass's middle in either style; within
     /// that, the automatic style fades the rows further than the soft one (iOS 27.2, iPhone 16e and
-    /// 17 Pro Max, light and dark: 0.15-0.25 of the rows showed just over To: against 0.36-0.51,
-    /// 0.66-0.80 over To:'s upper half against 0.88-0.98, 0.40-0.67 under the bar's lower half
+    /// 17 Pro Max, light and dark: 0.15-0.26 of the rows showed just over To: against 0.36-0.51,
+    /// 0.65-0.84 over To:'s upper half against 0.88-0.98, 0.40-0.67 under the bar's lower half
     /// against 0.59-0.84). iOS 26 keeps the soft style (not measured there).
     @available(iOS 26.0, *)
     static var edgeStyle: UIScrollEdgeEffect.Style {
