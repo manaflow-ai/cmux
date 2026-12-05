@@ -343,7 +343,8 @@ describe("chordKey", () => {
   test("every non-ASCII layout in the vectors reads its US key on a chord", () => {
     for (const [name, keys] of Object.entries(layouts)) {
       for (const [code, [plain]] of Object.entries(keys)) {
-        const want = /^[\x00-\x7f]+$/.test(plain) ? plain.toLowerCase() : undefined;
+        // A dead key ("Dead") reads its US key too, like a non-ASCII one.
+        const want = plain !== "Dead" && /^[\x00-\x7f]+$/.test(plain) ? plain.toLowerCase() : undefined;
         const got = chordKey(press(plain, code, { metaKey: true }));
         if (want !== undefined) expect(got).toBe(want);
         else expect(/^[\x00-\x7f]+$/.test(got), `${name} ${code}`).toBe(true);
