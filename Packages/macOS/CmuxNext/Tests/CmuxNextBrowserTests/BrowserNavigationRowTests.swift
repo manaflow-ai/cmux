@@ -109,7 +109,11 @@ import Testing
         let chrome = BrowserChromeView(tab: tab)
         let window = ToolbarButtonsStateTests.window(chrome)
         defer { window.close() }
+        // The pane offers its tab row, as a pane does: in compact the field moves into it.
+        _ = chrome.hosted.rowField.takeTabRowField(BrowserTabRowFieldTests.offer(), from: BrowserTabRowFieldTests.pane)
+        defer { _ = chrome.hosted.rowField.takeTabRowField(nil, from: BrowserTabRowFieldTests.pane) }
         chrome.layoutSubtreeIfNeeded()
+        #expect(chrome.hosted.rowField.inRow == (layout == .compact), "\(layout): the field is in the tab row only in compact")
 
         #expect(chrome.showsNavigation && !chrome.navigationGroup.isHidden, "a browser tab's row shows navigation by default")
         for button in [chrome.backButton, chrome.forwardButton] {
