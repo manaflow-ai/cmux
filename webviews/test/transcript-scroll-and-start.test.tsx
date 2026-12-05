@@ -4,8 +4,10 @@
 //   between -2 px steps must still release follow instead of ratcheting and snapping back.
 // - Alternating tiny settle nudges (-2, +2, -1, +3) at the end still stay followed.
 // - A 1-turn short chat with canLoadOlder=true from pre-turn metadata (all promptCount turns already
-//   loaded) opens from the top, not the foot; and a foot-anchored short chat never locks scrolling
+//   loaded) opens from the top, not the foot; and a short chat that left the foot never locks scrolling
 //   via roomAbove()/inRoom().
+// - A short chat first drawn at the foot (opened mid-turn, or past the open hold's deadline) rests at the
+//   top once no older turn is left (manaflow-ai/cmux#74391).
 // - A chat whose rows arrive after sessionId ([] -> [turns]) projects to the latest row on its first
 //   render instead of mounting top rows and remounting.
 // - A fresh chat's first send holds the attach snapshot until its prompt row is placed (no blank
@@ -219,10 +221,10 @@ test("alternating trackpad settle nudges at the end stay followed", async () => 
   }
 });
 
-// Each list by name: where a short chat opens is the same in both, the foot-anchored chat's scroll range is not.
+// Each list by name: where a short chat opens, and where it rests once nothing older is left, is the same in both.
 // `streams` on the anchored list's case: until that list is the default, it draws only a live chat's transcript.
 const SHORT_OPENS =
-  "brand-new, 1-turn, and cut 2-turn short chats open from the top, while a foot-anchored chat still scrolls (%s list)";
+  "brand-new, 1-turn, and cut 2-turn short chats open from the top, and one first drawn at the foot rests at the top once whole (%s list)";
 test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
   dom.window.localStorage.setItem(LIST_FLAG, list === "anchored" ? "1" : "0");
   // Where a chat rests is remembered by its id for the page: the other list's run is not this one's.
@@ -336,8 +338,8 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
       Number.parseFloat(dom.window.document.querySelector<HTMLElement>('[data-row-id="u0"]')!.style.top || "0"),
     ).toBe(baselineTop);
 
-    // Long chat whose first page is short (80 turns, promptCount=80) or a running short page: never holds,
-    // sits at the foot, and roomAbove()/inRoom() never lock scrolling.
+    // A running short page never holds (live output is never hidden), so it is first drawn at the foot while
+    // its older turn loads.
     await act(async () => {
       root.render(
         <VirtualTranscript
@@ -355,6 +357,12 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
       await nextFrame();
     });
     expect(scroller.hasAttribute("data-open-hold")).toBe(false);
+    const footTop = Number.parseFloat(
+      dom.window.document.querySelector<HTMLElement>('[data-row-id="u1"]')!.style.top || "0",
+    );
+    expect(footTop).toBeGreaterThan(baselineTop + 100);
+    // The turn ends with the older turn still unread: the rows stay at the foot. The shipped list's content is
+    // the view plus the room under the rows; the anchored list's is the view.
     await act(async () => {
       root.render(
         <VirtualTranscript
@@ -362,6 +370,30 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
           sessionId="running-cut"
           rows={shortRows}
           working={false}
+          canLoadOlder
+          promptCount={2}
+          dock={dock}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      );
+      await nextFrame();
+    });
+    expect(
+      Number.parseFloat(dom.window.document.querySelector<HTMLElement>('[data-row-id="u1"]')!.style.top || "0"),
+    ).toBe(footTop);
+    if (list === "shipped") expect(scrollerEnd(scroller)).toBeGreaterThan(0);
+    else expect(scrollerEnd(scroller)).toBe(0);
+    // manaflow-ai/cmux#74391: once its older turn landed and nothing older is left, the whole chat fits, so it
+    // rests at the TOP. The foot only ever held room for history; latched for the chat's whole show, it left
+    // every short chat opened mid-turn glued to the bottom with an empty band above it.
+    await act(async () => {
+      root.render(
+        <VirtualTranscript
+          streams={list === "anchored"}
+          sessionId="running-cut"
+          rows={twoShortTurns}
+          working
           canLoadOlder={false}
           dock={dock}
           onToggleActivity={() => {}}
@@ -370,16 +402,31 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
       );
       await nextFrame();
     });
+    expect(
+      Number.parseFloat(dom.window.document.querySelector<HTMLElement>('[data-row-id="u0"]')!.style.top || "0"),
+    ).toBe(baselineTop);
+    // The same once the turn ends, and when pre-turn metadata keeps canLoadOlder with no older turn (noOlderTurns).
+    await act(async () => {
+      root.render(
+        <VirtualTranscript
+          streams={list === "anchored"}
+          sessionId="running-cut"
+          rows={twoShortTurns}
+          working={false}
+          canLoadOlder
+          noOlderTurns
+          dock={dock}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      );
+      await nextFrame();
+    });
+    expect(
+      Number.parseFloat(dom.window.document.querySelector<HTMLElement>('[data-row-id="u0"]')!.style.top || "0"),
+    ).toBe(baselineTop);
+    // A chat that left the foot never locks scrolling via roomAbove()/inRoom().
     const end = scrollerEnd(scroller);
-    // The shipped list's content is the view plus the room under the rows, so the chat scrolls by that
-    // room. The anchored list's is the view: its rows rest at the foot with nothing to scroll.
-    if (list === "shipped") expect(end).toBeGreaterThan(0);
-    else {
-      expect(end).toBe(0);
-      expect(
-        Number.parseFloat(dom.window.document.querySelector<HTMLElement>('[data-row-id="u1"]')!.style.top || "0"),
-      ).toBeGreaterThan(baselineTop);
-    }
     await act(async () => {
       scroller.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -40, deltaMode: 0, bubbles: true }));
       scroller.scrollTop = Math.max(0, end - 40);
