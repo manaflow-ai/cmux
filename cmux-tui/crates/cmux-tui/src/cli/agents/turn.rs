@@ -300,6 +300,21 @@ pub(in crate::cli) fn run_turn(port: &mut dyn Port, begin: &Begin, timeout: Dura
                         1,
                     );
                 }
+                // acpmux took it into an idle chat's queue and no turn started: waiting for its
+                // turn would only run out the clock (`chat_settle.rs` `waiting_in_chat`).
+                Some("stalled") => {
+                    answer.set("sent", json!(false));
+                    answer.set("queued", json!(true));
+                    let reason = text(&receipt, "/result/reason").unwrap_or(
+                        "the idle chat holds the prompt in its queue and started no turn",
+                    );
+                    return failed(
+                        "chat.queue_stalled",
+                        reason.to_owned(),
+                        json!({"answer": answer, "receipt": receipt}),
+                        1,
+                    );
+                }
                 // Held for an approval: no turn starts until someone lets it through.
                 Some("held") => {
                     answer.set("sent", json!(false));
