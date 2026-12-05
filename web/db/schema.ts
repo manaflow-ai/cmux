@@ -3114,3 +3114,29 @@ export const mcpOauthTokens = pgTable("mcp_oauth_tokens", {
   index("mcp_oauth_tokens_expires_idx").on(table.expiresAt),
   check("mcp_oauth_tokens_kind", sql`${table.kind} in ('code', 'access', 'refresh')`),
 ]);
+
+/**
+ * Reports sent with `cmux feedback` (`app/api/feedback`, the CLI JSON path),
+ * kept here as well as in the feedback tracker so a tracker outage loses none.
+ * The person confirmed each one in the CLI. No IP address or request headers
+ * are stored; `email` is set only when the person passed `--email`.
+ * `tracker_status` is what the tracker answered: sent, invalid_request,
+ * rate_limited, unavailable or not_configured.
+ */
+export const cliFeedbackReports = pgTable("cli_feedback_reports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  type: text("type").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  email: text("email"),
+  cliVersion: text("cli_version").notNull(),
+  os: text("os").notNull(),
+  arch: text("arch").notNull(),
+  agent: text("agent"),
+  trackerStatus: text("tracker_status").notNull(),
+  trackerId: text("tracker_id"),
+  similarCount: integer("similar_count"),
+}, (table) => [
+  index("cli_feedback_reports_created_at_idx").on(table.createdAt),
+]);

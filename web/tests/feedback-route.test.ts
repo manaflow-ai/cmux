@@ -16,6 +16,18 @@ mock.module("resend", () => ({
   },
 }));
 
+type StoredRow = Record<string, unknown>;
+let storedRows: StoredRow[] = [];
+let storeAnswer: "ok" | "fail" = "ok";
+const STORED_ID = "11111111-2222-4333-8444-555555555555";
+mock.module("../services/cliFeedback/store", () => ({
+  storeCliFeedback: async (row: StoredRow) => {
+    if (storeAnswer === "fail") return null;
+    storedRows.push(row);
+    return STORED_ID;
+  },
+}));
+
 const { POST } = await import("../app/api/feedback/route");
 
 afterEach(() => {
@@ -94,9 +106,11 @@ describe("feedback route", () => {
 describe("feedback route: CLI reports", () => {
   afterEach(() => {
     globalThis.fetch = realFetch;
+    storedRows = [];
+    storeAnswer = "ok";
   });
 
-  test("forwards only the validated fields to the tracker, never caller headers", async () => {
+  test("stores the report and forwards only the validated fields to the tracker", async () => {
     fakeTracker(201, { id: "rep_1", similarCount: 2 });
 
     const res = await POST(cliRequest({ email: "me@example.test" }, {
@@ -106,7 +120,7 @@ describe("feedback route: CLI reports", () => {
     }));
 
     expect(res.status).toBe(201);
-    expect(await res.json()).toEqual({ ok: true, id: "rep_1", similarCount: 2 });
+    expect(await res.json()).toEqual({ ok: true, id: STORED_ID, similarCount: 2 });
     expect(trackerCalls).toHaveLength(1);
     const call = trackerCalls[0];
     expect(call.url).toBe("https://feedback-tracker.test/api/feedback");
@@ -122,24 +136,94 @@ describe("feedback route: CLI reports", () => {
       maskSecrets: false,
     });
     expect(String(call.init.body)).not.toContain("me@example.test");
-    // The reply address goes only to cmux's own inbox, with the tracker id.
+    // Our own copy: the report, the email, the tracker's answer; no IP or headers.
+    expect(storedRows).toEqual([{
+      type: "bug",
+      title: "Split pane loses focus",
+      body: "Ran cmux split; focus went to the old pane.",
+      email: "me@example.test",
+      cliVersion: "0.9.1",
+      os: "darwin",
+      arch: "arm64",
+      agent: "claude-code",
+      trackerStatus: "sent",
+      trackerId: "rep_1",
+      similarCount: 2,
+    }]);
+    expect(JSON.stringify(storedRows)).not.toContain("203.0.113.9");
+    // The reply address goes to cmux's own inbox, with both ids.
     expect(sendEmail).toHaveBeenCalledTimes(1);
     const sent = (sendEmail.mock.calls[0] as unknown as [Record<string, unknown>])[0];
     expect(sent.replyTo).toBe("me@example.test");
     expect(String(sent.text)).toContain("Tracker id: rep_1");
+    expect(String(sent.text)).toContain(`Report id: ${STORED_ID}`);
   });
 
-  test("sends no inbox copy when the tracker took a report without an email", async () => {
+  test("sends no inbox copy when the person gave no email", async () => {
     fakeTracker(201, { id: "rep_2", similarCount: 0 });
 
     const res = await POST(cliRequest());
 
     expect(res.status).toBe(201);
-    expect(await res.json()).toEqual({ ok: true, id: "rep_2", similarCount: 0 });
+    expect(await res.json()).toEqual({ ok: true, id: STORED_ID, similarCount: 0 });
     expect(sendEmail).not.toHaveBeenCalled();
   });
 
-  test("passes a possible-secret refusal back to the CLI", async () => {
+  test("a tracker error, refusal, rate limit or timeout never fails the report", async () => {
+    const cases: [number, unknown, string][] = [
+      [500, { error: "internal" }, "unavailable"],
+      [0, {}, "unavailable"],
+      [401, { error: "invalid_api_key" }, "unavailable"],
+      [403, { error: "forbidden" }, "unavailable"],
+      [400, { error: "domain_not_owned", message: "nope" }, "unavailable"],
+      [400, { error: "invalid_request", message: "title too long" }, "invalid_request"],
+      [429, { error: "rate_limited", retryAfterSeconds: 60 }, "rate_limited"],
+    ];
+    for (const [status, body, trackerStatus] of cases) {
+      storedRows = [];
+      sendEmail.mockClear();
+      fakeTracker(status, body);
+
+      const res = await POST(cliRequest());
+
+      expect(res.status).toBe(201);
+      expect(await res.json()).toEqual({ ok: true, id: STORED_ID, similarCount: 0 });
+      expect(storedRows).toHaveLength(1);
+      expect(storedRows[0]).toMatchObject({ trackerStatus, trackerId: null, similarCount: null });
+      expect(sendEmail).not.toHaveBeenCalled();
+    }
+  });
+
+  test("a tracker that never answers is cut off and the report is still stored", async () => {
+    trackerCalls = [];
+    globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      })) as typeof fetch;
+
+    const started = Date.now();
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(201);
+    expect(Date.now() - started).toBeLessThan(9_000);
+    expect(storedRows[0]).toMatchObject({ trackerStatus: "unavailable" });
+  }, 15_000);
+
+  test("a possible secret is refused before anything is stored or sent", async () => {
+    fakeTracker(201, { id: "never" });
+
+    const res = await POST(cliRequest({
+      body: "my key is ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+    }));
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("possible_secret");
+    expect(trackerCalls).toHaveLength(0);
+    expect(storedRows).toHaveLength(0);
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  test("the tracker's possible-secret refusal is passed back and nothing is stored", async () => {
     fakeTracker(400, { error: "possible_secret", message: "report looks like it contains a secret" });
 
     const res = await POST(cliRequest());
@@ -149,45 +233,44 @@ describe("feedback route: CLI reports", () => {
       error: "possible_secret",
       message: "report looks like it contains a secret",
     });
+    expect(storedRows).toHaveLength(0);
     expect(sendEmail).not.toHaveBeenCalled();
   });
 
-  test("passes the tracker rate limit back with its retry time", async () => {
-    fakeTracker(429, { error: "rate_limited", retryAfterSeconds: 60 });
-
-    const res = await POST(cliRequest());
-
-    expect(res.status).toBe(429);
-    const body = await res.json();
-    expect(body.error).toBe("rate_limited");
-    expect(body.retryAfterSeconds).toBe(60);
-    expect(sendEmail).not.toHaveBeenCalled();
-  });
-
-  test("emails the report when the tracker fails", async () => {
-    for (const status of [500, 0]) {
-      sendEmail.mockClear();
-      fakeTracker(status, { error: "internal" });
-
-      const res = await POST(cliRequest({ email: "me@example.test" }));
-
-      expect(res.status).toBe(201);
-      expect(await res.json()).toEqual({ ok: true, similarCount: 0 });
-      expect(sendEmail).toHaveBeenCalledTimes(1);
-      const sent = (sendEmail.mock.calls[0] as unknown as [Record<string, unknown>])[0];
-      expect(sent.subject).toBe("cmux CLI feedback [bug] Split pane loses focus");
-      expect(sent.replyTo).toBe("me@example.test");
-    }
-  });
-
-  test("emails without a reply address when the person gave none", async () => {
-    fakeTracker(503, {});
+  test("a database failure keeps a report the tracker took", async () => {
+    storeAnswer = "fail";
+    fakeTracker(201, { id: "rep_3", similarCount: 1 });
 
     const res = await POST(cliRequest());
 
     expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ ok: true, id: "rep_3", similarCount: 1 });
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  test("with the database and the tracker both down, the inbox gets the report", async () => {
+    storeAnswer = "fail";
+    fakeTracker(500, {});
+
+    const res = await POST(cliRequest({ email: "me@example.test" }));
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ ok: true, similarCount: 0 });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
     const sent = (sendEmail.mock.calls[0] as unknown as [Record<string, unknown>])[0];
-    expect("replyTo" in sent).toBe(false);
+    expect(sent.subject).toBe("cmux CLI feedback [bug] Split pane loses focus");
+    expect(sent.replyTo).toBe("me@example.test");
+  });
+
+  test("with all three down, the CLI gets 503", async () => {
+    storeAnswer = "fail";
+    fakeTracker(500, {});
+    nextEmailSend(async () => ({ data: null, error: { name: "x" } }));
+
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toBe("service_unavailable");
   });
 
   test("refuses an invalid report before calling the tracker", async () => {
@@ -198,6 +281,7 @@ describe("feedback route: CLI reports", () => {
     expect(res.status).toBe(400);
     expect((await res.json()).error).toBe("invalid_request");
     expect(trackerCalls).toHaveLength(0);
+    expect(storedRows).toHaveLength(0);
     expect(sendEmail).not.toHaveBeenCalled();
   });
 
@@ -211,20 +295,11 @@ describe("feedback route: CLI reports", () => {
     expect(res.status).toBe(429);
     expect((await res.json()).error).toBe("rate_limited");
     expect(trackerCalls).toHaveLength(0);
+    expect(storedRows).toHaveLength(0);
   });
 
-  test("an unknown tracker refusal falls back to the inbox", async () => {
-    fakeTracker(400, { error: "domain_not_owned", message: "nope" });
-
-    const res = await POST(cliRequest());
-
-    expect(res.status).toBe(201);
-    expect(await res.json()).toEqual({ ok: true, similarCount: 0 });
-    expect(sendEmail).toHaveBeenCalledTimes(1);
-  });
-
-  test("a failed inbox copy does not fail a report the tracker took", async () => {
-    fakeTracker(201, { id: "rep_3", similarCount: 1 });
+  test("a failed inbox copy does not fail a stored report", async () => {
+    fakeTracker(201, { id: "rep_4", similarCount: 1 });
     nextEmailSend(async () => {
       throw new Error("mail down");
     });
@@ -232,17 +307,7 @@ describe("feedback route: CLI reports", () => {
     const res = await POST(cliRequest({ email: "me@example.test" }));
 
     expect(res.status).toBe(201);
-    expect(await res.json()).toEqual({ ok: true, id: "rep_3", similarCount: 1 });
-  });
-
-  test("the inbox fallback failing answers 502", async () => {
-    fakeTracker(500, {});
-    nextEmailSend(async () => ({ data: null, error: { name: "x" } }));
-
-    const res = await POST(cliRequest());
-
-    expect(res.status).toBe(502);
-    expect((await res.json()).error).toBe("service_unavailable");
+    expect(await res.json()).toEqual({ ok: true, id: STORED_ID, similarCount: 1 });
   });
 });
 
