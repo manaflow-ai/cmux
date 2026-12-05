@@ -662,8 +662,9 @@ pub async fn join_with_token(
 /// (`_acpmux/machine_join_apply`), with no restart, so its agents and links keep running. The
 /// Cloud asks this right after it joins a just-claimed machine, while a person's chat may be
 /// starting there, and restarts the daemon only when this fails. Exits 0 once the daemon runs the
-/// join; 3 when it runs none (no join here, or a sign-out's leave pending); 5 when no daemon
-/// answered or it is older than the method.
+/// join (its relay and, in a build with one, its hub carrier); 3 when it runs none (no join here,
+/// a sign-out's leave pending, or a relay with no carrier); 5 when no daemon answered or it is
+/// older than the method.
 pub async fn apply_live(json_out: bool) -> Result<()> {
     let refused = |code, message: String, exit| {
         crate::cli::errors::AppError::new(code, "join.apply", message).with_exit(exit)
@@ -693,12 +694,14 @@ pub async fn apply_live(json_out: bool) -> Result<()> {
     }
     if !applied {
         let relay = answer.get("relay").and_then(Value::as_str).unwrap_or("off");
-        return Err(refused(
-            crate::cli::errors::Code::Refused,
-            format!("the running daemon runs no join here ({relay})"),
-            3,
-        )
-        .into());
+        let carrier = answer.get("carrier").and_then(Value::as_bool) == Some(true);
+        // A relay with no carrier is no join a restart would stand behind: the caller restarts.
+        let why = if matches!(relay, "started" | "running") && !carrier {
+            format!("the running daemon runs the join's relay ({relay}) but no hub carrier")
+        } else {
+            format!("the running daemon runs no join here ({relay})")
+        };
+        return Err(refused(crate::cli::errors::Code::Refused, why, 3).into());
     }
     Ok(())
 }

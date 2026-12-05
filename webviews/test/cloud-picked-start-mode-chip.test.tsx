@@ -527,3 +527,110 @@ test("an older Cloud chat never seen here keeps the placeholder, not Cloud's las
   await render(await startingCloudChat("cloud-unknown", 4));
   expect(chipText()).not.toBe("Bypass permissions");
 });
+
+// The in-between state (Austin, 2026-12-02: "the in between state not showing up the perms properly"): after the
+// first Cloud send and before the machine's agent reports its modes, the page no longer starts on Cloud
+// (`startsOnCloud` ends with the send's card, or once the page moves to the machine), so the chip fell back to the
+// bare "Mode" placeholder, or to this Mac's own start mode. App.tsx marks such a page `cloudChat` (the start's card
+// shows, or the handshake put the page on a Cloud machine) and passes the mode the start carried as
+// `cloudStartMode`; the chip names it at every step.
+async function cloudStartCard(origin: "local" | "remote", cloudStartMode?: string): Promise<Snapshot> {
+  const chat = await newChat(false);
+  return {
+    ...chat,
+    origin,
+    cloudChat: true,
+    cloudStartSent: true,
+    ...(cloudStartMode ? { cloudStartMode } : {}),
+  } as Snapshot;
+}
+
+test("the start's card on this Mac's page names the mode the start carried, not this Mac's", async () => {
+  // This Mac's acpmux answers Bypass permissions; the Cloud start carried Manual.
+  await render(await cloudStartCard("local", "default"));
+  expect(chipText()).toBe("Manual");
+});
+
+test("the start's card on this Mac's page with no pick names the Cloud start default", async () => {
+  await render(await cloudStartCard("local"), { modeId: "default", name: "Manual" });
+  // The Cloud start default follows the person's level (here: asking), as the pre-send chip did.
+  expect(chipText()).toBe("Manual");
+  act(() => root?.unmount());
+  root = undefined;
+  await render(await cloudStartCard("local"));
+  expect(chipText()).toBe("Bypass permissions");
+});
+
+test("the start's card once the page moved to the machine (no session yet) names the start's mode, not Mode", async () => {
+  await render(await cloudStartCard("remote", "bypassPermissions"));
+  expect(chipText()).toBe("Bypass permissions");
+  await render(await cloudStartCard("remote", "default"));
+  expect(chipText()).toBe("Manual");
+});
+
+test("the start's card on the machine with no pick names the Cloud start default, not Mode", async () => {
+  await render(await cloudStartCard("remote"));
+  expect(chipText()).toBe("Bypass permissions");
+});
+
+// The chat's session is there but Claude hasn't reported its modes; the page is on the machine (the handshake named
+// it), and the session's summary carries no Cloud host kind (the machine's acpmux runs it as its own).
+// With `cloudStartMode`, this page sent the start and its card still shows (`cloudStartSent`).
+async function machinePageChat(sessionId: string, turnCount = 1, cloudStartMode?: string): Promise<Snapshot> {
+  const chat = await newChat(false);
+  return {
+    ...chat,
+    origin: "remote",
+    sessionId,
+    cloudChat: true,
+    ...(cloudStartMode ? { cloudStartMode, cloudStartSent: true } : {}),
+    summary: { ...chat.summary!, sessionId, turnCount } as Summary,
+  } as Snapshot;
+}
+
+test("a session on the machine page before its modes names the start's mode, not Mode", async () => {
+  await render(await machinePageChat("machine-1", 1, "default"));
+  expect(chipText()).toBe("Manual");
+});
+
+test("a chat this page did not send (started on the machine page) never names this Mac's Cloud pick", async () => {
+  // Review of #73716: a held Cloud pick of Manual made a machine-page chat read "Manual" while the machine started it
+  // in its own start level (Bypass permissions), and the guess was kept for the chat.
+  const { holdCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
+  holdCloudModePick("claude", "default");
+  await render(await machinePageChat("machine-2"));
+  expect(chipText()).toBe("Bypass permissions");
+  expect((await import("../src/agent-session/acpmux/chatChipMemory")).loadChatMode("machine-2")).toBeUndefined();
+});
+
+// Cmd+D split, a reopened tab or a reload: the chat's first render named the start's mode, which is kept for the
+// chat (chatChipMemory.ts), so a later page that shows it before its modes names that mode, even past turn one.
+test("a split or reopen of that chat before its modes names the mode its start carried", async () => {
+  await render(await machinePageChat("machine-4", 1, "default"));
+  expect(chipText()).toBe("Manual");
+  act(() => root?.unmount());
+  root = undefined;
+  const { holdCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
+  holdCloudModePick("claude", "bypassPermissions");
+  await render(await machinePageChat("machine-4", 3));
+  expect(chipText()).toBe("Manual");
+});
+
+test("once the agent reports its modes, the chip names the reported mode", async () => {
+  const chat = await machinePageChat("machine-5", 1, "default");
+  await render({
+    ...chat,
+    summary: {
+      ...chat.summary!,
+      modes: { currentModeId: "bypassPermissions", availableModes: CLAUDE_MODES },
+    } as Summary,
+  } as Snapshot);
+  expect(chipText()).toBe("Bypass permissions");
+});
+
+test("the start's pick keeps the mode its send carried, shown while the start runs", async () => {
+  const { shownCloudStartPick } = await import("../src/agent-session/acpmux/newtab/draftFolder");
+  const pick = { harness: "claude", mode: "default" };
+  expect(shownCloudStartPick(true, { state: "starting", pick }, {})?.mode).toBe("default");
+  expect(shownCloudStartPick(false, { state: "starting", pick }, {})).toBeUndefined();
+});

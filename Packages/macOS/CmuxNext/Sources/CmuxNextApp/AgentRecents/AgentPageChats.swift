@@ -170,7 +170,7 @@ final class AgentPageChats {
     static func wireSandbox(_ tabs: AgentTabStore, services: AppServices) {
         let notices = SandboxRunNotices(services: services)
         tabs.pageChats.runNotices = notices
-        (tabs.pageChats.cloudStart, tabs.pageChats.cloudSendGesture) = (CloudStartChat.runner(tabs, services: services), CloudStartChat.sendGesture(tabs, services: services))
+        let openLeaseGate = AgentPaneCloudReservationRequest.OpenLeaseGate(); let runCloudStart = CloudStartChat.runner(tabs, services: services); tabs.pageChats.cloudStart = { openLeaseGate.clear(composeKey: $1.reservationKey); return await runCloudStart($0, $1) }; tabs.pageChats.cloudSendGesture = CloudStartChat.sendGesture(tabs, services: services)
         tabs.pageChats.cloudSignIn = { [weak services] in await services?.cloud.auth.signInEndedOnCancel() ?? false }
         tabs.pageChats.cloudSignedIn = { [weak services] in services?.cloud.auth.isSignedIn ?? false }
         CloudStartChat.wireSetup(services)
@@ -194,7 +194,7 @@ final class AgentPageChats {
             }
         }
         tabs.pageChats.cloudFolderPrewarm = warmFolder
-        let openLeaseGate = AgentPaneCloudReservationRequest.OpenLeaseGate(); tabs.pageChats.cloudReservation = { [weak tabs, weak services] view, request in
+        tabs.pageChats.cloudReservation = { [weak tabs, weak services] view, request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
             if !request.release, services.cloud.mayCallCloud, services.cloud.isSignedIn {
                 CloudStartChat.warmSpare(services)

@@ -101,6 +101,16 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             json!({ "definitive": create::is_definitive_refusal(&request.code) })
         }
+        b"cloud_create_renews_key" => {
+            #[derive(Deserialize)]
+            struct Request {
+                code: String,
+                #[serde(default)]
+                message: String,
+            }
+            let request: Request = read(request)?;
+            json!({ "renews": create::renews_key(&request.code, &request.message) })
+        }
         b"cloud_create_machine_gone_retries" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]

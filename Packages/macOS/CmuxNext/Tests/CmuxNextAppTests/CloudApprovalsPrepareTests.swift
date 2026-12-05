@@ -221,7 +221,33 @@ struct CloudApprovalsPrepareTests {
             })
         #expect(started == "unkeyed")
         #expect(await prepared.read() == (restartsInStart ? 1 : 0))
-        #expect(await starts.read() == 2)
+        #expect(await starts.read() == (restartsInStart ? 2 : 1))
+    }
+
+    /// A Cloud start this app holds no key for goes unkeyed in one try: the keyed try is always refused there, and
+    /// skipping it saves a whole start (folder read, credential read, start dial, refusal) per chat. A held run still tries keyed.
+    @Test(arguments: [false, true])
+    func aCloudStartWithNoHeldKeyStartsUnkeyedInOneTry(held: Bool) async throws {
+        let starts = Counter()
+        let machine = "cloud-approvals-unheld-\(UUID().uuidString)"
+        if held, let secret = AcpmuxSecretKey() { AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: "run-1", key: secret) }
+        defer { AcpmuxRemotePersonKeys.shared.drop(machine: machine) }
+        let approvals = AgentPaneRemoteApprovals(machineID: machine, label: "m", restart: { nil }, prepare: { _ in true })
+        let keys = KeySeen()
+        let started: String = try await AgentRemoteStartCoordinator(approvals: approvals, servesKeyedReason: true, restartsInStart: false)
+            .keyedStart(nil, nil, nil, proceed: {}, start: { _, _, _, key in
+                await starts.increment(); await keys.see(key?.instance)
+                if key != nil { throw AgentRemoteStartRefusal(code: AgentSessionAttachError.needsKeyedStart, machine: machine, keyedRestartSafe: true) }
+                return "unkeyed"
+            })
+        #expect(started == "unkeyed")
+        #expect(await starts.read() == (held ? 2 : 1))
+        #expect(await keys.seen == (held ? ["run-1", nil] : [nil]))
+    }
+
+    private actor KeySeen {
+        var seen: [String?] = []
+        func see(_ instance: String?) { seen.append(instance) }
     }
 
     private actor Prep {
