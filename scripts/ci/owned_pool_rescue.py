@@ -733,6 +733,10 @@ UNRESCUED_WORKFLOW_PATHS = {
     ".github/workflows/ios-base-bisect.yml":
         "feat-cmux-next only; its bisect job names the literal glaeda-gateway-xcode-26.6 label on every attempt, "
         "so a re-run would not move it; a bisect that nothing required waits on; the next base red starts another",
+    ".github/workflows/nightly-golden-compile.yml":
+        "feat-cmux-next only; its compile job reads the side-lane Mac pool (vars.CI_SIDE_LANE_RUNNER), a Mac the "
+        "nightly never shares; a push-time Release compile whose commit status the promote waits on; the next "
+        "feat-cmux-next push compiles again and a person re-runs a dispatch",
     ".github/workflows/screen-stream-eval.yml":
         "feat-cmux-next only; its eval job names the literal glaeda-gateway-xcode-26.6 label on every attempt, so "
         "a re-run would not move it; a dispatched screen stream eval; a person re-runs it",
