@@ -127,12 +127,14 @@ test("duress: every id resolves, 20 passes, in bounded time", () => {
   expect(ms).toBeLessThan(5_000);
 });
 
-test("the composer's Environment variables link lands on the environments card", () => {
-  // CloudOptionsMenu opens `<scheme>://settings/cloud/cloudEnvironments`; the app passes it through as
-  // `#/settings/cloud?focus=cloudEnvironments` (DeepLink+AppLink.swift settingsPassThrough).
+test("the composer's Environment variables link opens Projects & Setup; an old link follows the card there", () => {
+  // CloudOptionsMenu opens `<scheme>://settings/projects`; the app passes it through as `#/settings/projects`
+  // (DeepLink+AppLink.swift settingsPassThrough), with no route of its own.
+  expect(resolveSettingsLink("projects", undefined)).toMatchObject({ section: "projects", missing: null });
+  // The card's old home: `cloud/cloudEnvironments` now lands on the card on its own page.
   const { section, focus } = splitSettingsPath("cloud/cloudEnvironments");
   expect(resolveSettingsLink(section, focus)).toMatchObject({
-    section: "cloud",
+    section: "projects",
     card: "cloudEnvironments",
     target: '[data-card-slot="cloudEnvironments"]',
     missing: null,
