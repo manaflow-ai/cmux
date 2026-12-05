@@ -187,6 +187,41 @@ function useHighlight(range: Range | undefined) {
   }, [range]);
 }
 
+/** A marker's comment on hover (Lucas, 2026-12-04, with a reference: "this is how we should handle the hover
+ *  state"): centred on the marker at its own width, measured before it paints, 12 px above it (below it at the
+ *  top), moved in only as far as an edge needs. */
+function CommentPreview({
+  marker,
+  width,
+  comment,
+}: {
+  marker: { x: number; y: number };
+  width: number;
+  comment: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const own = ref.current?.offsetWidth;
+    if (own !== undefined && own !== shown) setShown(own);
+  }, [comment, width, shown]);
+  const maxWidth = Math.max(0, Math.min(EDITOR_WIDTH, width - 32));
+  const own = Math.min(shown ?? 0, maxWidth);
+  const above = marker.y - 12.5 - 12 - 32;
+  const top = above >= 16 ? above : marker.y + 12.5 + 12;
+  const left = Math.max(16, Math.min(width - 16 - own, marker.x - own / 2));
+  return (
+    <Surface
+      ref={ref}
+      role="tooltip"
+      className="cv-annotation-preview"
+      style={{ left, top, maxWidth, visibility: shown === undefined ? "hidden" : undefined }}
+    >
+      {comment}
+    </Surface>
+  );
+}
+
 export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: string; doc?: Document }) {
   const t = useT();
   const draft = useAnnotationDraft(sessionId);
@@ -276,20 +311,7 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
               const marker = placed.find((item) => item.id === hovered);
               const comment = annotations.find((item) => item.id === hovered)?.annotation;
               if (!marker || !comment) return null;
-              // On the pin, never centred on the editor's width (Lucas, 2026-12-04: "floating text that is not
-              // positioned correctly"): above it (below at the top), its edge on the pin's, left or right by half.
-              const maxWidth = Math.max(0, Math.min(EDITOR_WIDTH, width - 32));
-              const above = marker.y - 12.5 - 6 - 32;
-              const top = above >= 16 ? above : marker.y + 12.5 + 6;
-              const side =
-                marker.x <= width / 2
-                  ? { left: Math.max(16, marker.x - 12.5) }
-                  : { right: Math.max(16, width - marker.x - 12.5) };
-              return (
-                <Surface role="tooltip" className="cv-annotation-preview" style={{ ...side, top, maxWidth }}>
-                  {comment}
-                </Surface>
-              );
+              return <CommentPreview key={marker.id} marker={marker} width={width} comment={comment} />;
             })()
           : null}
       </div>
