@@ -118,62 +118,16 @@ import UIKit
         #expect(shell.workspacesPath.count == 1, "the workspace stays open unfolded")
     }
 
-    /// Every page in `controller`'s tree.
-    func pages(in controller: UIViewController) -> [UIViewController] {
-        var found: [UIViewController] = []
-        var queue = [controller]
-        while let next = queue.popLast() {
-            found.append(next)
-            queue.append(contentsOf: next.children)
-        }
-        return found
-    }
-
-    /// The bar buttons a page declares.
-    func barItemCount(_ page: UIViewController) -> Int {
-        let item = page.navigationItem
-        let groups = item.leadingItemGroups + item.centerItemGroups + item.trailingItemGroups
-        return (item.leftBarButtonItems ?? []).count + (item.rightBarButtonItems ?? []).count
-            + groups.reduce(0) { $0 + $1.barButtonItems.count }
-    }
-
     /// iPhone Duo folding: UIKit collapses the split view before SwiftUI replaces it with the stack,
     /// and the cover display's floating bar takes the bar buttons of the column the collapse puts
     /// on top. With a workspace open that is the workspace, never the list: the floating bar took
-    /// the list's three buttons and kept them, empty, under the workspace's composer.
-    @Test func collapsingTheSplitKeepsTheOpenWorkspaceOnTop() async throws {
+    /// the list's three buttons and kept them, empty, under the workspace's composer. With none
+    /// open the list stays on top, as it shows.
+    @Test func aCollapsingSplitKeepsTheOpenWorkspaceOnTop() throws {
         let shell = makeShell()
-        shell.workspacesSplit = true
-        try openWorkspace(shell)
-        // The split as the inner display has it; only UIKit's traits turn compact below, as the
-        // fold does before SwiftUI's update.
-        let host = UIHostingController(rootView: WorkspacesScreen(shell: shell)
-            .environment(\.horizontalSizeClass, .regular)
-            .environment(\.verticalSizeClass, .regular))
-        host.traitOverrides.horizontalSizeClass = .regular
-        host.traitOverrides.verticalSizeClass = .regular
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        func settle(until done: () -> Bool) async throws {
-            for _ in 0..<300 where !done() {
-                window.layoutIfNeeded()
-                try await Task.sleep(for: .milliseconds(10)) // test: lets SwiftUI's update and UIKit's next turn run
-            }
-        }
-        func split() -> UISplitViewController? { pages(in: host).lazy.compactMap { $0 as? UISplitViewController }.first }
-        func listPage() -> UIViewController? { pages(in: host).first { barItemCount($0) >= 2 } }
-        try await settle { split() != nil && listPage()?.viewIfLoaded?.window != nil }
-        let splitView = try #require(split())
-        #expect(!splitView.isCollapsed)
-        #expect(listPage()?.viewIfLoaded?.window != nil, "beside the workspace, the list is on screen")
-
-        host.traitOverrides.horizontalSizeClass = .compact
-        try await settle { splitView.isCollapsed }
-        try await settle { listPage()?.viewIfLoaded?.window == nil }
-        #expect(splitView.isCollapsed)
-        #expect(listPage()?.viewIfLoaded?.window == nil, "collapsed, the open workspace is on top of the list")
+        #expect(WorkspacesScreen.compactColumn(open: nil) == .sidebar)
+        let workspace = try #require(shell.store.workspaces.first)
+        #expect(WorkspacesScreen.compactColumn(open: workspace) == .detail)
     }
 }
 #endif

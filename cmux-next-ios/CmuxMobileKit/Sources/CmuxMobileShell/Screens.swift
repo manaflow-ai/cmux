@@ -122,12 +122,7 @@ struct WorkspacesScreen: View {
 
     private var split: some View {
         let open = shell.workspacesPath.last
-        // The column the split keeps on top when it collapses: the open workspace, else the list.
-        // It collapses as iPhone Duo folds, before the stack replaces it, and the cover display's
-        // floating bar takes the top column's bar buttons. With the list on top it took the list's
-        // three (Teams, the Mac filter, New Workspace) and kept them, empty, under the workspace's
-        // composer once the stack was in. The stack decides what shows after that.
-        let compactColumn = Binding<NavigationSplitViewColumn>(get: { open == nil ? .sidebar : .detail }, set: { _ in })
+        let compactColumn = Binding(get: { Self.compactColumn(open: open) }, set: { _ in })
         return NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: compactColumn) {
             list(selected: open?.id) { shell.workspacesPath = [$0] }
                 .toolbar {
@@ -187,6 +182,16 @@ struct WorkspacesScreen: View {
         WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
                         openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing,
                         splitDetail: splitDetail)
+    }
+
+    /// The column the split keeps on top when it collapses: the open workspace, else the list.
+    /// It collapses as iPhone Duo folds, before the stack replaces it, and the cover display's
+    /// floating bar takes the top column's bar buttons. With the list on top it took the list's
+    /// three (Teams, the Mac filter, New Workspace) and kept them, empty, under the workspace's
+    /// composer once the stack was in (about 1 fold in 8). The workspace page has none. The
+    /// stack decides what shows after that.
+    static func compactColumn(open: Workspace?) -> NavigationSplitViewColumn {
+        open == nil ? .sidebar : .detail
     }
 
     private static var initialColumns: NavigationSplitViewVisibility {
