@@ -109,7 +109,7 @@ public struct ChiefSettingsView: View {
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
-        .toolbar(.visible, for: .navigationBar)
+        .navigationBarOwned(.visible)
         .toolbar {
             // Messages' Edit: Chief's name and avatar, on a Mac that sets them.
             if hasControl {

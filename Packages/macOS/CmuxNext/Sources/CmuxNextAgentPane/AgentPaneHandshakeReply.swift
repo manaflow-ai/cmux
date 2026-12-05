@@ -62,6 +62,7 @@ enum AgentPaneHandshakeReply {
                 handshake.cloudStartHandoff = seed.cloudStartHandoff
                 handshake.autoCloudStartKey = seed.autoCloudStartKey
                 (handshake.adopt, handshake.pastTurns) = (seed.adopt, await AgentPanePastTurn.turns(of: seed.pastChat))
+                model.transport.endsTerminal = seed.adopt.flatMap { $0.endsTerminal == nil ? nil : $0 } // the host's, for the relay: the page never has it
             }
             // The surface holds after the chat has a session (a reload
             // of the quick panel stays compact).
