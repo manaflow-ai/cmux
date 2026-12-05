@@ -221,7 +221,7 @@ public struct SetupFlow: View {
         case .notifications: NotificationsStep(next: { advance(from: .notifications) })
         case .permissions:
             // The variant the switch picks; a capture that asks for the page by name with the switch off gets
-            // the recommended one. Every Mac of the account, as Settings' per-Mac pages list them.
+            // the checklist. Every Mac of the account, as Settings' per-Mac pages list them.
             PermissionsOnboardingPage(model: PermissionsOnboardingModel(
                 variant: PermissionsOnboardingVariant.current() ?? .checklist,
                 macs: MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)
