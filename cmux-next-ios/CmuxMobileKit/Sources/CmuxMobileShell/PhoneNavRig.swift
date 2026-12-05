@@ -1,5 +1,6 @@
 #if os(iOS) && DEBUG
 import CmuxMobileModel
+import CmuxMobileNotifications
 import CmuxMobileWorkspaces
 import Foundation
 import OSLog
@@ -16,6 +17,7 @@ private let rigLog = Logger(subsystem: "dev.cmux.mobile", category: "nav-rig")
 /// Darwin notification `dev.cmux.mobile.nav-rig` (`simctl spawn UDID notifyutil -p …`). Each runs
 /// through the path the matching control uses:
 /// - `open URL`: a cmux link, as a tapped notification or a link opens it (NotificationRouter)
+/// - `notify TAB_ID`: a terminal notification for that tab tapped (the route its push gives)
 /// - `tab home|workspaces|feed|settings`: the bottom tab bar
 /// - `pop`: back out of the open workspace to the Workspaces list
 /// - `grid 1|0`, `activate TAB_ID`, `newtab OPTION_ID`, `exit`: the open workspace's own
@@ -80,6 +82,11 @@ enum PhoneNavRig {
         case "open":
             guard let url = URL(string: argument), let link = CmuxLink(url: url) else { return "not a cmux link" }
             NotificationRouter.shared.open(link: link)
+        case "notify":
+            // A terminal notification tapped: the route its push gives (`NotificationRoute(userInfo:)`).
+            let id = phoneTabID(argument, shell)
+            guard let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.id == id } }) else { return "no tab \(argument)" }
+            NotificationRouter.shared.set(NotificationRoute(kind: PushKind.terminal.rawValue, mac: ws.macID, workspaceID: ws.id, tabID: id))
         case "tab":
             guard let tab = RootTab(rawValue: argument) else { return "no tab \(argument)" }
             shell.tab = tab

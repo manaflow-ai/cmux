@@ -191,7 +191,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         // page's top edge takes the automatic style (TopBarEdgeShelf): before the fix it was an empty
         // view over a `.soft` edge.
         if underTabsBar {
-            let edges = reports.flatMap { EdgeProfile.servedTopEdges(report: $0) }
+            let edges = reports.flatMap { EdgeProfile.servedEdges(report: $0) }.filter { $0.edge == "top" }
             XCTAssertFalse(edges.isEmpty, "\(name): no top edge container serves the page's scroll view")
             for edge in edges {
                 XCTAssertGreaterThan(edge.elements, 0, "\(name): the top edge container \(edge.container) holds no element")
@@ -350,17 +350,18 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
 /// faded into the ground. Pixels that stay put while the content moves (the clock, the bar's
 /// glyphs) are left out: they are the same in both frames.
 struct EdgeProfile {
-    /// (top of the band in points, shown), from the top of the screen down to 240 pt.
+    /// (top of the band in points, shown), from the top of the screen down to `through` (240 pt:
+    /// under a top bar).
     var bands: [(y: CGFloat, shown: Double?)] = []
 
-    init(pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)], points: CGSize) {
+    init(pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)], points: CGSize, through: CGFloat = 240) {
         let drawn = pairs.map { Luma($0.shown) }
         let plain = pairs.map { Luma($0.hidden) }
         guard let first = plain.first, first.width > 0 else { return }
         let scale = CGFloat(first.width) / max(1, points.width)
         let ground = first.mode(rows: Int(CGFloat(first.height) * 0.4)..<Int(CGFloat(first.height) * 0.6))
         let band = 4
-        for top in stride(from: 0, to: 240, by: band) {
+        for top in stride(from: 0, to: min(Int(through), Int(points.height)), by: band) {
             var numerator = 0.0, denominator = 0.0
             let rows = Int(CGFloat(top) * scale)..<min(first.height, Int(CGFloat(top + band) * scale))
             for y in rows {
@@ -406,23 +407,39 @@ struct EdgeProfile {
     /// fix: 0.93-1.00).
     static let footLimit = 0.82
 
-    /// Each top edge container on screen that serves a scroll view on screen, from the edge probe's
-    /// report: its view's class, how many elements it holds (`container;top;CLASS;X,Y,W,H;subviews=N;
-    /// scroll=I`) and the style of that scroll view's top edge (`scroll I;...;edge=shown,STYLE`).
-    static func servedTopEdges(report: String) -> [(container: String, elements: Int, style: String)] {
+    /// An edge container on screen serving a scroll view on screen, from the edge probe's report:
+    /// `container;EDGE;CLASS;X,Y,W,H;subviews=N;scroll=I` (the view the interaction sits on, its
+    /// frame in window points and how many elements it holds), and the style of that scroll view's
+    /// edge on that side (`scroll I;...;edge=shown,STYLE;bottom-edge=shown,STYLE`).
+    struct ServedEdge {
+        let edge: String
+        let container: String
+        let frame: CGRect
+        let elements: Int
+        let style: String
+    }
+
+    static func servedEdges(report: String) -> [ServedEdge] {
         let lines = report.split(separator: "\n")
-        var styles: [Int: String] = [:]
+        var styles: [Int: (top: String, bottom: String)] = [:]
         for line in lines where line.hasPrefix("scroll ") {
             let fields = line.split(separator: ";")
-            guard let index = Int(fields[0].dropFirst(7)), let edge = fields.last(where: { $0.hasPrefix("edge=") }) else { continue }
-            styles[index] = edge.split(separator: ",").last.map(String.init)
+            guard let index = Int(fields[0].dropFirst(7)) else { continue }
+            func style(_ key: String) -> String {
+                fields.first { $0.hasPrefix(key) }.flatMap { $0.split(separator: ",").last.map(String.init) } ?? "-"
+            }
+            styles[index] = (style("edge="), style("bottom-edge="))
         }
-        return lines.filter { $0.hasPrefix("container;top;") }.compactMap { line -> (container: String, elements: Int, style: String)? in
+        return lines.filter { $0.hasPrefix("container;") }.compactMap { line -> ServedEdge? in
             let fields = line.split(separator: ";")
-            guard fields.count >= 6, let index = Int(fields[5].dropFirst(7)), fields[5].hasPrefix("scroll="),
-                  let style = styles[index] else { return nil }
+            guard fields.count >= 6, fields[5].hasPrefix("scroll="), let index = Int(fields[5].dropFirst(7)),
+                  let style = styles[index], fields[1] == "top" || fields[1] == "bottom" else { return nil }
+            let frame = fields[3].split(separator: ",").compactMap { Double($0) }
+            guard frame.count == 4 else { return nil }
             let elements = fields[4].hasPrefix("subviews=") ? Int(fields[4].dropFirst(9)) ?? 0 : 0
-            return (container: String(fields[2]), elements: elements, style: style)
+            return ServedEdge(edge: String(fields[1]), container: String(fields[2]),
+                              frame: CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3]),
+                              elements: elements, style: fields[1] == "top" ? style.top : style.bottom)
         }
     }
 

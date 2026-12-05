@@ -1,4 +1,5 @@
 import type { AgentKind, MachineSize, ThreadInfo } from "../index.ts";
+import type { ModelCredentials } from "./model-route.ts";
 
 // Move to Cloud / Bring Back / AutoCloud. A "chat" here is one harness session that can run in
 // two places: on the person's computer ("local") or on a Cloud machine ("cloud"). Only one
@@ -93,6 +94,12 @@ export type ToCloudRequest = {
   prompt?: string;
   localCwd?: string;
   hostId?: string;
+  /**
+   * The person's own model login for the chat's agent, as a thread start carries it (model-route.ts): kept in the
+   * control plane's memory for the thread, never on the machine. Without it a moved chat on a backend with no
+   * team model route had nothing to run on.
+   */
+  credentials?: ModelCredentials;
 };
 export type ToCloudResponse = { chat: MoveChat; thread: ThreadInfo | null };
 export type BackBeginRequest = { haves: string[]; interrupt?: boolean };
