@@ -21,6 +21,7 @@ public final class Tree implements WireValue {
     private final Field<UInt64> linesWrittenBeforeRead;
     private final Field<UInt64> next;
     private final Field<List<UInt64>> order;
+    private final Field<String> pageTreeRevision;
     private final Field<UInt64> paneRevision;
     private final Field<String> registryId;
     private final Field<List<UInt64>> removed;
@@ -41,6 +42,7 @@ public final class Tree implements WireValue {
         this.linesWrittenBeforeRead = builder.linesWrittenBeforeRead;
         this.next = builder.next;
         this.order = builder.order.map(value -> List.copyOf(value));
+        this.pageTreeRevision = builder.pageTreeRevision;
         this.paneRevision = builder.paneRevision;
         this.registryId = builder.registryId;
         this.removed = builder.removed.map(value -> List.copyOf(value));
@@ -64,6 +66,7 @@ public final class Tree implements WireValue {
     public Field<UInt64> linesWrittenBeforeRead() { return linesWrittenBeforeRead; }
     public Field<UInt64> next() { return next; }
     public Field<List<UInt64>> order() { return order; }
+    public Field<String> pageTreeRevision() { return pageTreeRevision; }
     public Field<UInt64> paneRevision() { return paneRevision; }
     public Field<String> registryId() { return registryId; }
     public Field<List<UInt64>> removed() { return removed; }
@@ -109,6 +112,10 @@ public final class Tree implements WireValue {
         Object rawOrder = Wire.optional(object, "order");
         if (!Wire.isMissing(rawOrder)) {
             builder.order(Wire.array(rawOrder, "Tree.order", item -> Wire.uint64(item, "Tree.order item")));
+        }
+        Object rawPageTreeRevision = Wire.optional(object, "page_tree_revision");
+        if (!Wire.isMissing(rawPageTreeRevision)) {
+            builder.pageTreeRevision(Wire.string(rawPageTreeRevision, "Tree.page_tree_revision"));
         }
         Object rawPaneRevision = Wire.optional(object, "pane_revision");
         if (!Wire.isMissing(rawPaneRevision)) {
@@ -162,6 +169,7 @@ public final class Tree implements WireValue {
         Wire.put(object, "lines_written_before_read", linesWrittenBeforeRead);
         Wire.put(object, "next", next);
         Wire.put(object, "order", order);
+        Wire.put(object, "page_tree_revision", pageTreeRevision);
         Wire.put(object, "pane_revision", paneRevision);
         Wire.put(object, "registry_id", registryId);
         Wire.put(object, "removed", removed);
@@ -178,11 +186,11 @@ public final class Tree implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof Tree that)) return false;
-        return Objects.equals(changed, that.changed) && Objects.equals(delta, that.delta) && Objects.equals(epoch, that.epoch) && Objects.equals(generation, that.generation) && Objects.equals(groups, that.groups) && Objects.equals(linesWrittenBeforeRead, that.linesWrittenBeforeRead) && Objects.equals(next, that.next) && Objects.equals(order, that.order) && Objects.equals(paneRevision, that.paneRevision) && Objects.equals(registryId, that.registryId) && Objects.equals(removed, that.removed) && Objects.equals(seq, that.seq) && Objects.equals(terminalRevision, that.terminalRevision) && Objects.equals(total, that.total) && Objects.equals(treeRevision, that.treeRevision) && Objects.equals(unchanged, that.unchanged) && Objects.equals(workspaceRevision, that.workspaceRevision) && Objects.equals(workspaces, that.workspaces);
+        return Objects.equals(changed, that.changed) && Objects.equals(delta, that.delta) && Objects.equals(epoch, that.epoch) && Objects.equals(generation, that.generation) && Objects.equals(groups, that.groups) && Objects.equals(linesWrittenBeforeRead, that.linesWrittenBeforeRead) && Objects.equals(next, that.next) && Objects.equals(order, that.order) && Objects.equals(pageTreeRevision, that.pageTreeRevision) && Objects.equals(paneRevision, that.paneRevision) && Objects.equals(registryId, that.registryId) && Objects.equals(removed, that.removed) && Objects.equals(seq, that.seq) && Objects.equals(terminalRevision, that.terminalRevision) && Objects.equals(total, that.total) && Objects.equals(treeRevision, that.treeRevision) && Objects.equals(unchanged, that.unchanged) && Objects.equals(workspaceRevision, that.workspaceRevision) && Objects.equals(workspaces, that.workspaces);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(changed, delta, epoch, generation, groups, linesWrittenBeforeRead, next, order, paneRevision, registryId, removed, seq, terminalRevision, total, treeRevision, unchanged, workspaceRevision, workspaces); }
+    public int hashCode() { return Objects.hash(changed, delta, epoch, generation, groups, linesWrittenBeforeRead, next, order, pageTreeRevision, paneRevision, registryId, removed, seq, terminalRevision, total, treeRevision, unchanged, workspaceRevision, workspaces); }
 
     @Override
     public String toString() { return "Tree" + toWire(); }
@@ -196,6 +204,7 @@ public final class Tree implements WireValue {
         private Field<UInt64> linesWrittenBeforeRead = Field.omitted();
         private Field<UInt64> next = Field.omitted();
         private Field<List<UInt64>> order = Field.omitted();
+        private Field<String> pageTreeRevision = Field.omitted();
         private Field<UInt64> paneRevision = Field.omitted();
         private Field<String> registryId = Field.omitted();
         private Field<List<UInt64>> removed = Field.omitted();
@@ -238,6 +247,10 @@ public final class Tree implements WireValue {
         }
         public Builder order(List<UInt64> value) {
             this.order = Field.of(value);
+            return this;
+        }
+        public Builder pageTreeRevision(String value) {
+            this.pageTreeRevision = Field.of(value);
             return this;
         }
         public Builder paneRevision(UInt64 value) {

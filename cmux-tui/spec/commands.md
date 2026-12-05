@@ -1661,11 +1661,31 @@ page that is not the last carries `next`, the `after` of the page that follows.
 A page that does not start at 0 never carries `tree_revision`. `after` without
 `limit` changes nothing.
 
+A `limit` reply that is not the whole tree (it holds fewer than `total`
+workspaces, or does not start at 0) carries `page_tree_revision`, with or
+without `known`: the `tree_revision` the daemon had when it began to read the
+page, read before the page's rows. One page is still not a tree to hold. A
+client that reads every page and finds one value on all of them read them with
+no change in between, so the tree it joins from them is the tree of that
+revision: it sends the value back as `known.tree_revision`, with the
+`registry_id`, `generation`, `workspace_revision`, `pane_revision` and
+`terminal_revision` of the first page, and is answered `unchanged` until
+something the tree shows changes. Pages that name different values give no
+revision to hold, and neither does a page without the field (a daemon from
+before it, or a remote device that must not see some workspaces, below): the
+client reads the pages again next time, as before. A change that lands while
+the last page is read leaves the client with a revision the daemon has moved
+past, so its next `known` is answered the pages again. A reply that holds the
+whole tree carries `tree_revision` with `known`, as above, and never
+`page_tree_revision`.
+
 A remote device's connection (`set-client-info {remote: true}`) never sees an
 incognito workspace (#31210). Its `limit` page and `total` are taken from the
 workspaces it may see, and once a workspace of the daemon was incognito, its
 `tree_revision` is a digest of the rows it is answered, so a change to an
-incognito workspace never moves it.
+incognito workspace never moves it. Its pages then carry no
+`page_tree_revision`: the digest is of every row it may see, which a page does
+not read.
 
 With `workspace-list-delta-v1`, a client that holds a tree sends `since:
 {epoch, seq}`, the cursor of the last reply it applied (`{epoch: "", seq: 0}`

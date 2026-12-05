@@ -2598,6 +2598,18 @@
       "With limit: the after of the next page, on every page that is not the last."
      ]
     },
+    "page_tree_revision": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "since": 12,
+     "constraints": [
+      "With limit, on a reply that is not the whole tree: the tree_revision the daemon had when it began to read the page. One value on every page of a read is the joined tree's tree_revision to send back in known."
+     ]
+    },
     "delta": {
      "type": {
       "kind": "scalar",

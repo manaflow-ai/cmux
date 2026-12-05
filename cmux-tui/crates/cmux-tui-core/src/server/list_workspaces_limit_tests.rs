@@ -129,6 +129,160 @@ fn after_and_next_walk_every_workspace_once_in_sidebar_order() {
     mux.shutdown();
 }
 
+/// The phone's read of a tree too large for one page: the first page with `known`, the rest
+/// with `after`. Returns the pages.
+fn read_pages(mux: &Arc<Mux>, known: &Value, limit: usize) -> Vec<Value> {
+    let first = run(mux, json!({"cmd": "list-workspaces", "known": known, "limit": limit}));
+    let mut pages = vec![first];
+    while let Some(next) = pages.last().and_then(|page| page.get("next")).and_then(Value::as_u64) {
+        pages.push(run(mux, json!({"cmd": "list-workspaces", "limit": limit, "after": next})));
+    }
+    pages
+}
+
+/// What a client keeps of a tree it joined from pages, to send back as `known`: the first
+/// page's identity and counters, and the revision every page named.
+fn known_of_pages(pages: &[Value]) -> Value {
+    let first = &pages[0];
+    json!({
+        "registry_id": first["registry_id"], "generation": first["generation"],
+        "workspace_revision": first["workspace_revision"], "pane_revision": first["pane_revision"],
+        "terminal_revision": first["terminal_revision"],
+        "tree_revision": first["page_tree_revision"],
+    })
+}
+
+/// Every page of a tree that does not change names one `page_tree_revision`, the
+/// `tree_revision` a whole reply gives, so the tree a client joins from the pages is one it
+/// holds: its next list is `unchanged`, not every page again.
+#[test]
+fn every_page_of_a_still_tree_names_the_revision_a_whole_reply_gives() {
+    let mux = five_workspaces("page-revision");
+    let pages = read_pages(&mux, &json!({}), 2);
+    assert_eq!(pages.len(), 3);
+    let revision = pages[0]["page_tree_revision"].clone();
+    assert!(revision.is_string(), "the first page names no revision: {}", pages[0]);
+    for page in &pages {
+        assert_eq!(page["page_tree_revision"], revision, "{page}");
+        // A part alone is still not a tree to hold.
+        assert!(page.get("tree_revision").is_none(), "a part handed out a revision: {page}");
+        // Every field a `known` is compared by is on each page.
+        for field in [
+            "registry_id",
+            "generation",
+            "workspace_revision",
+            "pane_revision",
+            "terminal_revision",
+        ] {
+            assert!(!page[field].is_null(), "{field}: {page}");
+        }
+    }
+    // The first page without `known`, and a later one with it, name the same revision.
+    let plain = run(&mux, json!({"cmd": "list-workspaces", "limit": 2}));
+    assert_eq!(plain["page_tree_revision"], revision, "{plain}");
+    let later = run(&mux, json!({"cmd": "list-workspaces", "known": {}, "limit": 2, "after": 2}));
+    assert_eq!(later["page_tree_revision"], revision, "{later}");
+    assert!(later.get("tree_revision").is_none(), "{later}");
+
+    // It is the revision of the whole tree, with and without `limit`.
+    let whole = run(&mux, json!({"cmd": "list-workspaces", "known": {}}));
+    assert_eq!(whole["tree_revision"], revision, "{whole}");
+    let under = run(&mux, json!({"cmd": "list-workspaces", "known": {}, "limit": 50}));
+    assert_eq!(under["tree_revision"], revision, "{under}");
+    // A whole reply is the reply from before the field.
+    assert!(under.get("page_tree_revision").is_none(), "{under}");
+    let under = run(&mux, json!({"cmd": "list-workspaces", "limit": 50}));
+    assert!(under.get("page_tree_revision").is_none(), "{under}");
+    assert!(under.get("tree_revision").is_none(), "{under}");
+
+    // The joined tree is held: the next list, paged or whole, is `unchanged`.
+    let known = known_of_pages(&pages);
+    for request in [
+        json!({"cmd": "list-workspaces", "known": known, "limit": 2}),
+        json!({"cmd": "list-workspaces", "known": known}),
+    ] {
+        let again = run(&mux, request);
+        assert_eq!(again["unchanged"], json!(true), "{again}");
+        assert_eq!(again["tree_revision"], revision, "{again}");
+    }
+    mux.shutdown();
+}
+
+/// Every key a `limit` reply writes beside its rows is a field the SDK schema's `Tree`
+/// declares, as a string where it is a revision: `Tree` is closed, and a typed SDK refuses a
+/// reply with a key its schema does not name (tree_schema_tests.rs walks the rows).
+#[test]
+fn a_page_writes_only_what_the_sdk_schema_declares_of_a_tree() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../../spec/sdk-schema.json")).unwrap();
+    let tree = &schema["types"]["Tree"];
+    assert_eq!(tree["additional_properties"], json!(false), "Tree is no longer closed");
+    let fields = tree["fields"].as_object().unwrap();
+    let mux = five_workspaces("page-schema");
+    let held = known_of_pages(&read_pages(&mux, &json!({}), 2));
+    for request in [
+        json!({"cmd": "list-workspaces", "limit": 2}),
+        json!({"cmd": "list-workspaces", "limit": 2, "after": 4}),
+        json!({"cmd": "list-workspaces", "limit": 50}),
+        json!({"cmd": "list-workspaces", "known": {}, "limit": 2}),
+        json!({"cmd": "list-workspaces", "known": {}, "limit": 2, "after": 2}),
+        json!({"cmd": "list-workspaces", "known": {}, "limit": 50}),
+        json!({"cmd": "list-workspaces", "known": held, "limit": 2}),
+    ] {
+        let reply = run(&mux, request.clone());
+        for (key, value) in reply.as_object().unwrap() {
+            let field = fields.get(key).unwrap_or_else(|| {
+                panic!("{request} wrote `{key}`, which cmux-tui/spec/sdk-schema.json `Tree` lacks")
+            });
+            assert!(!value.is_null() || field["nullable"] == json!(true), "{request}: null {key}");
+        }
+    }
+    let page = run(&mux, json!({"cmd": "list-workspaces", "limit": 2}));
+    let declared = &fields["page_tree_revision"];
+    assert_eq!(declared["type"], json!({"kind": "scalar", "name": "string"}), "{declared}");
+    assert_eq!(declared["presence"], json!("optional"), "{declared}");
+    assert!(page["page_tree_revision"].is_string(), "{page}");
+    mux.shutdown();
+}
+
+/// A change between two pages moves the revision the later page names, so a client never
+/// holds a tree joined from pages of two revisions; and a tree it held from before the
+/// change is read again, never `unchanged`.
+#[test]
+fn a_change_between_two_pages_moves_the_revision_the_next_page_names() {
+    let mux = five_workspaces("page-revision-change");
+    let held = read_pages(&mux, &json!({}), 2);
+    let held_known = known_of_pages(&held);
+
+    let first = run(&mux, json!({"cmd": "list-workspaces", "known": {}, "limit": 2}));
+    let before = first["page_tree_revision"].clone();
+    assert!(before.is_string(), "{first}");
+    // A tab title moves no workspace, pane or terminal revision: only the tree's.
+    mux.emit(MuxEvent::terminal_title(9_001, Arc::from("vim")));
+    let second = run(&mux, json!({"cmd": "list-workspaces", "limit": 2, "after": first["next"]}));
+    assert!(second["page_tree_revision"].is_string(), "{second}");
+    assert_ne!(second["page_tree_revision"], before, "the change left the revision: {second}");
+    for field in ["workspace_revision", "pane_revision", "terminal_revision"] {
+        assert_eq!(second[field], first[field], "{field}");
+    }
+
+    // The tree held from before the change is read again.
+    assert_eq!(held_known["tree_revision"], before);
+    let again = run(&mux, json!({"cmd": "list-workspaces", "known": held_known, "limit": 2}));
+    assert!(again.get("unchanged").is_none(), "a changed tree was kept: {again}");
+    assert_eq!(again["page_tree_revision"], second["page_tree_revision"], "{again}");
+    // Read again with nothing changing, the pages agree and the tree is held.
+    let pages = read_pages(&mux, &held_known, 2);
+    assert_eq!(pages.len(), 3);
+    for page in &pages {
+        assert_eq!(page["page_tree_revision"], second["page_tree_revision"], "{page}");
+    }
+    let known = known_of_pages(&pages);
+    let again = run(&mux, json!({"cmd": "list-workspaces", "known": known, "limit": 2}));
+    assert_eq!(again["unchanged"], json!(true), "{again}");
+    mux.shutdown();
+}
+
 /// A `limit` page stops at `LIST_WORKSPACES_PAGE_BYTES` of rows, whatever `limit` asks, so the
 /// phone's first window costs the same at any number of workspaces; `next` reads on.
 #[test]

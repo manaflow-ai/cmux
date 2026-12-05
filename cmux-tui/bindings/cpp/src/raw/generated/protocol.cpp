@@ -18301,6 +18301,11 @@ Result<Json> Codec<Tree>::encode(const Tree& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("order", std::move(encoded).value());
     }
+    if (value.page_tree_revision) {
+        auto encoded = encode_value(*value.page_tree_revision);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("page_tree_revision", std::move(encoded).value());
+    }
     if (value.pane_revision) {
         auto encoded = encode_value(*value.pane_revision);
         if (!encoded) return std::move(encoded).error();
@@ -18403,6 +18408,12 @@ Result<Tree> Codec<Tree>::decode(const Json& value) {
         auto decoded = decode_value<std::vector<Id>>(*field_order);
         if (!decoded) return std::move(decoded).error();
         result.order = std::move(decoded).value();
+    }
+    const Json* field_page_tree_revision = value.find("page_tree_revision");
+    if (field_page_tree_revision) {
+        auto decoded = decode_value<std::string>(*field_page_tree_revision);
+        if (!decoded) return std::move(decoded).error();
+        result.page_tree_revision = std::move(decoded).value();
     }
     const Json* field_pane_revision = value.find("pane_revision");
     if (field_pane_revision) {
