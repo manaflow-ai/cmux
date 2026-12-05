@@ -34,6 +34,8 @@ os.makedirs(opts.out, exist_ok=True)
 SOCKET = os.path.expanduser(f"~/.local/state/cmux-next/cmux-debug-{opts.tag}.sock")  # ControlSocketPath.swift
 SCRATCH = os.path.realpath(tempfile.mkdtemp(prefix=f"chat-link-real-{opts.tag}-"))
 CONFIG = os.path.join(SCRATCH, "cmux.json")
+# A fresh state root: no tabs an earlier run restores (they hide the new chat), no first-run window over the chat.
+STATE = os.path.join(SCRATCH, "state")
 CLI = os.path.join(opts.app, "Contents/Resources/bin/cmux")
 CUA = os.path.expanduser("~/.local/bin/cua-driver")
 # webviews/src/agent-session/acpmux/linkFixture.ts LINK_KINDS (`seed_rows {fixture: "link-kinds"}`).
@@ -151,14 +153,19 @@ def page_origins(pane):
     return []
 
 
+def page_call(params):
+    """A debug.page call on the chat page that shows the reply (its instance, found once the reply shows)."""
+    return rpc("debug.page", dict(params, page="cmux.agent", **({"instance": INSTANCE} if INSTANCE is not None else {})))
+
+
 def hovered(selector):
-    return bool((rpc("debug.page", {"action": "query", "page": PAGE_ID, "selector": selector + ":hover"}).get("elements") or []))
+    return bool(page_call({"action": "query", "selector": selector + ":hover"}).get("elements") or [])
 
 
 def screen_point(selector, pane, reset=True):
     """The screen point of `selector`'s center that a real pointer move puts it under, else None. `reset`: the
     pointer leaves first, so only the real move can hover it (not for a hover card, which goes when it leaves)."""
-    where = rpc("debug.page", {"action": "hover", "page": PAGE_ID, "selector": selector})
+    where = page_call({"action": "hover", "selector": selector})
     if not where.get("hovered"):
         check(False, f"{selector} is on the page", where)
         return None
@@ -201,7 +208,7 @@ def opens(url):
     return any(o.endswith(url) for o in opened()) or url in topology()
 
 
-app = recorder = None
+app = recorder = INSTANCE = None
 try:
     open(CONFIG, "w").write("{}\n")
     if os.path.exists(SOCKET):
@@ -209,13 +216,14 @@ try:
     env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_CONFIG_FILE": CONFIG,
            "CMUX_NEXT_CHIEF_ISOLATED": "1", "CMUX_NEXT_CHIEF_HOME": os.path.join(SCRATCH, "chief"),
-           "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1200,800", "CMUX_NEXT_TEST_RECORD_EXTERNAL_OPENS": "1"}
+           "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1200,800", "CMUX_NEXT_TEST_RECORD_EXTERNAL_OPENS": "1",
+           "CMUX_NEXT_STATE_ROOT": STATE, "CMUX_NEXT_SKIP_ONBOARDING": "1"}
     log = open(os.path.join(opts.out, "app.log"), "a")
     app = subprocess.Popen([os.path.join(opts.app, "Contents/MacOS/cmux DEV")], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
     print("launched pid", app.pid, flush=True)
     if not check(wait(lambda: os.path.exists(SOCKET) and (rpc("debug.windows") or {}).get("windows"), 400, 0.5), "the app is up"):
         sys.exit(1)
-    cli_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_")}
+    cli_env = dict({k: v for k, v in os.environ.items() if not k.startswith("CMUX_")}, CMUX_NEXT_STATE_ROOT=STATE)
     made = subprocess.run([CLI, "--app-socket", SOCKET, "agent", "new-chat", "--cwd", "/tmp"], env=cli_env,
                           capture_output=True, text=True, timeout=60)
     print("new-chat:", made.returncode, made.stdout[-300:], made.stderr[-300:], flush=True)
@@ -225,12 +233,19 @@ try:
     check(wait(lambda: "error" not in rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}), 60, 0.5), "the chat page is ready")
     engine = rpc("debug.agent_pane", {"action": "engine", "pane": pane}).get("engine")
     check(engine == "cef", "the chat shows in Chromium (the person's default)", engine)
-    pages = [p for p in rpc("debug.page", {"action": "list"}).get("pages") or [] if p.get("page") == "cmux.agent"]
-    PAGE_ID = pages[0]["page"] if pages else "cmux.agent"
-    seeded = rpc("debug.agent_pane", {"action": "seed_rows", "pane": pane, "fixture": "link-kinds"})
-    check("error" not in seeded, "a reply with a heading link, a plain link and a github link", seeded)
-    check(wait(lambda: rpc("debug.page", {"action": "wait", "page": PAGE_ID, "selector": f'a[href="{HEADING}"]',
-                                          "timeout_ms": 1000}).get("error") is None, 15), "the heading link is drawn")
+    def seeded():
+        """Seeds the reply until its heading link shows (a page still loading drops the rows)."""
+        rpc("debug.agent_pane", {"action": "seed_rows", "pane": pane, "fixture": "link-kinds"})
+        time.sleep(1)
+        return bool(rpc("debug.agent_pane", {"action": "query", "pane": pane, "selector": f'a[href="{HEADING}"]'}).get("elements"))
+    check(wait(seeded, 90, 1), "a reply with a heading link, a plain link and a github link")
+    # The chat page instance that draws the reply: the one whose debug.page sees the heading link.
+    for page in rpc("debug.page", {"action": "list"}).get("pages") or []:
+        if page.get("page") == "cmux.agent" and rpc("debug.page", {"action": "query", "page": "cmux.agent", "instance": page.get("instance"),
+                                                                    "selector": f'a[href="{HEADING}"]'}).get("elements"):
+            INSTANCE = page.get("instance")
+            break
+    check(INSTANCE is not None, "the chat page that draws the reply is found", rpc("debug.page", {"action": "list"}))
     win = main_window()
     if win:
         cua("bring_to_front", {"pid": app.pid, "window_id": win["window_id"]})
@@ -253,7 +268,7 @@ try:
     # card: rest on the plain link, then Open in its hover card.
     point = screen_point(f'a[href="{WEB}"]', pane)
     if point:
-        shown = wait(lambda: rpc("debug.page", {"action": "query", "page": PAGE_ID, "selector": CARD_OPEN}).get("elements"), 8)
+        shown = wait(lambda: page_call({"action": "query", "selector": CARD_OPEN}).get("elements"), 8)
         check(shown, "resting on the link shows its card with Open")
         shot("2-card")
         card = screen_point(CARD_OPEN, pane, reset=False) if shown else None
