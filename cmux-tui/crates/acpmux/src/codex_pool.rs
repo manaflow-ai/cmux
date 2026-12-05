@@ -33,6 +33,22 @@
 //! - **Fallback**: when the shared server cannot be reached or started, the relay runs the chat's
 //!   own `codex app-server` in its place (`exec`, the same pid and pipes), as before.
 //!   `ACPMUX_CODEX_POOL=0` (the daemon's env or the profile's) turns pooling off.
+//!
+//! Lifecycle (Leo, 2026-12-05: "if the shared server crashes does it really crash tho? and cant
+//! we simply have good lifecycles?"):
+//! - **Restart**: the keeper starts Codex again at once when it ends on its own (a crash, a
+//!   kill, an exit), up to [`RESTARTS`] times a minute; past that it ends and the next chat
+//!   starts a new keeper, or runs its own.
+//! - **Rejoin**: a relay whose server ended connects to the new one, initializes as the chat
+//!   did, resumes every thread of the chat from its rollout with the chat's params and env, and
+//!   sends a turn that was cut short once more (`codex_pool_rejoin.rs`). An idle chat notices
+//!   nothing; a turn that had run a tool ends as failed with a clear error, never a hang.
+//! - **Shards**: at most [`SHARD_CHATS`] chats share one server; the next go to another server
+//!   of the same launch, so one server's end reaches at most that many chats. A chat holds its
+//!   seat (a lock file) for the relay's life and goes back to its last server when it wakes.
+//! - **Upgrades**: the key holds the Codex binary's identity (path, inode, size, time), so once
+//!   Codex is upgraded new chats and woken ones start a server of the new binary, while the old
+//!   server keeps its running chats until they go idle and then ends: no turn is cut.
 
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
@@ -64,6 +80,24 @@ const OWN_ID: &str = "acpmux.codex-link.";
 const MAX_LINE: usize = 64 << 20;
 /// Unix socket paths longer than this do not fit `sun_path` everywhere.
 const MAX_SOCKET_PATH: usize = 100;
+/// Chats per shared server; the next go to another server of the same launch.
+pub const SHARD_CHATS: usize = 32;
+/// Servers per launch; past them a chat runs its own app-server.
+const MAX_SHARDS: usize = 64;
+/// A server that ends on its own more than this many times in [`RESTART_WINDOW`] is not
+/// started again by its keeper.
+pub const RESTARTS: usize = 5;
+const RESTART_WINDOW: Duration = Duration::from_secs(60);
+/// How long a relay whose server ended tries to reach a new one.
+const REJOIN_WAIT: Duration = Duration::from_secs(30);
+/// How long a relay waits for the keeper's restart before it starts a keeper itself.
+const RESTART_GRACE: Duration = Duration::from_secs(3);
+/// The longest a relay waits for its handshake and resumes on a new server.
+const RESUME_WAIT: Duration = Duration::from_secs(30);
+
+#[path = "codex_pool_rejoin.rs"]
+mod rejoin;
+pub use rejoin::{INTERRUPTED, Rejoin, UNANSWERED};
 
 /// Whether a chat's local Codex launch goes through the pool: on unless `ACPMUX_CODEX_POOL=0`
 /// in the profile's env or the daemon's.
@@ -96,17 +130,7 @@ pub fn serves_unix(program: &str, path: Option<&str>) -> bool {
     use std::sync::{Mutex, OnceLock};
     static SEEN: OnceLock<Mutex<HashMap<(PathBuf, Option<std::time::SystemTime>), bool>>> =
         OnceLock::new();
-    let found = if program.contains('/') {
-        Some(PathBuf::from(program))
-    } else {
-        path.map(str::to_owned)
-            .or_else(|| std::env::var("PATH").ok())
-            .unwrap_or_default()
-            .split(':')
-            .map(|dir| Path::new(dir).join(program))
-            .find(|p| p.is_file())
-    };
-    let Some(found) = found else { return false };
+    let Some(found) = resolve(program, path) else { return false };
     let modified = std::fs::metadata(&found).and_then(|m| m.modified()).ok();
     let key = (found.clone(), modified);
     let seen = SEEN.get_or_init(Default::default);
@@ -140,6 +164,43 @@ pub fn serves_unix(program: &str, path: Option<&str>) -> bool {
     .unwrap_or(false);
     seen.lock().unwrap_or_else(|e| e.into_inner()).insert(key, answer);
     answer
+}
+
+/// `program` on `path` (the launch's PATH, else this process's) when it names no folder.
+fn resolve(program: &str, path: Option<&str>) -> Option<PathBuf> {
+    if program.contains('/') {
+        return Some(PathBuf::from(program));
+    }
+    path.map(str::to_owned)
+        .or_else(|| std::env::var("PATH").ok())
+        .unwrap_or_default()
+        .split(':')
+        .map(|dir| Path::new(dir).join(program))
+        .find(|p| p.is_file())
+}
+
+/// The installed Codex binary's identity, part of the pool key: an upgrade puts a new file in
+/// its place, so new and woken chats get a server of the new binary while the old one drains.
+pub fn fingerprint(program: &str, path: Option<&str>) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let Some(found) = resolve(program, path) else { return String::new() };
+        let found = std::fs::canonicalize(&found).unwrap_or(found);
+        if let Ok(m) = std::fs::metadata(&found) {
+            return format!(
+                "{}:{}:{}:{}:{}",
+                found.display(),
+                m.dev(),
+                m.ino(),
+                m.size(),
+                m.mtime()
+            );
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (program, path);
+    String::new()
 }
 
 /// Whether `me` answers acpmux's words: the `acpmux` binary, or the cmux multicall binary with
@@ -447,19 +508,32 @@ fn uid() -> u32 {
 fn link_main(args: &[OsString]) -> Result<()> {
     let (program, launch) = after_dashes(args)?;
     let split = split_env(std::env::vars());
-    let key = key(uid(), &program, &launch, &split.server);
-    let socket = socket_for(&crate::config::home(), uid(), &key);
+    // The binary's identity keys the server too (upgrades), not its env.
+    let mut keyed = split.server.clone();
+    keyed.insert("\0codex-binary".into(), fingerprint(&program, None));
+    let key = key(uid(), &program, &launch, &keyed);
+    let chat = ["ACPMUX_SESSION_ID", "CMUX_AGENT_SESSION"]
+        .iter()
+        .find_map(|n| split.thread.get(*n).or_else(|| split.server.get(*n)))
+        .cloned();
+    let seat = take_seat(&crate::config::home(), uid(), &key, chat.as_deref());
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let connected = runtime.block_on(connect_or_start(&socket, &program, &launch, &split.server));
-    match connected {
-        Ok(ws) => {
-            eprintln!("acpmux codex-link: shared Codex app-server {key}");
-            let result = runtime.block_on(relay(ws, socket, program, launch, split));
+    let connected = match &seat {
+        Ok(seat) => {
+            runtime.block_on(connect_or_start(&seat.socket, &program, &launch, &split.server))
+        }
+        Err(e) => Err(anyhow!("{e:#}")),
+    };
+    match (connected, seat) {
+        (Ok(ws), Ok(seat)) => {
+            eprintln!("acpmux codex-link: shared Codex app-server {}", seat.name());
+            let result = runtime.block_on(relay(ws, seat.socket.clone(), program, launch, split));
+            drop(seat);
             // The stdin reader is a blocking read that never ends on its own.
             runtime.shutdown_timeout(Duration::from_millis(100));
             result
         }
-        Err(error) => {
+        (Err(error), _) | (_, Err(error)) => {
             eprintln!(
                 "acpmux codex-link: shared Codex app-server unavailable ({error:#}); \
                  running this chat's own"
@@ -472,6 +546,82 @@ fn link_main(args: &[OsString]) -> Result<()> {
 
 #[cfg(not(unix))]
 fn link_main(_args: &[OsString]) -> Result<()> {
+    Err(crate::platform::unsupported("the shared Codex app-server"))
+}
+
+/// A chat's place on one of its launch's servers: the socket, and the seat's lock, held for
+/// the relay's life (an `exec` of the chat's own app-server closes it).
+#[derive(Debug)]
+pub struct Seat {
+    pub socket: PathBuf,
+    pub shard: usize,
+    _lock: std::fs::File,
+}
+
+impl Seat {
+    fn name(&self) -> String {
+        self.socket.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
+/// The socket of a launch's server `shard`.
+pub fn shard_socket(home: &Path, uid: u32, key: &str, shard: usize) -> PathBuf {
+    socket_for(home, uid, &format!("{key}-{shard}"))
+}
+
+/// The file that remembers which server a chat was on, so it goes back there when it wakes.
+fn chat_memo(dir: &Path, key: &str, chat: &str) -> PathBuf {
+    let digest = ring::digest::digest(&ring::digest::SHA256, chat.as_bytes());
+    let short: String = digest.as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect();
+    dir.join(format!("{key}.chat-{short}"))
+}
+
+#[cfg(unix)]
+fn try_lock(path: &Path) -> Result<Option<std::fs::File>> {
+    use std::os::fd::AsRawFd as _;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?;
+    // SAFETY: a valid descriptor this function owns.
+    let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    Ok(locked.then_some(file))
+}
+
+/// A free seat on the launch's servers: the chat's last server first, then the first with
+/// fewer than [`SHARD_CHATS`] chats.
+#[cfg(unix)]
+pub fn take_seat(home: &Path, uid: u32, key: &str, chat: Option<&str>) -> Result<Seat> {
+    let first = shard_socket(home, uid, key, 0);
+    let dir = first.parent().ok_or_else(|| anyhow!("socket has no folder"))?.to_owned();
+    private_dir(&dir)?;
+    let memo = chat.map(|c| chat_memo(&dir, key, c));
+    let last = memo
+        .as_ref()
+        .and_then(|m| std::fs::read_to_string(m).ok())
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .filter(|s| *s < MAX_SHARDS);
+    for shard in last.into_iter().chain((0..MAX_SHARDS).filter(|s| Some(*s) != last)) {
+        for slot in 0..SHARD_CHATS {
+            let path = dir.join(format!("{key}-{shard}.seat{slot}"));
+            if let Some(lock) = try_lock(&path)? {
+                if let Some(memo) = &memo
+                    && last != Some(shard)
+                {
+                    let _ = std::fs::write(memo, shard.to_string());
+                }
+                let socket = shard_socket(home, uid, key, shard);
+                return Ok(Seat { socket, shard, _lock: lock });
+            }
+        }
+    }
+    Err(anyhow!("all {MAX_SHARDS} shared Codex app-servers of this launch are full"))
+}
+
+#[cfg(not(unix))]
+pub fn take_seat(_home: &Path, _uid: u32, _key: &str, _chat: Option<&str>) -> Result<Seat> {
     Err(crate::platform::unsupported("the shared Codex app-server"))
 }
 
@@ -639,8 +789,8 @@ fn start_keeper(
     build(own)?.spawn().context("start the shared Codex app-server")
 }
 
-/// Copy the chat's stdio to the shared server through [`Filter`] until the chat or the server
-/// goes. On the chat's end, unsubscribe its threads first.
+/// Copy the chat's stdio to the shared server through [`Filter`] until the chat goes. When the
+/// server goes, rejoin a new one ([`Rejoin`]); on the chat's end, unsubscribe its threads first.
 #[cfg(unix)]
 async fn relay(
     ws: Ws,
@@ -650,17 +800,65 @@ async fn relay(
     split: SplitEnv,
 ) -> Result<()> {
     use futures_util::{SinkExt as _, StreamExt as _};
-    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+    use tokio::io::AsyncBufReadExt as _;
     use tokio_tungstenite::tungstenite::Message;
     let mut ws = ws;
     let mut filter = Filter::default();
+    let mut rejoin = Rejoin::default();
     let mut stdin = tokio::io::BufReader::with_capacity(1 << 16, tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    // The chat's `initialize` and `initialized`, replayed to a new server while the chat has
-    // no thread on the old one.
+    // The chat's `initialize` and `initialized`, sent again to a new server.
     let mut handshake: Vec<Value> = Vec::new();
+    let mut lost = false;
     loop {
+        if lost {
+            lost = false;
+            let began = std::time::Instant::now();
+            let resumes = rejoin.resumes(&filter.mine, &split.thread);
+            let joined =
+                rejoin_server(&socket, &program, &launch, &split.server, &handshake, &resumes)
+                    .await;
+            let (to_server, to_chat) = rejoin.server_ended(joined.is_ok());
+            for msg in &to_chat {
+                if let Some(id) = msg.get("id") {
+                    filter.pending.remove(&id_key(id));
+                }
+            }
+            if !write_lines(&mut stdout, to_chat).await {
+                return Ok(());
+            }
+            let (next, backlog) = match joined {
+                Ok(joined) => joined,
+                Err(error) => {
+                    // The hub resumes the chat on its next prompt, on a new server or its own.
+                    eprintln!(
+                        "acpmux codex-link: no shared Codex app-server to rejoin ({error:#}); ending"
+                    );
+                    return Ok(());
+                }
+            };
+            ws = next;
+            for msg in to_server {
+                if ws.send(Message::Text(msg.to_string().into())).await.is_err() {
+                    lost = true;
+                }
+            }
+            eprintln!(
+                "acpmux codex-link: rejoined the shared Codex app-server in {} ms ({} threads, {} turns retried, {} failed)",
+                began.elapsed().as_millis(),
+                filter.mine.len(),
+                rejoin.retried,
+                rejoin.failed
+            );
+            for text in backlog {
+                let out = from_server(&text, &mut rejoin, &mut filter);
+                if !write_lines(&mut stdout, out).await {
+                    return Ok(());
+                }
+            }
+            continue;
+        }
         tokio::select! {
             line = stdin.next_line() => {
                 let Ok(Some(line)) = line else { break };
@@ -669,45 +867,24 @@ async fn relay(
                     handshake.push(msg.clone());
                 }
                 filter.from_client(&mut msg, &split.thread);
+                rejoin.from_client(&mut msg);
+                // A server that went is noticed on its next frame; the request is sent again or
+                // answered there.
                 if ws.send(Message::Text(msg.to_string().into())).await.is_err() {
-                    break;
+                    lost = true;
                 }
             }
             frame = ws.next() => {
-                let text = match frame {
-                    Some(Ok(Message::Text(t))) => t,
-                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => {
-                        // The server went. A chat with no thread on it moves to a new one; one
-                        // with threads ends, and the hub resumes them on its next prompt.
-                        if filter.mine.is_empty() && filter.pending.is_empty() {
-                            match connect_or_start(&socket, &program, &launch, &split.server).await {
-                                Ok(next) => {
-                                    ws = next;
-                                    for (i, msg) in handshake.iter().enumerate() {
-                                        let mut msg = msg.clone();
-                                        if msg.get("id").is_some() {
-                                            msg["id"] = Value::String(format!("{OWN_ID}replay.{i}"));
-                                        }
-                                        let _ = ws.send(Message::Text(msg.to_string().into())).await;
-                                    }
-                                    continue;
-                                }
-                                Err(_) => return Ok(()),
-                            }
+                match frame {
+                    Some(Ok(Message::Text(text))) => {
+                        let out = from_server(&text, &mut rejoin, &mut filter);
+                        if !write_lines(&mut stdout, out).await {
+                            return Ok(());
                         }
-                        return Ok(());
                     }
-                    Some(Ok(_)) => continue,
-                };
-                let Ok(msg) = serde_json::from_str::<Value>(&text) else { continue };
-                for out in filter.from_server(msg) {
-                    let mut line = out.to_string();
-                    line.push('\n');
-                    if stdout.write_all(line.as_bytes()).await.is_err() {
-                        return Ok(());
-                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => lost = true,
+                    Some(Ok(_)) => {}
                 }
-                let _ = stdout.flush().await;
             }
             _ = term.recv() => break,
         }
@@ -735,6 +912,136 @@ async fn relay(
     .await;
     let _ = ws.close(None).await;
     Ok(())
+}
+
+/// A server line through [`Rejoin`] and [`Filter`]: the lines the chat gets.
+#[cfg(unix)]
+fn from_server(text: &str, rejoin: &mut Rejoin, filter: &mut Filter) -> Vec<Value> {
+    let Ok(mut msg) = serde_json::from_str::<Value>(text) else { return Vec::new() };
+    let mut besides = Vec::new();
+    if !rejoin.from_server(&mut msg, &mut besides) {
+        return besides;
+    }
+    let mut out = filter.from_server(msg);
+    out.extend(besides);
+    out
+}
+
+/// Write lines to the chat; false when it is gone.
+#[cfg(unix)]
+async fn write_lines(stdout: &mut tokio::io::Stdout, lines: Vec<Value>) -> bool {
+    use tokio::io::AsyncWriteExt as _;
+    if lines.is_empty() {
+        return true;
+    }
+    for out in lines {
+        let mut line = out.to_string();
+        line.push('\n');
+        if stdout.write_all(line.as_bytes()).await.is_err() {
+            return false;
+        }
+    }
+    stdout.flush().await.is_ok()
+}
+
+/// Reach the launch's server again after it went (the keeper restarts it; past
+/// [`RESTART_GRACE`] start a keeper), initialize as the chat did and resume its threads. The
+/// server's other lines meanwhile come back for the chat.
+#[cfg(unix)]
+async fn rejoin_server(
+    socket: &Path,
+    program: &str,
+    launch: &[String],
+    server_env: &BTreeMap<String, String>,
+    handshake: &[Value],
+    resumes: &[Value],
+) -> Result<(Ws, Vec<String>)> {
+    let began = tokio::time::Instant::now();
+    let deadline = began + REJOIN_WAIT;
+    let mut last = anyhow!("the shared Codex app-server did not come back");
+    while tokio::time::Instant::now() < deadline {
+        let reached = match connect(socket).await {
+            Ok(ws) => Ok(ws),
+            Err(e) if began.elapsed() < RESTART_GRACE => Err(e),
+            Err(_) => connect_or_start(socket, program, launch, server_env).await,
+        };
+        match reached {
+            Ok(ws) => match join(ws, handshake, resumes).await {
+                Ok(joined) => return Ok(joined),
+                Err(e) => last = e,
+            },
+            Err(e) => last = e,
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Err(last)
+}
+
+#[cfg(unix)]
+async fn join(mut ws: Ws, handshake: &[Value], resumes: &[Value]) -> Result<(Ws, Vec<String>)> {
+    use futures_util::SinkExt as _;
+    use tokio_tungstenite::tungstenite::Message;
+    let mut backlog = Vec::new();
+    for (i, msg) in handshake.iter().enumerate() {
+        let mut msg = msg.clone();
+        let own = msg.get("id").is_some().then(|| format!("{OWN_ID}replay.{i}"));
+        if let Some(own) = &own {
+            msg["id"] = Value::String(own.clone());
+        }
+        ws.send(Message::Text(msg.to_string().into())).await?;
+        if let Some(own) = own {
+            answers(&mut ws, HashSet::from([own]), &mut backlog).await?;
+        }
+    }
+    let mut waiting = HashSet::new();
+    for msg in resumes {
+        ws.send(Message::Text(msg.to_string().into())).await?;
+        if let Some(id) = msg.get("id").and_then(Value::as_str) {
+            waiting.insert(id.to_owned());
+        }
+    }
+    answers(&mut ws, waiting, &mut backlog).await?;
+    Ok((ws, backlog))
+}
+
+/// Wait for the answers to the relay's own requests `waiting`; other lines go to `backlog`.
+#[cfg(unix)]
+async fn answers(
+    ws: &mut Ws,
+    mut waiting: HashSet<String>,
+    backlog: &mut Vec<String>,
+) -> Result<()> {
+    use futures_util::StreamExt as _;
+    use tokio_tungstenite::tungstenite::Message;
+    tokio::time::timeout(RESUME_WAIT, async {
+        while !waiting.is_empty() {
+            match ws.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    let msg: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+                    let answered = msg.get("method").is_none()
+                        && msg
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| waiting.remove(id));
+                    if answered {
+                        if let Some(error) = msg.get("error") {
+                            eprintln!(
+                                "acpmux codex-link: {} on the new server: {error}",
+                                msg["id"]
+                            );
+                        }
+                    } else {
+                        backlog.push(text.to_string());
+                    }
+                }
+                Some(Ok(_)) => {}
+                _ => anyhow::bail!("the new server closed the connection"),
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| anyhow!("the new server did not answer within {}s", RESUME_WAIT.as_secs()))?
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -768,50 +1075,99 @@ fn serve_main(_args: &[OsString]) -> Result<()> {
     Err(crate::platform::unsupported("the shared Codex app-server"))
 }
 
+/// Run the shared server on `socket` until it has had no loaded thread for [`SERVER_IDLE`] or
+/// the keeper is told to end; start it again at once when it ends on its own, up to
+/// [`RESTARTS`] times in [`RESTART_WINDOW`].
 #[cfg(unix)]
 async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
-    let mut child = tokio::process::Command::new(program)
-        .args(launch)
-        .arg("--listen")
-        .arg(format!("unix://{}", socket.display()))
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .with_context(|| format!("start {program}"))?;
-    eprintln!("acpmux codex-pool-serve: {} pid {:?}", socket.display(), child.id());
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut ends: std::collections::VecDeque<tokio::time::Instant> = Default::default();
     let mut idle = Duration::ZERO;
-    let mut tick = tokio::time::interval(WATCH_EVERY);
-    tick.tick().await;
     loop {
-        tokio::select! {
-            status = child.wait() => {
-                eprintln!("acpmux codex-pool-serve: app-server ended: {status:?}");
-                return Ok(());
-            }
-            _ = term.recv() => break,
-            _ = tick.tick() => {
-                match loaded_threads(socket).await {
-                    Ok(0) => idle += WATCH_EVERY,
-                    Ok(_) => idle = Duration::ZERO,
-                    // Not answering yet (starting) or busy: no change.
-                    Err(_) => {}
+        // Codex listens on a fresh path; a crashed one leaves its socket file behind.
+        let _ = std::fs::remove_file(socket);
+        let mut child = tokio::process::Command::new(program)
+            .args(launch)
+            .arg("--listen")
+            .arg(format!("unix://{}", socket.display()))
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("start {program}"))?;
+        eprintln!("acpmux codex-pool-serve: {} pid {:?}", socket.display(), child.id());
+        let mut tick = tokio::time::interval(WATCH_EVERY);
+        tick.tick().await;
+        let stop = loop {
+            tokio::select! {
+                status = child.wait() => {
+                    let now = tokio::time::Instant::now();
+                    ends.push_back(now);
+                    while ends.front().is_some_and(|t| now.duration_since(*t) > RESTART_WINDOW) {
+                        ends.pop_front();
+                    }
+                    eprintln!("acpmux codex-pool-serve: app-server ended: {status:?}; {} in the last {}s",
+                              ends.len(), RESTART_WINDOW.as_secs());
+                    break ends.len() > RESTARTS;
                 }
-                if idle >= SERVER_IDLE {
-                    eprintln!("acpmux codex-pool-serve: no loaded thread for {}s; ending", idle.as_secs());
-                    break;
+                _ = term.recv() => {
+                    end_server(&mut child).await;
+                    return Ok(());
+                }
+                _ = tick.tick() => {
+                    match loaded_threads(socket).await {
+                        Ok(0) => idle += WATCH_EVERY,
+                        Ok(_) => idle = Duration::ZERO,
+                        // Not answering yet (starting) or busy: no change.
+                        Err(_) => {}
+                    }
+                    if idle >= SERVER_IDLE {
+                        eprintln!("acpmux codex-pool-serve: no loaded thread for {}s; ending", idle.as_secs());
+                        end_server(&mut child).await;
+                        forget_chats(socket);
+                        return Ok(());
+                    }
                 }
             }
+        };
+        if stop {
+            eprintln!(
+                "acpmux codex-pool-serve: not restarting; the next chat starts a new server or its own"
+            );
+            return Ok(());
         }
     }
+}
+
+/// End the server as Codex ends on its own (SIGTERM: it finishes what it writes), then kill it.
+#[cfg(unix)]
+async fn end_server(child: &mut tokio::process::Child) {
     if let Some(pid) = child.id() {
         // SAFETY: the child is unreaped, so the pid is still ours.
         unsafe { libc::kill(pid as i32, libc::SIGTERM) };
     }
-    if tokio::time::timeout(Duration::from_secs(5), child.wait()).await.is_err() {
+    if tokio::time::timeout(Duration::from_secs(10), child.wait()).await.is_err() {
         let _ = child.kill().await;
     }
-    Ok(())
+}
+
+/// A server that ended idle holds no chat's thread: forget which chats were on it.
+#[cfg(unix)]
+fn forget_chats(socket: &Path) {
+    let (Some(dir), Some(stem)) = (socket.parent(), socket.file_stem().and_then(|s| s.to_str()))
+    else {
+        return;
+    };
+    let Some((key, shard)) = stem.rsplit_once('-') else { return };
+    let prefix = format!("{key}.chat-");
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|n| n.starts_with(&prefix))
+            && std::fs::read_to_string(entry.path()).is_ok_and(|s| s.trim() == shard)
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// How many threads the server has loaded (`thread/loaded/list`, every page).

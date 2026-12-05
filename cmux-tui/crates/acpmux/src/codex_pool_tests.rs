@@ -168,3 +168,170 @@ fn only_a_codex_that_listens_on_a_socket_is_pooled() {
     assert!(serves_unix("codex-new", Some(path)));
     assert!(!serves_unix("codex-missing", Some(path)));
 }
+
+fn server(rejoin: &mut Rejoin, mut msg: Value) -> (bool, Value, Vec<Value>) {
+    let mut besides = Vec::new();
+    let pass = rejoin.from_server(&mut msg, &mut besides);
+    (pass, msg, besides)
+}
+
+/// A chat with thread `t` (opened with a cwd and the chat's env) and a turn running on it.
+fn running(rejoin: &mut Rejoin, items: &[&str]) {
+    let mut open = json!({"id": 1, "method": "thread/start",
+                          "params": {"cwd": "/w", "sandbox": "read-only", "ephemeral": false,
+                                     "config": {"shell_environment_policy": {"set": {"S": "1"}}}}});
+    rejoin.from_client(&mut open);
+    server(rejoin, json!({"id": 1, "result": {"thread": {"id": "t"}}}));
+    let mut turn = json!({"id": 2, "method": "turn/start",
+                          "params": {"threadId": "t", "input": [], "approvalPolicy": "never"}});
+    rejoin.from_client(&mut turn);
+    server(rejoin, json!({"id": 2, "result": {"turn": {"id": "chat-turn"}}}));
+    for kind in items {
+        server(
+            rejoin,
+            json!({"method": "item/started",
+                              "params": {"threadId": "t", "turnId": "chat-turn", "item": {"type": kind}}}),
+        );
+    }
+}
+
+#[test]
+fn a_turn_cut_before_any_tool_runs_again_under_the_chats_turn_id() {
+    let mut rejoin = Rejoin::default();
+    running(&mut rejoin, &["userMessage", "reasoning"]);
+    let (to_server, to_chat) = rejoin.server_ended(true);
+    assert!(to_chat.is_empty(), "{to_chat:?}");
+    assert_eq!(to_server.len(), 1);
+    let retry = &to_server[0];
+    assert_eq!(retry["method"], "turn/start");
+    assert!(retry["id"].as_str().unwrap().starts_with(OWN_ID));
+    assert_eq!(retry["params"]["approvalPolicy"], "never");
+    // The retry's answer is the relay's; the new turn's lines carry the chat's id.
+    let (pass, _, _) =
+        server(&mut rejoin, json!({"id": retry["id"], "result": {"turn": {"id": "new-turn"}}}));
+    assert!(!pass);
+    let (pass, msg, _) = server(
+        &mut rejoin,
+        json!({"method": "item/completed",
+        "params": {"threadId": "t", "turnId": "new-turn", "item": {"type": "agentMessage"}}}),
+    );
+    assert!(pass);
+    assert_eq!(msg["params"]["turnId"], "chat-turn");
+    let (_, done, _) = server(
+        &mut rejoin,
+        json!({"method": "turn/completed",
+        "params": {"threadId": "t", "turn": {"id": "new-turn", "status": "completed"}}}),
+    );
+    assert_eq!(done["params"]["turn"]["id"], "chat-turn");
+    assert_eq!(rejoin.retried, 1);
+    assert_eq!(rejoin.failed, 0);
+}
+
+#[test]
+fn a_turn_cut_after_a_tool_or_twice_ends_failed_never_hangs() {
+    let mut rejoin = Rejoin::default();
+    running(&mut rejoin, &["userMessage", "commandExecution"]);
+    let (to_server, to_chat) = rejoin.server_ended(true);
+    assert!(to_server.is_empty(), "{to_server:?}");
+    assert_eq!(to_chat.len(), 1);
+    assert_eq!(to_chat[0]["method"], "turn/completed");
+    assert_eq!(to_chat[0]["params"]["turn"]["id"], "chat-turn");
+    assert_eq!(to_chat[0]["params"]["turn"]["status"], "failed");
+    assert_eq!(to_chat[0]["params"]["turn"]["error"]["message"], INTERRUPTED);
+
+    // Retried once; the second end fails it.
+    let mut rejoin = Rejoin::default();
+    running(&mut rejoin, &[]);
+    assert_eq!(rejoin.server_ended(true).0.len(), 1);
+    let (to_server, to_chat) = rejoin.server_ended(true);
+    assert!(to_server.is_empty());
+    assert_eq!(to_chat[0]["params"]["turn"]["status"], "failed");
+
+    // No server to rejoin: every turn fails.
+    let mut rejoin = Rejoin::default();
+    running(&mut rejoin, &[]);
+    let (to_server, to_chat) = rejoin.server_ended(false);
+    assert!(to_server.is_empty());
+    assert_eq!(to_chat[0]["params"]["turn"]["status"], "failed");
+}
+
+#[test]
+fn unanswered_requests_are_sent_again_or_answered_with_an_error() {
+    let mut rejoin = Rejoin::default();
+    let mut start = json!({"id": 1, "method": "thread/start", "params": {}});
+    let mut resume = json!({"id": 2, "method": "thread/resume", "params": {"threadId": "r"}});
+    let mut turn =
+        json!({"id": 3, "method": "turn/start", "params": {"threadId": "r", "input": []}});
+    let mut list = json!({"id": 4, "method": "model/list", "params": {}});
+    for msg in [&mut start, &mut resume, &mut turn, &mut list] {
+        rejoin.from_client(msg);
+    }
+    let (to_server, to_chat) = rejoin.server_ended(true);
+    let sent: Vec<&Value> = to_server.iter().map(|m| &m["id"]).collect();
+    assert_eq!(sent, [&json!(3), &json!(2)], "{to_server:?}");
+    let errored: Vec<&Value> = to_chat.iter().map(|m| &m["id"]).collect();
+    assert_eq!(errored, [&json!(1), &json!(4)], "{to_chat:?}");
+    assert!(to_chat.iter().all(|m| m["error"]["message"] == UNANSWERED));
+}
+
+#[test]
+fn resumes_on_a_new_server_carry_the_threads_params_and_env() {
+    let mut rejoin = Rejoin::default();
+    running(&mut rejoin, &[]);
+    let threads: HashSet<String> = ["t".to_owned(), "sub".to_owned()].into();
+    let resumes = rejoin.resumes(&threads, &env(&[("ACPMUX_SESSION_ID", "chat")]));
+    assert_eq!(resumes.len(), 2);
+    let t = resumes.iter().find(|r| r["params"]["threadId"] == "t").unwrap();
+    assert!(t["id"].as_str().unwrap().starts_with(OWN_ID));
+    assert_eq!(t["params"]["cwd"], "/w");
+    assert_eq!(t["params"]["sandbox"], "read-only");
+    assert_eq!(t["params"]["approvalPolicy"], "never");
+    assert!(t["params"].get("ephemeral").is_none());
+    let set = &t["params"]["config"]["shell_environment_policy"]["set"];
+    assert_eq!(set["S"], "1");
+    assert_eq!(set["ACPMUX_SESSION_ID"], "chat");
+    let sub = resumes.iter().find(|r| r["params"]["threadId"] == "sub").unwrap();
+    assert_eq!(
+        sub["params"]["config"]["shell_environment_policy"]["set"]["ACPMUX_SESSION_ID"],
+        "chat"
+    );
+
+    // After the rejoin the thread's next turn sends its settings again.
+    rejoin.server_ended(true);
+    let mut next =
+        json!({"id": 9, "method": "turn/start", "params": {"threadId": "t", "input": []}});
+    rejoin.server_ended(true);
+    rejoin.from_client(&mut next);
+    assert_eq!(next["params"]["approvalPolicy"], "never");
+}
+
+#[test]
+fn a_launch_seats_32_chats_per_server_and_a_chat_goes_back_to_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("h");
+    let mut seats: Vec<Seat> =
+        (0..33).map(|i| take_seat(&home, 501, "k", Some(&format!("c{i}"))).unwrap()).collect();
+    assert!(seats[..32].iter().all(|s| s.shard == 0));
+    assert_eq!(seats[32].shard, 1);
+    assert_eq!(seats[32].socket, shard_socket(&home, 501, "k", 1));
+    // c32 ends; c0 too, so shard 0 has room; c32 still goes back to shard 1.
+    seats.pop();
+    seats.remove(0);
+    assert_eq!(take_seat(&home, 501, "k", Some("c32")).unwrap().shard, 1);
+    assert_eq!(take_seat(&home, 501, "k", Some("new")).unwrap().shard, 0);
+}
+
+#[test]
+fn an_upgraded_codex_is_another_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("codex");
+    std::fs::write(&bin, "old").unwrap();
+    let before = fingerprint("codex", dir.path().to_str());
+    assert!(!before.is_empty());
+    assert_eq!(before, fingerprint(bin.to_str().unwrap(), None));
+    // An upgrade puts a new file in its place.
+    let new = dir.path().join("codex.new");
+    std::fs::write(&new, "new binary").unwrap();
+    std::fs::rename(&new, &bin).unwrap();
+    assert_ne!(before, fingerprint("codex", dir.path().to_str()));
+}

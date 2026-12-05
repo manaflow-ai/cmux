@@ -6,8 +6,11 @@ connection initializes on its own; `thread/start` makes a thread the connection 
 tells every connection it started (`thread/started`, `thread/status/changed`), as Codex does;
 `thread/resume` subscribes again; `thread/unsubscribe` and a closed connection drop the
 subscription, and a thread with none unloads (`thread/closed`). `turn/start` sends its item and
-`turn/completed` to the thread's subscribers only. Every request is written to FAKE_POOL_LOG
-(one JSON line each, with the connection's number and this process's pid).
+`turn/completed` to the thread's subscribers only; a turn whose input names `STALL-<n>` stops
+after its prompt item (`STALLTOOL-<n>` after a command item) the first time any server runs it,
+so a test can end the server mid-turn, and completes when run again. Every request is written to
+FAKE_POOL_LOG (one JSON line each, with the connection's number and this process's pid);
+`initialize` answers the pid and the keeper's (the parent's).
 
 Without `--listen` it is a plain stdio app-server whose `initialize` answers `{"mode": "stdio"}`.
 FAKE_POOL_NO_LISTEN=1 exits at once when asked to listen (a Codex too old for it).
@@ -84,6 +87,7 @@ class Server:
         self.loaded = set()
         self.count = 0
         self.threads = 0
+        self.turns = 0
 
     def broadcast(self, msg):
         for c in list(self.conns.values()):
@@ -112,7 +116,7 @@ class Server:
                 method, params = msg.get("method"), msg.get("params") or {}
                 result = {}
                 if method == "initialize":
-                    result = {"mode": "shared", "pid": os.getpid(), "conn": c.n}
+                    result = {"mode": "shared", "pid": os.getpid(), "keeper": os.getppid(), "conn": c.n}
                 elif method == "thread/start":
                     self.threads += 1
                     tid = f"pool-thread-{self.threads}"
@@ -134,10 +138,23 @@ class Server:
                     result = {"data": sorted(self.loaded), "nextCursor": None}
                 elif method == "turn/start":
                     tid = params["threadId"]
-                    c.send({"id": msg["id"], "result": {"turn": {"id": "turn-1"}}})
+                    self.turns += 1
+                    turn = f"turn-{os.getpid()}-{self.turns}"
+                    c.send({"id": msg["id"], "result": {"turn": {"id": turn}}})
+                    text = json.dumps(params.get("input"))
+                    stall = next((w.strip('"\\[]{}:,') for w in text.split() if w.strip('"').startswith("STALL")), None)
+                    marker = f"{LOG}.{stall}" if stall and LOG else None
+                    if marker and not os.path.exists(marker):
+                        open(marker, "w").close()
+                        for n in self.subs.get(tid, ()):
+                            self.conns[n].send({"method": "item/started", "params": {"threadId": tid, "turnId": turn, "item": {"type": "userMessage", "id": "u"}}})
+                            if stall.startswith("STALLTOOL"):
+                                self.conns[n].send({"method": "item/started", "params": {"threadId": tid, "turnId": turn, "item": {"type": "commandExecution", "id": "c"}}})
+                        log({"pid": os.getpid(), "stalled": stall, "turn": turn})
+                        continue
                     for n in self.subs.get(tid, ()):
                         self.conns[n].send({"method": "item/completed", "params": {"threadId": tid, "item": {"type": "agentMessage", "text": "ok"}}})
-                        self.conns[n].send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": "turn-1", "status": "completed"}}})
+                        self.conns[n].send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn, "status": "completed"}}})
                     continue
                 c.send({"id": msg["id"], "result": result})
         except (asyncio.IncompleteReadError, ConnectionError):

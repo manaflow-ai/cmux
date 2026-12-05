@@ -17,7 +17,11 @@ before acpmux hibernates it: RSS of every process the arm runs, per chat). Hiber
 chat's process (the relay unsubscribes its thread). Wake: R chats start again and resume their
 thread (`initialize` + `thread/resume`, timed from the spawn). Duress: N chats idle and attached,
 and one live chat running T turns back to back (p50/p95 per turn), then the same with every idle
-chat hibernated.
+chat hibernated. Crash (pool): with the N chats idle and attached and the live chat in a turn the
+provider holds, `kill -9` the live chat's shared server (the one with 31 idle chats; a server
+holds at most 32): the time until the live turn completes again, turns lost, and how many idle
+chats then run a turn without an error. Leo, 2026-12-05: "if the shared server crashes does it
+really crash tho? and cant we simply have good lifecycles?"
 
 Usage: codex-pool.py --acpmux PATH [--codex codex] [--chats 100] [--resumes 20] [--turns 20]
 Lines (stdout), one JSON object each: {"arm": ..., "stage": ..., ...}.
@@ -39,6 +43,7 @@ from pathlib import Path
 
 MAX_BODY = 8 << 20
 MARKER = re.compile(r"POOLBENCH_[0-9]+")
+SLOW = re.compile(r"POOLSLOW_[0-9]+")
 
 
 def emit(arm, stage, **fields):
@@ -81,6 +86,8 @@ class Provider:
     def __init__(self):
         self.requests = 0
         self.errors = []
+        # A prompt naming POOLSLOW_n is held the first time (until the server is killed).
+        self.held = {}
 
     async def respond(self, reader, writer):
         try:
@@ -101,8 +108,14 @@ class Provider:
                 {"id": "mock-model", "object": "model", "created": 0, "owned_by": "fixture"}]})
         if not path.split("?")[0].endswith("/responses"):
             return await self.json(writer, {})
-        markers = MARKER.findall(body.decode("utf-8", "replace"))
+        text = body.decode("utf-8", "replace")
+        markers = MARKER.findall(text)
         marker = markers[-1] if markers else "none"
+        slow = SLOW.findall(text)
+        if slow and slow[-1] not in self.held:
+            self.held[slow[-1]] = asyncio.Event()
+            self.held[slow[-1]].set()
+            await asyncio.sleep(60)
         self.requests += 1
         rid = f"resp_{self.requests}"
         item = {"type": "message", "role": "assistant", "id": f"msg_{self.requests}",
@@ -131,6 +144,7 @@ class Chat:
         self.next_id = 0
         self.pending = {}
         self.completed = asyncio.Event()
+        self.last_completed = None
         self.reader = asyncio.create_task(self.pump())
 
     async def pump(self):
@@ -144,6 +158,7 @@ class Chat:
                     if f and not f.done():
                         f.set_result(msg)
                 elif msg.get("method") == "turn/completed":
+                    self.last_completed = msg
                     self.completed.set()
         finally:
             for f in self.pending.values():
@@ -169,6 +184,7 @@ class Chat:
         await self.rpc("turn/start", {"threadId": tid, "input": [
             {"type": "text", "text": marker, "text_elements": []}]})
         await asyncio.wait_for(self.completed.wait(), 90)
+        return self.last_completed["params"]["turn"]
 
     async def stop(self):
         self.proc.stdin.close()
@@ -190,7 +206,7 @@ class Arm:
         self.marker += 1
         return f"POOLBENCH_{self.marker}"
 
-    async def spawn(self, chat_no):
+    async def spawn(self, chat_no, stderr=None):
         env = dict(self.env)
         env.update(ACPMUX_SESSION_ID=f"bench-chat-{chat_no}",
                    ACPMUX_CODEX_POOL_THREAD_ENV="ACPMUX_SESSION_ID")
@@ -200,7 +216,7 @@ class Arm:
             argv = [self.acpmux, "codex-link", "--", self.codex, "app-server"]
         proc = await asyncio.create_subprocess_exec(
             *argv, cwd=self.workspace, env=env, stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=MAX_BODY)
+            stdout=asyncio.subprocess.PIPE, stderr=stderr or asyncio.subprocess.DEVNULL, limit=MAX_BODY)
         chat = Chat(proc)
         await chat.rpc("initialize", {"clientInfo": {
             "name": "acpmux_pool_bench", "title": "acpmux pool bench", "version": "0.1.0"}})
@@ -216,9 +232,14 @@ class Arm:
                                  capture_output=True, text=True).stdout
         return [int(p) for p in (out + keepers).split()]
 
-    async def run(self, args):
+    async def run(self, args, provider):
         n = args.chats
         chats, threads = [], []
+        # The live chat first: on the pool it shares the first server with 31 idle chats.
+        live_err = open(self.tmp / f"{self.name}-live.err", "w+")
+        live = await self.spawn(n, stderr=live_err)
+        lt = (await live.rpc("thread/start", {"cwd": str(self.workspace), "model": "mock-model",
+                                              "approvalPolicy": "never", "sandbox": "read-only"}))["thread"]["id"]
         for i in range(n):
             chat = await self.spawn(i)
             t = await chat.rpc("thread/start", {"cwd": str(self.workspace), "model": "mock-model",
@@ -236,9 +257,6 @@ class Arm:
              server_rss_mib=round(rss_kib(self.server_pids()) / 1024, 1))
 
         # Duress: one live chat runs turns while N chats sit idle and attached.
-        live = await self.spawn(n)
-        lt = (await live.rpc("thread/start", {"cwd": str(self.workspace), "model": "mock-model",
-                                              "approvalPolicy": "never", "sandbox": "read-only"}))["thread"]["id"]
         lat = []
         for _ in range(args.turns):
             t0 = time.monotonic()
@@ -246,6 +264,9 @@ class Arm:
             lat.append(time.monotonic() - t0)
         emit(self.name, "duress_live_turn_with_idle_attached", idle=n,
              turn_p50_ms=pct(lat, 50), turn_p95_ms=pct(lat, 95))
+
+        if self.name == "pool" and args.crash:
+            await self.crash(args, provider, live, lt, chats, threads, live_err)
 
         # Hibernate every idle chat (acpmux ends its harness; the relay unsubscribes).
         t0 = time.monotonic()
@@ -290,6 +311,55 @@ class Arm:
             await asyncio.sleep(0.1)
 
 
+    async def crash(self, args, provider, live, lt, chats, threads, live_err):
+        live_err.flush()
+        live_err.seek(0)
+        found = re.search(r"shared Codex app-server (\S+)", live_err.read())
+        assert found, "the live chat is not on a shared server"
+        name = found.group(1)
+        pids = subprocess.run(["pgrep", "-f", f"listen unix://.*{name}.sock"],
+                              capture_output=True, text=True).stdout.split()
+        assert len(pids) == 1, pids
+        marker = f"POOLSLOW_{self.marker}"
+        task = asyncio.create_task(live.turn(lt, f"{self.next_marker()} {marker}"))
+        while marker not in provider.held:
+            await asyncio.sleep(0.01)
+        t0 = time.monotonic()
+        os.kill(int(pids[0]), 9)
+        lost = 0
+        status = None
+        try:
+            turn = await asyncio.wait_for(task, 60)
+            status = turn.get("status")
+            lost = 0 if status == "completed" else 1
+        except Exception as exc:  # noqa: BLE001 - a hang or a closed chat is a lost turn
+            status = repr(exc)
+            lost = 1
+        recovered = time.monotonic() - t0
+        restarted = subprocess.run(["pgrep", "-f", f"listen unix://.*{name}.sock"],
+                                   capture_output=True, text=True).stdout.split()
+        rejoined = re.findall(r"rejoined the shared Codex app-server in (\d+) ms", open(live_err.name).read())
+        # Every idle chat runs a turn: those on the killed server rejoined it without a word.
+        ok = failed = 0
+        lat = []
+        for chat, tid in zip(chats, threads):
+            t1 = time.monotonic()
+            try:
+                turn = await chat.turn(tid, self.next_marker())
+                if turn.get("status") == "completed":
+                    ok += 1
+                    lat.append(time.monotonic() - t1)
+                else:
+                    failed += 1
+            except Exception:  # noqa: BLE001
+                failed += 1
+        emit(self.name, "crash_kill9_mid_turn", idle=len(chats), chats_on_killed_server=min(len(chats) + 1, 32),
+             live_turn=status, turns_lost=lost, recovery_ms=round(recovered * 1000),
+             live_rejoin_ms=[int(x) for x in rejoined], server_restarted=bool(restarted) and restarted != pids,
+             idle_turns_ok=ok, idle_turns_failed=failed,
+             idle_turn_p50_ms=pct(lat, 50) if lat else None)
+
+
 async def main_async(args):
     with tempfile.TemporaryDirectory(prefix="cxpb-", dir="/tmp", ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp)
@@ -325,7 +395,7 @@ requires_openai_auth = false
         version = subprocess.check_output([args.codex, "--version"], text=True).strip()
         emit("-", "binary", codex=version, chats=args.chats, host=os.uname().nodename)
         for name in args.arms.split(","):
-            await Arm(name, args.acpmux, args.codex, env, workspace, tmp).run(args)
+            await Arm(name, args.acpmux, args.codex, env, workspace, tmp).run(args, provider)
         emit("-", "done", native_turns=provider.requests, provider_errors=provider.errors[:3])
         listener.close()
 
@@ -341,6 +411,8 @@ def main():
     p.add_argument("--unload-delay", type=int, default=1,
                    help="thread_unload_delay_secs (Codex's default is 60)")
     p.add_argument("--unload-wait", type=float, default=3.0)
+    p.add_argument("--no-crash", dest="crash", action="store_false",
+                   help="skip the kill -9 stage")
     args = p.parse_args()
     args.codex = shutil.which(args.codex) or sys.exit("codex not found")
     asyncio.run(main_async(args))
