@@ -135,6 +135,9 @@ pub(super) async fn capture(
     fan: &mut tokio::task::JoinHandle<()>,
     inbound: &mpsc::Receiver<String>,
 ) -> bool {
+    if !movable.begin() {
+        return false;
+    }
     let until = tokio::time::Instant::now() + IDLE_WITHIN;
     while !(inbound.is_empty() && conn.in_flight.is_idle()) {
         if tokio::time::Instant::now() >= until {

@@ -47,6 +47,11 @@ const KEPT: u8 = 2;
 const CAPTURING: u8 = 3;
 /// Its state is captured and everything the client is owed is written: it may go.
 const CAPTURED: u8 = 4;
+/// Its connection loop took the capture up: the reader waits for the end of it.
+const BEGUN: u8 = 5;
+/// How long a reader of an initialized connection waits for its loop to take the capture up
+/// (a loop busy in a request may not for long): then it reads on, as it did before captures.
+const BEGIN_WITHIN: Duration = Duration::from_millis(100);
 
 /// The line the capture queues behind a connection's output: the writer that reaches it has
 /// written everything before it and writes nothing after (`write_lines`).
@@ -202,8 +207,26 @@ impl Movable {
         self.state.load(Ordering::SeqCst) == PARKED
     }
 
+    /// Waits for the capture to end. A loop that does not take it up within [`BEGIN_WITHIN`] loses
+    /// it: the connection reads on and ends as it did before captures.
     pub(crate) async fn resumed(&self) {
+        let waited = tokio::time::timeout(BEGIN_WITHIN, self.resume.notified()).await;
+        if waited.is_err()
+            && self
+                .state
+                .compare_exchange(CAPTURING, KEPT, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        {
+            return;
+        }
         self.resume.notified().await;
+    }
+
+    /// The connection loop takes the capture up; false when the reader gave it up meanwhile.
+    pub(crate) fn begin(&self) -> bool {
+        self.state
+            .compare_exchange(CAPTURING, BEGUN, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
     }
 
     /// The connection said `initialize` with `params` (the last one counts).
@@ -241,7 +264,7 @@ impl Movable {
         match self.state.load(Ordering::SeqCst) {
             SERVING => false,
             PARKED => self.written.load(Ordering::SeqCst) >= self.forwarded.load(Ordering::SeqCst),
-            CAPTURING => false,
+            CAPTURING | BEGUN => false,
             _ => true,
         }
     }
