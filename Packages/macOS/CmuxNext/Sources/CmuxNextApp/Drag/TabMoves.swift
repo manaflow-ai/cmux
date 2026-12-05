@@ -1,3 +1,4 @@
+import CmuxNextAgentLanes
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -297,7 +298,10 @@ enum TabMoves {
         }
         let offTheRecord = tab.kind == .browser && (incognito ?? (services.cache.browserTabs.isIncognitoTab(tab.id) == true))
         let pageTitle = tab.kind == .browser && !offTheRecord ? services.cache.existingBrowser(tab.id)?.tab.state.title : nil
-        return NewWorkspaceName.Tab(kind: kind, userName: tab.name, title: tab.titleText, pageTitle: pageTitle,
+        // A terminal that reads as its chat (a hand-off's, `TerminalChatTabs.faces`) names its workspace as that chat does: one conversation, one name.
+        let kept = tab.kind != .pty ? nil : services.agentTabs.terminalChat.face(of: tab, machine: services.agentTabs.daemonListing(tab)?.machineID)
+        let title = kept.map { TerminalChatTabs.title(of: $0, lane: $0.run.flatMap { services.agentLanes.lane($0) }) } ?? tab.titleText
+        return NewWorkspaceName.Tab(kind: kind, userName: tab.name, title: title, pageTitle: pageTitle,
                                     url: tab.url, cwd: tab.cwd)
     }
 

@@ -9,6 +9,7 @@ extension SettingsFeatureRows {
     static let catalog: [SettingsFeatureRows] = [
         .horizontalTabs,
         .devSwitches,
+        .permissionsOnboarding,
     ]
 }
 #endif

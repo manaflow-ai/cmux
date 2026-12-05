@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextBrowser
 import CmuxNextBrowserImport
 import CmuxNextDesign
+import CmuxNextOnboarding
 import CmuxNextTestSupport
 import Foundation
 import Testing
