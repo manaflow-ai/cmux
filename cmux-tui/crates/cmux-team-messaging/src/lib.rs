@@ -38,6 +38,9 @@
 //! - [`doc_room`]: a shared document's live room: RFD 0141 presence leases for who is viewing,
 //!   RFD 0077 access requests, and every connection re-checked in the same step as each update, so
 //!   a revoke emits the disconnect the transport closes.
+//! - [`doc_store`]: the documents a daemon holds, each with its room, and the typed page (roles,
+//!   suggestions with what the viewer may do to each, presence, the owner's access requests) the
+//!   shared-document view draws as it is given.
 //! - [`service::Messenger`]: preview a draft (destination, audience, wake mode, before send), then
 //!   send it once: the same idempotency key is the same message.
 //!
@@ -48,6 +51,7 @@ pub mod backend;
 pub mod customization;
 pub mod delivery;
 pub mod doc_room;
+pub mod doc_store;
 pub mod fake;
 pub mod feedback;
 pub mod forum;
