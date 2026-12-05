@@ -132,3 +132,31 @@ async fn cancellation_is_admitted_when_notification_queue_is_full() {
     assert_eq!(reply["error"]["code"], -32601, "{reply}");
     tokio::time::timeout(Duration::from_secs(3), server).await.unwrap().unwrap();
 }
+
+/// The agent pane's liveness probe (`_acpmux/ping`, webviews `direct.ts` `probeDaemon`) is answered
+/// by the connection's reader: with every request slot taken and the handlers not yet polled, it is
+/// still answered, with `{}`, never refused as busy.
+#[tokio::test(flavor = "current_thread")]
+async fn the_liveness_ping_is_answered_when_every_request_slot_is_taken() {
+    let fixture = fixture();
+    let (tx, inbound) = mpsc::channel(128);
+    let (out, mut replies) = mpsc::channel(128);
+    for id in 1..=80 {
+        tx.try_send(Message::request(id, "_acpmux/unknown", json!({})).to_line()).unwrap();
+    }
+    tx.try_send(Message::request(999, "_acpmux/ping", json!({})).to_line()).unwrap();
+    drop(tx);
+    let server = tokio::spawn(serve_connection(fixture.hub.clone(), inbound, out));
+
+    loop {
+        let line =
+            tokio::time::timeout(Duration::from_secs(3), replies.recv()).await.unwrap().unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        if reply["id"] == 999 {
+            assert_eq!(reply["result"], json!({}), "{reply}");
+            break;
+        }
+    }
+    while tokio::time::timeout(Duration::from_secs(3), replies.recv()).await.unwrap().is_some() {}
+    tokio::time::timeout(Duration::from_secs(3), server).await.unwrap().unwrap();
+}
