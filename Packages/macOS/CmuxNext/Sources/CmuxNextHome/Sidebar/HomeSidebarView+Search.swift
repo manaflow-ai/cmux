@@ -1,5 +1,5 @@
 public import CmuxHomeCore
-public import CmuxNextHomeModel
+import CmuxNextHomeModel
 import Foundation
 import MessagesLabSidebar
 
