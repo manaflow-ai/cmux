@@ -74,7 +74,7 @@ public struct ChiefSettingsView: View {
 
     public var body: some View {
         Form {
-            if !isReviewDemo { engineSection }
+            engineSection
             if hasControl, !(report?.recent.isEmpty ?? true) { recentSection }
             // Messages' Find My slot: the account's Cloud machine (hidden unless it pays and one ran).
             ChiefComputerSection(computer: computer)
@@ -237,6 +237,9 @@ public struct ChiefSettingsView: View {
             if session.runsInCloud {
                 Text("This Chief runs in cmux Cloud.")
                     .foregroundStyle(.secondary)
+            } else if isReviewDemo {
+                // No model row: the demo Chief answers in the phone (the header keeps its name and status).
+                EmptyView()
             } else if !hasControl {
                 Text("Connect to your Mac to choose Chief's model.")
                     .foregroundStyle(.secondary)
