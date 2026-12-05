@@ -170,13 +170,9 @@ impl Prefill {
                     waited = true;
                     match surface.wait_for_terminal_stream_change(seen, Some(ready_deadline)) {
                         Ok(Some(revision)) => seen = revision,
-                        Ok(None) => {
-                            eprintln!(
-                                "cmux-tui: respawned terminal not pre-filled ({:?}): {why}",
-                                self.kind
-                            );
-                            return Err(why);
-                        }
+                        // The deadline: one last check (a startup job can
+                        // end without output after the prompt was drawn).
+                        Ok(None) => {}
                         Err(_) => return Err("terminal_ended"),
                     }
                 }
