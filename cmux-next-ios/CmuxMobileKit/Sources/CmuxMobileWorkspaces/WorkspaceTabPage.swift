@@ -45,7 +45,7 @@ struct WorkspaceTabPage: View {
             let surface = source.surface(tab.id)
             AgentChatTranscript(
                 store: source.chatStore(tab, workspace), surface: surface,
-                topInset: insets.top + 8,
+                topInset: insets.top + 8, chromeBottom: insets.top,
                 onUserScroll: { context.reportScroll(fingerDelta: $0) }
             )
             .background(CmuxMobileChatBackdrop())
@@ -87,7 +87,7 @@ struct WorkspaceTabPage: View {
                 let metrics = TabsKitTheme.mobile.metrics
                 StreamedBrowserPage(model: model, insets: insets,
                                     controls: row ? BrowserBottomRow.controls(metrics) : .init(size: metrics.control, side: metrics.topSideInset),
-                                    keyboardButton: !row,
+                                    keyboardButton: !row, isActive: context.isActivePage,
                                     reportScroll: { context.reportScroll(fingerDelta: $0) })
             } else {
                 BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
