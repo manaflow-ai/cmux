@@ -93,10 +93,66 @@ clippy_fix() {
     # timeout signals its whole process group, so cargo's rustc jobs stop with it.
     limit=(timeout --kill-after=30 "$left")
   fi
-  (cd "$repo/cmux-tui" && ${limit[@]+"${limit[@]}"} cargo clippy --fix --allow-dirty --allow-staged --locked --all-targets "${args[@]}" "$@" >"$log" 2>&1) || status=$?
+  local tail=(${fix_lints[@]+"${fix_lints[@]}"} "$@")
+  (cd "$repo/cmux-tui" && ${limit[@]+"${limit[@]}"} cargo clippy --fix --allow-dirty --allow-staged --locked --all-targets "${args[@]}" \
+    ${tail[@]+-- "${tail[@]}"} >"$log" 2>&1) || status=$?
   if ((deadline && (status == 124 || status == 137))); then over_budget=1; fi
   return "$status"
 }
+# --affected: a plain clippy pass first, with the clippy base seed's flags (cmux-tui-clippy-changed.py lint_args:
+# --all-targets, the ratchet's -W flags, --cap-lints warn), and --fix only on the packages it finds a
+# machine-applicable suggestion in. cargo clippy --fix rechecks every package it is given even when the target holds
+# it fresh (cargo fix forces a rebuild of the selected units), so --fix on --workspace rechecked all 242 crates over
+# a warm seed and ran past the budget (run 46641470880, job 142622459839, 2026-12-01: seed restored, 906 s, "no warm
+# build"). The plain pass rechecks only what changed since the seed and the crates that depend on it.
+# CMUX_AUTOFIX_CLIPPY_PREPASS=off: --fix on every affected package, as before.
+prepass_json="" fix_lints=()
+if (( affected )) && [[ "${CMUX_AUTOFIX_CLIPPY_PREPASS:-}" != off ]]; then
+  prepass_json="$(mktemp)"
+  read -r -a ratchet <<<"$(python3 -I "$repo/scripts/cmux-next/rust_panic_ratchet.py" --flags 2>/dev/null || true)"
+  prepass_status=0
+  # The --fix pass below passes the same flags, so the workspace crates it builds as dependencies stay fresh too.
+  fix_lints=(${ratchet[@]+"${ratchet[@]}"} --cap-lints warn)
+  limit=()
+  if ((deadline)); then limit=(timeout --kill-after=30 "$(( (left = deadline - $(date +%s)) > 1 ? left : 1 ))"); fi
+  (cd "$repo/cmux-tui" && ${limit[@]+"${limit[@]}"} cargo clippy --locked --all-targets "${args[@]}" \
+    --message-format=json -- ${ratchet[@]+"${ratchet[@]}"} --cap-lints warn >"$prepass_json" 2>"$log") || prepass_status=$?
+  if ((deadline && (prepass_status == 124 || prepass_status == 137))); then
+    rm -f "$prepass_json"
+    echo "left: cargo clippy --fix ran past its ${budget}s budget on $(tr '\n' ' ' <<<"$packages")(no warm build; the next run repairs only what changed since this one)"
+    exit 0
+  fi
+  if ((prepass_status == 0)); then
+    # The workspace packages with a machine-applicable suggestion, by the package_id cargo metadata gave them.
+    fixable="$(python3 -I -c '
+import json, sys
+meta = json.load(open(sys.argv[1]))
+names = {p["id"]: p["name"] for p in meta["packages"] if p["id"] in set(meta["workspace_members"])}
+def applicable(d):
+    if any(s.get("suggestion_applicability") == "MachineApplicable" for s in d.get("spans") or []):
+        return True
+    return any(applicable(c) for c in d.get("children") or [])
+found = set()
+for line in open(sys.argv[2], errors="replace"):
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("reason") == "compiler-message" and m.get("package_id") in names and applicable(m.get("message") or {}):
+        found.add(names[m["package_id"]])
+print("\n".join(sorted(found)))
+' "$metadata" "$prepass_json")"
+    rm -f "$prepass_json"
+    echo "cargo clippy: machine-applicable suggestions in ${fixable:-no package}" | tr '\n' ' ' >&2; echo >&2
+    [[ -n "$fixable" ]] || exit 0
+    packages="$fixable"
+    args=() fmt_args=()
+    while IFS= read -r package; do args+=(-p "$package") fmt_args+=(-p "$package"); done <<<"$packages"
+  fi
+  # A pre-pass that did not build: --fix runs on every affected package, so its errors are reported below as before.
+  rm -f "$prepass_json"
+fi
+
 # rustc's unused_imports fix judges each target alone: an import only the tests use is unused in the lib
 # build, so --fix deletes it there and the lib test no longer builds (run 46206767346: the
 # `pub(crate) use` re-exports of unix_socket_path_fits and ENDPOINT_HARNESS_CAPABILITIES went, E0425 x10,
@@ -109,7 +165,7 @@ if ((fix_status != 0 && over_budget == 0)) && ! git -C "$repo" diff --quiet -- c
   echo "cargo clippy --fix left $(tr '\n' ' ' < <(printf '%s\n' "$packages"))unbuildable; again without the unused_imports fix" >&2
   git -C "$repo" checkout --quiet -- cmux-tui
   fix_status=0
-  clippy_fix -- -A unused_imports || fix_status=$?
+  clippy_fix -A unused_imports || fix_status=$?
 fi
 if ((over_budget)); then
   git -C "$repo" checkout --quiet -- cmux-tui
