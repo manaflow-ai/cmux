@@ -339,7 +339,7 @@ function chat(seed: number): { events: EventRecord[]; stretches: Stretch[] } {
     let open = false;
     let message = "";
     // What came after the stretch's latest reply: nothing yet, only message sends, or other work.
-    let after: "none" | "sends" | "other" = "none";
+    let after = "none" as "none" | "sends" | "other";
     const steps = 1 + pick(10);
     for (let s = 0; s < steps; s += 1) {
       switch (pick(7)) {
