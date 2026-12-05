@@ -157,9 +157,13 @@ public final class LiveFloodRig {
             guard let self, applied == self.list else { return }
             applies += 1
             if let since = unappliedSince {
-                let ms = (ProcessInfo.processInfo.systemUptime - since) * 1000
-                latencies.append(ms)
-                allLatencies.append(ms)
+                // A change that waited while the list moved too fast to read waited by design
+                // (`ListMotion`, at most its longest hold): not a list that fell behind.
+                if !self.store.listMotion.wasFast(since: since) {
+                    let ms = (ProcessInfo.processInfo.systemUptime - since) * 1000
+                    latencies.append(ms)
+                    allLatencies.append(ms)
+                }
                 unappliedSince = nil
             }
         }

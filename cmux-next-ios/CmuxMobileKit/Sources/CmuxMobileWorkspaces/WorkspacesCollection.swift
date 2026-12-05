@@ -578,7 +578,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         var background = UIBackgroundConfiguration.clear()
         if item.isRow { background.backgroundColor = theme.colors.bg.uiColor }
-        cell.backgroundConfiguration = background
+        // Only when it changes: setting a cell's background, the same one too, makes UIKit
+        // invalidate the layout around it, once for every row a busy Mac redraws.
+        if cell.backgroundConfiguration != background { cell.backgroundConfiguration = background }
         // Rows draw the separator under them from the text column; titles, group
         // headers, Mac lines and placeholders draw none (as the SwiftUI list did).
         cell.showsSeparator = item.isRow
@@ -1490,7 +1492,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// as it slows, where a frame spent on a page showed (a recording of 2026-12-04). A page on
     /// the fling's way is not given up.
     func askForPages() {
-        guard let collectionView, let dataSource, collectionView.window != nil, pending == nil, !applyingRows,
+        // (A model that waits for a fast scroll to slow shows the pages the list shows now: the
+        // list still asks for the pages the scroll reaches, and that model never waits.)
+        guard let collectionView, let dataSource, collectionView.window != nil, pending == nil || heldForFastSince != nil, !applyingRows,
               let pages = pageWindow, actions?.page != nil else { return }
         let screen = collectionView.bounds.height
         guard screen > 0 else { return }

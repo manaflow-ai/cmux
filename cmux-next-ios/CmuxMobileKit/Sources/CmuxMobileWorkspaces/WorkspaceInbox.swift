@@ -512,6 +512,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var moved = false
         var membership = false
+        // A row the Mac places left or joined `recent`: whether it is in the Mac's order is read again.
+        var placedMoved = false
         // Rows that only change in place, by their list: written in one pass over each list after
         // the loop. A busy Mac changes dozens of rows a frame, and finding each one by a scan of
         // the list made an update cost rows changed x rows listed.
@@ -563,11 +565,19 @@ public struct WorkspaceInbox: Hashable, Sendable {
                     continue
                 }
             }
-            // It leaves its list, joins another, or moves within one. A move in the Mac's own order
-            // (a row it places) builds whole; a row the Mac does not place sorts by its time after
-            // those, and moves like a row of a newest-first list (the sections are made again below).
-            if isMacOrder, from == .recent || to == .recent, ws.sidebarIndex != nil { return nil }
-            if to == .recent, ws.sidebarIndex != nil { return nil }
+            // It leaves its list, joins another, or moves within one. A row the Mac does not place
+            // sorts by its time after the placed ones, and moves like a row of a newest-first list
+            // (the sections are made again below). A row the Mac places moves here only into or
+            // out of Needs You with its place in the Mac's order kept: every other row is then
+            // still in that order, so it leaves it, or joins it at its own place. An agent that
+            // asks or is answered was a whole build each time, every row of a long list read
+            // again (17 ms at 10,000 rows, 2026-12-05). A move in the Mac's own order builds
+            // whole: it changes the places of the rows between, and no list is in order until
+            // every one of them is in.
+            if ws.sidebarIndex != nil, from == .recent || to == .recent {
+                guard was.sidebarIndex == ws.sidebarIndex, from == .needsYou || to == .needsYou else { return nil }
+                placedMoved = true
+            }
             if recentBeforeMoves == nil { recentBeforeMoves = recent.map(\.id) }
             if let from { remove(id, from: from) }
             if let to {
@@ -580,6 +590,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
             if from != to { membership = true }
         }
         for (place, rows) in replaced where !rows.isEmpty { replace(rows, in: place, sections: !moved) }
+        if placedMoved { isMacOrder = recent.contains { $0.sidebarIndex != nil } }
         if !isMacOrder {
             recentSections = recent.isEmpty ? [] : [RecentSection(macID: "", group: nil, workspaces: recent)]
         } else if moved {
