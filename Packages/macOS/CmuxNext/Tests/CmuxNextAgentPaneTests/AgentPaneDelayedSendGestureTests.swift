@@ -132,6 +132,60 @@ struct AgentPaneDelayedSendGestureTests {
         #expect(!gestures.consumeForStart(connection: 1), "the Send's handler is long over")
     }
 
+    /// One Send's parts reach the app as separate calls, in no fixed order and, on a loaded Mac, seconds apart
+    /// (cloud-v2 dev build, 2026-12-04, load 140: the mode went, the effort came back "Click the choice again to
+    /// apply it.", and a start in a folder not clicked in the pane "This folder is outside the folders this pane
+    /// may use."). The one gesture pays for all of them whichever comes first; the person's next key press, the
+    /// start's prompt going out, or the gesture's own lifetime ends it.
+    @Test func oneSendPaysForItsPromptPicksAndFolderInAnyOrderHoweverSlow() throws {
+        let clock = Slow.Clock()
+        let gestures = AgentPaneUserGestures(now: { clock.now })
+        func option(_ id: String, _ value: String) throws -> AgentPaneGestureIntent {
+            try #require(AgentPaneGestureIntent(gestureParams: [
+                "intent": ["method": "session/set_config_option", "params": ["configId": id, "value": value]],
+            ]))
+        }
+        let mode = try #require(AgentPaneGestureIntent(gestureParams: [
+            "intent": ["method": "session/set_mode", "params": ["modeId": "bypassPermissions"]],
+        ]))
+        let prompt = try #require(AgentPaneGestureIntent(gestureParams: [
+            "intent": ["method": "session/prompt", "params": ["promptId": "p-1"]],
+        ]))
+        // The prompt's ticket first, then the picks and the folder, each seconds after the other.
+        gestures.record()
+        #expect(gestures.reserve(connection: 1, intent: prompt) != nil)
+        clock.now += 4
+        #expect(gestures.reserve(connection: 1, intent: mode) != nil, "the Send's mode got no ticket after its prompt's")
+        clock.now += 4
+        #expect(gestures.reserve(connection: 1, intent: try option("effort", "medium")) != nil, "a slow second pick got no ticket")
+        clock.now += 4
+        #expect(gestures.consumeForStart(connection: 1), "the Send's folder was refused after its picks")
+        // The folder first leaves the picks paid for.
+        gestures.record()
+        #expect(gestures.consumeForStart(connection: 1))
+        clock.now += 4
+        #expect(gestures.reserve(connection: 1, intent: mode) != nil, "the Send's mode got no ticket after its folder")
+        #expect(gestures.reserve(connection: 2, intent: try option("effort", "medium")) == nil, "another connection's pick")
+        // The start's prompt went out: nothing more rides on that Send.
+        gestures.clearTicketsKeepingPrompts()
+        #expect(gestures.reserve(connection: 1, intent: try option("effort", "high")) == nil)
+        #expect(!gestures.consumeForStart(connection: 1))
+        // Nor past the gesture's own lifetime.
+        gestures.record()
+        #expect(gestures.reserve(connection: 1, intent: mode) != nil)
+        clock.now += AgentPaneUserGestures.startPicksWindow + 0.1
+        #expect(gestures.reserve(connection: 1, intent: try option("effort", "high")) == nil)
+        // A prompt's ticket taken on a gesture too old to grant anything opens nothing.
+        gestures.record()
+        clock.now += AgentPaneUserGestures.lifetime + 1
+        #expect(gestures.reserve(connection: 1, intent: prompt) != nil, "a send ignores its gesture's age")
+        #expect(gestures.reserve(connection: 1, intent: mode) == nil, "an old gesture paid for a pick")
+        // A pick with no ticket still needs the person's own gesture: the Send's pays only for reserved picks.
+        gestures.record()
+        #expect(gestures.reserve(connection: 1, intent: prompt) != nil)
+        #expect(!gestures.consume())
+    }
+
     /// Other grants keep their lifetime: only a send ignores the gesture's age.
     @Test func otherGrantsStillNeedAFreshGesture() {
         let clock = Slow.Clock()
