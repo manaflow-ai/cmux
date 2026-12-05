@@ -75,6 +75,12 @@ if "--suite=power-user" in sys.argv:
 if "--suite=memory-agents" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory-agents-cron.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=memory-agents"])
+# `--suite=session-cost`: 25 live streaming chats, 20 helper sub-sessions and 30 bg tasks on the acpmux test agent;
+# over 120 s the process census, spawns per minute and CPU of the renderer, cmux-tui and acpmux (SCD line;
+# scripts/cmux-next/session-cost-duress.py).
+if "--suite=session-cost" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session-cost-duress.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=session-cost"])
 # `--suite=cef-resize`: late frames and commit time while panes and the window resize beside a Chromium page, as
 # perf-cron rows (scripts/cmux-next/cef-resize-cron.py, cef-resize-sync-bench.py's light bench).
 if "--suite=cef-resize" in sys.argv:
