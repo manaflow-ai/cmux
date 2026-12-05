@@ -6,6 +6,7 @@ import UIKit
 import WebKit
 import CmuxMobileBrowserStream
 import CmuxTabsKit
+import class CmuxMobileDesign.TopBarEdgeShelf
 
 /// One browser tab's `WKWebView` and the state the tab toolbar shows. The
 /// web view lives as long as the tab, so switching tabs or zooming to the
@@ -443,14 +444,10 @@ struct BrowserPage: UIViewRepresentable {
         // edge effect, as Safari's does: the strip of the container under the bar is the edge's
         // element container (no drawn band; Aziz, 2026-12-03).
         web.scrollView.topEdgeEffect.style = .soft
-        context.coordinator.shelf.isUserInteractionEnabled = false
+        context.coordinator.shelf.scrollView = web.scrollView
         context.coordinator.shelf.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
         context.coordinator.shelf.autoresizingMask = [.flexibleWidth]
         container.addSubview(context.coordinator.shelf)
-        let edge = UIScrollEdgeElementContainerInteraction()
-        edge.scrollView = web.scrollView
-        edge.edge = .top
-        context.coordinator.shelf.addInteraction(edge)
         return container
     }
 
@@ -472,8 +469,8 @@ struct BrowserPage: UIViewRepresentable {
     @MainActor
     final class Coordinator {
         var report: (@MainActor (CGFloat) -> Void)?
-        /// The area under the top bar: the web view's top scroll edge element container.
-        let shelf = UIView()
+        /// The area under the top bar: the web view's top scroll edge container (`TopBarEdgeShelf`).
+        let shelf = TopBarEdgeShelf()
         private var observation: NSKeyValueObservation?
         private var last: CGFloat = 0
 
