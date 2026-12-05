@@ -174,7 +174,7 @@ const paths: Record<string, ReactNode> = {
   ),
   // The app areas What's New and the Updated popover group changes under (changelog/SheetPage.tsx
   // AREA_SYMBOLS; Leo 2026-11-14 on the popover's blobby cloud and its blank Other: "theese are kinda
-  // crappy looking icons and stuff").
+  // poor looking icons and stuff").
   // Cloud: Codex-style smooth minimalist cloud.
   folder: (
     <path d="M2.2 4.6a1.2 1.2 0 0 1 1.2-1.2h3l1.4 1.6h4.8a1.2 1.2 0 0 1 1.2 1.2v6a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2Z" />

@@ -175,7 +175,7 @@ import Testing
     /// The star's hover plate is Helium's (Lucas 2026-11-18: "we should show a more promiment hover, and bigger container.
     /// this is how helium does it match it 1:1"; measured from his screenshot at 2x): a square the bar's height less 2 pt
     /// on each side, as far from the bar's trailing edge as from its top, rounded a quarter of its side with circular
-    /// corners. 24 pt with 6 pt corners on Compact's 28 pt bar. Default's is 28 pt on its 34 pt bar, Compact's padding
+    /// corners. 24 pt with 6 pt corners on Compact's 28 pt bar. Default's is 28 pt on its 30 pt bar, Compact's padding
     /// around its 16 pt star (Lucas 2026-11-18: "they seem to be quite big? ... don't have an insane amount of padding").
     @Test(arguments: [(DensityPreset.compact, CGFloat(24)), (.cozy, 28)])
     func theStarsPlateIsHeliums(preset: DensityPreset, side: CGFloat) throws {
@@ -212,10 +212,12 @@ import Testing
     }
     /// The toolbar buttons' boxes are a tab tall at every density, as the tab bar's ⋮ above them (Lawrence 2026-11-23: "all
     /// buttons need to have same derived size, which is same height as the tabs"; before, Compact's padding around each
-    /// glyph, Lucas 2026-11-18), centered on the bar to the 2x pixel: Spacious's 36 pt box on its 37.5 pt bar sits a
-    /// quarter point (half a pixel) off, the nearest the grid allows.
+    /// glyph, Lucas 2026-11-18), centered on the bar to the 2x pixel. The bar is a tab tall too (Lucas 2026-12-04), so
+    /// the boxes and the bar share one top and bottom. Back, Forward and Reload show behind a debug switch.
     @Test(arguments: DensityPreset.allCases)
     func theToolbarButtonsAreATabTall(preset: DensityPreset) throws {
+        HeliumChromeParityTests.showNavigation(true)
+        defer { HeliumChromeParityTests.showNavigation(nil) }
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }

@@ -1,7 +1,7 @@
 // A watched Claude or Codex desktop session acpmux delivers into takes a reply where it runs; every other
 // watched chat is taken over by a reply, as before.
 import { describe, expect, test } from "bun:test";
-import { bridgeGone, bridgedWatch, terminalWatch } from "./watchBannerModel";
+import { bridgeGone, bridgedWatch, heldByTerminal, terminalWatch, watchedApp } from "./watchBannerModel";
 
 describe("bridgedWatch", () => {
   test("a watched Claude chat the desktop bridge listed", () => {
@@ -42,5 +42,19 @@ describe("bridgeGone", () => {
     expect(bridgeGone({ reason: "bridge.undelivered" })).toBe(false);
     expect(bridgeGone(new Error("x"))).toBe(false);
     expect(bridgeGone(null)).toBe(false);
+  });
+});
+
+describe("heldByTerminal", () => {
+  test("a chat whose conversation a terminal holds", () => {
+    expect(heldByTerminal({ watching: "antigravity", tags: { held: "terminal" } })).toBe(true);
+    expect(watchedApp("antigravity")).toBe("Antigravity");
+  });
+
+  test("a chat that follows its terminal, a plain watch, a stale tag or no watch is not", () => {
+    expect(heldByTerminal({ watching: "claude", tags: { bridge: "claude", via: "terminal" } })).toBe(false);
+    expect(heldByTerminal({ watching: "antigravity", tags: {} })).toBe(false);
+    expect(heldByTerminal({ watching: null, tags: { held: "terminal" } })).toBe(false);
+    expect(heldByTerminal(undefined)).toBe(false);
   });
 });
