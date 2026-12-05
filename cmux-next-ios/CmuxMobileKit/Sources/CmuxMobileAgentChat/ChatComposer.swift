@@ -80,6 +80,11 @@ struct ChatComposer: View {
             card
         }
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: collapsed)
+        // A list coming, going or changing its rows moves the stack's top on the composer's spring,
+        // the one the transcript rides (`DrawnHeightReporter`). Typing gives no animation: the list
+        // was drawn whole at once over the rows, which then rose to it over the spring (I36's
+        // accessory row on a 16e, 2026-12-04).
+        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: suggestionsShown)
         .animation(.cmuxMobileSnappy.unlessReduceMotion, value: attachments)
         .filePreview($preview)
         // Photos and videos, as the Mac's composer takes both (a video goes with its frames).
@@ -667,6 +672,11 @@ struct ChatComposer: View {
         let own = cmuxCommands.map { ACPAvailableCommand(name: $0.name, description: $0.summary, hint: $0.hint) }
         let names = Set(cmuxCommands.map(\.name))
         return own + store.availableCommands.filter { !names.contains($0.name.lowercased()) }
+    }
+
+    /// What the list over the card shows: the slash commands' row count, or an `@` mention list.
+    private var suggestionsShown: [Int] {
+        [slashMatches.count, ComposerMention(text: text) == nil ? 0 : 1]
     }
 
     private var slashMatches: [ACPAvailableCommand] {
