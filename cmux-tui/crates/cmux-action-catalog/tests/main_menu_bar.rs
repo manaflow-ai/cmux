@@ -109,6 +109,13 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
         &["palette.newCloudChat"],
     ),
     (
+        "file",
+        "Step A of an app FFI change (docs/ci/app-ffi-release.md): the pinned FFI has no File placement \
+         for Move to Cloud and Bring Back Local yet (cmux#73684); step B, after the re-pin, puts them in \
+         MainMenu.compactActionIDs",
+        &["cloudMove", "cloudBringBack"],
+    ),
+    (
         "view",
         "Step A of an app FFI change (docs/ci/app-ffi-release.md): the pinned FFI has no View placement \
          for Toggle Right Dock yet (cmux#74660); step B, after the re-pin, puts it under Toggle Left Sidebar in \
