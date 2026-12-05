@@ -69,6 +69,9 @@ final class PageState {
     var highlightedItemID: String?
     /// A closing command of this page ran: leaving it is not a cancel.
     var committed = false
+    /// The page was left (its owner heard the close): a second leave of the same page, the next
+    /// open's navigation cancelling a page the hide already left, tells its owner nothing more.
+    var left = false
 
     /// Merged provider items, their section table, and the Sendable search
     /// entries handed to the searcher. `version` bumps on every rebuild so
