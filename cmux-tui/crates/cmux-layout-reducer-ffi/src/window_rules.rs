@@ -15,6 +15,8 @@ mod desktop;
 mod misc;
 #[path = "window_rules_notify.rs"]
 mod notify;
+#[path = "window_rules_misc/tab_drop_targets_ops.rs"]
+mod tab_drop_targets_ops;
 #[path = "window_rules_workspaces.rs"]
 mod workspaces;
 
@@ -77,6 +79,11 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         // What a notification's banner says, and the status alerts and runs it is posted for.
         operation if notify::handles(operation) => {
             return notify::respond_notify(operation, request);
+        }
+        // The tab drag session's drop target rules (`window_tab_drop_targets_*`).
+        operation if operation.starts_with(b"window_tab_drop_targets_") => {
+            return serde_json::to_vec(&tab_drop_targets_ops::respond(operation, request)?)
+                .map_err(|_| ERR_INVALID);
         }
         // The smaller handlers' tables and refusals (notifications, history, remote, browser, files, appearance).
         operation if misc::handles(operation) => return misc::respond_misc(operation, request),
