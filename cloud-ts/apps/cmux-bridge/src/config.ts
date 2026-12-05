@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { AgentKind, MachineSize } from "@cloud-ts/protocol";
 import { tokenCommand } from "./auth.ts";
 import type { BridgeOptions } from "./bridge.ts";
+import { credentialsCommand } from "./model-login.ts";
 
 /** The harness id cmux knows the bridge by. The composer page looks for exactly this id. */
 export const HARNESS_ID = "cloud-v2";
@@ -65,6 +66,7 @@ export function optionsFromEnv(env: Record<string, string | undefined> = process
     team: env.CMUX_CLOUD_V2_TEAM || undefined,
     space: buildSpace(env),
     tokenCommand: tokenCommand(env.CMUX_CLOUD_V2_TOKEN_COMMAND),
+    credentialsCommand: credentialsCommand(env.CMUX_CLOUD_V2_CREDENTIALS_COMMAND),
     terminalCommand: terminalCommand(env) ?? terminalLauncher(env, stateDir),
     agent: (env.CMUX_CLOUD_V2_AGENT || "claude") as AgentKind,
     size: (env.CMUX_CLOUD_V2_SIZE || "sm") as MachineSize,

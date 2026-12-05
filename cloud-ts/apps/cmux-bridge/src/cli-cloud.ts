@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
-import { newId } from "@cloud-ts/protocol";
+import { type AgentKind, newId } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { MCP_PROTOCOL_VERSIONS, handleMcp } from "../../../packages/client/src/mcp.ts";
@@ -12,6 +12,7 @@ import type { BridgeOptions } from "./bridge.ts";
 import { backendMissing, optionsFromEnv } from "./config.ts";
 import { folderStart, resumeProjections } from "./folders.ts";
 import { GithubLogin, defaultMachineSize } from "./github.ts";
+import { type ModelLoginSource, commandLogin, envLogin, firstLogin, loginMayGoTo } from "./model-login.ts";
 
 // Cloud v2 without the app's window: the commands an agent or a Chief runs to start a chat on a
 // machine, talk to it, run a command there and put the machine away, and the same operations as
@@ -74,6 +75,30 @@ async function admit(c: CloudContext, body: Json) {
   }
 }
 
+/**
+ * The model login a command sends for a chat: what CMUX_CLOUD_V2_CREDENTIALS_COMMAND prints, else the login this
+ * process itself runs on (model-login.ts). A command has no pipe to cmux's agent daemon, which is where a chat
+ * started in the app gets the person's connection. Names only are ever said.
+ */
+function modelLogin(c: CloudContext): ModelLoginSource {
+  if (!loginMayGoTo(c.opts.baseUrl)) return async () => undefined;
+  return firstLogin([...(c.opts.credentialsCommand ? [commandLogin(c.opts.credentialsCommand)] : []), envLogin(c.env)], c.log);
+}
+
+/** A follow-up prompt: the chat's model login goes first, since a backend that restarted holds none for it. */
+async function send(c: CloudContext, a: Json): Promise<Json> {
+  if (a.model_login !== false) {
+    try {
+      const t = await c.ops.thread(a.chat as string);
+      const login = await modelLogin(c)(t.agent, t.model ?? undefined);
+      if (login) await c.client.call("PUT", `/v1/model-route/threads/${t.id}/credentials`, { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) });
+    } catch {
+      // No such chat, or a backend without the model route: the send below says what is wrong.
+    }
+  }
+  return c.ops.chatSend({ thread: a.chat as string, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined });
+}
+
 async function startChat(c: CloudContext, a: Json): Promise<Json> {
   const folderArg = str(a, "folder");
   const repo = str(a, "repo");
@@ -106,6 +131,10 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     envSel = undefined;
     if (str(a, "ref") && !repo) extra.repo = { ref: str(a, "ref") };
   }
+  // The model login rides with the start as it does from the composer: the chat answers where no team route does.
+  const agent = (str(a, "agent") ?? c.opts.agent) as AgentKind;
+  const login = a.model_login !== false ? await modelLogin(c)(agent, str(a, "model")) : undefined;
+  if (login) extra.credentials = { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) };
   let folder: Awaited<ReturnType<typeof folderStart>> | undefined;
   const said: string[] = [];
   if (folderPath) {
@@ -147,6 +176,8 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     },
   });
   await sent;
+  // Which names went with the start, never a value.
+  if (login) out.model_login = Object.keys(login.env);
   if (folder && folderPath) {
     const projected = folder.field.projected === true;
     // With wait, the machine has said how it mounted a projected folder (`transport`: 9p or nfs4); without, `cloud status` says it once it has.
@@ -275,6 +306,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
       machine: s("Start on this machine of yours instead of a new one: its id or name."),
       title: s("The chat's title.", { flags: ["chat-name"] }),
       github_login: b("Carry this computer's gh login to the machine (default true; --no-github-login leaves it here)."),
+      model_login: b("Send the agent's model login with the start, from CMUX_CLOUD_V2_CREDENTIALS_COMMAND or this process's own environment (default true; kept in the backend's memory for the chat, never on the machine)."),
       wait,
       timeout,
     },
@@ -285,11 +317,18 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     tool: "cloud_send",
     cli: [["send"]],
     summary: "Send a follow-up prompt to a chat. With wait, answers the agent's reply.",
-    props: { chat, prompt: s("The prompt.", { flags: ["p", "text"] }), steer: b("Put it into the running turn instead of the queue."), wait, timeout },
+    props: {
+      chat,
+      prompt: s("The prompt.", { flags: ["p", "text"] }),
+      steer: b("Put it into the running turn instead of the queue."),
+      model_login: b("Send the agent's model login again first (default true)."),
+      wait,
+      timeout,
+    },
     required: ["chat", "prompt"],
     positional: ["chat", "prompt"],
     kind: "write",
-    run: (c, a) => c.ops.chatSend({ thread: a.chat as string, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined }),
+    run: send,
   },
   {
     tool: "cloud_status",

@@ -42,7 +42,7 @@ has no folder. `--environment ID|NAME` starts from an environment made with `cmu
 | Command | MCP tool | What it does |
 | --- | --- | --- |
 | `cloud doctor [--size S]` | `cloud_doctor` | Backend reachable, signed in, team, plan, whether a start would be let in. |
-| `cloud start-chat` (`start`) | `cloud_start_chat` | Starts a chat. `--prompt`, `--folder` (`--from-folder`, `--cwd`), `--repo`, `--ref`, `--environment`, `--size`, `--agent`, `--model`, `--effort`, `--mode`, `--machine`, `--title`, `--no-github-login`, `--wait`, `--timeout`. |
+| `cloud start-chat` (`start`) | `cloud_start_chat` | Starts a chat. `--prompt`, `--folder` (`--from-folder`, `--cwd`), `--repo`, `--ref`, `--environment`, `--size`, `--agent`, `--model`, `--effort`, `--mode`, `--machine`, `--title`, `--no-github-login`, `--no-model-login`, `--wait`, `--timeout`. |
 | `cloud send CHAT PROMPT` | `cloud_send` | A follow-up prompt. `--wait`, `--timeout`, `--steer`. |
 | `cloud status CHAT` | `cloud_status` | The newest turn: state, reply, machine, folder. `--wait-s N` waits for it to end. |
 | `cloud events CHAT` | `cloud_events` | The transcript as events. `--after SEQ`, `--limit N`, `--raw`. |
@@ -85,6 +85,7 @@ Nothing here has a config of its own. It is the bridge's (`config.ts`, `auth.ts`
 | `CMUX_CLOUD_V2_TEAM` | The team to act in (`--team` for one command). Default: the one the token command names. |
 | `CMUX_BUILD_SPACE` | A dev build's data space, sent as `x-cmux-build-space`. The app sets it for everything it starts. |
 | `CMUX_CLOUD_V2_GITHUB_LOGIN` | `off`: this computer's gh login stays here. |
+| `CMUX_CLOUD_V2_CREDENTIALS_COMMAND` | A JSON argv that prints the agent's model login as `{"env": {"NAME": "value"}, "expires_at": seconds}`. It is sent with a start and again before a follow-up, kept in the backend's memory for the chat and never put on the machine. With none, a command sends the login it runs on itself (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`); a chat started in the app gets the person's Cloud connection from cmux's agent daemon. Sent only to an https backend or this computer. |
 
 In a terminal or agent session of the app, `CMUX_BUILD_SPACE` is already set, so the only thing to name is the
 backend when it is not the default.

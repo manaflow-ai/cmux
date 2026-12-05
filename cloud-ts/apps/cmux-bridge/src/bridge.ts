@@ -28,6 +28,7 @@ import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
 import { defaultMachineSize } from "./github.ts";
 import { FolderError } from "../../../packages/client/src/folder.ts";
+import { ModelLogins, type ModelLoginSource, commandLogin, daemonLogin, firstLogin } from "./model-login.ts";
 import { gateRefusal } from "./refusals.ts";
 import { type Json, RpcError, type RpcPeer } from "./rpc.ts";
 import { type SessionRecord, SessionStore } from "./state.ts";
@@ -78,6 +79,10 @@ export type BridgeOptions = {
   localChats?: LocalChats;
   /** The environment extras.ts reads its settings from; default this process's. */
   env?: Record<string, string | undefined>;
+  /** A command that prints the person's model login (model-login.ts), asked when the daemon gives none. */
+  credentialsCommand?: string[];
+  /** Where a chat's model login is read from; default the daemon over this bridge's pipe, then `credentialsCommand`. */
+  modelLogin?: ModelLoginSource;
 };
 
 const MODES: { id: PermissionMode; name: string; description: string }[] = [
@@ -168,6 +173,8 @@ export class Bridge {
   private readonly browser: BrowserProxy;
   private browserPort: number | undefined;
   private readonly browserAsked = new Set<string>();
+  /** The person's own model login, sent with a start and kept fresh (model-login.ts). */
+  private readonly logins: ModelLogins;
 
   constructor(
     private readonly peer: RpcPeer,
@@ -178,6 +185,17 @@ export class Bridge {
     this.client = new CloudClient(opts);
     this.browser = new BrowserProxy(streamDial(opts), (line) => this.log(line));
     this.store = new SessionStore(o.statePath);
+    this.logins = new ModelLogins({
+      source:
+        o.modelLogin ??
+        firstLogin(
+          [daemonLogin((method, params) => this.peer.request(method, params)), ...(o.credentialsCommand ? [commandLogin(o.credentialsCommand)] : [])],
+          (line) => this.log(line),
+        ),
+      put: (threadId, credentials) => this.client.call("PUT", `/v1/model-route/threads/${threadId}/credentials`, credentials),
+      baseUrl: o.baseUrl,
+      log: (line) => this.log(line),
+    });
     // Folders too big to copy are served from this computer as their machines read them (folders.ts).
     resumeProjections(this.client, o.statePath, (line) => this.log(line));
     this.extras = new Extras(
@@ -204,6 +222,7 @@ export class Bridge {
 
   close() {
     this.auth.close();
+    this.logins.close();
     this.live?.close();
     this.live = null;
     this.extras.close();
@@ -672,7 +691,15 @@ export class Bridge {
           clientRef: s.id,
           ...extra,
         };
-        const thread = await this.client.createThread(req);
+        // The person's own model login, as the first Cloud sends it with an agent's start (model-login.ts).
+        const credentials = await this.logins.forStart(s.id, s.agent, s.model);
+        if (stopped()) {
+          s.stage = undefined;
+          this.endTurn(s, "cancelled");
+          return done;
+        }
+        const thread = await this.client.createThread(credentials ? ({ ...req, credentials } as CreateThreadRequest) : req);
+        this.logins.started(s.id, thread.id);
         void folder?.send();
         this.extras.started(thread, extra);
         s.threadId = thread.id;
@@ -686,6 +713,8 @@ export class Bridge {
       } else {
         // Events of earlier turns are already shown: only what follows this prompt is new.
         if (!s.subscribed) this.subscribe(s, await this.lastSeq(s));
+        // A control plane that restarted since the start holds no login for this thread: it gets it again first.
+        await this.logins.deliver(s.id, s.threadId, s.agent, s.model);
         await this.client.prompt(s.threadId, text, content.length ? { content } : undefined);
       }
     } catch (e) {
