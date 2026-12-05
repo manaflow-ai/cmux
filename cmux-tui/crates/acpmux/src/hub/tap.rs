@@ -518,6 +518,7 @@ impl Hub {
                 };
                 let mut tree = tap_session.subagents.lock().unwrap_or_else(|e| e.into_inner());
                 tree.set_own(own.as_deref());
+                tree.set_chat(&tap_session.id);
                 let before = tree.background_running();
                 let running_before = tree.running_count();
                 let recent_before = tree.recent_revision();
