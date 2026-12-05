@@ -80,11 +80,10 @@ final class CloudMoveAsks {
                 let (refused, moving) = start(tabID, services: services) // awaited: the move's failure is this run's answer
                 for task in moving { if let failure = await task.value { return failure } }
                 return refused.map { ActionWorkFailure($0) }
-            } else if !show(tabID, .ask, CloudMoveAskStrings.ask(Self.name(folder.root)),
-                            requestedScope == nil ? [.move, .notNow] : [.move, .notNow, .always], services: services) {
-                asks[tabID] = nil
-                return ActionWorkFailure(CloudMoveAskStrings.noPage)
-            }
+            } else if show(tabID, .ask, CloudMoveAskStrings.ask(Self.name(folder.root)),
+                           requestedScope == nil ? [.move, .notNow] : [.move, .notNow, .always], services: services) {
+                CloudStartChat.warmSpare(services) // warm the person's spare while they decide
+            } else { asks[tabID] = nil; return ActionWorkFailure(CloudMoveAskStrings.noPage) }
             return nil
         }
         services.registry.trackOrRefuse(work)
