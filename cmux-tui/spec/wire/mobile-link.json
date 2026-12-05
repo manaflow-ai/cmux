@@ -433,6 +433,10 @@
     "site-data-handoff-v1": [
       "service:site-data"
     ],
+    "site-data-switch-v1": [
+      "control:site-data.trigger/allowed_on_iphone",
+      "control:version.capabilities/site-data-switch-v1"
+    ],
     "surface-stream-v1": [
       "param:surface#tab",
       "param:surface#video",

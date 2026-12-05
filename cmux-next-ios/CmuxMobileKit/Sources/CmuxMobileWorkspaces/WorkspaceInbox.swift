@@ -181,6 +181,10 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// the rows it kept, or the page's empty state when it kept none. Both drew with nothing kept
     /// (Aziz, TestFlight, 2026-12-04: "the banner is duplicated twice").
     public var asleepNote: AsleepNote?
+    /// The one Mac in scope while ``asleepNote`` shows and it is the only one: the page says its
+    /// own reason for being offline (``MacOfflineCopy``). Nil with several Macs, each fold then
+    /// saying its own.
+    public var onlyOfflineMac: MacDevice?
 
     /// Where ``asleepNote`` shows.
     public enum AsleepNote: Hashable, Sendable {
@@ -276,6 +280,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
         self.folds = folds
         let nothingShown = needsYou.isEmpty && pinned.isEmpty && recent.isEmpty && folds.isEmpty
         asleepNote = (!asleep || searching) ? nil : (nothingShown ? .emptyPage : .overRows)
+        onlyOfflineMac = asleepNote != nil && scoped.count == 1 ? scoped.first : nil
         isUpdating = online.contains { mac in
             switch context.listState(mac.id) {
             case .loading, .cached(updating: true): return true
