@@ -21,7 +21,6 @@
 
 scripts/sign-*.sh
 scripts/ci/**
-scripts/cmux-next/request-nightly-next.sh
 scripts/cmux-next/continue-nightly-next.sh
 scripts/cmux-next/release-notes.py
 scripts/cmux-next/fetch-release-notes-span.sh

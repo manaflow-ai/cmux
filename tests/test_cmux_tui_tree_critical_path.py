@@ -429,29 +429,14 @@ def main():
     _check(plan_step["env"].get("BUILD_RESULT") == "${{ needs.build.result }}",
            "the plan's annotation reports the cross build's result")
 
-    # 4. publish-tree writes this commit's marker on feat-cmux-next, and only on its first (unix) pass.
+    # 4. publish-tree writes no per-commit marker any more; main's tick takes the tip.
     tree_steps = all_jobs["publish-tree"]["steps"]
-    marks = [s for s in tree_steps if "tree-commit-marker.sh write" in str(s.get("run", ""))]
-    _check(len(marks) == 1, f"publish-tree writes the tree-commit marker ({len(marks)} steps)")
-    if marks:
-        mark = marks[0]
-        _check(mark.get("continue-on-error") is True, "a failed marker write in publish-tree never fails the publish")
-        _check(tree_steps.index(mark) > next(i for i, s in enumerate(tree_steps) if s.get("name") == "Verify the tree publication"),
-               "the marker is written after the tree publication is verified")
-        for ref, event, publish_pass, expected in (("refs/heads/feat-cmux-next", "push", "unix", True),
-                                                   ("refs/heads/feat-cmux-next", "workflow_dispatch", "unix", True),
-                                                   ("refs/heads/feat-cmux-next", "push", "windows", False),
-                                                   ("refs/heads/main", "push", "unix", False),
-                                                   ("refs/heads/codex/lane", "push", "unix", False)):
-            values = {"github.ref": ref, "github.event_name": event, "github.repository": "manaflow-ai/cmux",
-                      "env.CMUX_TUI_PUBLISH_PASS": publish_pass, "__needs__": []}
-            _check(evaluate(mark["if"], values) == expected,
-                   f"{event} {ref} ({publish_pass} pass): {'writes' if expected else 'no'} marker in publish-tree")
-    _check("mark-tree-commits" in all_jobs, "mark-tree-commits still marks the window and backfills")
+    _check(not any("tree-commit-marker.sh" in str(s.get("run", "")) for s in tree_steps), "publish-tree writes no tree-commit marker")
+    _check("mark-tree-commits" in all_jobs, "mark-tree-commits still aliases and publishes hot keys")
     asks = [s for s in tree_steps if "nightly-next-tick.yml" in str(s.get("run", ""))]
-    _check(len(asks) == 1 and marks and tree_steps.index(asks[0]) > tree_steps.index(marks[0])
+    _check(len(asks) == 1 and tree_steps.index(asks[0]) > next(i for i, s in enumerate(tree_steps) if s.get("name") == "Verify the tree publication")
            and asks[0].get("continue-on-error") is True and "--ref main" in asks[0]["run"],
-           "publish-tree asks main's nightly-next tick once this commit is marked, never failing the publish")
+           "publish-tree asks main's nightly-next tick once this tree is published, never failing the publish")
     if asks:
         for ref, publish_pass, expected in (("refs/heads/feat-cmux-next", "unix", True),
                                             ("refs/heads/feat-cmux-next", "windows", False),

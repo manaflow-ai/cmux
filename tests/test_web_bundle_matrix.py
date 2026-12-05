@@ -211,34 +211,9 @@ class Wiring(unittest.TestCase):
     def test_push_workflow_posts_the_status_the_train_reads(self) -> None:
         workflow = (ROOT / ".github/workflows/web-bundle-matrix.yml").read_text(encoding="utf-8")
         status = (ROOT / "scripts/ci/web-bundle-matrix-status.sh").read_text(encoding="utf-8")
-        train = (ROOT / "scripts/cmux-next/request-nightly-next.sh").read_text(encoding="utf-8")
         self.assertIn("branches: [feat-cmux-next]", workflow)
-        for text in (status, train):
-            self.assertIn("cmux-next/web-bundle-matrix", text)
+        self.assertIn("cmux-next/web-bundle-matrix", status)
         self.assertIn("revert/pr-", (ROOT / "scripts/ci/web-bundle-matrix-fix-pr.sh").read_text(encoding="utf-8"))
-
-    def test_train_refuses_only_a_posted_failure(self) -> None:
-        train = (ROOT / "scripts/cmux-next/request-nightly-next.sh").read_text(encoding="utf-8")
-        body = re.search(r"^web_matrix_reason=\"\"\nweb_matrix_green\(\) \{.*?^\}\n", train, re.S | re.M)
-        self.assertIsNotNone(body)
-        with tempfile.TemporaryDirectory() as tmp:
-            gh = Path(tmp) / "gh"
-            gh.write_text('#!/bin/sh\nif [ -n "$FAKE_GH_FAIL" ]; then exit 1; fi\nprintf "%s\\n" "$FAKE_STATE"\n')
-            gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
-
-            def run(state: str, fail: bool = False, off: bool = False) -> int:
-                env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_STATE": state}
-                if fail: env["FAKE_GH_FAIL"] = "1"
-                if off: env["NIGHTLY_NEXT_WEB_MATRIX"] = "0"
-                script = f'repo=o/r\n{body.group(0)}\nweb_matrix_green abc\n'
-                return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True).returncode
-
-            self.assertEqual(run("failure red in x https://u"), 1)
-            self.assertEqual(run("success ok https://u"), 0)
-            self.assertEqual(run(" "), 0)            # no status posted yet
-            self.assertEqual(run("", fail=True), 0)   # unreadable is unknown, never red
-            self.assertEqual(run("failure red", off=True), 0)
-
 
 class FirstError(unittest.TestCase):
     """A log whose tool the host killed names the kill, never its last line (esbuild's goroutine dump ended

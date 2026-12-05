@@ -367,7 +367,6 @@ scripts/cmux-next/live_apply.py
 scripts/cmux-next/media/whats-new-clips.py
 scripts/cmux-next/motion-parity.py
 scripts/cmux-next/nightly-app-ffi-tip-pin.sh
-scripts/cmux-next/nightly_quarantine.py
 scripts/cmux-next/notices/bundle-map.json
 scripts/cmux-next/notices/check_bundle_notices.py
 scripts/cmux-next/notices/check_ghostty_vt_notices.py
@@ -385,7 +384,6 @@ scripts/cmux-next/recording-shifts-report.py
 scripts/cmux-next/remote-browser-host-layout.sh
 scripts/cmux-next/remote-browser-host.pin.json
 scripts/cmux-next/repin-app-ffi.sh
-scripts/cmux-next/request-nightly-next.sh
 scripts/cmux-next/request-tree-publish.sh
 scripts/cmux-next/require-app-cmux-tui-tree.sh
 scripts/cmux-next/resolve-acpmux.sh
@@ -405,7 +403,6 @@ scripts/cmux-next/tests/origin-net.test.sh
 scripts/cmux-next/tests/test_screen_sharing_helper_inputs.py
 scripts/cmux-next/tests/test_swap_binary.py
 scripts/cmux-next/tool-packs.py
-scripts/cmux-next/tree-commit-marker.sh
 scripts/cmux-next/try-pr.sh
 scripts/cmux-next/web-bundle-key.py
 scripts/cmux-next/web-ota-pointer.py

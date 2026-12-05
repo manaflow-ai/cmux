@@ -434,26 +434,6 @@ class NightlyPooledRoutingTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertRegex(runs_on_text(jobs[name], name), r"'cmux-linux' }}$")
 
-    def test_promotion_requests_never_wait_on_blacksmith(self) -> None:
-        """The jobs that start a NEXT nightly are part of the nightly path.
-
-        A feat-cmux-next push asks main to promote nightly-next from
-        cmux-next.yml and cmux-tui-artifacts.yml (`request-nightly-next`). On
-        Blacksmith those requests queued behind its pool like the nightly's own
-        jobs, so no nightly started. They take LINUX_RUNNER, which the overflow
-        switch moves off a stalled Blacksmith label, never a single host.
-        """
-        for name in ("cmux-next.yml", "cmux-tui-artifacts.yml"):
-            text = (WORKFLOWS / name).read_text(encoding="utf-8")
-            if "\n  request-nightly-next:" not in text:
-                continue
-            job = text[text.index("\n  request-nightly-next:") + 1:]
-            following = re.search(r"\n  [A-Za-z0-9_-]+:\n", job[1:])
-            job = job[: following.start() + 1] if following else job
-            runs_on = re.search(r"^    runs-on: (.+)$", job, re.MULTILINE).group(1)
-            with self.subTest(workflow=name):
-                self.assertNotRegex(runs_on, SINGLE_HOST)
-
     @unittest.skipUnless((WORKFLOWS / "cmux-next.yml").exists(), "no cmux-next on this branch")
     def test_finished_push_runs_start_a_nightly_next_with_a_thirty_minute_catch_up(self) -> None:
         """Every finished feat-cmux-next push run asks for a NEXT nightly.

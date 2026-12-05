@@ -516,9 +516,7 @@ def main():
     for name in tree_publishers:
         _check(f"needs.{name}.result == 'success'" in str(marker["if"]),
                f"publish-tree-tested marks a tree {name} published")
-    promote = all_jobs["request-nightly-next"]
-    _check("needs.publish-tree-tested.result == 'success'" in str(promote["if"]),
-           "the request job still follows the daemon-tests marker job")
+    _check("request-nightly-next" not in all_jobs, "main's 30-minute tick promotes nightly-next; no request job here")
 
     # The tree-commit markers, which nightly-next promotion requires, follow the
     # publish and never the daemon tests (2026-10-28: run 40651931144's tests
@@ -554,7 +552,7 @@ def main():
 
     # Nothing on the path to the tree and nightly-next waits for the Windows build.
     _check("build-windows" in all_jobs, "Windows builds in its own job, build-windows")
-    for name in [*tree_publishers, "publish", "publish-tree-tested", "request-nightly-next"]:
+    for name in [*tree_publishers, "publish", "publish-tree-tested"]:
         _check("build-windows" not in all_needs(all_jobs, name), f"{name} does not wait for build-windows")
     _check(all_jobs["build"]["with"].get("include_windows") is False,
            "the macOS and Linux build call builds no Windows target")

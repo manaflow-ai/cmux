@@ -226,10 +226,10 @@ sys.exit(status)
 # again in request-image-roll: every workflow's github.token shares one hourly budget, so no Cloud
 # image rolled. Each of these jobs mints the cmux-bot App's token (its own limit) and its gh calls go
 # through scripts/ci/gh_budget_wait.sh, which moves a refused call to GH_TOKEN_SPARE at once.
-SPARE_DISPATCHERS = ("request-image-roll", "request-nightly-next", "request-team-signed-tree")
+SPARE_DISPATCHERS = ("request-image-roll", "request-team-signed-tree")
 # Bare dispatches on github.token alone, each with a backup above: publish's roll asks before
 # verify-publish (request-image-roll asks when it did not), and the tick ask is an early one
-# (request-nightly-next asks, and the tick's workflow_run trigger fires at the run's end).
+# (the tick's schedule also asks every 30 minutes).
 BARE_DISPATCH_OK = {
     ("publish", "Request the Cloud VM image roll"),
     ("publish-windows", "Request the Cloud VM image roll"),
