@@ -62,6 +62,24 @@ import UIKit
         #expect(!navigation.isNavigationBarHidden)
     }
 
+    /// A push or pop that ends settles the bar of whichever page is on top: the root after Back,
+    /// with no appear callback of its own, and the page again after a cancelled back swipe, whose
+    /// start showed the root's bar alongside the finger.
+    @Test(arguments: [false, true])
+    func theEndOfAPushOrPopSettlesTheTopPagesBar(restored: Bool) {
+        let (navigation, root, page) = stack(restored: restored)
+        page.apply(animated: false)
+        root.apply(animated: false)
+        // A cancelled back swipe: the root's bar came in with the finger, the page stays on top.
+        navigation.setNavigationBarHidden(false, animated: false)
+        NavigationTransitions.shared.settle(navigation)
+        #expect(navigation.isNavigationBarHidden, "the page keeps its hidden bar after a cancelled swipe")
+        // A finished one: the root is on top and says nothing more itself.
+        navigation.popViewController(animated: false)
+        NavigationTransitions.shared.settle(navigation)
+        #expect(!navigation.isNavigationBarHidden, "Back leaves the root with its bar")
+    }
+
     @Test func anUpdateSetsTheBarAfterTheUpdateNotDuringIt() async {
         let (navigation, root, _) = stack(restored: true)
         navigation.popViewController(animated: false)

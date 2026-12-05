@@ -96,14 +96,19 @@ struct NavigationBarEnforcer: UIViewControllerRepresentable {
         /// The bar takes this page's state when the page is the top of its stack; a page under
         /// another, or a stack of a tab not on screen, says nothing.
         func apply(animated: Bool) {
-            guard let navigation = navigationController, let page = page(in: navigation),
-                  navigation.topViewController === page else { return }
+            guard let navigation = navigationController, let page = page(in: navigation) else { return }
+            NavigationTransitions.shared.setBar(hidden: hidden, of: page)
+            guard navigation.topViewController === page else { return }
             if let coordinator = navigation.transitionCoordinator, !waitsOnTransition {
                 waitsOnTransition = true
-                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-                    guard let self else { return }
-                    self.waitsOnTransition = false
-                    self.apply(animated: false)
+                coordinator.animate(alongsideTransition: nil) { [weak self, weak navigation] _ in
+                    self?.waitsOnTransition = false
+                    // Whichever page is on top once it ends: a cancelled back swipe puts the page that
+                    // was leaving back on top, and it may hear of it from no appear callback.
+                    DispatchQueue.main.async {
+                        guard let navigation else { return }
+                        NavigationTransitions.shared.settle(navigation)
+                    }
                 }
             }
             guard navigation.isNavigationBarHidden != hidden else { return }
@@ -147,9 +152,24 @@ public final class NavigationTransitions {
 
     public init() {}
 
+    /// Each page's own bar state, as its owner last said it.
+    private let bars = NSMapTable<UIViewController, NSNumber>.weakToStrongObjects()
+
     func track(_ navigation: UINavigationController?) {
         guard let navigation, !stacks.contains(navigation) else { return }
         stacks.add(navigation)
+    }
+
+    func setBar(hidden: Bool, of page: UIViewController) {
+        bars.setObject(NSNumber(value: hidden), forKey: page)
+    }
+
+    /// Puts the bar of the page on top of `navigation` once no push or pop runs there; a page that
+    /// never said is left as it is.
+    func settle(_ navigation: UINavigationController) {
+        guard navigation.transitionCoordinator == nil, let top = navigation.topViewController,
+              let hidden = bars.object(forKey: top)?.boolValue, navigation.isNavigationBarHidden != hidden else { return }
+        navigation.setNavigationBarHidden(hidden, animated: false)
     }
 
     /// Whether a tracked stack is in a window: with none (no screen, as in a unit test), a move's
