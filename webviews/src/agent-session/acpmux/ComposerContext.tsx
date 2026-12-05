@@ -23,6 +23,7 @@ import { SECTION_LABELS, environmentStateLabel, useMachineRefresh } from "./envi
 import { machineColor } from "./machineColor";
 import {
   cloudV2MachineFolders,
+  cloudV2PickFolder,
   cloudV2MachinePick,
   isCloudV2Machine,
   setCloudV2MachinePick,
@@ -670,6 +671,13 @@ export function ComposerContext({
               pickedRepo ?? folders.find((folder) => folder.id === pickedFolder)?.repo?.github,
             )
         : pickedFolder;
+  // Cloud v2's machines and their folders come with the machine list, which is read at mount (before Cloud is
+  // picked, often before the catalog says Cloud v2 is on) and when the machine menu opens. A draft that turned to
+  // Cloud reads it again, so Add project's "Folder on a Cloud machine" lists the machines without that menu.
+  const readsV2Folders = cloudV2 && cloudSide && !readOnly;
+  useEffect(() => {
+    if (readsV2Folders) void refreshCloudMachines();
+  }, [readsV2Folders]);
   const cloudFolders = useMemo(() => {
     if (!cloudSide || readOnly) return [];
     if (!machineOnCloud)
@@ -809,7 +817,8 @@ export function ComposerContext({
       keptPicks.current += 1;
       if (waitingPick) clearWaiting();
       onCloudMachinePicked?.(undefined);
-      setCloudV2MachinePick({ id: machine.id, name: machine.name, ...(folder ? { folder } : {}) });
+      const onMachine = cloudV2PickFolder(folder);
+      setCloudV2MachinePick({ id: machine.id, name: machine.name, ...(onMachine ? { folder: onMachine } : {}) });
       if (machine.stage === "paused") onCloudMachine(machine);
       // Always asked: the machine list's pick has just asked for Persistent (EnvironmentPicker `persistent`).
       runMode?.onMode("cloud");

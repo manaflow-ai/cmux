@@ -10,7 +10,7 @@ import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
 import { CLOUD } from "../apps/cmux-bridge/src/extras.ts";
 import { useMyGitHubLogin } from "../apps/cmux-bridge/src/github.ts";
 import { hostOperations } from "../apps/cmux-bridge/src/host.ts";
-import { AutoCloud, MoveRegistry, movePaths, place } from "../apps/cmux-bridge/src/moves.ts";
+import { AutoCloud, MoveRegistry, comeBack, movePaths, place, toCloud } from "../apps/cmux-bridge/src/moves.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { SessionStore } from "../apps/cmux-bridge/src/state.ts";
 import { AcpHost } from "../apps/machine/src/agents/acp.ts";
@@ -440,4 +440,40 @@ test("the host allowlist is default deny: one read-only operation, no fields, ow
   expect(ops["chat.read"]!.handler({}, call)).toEqual({ chat: "cv2_mine", folder: "proj", place: "cloud", policy: null });
   expect(JSON.stringify(ops["chat.read"]!.handler({}, call))).not.toContain("/Users");
   expect(ops["chat.read"]!.handler({}, { ...call, threadId: "th_unknown" })).toEqual({ chat: null, folder: null, place: "cloud", policy: null });
+});
+
+test("a move to Cloud carries the person's model login, as a start does: with the thread's start, and again on a later move", async () => {
+  const local = new Local();
+  const b = bridge(local, "login");
+  const repo = makeRepo("login-proj");
+  const chat = await local.start(repo);
+  await local.say(chat, "the word is heron");
+  const sent: Array<{ method: string; path: string; body: any }> = [];
+  const call = client.call.bind(client);
+  (client as { call: unknown }).call = (method: string, path: string, body?: unknown) => (sent.push({ method, path, body }), call(method, path, body));
+  try {
+    const asked: Array<[string, string]> = [];
+    const login = async (key: string, agent: string) => (asked.push([key, agent]), { env: { CLAUDE_CODE_OAUTH_TOKEN: "own-login-value" } });
+    const deps = { ...b.deps, login };
+    const up = await toCloud(deps, chat);
+    // The login asked for is the local chat's own, and it rides in the move's start.
+    expect(asked).toEqual([[chat, "claude"]]);
+    const first = sent.find((c) => c.path.endsWith("/to-cloud"))!;
+    expect(first.body.credentials).toEqual({ env: { CLAUDE_CODE_OAUTH_TOKEN: "own-login-value" } });
+    // Back, then to Cloud again: the thread exists, so it is given the login again before the move.
+    await comeBack(deps, up.entry, { force: true });
+    sent.length = 0;
+    await toCloud(deps, chat);
+    const paths = sent.map((c) => `${c.method} ${c.path.replace(/(th|mv)_[0-9a-f]+/g, "$1_")}`);
+    expect(paths.indexOf("PUT /v1/model-route/threads/th_/credentials")).toBeGreaterThanOrEqual(0);
+    expect(paths.indexOf("PUT /v1/model-route/threads/th_/credentials")).toBeLessThan(paths.indexOf("POST /v1/move/chats/mv_/to-cloud"));
+    // A move with no login to send says nothing of one.
+    sent.length = 0;
+    await comeBack(deps, deps.registry.find(up.entry.chatId)!, { force: true });
+    await toCloud(b.deps, chat);
+    expect(sent.find((c) => c.path.endsWith("/to-cloud"))!.body.credentials).toBeUndefined();
+    expect(sent.some((c) => c.path.endsWith("/credentials"))).toBe(false);
+  } finally {
+    (client as { call: unknown }).call = call;
+  }
 });

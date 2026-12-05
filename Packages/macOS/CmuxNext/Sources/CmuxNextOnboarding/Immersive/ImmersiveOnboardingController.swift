@@ -214,6 +214,9 @@ public final class ImmersiveOnboardingController {
         splashPresentStart = CFAbsoluteTimeGetCurrent()
         splashTimingLines = []
         logSplashTiming("present")
+        // Boot CoreAudio + WAV samples strictly off `@MainActor` BEFORE AppKit/WebKit stage setup
+        // so `AVAudioEngine` and the decoded WAV bank are already hot by the time Splash mounts.
+        state.sound.start()
         if stage == .splash {
             // Start hidden real-window + settings + workspace prep BEFORE WebKit/AppKit stage setup.
             state.prewarmSplashPreviewIfNeeded()
@@ -1988,8 +1991,7 @@ public final class ImmersiveOnboardingController {
         let cssY = screenFrame.maxY - appRect.maxY
         state.showcaseCSSRect = CGRect(x: cssX, y: cssY, width: appRect.width, height: appRect.height)
         state.splashWindowCSSRect = metrics.splashWindowCSSRect
-        let rawSidebarW = host?.sidebarWidth() ?? 222
-        state.splashSidebarWidth = rawSidebarW > 40 ? rawSidebarW : 222
+        state.refreshSplashSidebarMetrics()
         state.splashTabBarHeight = Metrics.tabStripHeight
     }
 
