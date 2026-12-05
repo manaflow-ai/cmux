@@ -1,0 +1,227 @@
+import AppKit
+@testable import CmuxHomeCore
+import Foundation
+import ImageIO
+import Testing
+@testable import MessagesLabHome
+
+/// CMUX-2276 (Lawrence 2026-12-05, a screen recording of the Chief chat): a 265-line message of mine, folded
+/// ("Show all 265 lines"), with two Chief replies. A click on its "2 Replies" opened the thread view with the
+/// root drawn as a tall blue bubble and no text in it. The transcript draws a long text as tiles
+/// (TiledBubble.swift); the thread view draws each row once into its own canvas (`RowDraw.drawStatic`), and that
+/// path drew a long text's balloon only. The real view over a real `HomeStore` (`HomeChatRig`); the thread opens
+/// through the pane's click on "N Replies" (`ChatController.clicked`), as in the recording.
+@MainActor @Suite(.serialized) struct HomeLongThreadRootTests {
+    static let lines = 265
+
+    static func longText() -> String {
+        (1...lines).map { "\(HomeChatRig.tag) Speaker \($0 % 2 + 1): line \($0) of the meeting notes Hgjpqy" }.joined(separator: "\n")
+    }
+
+    /// My long message with two Chief replies in its thread, then (`more`) a short message of mine with three.
+    /// Returns the rig and the long message's id in the view (MessagesLab's row id, not the store's).
+    private func rig(more: Bool = false) async throws -> (HomeChatRig, ID) {
+        let r = try await HomeChatRig(history: 6)
+        let text = Self.longText()
+        await r.send(text)
+        await HomeChatRig.until { [store = r.store] in
+            store.transcript(for: HomeChatRig.conversation).contains { $0.plainText == text && $0.messageID != nil }
+        }
+        let root = try #require(r.store.transcript(for: HomeChatRig.conversation).first { $0.plainText == text }?.messageID)
+        for n in 1...2 {
+            #expect(await r.post([.text("\(HomeChatRig.tag) Chief reply \(n) to the notes")], key: IdempotencyKey("long-root-reply-\(n)"), threadRoot: root))
+        }
+        if more {
+            let ask = "\(HomeChatRig.tag) make one PR with everything and tell me what to verify"
+            await r.send(ask)
+            await HomeChatRig.until { [store = r.store] in
+                store.transcript(for: HomeChatRig.conversation).contains { $0.plainText == ask && $0.messageID != nil }
+            }
+            let second = try #require(r.store.transcript(for: HomeChatRig.conversation).first { $0.plainText == ask }?.messageID)
+            for n in 1...3 {
+                let words = "\(HomeChatRig.tag) Starting a new agent on it, part \(n): it merges every open PR from your prompts into one draft PR, makes one dev build, and writes a single checklist of what to verify."
+                #expect(await r.post([.text(words)], key: IdempotencyKey("long-root-more-\(n)"), threadRoot: second))
+            }
+        }
+        for _ in 0..<4 { r.frame() }
+        let lab = try #require(r.view.controller.store?.state.conversation.messages.first {
+            $0.parts.contains { if case let .text(t, _) = $0 { t == text } else { false } }
+        }, "the view has no row for the long message")
+        return (r, lab.id)
+    }
+
+    /// Opens the long root's thread with a click on its "N Replies" words.
+    private func openThread(_ r: HomeChatRig, root: ID) throws -> MessagesWindowView {
+        let demo = try #require(r.view.controller.demo)
+        var spot: CGPoint?
+        for case let cell as RowCell in demo.collection.visibleCells {
+            guard let spec = cell.spec, case let .replies(_, ref, _) = spec.kind, ref.messageId == root else { continue }
+            let f = cell.convert(cell.bounds, to: demo)
+            search: for y in stride(from: f.minY, to: f.maxY, by: 2) {
+                for x in stride(from: f.minX, to: f.maxX, by: 2) where demo.repliesHit(CGPoint(x: x, y: y))?.messageId == root {
+                    spot = CGPoint(x: x, y: y); break search
+                }
+            }
+        }
+        let p = try #require(spot, "the long message shows no \"N Replies\" to click")
+        r.view.controller.clicked(p)
+        for _ in 0..<4 { r.frame() }
+        try #require(r.view.debugOpenThread == root, "a click on \"2 Replies\" did not open the long message's thread")
+        try #require(demo.threadOpen && !demo.threadViews.isEmpty)
+        return demo
+    }
+
+    /// The thread view's copy of the root: its canvas and row.
+    private func rootCopy(_ demo: MessagesWindowView, root: ID) throws -> (CanvasView, RowSpec) {
+        let pair = zip(demo.threadViews, demo.threadSpecs).first { _, spec in
+            if case let .part(p) = spec.kind, p.ref.messageId == root { true } else { false }
+        }
+        let (v, spec) = try #require(pair, "the thread view has no row for the root")
+        try #require(TiledBubble.applies(spec), "the root is a long text row (else this test checks nothing)")
+        return (v, spec)
+    }
+
+    /// The canvas as drawn, at 2x, and its light pixels (my text is white on the blue balloon) per row of points.
+    private func lightRows(_ v: CanvasView) throws -> [Int] {
+        let scale: CGFloat = 2, size = v.frame.size
+        let w = Int(size.width * scale), h = Int(size.height * scale)
+        let ctx = try #require(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: 0, y: size.height)
+        ctx.scaleBy(x: 1, y: -1)
+        v.layer.setNeedsDisplay()
+        v.layer.displayIfNeeded()
+        v.layer.render(in: ctx)
+        let data = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
+        var rows = [Int](repeating: 0, count: Int(size.height.rounded(.up)))
+        // Memory row 0 is the top of the canvas (the context's y-down flip above).
+        for y in 0..<h {
+            var n = 0
+            for x in 0..<w {
+                let p = data + (y * w + x) * 4
+                if p[0] > 215, p[1] > 215, p[2] > 215, p[3] > 200 { n += 1 }
+            }
+            let pt = y / Int(scale)
+            if rows.indices.contains(pt) { rows[pt] += n }
+        }
+        return rows
+    }
+
+    /// The light pixels between two y values of the canvas (points).
+    private func light(_ rows: [Int], _ a: CGFloat, _ b: CGFloat) -> Int {
+        let lo = max(0, Int(a)), hi = min(rows.count, Int(b.rounded(.up)))
+        return lo < hi ? rows[lo..<hi].reduce(0, +) : 0
+    }
+
+    @Test func aFoldedLongRootShowsItsTextInTheThreadView() async throws {
+        let (r, root) = try await rig()
+        defer { r.stop() }
+        let demo = try openThread(r, root: root)
+        let (v, spec) = try rootCopy(demo, root: root)
+        try #require(LongTextFold.isFolded(root, layoutOf(spec)), "a 265-line message is folded in the thread view as in the transcript")
+        let rows = try lightRows(v)
+        let body = RowDraw.bodyRect(spec)
+        let lh = Fixture.lineHeight, textTop = body.minY + Fixture.bubblePadY
+        let headEnd = textTop + CGFloat(LongTextFold.headLines) * lh
+        let bandEnd = headEnd + LongTextFold.bandHeight
+        // Every line of the head and the tail draws text; the band draws its "Show all 265 lines".
+        var blank: [String] = []
+        for i in 0..<LongTextFold.headLines where light(rows, textTop + CGFloat(i) * lh, textTop + CGFloat(i + 1) * lh) < 40 {
+            blank.append("head line \(i + 1)")
+        }
+        for i in 0..<LongTextFold.tailLines where light(rows, bandEnd + CGFloat(i) * lh, bandEnd + CGFloat(i + 1) * lh) < 40 {
+            blank.append("tail line \(Self.lines - LongTextFold.tailLines + i + 1)")
+        }
+        #expect(blank.isEmpty, "the thread view's root bubble is blank at \(blank.count) of 80 lines: \(blank.prefix(6))")
+        #expect(light(rows, headEnd, bandEnd) >= 40, "the thread view's root draws no \"Show all 265 lines\" band")
+    }
+
+    @Test func anExpandedLongRootShowsEveryLineInTheThreadView() async throws {
+        let (r, root) = try await rig()
+        defer { r.stop() }
+        LongTextFold.expand(root)
+        defer { LongTextFold.collapse(root) }
+        let demo = try openThread(r, root: root)
+        let (v, spec) = try rootCopy(demo, root: root)
+        let layout = layoutOf(spec)
+        #expect(!LongTextFold.isFolded(root, layout))
+        let rows = try lightRows(v)
+        let body = RowDraw.bodyRect(spec)
+        let lh = Fixture.lineHeight, textTop = body.minY + Fixture.bubblePadY
+        let blank = (0..<layout.totalLines).filter { light(rows, textTop + CGFloat($0) * lh, textTop + CGFloat($0 + 1) * lh) < 40 }
+        #expect(blank.isEmpty, "the expanded root draws no text at \(blank.count) of \(layout.totalLines) lines (first: \(blank.prefix(6).map { $0 + 1 }))")
+    }
+
+    /// The second half of the recording: under the long thread, a short message of mine and three Chief replies
+    /// arrive while the transcript sits at its newest row. The newest bubble ends above the message box.
+    @Test func theNewestReplyEndsAboveTheMessageBox() async throws {
+        let (r, _) = try await rig(more: true)
+        defer { r.stop() }
+        let demo = try #require(r.view.controller.demo)
+        for _ in 0..<4 { r.frame() }
+        var newest: (CGFloat, String)?
+        for case let cell as RowCell in demo.collection.visibleCells where !cell.isHidden {
+            guard let spec = cell.spec, case let .part(p) = spec.kind else { continue }
+            let b = cell.convert(RowDraw.bodyRect(spec), to: demo)
+            if newest.map({ b.maxY > $0.0 }) ?? true { newest = (b.maxY, p.ref.messageId) }
+        }
+        let (bottom, id) = try #require(newest)
+        #expect(bottom <= demo.fieldTop + 0.5, "the newest bubble (\(id)) ends at \(bottom), under the message box (top \(demo.fieldTop))")
+    }
+
+    /// The pane as drawn, the transcript and then the open thread, into `.build/long-thread-root-shots/` (the
+    /// before and after pictures of CMUX-2276: a fleet or GUI-host step returns them with `--artifact`).
+    @Test func theTranscriptAndTheOpenThreadRenderToTheShots() async throws {
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let out = package.appendingPathComponent(".build/long-thread-root-shots", isDirectory: true)
+        try? FileManager.default.removeItem(at: out)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        RowCell.synchronousBitmaps = true
+        defer { RowCell.synchronousBitmaps = false }
+        let (r, root) = try await rig(more: false)
+        defer { r.stop() }
+        try await settle(r)
+        try write(render(r.view), to: out.appendingPathComponent("1-transcript.png"))
+        _ = try openThread(r, root: root)
+        try await settle(r)
+        try write(render(r.view), to: out.appendingPathComponent("2-thread.png"))
+    }
+
+    /// Frames until the tile queue has drawn the transcript's visible tiles (an offscreen window has no display link).
+    private func settle(_ r: HomeChatRig) async throws {
+        for _ in 0..<12 {
+            r.frame()
+            // Justification: the tile queue draws off main; a bounded wait lets its tiles land (shots only).
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private func render(_ view: NSView) throws -> CGImage {
+        let layer = try #require(view.layer)
+        let scale: CGFloat = 2, size = view.bounds.size
+        let ctx = try #require(CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8,
+                                         bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(Fixture.background.cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: 0, y: size.height)
+        ctx.scaleBy(x: 1, y: -1)
+        view.displayIfNeeded()
+        layer.render(in: ctx)
+        return try #require(ctx.makeImage())
+    }
+
+    private func write(_ image: CGImage, to url: URL) throws {
+        let dest = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, image, nil)
+        #expect(CGImageDestinationFinalize(dest))
+    }
+
+    private func layoutOf(_ spec: RowSpec) -> LongTextLayout {
+        guard case let .part(p) = spec.kind, case let .text(t, _) = p.part else { preconditionFailure("not a text row") }
+        return LongTextStore.shared.layout(t, width: spec.width, message: p.ref.messageId, markdown: p.markdownFormat)
+    }
+}
