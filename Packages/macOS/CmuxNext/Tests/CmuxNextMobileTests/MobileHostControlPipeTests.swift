@@ -77,6 +77,34 @@ import Testing
         await supervisor.stop()
     }
 
+    /// A cold Mac: hostd asks for acpmux while the app is still starting it (seconds on a cold launch),
+    /// then a phone asks to pair. The pairing request must reach the app while acpmux still starts: the
+    /// answer to `need_acpmux` used to be awaited inside the line pump, so every later line (a pairing
+    /// request, a browser tab, a token) waited for acpmux (T16, the cold Mac app).
+    @Test(.timeLimit(.minutes(1))) func aColdAcpmuxStartDoesNotHoldLaterLines() async throws {
+        let directory = try Self.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let script = try Self.script(in: directory, body: """
+        echo '{"type":"need_acpmux"}'
+        echo '{"type":"unpaired","phone_device_id":"test-phone"}'
+        while read line; do
+          case "$line" in *'"acpmux"'*) echo '{"type":"online","device_id":"d","team_id":"personal-u"}' ;; esac
+        done
+        """)
+        let gate = AcpmuxGate()
+        let supervisor = MobileHostSupervisor()
+        await supervisor.start(.init(launch: MobileHostTests.launch(executable: script), accessToken: { _ in "h.e.s" },
+                                     acpmux: { await gate.endpoint() }, log: nil))
+        var pairing = supervisor.pairing.makeAsyncIterator()
+        // acpmux is still starting (the gate holds every answer): the phone's request arrives anyway.
+        #expect(await pairing.next() == .unpaired(phoneDeviceID: "test-phone"))
+        #expect(await gate.released == false)
+        await gate.release()
+        // Once acpmux is up, hostd gets its endpoint.
+        for await state in supervisor.states where state.phase == .online { break }
+        await supervisor.stop()
+    }
+
     private static func directory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-control-pipe-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -88,6 +116,23 @@ import Testing
         try ("#!/bin/sh\n" + body + "\n").write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         return script
+    }
+}
+
+/// The app's acpmux on a cold launch: every endpoint read waits until `release()` (acpmux up).
+private actor AcpmuxGate {
+    private(set) var released = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func endpoint() async -> (url: URL, token: String)? {
+        if !released { await withCheckedContinuation { waiting.append($0) } }
+        return (URL(string: "ws://127.0.0.1:4100/")!, "t")
+    }
+
+    func release() {
+        released = true
+        for continuation in waiting { continuation.resume() }
+        waiting.removeAll()
     }
 }
 
