@@ -23,11 +23,13 @@ A run is cancelled only when every rule holds (verdict()):
       branch-gone: the branch no longer exists;
   - main or feat-cmux-next, event push only, not a workflow that publishes per commit (BASE_KEEP_PATHS) or
     answers every push since its last success (BASE_RANGE_PATHS):
-      superseded-base: a newer push run of the same workflow (path) on the same branch is listed (queued or in
-      progress). The branch tip alone is not enough: a path-filtered workflow (cmux-mobile-ffi.yml) rarely has a
-      run at the tip, so an unrelated merge shed its queued run before it took its concurrency slot, every time
-      (runs 46232701513, 46233535519, 46234469660 on 2026-11-29: the FFI release never ran). The newest run of each
-      workflow is never touched, so the newest head that workflow was asked about is always tested. What a skipped commit loses: its own run of that workflow. Workflows that diff a push against
+      superseded-base: a newer push run of the same workflow (path) and lane (base_lane: an image roll commit's
+      run is its own) on the same branch is listed (queued or in progress). The branch tip alone is not enough: a
+      path-filtered workflow is rarely at the tip, so every unrelated merge shed its newest queued run before a
+      runner took it (cmux-tui headless debug daemon and cmux VM on 2026-12-05: 7 newest runs shed in a day, the
+      base red never cleared; feat-cmux-next's copy fixed it in #67119, this copy is what the schedule runs). The
+      newest run of each workflow is never touched, so the newest head that workflow was asked about is always
+      tested. What a skipped commit loses: its own run of that workflow. Workflows that diff a push against
       github.event.before (rust-workspaces, gallery-health) then never scope that commit's change on base; it was
       tested on its pull request's merge ref before landing, and a red it causes surfaces on a later head that
       touches the same files or on the nightly. A red is found by bisecting from the next tested head (as
@@ -96,6 +98,37 @@ LANE_EVENTS = ("push", "pull_request", "workflow_run")
 # predating the move, ahead of every newer job on that label. Shedding one stops only jobs that never started; the
 # PR's next head (a push or land's base update) runs the new route. Leo, 2026-11-25: "do not catch-22 yourselves".
 RETIRED_PR_ROUTES = {".github/workflows/cmux-next.yml": "2026-11-25T00:59:59Z"}
+# Commits whose base push run is a lane of its own: cmux-vm.yml gives an image roll or rollback push its own
+# concurrency group ("-image-roll"), because that run deploys and settles one image (image-roll-settle writes the
+# pin). A newer ordinary push run of cmux VM tests code; it does not deploy that image, so it never supersedes it.
+# Shedding one (run 47484200030 by sweep 47485157909, 2026-12-05) left the roll unsettled and the base red open.
+BASE_LANE_TITLES = (("image-roll", re.compile(r"^cmux-vm: image roll")),)
+
+
+def base_lane(run: dict[str, Any]) -> str:
+    """The lane a base push run supersedes within: "" for ordinary pushes, else BASE_LANE_TITLES' name."""
+    title = run.get("display_title") or (run.get("head_commit") or {}).get("message") or ""
+    return next((name for name, pattern in BASE_LANE_TITLES if pattern.match(title)), "")
+
+
+def run_order(run: dict[str, Any]) -> tuple[str, int]:
+    return (run.get("created_at") or "", int(run.get("id") or 0))
+
+
+def newest_base_runs(runs: list[dict[str, Any]]) -> dict[tuple[str, str, str], tuple[str, int]]:
+    """(branch, workflow path, lane) -> run_order() of the newest listed base push run: what superseded-base
+    compares to."""
+    newest: dict[tuple[str, str, str], tuple[str, int]] = {}
+    for run in runs:
+        branch = run.get("head_branch") or ""
+        if branch not in BASE_BRANCHES or run.get("event") != "push":
+            continue
+        key = (branch, run.get("path") or "", base_lane(run))
+        if key not in newest or run_order(run) > newest[key]:
+            newest[key] = run_order(run)
+    return newest
+
+
 SHED_VERDICTS = ("superseded", "superseded-base", "branch-gone", "retired-route")
 
 
@@ -113,31 +146,14 @@ def unstarted(jobs: list[dict[str, Any]]) -> bool:
     return waiting > 0
 
 
-def run_order(run: dict[str, Any]) -> tuple[str, int]:
-    return (run.get("created_at") or "", int(run.get("id") or 0))
-
-
-def newest_base_runs(runs: list[dict[str, Any]]) -> dict[tuple[str, str], tuple[str, int]]:
-    """(branch, workflow path) -> run_order() of the newest listed base push run: what superseded-base compares to."""
-    newest: dict[tuple[str, str], tuple[str, int]] = {}
-    for run in runs:
-        branch = run.get("head_branch") or ""
-        if branch not in BASE_BRANCHES or run.get("event") != "push":
-            continue
-        key = (branch, run.get("path") or "")
-        if key not in newest or run_order(run) > newest[key]:
-            newest[key] = run_order(run)
-    return newest
-
-
 def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
             jobs: dict[int, list[dict[str, Any]]] | None = None,
-            newest: dict[tuple[str, str], tuple[str, int]] | None = None) -> str:
+            newest: dict[tuple[str, str, str], tuple[str, int]] | None = None) -> str:
     """Why RUN is kept ("keep:...") or cancelled (one of SHED_VERDICTS). Pure: no I/O.
 
     tips maps branch name -> tip sha from `git ls-remote --heads`. jobs maps run id -> its latest attempt's jobs,
     read only for in_progress runs that would otherwise be shed: such a run is shed only when unstarted(). newest is
-    newest_base_runs() of every listed run: a base run is shed only behind a newer run of its own workflow."""
+    newest_base_runs() of every listed run: a base run is shed only behind a newer run of its own workflow and lane."""
     status = run.get("status")
     if status == "in_progress":
         listed = (jobs or {}).get(run.get("id"))
@@ -170,7 +186,7 @@ def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
     if tip != run.get("head_sha"):
         if not base:
             return "superseded"
-        if (newest or {}).get((branch, run.get("path") or ""), ("", 0)) > run_order(run):
+        if (newest or {}).get((branch, run.get("path") or "", base_lane(run)), ("", 0)) > run_order(run):
             return "superseded-base"
         return "keep:newest-of-workflow"
     retired = RETIRED_PR_ROUTES.get(run.get("path") or "")
@@ -432,6 +448,12 @@ def main(argv: list[str] | None = None) -> int:
     failed_pages += failed_active
     picks, counts = plan(runs, repo, tips, args.max, jobs)
     eligible = sum(n for why, n in counts.items() if why in SHED_VERDICTS)
+    if failed_pages:
+        # A failed page leaves the listing incomplete: a newer run that supersedes nothing may be the one missing,
+        # so the sweep reports and cancels nothing (feat-cmux-next's copy, #48460).
+        picks = []
+        eligible = 0
+        summary_line("::warning::queued run listing was incomplete; no runs will be cancelled")
 
     summary_line(f"## Shed queued runs on superseded heads{' (dry run)' if args.dry_run else ''}\n")
     summary_line(f"{len({r['id'] for r in runs})} queued or in-progress runs read ({failed_pages} listing pages "
@@ -445,8 +467,9 @@ def main(argv: list[str] | None = None) -> int:
         result = "dry run"
         if gh.limited is not None and not args.dry_run:
             break
-        if not args.dry_run and run.get("status") == "in_progress":
-            # Read again right before the cancel: a runner may have taken a job since the first read.
+        if not args.dry_run:
+            # Read again right before the cancel: a runner may have taken a job since the first read. A run listed
+            # `queued` is read too: its listed status is no proof nothing of it runs (feat-cmux-next's copy, #59845).
             fresh = gh.run_jobs(run["id"])
             if fresh is None or not unstarted(fresh):
                 summary_line(f"| {run['id']} | | | | | | {why} | kept: a job started since the first read |")
