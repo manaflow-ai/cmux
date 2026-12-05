@@ -64,13 +64,37 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
         interaction?.dismissFindNavigator()
     }
 
-    /// The keyboard went down under the bar: the bar goes with it, and the terminal does not
-    /// take the keyboard back.
-    func keyboardHidden() {
-        guard isActive else { return }
-        restoreFocus = false
-        interaction?.dismissFindNavigator()
+    /// The soft keyboard stood under the bar since it opened.
+    private var hadSoftKeyboard = false
+
+    /// The keyboard moves to `visibleHeight` on screen. The bar is the keyboard's own accessory:
+    /// with the soft keyboard lowered the system keeps the bar alone at the bottom of the screen,
+    /// over the composer, and posts no hide (Aziz's phone, 2026-12-04: "it should just go away").
+    /// A bar that never had a soft keyboard (a hardware keyboard) stays.
+    func keyboardMoves(visibleHeight: CGFloat) {
+        keyboardMove &+= 1
+        guard isActive else { return hadSoftKeyboard = false }
+        if visibleHeight >= Self.softKeyboardAtLeast { return hadSoftKeyboard = true }
+        guard hadSoftKeyboard else { return }
+        // Once the keyboard has stayed down: a keyboard that dips while the bar's field takes it
+        // from the terminal comes straight back, and the bar stays.
+        let move = keyboardMove
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self, keyboardMove == move, isActive, hadSoftKeyboard else { return }
+            hadSoftKeyboard = false
+            // The terminal does not take the keyboard back: the person just lowered it.
+            restoreFocus = false
+            interaction?.dismissFindNavigator()
+        }
     }
+
+    /// Counts the keyboard's moves: a later one supersedes a pending dismissal.
+    private var keyboardMove = 0
+
+    /// A keyboard this tall on screen is the soft keyboard, not the bar alone (as the key row's
+    /// `KeyBarClipping`).
+    static let softKeyboardAtLeast: CGFloat = 100
 
     // MARK: Searching
 
@@ -197,6 +221,7 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
 
     func findInteraction(_ interaction: UIFindInteraction, didEnd session: UIFindSession) {
         invalidate()
+        hadSoftKeyboard = false
         let restore = restoreFocus
         restoreFocus = false
         ended(restore)

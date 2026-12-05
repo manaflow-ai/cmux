@@ -3764,6 +3764,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let frame = keyboardDock.keyboardFrame(notified: notified, showing: true)
         let screen = view.window?.screen.bounds ?? UIScreen.main.bounds
         dock.keyboardWillShow(visibleHeight: max(0, screen.intersection(frame).height))
+        finder.keyboardMoves(visibleHeight: max(0, screen.intersection(frame).height))
         setKeyBar(visible: dock.softKeyboard == .shown, note: note)
         measured("keyboard-will") { keyboardWillMove(note) }
     }
@@ -3773,6 +3774,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willHide t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
         dock.keyboardWillHide()
+        finder.keyboardMoves(visibleHeight: 0)
         setKeyBar(visible: false, note: note)
         measured("keyboard-will") { keyboardWillMove(note) }
     }
@@ -3784,9 +3786,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // A hide a newer show interrupted: the keyboard is on its way up, and
         // settling the stack now would lay it out against the hide.
         guard !isStale(note), !endsOnScreen(note, onScreen: true) else { return }
-        // The find bar rides the keyboard: left up without it, it sat over the composer at the
-        // bottom of the screen (Aziz's phone, 2026-12-04: "it should just go away").
-        finder.keyboardHidden()
         dock.keyboardDidHide()
         keyboardStopped()
         keyboardDidChange()
