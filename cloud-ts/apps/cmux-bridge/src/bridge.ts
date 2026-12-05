@@ -169,7 +169,7 @@ type Session = SessionRecord & {
   firstEventAt?: number;
   firstTextAt?: number;
   /** The plan's answer for a start of `size`, asked when the chat opened so the start need not wait for it. */
-  admitAhead?: { size: MachineSize; at: number; asked: Promise<void> };
+  admitAhead?: { size: MachineSize; at: number; asked: Promise<string | undefined> };
   thread?: ThreadInfo;
   /** While the thread starts: the stage its start is in. */
   stage?: string;
@@ -182,6 +182,8 @@ type Session = SessionRecord & {
 export class Bridge {
   private readonly client: CloudClient;
   private readonly auth: AccountAuth;
+  /** What every call signs in with; `team` follows the app's own (auth.ts reads it with each token). */
+  private readonly account: { team?: string };
   private live: LiveSocket | null = null;
   private readonly store: SessionStore;
   private readonly sessions = new Map<string, Session>();
@@ -210,6 +212,7 @@ export class Bridge {
   ) {
     this.t = timing(o.env ?? process.env);
     const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
+    this.account = opts;
     this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
     this.client = new CloudClient(opts);
     const own = new BrowserProxy(streamDial(opts), (line) => this.log(line));
@@ -427,15 +430,16 @@ export class Bridge {
   private warm(s: Session) {
     if (s.threadId || (this.o.env ?? process.env).CMUX_CLOUD_V2_WARM_START === "off") return;
     this.extras.warmStart();
-    const asked = this.t.span("warm.admit", () => this.admit(s.size));
+    // Answered with the team it was asked in: the person may switch teams in the app before sending.
+    const asked = this.t.span("warm.admit", () => this.admit(s.size).then(() => this.account.team));
     asked.catch(() => {});
     s.admitAhead = { size: s.size, at: Date.now(), asked };
   }
 
   /**
    * Whether the plan lets a start of the chat's size in. The answer asked when the chat opened stands for
-   * `ADMIT_FRESH_MS` when it was yes and the size is the same; a refusal, an older answer or another size is
-   * asked again now, so what the person is told is the plan as it is. The control plane decides again when it
+   * `ADMIT_FRESH_MS` when it was yes and the size and the team are the same; a refusal, an older answer, another
+   * size or another team is asked again now, so what the person is told is the plan as it is. The control plane decides again when it
    * makes the machine, whatever was answered here.
    */
   private async admitFor(s: Session): Promise<void> {
@@ -443,8 +447,7 @@ export class Bridge {
     s.admitAhead = undefined;
     if (ahead && ahead.size === s.size && Date.now() - ahead.at < ADMIT_FRESH_MS) {
       try {
-        await ahead.asked;
-        return;
+        if ((await ahead.asked) === this.account.team) return;
       } catch {
         // Asked again: the refusal said is today's.
       }
