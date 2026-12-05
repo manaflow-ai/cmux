@@ -121,7 +121,6 @@
   line-height: 20px;
   white-space: nowrap;
   text-overflow: ellipsis;
-  transform: translateX(-50%);
   pointer-events: none;
 }
 
