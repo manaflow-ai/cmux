@@ -430,17 +430,30 @@ fn an_agy_tab_resumes_after_a_slow_shell_startup() {
     wait_for_relaunch_agent(&harness, &terminal_id, "agy's conversation", |agent| {
         agent.is_some_and(|agent| agent.contains(AGY_SESSION))
     });
-    // From now on the shell's startup prints, then runs a job that holds
-    // the terminal, then shows its prompt.
+    // From now on the shell's startup prints, runs a job that holds the
+    // terminal, and its first prompt hook runs another one (a prompt theme's
+    // `git status` on a loaded Mac) after shell integration marked the prompt.
     let home = harness.dir.join("agy-home");
-    for file in [".bashrc", ".zshrc"] {
-        fs::write(home.join(file), "printf 'startup-begin\\n'; sleep 4; printf 'startup-end\\n'\n")
-            .expect("write startup file");
-    }
+    let slow_once = "slow_once() { [ -e \"$HOME/.slow-done\" ] && return; : > \"$HOME/.slow-done\"; \
+                     sleep 4; printf 'prompt-hook-done\\n'; }\n";
+    let startup = "printf 'startup-begin\\n'; sleep 2; printf 'startup-end\\n'\n";
+    fs::write(
+        home.join(".bashrc"),
+        format!("{startup}{slow_once}PROMPT_COMMAND=\"${{PROMPT_COMMAND:+$PROMPT_COMMAND; }}slow_once\"\n"),
+    )
+    .expect("write .bashrc");
+    fs::write(home.join(".zshrc"), format!("{startup}{slow_once}precmd_functions+=(slow_once)\n"))
+        .expect("write .zshrc");
 
     kill_current_shell_and_host(&harness, &terminal_id);
     wait_for_respawn(&harness, &terminal_id, &incarnation);
     wait_for_agy_resume(&harness, &terminal_id, name, "Gemini 4 Neon (High)");
     let after = tab_named(&harness, name)["surface"].as_u64().expect("surface");
-    assert!(screen(&harness, after).contains("startup-end"), "{}", screen(&harness, after));
+    let text = screen(&harness, after);
+    eprintln!(
+        "slow startup: shell {:?}; respawn lines {:?}; screen:\n{text}",
+        std::env::var("SHELL"),
+        respawn_lines(&harness, &terminal_id)
+    );
+    assert!(text.contains("prompt-hook-done"), "{text}");
 }
