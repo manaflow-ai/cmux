@@ -719,6 +719,7 @@ public final class LiveCoordinator {
                 push.attach(api: api, deviceID: identity.link)
                 checkRelay()
                 ConnectTimeline.shared.mark("macs_loaded", detail: "\(boot.macs.count)")
+                ConnectTimeline.shared.updateLaunchFacts { $0.pairedMacs = boot.macs.count }
                 applyMacs(boot.macs, teamID: teamID, askedAt: asked)
                 store.teamDataState = .loaded
                 if let mine = boot.myMacs { applyDiscovered(mine, askedAt: asked) }
@@ -743,6 +744,7 @@ public final class LiveCoordinator {
             let macs = try await api.macs(teamID: teamID)
             guard !Task.isCancelled, store.activeTeamID == teamID else { return }
             ConnectTimeline.shared.mark("macs_loaded", detail: "\(macs.count)")
+            ConnectTimeline.shared.updateLaunchFacts { $0.pairedMacs = macs.count }
             applyMacs(macs, teamID: teamID, askedAt: askedForMacs)
             store.teamDataState = .loaded
             log.info("team \(teamID, privacy: .private) registered, \(macs.count, privacy: .public) Macs")
@@ -1239,6 +1241,7 @@ public final class LiveCoordinator {
     /// seeded with it now (a sign-in made in front has no scene change to start it).
     public func followApplicationState() {
         incidents.followApplicationState()
+        ConnectTimeline.shared.updateLaunchFacts { $0.signedIn = true }
     }
 
     /// Before sign-out, while the token works: open connectivity incidents end and are sent.

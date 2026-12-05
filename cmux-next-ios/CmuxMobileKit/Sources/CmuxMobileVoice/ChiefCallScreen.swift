@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxChiefVoiceCore
+import CmuxTelemetryUplink
 import SwiftUI
 import UIKit
 
@@ -53,7 +54,9 @@ public struct ChiefCallScreen: View {
         }
     }
 
-    public var body: some View {
+    public var body: some View { content.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var content: some View {
         VStack(spacing: 12) {
             Text(String(name.prefix(1)).uppercased())
                 .font(.system(size: 44, weight: .semibold))
