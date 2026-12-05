@@ -455,11 +455,10 @@ public final class ConversationViewController: UIViewController {
         header.isHidden = !showsHeader
         topEdgeFade.isHidden = !showsHeader
         if #available(iOS 26.0, *), !showsHeader {
-            // Shown under another screen's field (New Message's To:): the system's edge effect at
-            // the top, as under a navigation bar, instead of the header's own fade; the style New
-            // Message's list takes under the same field (ConversationComposeViewController.edgeStyle).
+            // Shown under another screen's field (New Message's To:): the system's soft edge
+            // effect at the top, as under a navigation bar, instead of the header's own fade.
             collectionView.topEdgeEffect.isHidden = false
-            collectionView.topEdgeEffect.style = ConversationComposeViewController.edgeStyle
+            collectionView.topEdgeEffect.style = .soft
         }
         updateInsets()
     }
