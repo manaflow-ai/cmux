@@ -701,8 +701,9 @@ for (const list of ["anchored", "shipped"] as const)
     }
   });
 
-test("the first row of a far jump's window rests at the content's top, and stays when older rows land", async () => {
-  // A chat of the last minute draws no date line: the window's first row is the prompt's own.
+/// A far jump to prompt 12 of a chat of the last minute, which draws no date line: the window the
+/// jump read begins at the prompt's own row, with room held above it for the twelve prompts before.
+async function farWindow() {
   const now = Date.now();
   const view = await mount({
     rows: rowsOf(22, 100, now),
@@ -721,17 +722,56 @@ test("the first row of a far jump's window rests at the content's top, and stays
     later: promptIndexOf(chat(102, 20, now)),
     canLoadNewer: true,
   });
-  // The thread's padding (16 px) is all that lies over it: the landing's 35 px is out of reach. The view
-  // rests at the loaded rows' top, under the room held for the twelve prompts before them (listOlderRoom.ts).
   const room = Number(view.scroller.querySelector<HTMLElement>(".acpmux-spacer")!.dataset.olderRoom);
+  /// The reader's wheel by `delta` px over the rows: the browser's own move, then its scroll event.
+  const wheel = async (delta: number) => {
+    await act(async () => {
+      view.rowNode("user-13")!.dispatchEvent(new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: delta }));
+      // scroll-writer-ok: the reader's own scroll, as a browser moves the view.
+      view.scroller.scrollTop += delta;
+      view.scroller.dispatchEvent(new dom.window.Event("scroll"));
+    });
+    await settle();
+  };
+  return { view, now, room, release, wheel };
+}
+
+test("the first row of a far jump's window lands at the landing at once, and stays when older rows land", async () => {
+  const { view, now, room, release } = await farWindow();
+  // The thread's padding (16 px) is all the rows have over the prompt. The rest of the landing's 35 px
+  // is the room held above the rows (listOlderRoom.ts): the view goes that far into it. It rested at
+  // the rows' top, the prompt 16 px down and 19 px short of every other landing.
   expect(room).toBeGreaterThan(0);
-  expect(view.scroller.scrollTop).toBe(room);
-  expect(view.screenY("user-13")).toBe(16);
+  expect(view.scroller.scrollTop).toBe(room - (LANDING_OFFSET - 16));
+  expect(view.screenY("user-13")).toBe(LANDING_OFFSET);
   release();
   await settle(8);
+  expect(view.screenY("user-13")).toBe(LANDING_OFFSET);
   await view.render({ rows: rowsOf(14, 6, now), earlier: promptIndexOf(chat(6, 0, now)) });
   await settle();
   expect(view.scroller.scrollTop).toBeGreaterThan(0);
+  expect(view.screenY("user-13")).toBe(LANDING_OFFSET);
+});
+
+test("a wheel up at a landing in the room above the rows moves nothing", async () => {
+  const { view, release, wheel } = await farWindow();
+  release();
+  await settle(8);
+  const top = view.scroller.scrollTop;
+  await wheel(-40);
+  // Not further into the room, and not back to the rows' top against the wheel.
+  expect(view.scroller.scrollTop).toBe(top);
+  expect(view.screenY("user-13")).toBe(LANDING_OFFSET);
+});
+
+test("once the reader moved down among the rows, the rows' top is where a scroll up stops again", async () => {
+  const { view, room, release, wheel } = await farWindow();
+  release();
+  await settle(8);
+  await wheel(120);
+  expect(view.screenY("user-13")).toBe(LANDING_OFFSET - 120);
+  await wheel(-400);
+  expect(view.scroller.scrollTop).toBe(room);
   expect(view.screenY("user-13")).toBe(16);
 });
 
