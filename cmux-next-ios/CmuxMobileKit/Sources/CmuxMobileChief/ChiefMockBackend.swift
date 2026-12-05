@@ -239,7 +239,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             Task { await self.linkBack(after: drill.back, answering: landed) }
             // The dead link's answer never comes: its reply deadline ends the send (drill pace).
             await sleep(.milliseconds(1500))
-            throw LinkError(code: "reply_timeout", message: "the Mac did not answer in time")
+            throw LinkError(code: "reply_timeout", message: "drill: the dropped link never sent its reply")
         }
 
         /// The drill's link is back, as a new link's hello: events were missed (`lagged`).
