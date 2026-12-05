@@ -248,6 +248,15 @@ import WebKit
         #expect(NativeBrowserTabs.siteLabel(try #require(URL(string: "https://www.GitHub.com/x"))) == "github.com")
     }
 
+    @Test func theAlertNamesTheMacAndTheSite() {
+        // HIG Alerts: a title that is a question names the Mac, sentence case with its punctuation;
+        // the message names the site and refers to the buttons by their exact titles.
+        #expect(NativeBrowserPage.signInTitle(macName: "Studio") == "Use your sign-in from “Studio”?")
+        let message = NativeBrowserPage.signInMessage(site: "github.com")
+        #expect(message.hasPrefix("github.com opens signed in"))
+        #expect(message.contains("24 hours") && message.contains("Always Allow") && message.contains("Don't Allow"))
+    }
+
     // MARK: A waiting page moves on
 
     @Test func mirrorFromMacCancelsTheAlert() async throws {
