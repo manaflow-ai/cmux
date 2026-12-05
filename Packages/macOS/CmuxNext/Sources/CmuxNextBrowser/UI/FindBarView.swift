@@ -21,7 +21,8 @@ final class FindBarView: NSView {
         let icons = FindPillIcons(search: .icon(.browserOmniboxSearch, size: size), previous: .icon(.browserFindPrevious, size: size),
                                   next: .icon(.browserFindNext, size: size), close: .icon(.actionClose, size: size))
         let labels = FindPillLabels(placeholder: Strings.findPlaceholder, previous: Strings.findPrevious, next: Strings.findNext,
-                                    close: Strings.findDone, matchCase: Strings.findMatchCase)
+                                    close: Strings.findDone, matchCase: Strings.findMatchCase,
+                                    previousAction: "browser.findPrevious", nextAction: "findNext")
         pill = FindPillView(labels: labels, icons: icons, accessibilityPrefix: "cmux.browser.find")
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false

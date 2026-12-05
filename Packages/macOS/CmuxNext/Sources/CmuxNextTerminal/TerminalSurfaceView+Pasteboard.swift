@@ -73,12 +73,17 @@ extension TerminalSurfaceView: NSMenuItemValidation {
         // The terminal's rows highlight as the sidebar's and the tab strip's do: a wash of its theme's accent.
         if let session, let menu = session.delegate?.terminalSession(session, contextMenuFor: event) { return menu.themeRows(in: themeScope.fullStrength) }
         let menu = NSMenu()
+        // Each row shows the key of the action its click does (`terminalCopy`, `terminalPaste`, `terminal.selectAll`),
+        // as bound now: a rebind shows here too.
         if hasSelection {
-            menu.addItem(withTitle: String(localized: "terminal.menu.copy", defaultValue: "Copy", bundle: .localizedModule), action: #selector(copy(_:)), keyEquivalent: "")
+            let copy = menu.addItem(withTitle: String(localized: "terminal.menu.copy", defaultValue: "Copy", bundle: .localizedModule), action: #selector(copy(_:)), keyEquivalent: "")
+            ActionShortcuts.shared.show("terminalCopy", on: copy)
         }
-        menu.addItem(withTitle: String(localized: "terminal.menu.paste", defaultValue: "Paste", bundle: .localizedModule), action: #selector(paste(_:)), keyEquivalent: "")
+        let paste = menu.addItem(withTitle: String(localized: "terminal.menu.paste", defaultValue: "Paste", bundle: .localizedModule), action: #selector(paste(_:)), keyEquivalent: "")
+        ActionShortcuts.shared.show("terminalPaste", on: paste)
         menu.addItem(.separator())
-        menu.addItem(withTitle: String(localized: "terminal.menu.selectAll", defaultValue: "Select All", bundle: .localizedModule), action: #selector(selectAll(_:)), keyEquivalent: "")
+        let selectAll = menu.addItem(withTitle: String(localized: "terminal.menu.selectAll", defaultValue: "Select All", bundle: .localizedModule), action: #selector(selectAll(_:)), keyEquivalent: "")
+        ActionShortcuts.shared.show("terminal.selectAll", on: selectAll)
         for item in menu.items { item.target = self }
         return NSMenu.withoutSystemItems(menu)
     }

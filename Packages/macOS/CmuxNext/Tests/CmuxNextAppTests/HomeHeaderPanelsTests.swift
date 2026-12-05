@@ -136,11 +136,11 @@ struct HomeHeaderPanelsTests {
         var clicked: [String] = []
         bar.onToggle = { clicked.append($0) }
         bar.set([HomeHeaderPanelItem(id: "memory", symbol: "brain", label: "Memory Inspector", isOn: false),
-                 HomeHeaderPanelItem(id: "views", symbol: "square.grid.2x2", label: "Views", shortcut: "⌥⌘B", isOn: true)])
+                 HomeHeaderPanelItem(id: "views", symbol: "square.grid.2x2", label: "Views", action: "home.views", isOn: true)])
         #expect(bar.buttons.count == 2)
         #expect(bar.intrinsicContentSize.width == 2 * HomeHeaderPanelBar.buttonSize + HomeHeaderPanelBar.spacing)
         #expect(bar.buttons.map(\.isOn) == [false, true])
-        #expect(bar.buttons[1].themedToolTipShortcut == "⌥⌘B")
+        #expect(bar.buttons[1].themedToolTipAction == "home.views", "the tooltip's key is the action's live binding")
         #expect(bar.buttons[0].accessibilityLabel() == "Memory Inspector")
         let first = bar.buttons[0]
         bar.set([HomeHeaderPanelItem(id: "memory", symbol: "brain", label: "Memory Inspector", isOn: true),

@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextActions
 @testable import CmuxNextApp
+import CmuxNextCompat
 import CmuxNextDaemon
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
@@ -25,7 +26,7 @@ import Testing
     /// The keys `item` draws: its key equivalent, or the badge the registry drew for a chord or a family.
     private static func shownKeys(_ item: NSMenuItem, in registry: ActionRegistry) -> String? {
         if !item.keyEquivalent.isEmpty { return Shortcut(item.keyEquivalent, modifiers: item.keyEquivalentModifierMask).displayString }
-        return nil
+        return registry.shortcutBadge(on: item)
     }
 
     /// The registry rows of `menu` whose action has a key but that draw another one (or none). A row that says why it
@@ -50,6 +51,10 @@ import Testing
             missing += Self.missingKeys(in: registry.makeContextMenu(for: context), registry, where: context.rawValue)
         }
         #expect(missing.isEmpty, "\(missing.count) menu rows without their key:\n\(missing.joined(separator: "\n"))")
+        // The two shapes a key equivalent cannot hold are in the menu bar.
+        let bar = Self.rows(MainMenu.make(registry: registry))
+        let family = bar.first { ActionRegistry.menuRun(of: $0)?.id == "selectWorkspaceByNumber" }
+        #expect(family.map { registry.shortcutBadge(on: $0) } == "⌘1…9")
     }
 
     // MARK: Tooltips
@@ -81,7 +86,13 @@ import Testing
         var problems: [String] = []
         var named = 0
         for view in Self.views(content) {
-            if view.themedToolTipShortcut != nil { named += 1 }
+            if let action = view.themedToolTipAction {
+                named += 1
+                let expected = registry.shortcutDisplay(for: ActionID(rawValue: action))
+                if view.themedToolTipShortcut != expected {
+                    problems.append("\(type(of: view)) \(view.themedToolTip ?? "") [\(action)]: \(view.themedToolTipShortcut ?? "no key"), bound \(expected ?? "none")")
+                }
+            }
             guard let text = view.themedToolTip, let keys = bound[text] else { continue }
             if !keys.contains(view.themedToolTipShortcut ?? "") {
                 problems.append("\(type(of: view)) \"\(text)\" shows \(view.themedToolTipShortcut ?? "no key"), its action's key is \(keys.sorted())")
@@ -97,7 +108,7 @@ import Testing
 
     /// A custom binding shows in the tooltip and in the menus at once, with no restart; a cleared binding shows none;
     /// a chord shows both keys (the menu as a badge).
-    @Test func aRebindShowsInTheTooltipAndTheMenusAtOnce() throws {
+    @Test func aRebindShowsInTheTooltipAndTheMenusAtOnce() async throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         let registry = services.registry
@@ -109,15 +120,47 @@ import Testing
             controller.window?.closeAfterTest()
         }
         let plus = controller.sidebar.container.sidebarView.newButton
+        let bar = MainMenu.make(registry: registry)
+        let following = MainMenu.followShortcuts(of: bar, registry: registry)
+        defer { following.cancel() }
+        func menuRow() throws -> NSMenuItem {
+            try #require(Self.rows(bar).first { ActionRegistry.menuRun(of: $0)?.id == "newTab" })
+        }
+        // Waits for the menu bar's redraw to show `keys` on the row, then puts back the App's one reader
+        // (AppServices): another suite's App made during an await may have replaced it.
+        func settle(showing keys: String?) async {
+            await Self.until { (try? menuRow()).map { Self.shownKeys($0, in: registry) } == keys }
+            ActionShortcuts.shared.display = { [weak registry] in registry?.shortcutDisplay(for: ActionID(rawValue: $0)) }
+        }
         #expect(plus.themedToolTipShortcut == "⌘N")
+        #expect(try menuRow().keyEquivalent == "n")
         // The person's ⇧⌘K for New Workspace (Settings > Keyboard Shortcuts writes the same override).
         registry.setShortcutOverride(Shortcut("k", modifiers: [.command, .shift]), for: "newTab")
         #expect(plus.themedToolTipShortcut == "⇧⌘K", "the tooltip reads the binding as it shows")
-        // Cleared: no key.
+        let plusMenu = registry.makeContextMenu(for: .sidebarNew)
+        let plusRow = Self.rows(plusMenu).first { ActionRegistry.menuRun(of: $0)?.id == "newTab" }
+        if let plusRow { #expect(Self.shownKeys(plusRow, in: registry) == "⇧⌘K") }
+        await settle(showing: "⇧⌘K")
+        #expect(try menuRow().keyEquivalent == "k")
+        #expect(try menuRow().keyEquivalentModifierMask == [.command, .shift])
+        // Cleared: no key anywhere.
         registry.setShortcutOverride(nil, for: "newTab")
         #expect(plus.themedToolTipShortcut == nil)
+        await settle(showing: nil)
+        #expect(try menuRow().keyEquivalent.isEmpty)
+        #expect(try registry.shortcutBadge(on: menuRow()) == nil)
+        // A chord: both keys on the tooltip's keycap and the menu row's badge, no single key equivalent.
+        registry.setChordOverride(ShortcutChord(Shortcut("j"), Shortcut("n", modifiers: [])), for: "newTab")
+        #expect(plus.themedToolTipShortcut == "⌘J N")
+        await settle(showing: "⌘J N")
+        #expect(try menuRow().keyEquivalent.isEmpty)
+        #expect(try registry.shortcutBadge(on: menuRow()) == "⌘J N")
+        // Back to the default.
         registry.removeShortcutOverride(for: "newTab")
         #expect(plus.themedToolTipShortcut == "⌘N")
+        await settle(showing: "⌘N")
+        #expect(try menuRow().keyEquivalent == "n")
+        #expect(try registry.shortcutBadge(on: menuRow()) == nil)
     }
 
     /// The tab bar's + names New Tab with its key before any hover (it read the key only on hover before).
@@ -129,5 +172,15 @@ import Testing
         #expect(pane.stripView.newTabButton.themedToolTipShortcut == registry.shortcutDisplay(for: "newTab.default"))
         registry.setShortcutOverride(Shortcut("t", modifiers: [.command, .option]), for: "newTab.default")
         #expect(pane.stripView.newTabButton.themedToolTipShortcut == "⌥⌘T")
+    }
+
+    /// Yields to the main actor until `done` holds, at most 1,000 times: the menu bar's observation redraws its rows
+    /// one main-actor hop after a change. No clock: a slow host takes more hops, never a timeout.
+    private static func until(_ done: () -> Bool) async {
+        var hops = 0
+        while !done(), hops < 1_000 {
+            await Task.yield()
+            hops += 1
+        }
     }
 }
