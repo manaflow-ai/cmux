@@ -6,7 +6,7 @@ export type GithubReference = {
   href: string;
   /** A bare `#N`, which named no repository: its number (`href` is `repository`'s). */
   bare?: number;
-  /** `name #N` with a name no known repository has (`leo-workspace #12`): the name, for the
+  /** `name #N` with a name no known repository has (`dev-notes #12`): the name, for the
    *  transcript to resolve; `href` is empty, and with no repository of that name it is text. */
   named?: string;
 };
@@ -56,14 +56,14 @@ export function githubIssueLink(text: string): GithubIssueLink | undefined {
 // A short name glued to the `#` (`cmux#12`) is a reference only when the
 // caller takes aliases and it is a known one (REPOSITORY_ALIASES); any other word glued to a `#`
 // (`foo#12`, `F#7`) stays text.
-// A name one space before the `#` (`leo-workspace #12`, `hq #12`, `owner/repo #12`) names the
-// repository too (Leo 2026-12-05, of "leo-workspace #19225" drawn as cmux#19225: "wrong repo
+// A name one space before the `#` (`dev-notes #12`, `hq #12`, `owner/repo #12`) names the
+// repository too (Leo 2026-12-05, of "dev-notes #19225" drawn as cmux#19225: "wrong repo
 // attribution"); a name never ends in a dot, so "e.g. #12" is a bare number.
 const REFERENCE =
   /(?<![\w./&-])(?:(?<repository>[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)(?<qualifiedNumber>#[1-9][0-9]{0,9})|(?<alias>[A-Za-z][A-Za-z0-9-]*)(?<aliasNumber>#[1-9][0-9]{0,9})|(?<spaced>[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?(?:\/[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)?) (?<spacedNumber>#[1-9][0-9]{0,9})|(?<bareNumber>#[1-9][0-9]{0,9}))(?![\w])/g;
 
 /// Whether a word before ` #N` is shaped like a repository's name and not like prose: it has a
-/// letter and a dash, an underscore, a dot or a digit (`leo-workspace`, `next.js`, `v2_tools`),
+/// letter and a dash, an underscore, a dot or a digit (`dev-notes`, `next.js`, `v2_tools`),
 /// where "PR #12", "issue #12", "fixes #12" and "step 3 #12" do not. An unknown one makes its `#N`
 /// text, not the folder's link.
 const REPOSITORY_SHAPED = /[-_.0-9]/;
@@ -92,7 +92,7 @@ export function shortNames(repositories: readonly string[]): Map<string, string>
 export const REPOSITORY_ALIASES: ReadonlyMap<string, string> = shortNames(KNOWN_REPOSITORIES);
 
 /// The GitHub repositories of this machine's folders (`project.list`'s and each chat folder's
-/// `origin`), which name their own short names (`hq#12`, `leo-workspace #12`): the person's own
+/// `origin`), which name their own short names (`hq#12`, `dev-notes #12`): the person's own
 /// checkouts, never a list shipped in the app. Only added to while the page lives.
 const machineRepositories = new Set<string>();
 let machineAliases: ReadonlyMap<string, string> = REPOSITORY_ALIASES;

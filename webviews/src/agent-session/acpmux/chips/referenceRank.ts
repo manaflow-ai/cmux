@@ -100,7 +100,7 @@ export function rankRepositories(
   return lines().map((line) => line.split("\t")[0]!);
 }
 
-/** The `repositories` `sentence` names by name (`hq #48596`: cmuxterm-hq); empty until loaded. */
+/** The `repositories` `sentence` names by name (`hq #48596`: team-hq); empty until loaded. */
 export function repositoriesNamedIn(sentence: string, repositories: readonly string[]): string[] {
   if (!repositories.length) return [];
   if (!wasm) {

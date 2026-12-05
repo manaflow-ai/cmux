@@ -12,7 +12,7 @@ const REPLY = [
   "- Upstream fix: acme/widgets#9.",
   // A repository named before the number is that repository's, never the folder's (Leo 2026-12-05:
   // "wrong repo attribution"); a name no repository here has stays text.
-  "- Workspace: acme/leo-workspace #19225 linked; leo-workspace #19226 stays text here.",
+  "- Workspace: acme/dev-notes #19225 linked; dev-notes #19226 stays text here.",
   "",
   "Still text: `cmux#1` in code, C#, F#7, color #123456 and issue #1 of 3.",
 ].join("\n");

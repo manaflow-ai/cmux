@@ -11,9 +11,9 @@ import {
   setReferenceRankInstance,
 } from "../src/agent-session/acpmux/chips/referenceRank";
 
-const HQ = "manaflow-ai/cmuxterm-hq";
+const HQ = "acme/team-hq";
 const CMUX = "manaflow-ai/cmux";
-const WORKSPACE = "teamleaderleo/leo-workspace";
+const WORKSPACE = "someone/dev-notes";
 
 test("the committed wasm ranks by the sentence, names repositories, and answers in microseconds", async () => {
   // Puts before the wasm loads wait for it.
@@ -34,7 +34,7 @@ test("the committed wasm ranks by the sentence, names repositories, and answers 
   expect(rankRepositories("#48596", 48596, [WORKSPACE])).toEqual([]);
 
   expect(repositoriesNamedIn("the design write-up PR (hq #48596)", [CMUX, HQ, WORKSPACE])).toEqual([HQ]);
-  expect(repositoriesNamedIn("leo-workspace #19225", [CMUX, HQ, WORKSPACE])).toEqual([WORKSPACE]);
+  expect(repositoriesNamedIn("dev-notes #19225", [CMUX, HQ, WORKSPACE])).toEqual([WORKSPACE]);
   expect(repositoriesNamedIn("nothing named #12", [CMUX, HQ, WORKSPACE])).toEqual([]);
 
   const started = performance.now();

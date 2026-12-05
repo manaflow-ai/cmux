@@ -124,7 +124,7 @@ describe("short repository names", () => {
     ["an unknown repository name", "subrouter-external#54"],
     // No team's own repositories (Leo 2026-11-26: "identify all the weird opinoinated fleet things
     // we shipped into the app and remove them").
-    ["a team's repository name", "subrouter-internal#54 and leo-workspace#843"],
+    ["a team's repository name", "acme-internal#54 and dev-notes#843"],
     ["a team's alias", "hq#4879 and (lw#1234)"],
     ["number zero", "cmux#0"],
   ];
@@ -172,7 +172,7 @@ describe("latestMentionedRepository", () => {
   });
 });
 
-// A repository's name before the number names it (Leo 2026-12-05, of "leo-workspace #19225" drawn
+// A repository's name before the number names it (Leo 2026-12-05, of "dev-notes #19225" drawn
 // as cmux#19225: "wrong repo attribution"): `REPO #N`, `REPO#N` and `OWNER/REPO #N` link to that
 // repository when this machine has it; an unknown one is text, never the folder's link.
 describe("a repository named before the number", () => {
@@ -181,18 +181,18 @@ describe("a repository named before the number", () => {
     githubReferences(text, repository, "pull", true).map((ref) => [ref.text, ref.href, ref.bare, ref.named]);
 
   test("OWNER/REPO #N names its repository", () => {
-    expect(reply("merged teamleaderleo/leo-workspace #19225 today")).toEqual([
-      ["teamleaderleo/leo-workspace #19225", pull("teamleaderleo/leo-workspace", 19225), undefined, undefined],
+    expect(reply("merged someone/dev-notes #19225 today")).toEqual([
+      ["someone/dev-notes #19225", pull("someone/dev-notes", 19225), undefined, undefined],
     ]);
   });
 
   test("a machine repository's name, glued or one space before", () => {
-    rememberRepositories(["teamleaderleo/leo-workspace", "acme/hq", undefined, "not a repo"]);
+    rememberRepositories(["someone/dev-notes", "acme/hq", undefined, "not a repo"]);
     try {
-      expect(reply("as leo-workspace #19225, hq #12 and leo-workspace#843")).toEqual([
-        ["leo-workspace #19225", pull("teamleaderleo/leo-workspace", 19225), undefined, undefined],
+      expect(reply("as dev-notes #19225, hq #12 and dev-notes#843")).toEqual([
+        ["dev-notes #19225", pull("someone/dev-notes", 19225), undefined, undefined],
         ["hq #12", pull("acme/hq", 12), undefined, undefined],
-        ["leo-workspace#843", pull("teamleaderleo/leo-workspace", 843), undefined, undefined],
+        ["dev-notes#843", pull("someone/dev-notes", 843), undefined, undefined],
       ]);
       // cmux stays cmux's.
       expect(reply("cmux #5 and cmux#6").map(([, href]) => href)).toEqual([
@@ -205,10 +205,10 @@ describe("a repository named before the number", () => {
   });
 
   test("an unknown repository-shaped name is kept for the transcript, never the folder's link", () => {
-    expect(reply("as leo-workspace #19225. I")).toEqual([["leo-workspace #19225", "", 19225, "leo-workspace"]]);
-    expect(reply("leo-workspace#843")).toEqual([]);
+    expect(reply("as dev-notes #19225. I")).toEqual([["dev-notes #19225", "", 19225, "dev-notes"]]);
+    expect(reply("dev-notes#843")).toEqual([]);
     // The markdown editor has no transcript: the number is text.
-    expect(githubReferences("see leo-workspace #12", REPO)).toEqual([]);
+    expect(githubReferences("see dev-notes #12", REPO)).toEqual([]);
   });
 
   test("two machine repositories of one name name neither", () => {

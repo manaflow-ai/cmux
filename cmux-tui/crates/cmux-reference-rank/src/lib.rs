@@ -1,12 +1,12 @@
 //! Which repository a chat's `#N` means, by what the sentence around it says (Leo 2026-12-05:
 //! "honestly cant we have fast semantic search?", after "wrong repo attribution" of
-//! "leo-workspace #19225" drawn as cmux#19225).
+//! "dev-notes #19225" drawn as cmux#19225).
 //!
 //! The [`Index`] holds, for each repository and pull request number the chat page has read, the
 //! words of its title, its branch and the repository's own name. [`Index::rank`] scores each
 //! candidate repository that has the number against the sentence the number is in (BM25 over the
 //! index's documents, with the repository's name counted twice: "the hq PR (#48531)", "two merged
-//! cmux-platform PRs (#3447 and #3448)") and returns the candidates best first. No model, no
+//! platform PRs (#3447 and #3448)") and returns the candidates best first. No model, no
 //! network, no allocation past the words: a ranking of a few candidates takes microseconds, so the
 //! page asks once per chip as it draws.
 //!
@@ -69,8 +69,8 @@ fn stem(word: &str) -> String {
     word.to_string()
 }
 
-/// The words a repository's name gives (`manaflow-ai/cmuxterm-hq`: "cmuxterm", "hq" and
-/// "cmuxterm-hq" itself, not the owner).
+/// The words a repository's name gives (`acme/team-hq`: "team", "hq" and
+/// "team-hq" itself, not the owner).
 fn name_words(repository: &str) -> Vec<String> {
     let name = repository.rsplit('/').next().unwrap_or(repository).to_lowercase();
     let mut out = words(&name);
@@ -87,8 +87,8 @@ struct Document {
     order: u64,
 }
 
-/// The `repositories` the sentence names: by the whole name (`cmuxterm-hq`, `leo-workspace`) or a
-/// part of it no other of them has (`hq`), so `hq #48596` asks about manaflow-ai/cmuxterm-hq even
+/// The `repositories` the sentence names: by the whole name (`team-hq`, `dev-notes`) or a
+/// part of it no other of them has (`hq`), so `hq #48596` asks about acme/team-hq even
 /// when the chat never linked it. Their order is kept.
 pub fn named_in<'a>(sentence: &str, repositories: &[&'a str]) -> Vec<&'a str> {
     let said = words(sentence);

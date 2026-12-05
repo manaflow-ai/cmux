@@ -1,7 +1,7 @@
 // A bare `#N` in a reply or an agent's message: the pull request chip of the repository the
 // transcript's evidence names (conversation/bareReferences.ts), not always the chat folder's.
 // When N is a pull request in two or more of the candidates, the chip says whose it is
-// (`leo-workspace#843`): the one whose title and branch its sentence matches best
+// (`dev-notes#843`): the one whose title and branch its sentence matches best
 // (referenceRank.ts, Leo 2026-12-05: "honestly cant we have fast semantic search?"), the others on
 // hover.
 import { useContext } from "react";
@@ -25,13 +25,13 @@ const NO_URLS: readonly string[] = [];
 /// when the number is out of every candidate's range (rule 4), the number is linked only when the
 /// transcript names its repository.
 ///
-/// `repositoryName`: the name written before the number (`leo-workspace #12`, githubReferences.ts
+/// `repositoryName`: the name written before the number (`dev-notes #12`, githubReferences.ts
 /// `named`), which no repository this machine knows has. It links only to the one repository of
 /// that name the chat or its folder names; with none, or two, the words stay text (Leo 2026-12-05:
-/// "wrong repo attribution", of "leo-workspace #19225" drawn as cmux#19225).
+/// "wrong repo attribution", of "dev-notes #19225" drawn as cmux#19225).
 ///
 /// `sentence`: the sentence around the number (referenceRank.ts `sentenceAround`). A repository of
-/// this machine's or the chat's it names (`hq #48596`, `Pause/wake in cmux-platform: #3448`) is a
+/// this machine's or the chat's it names (`hq #48596`, `Pause/wake in platform: #3448`) is a
 /// candidate too, and it orders the candidates that have N.
 export function BareReferenceChip({
   number,
