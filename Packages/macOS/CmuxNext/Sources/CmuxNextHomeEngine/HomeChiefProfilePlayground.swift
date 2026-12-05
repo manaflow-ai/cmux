@@ -38,7 +38,16 @@ public struct HomeChiefProfilePlayground {
         window.identifier = identifier
         window.title = "Chief Profile Playground"
         window.isReleasedWhenClosed = false
-        window.contentView = row
+        // The sheet on the theme's own surface, as the popover draws it: with no fill the window's system
+        // background showed through, light under a dark theme's white ink (the shots read white on light grey).
+        let backdrop = Backdrop()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        backdrop.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: backdrop.topAnchor), row.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor), row.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
+        ])
+        window.contentView = backdrop
         window.setContentSize(row.fittingSize)
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -64,6 +73,28 @@ public struct HomeChiefProfilePlayground {
         profile.setAvatar(picture: nil, text: "🦊")
         profile.select(tab)
         return profile
+    }
+
+    /// The playground's fill: the theme's surface, again on every appearance change.
+    private final class Backdrop: NSView {
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        override var wantsUpdateLayer: Bool { true }
+
+        override func updateLayer() {
+            layer?.backgroundColor = performWithTheme { Palette.surfaceBackground.cgColor }
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            needsDisplay = true
+        }
     }
 
     /// A Chief whose brain answers at once: Claude Opus 5.5 at low effort, two automations (one paused).
