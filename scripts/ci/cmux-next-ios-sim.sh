@@ -17,7 +17,8 @@
 # Any MODE that boots a simulator also takes, as further `--arg`s (see "The simulator's options"
 # below): device=NAME (an iPhone type other than the default, e.g. --arg device=iPhone,16e or
 # --arg device=iPhone,17,Pro,Max; commas stand for spaces; an unknown type exits 3 with the list;
-# device=ipad-13 is App Review's 13-inch iPad, built iPhone-only as ios-review-gate.yml's iPad leg is)
+# device=ipad-13 is App Review's 13-inch iPad and device=ipad-air-11 its iPad Air 11-inch (M3), built
+# iPhone-only as ios-review-gate.yml's iPad leg is)
 # and reducemotion=1 (Reduce Motion on, read back in the simulator and in SUMMARY.md).
 # Through the fleet controller (hq build-fleet/cmd/controller/ios_next_sim_step.go), until its
 # change for these lands, they pass only after `shots` with at least one real scene, e.g.
@@ -358,7 +359,8 @@ mode="${1:-build}"
 #                    is that type. A type the runtime lacks fails the step with exit 3 and the
 #                    runtime's iPhone types, before anything is built; never another device.
 #                    device=ipad-13 (or a 13-inch iPad's name) is the 13-inch iPad App Review judges
-#                    the app on (ios_sim_runtime.py IPAD_13, ios-review-gate.yml's iPad leg). Every
+#                    the app on, device=ipad-air-11 the iPad Air 11-inch (M3) of the 2026-12-03
+#                    rejection (ios_sim_runtime.py IPAD_REVIEW, ios-review-gate.yml's iPad leg). Every
 #                    app the step builds is then TARGETED_DEVICE_FAMILY=1, as that leg's is and as
 #                    every App Store build is (project.yml): on the iPad it runs in compatibility
 #                    mode, the layout a person and App Review get. Debug alone also targets iPad
@@ -1126,9 +1128,9 @@ if [[ "$mode" != release-build && "$mode" != try && "$mode" != ui-build ]]; then
     python3 -I scripts/ci/ios_sim_runtime.py --with-name ${phone_class[@]+"${phone_class[@]}"} ${sim_device:+--device "$sim_device"})" || exit 3
   read -r runtime device_type device_name < <(printf '%s\n' "$sim_choice")
   echo "cmux-next-ios-sim.sh: simulator device type: $device_name ($device_type)${sim_device:+, from device=$sim_device}"
-  # App Review's 13-inch iPad (device= above): the iPhone-only app, as ios-review-gate.yml builds it.
+  # App Review's iPads (device= above): the iPhone-only app, as ios-review-gate.yml builds it.
   case "$device_name" in
-    "iPad Pro 13-inch"* | "iPad Air 13-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1) ;;
+    "iPad Pro 13-inch"* | "iPad Air 13-inch"* | "iPad Air 11-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1) ;;
   esac
   # The step's iPhone is made before anything is built (booted after the build), so a creation that
   # cannot succeed fails the step in seconds, not after the build.
@@ -1192,7 +1194,7 @@ note "- host: $(hostname -s), $(sysctl -n machdep.cpu.brand_string), $(sysctl -n
 note "- Xcode: $(xcodebuild -version | tr '\n' ' ')"
 note "- xcodegen: $xcodegen_version (pinned, sha256 verified)"
 [[ ${#family_settings[@]} -eq 0 ]] ||
-  note "- simulator: $device_name, App Review's 13-inch iPad: every app built ${family_settings[*]} (iPhone-only, compatibility mode, as ios-review-gate.yml's iPad leg)"
+  note "- simulator: $device_name, an iPad App Review uses: every app built ${family_settings[*]} (iPhone-only, compatibility mode, as ios-review-gate.yml's iPad leg)"
 
 # --- UI products from a ui-build step (test ui=... products=JOB) ------------
 # The build's evidence.zip, restored digest-checked by the worker: its Build/Products (the apps and the
