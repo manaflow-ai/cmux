@@ -13,10 +13,11 @@ extension LiveCoordinator {
     }
 
     /// The Mac list or presence said where each Mac stands: whether its helper is connected, and whether
-    /// it came online (its start is done).
+    /// it came online (its start is done). Online is read as everywhere else (``MacPresenceReading``): a Mac
+    /// listed online that said it sleeps has not come online.
     func noteStandby(_ macs: [LiveAPI.Mac]) {
         for mac in macs {
-            store.macStarts.listed(mac.deviceId, standby: mac.standby == true, online: mac.online)
+            store.macStarts.listed(mac.deviceId, standby: mac.standby == true, online: mac.reading.isOnline)
         }
     }
 
