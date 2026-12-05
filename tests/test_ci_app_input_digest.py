@@ -87,7 +87,9 @@ class DigestTest(unittest.TestCase):
         for rel in ("THIRD_PARTY_LICENSES.md", ".gitattributes",
                     "skills/cmux-computer-use/AGENTS.md",
                     "skills/cmux-computer-use/CLAUDE.md",
-                    "scripts/ci/.gitattributes"):
+                    "scripts/ci/.gitattributes",
+                    "web/data/model-catalog/snapshot.json",
+                    "web/services/upstreamError.ts"):
             with self.subTest(rel):
                 self.assertChanged({rel: "# changed\n"})
         self.assertSame({"skills/other/AGENTS.md": "# unrelated\n"})
@@ -114,6 +116,25 @@ class DigestTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
         self.assertIn("unavailable CI input blob", result.stderr)
+
+    def test_failed_blob_session_allows_next_read(self):
+        self.change({"scripts/ci/large.py": "#" * 2_000_001})
+        large = self.git("rev-parse", "HEAD:scripts/ci/large.py")
+        small = self.git("rev-parse", "HEAD:scripts/ci/helper.py")
+        program = """
+import runpy
+import sys
+read = runpy.run_path(sys.argv[1])["read_blob"]
+try:
+    read(sys.argv[2])
+except ValueError as e:
+    assert "exceeds closure scan limit" in str(e), e
+else:
+    raise AssertionError("oversized blob accepted")
+assert read(sys.argv[3]) == b"import other_helper\\n"
+"""
+        subprocess.run([sys.executable, "-I", "-c", program, str(SCRIPT), large, small],
+                       cwd=self.repo, env=ENV, check=True, capture_output=True, timeout=30)
 
     def test_new_unknown_path_is_an_input(self):
         self.assertChanged({"Newdir/thing.bin": "x\n"})
