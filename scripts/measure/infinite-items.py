@@ -302,6 +302,9 @@ def smaps_kinds(pid):
                     prev_end, prev_guard = end, (end - start) if not path and head[1].startswith("---") else 0
                 elif head and head[0] == "Pss:" and name:
                     kinds[name] = kinds.get(name, 0) + int(head[1])
+                elif head and head[0] == "AnonHugePages:" and int(head[1]):
+                    # Transparent huge pages, counted apart (RSS, not PSS; already inside the kinds above).
+                    kinds["thp-rss"] = kinds.get("thp-rss", 0) + int(head[1])
     except (OSError, ValueError, IndexError):
         return {}
     return dict(sorted(kinds.items(), key=lambda kv: -kv[1])[:8])
