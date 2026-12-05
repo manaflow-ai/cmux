@@ -45,7 +45,7 @@ permissions:
 
 concurrency:
   group: ${{ github.event_name == 'push' && format('manual-bench-register-{0}', github.ref) || inputs.suite == 'stress' && 'cmux-next-stress-bench' || format('cmux-next-web-perf-{0}', github.event.pull_request.number || github.ref) }}
-  cancel-in-progress: ${{ inputs.suite != 'stress' }}
+  cancel-in-progress: ${{ github.event_name != 'push' && (inputs.suite != 'stress') }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
