@@ -219,7 +219,7 @@ private struct RecommendedPermissions: View {
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .accessibilityValue(Text(open ? "Details shown" : "Details hidden"))
             .accessibilityHint(Text("Shows what it turns on"))
             .accessibilityIdentifier("permissions.recommended.details.\(permission.rawValue)")
