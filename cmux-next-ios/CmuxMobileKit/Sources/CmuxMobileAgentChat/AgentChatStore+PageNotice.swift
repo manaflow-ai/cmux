@@ -10,7 +10,7 @@ extension AgentChatStore {
     /// What the chat's top toast says, or nil: a send the Mac refused or that did not go
     /// (``clientError``, at once: the person is waiting on it; its draft is back in the composer,
     /// so Send retries it, and a dismissal clears it), else the connection's quiet line
-    /// (``connectionLine``, after ``QuietStatusGate/threshold``).
+    /// (``connectionLine``, after the link's grace, ``LinkNoticeGrace/delay``).
     public var pageNotice: PageNotice? {
         if let error = clientError {
             return PageNotice(.page(error, symbol: "exclamationmark.circle", id: "agentChat.clientError"),
