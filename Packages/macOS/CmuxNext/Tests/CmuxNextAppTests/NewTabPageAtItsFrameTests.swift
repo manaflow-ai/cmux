@@ -431,14 +431,12 @@ struct NewTabPageAtItsFrameTests {
             try Self.cmdT(services, pane)
             await Self.frame(services)
             let kept = try #require(pane.view.paintHold.kept, "setup: the first cold page took no paint hold")
-            let first = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no page at the first tab's frame")
+            try #require(pane.view.content is AgentPaneView, "setup: the pane shows no page at the first tab's frame")
             let armed = await Self.sleeps(on: clock)
             try #require(armed, "setup: the first cold page's hold set no limit on the test's clock")
             try Self.cmdT(services, pane) // the second tab is the selection; its show waits for its frame
-            // A picture of the first page's look comes meanwhile: at the limit that page could stand in with it and show.
-            let frames = AgentPaneNewTabFrame.shared, host = pane.view.contentHost, size = host.bounds.size
-            let look = try #require(frames.look(in: host, size: size, row: first.newTabRow(in: size)), "setup: the pane is in no window")
-            frames.store(try Self.newTabPicture(size, look), size: size, appearance: pane.view.launchImageAppearance, generation: frames.generation, look: look)
+            // No picture is held: a picture of the first page's look made that page stand in at the first limit, and the
+            // hold ended there with the strip agreeing (the next block), so this block never reached the second limit.
             var ends: [(agrees: Bool, cell: [String], shown: String?)] = []
             try #require(pane.view.paintHold.afterHold(of: kept) { ends.append(Self.stripAgrees(pane)) }, "setup: the hold ended at the second key")
             clock.advance(by: PanePaintHold.limit)
@@ -450,6 +448,30 @@ struct NewTabPageAtItsFrameTests {
             await Self.frame(services)
             let allAgree = ends.allSatisfy { $0.agrees }
             #expect(allAgree, "a hold ended with the strip's selected cell \(ends.map(\.cell)) while the pane shows \(ends.map { $0.shown ?? "none" })")
+        }
+        // The same keys with a picture of the first page's look held: at the first limit the page stands in with it and
+        // the hold ends there. The strip's selected cell must name the tab the pane shows at that end.
+        try await Self.withAnEmptyPool("cn-page-at-frame-limit-picture") { services, _, pane, _ in
+            Self.dropNewTabPictures()
+            let clock = ManualClock()
+            pane.view.paintHold.clock = clock
+            try Self.cmdT(services, pane)
+            await Self.frame(services)
+            let kept = try #require(pane.view.paintHold.kept, "setup: the first cold page took no paint hold")
+            let first = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no page at the first tab's frame")
+            let armed = await Self.sleeps(on: clock)
+            try #require(armed, "setup: the first cold page's hold set no limit on the test's clock")
+            try Self.cmdT(services, pane)
+            let frames = AgentPaneNewTabFrame.shared, host = pane.view.contentHost, size = host.bounds.size
+            let look = try #require(frames.look(in: host, size: size, row: first.newTabRow(in: size)), "setup: the pane is in no window")
+            frames.store(try Self.newTabPicture(size, look), size: size, appearance: pane.view.launchImageAppearance, generation: frames.generation, look: look)
+            var ends: [(agrees: Bool, cell: [String], shown: String?)] = []
+            try #require(pane.view.paintHold.afterHold(of: kept) { ends.append(Self.stripAgrees(pane)) }, "setup: the hold ended at the second key")
+            clock.advance(by: PanePaintHold.limit)
+            await Self.frame(services)
+            #expect(ends.count == 1, "with the page's picture held the hold did not end once at its limit: \(ends.count) ends")
+            let end = try #require(ends.first, "no end of the hold to judge")
+            #expect(end.agrees, "the hold ended at its limit with the strip's selected cell \(end.cell) while the pane shows \(end.shown ?? "none")")
         }
     }
 
