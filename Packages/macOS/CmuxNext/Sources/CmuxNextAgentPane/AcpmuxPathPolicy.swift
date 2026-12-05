@@ -92,6 +92,10 @@ nonisolated enum AcpmuxPathPolicy {
         /// exists was never the person's pick, so it re-resolves like a missing cwd (to
         /// ``fillCwd``, else ``agentHome``) instead of refusing the start (a reboot wipes them).
         public var inheritedCwds: [String] = []
+        /// The adopt the app seeded this pane with, when it names the terminal agent to end, from the host
+        /// (never the page): the `session/new` that adopts that conversation carries the agent as
+        /// `_meta.acpmux.endsTerminal` (``stampEndsTerminal(_:of:)``).
+        public var endsTerminal: AgentPaneAdopt?
 
         public init(roots: [String], gestureRoots: [String] = [], fillCwd: String? = nil, agentHome: AgentHomeFill? = nil,
                     home: String? = nil, granted: [String] = [], workspaceID: String? = nil, inheritedCwds: [String] = []) {
@@ -185,7 +189,8 @@ nonisolated enum AcpmuxPathPolicy {
             let hadNoProject = acpmux?.removeValue(forKey: "noProject") != nil
             // The pane's workspace, which acpmux holds the chat to (its sub-session limit, its
             // computer use display); the host's value, never the page's.
-            if stampWorkspace(&acpmux, id: scope.workspaceID) || hadNoProject {
+            let namesAgent = stampEndsTerminal(&acpmux, of: scope.endsTerminal)
+            if stampWorkspace(&acpmux, id: scope.workspaceID) || hadNoProject || namesAgent {
                 meta = meta ?? [:]
                 meta?["acpmux"] = acpmux
                 fields["_meta"] = meta
