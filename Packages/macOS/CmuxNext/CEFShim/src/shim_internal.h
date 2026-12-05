@@ -82,6 +82,7 @@ struct ForkApi {
   int (*omnibox_preload_text_changed)(int, const char*, const char* const*, const int*, int, double*) = nullptr;
   int (*omnibox_preload_opened)(int, const char*, int) = nullptr;
   void (*set_omnibox_prerender)(int) = nullptr;
+  void (*set_decommit_releases_pages)(int) = nullptr;
   void (*set_omnibox_suggestions_handler)(void (*)(void*, int, const char*, const char*), void*) = nullptr;
   int (*add_native_messaging_dir)(const char*, int) = nullptr;
   // API version 11: popup windows extensions create.
