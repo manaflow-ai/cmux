@@ -223,7 +223,7 @@ extension LiveWorkspaceCreationBackend {
     func settleLater(_ creationKey: String, key: String, macID: String) {
         unsettledCreations[creationKey] = key
         Task { @MainActor [weak self] in
-            let deadline = ContinuousClock.now + Self.settleWait
+            let deadline = ContinuousClock.now + LiveWorkspaceCreationBackend.settleWait
             guard let self, await self.boundClient(on: macID, until: deadline) != nil,
                   self.unsettledCreations[creationKey] == key,
                   let tree = try? await self.sync.listNow(), self.unsettledCreations[creationKey] == key else { return }
