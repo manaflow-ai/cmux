@@ -352,6 +352,10 @@
     "CI_REPAIR_SKIP_FLEET": {
       "fallback": "another runner pool",
       "after_minutes": 10
+    },
+    "CI_FORK_LINUX_RUNNER": {
+      "fallback": "read only by a pull request from a fork (cmux pinned-files-mirror.yml mirror, swift-linux-packages.yml linux-targets); unset, the job takes the GitHub-hosted ubuntu-24.04 literal in the same runs-on, and every push or same-repository pull request takes cmux-linux without reading it. Nothing moves a job queued on its value automatically; clearing the variable puts new fork runs back on ubuntu-24.04. after_minutes is the side-lane rescue window, as for CI_LINUX_GATE_OWNED_RUNNER",
+      "after_minutes": 5
     }
   },
   "nightly_workflow_marker": "nightly",
