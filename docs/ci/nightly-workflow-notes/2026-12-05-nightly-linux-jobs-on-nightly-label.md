@@ -1,11 +1,15 @@
-# Nightly Linux jobs on the nightly label (2026-12-05)
+# The nightly's Linux jobs ask for the owned pool, not a cloud's name
 
-`early-nightly-webviews` ("nightly webview checks before the signer") and `place-nightly-next-hedge` ran on the
-shared `cmux-linux` label. When that label's queue is long they wait behind every PR's Linux jobs: on run 47487073551
-both sat queued while the signer had already started, and `wake-nightly-next-tick` needs `early-nightly-webviews`,
-so the next nightly tick waited with them.
+Leo, 2026-12-05, on #74950: "why are you still labelling them as gcp. why are you even bothering with these labels. we have servers"
 
-They now take the nightly's own label (`cmux-gcp-nightly-x64`) on a first attempt of a push, schedule or plain
-dispatch, the rule `prepare-nightly-variant` and `resolve-nightly-cmux-tui-client` already use; a re-run and a loop
-retry keep `cmux-linux`. In the same run, `nightly App Store shelf` and `resolve-nightly-cmux-tui-client` started
-within seconds on that label.
+Every Linux job in `nightly.yml` now asks for `cmux-linux`: the owned Linux servers' pool label. Before, they named
+`cmux-gcp-nightly-x64` or `cmux-gcp-nightly-jit-x64` (once GCP pools, now served only by the owned servers under those
+names) or plain `cmux-linux`, with a first-attempt switch between the two.
+
+The nightly's priority comes from the scheduler, not a label: the owned elastic runners start a `nightly.yml` job
+ahead of other queued `cmux-linux` jobs by its workflow path (teamleaderleo/leo-workspace#19270). Before that rule,
+the webview check and the hedge placement of a nightly run waited about 45 minutes behind pull-request jobs on
+`cmux-linux`.
+
+Memory: `check-nightly-app-store-shelf` (note-52) used the GCP name for its 32 GiB floor. The owned runners size each
+job from its own measured runs across the fleet, so its earlier runs set its reserve.
