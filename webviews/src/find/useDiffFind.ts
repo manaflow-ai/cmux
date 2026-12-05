@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CodeViewHandle } from "@pierre/diffs/react";
 import type { DiffItem } from "../diff-stream";
 import { foldFind } from "./fold";
-import { IncrementalDiffFind, reanchorActiveMatch, type FindMatch } from "./model";
+import { reanchorActiveMatch, type FindMatch, IncrementalDiffFind } from "./model";
 import { installFindHighlightPainter, type FindHighlightPainter, type FindPaintSnapshot } from "./highlight";
 
 export type FindDispatch = React.Dispatch<
@@ -15,7 +15,7 @@ type UseDiffFindOptions = {
   open: boolean;
   query: string;
   dispatch: FindDispatch;
-  codeViewRef: React.MutableRefObject<CodeViewHandle<any> | null>;
+  codeViewRef: React.MutableRefObject<CodeViewHandle<any, any> | null>;
   viewerContainerRef: React.MutableRefObject<HTMLDivElement | null>;
   /**
    * Expands a collapsed file so a match inside it can be shown, like the
