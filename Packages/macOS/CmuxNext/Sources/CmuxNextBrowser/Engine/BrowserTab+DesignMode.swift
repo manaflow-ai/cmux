@@ -4,12 +4,15 @@ public import Foundation
 /// Design mode on a tab (plans/cmux-next/design-mode-DESIGN.md): classic's runtime in cmux's
 /// isolated world, its messages arriving as `.designMode` intents.
 extension BrowserTab {
-    /// Turns design mode on: readies the engine's message path, then installs and enables the
-    /// runtime. The page draws its own hover outline and badges from here on.
+    /// Turns design mode on: readies the engine's message path, gives the page world its probe for
+    /// React component names (``BrowserDesignModeScript/pageProbe``; a page that refuses it only
+    /// loses the names), then installs and enables the runtime. The page draws its own hover outline,
+    /// badges and dock from here on.
     /// - Throws: ``BrowserTabError`` when the tab is closed or the page refused the script.
     public func enableDesignMode(_ script: BrowserDesignModeScript = BrowserDesignModeScript()) async throws {
         let chromium = self is CEFTab
         if let tab = self as? CEFTab { try await tab.agentRelay.prepareDesignMode() }
+        _ = try? await evaluate(BrowserDesignModeScript.pageProbe, world: .page, gesture: .cmux)
         _ = try await evaluate(try script.enableScript(chromium: chromium), world: .isolated, gesture: .cmux)
     }
 
@@ -41,6 +44,15 @@ extension BrowserTab {
     /// a chat let go of its card.
     public func removeDesignModePick(_ selector: String) async {
         _ = try? await evaluate("globalThis.__cmuxDesignMode?.removeSelection(\(jsString(selector))); true",
+                                world: .isolated, gesture: .cmux)
+    }
+
+    /// Gives each pick's marker the agent chat's number for it (`selector: number`), so the page's
+    /// markers and the chat's annotations chip count alike.
+    public func setDesignModePinNumbers(_ numbers: [String: Int]) async {
+        // main-actor-ok: one number per pick on one page, bounded by the runtime (500).
+        let data = (try? JSONSerialization.data(withJSONObject: numbers, options: [.sortedKeys])) ?? Data("{}".utf8)
+        _ = try? await evaluate("globalThis.__cmuxDesignMode?.setPinNumbers(\(String(decoding: data, as: UTF8.self))); true",
                                 world: .isolated, gesture: .cmux)
     }
 

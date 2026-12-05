@@ -208,6 +208,32 @@ await requireBrowserLane("agent-pane-paste-anywhere.test.ts", async () => {
         await page.close();
       });
 
+      // Paste and Match Style (Lawrence 2026-12-03: "cmd shift v and cmd option shift V should both be
+      // paste as normal text"): either key with the keyboard on the transcript puts the copy's words in
+      // the prompt and nothing else, even where the engine hands the paste its HTML and picture too
+      // (WebKit does). Before, the key reached no field, so the paste went in as a list and a chip.
+      for (const chord of ["Meta+Shift+v", "Meta+Alt+Shift+v"])
+        test(`${chord} outside a field pastes the copy's words only: no list, no picture chip`, async () => {
+          const page = await chat(browsers.get(name)!);
+          await page.keyboard.press(chord);
+          expect(await inPrompt(page)).toBe(true);
+          expect(
+            await paste(page, { image: true, html: "<ul><li>one</li><li>two</li></ul>", plain: "- one\n- two" }),
+          ).toBe(true);
+          await page.waitForFunction((prompt) => document.querySelector(prompt)?.textContent?.includes("two"), PROMPT);
+          expect(await page.locator(`${PROMPT} li`).count()).toBe(0);
+          expect((await page.locator(PROMPT).innerText()).split("\n").filter(Boolean)).toEqual(["- one", "- two"]);
+          expect(await page.locator(".acpmux-attachments .acpmux-attachment").count()).toBe(0);
+          expect(await page.locator(`${PROMPT} [data-inline-attachment]`).count()).toBe(0);
+          // The next ordinary paste is the copy as it was again: a list.
+          await page.keyboard.press("Meta+a");
+          await page.keyboard.press("Backspace");
+          await paste(page, { html: "<ul><li>three</li><li>four</li></ul>", plain: "- three\n- four" });
+          await page.waitForFunction((prompt) => document.querySelector(prompt)?.textContent?.includes("four"), PROMPT);
+          expect(await page.locator(`${PROMPT} li`).count()).toBe(2);
+          await page.close();
+        });
+
       test("a paste into another text field stays in that field", async () => {
         const page = await chat(browsers.get(name)!);
         await page.evaluate(() => {

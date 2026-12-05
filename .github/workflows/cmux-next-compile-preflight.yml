@@ -159,7 +159,7 @@ jobs:
       # Not with publish false: nothing reads the consumer tree then (the live-base merge in the root is the build and
       # its source key), yet writing its ~69k files took 120-263 s on a VM runner guest's disk, and it was the step
       # running when 8 of 13 web bundle build jobs hit the 8 min timeout (2026-11-29 00-03Z, after the double
-      # build went in #66400). Leo: "stop waiting on ci to get these fucking things in".
+      # build went in #66400). Leo: "stop waiting on ci to get these things in".
       - name: The requested bundle source is the root checkout (a worktree, no second fetch)
         if: inputs.source_ref != '' && inputs.source_ref == github.sha && inputs.publish && steps.touched-early.outputs.web != 'false'
         env:

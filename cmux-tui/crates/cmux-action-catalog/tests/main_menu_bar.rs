@@ -78,7 +78,7 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "palette.newSimulatorPane", "home.switchView", "home.toggleChiefPet",
             "home.previousConversation", "home.nextConversation", "toggleBrowserDeveloperTools",
             "showBrowserJavaScriptConsole", "inspectBrowserElement", "toggleBrowserFocusMode",
-            "toggleBrowserDesignMode", "toggleReactGrab", "splitBrowserRight", "splitBrowserDown",
+            "toggleBrowserDesignMode", "splitBrowserRight", "splitBrowserDown",
             "palette.browserOpenDefault", "saveFilePreview", "browser.extensions.menu",
             "browser.extensions.manage", "browser.extensions.webStore",
             "browser.extensions.loadUnpacked", "agentPaneZoomIn", "agentPaneZoomOut",

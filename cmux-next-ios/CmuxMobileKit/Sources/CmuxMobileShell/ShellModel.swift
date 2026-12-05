@@ -91,8 +91,14 @@ final class ShellModel {
             updateShownMacs()
         }
     }
+    /// Which build of the workspace page is up: the page's identity (`WorkspacesScreen`), bumped
+    /// when code shows a workspace over a page (`navigate`'s `.workspaces` step), so that page is
+    /// built again in place.
+    var workspacePage = 0
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
+    /// The moves code makes (links, notifications, the launch restore), one step at a time (`navigate`).
+    @ObservationIgnored let navigator = ShellNavigator()
 
     var toast: CmuxMobileToast?
     var editingTeam: Team? { didSet { updateTerminalsCovered() } }
@@ -205,6 +211,13 @@ final class ShellModel {
         // `-cmux-mobile-mock-tab-fail <words>`: the next new tab is refused (a new tab's Try Again).
         mock.failNextTab = UserDefaults.standard.string(forKey: "cmux-mobile-mock-tab-fail")
         mockCreation = mock
+        // `CMUX_MOBILE_DEMO_MAC_CATALOG` (a real Mac's `_acpmux/harnesses` and `_acpmux/models`):
+        // mock chats and pickers offer that Mac's agents and models (MockMacCatalog).
+        if mockMode, let catalog = MockMacCatalog.catalog() { MockMacCatalog.install(catalog, on: mock) }
+        // `CMUX_MOBILE_MOCK_FORK_FAIL=<words>`: the next Fork Conversation is refused in those words.
+        // The environment, not a launch argument: the arguments' defaults domain parses a value as
+        // a property list, so an apostrophe in a refusal arrived as "cant\ copy\ it" (2026-12-05).
+        mock.failNextFork = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_FORK_FAIL"]
         // Mock mode, as the live coordinator does: a chat of a workspace still being created is
         // starting; once made, it is rebuilt as a new session, which then gets the task.
         if mockMode {
@@ -405,12 +418,9 @@ final class ShellModel {
     }
 
     /// Shows `workspace` in place of the one on screen (the Chats list's Open in New Workspace).
-    /// The destination keeps its screen state at the same place in the path, so the path is
-    /// emptied first and the workspace pushed on the next turn, as `openTerminal` does.
+    /// A page on screen is replaced in place and built again (`route(toWorkspace:)`).
     func show(workspace: Workspace) {
-        tab = .workspaces
-        workspacesPath = []
-        Task { @MainActor [weak self] in self?.workspacesPath = [workspace] }
+        route(toWorkspace: workspace)
     }
 
     /// New Agent Chat from Shortcuts, Siri or Spotlight (``AgentChatLauncher``): as the
@@ -460,14 +470,8 @@ final class ShellModel {
         }
         store.requestOpen(tabID: item.tabID, in: workspace.id)
         store.markSeen(workspace.id)
-        tab = .workspaces
-        if workspacesPath.last?.id == workspace.id {
-            // Its page is already up, on the tab it had: build it again on this tab.
-            workspacesPath = []
-            Task { @MainActor [weak self] in self?.workspacesPath = [workspace] }
-        } else {
-            workspacesPath = [workspace]
-        }
+        // A page already up (this one on the tab it had, or another) is built again with this one.
+        route(toWorkspace: workspace)
         if let live, store.teams.flatMap(\.macs).contains(where: { $0.id == workspace.macID && $0.isOnline }) {
             live.select(macID: workspace.macID)
         }
@@ -565,11 +569,28 @@ final class ShellModel {
             }
             // A tab Automatic put on the phone whose page can't load here shows its Mac's page.
             NativeBrowserTabs.shared.mirrorAvailable = { _ in StreamedBrowserDirectory.shared.isLive }
+            // A Mac's sign-in for a page that opens here (`site-data`), asked only after the person
+            // allowed it (the page's alert, or Always Allow for that Mac in Settings → Browser).
+            NativeBrowserTabs.shared.siteData = { macID, tab, url, trigger in
+                await StreamedBrowserDirectory.shared.siteData(macID: macID, tab: tab, url: url, trigger: trigger.rawValue)
+            }
+            NativeBrowserTabs.shared.macHandsSiteData = { [store] macID in
+                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.siteDataCapability) ?? false
+            }
+            NativeBrowserTabs.shared.macHasSiteDataSwitch = { [store] macID in
+                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.siteDataSwitchCapability) ?? false
+            }
+            NativeBrowserTabs.shared.macName = { [store] macID in
+                store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "the Mac")
+            }
         } else {
             StreamedBrowserDirectory.shared.opener = nil
             StreamedBrowserDirectory.shared.macOpener = nil
             StreamedBrowserDirectory.shared.browserTabsListed = nil
             NativeBrowserTabs.shared.readMacHTML = nil
+            NativeBrowserTabs.shared.siteData = nil
+            NativeBrowserTabs.shared.macHandsSiteData = { _ in false }
+            NativeBrowserTabs.shared.macHasSiteDataSwitch = { _ in false }
             ChiefComputer.shared.source = nil
             FeedRouting.shared.clearAllNotifications = nil
             FeedRouting.shared.markAllNotificationsRead = nil
@@ -630,6 +651,9 @@ final class ShellModel {
         if let index = workspacesPath.firstIndex(where: { $0.macID == macID }) {
             workspacesPath.removeSubrange(index...)
         }
+        // Its pages' web data on this iPhone (the sign-ins it handed over) and its choice go with it.
+        // task-owner: one removal per removed Mac; nothing waits on it
+        Task { await MacSignIns.shared.forget(macID: macID) }
     }
 
     /// Opens a tapped notification: Chief's reply on Home, an agent's event in
@@ -747,8 +771,7 @@ final class ShellModel {
             // The saved tab, never the Needs-you jump to a waiting agent
             // (that is for a user's tap, `WorkspacesList.openWorkspace`).
             if let tabID { store.requestOpen(tabID: tabID, in: workspaceID) }
-            tab = .workspaces
-            workspacesPath = [workspace]
+            route(toWorkspace: workspace)
             // Its tabs come from its Mac: link it, as a tap on the row does.
             if let live, store.teams.flatMap(\.macs).contains(where: { $0.id == workspace.macID && $0.isOnline }) {
                 live.select(macID: workspace.macID)
@@ -954,13 +977,11 @@ final class ShellModel {
     /// opens, ``ChiefSession/carryComposerText(_:focused:)``) with the keyboard up.
     private func openChiefComposer(with text: String) {
         ChiefSources.shared.mac.carryComposerText(text, focused: true)
-        tab = .home
-        homePath = NavigationPath(chiefConversation: nil)
+        navigate([.tab(.home), .home(NavigationPath(chiefConversation: nil))])
     }
 
     func openChiefCallSettings() {
-        tab = .settings
-        settingsPath = [.chiefCalls]
+        navigate([.tab(.settings), .settings([.chiefCalls])])
     }
 
     func invite(to team: Team) {

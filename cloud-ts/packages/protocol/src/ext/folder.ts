@@ -109,5 +109,10 @@ export type FolderPutRequest = { manifest: FolderManifest } | { projection: Fold
 
 // ---- control plane <-> machine (Ext bodies, ns "folder") ----
 export type MachineFolderRestoreRequest = { sessionId: string; manifest: FolderManifest };
-export type MachineFolderRestoreResponse = { cwd: string; ms: number };
+/** How a machine's kernel mounts a projected folder from its machine agent: 9p where it has it, else its NFSv4 client. */
+export type FolderTransport = "9p" | "nfs4";
+/** `transport`: a projected folder's, as the machine chose it at the mount. */
+export type MachineFolderRestoreResponse = { cwd: string; ms: number; transport?: FolderTransport };
+/** How a chat's folder came to its machine, said in the chat's events (`raw`, kind `FOLDER_NS`) once it is there. */
+export type FolderArrived = { mode: "copied" } | { mode: "projected"; transport: FolderTransport | null };
 export type MachineFolderProjectRequest = { sessionId: string; id: string; projection: FolderProjection };
