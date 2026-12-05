@@ -2919,8 +2919,9 @@ function shapeTurn(
         kind: NEXT_STEP,
         nextStep: { ask: nextStep! },
       };
-      // When the agent asked: the wrap-up call, or the reply that asked (`markLater`).
-      const asked = wrapUpCall?.row.at ?? cutOff?.reply.at ?? answer?.at;
+      // When the agent asked: the wrap-up call's start (its row's time is when the row's first item
+      // started, which can be before a message steered in), or the reply that asked (`markLater`).
+      const asked = wrapUpCall?.at ?? cutOff?.reply.at ?? answer?.at;
       if (asked !== undefined) askedAt.set(row, asked);
       return row;
     };
@@ -3969,6 +3970,7 @@ function shapeLiveTurn(
     kind: NEXT_STEP,
     nextStep: { ask: wrapUp.ask },
   };
+  askedAt.set(card, wrapUp.asked);
   // If the person steered in after the last reply, the card goes under that reply, above the steers,
   // as the ended turn draws it (`underAnswer` in shapedTurn) (Leo, 2026-11-22: "you need to simulate
   // tons of situations exemplified by various situations and steers coming in at various times").
@@ -4007,6 +4009,7 @@ function liveWrapUp(rows: readonly AcpmuxRow[]): LiveWrapUp | undefined {
     return {
       ask,
       at: row.at,
+      asked: tool.startedAt ?? row.at,
       version: callVersion(tool.id, row.version),
       drop,
     };
@@ -4017,6 +4020,8 @@ function liveWrapUp(rows: readonly AcpmuxRow[]): LiveWrapUp | undefined {
 type LiveWrapUp = {
   ask: NextStepAsk;
   at: number;
+  /// When the call started: its row's `at` is when the row's first item did (`markLater`).
+  asked: number;
   version: number;
   drop?: { id: string };
 };

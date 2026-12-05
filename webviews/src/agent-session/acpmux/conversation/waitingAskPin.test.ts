@@ -137,6 +137,34 @@ describe("a waiting question pins above the composer once any prompt follows it"
     });
   });
 
+  // An activity row's time is when its first item started: a message steered in after a Bash call
+  // and before the wrap-up call that joined the same row came before the question.
+  test("another agent's message steered in before the wrap-up call in the same activity row: not pinned", () => {
+    const p1 = line("p1", "user", { text: "Why does capture stop on lock?" });
+    const w1 = line("w1", "activity");
+    const m1 = { ...peer("m1", "Pushed abc123; CI is running."), steer: "landed" } as AcpmuxRow;
+    const call = (id: string, title: string, startedAt: number, inputSummary?: string) => ({
+      id,
+      kind: "tool",
+      tool: { id, title, kind: "other", status: "completed", startedAt, ...(inputSummary && { inputSummary }) },
+    });
+    const asking = {
+      ...w1,
+      items: [
+        call("w1-ls", "ls", w1.at),
+        call(
+          "w1-call",
+          "mcp__acpmux__wrap_up",
+          m1.at + 500,
+          JSON.stringify({ recap: "Read the lock path.", ask: QUESTION, actions: ["Yes", "No"] }),
+        ),
+      ],
+    } as unknown as AcpmuxRow;
+    const rows = [p1, asking, m1, line("a2", "assistant", { text: "Read the lock path." })];
+    expect(surfaces(rows, true)).toEqual({ hat: [], pinned: [] });
+    expect(surfaces([...rows, line("s1", "turnSummary", { status: "completed" })])).toEqual({ hat: [], pinned: [] });
+  });
+
   test("a hidden bookkeeping notice steered into the asking turn: still the last row, not pinned", () => {
     const rows = [
       line("p1", "user", { text: "Why does capture stop on lock?" }),

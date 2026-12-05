@@ -139,9 +139,12 @@ function askOf(args: Record<string, unknown>): NextStepAsk | undefined {
   };
 }
 
-/// The last wrap-up call among a turn's rows, read as its card, with the row that holds it: its time
-/// is when the agent asked (turns.ts `markLater`), which a card drawn under a later reply does not carry.
-export function lastWrapUpCall(rows: readonly AcpmuxRow[]): { ask: NextStepAsk; row: AcpmuxRow } | undefined {
+/// The last wrap-up call among a turn's rows, read as its card, with the row that holds it and when
+/// the call started (`at`): when the agent asked (turns.ts `markLater`), which neither a card drawn
+/// under a later reply nor the row (its first item's start) carries.
+export function lastWrapUpCall(
+  rows: readonly AcpmuxRow[],
+): { ask: NextStepAsk; row: AcpmuxRow; at: number } | undefined {
   for (let at = rows.length - 1; at >= 0; at -= 1) {
     const row = rows[at]!;
     if (row.kind !== "activity") continue;
@@ -150,7 +153,7 @@ export function lastWrapUpCall(rows: readonly AcpmuxRow[]): { ask: NextStepAsk; 
       const tool = items[index]!.tool;
       if (tool && (isWrapUp(tool) || execWrapUp(tool))) {
         const ask = wrapUpAsk(tool);
-        if (ask) return { ask, row };
+        if (ask) return { ask, row, at: tool.startedAt ?? row.at };
       }
     }
   }
