@@ -90,12 +90,16 @@ struct CloudMoveTests {
             _ = services.windows.reveal(workspaceID: selected)
             try await Self.waitUntil { controller.state.workspaceID == selected && controller.state.page == nil }
 
+            @MainActor func dump(_ tag: String) { print("DIAG73 \(tag) rows=\(rows()) onMachine=\(onMachine()) store=\(move.machine.daemon.store.workspaces.map { "\($0.id)|\($0.name)|\($0.kind)|tabs=\($0.screens.flatMap(\.panes).flatMap(\.tabs).count)" })") }
+            dump("before")
             if let error = await move.run() { Issue.record("cmux cloud move: \(error.code) \(error.message)") }
+            dump("afterRun")
             let moved = try await move.read()
             let tab = try #require(moved.machineTab, "no chat tab on the machine")
             let cloud = try #require(move.machine.daemon.store.workspaces.first { $0.screens.flatMap(\.panes).contains { $0.tabs.contains { $0.id == tab.id } } }).id
             // Placed once its pending placement resolved (it may wait for the selected row: `anchorWaitLimit`), not when its row first lists.
             try await Self.waitUntil { rows().contains(cloud) && PendingWorkspaceRows.shared.rows(in: controller.state.id).isEmpty && services.windows.pendingPlacements[cloud] == nil }
+            dump("final")
             #expect(onMachine().first == cloud && onMachine().count >= 2, "not at the top of its machine's section: \(rows()), cloud \(cloud)")
             #expect(rows().filter(mac.contains) == mac, "this Mac's rows moved: \(rows())")
         }
