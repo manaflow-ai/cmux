@@ -237,7 +237,10 @@ final class ChatScrollBench: NSObject {
         if name == "chat.seedMiss" { stats.seedMissKinds[detail, default: 0] += 1 }
         if name == "chat.seedMissRow", seedMissRows.count < 8 {
             let parts = detail.split(separator: "|").map(String.init)
-            let kind = parts.first.flatMap { port.list?.row($0) }.map { String(String(describing: $0.kind).prefix(700)) } ?? "?"
+            let kind = parts.first.flatMap { port.list?.row($0) }.map { kind -> String in
+                let text = String(describing: kind)
+                return String(text.prefix(160)) + " … " + String(text.suffix(260))
+            } ?? "?"
             seedMissRows.append(["row": parts.first ?? "", "seed": parts.dropFirst().first ?? "", "cell": parts.last ?? "", "kind": kind])
         }
         if name == "chat.resized", stats.seedMissKinds.count < 60 { stats.seedMissKinds["r " + detail, default: 0] += 1 }

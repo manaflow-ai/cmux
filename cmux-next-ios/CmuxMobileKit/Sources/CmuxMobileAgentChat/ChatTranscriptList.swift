@@ -384,7 +384,7 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
                 ChatPerfSignal.count("chat.seedMiss")
                 ChatPerfSignal.count("chat.seedMissPt", Double(off))
                 ChatPerfSignal.event("chat.seedMiss", String(item.id.prefix(2)))
-                ChatPerfSignal.event("chat.seedMissRow", "\(item.id)|\(heights[row])|\(preferred.size.height)")
+                ChatPerfSignal.event("chat.seedMissRow", "\(item.id)|\(heights[row])|\(preferred.size.height) inh=\(UIView.inheritedAnimationDuration)")
             }
         }
         measured[item.id, default: RowHeights()].record(Measured(revision: item.revision, fold: item.fold, width: width,
@@ -2186,7 +2186,11 @@ final class ChatRowLookup {
         let context = context
         let keepsState = row.keepsViewState
         let marked = id == findMarked
-        cell.contentConfiguration = UIHostingConfiguration {
+        // Never inside an animation the list is running (the follow's rise to a growing answer, a
+        // fold's spring): SwiftUI took it for the row's own change and animated the row's layout,
+        // so the cell measured on the way (a tool group still as tall as with its finished call's
+        // live line, 34 pt) and that was kept as the row's height.
+        let configuration = UIHostingConfiguration {
             ChatRowTop {
                 ChatRowView(row: row, context: context)
 
@@ -2199,6 +2203,7 @@ final class ChatRowLookup {
         }
         .margins(.horizontal, 20)
         .margins(.vertical, 0)
+        UIView.performWithoutAnimation { cell.contentConfiguration = configuration }
     }
 }
 
