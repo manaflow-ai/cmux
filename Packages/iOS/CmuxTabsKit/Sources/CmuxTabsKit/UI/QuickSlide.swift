@@ -390,6 +390,22 @@ struct QuickSlideContext {
     var screenRadius: CGFloat = 55
 }
 
+/// The quick slide's haptics: a tick for each entry the finger crosses, an impact on a jump, and
+/// the soft detent at the first tab, the last tab and New Tab. Zero-size and hidden from
+/// accessibility, so it never covers what is under the layer (`QuickSlideLayer`).
+private struct QuickSlideHaptics: View {
+    let state: QuickSlideState
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .sensoryFeedback(.selection, trigger: state.ticks)
+            .sensoryFeedback(.impact(weight: .medium), trigger: state.jumps)
+            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: state.detents)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The quick slide's own views over the page: the rail, the scrubber and its magnified preview,
 /// the drawer, the fling's counter; and its VoiceOver element (adjustable: swipe up or down to
 /// step a tab, actions for the first tab, the last tab and New Tab).
@@ -424,10 +440,12 @@ struct QuickSlideLayer: View {
             accessibilityControl
         }
         .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
-        .sensoryFeedback(.selection, trigger: state.ticks)
-        .sensoryFeedback(.impact(weight: .medium), trigger: state.jumps)
-        // The soft detent at the first tab, the last tab and New Tab.
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: state.detents)
+        // The haptics ride their own zero-size carrier, out of the accessibility tree. On this
+        // full-screen layer each `sensoryFeedback` made a full-screen, unlabeled accessibility
+        // element over the page that answered every accessibility hit test below the strip:
+        // VoiceOver could not reach the terminal's key row and composer, and XCUITest called
+        // them not hittable (#74240 follow-up).
+        .background(alignment: .topLeading) { QuickSlideHaptics(state: state) }
         .animation(theme.motion.resolve(.spring(response: 0.28, dampingFraction: 0.86)), value: state.phase)
         .onChange(of: state.phase) { old, new in
             if new == .landing { land() }
