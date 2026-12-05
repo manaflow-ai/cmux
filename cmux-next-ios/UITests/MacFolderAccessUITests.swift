@@ -143,8 +143,13 @@ final class MacFolderAccessUITests: XCTestCase {
             attach(settings, "14-settings-allow-all-\(suffix)")
             settings.terminate()
 
-            let app = launch(["-cmux-mobile-folders-full-disk"] + sizeArgs, look: look)
-            openBrowseFolders(app, look: suffix)
+            // At accessibility text sizes a long press on a bar button shows iOS's Large Content
+            // Viewer and lifts as a tap (a new agent workspace), not the menu: that pass opens Browse
+            // Folders… the way the demo does, through the same `browse` (the alert if the Mac's choice
+            // were Ask), so "no alert" is still checked.
+            let opens = size.isEmpty ? [] : ["-cmux-mobile-folders-open"]
+            let app = launch(["-cmux-mobile-folders-full-disk"] + opens + sizeArgs, look: look)
+            if size.isEmpty { openBrowseFolders(app, look: suffix) }
             let documents = element(app, "folders.row.Documents")
             XCTAssertTrue(documents.waitForExistence(timeout: 15), "\(suffix): no alert, and Documents opens with Full Disk Access\n\(app.debugDescription)")
             XCTAssertFalse(app.alerts.firstMatch.exists)
