@@ -680,7 +680,8 @@ private func setupDaemon(_ log: CommandLog? = nil) -> MockMacLink {
         data.split(separator: 0x0A).map { request -> Data in
             let object = try! JSONSerialization.jsonObject(with: Data(request)) as! [String: Any]
             let id = object["id"] as! String
-            let cmd = (object["cmd"] as? String ?? "")
+            // A resource request (`sidebar.get`) names its operation, not a command.
+            let cmd = (object["cmd"] as? String ?? object["operation"] as? String ?? "")
             log?.append("\(service):\(cmd)", nil)
             let line: String
             switch cmd {
@@ -704,7 +705,7 @@ private struct LinkOf: MacLinkDialer {
 @MainActor
 @Suite struct PreparedLinkTests {
     /// The setup batch goes out in the dial step; binding it later publishes the
-    /// list without sending anything more.
+    /// list without sending anything more when the phone has this Mac's rows to draw from.
     @Test func preparedDaemonBindsWithoutAnotherRequest() async throws {
         let log = CommandLog()
         let link = setupDaemon(log)
@@ -714,11 +715,29 @@ private struct LinkOf: MacLinkDialer {
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var trees: [DaemonTree] = []
         sync.onTree = { trees.append($0) }
-        await sync.bind(prepared, macID: "mac", owner: MockMacLink())
+        let cached = [Workspace(id: "k1", macID: "mac", title: "one", directory: "~", tabs: [],
+                                lastActivityAt: Date(timeIntervalSince1970: 1_700_000_000))]
+        await sync.bind(prepared, macID: "mac", cached: cached, owner: MockMacLink())
         #expect(trees.count == 1)
         #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
         #expect(sync.daemon != nil)
         #expect(log.count == 5)
+    }
+
+    /// A Mac seen for the first time (no cache, no list before) has nothing to draw its order from:
+    /// its first list waits for one more read, the Mac's sidebar document (#74233), and nothing else.
+    @Test func aFirstEverBindReadsOnlyTheSidebarDocumentMore() async throws {
+        let log = CommandLog()
+        let link = setupDaemon(log)
+        let prepared = await WorkspaceSync.prepare(try await link.openChannel(service: "daemon", args: [:]), deviceID: "d", deviceName: "iPhone")
+        _ = await prepared.replies.value
+        #expect(log.count == 5)
+        #expect(!log.contains("daemon:sidebar.get"))
+        let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
+        await sync.bind(prepared, macID: "mac", owner: MockMacLink())
+        #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
+        #expect(log.count == 6)
+        #expect(log.contains("daemon:sidebar.get"))
     }
 
     /// `prepare` runs once per dial, before the link is handed over, and its
