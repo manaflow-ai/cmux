@@ -132,6 +132,23 @@ elif [[ -n "$slot" ]]; then
   pooled=1
 fi
 [[ "$slot_count" =~ ^[1-9][0-9]?$ ]] || { echo "ios-live: bad IOS_LIVE_SLOTS_PER_HOST $slot_count" >&2; exit 1; }
+# The most slots this host's cores and RAM hold (RFD 0106: capacity from measured hardware, never a fixed count): one
+# slot per 4 cores and per 12 GiB, whichever is fewer, at least 1; host.own.conf's slots (whoever runs the host) wins.
+# A client's or host.conf's count above it is clamped: cmux10s and cmux11s (14 cores, 48 GiB) ran slots=6 from a take's
+# count, and six simulators with their test builds held their load average at 250-940 (2026-12-05).
+slot_cap() {
+  local own cores mem n
+  own="$(host_own slots)"
+  if [[ "$own" =~ ^[1-9][0-9]?$ ]]; then echo "$own"; return; fi
+  cores="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+  mem="$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+  n=$(( cores / 4 ))
+  if [[ "$mem" =~ ^[0-9]+$ ]] && (( mem > 0 )) && (( mem / 12884901888 < n )); then n=$(( mem / 12884901888 )); fi
+  (( n >= 1 )) || n=1
+  echo "$n"
+}
+slot_cap_n="$(slot_cap)"
+(( 10#$slot_count <= slot_cap_n )) || slot_count="$slot_cap_n"
 # The client always sends IOS_LIVE_MIN_FREE_GIB, so a caller's floor never carries over to the next caller; host.conf
 # (the last take's) is for the launchd supervisor, which has no client env. Base 10: "040" is 40, not octal 32.
 min_free="${IOS_LIVE_MIN_FREE_GIB:-$(host_conf min_free_gib)}"; min_free="${min_free:-40}"
