@@ -69,7 +69,7 @@ export const trayFoldHeadLook = defineExperiment({
   // Then only a mark and a number per kind (Leo, 2026-11-23: "just listing the # of each type of
   // ongoing thing would be better. symbol for subagents, potentially per harness, then whatever other
   // commands with their own symbols"; ""running" doesn't need text. it can usually just be. you can
-  // put symbols for state. and state can fucking only be relevant when you may need to
+  // put symbols for state. and state can only be relevant when you may need to
   // investigate/take action").
   // Then the tally's lone number read as too little, so the line says it in words while there is room
   // and gives them up step by step (Leo, 2026-11-23, on a hat that read the Claude mark and "2": "this 2

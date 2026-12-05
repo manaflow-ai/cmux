@@ -1207,7 +1207,7 @@ jobs:
         ${{ vars.X || 'ubuntu-24.04' }}
   h:
     # A placement script's label inputs become runs-on: a hosted ubuntu-24.04
-    # hid here until 2026-11-19 (Leo: "Fuck GitHub"). A fork's literal is the fork branch, not this.
+    # hid here until 2026-11-19 (Leo: "Forget GitHub"). A fork's literal is the fork branch, not this.
     env:
       SIDE_LABEL: ${{ github.event_name == 'push' && 'ubuntu-24.04' || vars.X }}
       FLEET_LINUX: ${{ github.event_name == 'push' && 'ubuntu-24.04' || vars.X }}

@@ -3,9 +3,11 @@ import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from ".
 import { useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { environmentForStart } from "../cloudEnvironmentChoice";
+import { cloudCatalogHost } from "../cloudV2Catalog";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
+import { settingsLink } from "../links";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
@@ -70,7 +72,7 @@ export function CloudOptionsMenu({
   const openSettings = (path: string) => {
     setOpen(false);
     const link = document.createElement("a");
-    link.href = `cmux://settings/${path}`;
+    link.href = settingsLink(path);
     link.click();
   };
 
@@ -79,7 +81,7 @@ export function CloudOptionsMenu({
     setMcpSettingsOpener(() => {
       setOpen(false);
       const link = document.createElement("a");
-      link.href = "cmux://settings/connections";
+      link.href = settingsLink("connections");
       link.click();
     });
     return () => setMcpSettingsOpener(undefined);
@@ -162,7 +164,10 @@ export function CloudOptionsMenu({
             <SnapshotSection
               {...section}
               team={value.team}
-              load={(team) => call("cloud.snapshot.list", team ? { team } : {})}
+              // The app's host unless Cloud v2 answers the list (cloudV2Catalog.ts); a caller's own `call` stays.
+              load={(team) =>
+                (call === postNative ? cloudCatalogHost : call)("cloud.snapshot.list", team ? { team } : {})
+              }
               onLoaded={setSnapshots}
               onOpenSetup={() => {
                 setOpen(false);
@@ -176,7 +181,7 @@ export function CloudOptionsMenu({
             className="acpmux-cloud-options-sub"
             data-value="cloudOptions.env"
             disabled={section.disabled}
-            onSelect={() => openSettings("cloud/cloudEnvironments")}
+            onSelect={() => openSettings("projects")}
           >
             <SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />
           </MenuItem>
