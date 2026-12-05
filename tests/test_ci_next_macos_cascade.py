@@ -1087,6 +1087,13 @@ class Rerun(unittest.TestCase):
         # With no idle mini the overflow is the free label, as on attempt 1.
         self.assertEqual(cascade.place(self.rerun(CASCADE_RUNS=runs), (), free, free).retry_runner, SMALL)
 
+    @staticmethod
+    def step_run(step: dict) -> str:
+        """The step's shell: its `run`, or the script it names (`bash -e scripts/ci/cmux-next-steps/X.sh`), inline."""
+        run = step["run"]
+        named = re.fullmatch(r"bash -e (scripts/ci/cmux-next-steps/\S+\.sh)\s*", run)
+        return (ROOT / named.group(1)).read_text(encoding="utf-8") if named else run
+
     def placement_job(self) -> dict:
         return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["macos-placement"]
 
@@ -1118,8 +1125,8 @@ class Rerun(unittest.TestCase):
     def test_the_rerun_writes_the_cascade_and_only_its_allocated_side_route(self):
         place = next(step for step in self.placement_job()["steps"] if step.get("id") == "place")
         call = "python3 scripts/ci/side_lane_placement.py\n"
-        self.assertEqual(place["run"].count(call), 1)
-        shell = place["run"].replace(call, ":\n")
+        self.assertEqual(self.step_run(place).count(call), 1)
+        shell = self.step_run(place).replace(call, ":\n")
         idle = {"name": "mini", "status": "online", "busy": False,
                 "labels": [{"name": label} for label in ("self-hosted", "glaeda-light-xcode-26.6", SIDE)]}
         for attempt, actor in (("2", BOT), ("1", "teamleaderleo")):
@@ -1176,7 +1183,7 @@ class Rerun(unittest.TestCase):
         """placement.main() on the bot's attempt 2, then the step's shell, as the runner runs them."""
         place = next(step for step in self.placement_job()["steps"] if step.get("id") == "place")
         call = "python3 scripts/ci/side_lane_placement.py\n"
-        shell = place["run"].replace(call, ":\n")
+        shell = self.step_run(place).replace(call, ":\n")
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "out"
             values = env(**{"ROUTE_TOKEN": "t", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
@@ -1299,7 +1306,7 @@ class Rerun(unittest.TestCase):
             for attempt, written in (("2", ""), ("1", "runner=x\ngui_runner=y\n")):
                 with self.subTest(attempt=attempt):
                     output.write_text("")
-                    subprocess.run(["bash", "-e", "-c", place["run"]], check=True, cwd=tmp, capture_output=True,
+                    subprocess.run(["bash", "-e", "-c", self.step_run(place)], check=True, cwd=tmp, capture_output=True,
                                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GITHUB_OUTPUT": str(output),
                                         "GITHUB_RUN_ATTEMPT": attempt, "SIDE_LABEL": SIDE})
                     self.assertEqual(output.read_text(), written)
@@ -1322,7 +1329,7 @@ class Rerun(unittest.TestCase):
                     (scripts / "side_lane_placement.py").write_text(
                         f"import os\nopen(os.environ['GITHUB_OUTPUT'], 'a').write({written!r})\n")
                     output.write_text("")
-                    subprocess.run(["bash", "-e", "-c", place["run"]], check=True, cwd=tmp, capture_output=True,
+                    subprocess.run(["bash", "-e", "-c", self.step_run(place)], check=True, cwd=tmp, capture_output=True,
                                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GITHUB_OUTPUT": str(output),
                                         "GITHUB_RUN_ATTEMPT": "1", "SIDE_LABEL": SIDE,
                                         "GUI_LAST_RESORT": evaluate(place["env"]["GUI_LAST_RESORT"],
