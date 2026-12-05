@@ -91,6 +91,10 @@ final class ShellModel {
             updateShownMacs()
         }
     }
+    /// Which build of the workspace page is up: the page's identity (`WorkspacesScreen`), bumped
+    /// by ``present(workspace:)`` when it shows a workspace over a page, so that page is built
+    /// again in place.
+    private(set) var workspacePage = 0
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
 
@@ -405,12 +409,24 @@ final class ShellModel {
     }
 
     /// Shows `workspace` in place of the one on screen (the Chats list's Open in New Workspace).
-    /// The destination keeps its screen state at the same place in the path, so the path is
-    /// emptied first and the workspace pushed on the next turn, as `openTerminal` does.
     func show(workspace: Workspace) {
+        present(workspace: workspace)
+    }
+
+    /// Shows `workspace`'s page on Workspaces, on the tab its open asked for (a link, a tapped
+    /// notification, a Feed event, Open in New Workspace, a new task): one change of the path.
+    /// A page that is up is replaced in place and built again (`workspacePage`): the destination
+    /// keeps its screen state at the same place in the path, so without a new identity the same
+    /// workspace stayed on its old tab and another one kept the old workspace's tabs.
+    ///
+    /// Never empty the path and push the page on the next turn: that push landed during the pop's
+    /// transition, and the stack kept an empty page under UIKit's Back while the path stayed
+    /// empty (t13 L1, 2026-12-05: a link from a terminal page left a black page that never filled
+    /// in; WorkspaceOverPageTests, LinkOverOpenWorkspaceUITests).
+    func present(workspace: Workspace) {
         tab = .workspaces
-        workspacesPath = []
-        Task { @MainActor [weak self] in self?.workspacesPath = [workspace] }
+        if !workspacesPath.isEmpty { workspacePage &+= 1 }
+        workspacesPath = [workspace]
     }
 
     /// New Agent Chat from Shortcuts, Siri or Spotlight (``AgentChatLauncher``): as the
@@ -460,14 +476,8 @@ final class ShellModel {
         }
         store.requestOpen(tabID: item.tabID, in: workspace.id)
         store.markSeen(workspace.id)
-        tab = .workspaces
-        if workspacesPath.last?.id == workspace.id {
-            // Its page is already up, on the tab it had: build it again on this tab.
-            workspacesPath = []
-            Task { @MainActor [weak self] in self?.workspacesPath = [workspace] }
-        } else {
-            workspacesPath = [workspace]
-        }
+        // Its page may be up already, on the tab it had: built again on this tab.
+        present(workspace: workspace)
         if let live, store.teams.flatMap(\.macs).contains(where: { $0.id == workspace.macID && $0.isOnline }) {
             live.select(macID: workspace.macID)
         }
