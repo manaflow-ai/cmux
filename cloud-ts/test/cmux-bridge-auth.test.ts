@@ -239,3 +239,18 @@ test("a chat's terminal wipes the tab before the machine's first output, and onl
   expect(termWipes({ thread: "th_1" }, true)).toBe(false);
   expect(TERM_WIPE).toBe("\x1b[H\x1b[2J\x1b[3J"); // home, screen, scrollback
 });
+
+test("the move commands sign in as the bridge does: by the account's token command when no token is set", async () => {
+  const { moveClient } = await import("../apps/cmux-bridge/src/cli-moves");
+  const seen: Array<string | null> = [];
+  const server = Bun.serve({ port: 0, fetch: (req) => (seen.push(req.headers.get("authorization")), Response.json({ ok: true })) });
+  try {
+    const url = `http://127.0.0.1:${server.port}`;
+    const command = JSON.stringify(["sh", "-c", `printf '{"token":"minted-by-command"}'`]);
+    await moveClient({ CMUX_CLOUD_V2_URL: url, CMUX_CLOUD_V2_TOKEN_COMMAND: command }).call("GET", "/v1/machines");
+    await moveClient({ CMUX_CLOUD_V2_URL: url, CMUX_CLOUD_V2_TOKEN: "fixed", CMUX_CLOUD_V2_TOKEN_COMMAND: command }).call("GET", "/v1/machines");
+    expect(seen).toEqual(["Bearer minted-by-command", "Bearer fixed"]);
+  } finally {
+    server.stop(true);
+  }
+});

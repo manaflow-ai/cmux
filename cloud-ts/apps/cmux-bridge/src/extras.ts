@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
+import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
 import { setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
@@ -73,6 +74,8 @@ export type BridgeHost = {
   busy(s: ExtSession): boolean;
   /** Make the chat show `thread`, and draw the thread's log after `from` as its history. */
   bind(s: ExtSession, thread: ThreadInfo, from: number): Promise<void>;
+  /** The person's model login for a chat (`key`: the chat whose connection is asked for), as a start sends it. */
+  login?(key: string, agent: AgentKind, model?: string): Promise<ModelCredentials | undefined>;
 };
 
 type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
@@ -115,6 +118,7 @@ export class Extras {
       hostId: hostIdOf(env),
       home: env.CMUX_CLOUD_V2_HARNESS_HOME || undefined,
       size: host.size,
+      ...(host.login ? { login: (key: string, agent: AgentKind, model?: string) => host.login!(key, agent, model) } : {}),
       log: host.log,
     };
     this.auto = new AutoCloud(this.deps, { lockPath: paths.lock, renewMs: Number(env.CMUX_CLOUD_V2_AUTO_RENEW_MS) || undefined });
