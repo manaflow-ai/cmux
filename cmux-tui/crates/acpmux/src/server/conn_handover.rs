@@ -416,7 +416,7 @@ mod tests {
             assert!(watched.movable.settled());
             if moves {
                 let mut seen = 0;
-                let sent = hand(parked, |_| {
+                let sent = hand(parked, |_, _| {
                     seen += 1;
                     Ok(())
                 })
