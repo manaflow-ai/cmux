@@ -46,12 +46,14 @@ struct CloudTool {
 
     /// Makes the terminal on the machine as a tab of `pane`, or with `split` as the one tab of a new pane on that side of
     /// it (one daemon commit, `remote-terminal-tab-split-v1`; `before`: left or top). Unless `keepFocus` it takes the focus
-    /// once made, as a local terminal does. `placed` runs with the tab once made (a slot, a move into place); `committing`
-    /// as ``RemoteTerminalService/openTerminal(on:in:home:cwd:splitting:before:name:command:ratio:keepFocus:typing:placed:committing:finished:)``
+    /// once made, as a local terminal does. `placed` runs with the tab once made (a slot, or with `placementOwner` a move
+    /// into place that focuses it there, so it is not selected in `pane` first); `committing`
+    /// as ``RemoteTerminalService/openTerminal(on:in:home:cwd:splitting:before:name:command:ratio:keepFocus:typing:placed:placementOwner:committing:finished:)``
     /// takes it; `finished` with it, or nil on a failure. True once handled: a refusal (the machine is not connected) says why.
     @MainActor @discardableResult
     func openTerminal(in pane: PaneModel, split: SplitDirection? = nil, before: Bool = false, typing: String? = nil, keepFocus: Bool = false,
-                      placed: (@MainActor (SurfaceID) -> Void)? = nil, committing: (@MainActor () -> (@MainActor (Bool) -> Void))? = nil,
+                      placed: (@MainActor (SurfaceID) -> Void)? = nil, placementOwner: Bool = false,
+                      committing: (@MainActor () -> (@MainActor (Bool) -> Void))? = nil,
                       finished: (@MainActor (SurfaceID?) -> Void)? = nil, services: AppServices) -> Bool {
         if let v2 = openOnV2Page(.terminal, typing: typing, split: split, services: services) { return v2 }
         if let override = services.agentTabs.frontedChats.placedToolOverride {
@@ -63,7 +65,7 @@ struct CloudTool {
         }
         if let failure = services.remoteTerminals.openTerminal(on: session.daemon, in: pane, home: services.daemon(for: pane), cwd: folder,
                                                                splitting: split, before: before, keepFocus: keepFocus, typing: typing,
-                                                               placed: placed, committing: committing, finished: finished) {
+                                                               placed: placed, placementOwner: placementOwner, committing: committing, finished: finished) {
             services.registry.refuse(failure: failure)
         }
         return true

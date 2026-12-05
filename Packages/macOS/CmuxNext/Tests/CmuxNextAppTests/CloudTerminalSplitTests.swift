@@ -30,4 +30,17 @@ struct CloudTerminalSplitTests {
         let b = try #require(RemoteTerminalService.atomicSplit(.right, before: false, ratio: nil, keepFocus: false, served: true))
         #expect(a.paneID != b.paneID)
     }
+
+    /// A person's Cloud terminal takes the focus where it is made, as a local one does (Cmd-D, Ctrl-` as a tab).
+    @Test func aPersonsTerminalTakesTheFocusWhereItIsMade() {
+        #expect(RemoteTerminalService.focusesHere(keepFocus: false, placementOwner: false))
+    }
+
+    /// A Cloud terminal whose `placed` moves it (Ctrl-` from the chat dock into a new right column, the chat header's
+    /// Terminal beside the chat, a tab beside Home's dock) is focused where it lands, by that move: selecting it in the
+    /// pane it was made in first drew it there, then moved it, the two steps this fix removes (a local tab's selectHere).
+    @Test func aTerminalItsPlacementMovesIsNotSelectedWhereItIsMade() {
+        #expect(!RemoteTerminalService.focusesHere(keepFocus: false, placementOwner: true))
+        #expect(!RemoteTerminalService.focusesHere(keepFocus: true, placementOwner: false), "open-remote --no-focus")
+    }
 }
