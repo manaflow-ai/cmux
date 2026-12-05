@@ -203,5 +203,19 @@ class Axe(unittest.TestCase):
         self.assertIn('launchctl bootstrap "$domain" "$plist" 2>/dev/null && { loaded=1; break; }', body)
 
 
+
+class SupervisePair(unittest.TestCase):
+    """host.sh supervise_one: a pair's phone is relaunched only while its hold has pair.json, checked again right
+    before the launch (cmux13s-mac-mini pair 1, 2026-12-05: a phone launched under a hold that had just stopped it
+    paired before the hold asked, so the hold said NOT paired and started again, over and over)."""
+
+    def test_the_launch_is_skipped_once_the_hold_moved_pair_json_aside(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("supervise_one() {"):]
+        body = body[:body.index("\n}\n")]
+        guard = body.index('[[ -z "$pair" || -f "$root/pair.json" ]] || return 0')
+        self.assertLess(body.index("! app_running; then"), guard)
+        self.assertLess(guard, body.index('bash "$self" _launch'))
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

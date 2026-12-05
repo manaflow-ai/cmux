@@ -1169,6 +1169,10 @@ supervise_one() {
     recover_device || result="device did not boot"
   fi
   if [[ "$result" == ok ]] && ! app_running; then
+    # A pair's hold owns its phone's first launch: a hold that started after supervise_all saw pair.json has moved
+    # it aside and stopped the phone (cmux_next_pair_e2e.py quiet_phone), and a launch now pairs the phone before the
+    # hold asks, so the hold never sees it pair and starts again (cmux13s-mac-mini pair 1, 2026-12-05).
+    [[ -z "$pair" || -f "$root/pair.json" ]] || return 0
     cause="${cause:+$cause; }app not running"
     if ! bounded 120 bash "$self" _launch >"$root/logs/supervise-launch.log" 2>&1; then
       # Booted but no launch: a wedged device. Shut it down, boot, try once more.

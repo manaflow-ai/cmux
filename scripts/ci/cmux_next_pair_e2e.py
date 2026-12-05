@@ -775,12 +775,12 @@ def main():
             os.unlink(sock)  # this run's own tag
         plist = plistlib.load(open(os.path.join(a.mac_app, "Contents/Info.plist"), "rb"))
         exe = os.path.join(a.mac_app, "Contents/MacOS", plist["CFBundleExecutable"])
+        quiet_phone(simctl, a.udid, a.bundle_id)
         if "refresh_token" in account:
             store = mac_token_store(a.mac_app, mac_bundle, exe, env, account["project"],
                                     pwd.getpwuid(os.getuid()).pw_dir)
             write_mac_session(store, account["refresh_token"])
             note("- account: the step's agent session (cmux-ci run --sign-in agent), on the Mac and the phone")
-        quiet_phone(simctl, a.udid, a.bundle_id)
         app_out = Stream([exe], os.path.join(a.out, "mac-app.log"), env=env)
         app = app_out.proc
         streams.append(app_out)
@@ -1574,8 +1574,9 @@ OPEN_LIVE_CHAT = re.compile(r"open-live chat (\S+) running (true|false)")
 
 def quiet_phone(simctl, udid, bundle_id, run=subprocess.run):
     """Stop the phone's app before the Mac app starts. A pair's hold (--hold) starts again with the phone
-    still running from the hold before (the ios-live supervisor keeps a pair's phone up between holds), and
-    that phone reconnects to the new Mac app, whose machine id is the same, while this run waits for the
+    still running from the hold before (this run's teardown never stops it, and the not-paired branch below
+    launches it and leaves it up; the ios-live supervisor relaunches a pair's phone only while pair.json is
+    there, and the hold moves that aside first), and that phone reconnects to the new Mac app, whose machine id is the same, while this run waits for the
     Mac's device id: it pairs before this run launches it and before `asked_from`, so the PAIRED line is
     never seen, the run says NOT paired and launchd starts the hold again, over and over (cmux13s-mac-mini
     pair 1, base 43b33970, 2026-12-05; terminating the phone by hand between holds let it pair). A run with
@@ -1590,7 +1591,8 @@ def phone_dial_evidence(path, mac_id):
     passed `url`, a name from the pairing-code flow this run no longer has, so a run that did not pair
     died here with NameError instead of saying why (cmux13s-mac-mini/1 hold, 2026-12-05)."""
     try:
-        text = open(path, errors="replace").read()
+        with open(path, errors="replace") as f:
+            text = f.read()
     except OSError:
         return "no phone log"
     loaded = re.findall(r"timing \w+ macs_loaded \+\d+ms \(\d+ms\) (\d+)", text)

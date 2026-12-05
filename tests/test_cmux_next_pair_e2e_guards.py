@@ -242,12 +242,18 @@ class PairHoldRepairTests(unittest.TestCase):
                                    "dev.cmux.mobile.livepair-h-1"], {"capture_output": True})])
 
     def test_the_phone_is_quiet_before_the_mac_app_starts(self):
-        main = inspect.getsource(PAIR.main)
-        quiet = main.find("quiet_phone(simctl, a.udid, a.bundle_id)")
-        mac_start = main.find('app_out = Stream([exe], os.path.join(a.out, "mac-app.log"), env=env)')
-        self.assertGreater(quiet, 0, "main() must stop the phone's app before the Mac app starts")
-        self.assertGreater(mac_start, 0, "the Mac app's launch moved: update this guard")
-        self.assertLess(quiet, mac_start, "a phone left running reconnects to the new Mac app before the run launches it")
+        lines = inspect.getsource(PAIR.main).splitlines()
+        quiet = [i for i, line in enumerate(lines) if line.strip() == "quiet_phone(simctl, a.udid, a.bundle_id)"]
+        start = [i for i, line in enumerate(lines)
+                 if line.strip() == 'app_out = Stream([exe], os.path.join(a.out, "mac-app.log"), env=env)']
+        token = [i for i, line in enumerate(lines) if "store = mac_token_store(" in line]
+        self.assertEqual(len(quiet), 1, "main() must stop the phone's app once, before the Mac app starts")
+        self.assertEqual(len(start), 1, "the Mac app's launch moved: update this guard")
+        self.assertLess(quiet[0], start[0], "a phone left running reconnects to the new Mac app before the run launches it")
+        self.assertLess(quiet[0], min(token or [start[0]]), "the phone is stopped before the Mac's own CLI runs too")
+        indent = lambda line: len(line) - len(line.lstrip())
+        self.assertEqual(indent(lines[quiet[0]]), indent(lines[start[0]]),
+                         "the phone is stopped on every run, not only inside a branch")
 
     def test_not_paired_evidence_names_the_focused_mac(self):
         with tempfile.TemporaryDirectory() as root:
@@ -259,21 +265,23 @@ class PairHoldRepairTests(unittest.TestCase):
             self.assertIn("the Mac ?...", PAIR.phone_dial_evidence(str(log), None))
             self.assertEqual(PAIR.phone_dial_evidence(str(Path(root, "none.log")), "c440bbde"), "no phone log")
 
-    def test_main_reads_no_undefined_name(self):
-        """Every global name main() and its inner functions read is defined (the `url` NameError's class)."""
+    def test_no_function_reads_an_undefined_name(self):
+        """Every global name a top-level function (main, hold_pair, the legs) and its inner functions read is
+        defined: the `url` NameError's class. A local unbound on some path is out of its reach."""
         table = symtable.symtable(PAIR_E2E.read_text(), str(PAIR_E2E), "exec")
         known = set(vars(PAIR)) | set(dir(builtins))
         missing = []
 
-        def walk(t):
-            missing.extend(f"{t.get_name()}: {s.get_name()}" for s in t.get_symbols()
+        def walk(t, top):
+            missing.extend(f"{top}: {s.get_name()}" for s in t.get_symbols()
                            if s.is_referenced() and s.is_global() and s.get_name() not in known)
             for child in t.get_children():
-                walk(child)
+                walk(child, top)
 
-        for child in table.get_children():
-            if child.get_name() == "main":
-                walk(child)
+        functions = [child for child in table.get_children() if child.get_type() == "function"]
+        self.assertIn("main", [f.get_name() for f in functions])
+        for child in functions:
+            walk(child, child.get_name())
         self.assertEqual(missing, [])
 
 
