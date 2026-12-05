@@ -258,6 +258,13 @@ final class ShellModel {
             mock.failNext = "Agent chats start in a folder that's open on the Mac. Open a workspace there first (New Workspace › Open Folder…), then start the chat."
             mock.failNextForPerson = true
         }
+        // `-cmux-mobile-lose-next-create`: the next workspace's link drops before the Mac answers
+        // and doesn't come back in time, as a live keyed create ends (its toast offers Retry);
+        // `-cmux-mobile-busy-next-create`: the Mac was busy; `-cmux-mobile-unreachable-next-create`:
+        // no link to the Mac came in the creation's wait.
+        if CommandLine.arguments.contains("-cmux-mobile-lose-next-create") { mock.failNextKind = .lostConnection }
+        if CommandLine.arguments.contains("-cmux-mobile-busy-next-create") { mock.failNextKind = .macBusy }
+        if CommandLine.arguments.contains("-cmux-mobile-unreachable-next-create") { mock.failNextKind = .notConnected }
         // `-cmux-mobile-task-delivery not-sent|uncertain|refused`: the next task doesn't reach its agent.
         switch UserDefaults.standard.string(forKey: "cmux-mobile-task-delivery") {
         case "not-sent": mock.taskFailure = .notSent("Not connected to the Mac")
@@ -676,15 +683,28 @@ final class ShellModel {
             workspacesPath.removeSubrange(index...)
         }
         let mac = store.teams.flatMap(\.macs).first { $0.id == placeholder.macID }?.name ?? "the Mac"
-        let text = switch creator.refusedTaskPlace(placeholder.id) {
-        case .composer: "Couldn't start the task on \(mac). It's back in New Task."
-        case .drafts: "Couldn't start the task on \(mac). It's saved in Drafts."
-        case .mayHaveStarted: "The task may have started on \(mac). Check its workspaces before starting it again."
-        case nil: "Couldn't create a workspace on \(mac)"
-        }
-        toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: text)
+        // Why, in plain words (WorkspaceCreationNotice), and Retry when a second try can work
+        // and can't make a second workspace.
+        let notice = creator.failureNotice(placeholder.id, macName: mac)
+            ?? WorkspaceCreationNotice(title: WorkspaceCreationNotice.failedTitle(mac: mac))
+        // retry-prompt-ok: the create already sent itself again for up to a minute; a Retry makes a workspace and
+        // starts a chat on the Mac, which the person may no longer want, so it is theirs to choose.
+        let retry = notice.offersRetry ? CmuxMobileToast.Action(String(localized: "Retry")) { [weak self] in
+            self?.retryWorkspaceCreation(placeholder.id)
+        } : nil
+        toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: notice.title, detail: notice.detail, action: retry)
         theme.haptics.error()
         shellLog.error("new workspace on \(mac, privacy: .public) refused: \(message, privacy: .public)")
+    }
+
+    /// Retry from a failed new workspace's toast: the same creation again (its keys too, so the
+    /// Mac answers with the workspace a first try made), its row back and opened.
+    private func retryWorkspaceCreation(_ placeholderID: String) {
+        guard let placeholder = creator.retry(placeholderID) else {
+            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: WorkspaceCreationNotice.retryUnavailable)
+            return
+        }
+        show(workspace: placeholder)
     }
 
     /// New Task's workspace stands but its task didn't get to the agent. Never sent: the task,
