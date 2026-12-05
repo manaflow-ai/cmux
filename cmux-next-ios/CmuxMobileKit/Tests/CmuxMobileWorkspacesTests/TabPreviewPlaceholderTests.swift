@@ -85,6 +85,11 @@ import UIKit
         static func same(_ a: Pixels, _ b: Pixels) -> Bool { a.width == b.width && a.height == b.height && a.bytes == b.bytes }
     }
 
+    /// The picture beside the result, for a reader to see what was checked.
+    static func attach(_ image: UIImage, named name: String) {
+        if let png = image.pngData() { Attachment.record(Array(png), named: name) }
+    }
+
     /// A workspace of every kind of tab (an agent chat at work, a terminal, a web page, a simulator),
     /// its working chat the one above.
     static func everyKind() -> (source: WorkspaceTabsSource, tabs: [TabsKitTab]) {
@@ -106,7 +111,8 @@ import UIKit
     }
 
     /// Every kind of tab's preview, drawn as the dock draws its stills (and a dragged card is drawn),
-    /// light and dark: no placeholder anywhere, and each draws its page.
+    /// light and dark: no placeholder anywhere, and each draws its page (a simulator tab with no
+    /// stream drew its dark glyph on the still's black ground in light mode: nothing to see).
     @Test(arguments: ["light", "dark"])
     func everyTabKindsPreviewDrawsNoPlaceholder(_ appearance: String) throws {
         let (source, tabs) = Self.everyKind()
@@ -117,6 +123,7 @@ import UIKit
                 .environment(\.colorScheme, appearance == "dark" ? .dark : .light)
             let image = try #require(TabsKitStill.image(card, layout: Self.page, output: CGSize(width: 190, height: 413), scale: 2, style: style),
                                      "\(tab.id) is drawn")
+            Self.attach(image, named: "preview-\(appearance)-\(tab.id).png")
             let pixels = try Pixels(image)
             #expect(pixels.placeholder == 0, "\(appearance) \(tab.id): no placeholder, \(pixels.placeholder) yellow pixels")
             #expect(pixels.drawn > 60, "\(appearance) \(tab.id): its page is drawn, \(pixels.drawn) pixels")
@@ -132,7 +139,9 @@ import UIKit
         let key = AgentCardRasterKey.current(feed, colorScheme: appearance == "dark" ? .dark : .light, page: Self.page,
                                              visibleHeight: Self.page.height, topInset: 70, bottomInset: 110, scale: 2)
         try #require(key.isDrawable)
-        let pixels = try Pixels(try #require(AgentCardRasterizer.render(feed, key)))
+        let picture = try #require(AgentCardRasterizer.render(feed, key))
+        Self.attach(picture, named: "card-picture-\(appearance)-working-chat.png")
+        let pixels = try Pixels(picture)
         #expect(pixels.placeholder == 0, "\(appearance): no placeholder, \(pixels.placeholder) yellow pixels")
         #expect(pixels.drawn > 2000, "\(appearance): the chat is drawn, \(pixels.drawn) pixels")
     }
