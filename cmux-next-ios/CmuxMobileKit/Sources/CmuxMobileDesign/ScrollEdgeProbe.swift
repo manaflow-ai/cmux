@@ -14,32 +14,43 @@ import UIKit
 ///   "EdgeEffect"), with its frame and alpha;
 /// - `bar`: each navigation bar or toolbar on screen.
 ///
-/// Increment (VoiceOver's swipe up, `XCUIElement.increment()`) hides every top edge effect on screen;
-/// decrement shows them again.
+/// A tap on it hides every top edge effect on screen; the next tap shows them again.
 public final class ScrollEdgeProbe: UIView {
     public static let enabled = CommandLine.arguments.contains("-cmux-edge-probe")
 
     static func install(in window: UIWindow?) {
         guard enabled, let window, !window.subviews.contains(where: { $0 is ScrollEdgeProbe }) else { return }
-        let probe = ScrollEdgeProbe(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        // At the window's leading edge, halfway down: a tap here reaches the probe, not a page.
+        let probe = ScrollEdgeProbe(frame: CGRect(x: 0, y: window.bounds.midY, width: 2, height: 2))
+        probe.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin]
         probe.isAccessibilityElement = true
         probe.accessibilityIdentifier = "edge.probe"
         probe.accessibilityLabel = "Edge probe"
-        // Adjustable: a UI test's increment hides every top edge effect on screen and decrement shows
-        // them again, so a frame without the edge is taken at the same scroll place.
-        probe.accessibilityTraits = .adjustable
-        probe.isUserInteractionEnabled = false
+        probe.accessibilityTraits = .button
+        probe.addGestureRecognizer(UITapGestureRecognizer(target: probe, action: #selector(toggle)))
         window.addSubview(probe)
     }
 
     override public var accessibilityValue: String? {
-        get { window.map(Self.report) ?? "" }
+        get {
+            // Over a sheet presented since (its container is a later subview of the window), so a tap
+            // still reaches the probe and not the sheet's dimming view.
+            superview?.bringSubviewToFront(self)
+            return window.map { "edges=\(Self.hidden.count > 0 ? "hidden" : "shown")\n" + Self.report($0) } ?? ""
+        }
         set {}
     }
 
     private static let hidden = NSHashTable<UIScrollView>.weakObjects()
 
-    override public func accessibilityIncrement() {
+    /// A tap hides every top edge effect on screen; the next shows them again. A UI test takes a
+    /// frame without the edge at the same scroll place this way.
+    @objc private func toggle() {
+        guard Self.hidden.count == 0 else {
+            for scroll in Self.hidden.allObjects { scroll.topEdgeEffect.isHidden = false }
+            Self.hidden.removeAllObjects()
+            return
+        }
         guard let window else { return }
         func walk(_ view: UIView) {
             if let scroll = view as? UIScrollView, !scroll.topEdgeEffect.isHidden {
@@ -49,11 +60,6 @@ public final class ScrollEdgeProbe: UIView {
             view.subviews.forEach(walk)
         }
         walk(window)
-    }
-
-    override public func accessibilityDecrement() {
-        for scroll in Self.hidden.allObjects { scroll.topEdgeEffect.isHidden = false }
-        Self.hidden.removeAllObjects()
     }
 
     static func report(_ window: UIWindow) -> String {

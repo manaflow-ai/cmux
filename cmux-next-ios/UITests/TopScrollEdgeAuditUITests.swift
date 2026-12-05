@@ -90,7 +90,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
     // MARK: One screen's record
 
     /// Its frame as opened, then three places mid-content 40 pt apart. At each, a frame with the
-    /// screen's top edge effects and one without (the probe hides them, and shows them again), each
+    /// screen's top edge effects and one without (a tap on the probe hides them, the next shows them), each
     /// with the edge probe's report and the bar's bottom. `towardTop`: the screen opens at its end (a
     /// chat), so the drags pull the content down toward its top.
     @MainActor
@@ -105,10 +105,11 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
             let shown = save(app, "\(name)-\(k)-mid")
             let probe = app.descendants(matching: .any)["edge.probe"]
             guard probe.exists else { continue }
-            probe.increment()
+            _ = probe.value
+            probe.tap()
             pause(0.8)
             let hidden = save(app, "\(name)-\(k)-hidden", probe: false)
-            probe.decrement()
+            probe.tap()
             pause(0.8)
             pairs.append((shown, hidden))
         }
