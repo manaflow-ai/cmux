@@ -50,6 +50,8 @@ public struct TabStripMetrics: Equatable, Sendable {
     public var closeColors = ThemeFlourishes.TabClose()
     /// How a busy tab with unread output draws; nil follows `TabTunables.busyUnreadMark`.
     public var busyUnreadMark: TabBusyUnreadMark?
+    /// How a tab's color draws (a playground row's style); nil follows `ColorStyle.tunable`.
+    public var colorStyle: ColorStyle?
     /// Where a titled tab's trailing status mark sits; nil follows `TabTunables.statusMarkPlacement`.
     public var statusMarkPlacement: TabStatusMarkPlacement?
     /// What gives way when a titled tab's trailing marks leave its title fewer than `titleMinCharacters` (Leo

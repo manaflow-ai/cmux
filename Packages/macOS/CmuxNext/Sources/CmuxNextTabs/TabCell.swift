@@ -161,6 +161,8 @@ final class TabCell {
     let iconLayer = CALayer()
     let titleLayer = ChromeTextLayer()
     let separatorLayer = TabCell.makeSeparatorLayer()
+    /// A Debug color style's mark for a tab with a color (`TabCell+ColorMark`): made on first need, removed when unused.
+    var colorMark: (layer: CAGradientLayer, kind: TabColorMark)?
     /// Fades the clipped title and runs its hover marquee (one mask layer,
     /// present only while the title is clipped).
     private(set) lazy var titleFade = TitleFade(textLayer: titleLayer, gate: Motion.tabs)
@@ -407,7 +409,9 @@ final class TabCell {
             }
             spinnerLayer?.colors = spinnerColors
             statusGlyphLayer?.colors = indicatorColors
-            iconLayer.contents = iconImage(tint: item.tint?.markColor ?? AgentIdentityTone.rgb(item.agentTone, tokens: themeScope.tokens)?.nsColor ?? text)
+            let tint = tintsIcon ? item.tint.map { $0.styleColor(colorStyle.palette) } : nil
+            iconLayer.contents = iconImage(tint: tint ?? AgentIdentityTone.rgb(item.agentTone, tokens: themeScope.tokens)?.nsColor ?? text)
+            applyColorMark()
             applySeparatorColor()
         }
         applyCloseColors()
@@ -555,6 +559,8 @@ final class TabCell {
         iconLayer.bounds = CGRect(origin: .zero, size: iconFrame.size)
         iconLayer.position = CGPoint(x: iconFrame.midX, y: iconFrame.midY)
         layoutHibernationRing(iconFrame: iconFrame, visible: showsIconArt)
+        // `bounds` is the pill before a folder tab's foot: a mark stays on the tab, never down in the card.
+        layoutColorMark(pill: bounds, iconFrame: iconFrame, showsIcon: showsIconArt)
         // A hover that gives an untitled tab's slot to the x fades the icon and its marks with the x (and back).
         let fadesStatus = animatesCloseChange && !onPath && m.hoverCloseSwap != .instant
         setStatusMark(iconLayer, shown: showsIconArt, was: iconLayer.opacity, animated: fadesStatus, landsShown: true)

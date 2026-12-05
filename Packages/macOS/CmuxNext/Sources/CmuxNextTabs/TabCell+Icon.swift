@@ -13,7 +13,7 @@ extension TabCell {
                     ?? TabSymbolCache.shared.image(named: "pin.fill", tint: tint, pointSize: Metrics.smallIconSize, size: metrics.iconSize, scale: scale)
             }
             // A colored tab with no icon shows its color as a dot.
-            guard item.tint != nil else { return nil }
+            guard item.tint != nil, tintsIcon else { return nil }
             return TabSymbolCache.shared.image(named: "circle.fill", tint: tint, pointSize: Metrics.smallIconSize * 0.6,
                                                size: metrics.iconSize, scale: scale)
         case .image(let image): return image.cgImage
