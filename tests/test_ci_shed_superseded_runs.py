@@ -252,8 +252,8 @@ class BaseStartedTests(unittest.TestCase):
     47513346798 shed it as superseded-base; the newer run met the same end, so base had no backend verdict."""
 
     def backend(self, **over):
-        return run(head_branch="feat-cmux-next", event="push", status="in_progress", name="backend",
-                   path=".github/workflows/backend.yml", **over)
+        return run(**{"head_branch": "feat-cmux-next", "event": "push", "status": "in_progress", "name": "backend",
+                      "path": ".github/workflows/backend.yml", **over})
 
     def test_a_base_push_run_with_a_finished_job_is_kept_behind_a_newer_push(self):
         r = self.backend()
