@@ -7,7 +7,7 @@ import Testing
 
 /// The owner's model credentials for Cloud chats (``CloudAgentCredentials``): the connection the
 /// Cloud start chose is read at the chat's start, and a ChatGPT plan token is pushed again to every
-/// live agent on that connection about ten minutes before it expires, on the injected clock.
+/// live agent on that connection once half its life is spent, on the injected clock.
 @MainActor
 @Suite
 struct CloudAgentCredentialRefresherTests {
@@ -40,6 +40,8 @@ struct CloudAgentCredentialRefresherTests {
         var reads = 0
         var fails = false
         var expiry: TimeInterval
+        /// What is left on a token when it is refreshed (1_800: half its hour; 600: an older acpmux).
+        var halfLife: TimeInterval = 1_800
         let clock: ManualClock
 
         init(clock: ManualClock, expiresIn: TimeInterval = 3_600) {
@@ -54,8 +56,8 @@ struct CloudAgentCredentialRefresherTests {
         func read(_ id: String) throws -> CloudAgentCredential {
             reads += 1
             if fails { throw CloudAgentCredentials.Failure.unavailable(connection: id) }
-            // A refreshed token whenever fewer than ten minutes are left on the last one.
-            if expiry - now.timeIntervalSince1970 <= 600 { expiry = now.timeIntervalSince1970 + 3_600 }
+            // A refreshed token once half the last one's hour is spent (acpmux's machine half-life).
+            if expiry - now.timeIntervalSince1970 <= halfLife { expiry = now.timeIntervalSince1970 + 3_600 }
             return CloudAgentCredential(connectionID: id, family: "codex", kind: CloudAgentCredential.chatGPTPlan,
                                         env: ["CMUX_CHATGPT_ACCESS_TOKEN": "token-\(reads)"], expiresAt: Date(timeIntervalSince1970: expiry))
         }
@@ -90,19 +92,37 @@ struct CloudAgentCredentialRefresherTests {
 
     private func started(_ acpmux: Acpmux) throws -> CloudAgentCredential { try acpmux.read("conn-1") }
 
-    @Test func aChatGPTTokenIsPushedTenMinutesBeforeItExpires() async throws {
+    @Test func aChatGPTTokenIsPushedOnceHalfItsLifeIsSpent() async throws {
         let clock = ManualClock(), acpmux = Acpmux(clock: clock), machine = Machine()
         let refresher = make(clock, acpmux)
         #expect(refresher.track(try started(acpmux), push: machine.push) != nil)
         try await clock.waitForSleeper()
-        #expect(clock.sleeperDeadlines == [ManualClock.Instant(offset: .seconds(3_000))], "50 minutes into the hour")
-        clock.advance(by: .seconds(2_999))
+        #expect(clock.sleeperDeadlines == [ManualClock.Instant(offset: .seconds(1_800))], "half the hour")
+        clock.advance(by: .seconds(1_799))
         #expect(machine.pushes.isEmpty && acpmux.reads == 1)
         clock.advance(by: .seconds(1))
         try await clock.waitForSleeper()
         #expect(machine.pushes == [["CMUX_CHATGPT_ACCESS_TOKEN": "token-2"]])
-        // The next one 50 minutes into the new token's hour.
-        #expect(clock.sleeperDeadlines == [ManualClock.Instant(offset: .seconds(3_000 + 3_000))])
+        // The next one half the new token's hour later.
+        #expect(clock.sleeperDeadlines == [ManualClock.Instant(offset: .seconds(1_800 + 1_800))])
+    }
+
+    /// An acpmux that refreshes only near expiry (a record with no issue time) answers the same token
+    /// at the half-life: the refresher waits for ``CloudAgentCredentialRefresher/lead``, not a
+    /// minute's retry for half an hour.
+    @Test func anUnrefreshedTokenAtHalfLifeWaitsForTheLead() async throws {
+        let clock = ManualClock(), acpmux = Acpmux(clock: clock), machine = Machine()
+        acpmux.halfLife = 600
+        let refresher = make(clock, acpmux)
+        refresher.track(try started(acpmux), push: machine.push)
+        try await clock.waitForSleeper()
+        clock.advance(by: .seconds(1_800))
+        try await clock.waitForSleeper()
+        #expect(machine.pushes.isEmpty && acpmux.reads == 2)
+        #expect(clock.sleeperDeadlines == [ManualClock.Instant(offset: .seconds(3_000))], "ten minutes before expiry")
+        clock.advance(by: .seconds(1_200))
+        try await clock.waitForSleeper()
+        #expect(machine.pushes == [["CMUX_CHATGPT_ACCESS_TOKEN": "token-3"]])
     }
 
     @Test func oneReadServesEveryAgentOnTheConnection() async throws {
@@ -112,7 +132,7 @@ struct CloudAgentCredentialRefresherTests {
         refresher.track(credential, push: first.push)
         refresher.track(credential, push: second.push)
         try await clock.waitForSleeper()
-        clock.advance(by: .seconds(3_000))
+        clock.advance(by: .seconds(1_800))
         try await clock.waitForSleeper()
         #expect(acpmux.reads == 2, "one read for both")
         #expect(first.pushes.count == 1 && second.pushes.count == 1)
@@ -166,20 +186,20 @@ struct CloudAgentCredentialRefresherTests {
         refresher.track(try started(acpmux), push: machine.push)
         try await clock.waitForSleeper()
         acpmux.fails = true
-        clock.advance(by: .seconds(3_000))
+        clock.advance(by: .seconds(1_800))
         try await clock.waitForSleeper()
-        #expect(clock.sleeperDeadlines == [ManualClock.Instant(offset: .seconds(3_060))])
+        #expect(clock.sleeperDeadlines == [ManualClock.Instant(offset: .seconds(1_860))])
         acpmux.fails = false
         machine.answer = .failed
         clock.advance(by: .seconds(60))
         try await clock.waitForSleeper()
         #expect(machine.pushes.count == 1)
-        #expect(clock.sleeperDeadlines == [ManualClock.Instant(offset: .seconds(3_120))], "the push failed: again in a minute")
+        #expect(clock.sleeperDeadlines == [ManualClock.Instant(offset: .seconds(1_920))], "the push failed: again in a minute")
         machine.answer = .delivered
         clock.advance(by: .seconds(60))
         try await clock.waitForSleeper()
         #expect(machine.pushes.count == 2)
-        #expect(clock.sleeperDeadlines.first.map { $0.offset > .seconds(3_120 + 600) } == true, "on the new token's schedule")
+        #expect(clock.sleeperDeadlines.first.map { $0.offset > .seconds(1_920 + 600) } == true, "on the new token's schedule")
     }
 
     @Test func aRefusedRefreshNotifiesTheChatAndStopsRetrying() async throws {
