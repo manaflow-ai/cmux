@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextLayout
 import CmuxNextSettings
 import CmuxNextTabs
 
@@ -35,4 +36,11 @@ extension PaneContentView {
         guard verticalTabs != nil, let list = verticalList, !list.isHidden else { return 0 }
         return list.layOut(onLeadingEdgeOf: bounds)
     }
+
+    var reservedVerticalTabWidth: CGFloat {
+        guard let wanted = verticalTabs else { return 0 }
+        let width = wanted.collapsed ? VerticalTabListView.collapsedWidth : VerticalTabListView.expandedWidth
+        return bounds.width > 0 ? min(width, bounds.width) : width
+    }
+    var targetBackingScale: CGFloat { PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor ?? explicitBackingScale) }
 }

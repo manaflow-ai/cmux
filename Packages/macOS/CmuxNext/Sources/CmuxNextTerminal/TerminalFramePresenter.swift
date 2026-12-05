@@ -190,6 +190,7 @@ final class TerminalFramePresenter {
         aheads[id] = nil
         watched[id] = nil
         commits[id] = nil
+        view.flushRevealRedraws()
     }
 
     /// Whether `view` waits for a present here.

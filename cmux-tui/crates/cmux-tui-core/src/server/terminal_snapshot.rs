@@ -93,6 +93,9 @@ pub const TERMINAL_SNAPSHOT_LOCAL_HISTORY_CAPABILITY: &str = "terminal-snapshot-
 /// Largest uncompressed history chunk. Its compressed base64 stays far under
 /// the per-stream outbound byte cap with a live frame pending.
 pub(crate) const HISTORY_CHUNK_BYTES: usize = 1 << 20;
+/// How long a sized snapshot attach waits for a hosted PTY's resize before
+/// capturing the initial READY snapshot (mirrors `cmd_attach::INITIAL_HOSTED_RESIZE_TIMEOUT`).
+const INITIAL_HOSTED_RESIZE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 /// The only snapshot encoding the host speaks.
 pub const SNAPSHOT_ENCODING_GHOSTSNP: &str = "ghostsnp";
 
@@ -827,6 +830,13 @@ fn attach(
 ) -> anyhow::Result<Value> {
     let MarkedClientAttach { lease, size_rollback, client_changed, .. } =
         mark_client_attached(mux, client, surface_id, outbound_stream.clone(), initial_size)?;
+    if initial_size.is_some() {
+        // Mirror cmd_attach: wait for a hosted PTY to apply the attach's initial
+        // size before capturing the first snapshot so the viewer gets one READY
+        // snapshot at its target grid instead of a stale-size snapshot followed
+        // by a resize snapshot.
+        surface.settle_hosted_viewer_size(Instant::now() + INITIAL_HOSTED_RESIZE_TIMEOUT);
+    }
     let stream = match surface.attach_snapshot_stream(lifecycle.clone(), backlog, local_history) {
         Ok(stream) => stream,
         Err(error) => {

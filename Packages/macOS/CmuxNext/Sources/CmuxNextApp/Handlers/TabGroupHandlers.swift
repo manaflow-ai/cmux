@@ -118,7 +118,8 @@ enum TabGroupHandlers {
             Task {
                 do {
                     let target = try await daemon.store.daemonTarget(handle)
-                    let created = try await connection.newTab(in: target, options: SpawnOptions(cwd: cwd, workspace: workspace))
+                    let size = controller?.newTerminalSize ?? servicesSinglePaneTerminalSize(ctx.services)
+                    let created = try await connection.newTab(in: target, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace))
                     _ = try await connection.addTabs([created.surface], toGroup: group)
                     if let controller {
                         controller.selectWhenReported(surface: created.surface)

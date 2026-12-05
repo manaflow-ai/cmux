@@ -79,11 +79,11 @@ final class CEFPaneHost {
     /// size, the WebKit render window's too).
     static let hiddenTabViewport = NSSize(width: 1280, height: 800)
 
-    /// The size a new Chromium window starts at: the host view's, or the
-    /// hidden-tab viewport when the view was never laid out (empty bounds
-    /// gave a 1x1 window, so the page had no viewport).
-    static func creationSize(for bounds: NSSize) -> NSSize {
-        bounds.width >= 1 && bounds.height >= 1 ? bounds : hiddenTabViewport
+    var targetCreationSize: NSSize?
+    static func creationSize(for bounds: NSSize, targetSize: NSSize? = nil) -> NSSize {
+        if bounds.width >= 1, bounds.height >= 1 { return bounds }
+        if let targetSize, targetSize.width >= 1, targetSize.height >= 1 { return targetSize }
+        return hiddenTabViewport
     }
 
     func add(_ tab: CEFTab) {
@@ -243,7 +243,7 @@ final class CEFPaneHost {
         switch window {
         case .none:
             let request = runtime.makeRequestToken()
-            let size = Self.creationSize(for: hostView.bounds.size)
+            let size = Self.creationSize(for: hostView.bounds.size, targetSize: targetCreationSize)
             // A host no pane has laid out (a background tab an agent drives, a
             // pane under a page) takes the size its window starts at, so a
             // later layout pass does not shrink it back to nothing.
