@@ -629,6 +629,7 @@ import {
 import {
   CLOUD_V2_OPTION,
   cloudV2Meta,
+  cloudV2MoveGrant,
   cloudV2Offload,
   cloudV2SetPolicy,
   splitCloudV2Options,
@@ -4671,6 +4672,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       const summary = snapshotRef.current?.summary;
       return { sessionId: directClient.current?.selectedSession, harness: summary?.harness, cwd: summary?.cwd };
     },
+    grant: (folder) => cloudV2MoveGrant(callNative, folder),
     open: (folder) => harnessSwitch.switchTo(CLOUD_V2_HARNESS, folder),
     set: async (configId, value) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value)),
     show: (sessionId) => void directClient.current?.select(sessionId),
