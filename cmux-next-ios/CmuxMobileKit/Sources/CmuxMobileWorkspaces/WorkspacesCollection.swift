@@ -533,10 +533,16 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     /// Fills a cell with its item's current value, and remembers what it shows.
     private func configure(_ cell: WorkspacesListCell, _ id: String) {
-        guard let item = items[id], let actions else { return }
         #if DEBUG
         ListApplyProbe.shared.count("ws.cell.configure")
+        ListApplyProbe.shared.phase("ws.cell") { fill(cell, id) }
+        #else
+        fill(cell, id)
         #endif
+    }
+
+    private func fill(_ cell: WorkspacesListCell, _ id: String) {
+        guard let item = items[id], let actions else { return }
         cell.heights = heights
         cell.key = WorkspacesHeightCache.Key(id: id, item: item)
         if case let .row(model) = item {

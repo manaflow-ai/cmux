@@ -214,6 +214,12 @@ import UIKit
 ///   runs of frames it did not move because the main thread missed them: one frame, two or more, the
 ///   longest. His recording froze 1-7 frames 32 times in 150 frames of motion.
 /// - `applyMs`: the list's apply passes while it moved (sum, max), from `ListApplyProbe`.
+/// - `liftP50`/`liftMax`: the finger's speed (pt/s) as it lifted, each fling's (the pan's velocity).
+/// - `stalls`: main run-loop turns over 25 ms, the first 16, each with what it spent its time on
+///   (`ListApplyProbe.phase`: `in` the inbox, `mo` the list model, `ap` the list's apply, `ce` cells
+///   filled, inside an apply or a layout; `cm` the before-waiting stage, SwiftUI's updates, layout and
+///   the render commit, and a part marked `*` ran inside it; `pr` this probe; `ot` the rest), and
+///   where it fell (`d` a finger down, `c` coasting, `r` at rest). `stallN`/`stallMs`: all of them.
 struct ListFramePace: Equatable {
     private(set) var flings = 0
     private(set) var movingSeconds: Double = 0
@@ -228,19 +234,48 @@ struct ListFramePace: Equatable {
     private var firstFling: Double?
     private var lastFling: Double?
     private var speeds: [Double] = []
+    private var lifts: [Double] = []
+    private(set) var stalls: [String] = []
+    private(set) var stallCount = 0
+    private(set) var stallMs: Double = 0
+    private var probeMs: Double = 0
+    private var probeFrames = 0
     /// The longest frames while moving (ms, and seconds after the first fling), the first 12.
     private(set) var hitches: [String] = []
 
     /// One frame: `at` (the frame's timestamp), `interval` since the last frame, the frame's
     /// length, whether the list moves (`moving`: dragged or coasting), coasts now and coasted last
     /// frame, a pan that began this frame, and how far the list moved since the last frame.
+    /// A pan began (the list's own pan gesture, its action).
+    mutating func fling(at: Double) {
+        flings += 1
+        if firstFling == nil { firstFling = at }
+        lastFling = at
+    }
+
+    /// A pan ended with the finger moving at `speed` (pt/s).
+    mutating func lift(speed: Double) {
+        if lifts.count < 2_000 { lifts.append(abs(speed)) }
+    }
+
+    /// A main run-loop turn of `ms` (over 25), with its `parts` (name, ms) and `state` (d, c or r).
+    mutating func stall(ms: Double, at: Double, parts: [(String, Double)], state: String) {
+        stallCount += 1
+        stallMs += ms
+        guard stalls.count < 16 else { return }
+        let since = firstFling.map { at - $0 } ?? 0
+        let detail = parts.filter { $0.1 >= 0.5 }.map { String(format: "%@%.0f", $0.0, $0.1) }.joined(separator: "/")
+        stalls.append(String(format: "%.0f@%.2f%@[%@]", ms, since, state, detail))
+    }
+
+    /// This probe's own main-thread time for one frame.
+    mutating func probe(ms: Double) {
+        probeMs += ms
+        probeFrames += 1
+    }
+
     mutating func frame(at: Double, interval: Double?, frame: Double, moving: Bool, coasting: Bool, coasted: Bool,
-                        panBegan: Bool, moved: Double) {
-        if panBegan {
-            flings += 1
-            if firstFling == nil { firstFling = at }
-            lastFling = at
-        }
+                        moved: Double) {
         guard let interval, interval > 0, frame > 0, moving else { return }
         movingSeconds += interval
         let speed = abs(moved) / interval
@@ -276,9 +311,14 @@ struct ListFramePace: Equatable {
         let span = (lastFling ?? 0) - (firstFling ?? 0)
         let rate = flings > 1 && span > 0 ? Double(flings - 1) / span : 0
         let perS = movingSeconds > 0 ? hitchMs / movingSeconds : 0
-        return String(format: "flings=%d flingsPerS=%.2f speedP50=%.0f speedMax=%.0f movingS=%.2f hitchMsPerS=%.1f frozen1=%d frozen2=%d frozenMax=%d worstFrameMs=%.0f applies=%d applyMs=%.0f applyMaxMs=%.1f",
-                      flings, rate, p50, peak, movingSeconds, perS, frozen1, frozen2, frozenMax, worstFrameMs, applies, applyMs, applyMaxMs)
+        let lifted = lifts.sorted()
+        let liftP50 = lifted.isEmpty ? 0 : lifted[lifted.count / 2]
+        let probe = probeFrames > 0 ? probeMs / Double(probeFrames) : 0
+        return String(format: "flings=%d flingsPerS=%.2f speedP50=%.0f speedMax=%.0f liftP50=%.0f liftMax=%.0f movingS=%.2f hitchMsPerS=%.1f frozen1=%d frozen2=%d frozenMax=%d worstFrameMs=%.0f applies=%d applyMs=%.0f applyMaxMs=%.1f stallN=%d stallMs=%.0f probeMs=%.2f",
+                      flings, rate, p50, peak, liftP50, lifted.last ?? 0, movingSeconds, perS, frozen1, frozen2, frozenMax, worstFrameMs,
+                      applies, applyMs, applyMaxMs, stallCount, stallMs, probe)
             + (hitches.isEmpty ? "" : " hitches=" + hitches.joined(separator: ","))
+            + (stalls.isEmpty ? "" : " stalls=" + stalls.joined(separator: ","))
     }
 }
 
@@ -303,6 +343,13 @@ final class ListReaderWatchProbe: NSObject {
     private var lastPaceOffset: CGFloat?
     private var lastDecelerating = false
     private var lastMoving = false
+    /// The main run loop's turn: when it woke, when its before-waiting observers began (layout and
+    /// the render commit run there), and the list's phases in it (`ListApplyProbe.phase`).
+    private var turnStart: CFTimeInterval?
+    private var commitStart: CFTimeInterval?
+    private var turnParts: [String: Double] = [:]
+    private var observers: [CFRunLoopObserver] = []
+    private weak var panned: UIPanGestureRecognizer?
 
     init(find: @escaping () -> UIScrollView?) {
         self.find = find
@@ -317,6 +364,33 @@ final class ListReaderWatchProbe: NSObject {
         ListApplyProbe.shared.onApplyTime = { [weak self] list, ms in
             guard let self, list == "workspaces", let scroll = self.list else { return }
             self.pace.apply(ms, moving: scroll.isDragging || scroll.isDecelerating)
+            self.addPart("ap", ms)
+        }
+        ListApplyProbe.shared.onPhase = { [weak self] name, ms in
+            guard let self else { return }
+            let short = switch name {
+            case "ws.inbox": "in"
+            case "ws.model": "mo"
+            case "ws.cell": "ce"
+            default: name
+            }
+            self.addPart(short, ms)
+        }
+        // Each main run-loop turn: woken (first of all), its before-waiting observers begin (first),
+        // and end (last of all, after the render commit).
+        let main = CFRunLoopGetMain()
+        let woke = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue, true, CFIndex.min) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.turnBegan() }
+        }
+        let committing = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.min) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.commitStart = CACurrentMediaTime() }
+        }
+        let waiting = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.turnEnded() }
+        }
+        for observer in [woke, committing, waiting].compactMap({ $0 }) {
+            CFRunLoopAddObserver(main, observer, .commonModes)
+            observers.append(observer)
         }
     }
 
@@ -325,6 +399,48 @@ final class ListReaderWatchProbe: NSObject {
         link = nil
         label?.removeFromSuperview()
         ListApplyProbe.shared.onApplyTime = nil
+        ListApplyProbe.shared.onPhase = nil
+        for observer in observers { CFRunLoopObserverInvalidate(observer) }
+        observers = []
+        panned?.removeTarget(self, action: #selector(pan(_:)))
+    }
+
+    /// A part of this turn; `*` when it ran in the before-waiting stage (inside `cm`).
+    private func addPart(_ name: String, _ ms: Double) {
+        turnParts[commitStart == nil ? name : name + "*", default: 0] += ms
+    }
+
+    private func turnBegan() {
+        turnStart = CACurrentMediaTime()
+        commitStart = nil
+        turnParts = [:]
+    }
+
+    /// A turn over 25 ms is a stall: what it spent its time on, and where it fell.
+    private func turnEnded() {
+        let now = CACurrentMediaTime()
+        defer { turnBegan() }
+        guard let started = turnStart, let list else { return }
+        let ms = (now - started) * 1000
+        guard ms > 25 else { return }
+        var parts = turnParts
+        if let commitStart { parts["cm"] = (now - commitStart) * 1000 }
+        // The parts that ran before the before-waiting stage and inside no other part (cells are
+        // filled inside an apply or a layout): the rest of the turn is `ot`.
+        let named = ["in", "mo", "ap", "pr"].reduce(0) { $0 + (parts[$1] ?? 0) } + (parts["cm"] ?? 0)
+        parts["ot"] = max(0, ms - named)
+        let order = ["in", "mo", "ap", "ce", "pr", "cm", "in*", "mo*", "ap*", "ce*", "ot"]
+        let state = list.isDragging && list.isTracking ? "d" : list.isDecelerating || list.isDragging ? "c" : "r"
+        pace.stall(ms: ms, at: now, parts: order.compactMap { name in parts[name].map { (name, $0) } }, state: state)
+    }
+
+    /// The list's pan: each one that begins is a fling, and the finger's speed as it lifts.
+    @objc private func pan(_ gesture: UIPanGestureRecognizer) {
+        switch gesture.state {
+        case .began: pace.fling(at: CACurrentMediaTime())
+        case .ended: pace.lift(speed: gesture.velocity(in: gesture.view).y)
+        default: break
+        }
     }
 
     @objc private func step() {
@@ -338,6 +454,14 @@ final class ListReaderWatchProbe: NSObject {
             label.isUserInteractionEnabled = false
             window.addSubview(label)
             self.label = label
+            found.panGestureRecognizer.addTarget(self, action: #selector(pan(_:)))
+            panned = found.panGestureRecognizer
+        }
+        let stepStarted = CACurrentMediaTime()
+        defer {
+            let ms = (CACurrentMediaTime() - stepStarted) * 1000
+            pace.probe(ms: ms)
+            addPart("pr", ms)
         }
         guard let list, let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String> else { return }
         let pan = list.panGestureRecognizer
@@ -345,10 +469,9 @@ final class ListReaderWatchProbe: NSObject {
         // The pace: flings, the list's speed, and frames missed while it moves.
         let stamp = link?.timestamp ?? CACurrentMediaTime()
         let moving = list.isDragging || list.isDecelerating
-        let began = state == .began || (state == .changed && lastPanState != .began && lastPanState != .changed)
         pace.frame(at: stamp, interval: lastStamp.map { stamp - $0 }, frame: link?.duration ?? 1.0 / 60,
                    moving: moving || lastMoving, coasting: list.isDecelerating, coasted: lastDecelerating,
-                   panBegan: began, moved: lastPaceOffset.map { list.contentOffset.y - $0 } ?? 0)
+                   moved: lastPaceOffset.map { list.contentOffset.y - $0 } ?? 0)
         lastStamp = stamp
         lastPaceOffset = list.contentOffset.y
         lastDecelerating = list.isDecelerating
