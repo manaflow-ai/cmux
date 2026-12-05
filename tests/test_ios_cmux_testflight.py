@@ -160,6 +160,41 @@ exit 0"""
         self.assertFalse(above("20261205015500", "20261205031500"))
         self.assertTrue(above("20261205031501", "20261205031500"))  # the INTERNAL lane's numbers as before
 
+    def floor(self, marketing: str, number: str) -> subprocess.CompletedProcess:
+        """testflight-build.sh's own floor block, run against a stand-in App Store Connect: 1.0.0 holds App
+        Review's 20261205045900 (all digits), 1.0.1 this lane's 20261205040000.1."""
+        script = (ROOT / "cmux-next-ios/scripts/testflight-build.sh").read_text()
+        block = re.search(r'^if \[\[ "\$build_number" == \*\.\* \]\]; then\n.*?the latest \$build_scope"\n', script,
+                          re.M | re.S).group(0)
+        stub = """asc_() {
+  case " $* " in
+    *" --version 1.0.1 "*) echo '{"data":[{"attributes":{"version":"20261205040000.1"}}]}' ;;
+    *" --version 1.0.0 "*|*) echo '{"data":[{"attributes":{"version":"20261205045900"}},{"attributes":{"version":"20261205040000.1"}}]}' ;;
+  esac
+}
+json() { python3 -I -c "$1" 2>/dev/null; }
+die() { echo "error: $*" >&2; exit 1; }
+app_id=6783338052 app_name=cmux marketing=$1 build_number=$2
+"""
+        return subprocess.run(["bash", "-c", "set -euo pipefail\n" + stub + block, "_", marketing, number],
+                              capture_output=True, text=True)
+
+    def test_an_app_store_upload_to_another_train_never_refuses_this_lanes_build(self):
+        """Run 47481054744: stamped 20261205045428.1 for 1.0.1, then App Review's 20261205045900 (1.0.0) landed
+        before the upload and the record-wide floor refused it. The lane's floor is its own train."""
+        self.assertEqual(self.floor("1.0.1", "20261205045428.1").returncode, 0)
+
+    def test_this_lanes_build_still_floors_on_its_own_train(self):
+        refused = self.floor("1.0.1", "20261205035959.1")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("not above 20261205040000.1, the latest cmux build of version 1.0.1", refused.stderr)
+
+    def test_an_all_digit_build_still_floors_on_every_all_digit_build_of_the_record(self):
+        refused = self.floor("1.0.1", "20261205045800")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("not above 20261205045900, the latest cmux build", refused.stderr)
+        self.assertEqual(self.floor("1.0.0", "20261205050000").returncode, 0)  # this lane's dotted builds never count
+
 
 class Stamp(OutputTest):
     def test_stamp_writes_both_numbers(self):
