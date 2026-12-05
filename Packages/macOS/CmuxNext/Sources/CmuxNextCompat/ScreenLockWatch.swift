@@ -27,7 +27,7 @@ public final class ScreenLockWatch: Sendable {
     ///   - read: the session read (the window server's by default).
     ///   - schedule: where the read runs (a utility queue; tests hold it).
     public init(read: @escaping @Sendable () -> Bool? = ScreenLockWatch.readSession,
-                schedule: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { DispatchQueue.global(qos: .utility).async(execute: $0) }) {
+                schedule: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = ScreenLockWatch.onUtilityQueue) {
         self.read = read
         self.schedule = schedule
     }
@@ -49,6 +49,12 @@ public final class ScreenLockWatch: Sendable {
             }
         }
         return answer
+    }
+
+    /// Runs `work` on a utility queue: the default `schedule` (a default argument names only public symbols, and
+    /// `Dispatch` is imported internally).
+    @Sendable public static func onUtilityQueue(_ work: @escaping @Sendable () -> Void) {
+        DispatchQueue.global(qos: .utility).async(execute: work)
     }
 
     /// `CGSSessionScreenIsLocked` in the current session's dictionary (an unlocked session omits the key: false); nil
