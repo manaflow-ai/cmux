@@ -234,7 +234,11 @@ struct ToolGroupView: View {
                     .id(live.id)
                     // On the summary's own leading edge: indented with no rail beside it, the
                     // live call read as out of line with every other row.
-                    .transition(.opacity)
+                    // It comes and goes at once, with the row's height: fading out, it still took
+                    // its 34 pt for the fade while the list had the row's height without it (measured
+                    // off screen), so the row was resized twice each time a call ended (the scroll
+                    // bench's follow phase, 2026-12-05).
+                    .transition(.identity)
             }
         }
     }
