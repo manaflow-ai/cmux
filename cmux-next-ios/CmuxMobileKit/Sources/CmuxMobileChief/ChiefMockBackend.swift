@@ -315,7 +315,16 @@ struct ChiefMockScript {
                       multiSelect: false, allowsOther: false)])
 
     static func history(identity: ChiefIdentity, now: Date) -> [ConversationMessage] {
-        let lines: [(me: Bool, minutesAgo: Double, text: String)] = [
+        // `-cmux-mobile-chief-long-history`: 40 older lines first, so the transcript scrolls well
+        // past a screen with the keyboard down (ChatBottomPinUITests reads it mid-history).
+        let older: [(me: Bool, minutesAgo: Double, text: String)] = ProcessInfo.processInfo.arguments
+            .contains("-cmux-mobile-chief-long-history") ? (0..<40).map { index -> (me: Bool, minutesAgo: Double, text: String) in
+                let me = index % 3 == 1
+                let text = me ? "Earlier note \(index + 1): what's next on the list?"
+                    : "Earlier update \(index + 1): the build queue moved on and the checks for that branch are still running."
+                return (me, Double(30 * 60 + (40 - index) * 7), text)
+            } : []
+        let lines: [(me: Bool, minutesAgo: Double, text: String)] = older + [
             (false, 26 * 60, "Morning. Overnight: Codex finished the pricing page fix on cmux.com (**14 tests pass**), and the fleet build for feat-cmux-next-ios is **green**."),
             (true, 26 * 60 - 2, "nice. anything waiting on me?"),
             (false, 26 * 60 - 3, "One thing: Claude in cmux wants to know which transport to default to on cellular. I left it in your Feed."),
@@ -331,20 +340,23 @@ struct ChiefMockScript {
         var messages: [ConversationMessage] = []
         for (index, line) in lines.enumerated() {
             let seq = index + 1
+            // The seeded lines keep their ids and numbers with older lines before them.
+            let number = seq - older.count
+            let id = number > 0 ? "msg_local_\(number)" : "msg_local_older_\(seq)"
             // Chief's Markdown as the wire draws it (ChiefWire.message): bold runs, stars removed.
             let shown = line.me ? ChiefMarkdownBold.Rendered(text: line.text, runs: [], links: [], mentions: []) : ChiefMarkdownBold.render(line.text)
             var message = ConversationMessage(
-                id: "msg_local_\(seq)", seq: seq, clientMessageID: "seed-\(seq)",
+                id: id, seq: seq, clientMessageID: "seed-\(seq)",
                 senderID: line.me ? identity.meID : identity.chiefID,
                 sentAt: now.addingTimeInterval(-line.minutesAgo * 60), text: shown.text,
                 delivery: line.me ? .read(nil) : nil,
                 textRuns: shown.runs
             )
             // Chief answers the request inline (an incoming reply quoting an outgoing message).
-            if seq == 5 { message.replyToID = "msg_local_4" }
+            if number == 5 { message.replyToID = "msg_local_4" }
             // And the user answers one of Chief's inline (an outgoing reply quoting Chief).
-            if seq == 7 { message.replyToID = "msg_local_6" }
-            if seq == 6 {
+            if number == 7 { message.replyToID = "msg_local_6" }
+            if number == 6 {
                 message.reactions = [ConversationReactionMark(participantID: identity.meID, reaction: .heart)]
             }
             messages.append(message)
