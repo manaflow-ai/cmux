@@ -34,7 +34,12 @@ public struct HomeSheetPresenter {
         content.setFrameSize(content.fittingSize)
         let handle = WindowOverlayHost.host(for: window).present(content, options: .dialog())
         sheet.dismissPresentation = { [weak handle] in handle?.dismiss() }
-        handle.onDismiss = { [weak sheet] in sheet?.presentationEnded() }
+        // The overlay holds the sheet for as long as it shows: nothing else does (the caller's `sheet` goes when
+        // `present` returns, and a view never holds its controller). Held weakly here, the sheet was gone as the
+        // dialog appeared: its buttons' target and the root view's next responder went nil, so Cancel, Escape
+        // (Cancel's key) and Create did nothing and the dialog could never close (the user, 2026-12-04: "the New
+        // Chief modal gets stuck"). The handle lets go of this closure once it dismisses.
+        handle.onDismiss = { sheet.presentationEnded() }
         if let responder = sheet.initialResponder { content.window?.makeFirstResponder(responder) }
     }
 }
