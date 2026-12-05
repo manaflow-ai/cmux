@@ -178,6 +178,7 @@ import { acpmuxPerf, type PerfTransport } from "./perf";
 import { actionTrace, FRAME_FLOOR_US, LOCAL_ROUND_TRIP_FLOOR_US, traceparentOf } from "./actionTrace";
 import { BUSY_TRIES, busyDelay, RequestBudget, waitsForSlot } from "./requestBudget";
 import { translate } from "./i18n";
+import { actionRefusal } from "./actionRefusal";
 import { bgDoneNotice, bgDoneStarted } from "./conversation/bgDoneNotice";
 import { approvePlan, clearPlanScope, editPaths, rememberPlanEdit } from "./planScopeDriftStore";
 import { OFFER_RESULT, offersShown } from "./offer/offersShown";
@@ -267,7 +268,7 @@ import { handoffPromptId, namesHandoffTurn, TURN_WAIT_MS } from "./cloudHandoffT
 import { sendDrawsBeforeAsks } from "./sendDrawsFirst.experiment";
 import { STALL_CHECK_MS, type StallCause, quietDelay, stallLine, stallTiming } from "./stallLog";
 import { hostTurn, hostTurnState } from "./hostTurnState";
-import { bridgedWatch, terminalWatch } from "./watchBannerModel";
+import { bridgedWatch, heldByTerminal, terminalWatch } from "./watchBannerModel";
 import type { PlanBuildReply, PlanBuildTarget, PlanCompareReply } from "./permissions/planBuild";
 import {
   MEMORY_OFFER,
@@ -659,6 +660,10 @@ type PromptIndexRead = {
 /// Prompt index read deadline; a peer's is 30 s (`peer_forward.rs`).
 /// `handoffAhead` ask expiry: its send follows at once, so older ones never came.
 const HANDOFF_AHEAD_KEEP_MS = 10_000;
+/// How long a chat waits to run its conversation again after it asked the app to take it back from a terminal
+/// (`takeOver`): acpmux gives the terminal's agent 8 s to save and exit (`hub/terminal_owner.rs`), then the
+/// chat's own agent starts and loads the conversation.
+const HELD_TAKE_BACK_MS = 25_000;
 const PROMPT_INDEX_DEADLINE_MS = 35_000;
 /// Failed read back-off × reads, capped: a card open on a pending tick keeps asking (threadMinimap/indexRetry.ts).
 const PROMPT_INDEX_RETRY_MS = 2_000;
@@ -11970,6 +11975,7 @@ export class AcpmuxDirectClient {
   }
 
   private emit(connection = this.socket?.readyState === WebSocket.OPEN ? "connected" : "disconnected"): void {
+    for (const check of this.runWaits) check();
     // A hidden page can't paint: keep only the newest reason; showChanged() emits once visible.
     // Covers direct emits and emitInFrame(). A replay draws only on `seekReplay`.
     if (!pageShown() && !this.replayMode) {
@@ -12117,6 +12123,7 @@ export class AcpmuxDirectClient {
           // Resumed by terminalMoveRow.ts.
           ...(text(summary.agentSessionId) ? { agentSessionId: text(summary.agentSessionId) } : {}),
           ...(bridgedWatch(summary) ? { bridged: true } : {}),
+          ...(heldByTerminal(summary) ? { held: true } : {}),
           ...(terminalWatch(summary) ? { terminal: true } : {}),
           ...(Array.isArray(summary.mcpServers) ? { mcpServers: summary.mcpServers } : {}),
           ...(limits ? { subsessionLimits: limits } : {}),
@@ -16370,6 +16377,29 @@ export class AcpmuxDirectClient {
   async takeOver(ifLive?: "fork" | "open"): Promise<boolean> {
     const sessionId = this.selectedSessionId;
     if (!sessionId) return false;
+    // A terminal holds this chat's own conversation (`heldByTerminal`): one process at a time runs it, and only
+    // the app can end the terminal's agent, so the app's Toggle Terminal and Chat takes it back (`heldTakeBack`).
+    // The chat runs it once acpmux says so; while the app asks about a turn the terminal still runs, it does not.
+    const own = this.summary?.sessionId === sessionId ? this.summary : undefined;
+    const held = heldByTerminal(own);
+    // A terminal of this app runs the conversation this chat follows (Claude Code, Codex: `terminalRunsHere`):
+    // the app ends that terminal's agent, with the person's word for a turn that cuts, and the chat takes over
+    // with no second process on the conversation. Any other watched conversation keeps acpmux's own take over.
+    const here =
+      !held && !ifLive && !!this.heldTakeBack && !!text(own?.watching) && !bridgedWatch(own)
+        ? (await this.terminalRunsHere?.().catch(() => false)) === true
+        : false;
+    if (here && this.selectedSessionId !== sessionId) return false;
+    if ((held || here) && !ifLive && this.heldTakeBack) {
+      try {
+        await this.heldTakeBack(sessionId);
+      } catch (error) {
+        // retry-prompt-ok: taking a conversation back from its terminal is the person's choice.
+        this.transient(actionRefusal(error) ?? knownRefusalText(error) ?? translate("watch.takeOverFailed"), "error");
+        return false;
+      }
+      return this.untilRuns(sessionId, HELD_TAKE_BACK_MS);
+    }
     const live = this.liveTakeOverFor === sessionId ? this.liveTakeOver : undefined;
     if (ifLive && (!live || (ifLive === "fork" && !live.canFork))) return false;
     this.liveTakeOver = undefined;
@@ -16399,6 +16429,32 @@ export class AcpmuxDirectClient {
       this.transient(knownRefusalText(error) ?? translate("watch.takeOverFailed"), "error");
       return false;
     }
+  }
+  /// Asks the app for the conversation a terminal holds (set by the pane: `action.run` of Toggle Terminal and Chat
+  /// with `mode: "chat"`). It rejects with the app's refusal. Unset (a test, no app): acpmux's own take over.
+  heldTakeBack: ((sessionId: string) => Promise<unknown>) | undefined;
+  /// Whether a terminal of this app runs the conversation the chat follows (set by the pane: the app's
+  /// `pane.tabState` `terminalRuns`). Unset (a test, no app): none does.
+  terminalRunsHere: (() => Promise<boolean>) | undefined;
+  /// The waits of `untilRuns`, each asked again at every change (`emit`).
+  private runWaits = new Set<() => void>();
+  /// Resolves true once chat `sessionId`, shown here, runs its own conversation (it watches none), and false
+  /// when the pane shows another chat, closes, or `ms` passed.
+  private untilRuns(sessionId: string, ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const done = (runs: boolean) => {
+        clearTimeout(timer);
+        this.runWaits.delete(check);
+        resolve(runs);
+      };
+      const check = () => {
+        if (this.closed || this.selectedSessionId !== sessionId) return done(false);
+        if (this.summary?.sessionId === sessionId && !this.summary.watching) done(true);
+      };
+      const timer = setTimeout(() => done(false), ms);
+      this.runWaits.add(check);
+      check();
+    });
   }
   /// Continue in New Chat, View Only's way on (Leo 2026-10-19: viewing never blocks starting a
   /// session). Claude Code forks the watched conversation; Codex, unforkable while another app runs

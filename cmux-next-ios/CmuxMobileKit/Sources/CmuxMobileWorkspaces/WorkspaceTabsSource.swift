@@ -507,6 +507,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The agent chooser is up (New Agent Chat With…): the screen shows it as a sheet.
     public var choosingAgent = false
 
+    /// The Mac's agents as this workspace read them last (``agentChoices()``), when, the read in
+    /// flight, and the chats reading them.
+    @ObservationIgnored private var knownAgents: [AgentHarnessChoice] = []
+    @ObservationIgnored private var agentsAskedAt: Date?
+    @ObservationIgnored private var agentsReader: NewChatPicker?
+    @ObservationIgnored private var agentListeners: [UUID: AsyncStream<[AgentHarnessChoice]>.Continuation] = [:]
+
     /// The Mac's agents for the chooser.
     public func agentCatalog() async throws -> AgentCatalog {
         guard let workspace, let creator else { throw WorkspaceCreationError("Connect to \(macName) first.") }
@@ -1113,7 +1120,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
             openSession: { [weak self] sessionID, harness, title in
                 let chat = AgentChatListing(id: sessionID, title: title, harness: harness, cwd: "", status: "idle", updatedAt: nil, archived: false)
                 if let refusal = await self?.openAgentChat(chat) { self?.show(refusal) }
-            }
+            },
+            // The composer's Fork Conversation…: the tab menu's question of where the copy opens.
+            forkTo: { [weak self] in self?.askForkDestination(id) },
+            // A started chat's pick of another agent's model: a new chat on it, as New Agent Chat
+            // With… starts one (the Mac's `chat.new {harness}`).
+            newChat: { [weak self] start in self?.startAgentChat(start) },
+            agents: { [weak self] in self?.agentChoices() ?? AsyncStream { $0.finish() } }
         )
         surfaces[id] = surface
         return surface
@@ -2075,6 +2088,67 @@ public final class WorkspaceTabsSource: TabsDataSource {
             },
             TabsKitMenuItem(title: "Archive", systemImage: "archivebox") { [weak self] in Task { await self?.archive(tab.id) } },
         ]
+    }
+
+    /// Fork Conversation… from inside the chat (its composer's picker): the tab menu's question of
+    /// where the copy opens; a tab this phone may not change says why instead.
+    func askForkDestination(_ id: TabsKitTab.ID) {
+        guard let tab = workspaceTab(id), tab.kind == .agent else { return }
+        guard canEditTabs else {
+            show("\(macName) doesn't let this phone change its tabs.")
+            return
+        }
+        forkingTab = tab
+    }
+
+    /// The Mac's agents with their models, for a started chat's picker: what this workspace read
+    /// last at once, then the Mac's answer. One read serves every chat of the workspace, at most
+    /// every five minutes (``refreshAgents()``); the stream ends when the chat stops reading.
+    func agentChoices() -> AsyncStream<[AgentHarnessChoice]> {
+        let (stream, continuation) = AsyncStream<[AgentHarnessChoice]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        if !knownAgents.isEmpty { continuation.yield(knownAgents) }
+        let key = UUID()
+        agentListeners[key] = continuation
+        continuation.onTermination = { [weak self] _ in Task { @MainActor in self?.agentListeners[key] = nil } }
+        refreshAgents()
+        return stream
+    }
+
+    /// Reads the Mac's agents unless this workspace did in the last five minutes: as an empty tab's
+    /// picker reads them (``AgentSessionDirectory/newChatPicker``: the copy this phone kept for the
+    /// Mac, then the Mac's `_acpmux/harnesses` and `_acpmux/models`), else (mock data) the
+    /// backend's catalog. A read that got nothing is tried again by the next chat that shows.
+    private func refreshAgents() {
+        if let asked = agentsAskedAt, Date().timeIntervalSince(asked) < 300 { return }
+        guard let macID = store.workspace(id: workspaceID)?.macID else { return }
+        agentsAskedAt = Date()
+        if let picker = AgentSessionDirectory.shared.newChatPicker?(macID, nil) {
+            agentsReader = picker
+            picker.onChange = { [weak self, weak picker] _ in
+                guard let self, let picker else { return }
+                if let list = picker.choices?.harnesses, !list.isEmpty {
+                    self.publishAgents(list)
+                } else if !picker.loading {
+                    self.agentsAskedAt = nil
+                }
+            }
+            picker.start()
+            if let list = picker.choices?.harnesses, !list.isEmpty { publishAgents(list) }
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let catalog = try? await self.agentCatalog(), !catalog.harnesses.isEmpty else {
+                self.agentsAskedAt = nil
+                return
+            }
+            self.publishAgents(catalog.harnesses)
+        }
+    }
+
+    private func publishAgents(_ list: [AgentHarnessChoice]) {
+        knownAgents = list
+        for continuation in agentListeners.values { continuation.yield(list) }
     }
 
     /// Fork: a copy of the chat opens in a new tab and comes to the front, as on the Mac.
