@@ -85,9 +85,36 @@ pub fn auto_cloud_on() -> bool {
     matches!(user_settings::read(), Settings::Parsed(doc) if auto_cloud_in(&doc))
 }
 
-/// Whether a parsed settings document turns AutoCloud on (`true` only, never a truthy string).
+/// The Labs feature flag over all of AutoCloud (default off; `cmux_tui_util::user_settings`).
+pub use cmux_tui_util::user_settings::LABS_AUTO_CLOUD_KEY;
+
+/// Whether a parsed settings document turns the `labs.autoCloud` flag on (`true` only). Every
+/// AutoCloud reader in this crate goes through it: AutoCloud is not ready for launch, so with the
+/// flag off `cloud.autoCloud` and `cloud.autoCloudEnroll` read as off.
+/// `CMUX_LABS_AUTOCLOUD` (`cmux_tui_util::user_settings::LABS_AUTO_CLOUD_ENV`) wins when set.
+pub fn labs_auto_cloud_in(doc: &Value) -> bool {
+    use cmux_tui_util::user_settings as us;
+    us::labs_auto_cloud_env().unwrap_or_else(|| us::labs_auto_cloud_in(doc))
+}
+
+/// Whether the `labs.autoCloud` flag is on in the settings file now; a missing or unreadable
+/// file is off.
+pub fn labs_auto_cloud_on() -> bool {
+    use crate::user_settings::{self, Settings};
+    if let Some(on) = cmux_tui_util::user_settings::labs_auto_cloud_env() {
+        return on;
+    }
+    matches!(user_settings::read(), Settings::Parsed(doc) if labs_auto_cloud_in(&doc))
+}
+
+/// What a request for AutoCloud gets while the `labs.autoCloud` flag is off.
+pub const LABS_AUTO_CLOUD_OFF: &str = "AutoCloud is not available yet (labs.autoCloud is off)";
+
+/// Whether a parsed settings document turns AutoCloud on (`true` only, never a truthy string),
+/// behind the `labs.autoCloud` flag ([`labs_auto_cloud_in`]).
 pub fn auto_cloud_in(doc: &Value) -> bool {
-    crate::user_settings::value(doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true))
+    labs_auto_cloud_in(doc)
+        && crate::user_settings::value(doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true))
 }
 
 use crate::host_drain_hold as hold;

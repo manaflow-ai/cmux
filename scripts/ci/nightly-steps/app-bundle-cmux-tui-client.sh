@@ -173,11 +173,25 @@ next_fitting_tree() {
 }
 fallback_search_seconds="${CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS:-300}"
 [[ "$fallback_search_seconds" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS must be whole seconds" >&2; exit 2; }
+# The same search ran beside the compile (app-prefetch-pending-cmux-tui.sh fallback) since resolve no longer
+# waits on it ahead of the build; its answer is taken once, the first time a fallback is needed, and checked here.
+prefetched_fallback_out() {
+  local f="${RUNNER_TEMP:-/nonexistent}/cmux-tui-prefetch/fallback.out"
+  [[ -n "${RUNNER_TEMP:-}" && -d "$RUNNER_TEMP/nightly-helper-builds" ]] || return 1
+  python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-fallback \
+    --timeout "$fallback_search_seconds" >/dev/null 2>&1 || true
+  [[ -s "$f" ]] && cat "$f"
+}
 search_fallback_now() {
-  local out commit key source
+  local out="" commit key source
   [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off ]] && (( fallback_search_seconds > 0 )) || return 1
-  echo "searching the newest published cmux-tui tree within 24 h now ($1)" >&2
-  out="$(CMUX_TUI_TREE_PROBE_CACHE="" CMUX_TUI_TREE_CHANNEL_LOOK=1 CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_SAME_PATHS="" CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
+  if [[ -z "${prefetched_fallback_read:-}" ]]; then
+    prefetched_fallback_read=1
+    out="$(prefetched_fallback_out)" || out=""
+    [[ -n "$out" ]] && echo "taking the newest published cmux-tui tree the search beside the compile found ($1)" >&2
+  fi
+  [[ -n "$out" ]] || echo "searching the newest published cmux-tui tree within 24 h now ($1)" >&2
+  [[ -n "$out" ]] || out="$(CMUX_TUI_TREE_PROBE_CACHE="" CMUX_TUI_TREE_CHANNEL_LOOK=1 CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_SAME_PATHS="" CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
     CMUX_TUI_TREE_SEARCH_COMMITS="${CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS:-300}" \
     bash scripts/ci/timeout.sh "$fallback_search_seconds" bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null)" || return 1
   commit="$(sed -n 's/^commit=//p' < <(printf '%s\n' "$out") | head -1)"

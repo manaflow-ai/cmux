@@ -441,6 +441,15 @@ fn english_catalog_equals_the_swift_dump() {
         "action-catalog.json",
     );
     swift["actions"] = Value::Array(kept);
+    // Their palette tier and alias rows stay in the dump with them until the re-pin.
+    for tier in ["daily", "niche"] {
+        if let Some(list) = swift["palette"][tier].as_array_mut() {
+            list.retain(|id| !id.as_str().is_some_and(|id| listed(&REMOVAL_AWAITING_REPIN, id)));
+        }
+    }
+    if let Some(aliases) = swift["palette"]["aliases"].as_object_mut() {
+        aliases.retain(|id, _| !listed(&REMOVAL_AWAITING_REPIN, id));
+    }
     // The Swift dump reflects each binding's parsed `when` clause too; the catalog keeps its text.
     if let Some(defaults) = swift.get_mut("key_binding_defaults").and_then(Value::as_object_mut) {
         for list in defaults.values_mut() {
