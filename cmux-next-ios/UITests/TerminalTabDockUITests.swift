@@ -12,9 +12,12 @@ import XCTest
 /// attached (connecting, its kept frame on screen, as the SR tab was) unless a test says otherwise;
 /// the other terminals attach (the mock shell). At every stop the dock is checked as
 /// TerminalComposerAlwaysUITests checks it: the composer field, the compose key and the Control key
-/// are there, inside the window, hittable and drawn (their pixels are not the page's flat
-/// background), and the page's own report of its dock (`terminal.dock.probe`) is kept beside each
-/// screen.
+/// are there, inside the window and drawn (their pixels are not the page's flat background), and a
+/// touch on the key row and on the composer reaches the page's dock, as the page's own report
+/// (`terminal.dock.probe`, kept beside each screen) hit-tests them. XCUITest's own hittable is kept
+/// in each stop's facts, not judged: the quick slide's feedback layer is an unlabeled full-screen
+/// accessibility node that makes it say no on any page (cmux#74743). The keyboard walk taps the field by its point instead, and requires the field to
+/// take the keyboard: a cover over the dock takes that tap.
 final class TerminalTabDockUITests: XCTestCase {
     /// The strip's order (one pane).
     static let order = ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs",
@@ -111,10 +114,15 @@ final class TerminalTabDockUITests: XCTestCase {
         pause(2.0)
         for (n, tab) in ["t-strip-solo", "t-strip-tests", "t-strip-solo"].enumerated() {
             let field = app.textViews["terminal.composer.field"]
-            if field.waitForExistence(timeout: 5), field.isHittable {
-                field.tap()
-                _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+            if field.waitForExistence(timeout: 5) {
+                // By its point, as a finger taps: whatever is drawn over the field takes the tap.
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                // This tab's field takes the typing (a keyboard already up from the last tab is not enough).
+                let focus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+                let typing = XCTWaiter().wait(for: [focus], timeout: 5) == .completed && app.keyboards.firstMatch.exists
                 shoot(app.screenshot(), "\(look)-keyboard-\(n + 1)-before-swipe")
+                XCTAssertTrue(typing, "\(look): a tap on the composer field of \(activeID(app) ?? "-") starts typing there")
+                stops.append("\(look)-keyboard-\(n + 1)-before-swipe\t\(typing ? "ok" : "MISSING: the tap on the field did not start typing there")\t-")
             }
             let from = activeID(app).flatMap { Self.order.firstIndex(of: $0) } ?? 0
             page(app, forward: Self.order.firstIndex(of: tab)! > from)
@@ -309,7 +317,7 @@ final class TerminalTabDockUITests: XCTestCase {
 
     // MARK: The dock
 
-    /// The dock on the page shown now: every control there, inside the window, hittable and drawn.
+    /// The dock on the page shown now: every control there, inside the window, reached by a touch and drawn.
     @MainActor
     @discardableResult
     private func checkDock(_ app: XCUIApplication, _ label: String, tab: String?) -> Bool {
@@ -333,9 +341,17 @@ final class TerminalTabDockUITests: XCTestCase {
         var problems: [String] = []
         if !present { problems.append("no composer field") }
         if counts.max() ?? 0 > 1 { problems.append("more than one dock exposed \(counts)") }
-        if !hittable.field { problems.append("field not hittable") }
-        if !hittable.compose { problems.append("compose key not hittable") }
-        if !hittable.control { problems.append("Control key not hittable") }
+        // A finger on the key row and on the composer reaches the dock of the page on screen,
+        // as the page itself hit-tests them (nothing drawn over them takes the touch).
+        let pages = probeValues.joined(separator: " || ").components(separatedBy: " || ")
+        if probeValues.isEmpty {
+            problems.append("no dock probe")
+        } else if !pages.contains(where: { $0.contains("touchKeyRow=dock") && $0.contains("touchComposer=dock") }) {
+            let touches = pages.map { line in
+                line.split(separator: " ").filter { $0.hasPrefix("page=") || $0.hasPrefix("touch") }.joined(separator: " ")
+            }
+            problems.append("a touch on the dock reaches no page's dock [\(touches.joined(separator: "; "))]")
+        }
         var spreads = (key: -1.0, composer: -1.0)
         if field.exists, control.exists {
             for (name, frame) in [("field", field.frame), ("control", control.frame)] where !window.insetBy(dx: -1, dy: -1).contains(frame) {
