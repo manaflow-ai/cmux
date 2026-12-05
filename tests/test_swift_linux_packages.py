@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +73,14 @@ def check_rows(failures: list[str]) -> None:
         for target in targets:
             if not re.search(r'\.testTarget\(\s*name:\s*"' + re.escape(target) + '"', text):
                 failures.append(f"{dir_}: its manifest declares no test target {target}")
+        # Every target holds a test the lane's build compiles: package-test-lane.sh refuses the row before its
+        # build otherwise (scripts/ci/swift_static_suites.py). #73277 took CmuxMobileDesignCoreTests out of the kit
+        # and left CmuxMobileAuthTests with only `#if os(iOS)` suites; the row named both, and every listed run
+        # failed there from 2026-12-03 until the row dropped them.
+        static = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/swift_static_suites.py"), "check",
+                                 str(ROOT / dir_), ",".join(targets)], capture_output=True, text=True, timeout=120)
+        if static.returncode != 0:
+            failures.append(f"{dir_}: a listed test target compiles no test: {static.stderr.strip()}")
         reach = manifest_reach(manifest)
         for pair in envs:
             key = pair.split("=", 1)[0]
