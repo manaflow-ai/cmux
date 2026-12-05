@@ -1,0 +1,20 @@
+{
+  "id": "home-pull-no-reconnect-toast",
+  "title": "A pull to refresh on Home's list shows only its own wheel while it reaches the Mac: no \"Reconnecting…\" toast over a live list, and over a dropped link the toast it already had (no swap to Reconnecting) until the read answers",
+  "source": [
+    "regression:home-pull-no-reconnect-toast"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/HomeConnectionStatusTests"
+  ],
+  "ui": [
+    "HomePullToRefreshUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/MacHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/HomeRetry.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefreshModifier.swift",
+    "cmux-next-ios/UITests/HomePullToRefreshUITests.swift"
+  ]
+}
