@@ -114,6 +114,11 @@ public final class BrowserExternalApps {
     /// "popup ending on vscode").
     private var toldNoApp: [NoAppKey: Date] = [:]
     private struct NoAppKey: Hashable { let tab: ObjectIdentifier?; let scheme: String }
+    /// The tabs and schemes whose gesture-less "open this app?" question is open (``open``): a page
+    /// that retries its return in a loop asks once until the person answers, not a stack of the same
+    /// question (https://github.com/manaflow-ai/cmux/issues/38296). Per tab, so one tab's open question
+    /// never hides another's return; a closed tab answers its prompts, which clears its entries.
+    private var asking: Set<NoAppKey> = []
     private static let noAppQuiet: TimeInterval = 5
     var now: () -> Date = Date.init
 
@@ -198,7 +203,13 @@ public final class BrowserExternalApps {
             return launch(url)
         }
         let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
+        let pending = NoAppKey(tab: tab, scheme: scheme)
+        let tracked = !userGesture && tab != nil
+        if tracked {
+            guard asking.insert(pending).inserted else { return }
+        }
         ask(.openExternalApp(app: name, scheme: scheme), site) { [weak self] response in
+            if tracked { self?.asking.remove(pending) }
             switch response {
             case .allow:
                 self?.allowAlways(scheme, for: site)
