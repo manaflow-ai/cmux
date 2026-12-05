@@ -1,3 +1,4 @@
+import CmuxMobileModel
 import Foundation
 
 /// How fast each way of keeping a Mac's rows on disk is on this device (`WorkspaceRowDisk.Kind`):
