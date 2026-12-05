@@ -65,13 +65,8 @@ public final class OverlaySurfaceView: NSView {
         didSet { if edgeWidth != oldValue { applyShape() } }
     }
 
-    /// Whether the surface draws its edge (the theme edge over Liquid Glass, ``edgeView``, or the hairline of
-    /// the other materials). False for the App's glass under a web surface whose own edge is clear (host
-    /// glass's `edge: false`; issue 74715: New Tab's borderless composer and its suggestions), so the surface
-    /// has the same edge on the App's glass as on the page's.
-    public var drawsEdge = true {
-        didSet { if drawsEdge != oldValue { applyTheme() } }
-    }
+    /// False: no edge on any material, as on the page's glass of a web surface whose edge is clear (host glass `edge: false`, issue 74715).
+    public var drawsEdge = true { didSet { if drawsEdge != oldValue { applyTheme() } } }
 
     /// The shadow the surface casts along its own shape, on every material (the tooltip's,
     /// ``Glass/makeTooltipGlass(cornerRadius:interactive:)``); nil casts none, as the overlays whose
