@@ -6049,6 +6049,12 @@
       "title" : "Share Cookies and Site Data on iPhone",
       "type" : "boolean"
     },
+    "mobile.startFromPhone" : {
+      "default" : false,
+      "description" : "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep.",
+      "title" : "Let Your Phone Start cmux",
+      "type" : "boolean"
+    },
     "mobile.terminalSizing" : {
       "default" : "smallest",
       "description" : "The size of a terminal shown on this Mac and a phone at once.",
@@ -6701,6 +6707,12 @@
       ],
       "title" : "Keep Mac Awake for Your Phone",
       "type" : "string"
+    },
+    "phone.keepAwakeWhileConnected" : {
+      "default" : false,
+      "description" : "Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep.",
+      "title" : "Stay Awake While a Phone Is Connected",
+      "type" : "boolean"
     },
     "picker.pinned" : {
       "default" : [

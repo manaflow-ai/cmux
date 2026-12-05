@@ -399,6 +399,7 @@ public final class LiveCoordinator {
         store.tracksMacData = true
         store.macData = [:]
         store.macConnection = [:]
+        store.macStarts = MacStarts()
         store.macLinkReport = [:]
         store.teamDataState = .loading
         serveLinkReports()
@@ -412,6 +413,7 @@ public final class LiveCoordinator {
             let fullAccess: @MainActor () -> Bool = { [weak owner] in owner?.acpmux.fullAccess ?? false }
             return NewChatPicker(read: read, fullAccess: fullAccess)
         }
+        serveMacStarts()
         AgentSessionDirectory.shared.makeSource = { [weak self] summary in
             guard let self else { return DisconnectedAgentSource(summary: summary) }
             // The tab's own Mac (tab ids repeat across Macs); a chat of a Mac
@@ -875,6 +877,7 @@ public final class LiveCoordinator {
                                    offlineReason: reading.offlineReason)
             if let index = current.firstIndex(where: { $0.id == mac.deviceId }) { current[index] = device } else { current.append(device) }
             store.setMacs(current, teamID: teamID)
+            noteStandby([mac])
             let session = sessions[mac.deviceId]
             let generationBefore = session?.link.dialGeneration
             retarget()
@@ -928,6 +931,7 @@ public final class LiveCoordinator {
             return MacDevice(id: mac.deviceId, name: mac.name, isOnline: reading.isOnline, lastSeenAt: mac.lastSeenOrOfflineDate,
                              ownerUserID: mac.ownerUserId, machineID: mac.machineId, offlineReason: reading.offlineReason)
         }, teamID: teamID)
+        noteStandby(macs)
         #if DEBUG
         if let id = dogfoodFocusMacID, macs.contains(where: { $0.deviceId.lowercased() == id.lowercased() }) {
             UserDefaults.standard.set(id, forKey: "cmuxMobile.live.mac.\(teamID)")

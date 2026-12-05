@@ -6,6 +6,8 @@
 /// when the person opens that tab on an iPhone. Only the person changes these switches (agent policy
 /// `userOnly`).
 /// `autoApprovePhones` (off by default) skips that Allow for the account's own phones.
+/// `startFromPhone` (off by default) lets paired phones start cmux when it is not open, through a
+/// login item that holds no account credential (cmux-next-ios PROTOCOL.md "Starting cmux from a phone").
 ///
 /// `terminalSizing` and `terminalSizingOrder` are this Mac's terminal sizing
 /// policy (cmux-next-ios/PROTOCOL.md "Terminal sizing policy"): which viewer's
@@ -18,6 +20,8 @@ public nonisolated struct MobileSettings: Sendable, Equatable {
     public var siteDataHandoff = MobileSettings.siteDataHandoffDefault
     /// A new phone of the signed-in account pairs without the "Allow … to connect?" prompt.
     public var autoApprovePhones = MobileSettings.autoApprovePhonesDefault
+    /// Paired phones can start this app hidden when it is not open (`MobileStandbyAgent`).
+    public var startFromPhone = MobileSettings.startFromPhoneDefault
     /// How a terminal shown on several devices is sized (`MobileTerminalSizing`).
     public var terminalSizing = MobileSettings.terminalSizingDefault
     /// Device tokens, highest first: `mac` (this Mac's own views) or `device:<id>`.
@@ -31,6 +35,7 @@ public nonisolated struct MobileSettings: Sendable, Equatable {
         if let value = reader.bool("allowIPhoneConnections") { settings.allowIPhoneConnections = value }
         if let value = reader.bool("siteDataHandoff") { settings.siteDataHandoff = value }
         if let value = reader.bool("autoApprovePhones") { settings.autoApprovePhones = value }
+        if let value = reader.bool("startFromPhone") { settings.startFromPhone = value }
         if let value = reader.choice("terminalSizing", MobileTerminalSizing.self) { settings.terminalSizing = value }
         diagnostics = reader.diagnostics
         if case .array(let items) = root.value(at: terminalSizingOrderPath) {
