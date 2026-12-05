@@ -687,11 +687,17 @@ export class Bridge {
       s.stage = undefined;
       const refusal = this.refusalOf(e);
       if (refusal) {
-        // Said on the chat first, so the page's start card has it before the prompt's failure arrives.
+        // A start Cloud refuses by a rule (no sign-in, the plan) is the chat's answer in Cloud's words, as a folder
+        // Cloud cannot bring is: as a failed request the pane drew only "ran into a problem" over them. Said on the
+        // chat first, with its code, so the page's start card draws its own state for it (sign in, plans, size).
         s.refusal = refusal;
         this.announce(s);
+        s.turn = turn;
+        this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: refusal.message } });
+        this.endTurn(s, "end_turn");
+        return done;
       }
-      throw new RpcError(-32603, refusal?.message ?? this.failure(e), refusal ? { "cmux.cloud": { refusal } } : undefined);
+      throw new RpcError(-32603, this.failure(e));
     }
     return done.finally(() => {
       if (turn.timer) clearTimeout(turn.timer);

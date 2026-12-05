@@ -278,6 +278,11 @@ function bridge(env: Record<string, string>) {
     return (await peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] })).sessionId;
   };
   const prompt = (sessionId: string, t: string) => peer.request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text: t }] });
+  const text = () =>
+    updates
+      .filter((u) => u.sessionUpdate === "agent_message_chunk")
+      .map((u) => (u.content as { text?: string } | undefined)?.text ?? "")
+      .join("");
   /** The last refusal the bridge said on the chat. */
   const refusal = () =>
     updates
@@ -285,7 +290,7 @@ function bridge(env: Record<string, string>) {
       .map((u) => (u._meta?.["cmux.cloud"] as Json | undefined)?.refusal as { code: string; message: string; details?: Json } | null | undefined)
       .filter(Boolean)
       .at(-1);
-  return { open, prompt, refusal, stop: () => proc.kill() };
+  return { open, prompt, refusal, text, stop: () => proc.kill() };
 }
 
 test("the bridge passes a plan refusal to the page: its code and details on the chat, and no thread", async () => {
@@ -294,7 +299,9 @@ test("the bridge passes a plan refusal to the page: its code and details on the 
   const b = bridge({ CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["cat", tokenFile]) });
   try {
     const sessionId = await b.open();
-    await expect(b.prompt(sessionId, "hello")).rejects.toThrow("no plan with Cloud machines");
+    // The chat's answer is Cloud's words; nothing fails.
+    expect((await b.prompt(sessionId, "hello")).stopReason).toBe("end_turn");
+    expect(b.text()).toContain("no plan with Cloud machines");
     expect(b.refusal()).toMatchObject({ code: "cloud_plan_required", details: { plans: ["next_plus", "next_pro", "next_max"] } });
     expect(((await api("GET", "/v1/threads", token)).j.threads as unknown[]).length).toBe(0);
   } finally {
@@ -308,7 +315,8 @@ test("the bridge passes a size refusal, and a start the plan includes runs", asy
   const big = bridge({ CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["cat", tokenFile]), CMUX_CLOUD_V2_SIZE: "xl" });
   try {
     const sessionId = await big.open();
-    await expect(big.prompt(sessionId, "hello")).rejects.toThrow();
+    expect((await big.prompt(sessionId, "hello")).stopReason).toBe("end_turn");
+    expect(big.text()).toContain("does not include a 16 vCPU machine");
     expect(big.refusal()).toMatchObject({ code: "cloud_size_locked", details: { needed: "xl", allowed: "md", upgrade_plan: "next_pro" } });
   } finally {
     big.stop();
@@ -327,7 +335,8 @@ test("cmux signed out: the bridge says not_signed_in, the code the card offers S
   const b = bridge({ CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["false"]) });
   try {
     const sessionId = await b.open();
-    await expect(b.prompt(sessionId, "anyone there")).rejects.toThrow("Sign in to cmux to use Cloud v2");
+    expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
+    expect(b.text()).toContain("Sign in to cmux to use Cloud v2");
     expect(b.refusal()).toMatchObject({ code: "not_signed_in" });
   } finally {
     b.stop();

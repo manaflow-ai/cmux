@@ -137,7 +137,9 @@ test("cmux signed out: the chat says to sign in, in words", async () => {
   const b = bridge({ CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["false"]) });
   try {
     const sessionId = await b.open();
-    await expect(b.prompt(sessionId, "anyone there")).rejects.toThrow("Sign in to cmux to use Cloud v2");
+    // The chat's answer, in words (and `not_signed_in` on the chat for the page's card: plans.test.ts).
+    expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
+    expect(b.text()).toContain("Sign in to cmux to use Cloud v2");
   } finally {
     b.stop();
   }
@@ -148,7 +150,8 @@ test("an account the control plane does not know is told so, not asked for a tok
   const b = bridge({ CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["cat", tokenFile]) });
   try {
     const sessionId = await b.open();
-    await expect(b.prompt(sessionId, "anyone there")).rejects.toThrow("Cloud v2 did not accept this cmux account");
+    expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
+    expect(b.text()).toContain("Cloud v2 did not accept this cmux account");
   } finally {
     b.stop();
   }
