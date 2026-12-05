@@ -15,7 +15,9 @@ struct ProfileMenuAccountStyleTests {
         #expect(person.image === picture)
         if #available(macOS 14.4, *) { #expect(person.subtitle == "user@example.com") }
         // Who it is is a row that opens something (Accounts…), never a greyed header (Leo, 2026-11-09).
-        #expect(try #require(ActionRegistry.menuRun(of: person)).id == "accounts.show")
+        // A registry row carries its action's id, as every app-menu row does (ProfileMenuBuilderTests); `menuRun` reads
+        // only a context menu's payload ("a plain row runs its id", MenuBarMenuSpecTests).
+        #expect(person.representedObject as? String == "accounts.show")
 
         let rows = menu.items.map { $0.isSeparatorItem ? "-" : ($0.identifier?.rawValue ?? $0.title) }
         #expect(rows == ["profileMenu.person", "-", "profileMenu.team", "profileMenu.team", "-",
