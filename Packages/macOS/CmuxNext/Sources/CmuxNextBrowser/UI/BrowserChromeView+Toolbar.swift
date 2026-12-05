@@ -36,3 +36,15 @@ extension BrowserChromeView {
         })
     }
 }
+
+extension BrowserChromeView {
+    /// Back, Forward and Reload at the toolbar's leading inset and the field after them, on every row: a New Tab page's
+    /// row (``NewTabOmnibarRow``) is a browser tab's to the pixel, arrows included.
+    func installNavigation(_ navigation: NSStackView, scale: @escaping @MainActor () -> CGFloat) {
+        NSLayoutConstraint.activate([
+            density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { OmnibarStyle.toolbarInset },
+            navigation.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
+            density.bind(addressBar.leadingAnchor.constraint(equalTo: navigation.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) },
+        ])
+    }
+}

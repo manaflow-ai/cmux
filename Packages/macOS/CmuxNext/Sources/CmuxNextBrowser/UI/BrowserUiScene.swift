@@ -27,7 +27,22 @@ public struct BrowserUiScene {
                                     message: "A server with the specified hostname could not be found.",
                                     failingURL: URL(string: "https://staging.cmux.invalid/")))
         held.append(open(error, title: "Load error", size: NSSize(width: 640, height: 360)))
+        held += newTabBars()
         return held
+    }
+
+    /// The New Tab page's bar (``NewTabOmnibarRow``) and a new browser tab's (⇧⌘L), at one width: one row to the pixel.
+    private static func newTabBars() -> [AnyObject] {
+        let clip = NSView()
+        let actions = NewTabOmnibarRow.Actions(open: { _, _ in }, focusPage: {}, press: { _, _ in }, extensions: { nil })
+        let row = NewTabOmnibarRow(key: "scene-new-tab", cardClip: clip, suggestions: { _ in OmniboxSuggestionEngine() },
+                                   history: nil, actions: actions)
+        let engine = MockBrowserEngine(kind: .webkit)
+        let tab = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        let chrome = BrowserChromeView(tab: tab)
+        let size = NSSize(width: 960, height: 120)
+        return [open(row, title: "New Tab page bar", size: NSSize(width: size.width, height: max(row.chrome.toolbarRowHeight, 40))),
+                open(chrome, title: "New browser tab (⇧⌘L)", size: size), engine, clip]
     }
 
     private static func open(_ view: NSView, title: String, size: NSSize) -> NSWindow {
