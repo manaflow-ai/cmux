@@ -120,12 +120,18 @@ import Testing
 struct AgentChatUploadsPurgeTests {
     @Test func onlyThisMacsOwnDeleteDeletesAChatsUploads() async throws {
         let acpmux = try StandInAcpmux(sessions: [])
-        let feed = AgentTurnStateFeed(socketPath: acpmux.path, turns: AgentTurnStateStore())
+        let turns = AgentTurnStateStore()
+        let feed = AgentTurnStateFeed(socketPath: acpmux.path, turns: turns)
         var deleted: [String] = []
         let previous = AgentTurnStateFeed.purged
         AgentTurnStateFeed.purged = { deleted.append($0) }
         defer { AgentTurnStateFeed.purged = previous }
         feed.start(localHost: "install:chat-uploads")
+        // acpmux sends a change only to an open watch, and the watch opens on the main thread after an off-main check
+        // of the socket: wait for its first page (`watching`), since `push` blocks the main thread until a watch is in.
+        let opened = ContinuousClock.now + .seconds(5)
+        while !turns.watching, ContinuousClock.now < opened { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(turns.watching, "setup: the watch never opened")
         func purged(_ id: String, _ extra: [String: Any] = [:]) -> [String: Any] {
             let params: [String: Any] = ["sessionId": id, "session": ["sessionId": id], "kind": "purged", "recordKind": "purged", "seq": 1]
             return params.merging(extra) { $1 }
