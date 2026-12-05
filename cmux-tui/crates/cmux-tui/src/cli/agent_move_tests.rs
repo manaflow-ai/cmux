@@ -6,9 +6,11 @@ fn strings(words: &[&str]) -> Vec<String> {
 
 /// The request `cmux WORDS…` makes, read the way `run_if_requested` reads it.
 fn request(words: &[&str]) -> Result<MoveRequest, String> {
-    let (global, command) = super::super::parse_globals(&strings(words)).expect("globals parse");
+    let (mut global, command) =
+        super::super::parse_globals(&strings(words)).expect("globals parse");
     let (verb, skip) = verb_of(&command).expect("a move verb");
-    parse_request(verb, &global, &command[skip..]).map_err(|error| error.0)
+    let words = output_flag(&mut global, &command[skip..]);
+    parse_request(verb, &global, &words).map_err(|error| error.0)
 }
 
 #[test]
@@ -195,4 +197,22 @@ fn global_scan_keeps_multiple_sessions_before_move_switches() {
     assert!(matches!(global.output, super::super::OutputMode::Json));
     assert_eq!(global.machine.as_deref(), Some("auto"));
     assert_eq!(command, vec!["agent", "move", "first", "second", "--interrupt"]);
+}
+
+/// `--json` after a switch the global scan does not know (`--timings`) is the output flag, never an unknown option.
+#[test]
+fn json_after_timings_is_the_output_flag() {
+    for switch in ["--timings", "--timing", "--dry-run", "--interrupt"] {
+        let args = strings(&["move", "chat", "--to", "cloud", switch, "--json"]);
+        let (mut global, command) = super::super::parse_globals(&args).expect("globals parse");
+        let words = output_flag(&mut global, &command[1..]);
+        assert!(matches!(global.output, super::super::OutputMode::Json), "{switch}");
+        let asked = parse_request(Verb::Move, &global, &words).expect(switch);
+        assert_eq!(asked.options.len(), 1, "{switch}: {:?}", asked.options);
+    }
+    // After `--` it is a session's name.
+    let (mut global, command) =
+        super::super::parse_globals(&strings(&["move", "--to", "here", "--", "--json"]))
+            .expect("globals parse");
+    assert_eq!(output_flag(&mut global, &command[1..]), strings(&["--to", "here", "--", "--json"]));
 }

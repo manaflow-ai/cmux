@@ -157,6 +157,23 @@ EXAMPLES
     )
 }
 
+/// `words` without a `--json` the global scan left in them: it reads a switch it does not know (`--timings`) as one
+/// that takes the next word, so `cmux move S --to cloud --timings --json` refused "unknown option --json" (the Move to
+/// Cloud latency harness, 2026-12-03). That `--json` is the output flag, as before the verb's words.
+fn output_flag(global: &mut GlobalArgs, words: &[String]) -> Vec<String> {
+    let end = words.iter().position(|word| word == "--").unwrap_or(words.len());
+    let json = words[..end].iter().any(|word| word == "--json");
+    if json {
+        global.output = super::OutputMode::Json;
+    }
+    words
+        .iter()
+        .enumerate()
+        .filter(|(at, word)| *at >= end || *word != "--json")
+        .map(|(_, word)| word.clone())
+        .collect()
+}
+
 /// The verb's name when `command` runs it: `move …`, or `agent move …`.
 fn verb_of(command: &[String]) -> Option<(Verb, usize)> {
     match command {
@@ -168,9 +185,9 @@ fn verb_of(command: &[String]) -> Option<(Verb, usize)> {
 
 /// Handles the verb before the noun-first parser sees it.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (global, command) = super::parse_globals(args).ok()?;
+    let (mut global, command) = super::parse_globals(args).ok()?;
     let (verb, skip) = verb_of(&command)?;
-    let words = command.get(skip..).unwrap_or_default();
+    let words = &output_flag(&mut global, command.get(skip..).unwrap_or_default());
     if words.iter().any(|word| word == "--help" || word == "-h" || word == "help") {
         print!("{}", help(verb));
         return Some(0);
