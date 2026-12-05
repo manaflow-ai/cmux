@@ -12,7 +12,7 @@
 //! only past a bound far above today's, so it catches a regression without flaking on noise.
 //!
 //! Leo, 2026-11-23: "how can you do better handoffs all around? restarting... ok what if you made a
-//! f***ing new one and had that gracefully and quickly transition to it? similar to network drains."
+//! new one and had that gracefully and quickly transition to it? similar to network drains."
 
 use super::*;
 use std::sync::Arc;

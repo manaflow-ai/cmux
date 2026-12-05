@@ -120,8 +120,13 @@
   let strings = {
     placeholder: "Add a comment", add: "Return to add", save: "Return to save",
     send: "Command-Return to send to agent", sending: "Sending…", sent: "Sent", answered: "Agent replied",
-    failed: "Not answered", resolve: "Resolve",
+    failed: "Not answered", resolve: "Resolve", addButton: "Add", delete: "Delete", cancel: "Cancel",
+    saveButton: "Save",
   };
+  // The number each pick's marker shows, by its selector: its number in the agent chat's annotations
+  // (`setPinNumbers`), so a marker and the chat's chip agree. A pick the chat has not echoed yet
+  // shows its place among the page's picks.
+  let pinNumbers = new Map();
   // Comment threads (diff-comments-threads-v1): when the workspace's agent chat keeps them, Command-Return
   // in a bubble adds the pick and asks the app to send it to the agent at once
   // (`send_requested`), and the pick's thread card next to its pin shows "Sent", then the agent's
@@ -1159,7 +1164,40 @@
     const bubbleHint = document.createElement("div");
     bubbleHint.className = "hint";
     bubbleHint.setAttribute("aria-hidden", "true");
-    bubble.append(bubbleHead, field, bubbleHint);
+    // The agent chat's comment editor (webviews annotations/AnnotationOverlay.tsx): a new pick's 44 px
+    // pill with its round Add button; an added pick's editor with Delete, Cancel and Save under it.
+    const bubbleButton = (className, icon, act) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = className;
+      if (icon) button.innerHTML = icon;
+      // The field keeps focus; the press acts on release, as the chat's buttons do.
+      button.addEventListener("pointerdown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("mousedown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (draft) act();
+      });
+      return button;
+    };
+    const icon = (paths) => `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">${paths
+      .map((d) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round"></path>`)
+      .join("")}</svg>`;
+    const bubbleSubmit = bubbleButton("submit", icon(["M5.25 12.169L9.638 16.557L18.75 7.444"]), () => finishDraft(true));
+    const bubbleFooter = document.createElement("div");
+    bubbleFooter.className = "footer";
+    const bubbleDelete = bubbleButton("delete", icon([
+      "M4 7L20 7M9.5 7L9.5 5C9.5 4.172 10.172 3.5 11 3.5L13 3.5C13.828 3.5 14.5 4.172 14.5 5L14.5 7",
+      "M6 7L6.85 19.1C6.903 19.889 7.559 20.502 8.35 20.5L15.65 20.5C16.441 20.502 17.097 19.889 17.15 19.1L18 7",
+      "M10 10.5L10 16.5M14 10.5L14 16.5",
+    ]), () => removeDraftPick());
+    const bubbleSpacer = document.createElement("span");
+    bubbleSpacer.className = "spacer";
+    const bubbleCancel = bubbleButton("cancel", "", () => finishDraft(false));
+    const bubbleSave = bubbleButton("save", "", () => finishDraft(true));
+    bubbleFooter.append(bubbleDelete, bubbleSpacer, bubbleCancel, bubbleSave);
+    bubble.append(bubbleHead, field, bubbleHint, bubbleSubmit, bubbleFooter);
     const threadLayer = document.createElement("div");
     Object.assign(threadLayer.style, { position: "fixed", inset: "0", pointerEvents: "none" });
 
@@ -1185,36 +1223,52 @@
       regionInkSvg, regionInkPaths: [], strokeSvg, strokePath,
       margin, border, padding, content, badge,
       pinLayer, pins: [], threadLayer, threadCards: [], bubble, bubbleNumber, bubbleWhat, field, bubbleHint,
+      bubbleSubmit, bubbleDelete, bubbleCancel, bubbleSave,
     };
   };
 
-  // The bubble and pins (emil-design-foundations / emil-animations): a system-font card with a
-  // hairline edge and a soft two-layer shadow, light and dark; it enters in 160 ms with a strong
-  // ease-out from 4 px above and 0.98 scale, and only fades when motion is reduced. Pins are the
-  // pick's own color with a white ring, so they read on any page.
+  // The bubble and pins are the agent chat's comment editor and markers (webviews
+  // annotations/annotations.css, measured in the app): a 294 px editor, 22 px corner, its field 16 px
+  // in with one 24 px line of 13 px text; the 25 px blue teardrop marker. On a web page the editor's
+  // fill is near solid (0.97, not the chat's 0.88), blurs what is under it and casts a soft shadow, as
+  // no app surface is beneath it and page text showed through.
   const bubbleStyles = `
-    .bubble { position: fixed; display: none; box-sizing: border-box; width: 296px; max-width: calc(100vw - 16px);
-      padding: 9px 12px 8px; border-radius: 12px; background: rgba(255, 255, 255, 0.98); color: rgba(0, 0, 0, 0.88);
-      border: 0.5px solid rgba(0, 0, 0, 0.14); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
-      font: 13px/18px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased;
+    .bubble { position: fixed; display: none; box-sizing: border-box; width: 294px; max-width: calc(100vw - 16px);
+      padding: 0; border-radius: 22px; background: rgba(254, 255, 255, 0.97); color: rgb(0, 0, 0);
+      -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 12px 32px rgba(0, 0, 0, 0.16);
+      font: 13px/24px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
       pointer-events: auto; cursor: auto; text-align: left; transform-origin: var(--origin, top left); }
     .bubble[data-open] { display: block; animation: cmux-bubble-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
-    @keyframes cmux-bubble-in { from { opacity: 0; transform: translateY(var(--from, -4px)) scale(0.98); } to { opacity: 1; transform: none; } }
+    @keyframes cmux-bubble-in { from { opacity: 0; transform: translateY(var(--from, -4px)) scale(0.96); } to { opacity: 1; transform: none; } }
     @keyframes cmux-bubble-fade { from { opacity: 0; } to { opacity: 1; } }
-    .head { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 3px; font-size: 11px; line-height: 16px;
-      color: rgba(0, 0, 0, 0.5); }
-    .num { flex: none; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
-      font-weight: 600; font-size: 10px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
-    .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    textarea { display: block; box-sizing: border-box; width: 100%; height: 22px; max-height: 128px; margin: 0; padding: 2px 0;
-      border: 0; outline: none; resize: none; overflow-y: auto; background: transparent; color: inherit; font: inherit; }
-    textarea::placeholder { color: rgba(0, 0, 0, 0.36); }
-    .hint { margin-top: 2px; text-align: right; font-size: 11px; line-height: 14px; color: rgba(0, 0, 0, 0.38); }
-    .pin { position: fixed; display: none; box-sizing: border-box; min-width: 20px; height: 20px; padding: 0 5px;
-      border-radius: 10px; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
-      font: 600 11px/16px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; text-align: center;
+    .head, .hint { display: none; }
+    textarea { display: block; box-sizing: border-box; width: calc(100% - 60px); height: 24px; max-height: 128px;
+      margin: 10px 44px 10px 16px; padding: 0; border: 0; outline: none; resize: none; overflow-y: auto;
+      background: transparent; color: inherit; font: inherit; }
+    .bubble[data-mode="edit"] textarea { width: calc(100% - 32px); margin-right: 16px; }
+    textarea::placeholder { color: rgb(97, 97, 97); }
+    .bubble button { box-sizing: border-box; margin: 0; font: inherit; cursor: default; }
+    .bubble button svg { display: block; }
+    .submit { position: absolute; right: 8px; bottom: 8px; display: flex; width: 28px; height: 28px; align-items: center;
+      justify-content: center; padding: 0; border: 0; border-radius: 50%; background: rgb(0, 0, 0); color: rgb(254, 255, 255); }
+    .bubble[data-mode="edit"] .submit { display: none; }
+    .footer { display: none; align-items: flex-start; gap: 8px; padding: 0 12px 16px 8px; }
+    .bubble[data-mode="edit"] .footer { display: flex; }
+    .spacer { flex: 1; }
+    .delete { display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; padding: 0; border: 0;
+      border-radius: 50%; background: transparent; color: rgb(97, 97, 97); }
+    .cancel, .save { height: 28px; padding: 0 8px; border-radius: 999px; font-size: 13px; line-height: 26px; }
+    .cancel { border: 1px solid rgba(0, 0, 0, 0.14); background: transparent; color: rgb(0, 0, 0); }
+    .save { border: 1px solid transparent; background: rgb(0, 0, 0); color: rgb(254, 255, 255); }
+    .delete:hover, .cancel:hover { background: rgba(0, 0, 0, 0.08); }
+    .delete:hover { color: rgb(0, 0, 0); }
+    .submit:hover, .save:hover { background: rgba(0, 0, 0, 0.8); }
+    .pin { position: fixed; display: none; box-sizing: border-box; width: 25px; height: 25px; padding: 0;
+      border-radius: 50% 50% 50% 4px; background: rgb(2, 133, 255); outline: 1px solid rgb(255, 255, 255); color: rgb(255, 255, 255);
+      font: 700 11px/25px -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", sans-serif; text-align: center;
       font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; pointer-events: none;
-      animation: cmux-pin-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+      transform-origin: bottom left; animation: cmux-pin-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
     .pin[data-draft] { opacity: 0.85; }
     .thread { position: fixed; display: none; box-sizing: border-box; width: 264px; max-width: calc(100vw - 16px);
       max-height: 220px; overflow-y: auto; padding: 7px 10px 8px; border-radius: 10px; background: rgba(255, 255, 255, 0.98);
@@ -1234,11 +1288,15 @@
     .thread[data-state="sent"] .resolve, .thread[data-state="answered"] .resolve, .thread[data-state="failed"] .resolve { display: inline-block; }
     @keyframes cmux-pin-in { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
     @media (prefers-color-scheme: dark) {
-      .bubble { background: rgba(40, 40, 43, 0.98); color: rgba(255, 255, 255, 0.92); border-color: rgba(255, 255, 255, 0.16);
-        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3); }
-      .head { color: rgba(255, 255, 255, 0.55); }
-      textarea::placeholder { color: rgba(255, 255, 255, 0.36); }
-      .hint { color: rgba(255, 255, 255, 0.4); }
+      .bubble { background: rgba(30, 30, 30, 0.97); color: rgb(255, 255, 255);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 12px 32px rgba(0, 0, 0, 0.5); }
+      textarea::placeholder { color: rgb(170, 170, 170); }
+      .submit, .save { background: rgb(255, 255, 255); color: rgb(30, 30, 30); }
+      .submit:hover, .save:hover { background: rgba(255, 255, 255, 0.8); }
+      .delete { color: rgb(170, 170, 170); }
+      .cancel { border-color: rgba(255, 255, 255, 0.14); color: rgb(255, 255, 255); }
+      .delete:hover, .cancel:hover { background: rgba(255, 255, 255, 0.08); }
+      .delete:hover { color: rgb(255, 255, 255); }
       .thread { background: rgba(40, 40, 43, 0.98); color: rgba(255, 255, 255, 0.92); border-color: rgba(255, 255, 255, 0.16); }
       .thread .state { color: rgba(255, 255, 255, 0.55); }
       .thread .resolve { border-color: rgba(255, 255, 255, 0.24); }
@@ -1349,15 +1407,14 @@
         pin.style.display = "none";
         continue;
       }
-      const tint = selectionColor(reference.colorIndex || 0);
       const rect = element.getBoundingClientRect();
-      pin.textContent = String(pickNumber(reference));
-      pin.style.background = tint;
-      pin.style.color = contrastingTextColor(tint);
+      const chatNumber = reference.added === false ? undefined : pinNumbers.get(reference.baseline?.selector);
+      pin.textContent = String(chatNumber ?? pickNumber(reference));
       pin.toggleAttribute("data-draft", reference.added === false);
       pin.style.display = "block";
-      pin.style.left = `${Math.max(4, Math.min(rect.left - 9, (globalThis.innerWidth || 0) - 26))}px`;
-      pin.style.top = `${Math.max(4, Math.min(rect.top - 9, (globalThis.innerHeight || 0) - 24))}px`;
+      // The chat's marker: its pointed corner on the element's top-left corner, inside the viewport.
+      pin.style.left = `${Math.max(4, Math.min(rect.left, (globalThis.innerWidth || 0) - 29))}px`;
+      pin.style.top = `${Math.max(4, Math.min(rect.top - 25, (globalThis.innerHeight || 0) - 29))}px`;
     }
     refreshThreads();
   };
@@ -1430,14 +1487,15 @@
     }
     overlay.bubble.style.display = "";
     const rect = element.getBoundingClientRect();
-    const width = overlay.bubble.offsetWidth || 296;
-    const height = overlay.bubble.offsetHeight || 72;
+    const width = overlay.bubble.offsetWidth || 294;
+    const height = overlay.bubble.offsetHeight || 44;
     const viewWidth = globalThis.innerWidth || 0;
     const viewHeight = globalThis.innerHeight || 0;
     const below = rect.bottom + 8;
     const fitsBelow = below + height <= viewHeight - 8;
     const top = fitsBelow ? below : Math.max(8, rect.top - 8 - height);
-    const left = Math.max(8, Math.min(rect.left, viewWidth - width - 8));
+    // The comment's words start where the element starts (the field's 16 px inset), as the chat's do.
+    const left = Math.max(8, Math.min(rect.left - 16, viewWidth - width - 8));
     overlay.bubble.style.left = `${left}px`;
     overlay.bubble.style.top = `${Math.max(8, Math.min(top, viewHeight - height - 8))}px`;
     overlay.bubble.style.setProperty("--from", fitsBelow ? "-4px" : "4px");
@@ -1847,7 +1905,9 @@
     return regionIndex >= 0 ? selectedReferences.length + regionIndex : -1;
   };
 
-  const selectElement = (element, stack = false) => {
+  // `draft`: a new pick starts as a draft (not added, no comment), so the snapshot this sends
+  // leaves it out and the chat gets it only on Return.
+  const selectElement = (element, stack = false, draft = false) => {
     if (!element || element === overlayHost || overlayHost?.contains(element)) return snapshot();
     annotationPhase = "idle";
     cancelSelectionRecovery();
@@ -1881,6 +1941,7 @@
         baseline: validatedBaseline,
         identity: identityFor(element),
         colorIndex: colorSequence++,
+        ...(draft ? { added: false, comment: "" } : {}),
       };
     }
     selectedReferences.push(reference);
@@ -1927,7 +1988,7 @@
     if (!overlay) return;
     const field = overlay.field;
     field.style.height = "auto";
-    field.style.height = `${Math.min(128, Math.max(22, field.scrollHeight || 22))}px`;
+    field.style.height = `${Math.min(128, Math.max(24, field.scrollHeight || 24))}px`;
   };
 
   // Opens `reference`'s bubble: a new pick (not added until Return) or an added one to edit.
@@ -1947,6 +2008,13 @@
     overlay.field.placeholder = strings.placeholder;
     overlay.field.setAttribute("aria-label", strings.placeholder);
     overlay.bubbleHint.textContent = (isNew ? strings.add : strings.save) + (sendAvailable ? ` · ${strings.send}` : "");
+    overlay.bubble.setAttribute("data-mode", isNew ? "create" : "edit");
+    overlay.bubbleSubmit.setAttribute("aria-label", strings.addButton);
+    overlay.bubbleSubmit.title = strings.addButton;
+    overlay.bubbleDelete.setAttribute("aria-label", strings.delete);
+    overlay.bubbleDelete.title = strings.delete;
+    overlay.bubbleCancel.textContent = strings.cancel;
+    overlay.bubbleSave.textContent = strings.saveButton;
     overlay.bubble.removeAttribute("data-open");
     // Restart the enter animation for each bubble, also when it moves from one pick to the next.
     void overlay.bubble.offsetWidth;
@@ -2002,7 +2070,7 @@
       return snapshot();
     }
     const before = selectedReferences.length;
-    selectElement(element, true);
+    selectElement(element, true, true);
     const reference = selectedReferences[selectedReferences.length - 1];
     if (!reference || reference.element !== element) return snapshot();
     if (selectedReferences.length > before) {
@@ -2036,13 +2104,20 @@
       finishDraft(false);
     } else if ((event.key === "Backspace" || event.key === "Delete") && !draft.isNew && overlay.field.value === "") {
       event.preventDefault();
-      const index = selectedReferences.indexOf(draft.reference);
-      draft = null;
-      overlay.bubble.removeAttribute("data-open");
-      overlay.bubble.style.display = "none";
-      if (index >= 0) removeSelectionAt(index);
-      refreshOverlay();
+      removeDraftPick();
     }
+  };
+
+  // Delete in an added pick's editor (or Delete on its emptied comment): the pick leaves the page,
+  // and its annotation the chat.
+  const removeDraftPick = () => {
+    if (!draft || !overlay) return;
+    const index = selectedReferences.indexOf(draft.reference);
+    draft = null;
+    overlay.bubble.removeAttribute("data-open");
+    overlay.bubble.style.display = "none";
+    if (index >= 0) removeSelectionAt(index);
+    refreshOverlay();
   };
 
   // Text events from the bubble stop at the document: the page never sees what is typed in it.
@@ -2431,12 +2506,24 @@
     },
 
     // The bubble's and thread cards' words in the app's language: `{placeholder, add, save, send,
-    // sending, sent, answered, failed, resolve}`.
+    // sending, sent, answered, failed, resolve, addButton, delete, cancel, saveButton}`.
     configure(words) {
-      for (const key of ["placeholder", "add", "save", "send", "sending", "sent", "answered", "failed", "resolve"]) {
+      for (const key of ["placeholder", "add", "save", "send", "sending", "sent", "answered", "failed", "resolve",
+        "addButton", "delete", "cancel", "saveButton"]) {
         if (typeof words?.[key] === "string" && words[key]) strings[key] = bounded(words[key], 120);
       }
       return snapshot();
+    },
+
+    // The agent chat's number for each pick, `{selector: number}` (the chat's annotations chip).
+    setPinNumbers(numbers) {
+      pinNumbers = new Map(
+        Object.entries(numbers && typeof numbers === "object" ? numbers : {})
+          .filter(([key, value]) => typeof key === "string" && Number.isInteger(value) && value > 0 && value < 10000)
+          .slice(0, 500),
+      );
+      refreshPins();
+      return true;
     },
 
     // The open bubble's text, as typed (automation and captures; a person types into the field).
