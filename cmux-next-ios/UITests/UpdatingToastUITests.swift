@@ -80,11 +80,11 @@ final class UpdatingToastUITests: XCTestCase {
                 attach(app, "\(name)-0-before-\(look)")
                 shotBefore = true
             }
-            if let toast = seen.toast, !shotShowing {
+            if seen.toast != nil, !shotShowing {
                 // Let the toast's entrance finish before the frame.
                 settle(0.6)
                 attach(app, "\(name)-1-showing-\(look)")
-                checkPlace(app, toast: toast, page: page, name: "\(name)-\(look)")
+                checkPlace(app, page: page, name: "\(name)-\(look)")
                 shotShowing = true
             }
             if shotShowing, seen.toast != nil, seen.t - (line.toastAt ?? 0) > 3, announcedWhileUp == nil {
@@ -209,60 +209,77 @@ final class UpdatingToastUITests: XCTestCase {
         var quietLookAt: TimeInterval?
         var firstLookAt: TimeInterval?
         var looks = 0
+        /// Looks whose snapshot failed.
+        var missed = 0
 
         var now: TimeInterval { Date().timeIntervalSince(start) }
 
         struct Look {
             let t: TimeInterval
             let rows: Bool
-            let toast: XCUIElement?
+            /// The toast's frame, nil when it is not on screen.
+            let toast: CGRect?
         }
 
+        /// One snapshot of the whole screen per look, read in memory: an element that goes between two
+        /// queries (the toast when the list answers) cannot fail the read.
         @MainActor
         mutating func look(_ app: XCUIApplication, _ page: Page) -> Look {
             looks += 1
             let t = now
             if firstLookAt == nil { firstLookAt = t }
-            let row = page == .home ? app.buttons["home.row.stress-4"]
-                : app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row.")).firstMatch
-            let rows = row.exists
+            // A read that fails says nothing about the screen: not "the toast went".
+            guard let root = try? app.snapshot() else {
+                missed += 1
+                return Look(t: t, rows: false, toast: nil)
+            }
+            var all: [XCUIElementSnapshot] = []
+            Self.flatten(root, into: &all)
+            let rows = all.contains { page == .home ? $0.identifier == "home.row.stress-4" : $0.identifier.hasPrefix("workspace.row.") }
             if rows, rowsAt == nil, t >= 0 { rowsAt = t }
-            let toast = app.descendants(matching: .any)[page.toastID]
-            let shows = toast.exists
+            let toast = all.first { $0.identifier == page.toastID }
+            let shows = toast != nil
             if shows, toastAt == nil { toastAt = t }
             if !shows, toastAt != nil, toastGoneAt == nil { toastGoneAt = t }
             if !shows, quietLookAt == nil, t >= 3, t < UpdatingToastUITests.quietFor { quietLookAt = t }
             // "Updating…" anywhere else: Home's chip, Workspaces' subtitle, a second toast. The toast's
             // own text is an element inside its frame.
             if strayAt == nil {
-                let toastFrame = shows ? toast.frame.insetBy(dx: -2, dy: -2) : .null
-                let matches = app.descendants(matching: .any).matching(NSPredicate(
-                    format: "label CONTAINS[c] %@ AND identifier != %@ AND identifier != %@", "Updating", page.toastID, "debug.announcements"))
-                let count = min(matches.count, 6)
-                for index in 0..<count {
-                    let element = matches.element(boundBy: index)
-                    guard element.exists else { continue }
-                    let frame = element.frame
-                    if !toastFrame.isNull, toastFrame.contains(CGPoint(x: frame.midX, y: frame.midY)) { continue }
+                let toastFrame = toast.map { $0.frame.insetBy(dx: -2, dy: -2) } ?? .null
+                let stray = all.first { element in
+                    guard element.label.localizedCaseInsensitiveContains("Updating"),
+                          element.identifier != page.toastID, element.identifier != "debug.announcements" else { return false }
+                    return toastFrame.isNull || !toastFrame.contains(CGPoint(x: element.frame.midX, y: element.frame.midY))
+                }
+                if let stray {
                     strayAt = t
-                    strayWhere = "\(element.identifier.isEmpty ? "type \(element.elementType.rawValue)" : element.identifier) "
-                        + "\"\(element.label)\" at y=\(Int(frame.minY))"
-                    break
+                    strayWhere = "\(stray.identifier.isEmpty ? "type \(stray.elementType.rawValue)" : stray.identifier) "
+                        + "\"\(stray.label)\" at y=\(Int(stray.frame.minY))"
                 }
             }
-            return Look(t: t, rows: rows, toast: shows ? toast : nil)
+            return Look(t: t, rows: rows, toast: toast?.frame)
+        }
+
+        private static func flatten(_ element: XCUIElementSnapshot, into all: inout [XCUIElementSnapshot]) {
+            all.append(element)
+            for child in element.children { flatten(child, into: &all) }
         }
 
         var summary: String {
             let f = UpdatingToastUITests.f
-            return "start=\(String(format: "%.3f", start.timeIntervalSince1970)) looks=\(looks) first=\(f(firstLookAt)) rows=\(f(rowsAt)) "
+            return "start=\(String(format: "%.3f", start.timeIntervalSince1970)) looks=\(looks) missed=\(missed) first=\(f(firstLookAt)) rows=\(f(rowsAt)) "
                 + "quiet=\(f(quietLookAt)) toast=\(f(toastAt)) gone=\(f(toastGoneAt)) stray=\(f(strayAt)) \(strayWhere ?? "")"
         }
     }
 
     /// The toast is the top one: under the top bar, above the first row, covering none.
     @MainActor
-    private func checkPlace(_ app: XCUIApplication, toast: XCUIElement, page: Page, name: String) {
+    private func checkPlace(_ app: XCUIApplication, page: Page, name: String) {
+        // A snapshot: the toast's frame and words from one read.
+        guard let toast = try? app.descendants(matching: .any)[page.toastID].snapshot() else {
+            XCTFail("\(name): the toast went before its place was read")
+            return
+        }
         let frame = toast.frame
         let row = page == .home ? app.buttons["home.row.stress-0"]
             : app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row.")).firstMatch
