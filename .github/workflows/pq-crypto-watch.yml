@@ -30,6 +30,8 @@ jobs:
       - name: Check out
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          # The schedule runs main's copy of this file; the code it checks is the feat-cmux-next tree.
+          ref: feat-cmux-next
           persist-credentials: false
 
       - name: No classical-only use past its migration deadline
