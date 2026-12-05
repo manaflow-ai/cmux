@@ -399,7 +399,7 @@ final class CEFInTreeHosting {
                 if !Self.keyboard(of: window, isIn: view) { _ = route.moveKeyboard(in: window, to: view) }
                 return Self.keyboard(of: window, isIn: view)
             }
-            if browser == self.browser, page.isDescendant(of: container), window.firstResponder !== page {
+            if browser == self.browser, page.isDescendant(of: container), !Self.keyboard(of: window, isIn: page) {
                 _ = route.moveKeyboard(in: window, to: page)
             }
             return false
