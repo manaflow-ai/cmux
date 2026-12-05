@@ -4,7 +4,7 @@
 // takes it all out.
 //
 // Copyright 2026 Serafim Korablev
-// Modified by Manaflow, Inc. in 2026: names, the message handler, and Copy for Agent's crop.
+// Modified by Manaflow, Inc. in 2026: names, the message handler, and Copy for Agent as a design mode pick.
 //
 // Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file
 // except in compliance with the License. You may obtain a copy of the License at
@@ -1847,11 +1847,12 @@ var CSS = [
   '.hit { position: fixed; inset: 0; pointer-events: auto; background: transparent; }',
 ].join('\n');
 
-// cmux: Copy for Agent's message: the text, and the picked box in the viewport for the chip's crop.
+// cmux: Copy for Agent: the picked box becomes a design mode pick whose comment is its numbers, so it reaches
+// the agent's chat as any pick does, with its crop (BrowserDesignModeRuntime.js `addMeasured`).
 function copied() {
-  var r = S.sel.getBoundingClientRect(), i = info(S.sel);
-  return { k: 'copy', text: markdown(), name: i.name, path: i.path,
-           rect: { x: r.left, y: r.top, w: r.width, h: r.height }, viewport: innerWidth || 0 };
+  var api = globalThis.__cmuxDesignMode;
+  if (api && api.addMeasured) api.addMeasured(S.sel, markdown());
+  return { k: 'copy' };
 }
 
 window.__cmuxMeasure = { set: set, bench: bench, act: act };

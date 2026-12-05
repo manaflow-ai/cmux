@@ -1,4 +1,3 @@
-import CmuxNextBrowserCore
 import Foundation
 import JavaScriptCore
 import Testing
@@ -78,31 +77,23 @@ import Testing
         (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
     }
 
-    @Test func copyForAgentIsACardOfItsOwnWithTheBoxForTheCrop() throws {
-        let page = URL(string: "https://example.com/pricing?plan=pro")
-        let data = Self.message(["type": "measure", "k": "copy", "text": "`div.card` on example.com/pricing", "name": "div.card",
-                                 "path": "main > div.card", "rect": ["x": 10, "y": 20, "w": 300, "h": 120], "viewport": 1280])
-        guard case .copy(let card) = try #require(BrowserMeasureScript.message(data, pageURL: page)) else {
-            Issue.record("not a copy")
-            return
-        }
-        #expect(card.name == "div.card · example.com")
-        #expect(card.text.hasPrefix("`div.card`"))
-        #expect(card.bounds == CGRect(x: 10, y: 20, width: 300, height: 120))
-        #expect(card.viewportWidth == 1280)
-        #expect(card.selector == "main > div.card")
-        #expect(card.id.hasPrefix("measure-"))
-        #expect(card.id != BrowserDesignModeCard.id(selector: "main > div.card", pageURL: page),
-                "a design mode pick of the same element keeps its own chip")
+    @Test func copyForAgentMakesTheBoxADesignModePick() throws {
+        // ⌘C hands the picked box and its numbers to design mode in the same world, which adds it as a pick
+        // whose comment is the numbers: the chat gets it with its crop and pin, through the picks' own path.
+        let measure = try BrowserMeasureScript().runtime()
+        #expect(measure.contains("api.addMeasured(S.sel, markdown())"))
+        let design = try BrowserDesignModeScript().runtime()
+        #expect(design.contains("addMeasured(element, text) {"))
     }
 
     @Test func theRuntimesOtherMessages() {
-        #expect(BrowserMeasureScript.message(Self.message(["type": "measure", "k": "off"]), pageURL: nil) == .off)
-        #expect(BrowserMeasureScript.message(Self.message(["type": "measure", "k": "snap"]), pageURL: nil) == .snap)
-        #expect(BrowserMeasureScript.message(Self.message(["type": "measure", "k": "guides", "guides": ["v:120", "h:48.5", "x:1", "v:nan"]]),
-                                             pageURL: nil) == .guides(["v:120", "h:48.5"]))
-        #expect(BrowserMeasureScript.message(Self.message(["type": "measure", "k": "dock", "dock": "{}"]), pageURL: nil) == .dock)
-        #expect(BrowserMeasureScript.message(Self.message(["type": "snapshot"]), pageURL: nil) == nil, "design mode's own")
+        #expect(BrowserMeasureScript.message(Self.message(["type": "measure", "k": "off"])) == .off)
+        #expect(BrowserMeasureScript.message(Self.message(["type": "measure", "k": "snap"])) == .snap)
+        #expect(BrowserMeasureScript.message(Self.message(["type": "measure", "k": "guides", "guides": ["v:120", "h:48.5", "x:1", "v:nan"]]))
+            == .guides(["v:120", "h:48.5"]))
+        #expect(BrowserMeasureScript.message(Self.message(["type": "measure", "k": "dock", "dock": "{}"])) == .other)
+        #expect(BrowserMeasureScript.message(Self.message(["type": "measure", "k": "copy"])) == .other, "already a pick")
+        #expect(BrowserMeasureScript.message(Self.message(["type": "snapshot"])) == nil, "design mode's own")
         #expect(BrowserMeasureScript.isRequest(Self.message(["type": "measure_requested"])))
         #expect(!BrowserMeasureScript.isRequest(Self.message(["type": "exit_requested"])))
     }

@@ -1,11 +1,10 @@
 import AppKit
-public import CmuxNextBrowserCore
-public import CoreGraphics
 public import Foundation
 
 /// Measure (CMUX-2253), a sub-mode of design mode: rulers, guides and box numbers over the page, ⌥ for
-/// distances, ⌥S to keep one, X for every box, ⌘C to copy the picked box for the agent, Escape back to
-/// design mode. Started from design mode's dock (its ruler, or M).
+/// distances, ⌥S to keep one, X for every box, ⌘C to give the picked box to the agent (it becomes a design
+/// mode pick whose comment is its numbers, so it reaches the chat as any pick does, with its crop), Escape
+/// back to design mode. Started from design mode's dock (its ruler, or M).
 ///
 /// The runtime (`BrowserMeasureRuntime.js`, Apache-2.0, its notice in THIRD_PARTY_LICENSES.md) runs in
 /// cmux's isolated world beside design mode's, in a closed shadow root in the top layer, and posts
@@ -41,14 +40,12 @@ public nonisolated struct BrowserMeasureScript: Sendable {
     public enum Message: Equatable, Sendable {
         /// Escape: Measure is done; design mode comes back.
         case off
-        /// ⌘C on a picked box: Copy for Agent's card.
-        case copy(BrowserDesignModeCard)
         /// A guide caught an edge or a middle: felt once, as the Mac's own guides are.
         case snap
         /// The page's guides changed: kept for the page.
         case guides([String])
-        /// Something only the native dock reads (its rows, times, notes): nothing to do yet.
-        case dock
+        /// Anything else (the native dock's rows, times and notes; Copy for Agent, already a pick): nothing to do.
+        case other
     }
 
     /// Design mode's message that asks for Measure (its dock's ruler, or M).
@@ -88,15 +85,14 @@ public nonisolated struct BrowserMeasureScript: Sendable {
         object(message)?["type"] as? String == requestType
     }
 
-    /// `message` as Measure's, or nil when it is design mode's own. `pageURL` names the card's page.
-    public static func message(_ message: Data, pageURL: URL?) -> Message? {
+    /// `message` as Measure's, or nil when it is design mode's own.
+    public static func message(_ message: Data) -> Message? {
         guard let object = object(message), object["type"] as? String == "measure", let kind = object["k"] as? String else { return nil }
         switch kind {
         case "off": return .off
         case "snap": return .snap
         case "guides": return .guides((object["guides"] as? [String] ?? []).filter(isGuide))
-        case "copy": return card(object, pageURL: pageURL).map(Message.copy) ?? .dock
-        default: return .dock
+        default: return .other
         }
     }
 
@@ -105,18 +101,6 @@ public nonisolated struct BrowserMeasureScript: Sendable {
         let parts = text.split(separator: ":", maxSplits: 1)
         guard parts.count == 2, parts[0] == "v" || parts[0] == "h", let at = Double(parts[1]) else { return false }
         return at.isFinite && abs(at) < 1_000_000
-    }
-
-    /// Copy for Agent's card: the measured box's text for the agent and its place for the chip's crop,
-    /// under an id of its own per box and page (a design mode pick of the same element keeps its chip).
-    static func card(_ object: [String: Any], pageURL: URL?) -> BrowserDesignModeCard? {
-        guard let text = object["text"] as? String, !text.isEmpty, let path = object["path"] as? String else { return nil }
-        let rect = object["rect"] as? [String: Any] ?? [:]
-        func number(_ key: String) -> Double { (rect[key] as? NSNumber)?.doubleValue ?? 0 }
-        let name = [object["name"] as? String, pageURL?.host()].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        return BrowserDesignModeCard(id: "measure-" + BrowserDesignModeCard.id(selector: path, pageURL: pageURL), name: name, text: text,
-                                     bounds: CGRect(x: number("x"), y: number("y"), width: number("w"), height: number("h")),
-                                     viewportWidth: (object["viewport"] as? NSNumber)?.doubleValue ?? 0, selector: path)
     }
 
     private static func object(_ data: Data) -> [String: Any]? {
@@ -154,7 +138,7 @@ public nonisolated struct BrowserMeasureGuides: Sendable, Equatable {
 }
 
 /// The app's side of Measure over design mode: starts it when design mode's dock asks, ends it on
-/// Escape, keeps each page's guides while the app runs, and hands Copy for Agent's card on.
+/// Escape, and keeps each page's guides while the app runs.
 @MainActor
 public final class BrowserMeasure {
     private var guides = BrowserMeasureGuides()
@@ -164,10 +148,8 @@ public final class BrowserMeasure {
     /// Handles `message` from `page` when it is Measure's or asks for Measure; false for design mode's own.
     /// - Parameters:
     ///   - overDesignMode: Whether design mode is on in the page; Measure starts only over it.
-    ///   - give: Takes Copy for Agent's card where design mode's picks go.
     ///   - failed: Runs when the page refused Measure.
-    public func handle(_ message: Data, from page: any BrowserTab, overDesignMode: Bool,
-                       give: (BrowserDesignModeCard) -> Void, failed: @escaping @MainActor () -> Void) -> Bool {
+    public func handle(_ message: Data, from page: any BrowserTab, overDesignMode: Bool, failed: @escaping @MainActor () -> Void) -> Bool {
         if BrowserMeasureScript.isRequest(message) {
             guard overDesignMode else { return true }
             let kept = guides.guides(for: page.state.url)
@@ -176,13 +158,12 @@ public final class BrowserMeasure {
             }
             return true
         }
-        guard let said = BrowserMeasureScript.message(message, pageURL: page.state.url) else { return false }
+        guard let said = BrowserMeasureScript.message(message) else { return false }
         switch said {
         case .off: Task { [weak page] in await page?.stopMeasure() }
-        case .copy(let card): give(card)
         case .snap: NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         case .guides(let kept): guides.keep(kept, for: page.state.url)
-        case .dock: break
+        case .other: break
         }
         return true
     }

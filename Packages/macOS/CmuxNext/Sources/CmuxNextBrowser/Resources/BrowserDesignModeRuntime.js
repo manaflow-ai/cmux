@@ -3463,6 +3463,24 @@
       return true;
     },
 
+    // Measure's Copy for Agent (BrowserMeasureScript, the same world): `element` becomes an added pick whose
+    // comment is `text`, the box's numbers, so it reaches the chat as any pick does, with its crop and pin.
+    addMeasured(element, text) {
+      if (!(element instanceof Element) || element === overlayHost || overlayHost?.contains(element)) return false;
+      const baseline = baselineFor(element);
+      if (!baseline) return false;
+      let reference = selectedReferences.find((candidate) => candidate.element === element);
+      if (!reference) {
+        reference = { element, baseline, identity: identityFor(element), colorIndex: colorSequence++ };
+        selectedReferences.push(reference);
+      }
+      reference.comment = bounded(String(text ?? "").trim(), maxCommentCharacters);
+      reference.added = true;
+      revision += 1;
+      emit();
+      return true;
+    },
+
     applyStyle(property, value) {
       property = String(property || "").trim().toLowerCase();
       value = bounded(String(value ?? "").trim(), maxStyleValueCharacters);

@@ -28,7 +28,7 @@ final class BrowserDesignModeController {
     private let strings = BrowserDesignModeStrings()
     /// What each tab (by tab key) already sent, so a scroll or a repaint sends nothing.
     private var cards: [String: BrowserDesignModeCards] = [:]
-    /// Measure over design mode (CMUX-2253): its Copy for Agent cards go where picks go (``deliver(_:from:key:)``).
+    /// Measure over design mode (CMUX-2253); its Copy for Agent is a pick, so it arrives here as one.
     private let measure = BrowserMeasure()
     private lazy var picks = BrowserPickAnnotations(relay: services?.agentTabs.paneShared.viewerAnnotations)
     /// The comment threads sent from picks, keyed by card id; each change is drawn on its pick's page.
@@ -68,8 +68,7 @@ final class BrowserDesignModeController {
     /// A design mode message from `page` (`BrowserTabIntent.designMode`).
     func receive(_ message: Data, from page: any BrowserTab) {
         guard let services, let key = services.cache.key(of: page) else { return }
-        if measure.handle(message, from: page, overDesignMode: cards[key] != nil, give: { [weak self] in self?.deliver([$0], from: page, key: key) },
-                          failed: { [weak self] in self?.notice(self?.strings.couldNotStart ?? "", key) }) { return }
+        if measure.handle(message, from: page, overDesignMode: cards[key] != nil, failed: { [weak self] in self?.notice(self?.strings.couldNotStart ?? "", key) }) { return }
         if BrowserDesignModeCards.isExitRequest(message) {
             if let entry = services.cache.existingBrowser(key), entry.state.modes.designMode { toggle(entry, key: key) }
             return
@@ -82,7 +81,11 @@ final class BrowserDesignModeController {
         let change = tracker.change(message, pageURL: page.state.url)
         cards[key] = tracker
         guard !change.cards.isEmpty || !change.removed.isEmpty else { return }
+        // The Chief's Home chat in the browser's window first (Home on the left, the page on the
+        // right), else the workspace's last-used agent chat. A variation pick is sent to Home at once
+        // through a304's `home.sendMessage`; other highlights wait in the composer.
         let home = HomeNativeTranscriptView.shown(in: page.contentView.window).flatMap { $0.canAttach ? $0 : nil }
+        let near = home == nil ? self.chat(near: key) : nil, chat = near?.view
         // A highlight removed on the page takes its card out of whichever composer holds it; a
         // threaded pick removed on the page resolves its thread.
         for id in change.removed {
@@ -91,17 +94,6 @@ final class BrowserDesignModeController {
         // A pick sent as a thread has no chip: its thread card on the page holds it.
         let made = change.cards.filter { threads.threads[$0.id] == nil }
         guard !made.isEmpty else { return }
-        deliver(made, from: page, key: key)
-    }
-
-    /// Gives each of `made` (cards of tab `key`'s `page`) to the Chief's Home chat in the browser's
-    /// window first (Home on the left, the page on the right), else to the workspace's last-used agent
-    /// chat, with its element's crop. A variation pick is sent to Home at once through a304's
-    /// `home.sendMessage`; other highlights wait in the composer.
-    private func deliver(_ made: [BrowserDesignModeCard], from page: any BrowserTab, key: String) {
-        guard let services else { return }
-        let home = HomeNativeTranscriptView.shown(in: page.contentView.window).flatMap { $0.canAttach ? $0 : nil }
-        let near = home == nil ? self.chat(near: key) : nil, chat = near?.view
         let deliveries = made.map { BrowserDesignModeDelivery($0, homeShown: home != nil, agentChat: chat != nil) }
         if deliveries.contains(.nowhere) {
             services.cache.existingBrowser(key)?.state.showNotice(strings.noAgentChat)

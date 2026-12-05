@@ -1038,8 +1038,8 @@ The cmux-next app bundles the two scripts, joined into one function, as
 `BrowserMeasureRuntime.js` in the CmuxNextBrowser resource bundle
 (`Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/BrowserMeasureRuntime.js`).
 Manaflow changed them in 2026: the global, element and attribute names, the
-message handler (design mode's, each message marked `measure`), and the copy
-message (it also carries the picked box's place for a crop). The file's header
+message handler (design mode's, each message marked `measure`), and Copy for
+Agent (it makes the picked box a design mode pick). The file's header
 says so and carries the Apache-2.0 notice. The Apache License text is in
 "Shared License Texts" below.
 
