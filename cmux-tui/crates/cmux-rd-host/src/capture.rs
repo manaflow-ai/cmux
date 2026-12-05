@@ -19,6 +19,10 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub const fn new(x: u32, y: u32, w: u32, h: u32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
     /// Grows the rect to even coordinates and sizes (4:2:0 chroma), clamped to the screen.
     pub fn align_even(self, sw: u32, sh: u32) -> Rect {
         let x0 = self.x & !1;

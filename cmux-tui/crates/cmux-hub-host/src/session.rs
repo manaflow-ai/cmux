@@ -543,6 +543,8 @@ pub fn setup_line(ticket: &Ticket, offer: &RdDocument, view_only: bool) -> Value
         // clipboard was not shared to the screen sharing thing"); the viewer still offers the
         // cap only under its own clipboard setting, and a view session never syncs it.
         "clipboard": !view_only,
+        // The viewer's pane: a host on its own virtual display sizes the display to it.
+        "view_size": offer.view_size.map(|v| v.to_string()),
     })
 }
 
