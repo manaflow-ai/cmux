@@ -6,11 +6,10 @@ import QuartzCore
 import Testing
 
 /// `PaneCommitMotionTests`: the tests read where a layer shows from their own closed form of a spring (``drawn(_:at:)``,
-/// ``left(mass:stiffness:damping:velocity:at:)``), and the product hides a pane with its own (`PaneCommitMotion.left`).
-/// Both share Core Animation's model on paper only. Here Core Animation itself says where the layer is: a pane motion's
-/// spring, begun in the past, on a layer in a window, after a real commit (`CATransaction.flush()`), read from
-/// `presentation()` at the time that one read used, which a linear clock on the same layer gives. Both springs must be
-/// within 0.5 pt of the shown width at that time.
+/// ``left(mass:stiffness:damping:velocity:at:)``), which shares Core Animation's model on paper only. Here Core
+/// Animation itself says where the layer is: a pane motion's spring, begun in the past, on a layer in a window, after a
+/// real commit (`CATransaction.flush()`), read from `presentation()` at the time that one read used, which a linear
+/// clock on the same layer gives. The test's spring must be within 0.5 pt of the shown width at that time.
 extension PaneCommitMotionTests {
     /// The pane motion springs and how long before the read each one began.
     nonisolated static let presentedSprings: [MotionSpring] = [.split, .paneClose, .scroll]
@@ -47,9 +46,8 @@ extension PaneCommitMotionTests {
             try #require(t > 0 && t < 1, "SETUP: the layer's clock reads \(t) s since the spring began")
             let left = t >= spring.duration ? 0 : Self.left(mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping,
                                                              velocity: spring.initialVelocity, at: t)
-            let (test, product) = (rest + change * CGFloat(left), rest + change * CGFloat(PaneCommitMotion.left(of: spring, at: t)))
+            let test = rest + change * CGFloat(left)
             #expect(abs(shown - test) < 0.5, "\(token) \(age) s in: Core Animation shows \(shown) pt at \(t) s; the test's spring reads \(test) pt")
-            #expect(abs(shown - product) < 0.5, "\(token) \(age) s in: Core Animation shows \(shown) pt at \(t) s; the product's spring reads \(product) pt")
         }
     }
 }

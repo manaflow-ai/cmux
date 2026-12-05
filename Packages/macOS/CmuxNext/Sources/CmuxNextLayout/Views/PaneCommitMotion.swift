@@ -260,7 +260,7 @@ final class PaneCommitMotion {
             && (last?.host === changes[0].host || changes[0].host.holdsContentForMove))
         guard !changes.isEmpty, time > 0, covered, closes, riders.allSatisfy({ $0.content.paneRidesCommitMotion }) else {
             MotionTrace.note("layout.commit: \(act) in one frame (panes that change: \(changes.count), time: \(time), covered: \(covered), "
-                + "closes: \(closes), \(Self.ride(of: riders + stayed.map { $0.host }))))")
+                + "closes: \(closes), \(Self.ride(of: riders + stayed.map { $0.host })))")
             finish()
             return .none
         }

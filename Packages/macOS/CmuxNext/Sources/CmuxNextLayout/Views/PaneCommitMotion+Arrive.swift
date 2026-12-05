@@ -91,20 +91,4 @@ extension PaneCommitMotion {
     static func cameraMoves(on screen: ScreenContentView) -> Bool {
         (!screen.isUserScrolling && screen.scroll.value != screen.scroll.target) || screen.rowsMoving
     }
-
-    /// The part of its way (from 1 to 0) that `spring` has left `t` seconds after its begin; 0 from its
-    /// duration on, when Core Animation takes it away.
-    static func left(of spring: CASpringAnimation, at t: Double) -> Double {
-        guard t > 0 else { return 1 }
-        guard t < spring.duration else { return 0 }
-        let w = (spring.stiffness / spring.mass).squareRoot(), z = spring.damping / (2 * (spring.stiffness * spring.mass).squareRoot())
-        let v = spring.initialVelocity
-        if abs(z - 1) < 1e-3 { return (1 + (w - v) * t) * exp(-w * t) }
-        if z > 1 {
-            let s = w * (z * z - 1).squareRoot(), fast = -z * w - s, slow = -z * w + s, part = (-v - fast) / (slow - fast)
-            return part * exp(slow * t) + (1 - part) * exp(fast * t)
-        }
-        let d = w * (1 - z * z).squareRoot()
-        return exp(-z * w * t) * (cos(d * t) + (z * w - v) / d * sin(d * t))
-    }
 }
