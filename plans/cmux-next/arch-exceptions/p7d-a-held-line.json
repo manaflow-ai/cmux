@@ -1,0 +1,10 @@
+{
+  "date": "2026-11-30",
+  "row": "global_mutable_statics",
+  "allow": 1,
+  "why": "AcpmuxHeldLine.registry keeps one held acpmux connection per socket path, so the app sends one `initialize` per connection instead of one per call (cosmic-gray 2026-11-29: 1583 per 10 min from the agent pane). AcpmuxStatusClient is an all-static enum whose calls take only a socketPath (about 55 static call sites), so the line is found by that path; it matches the module's existing per-socket statics (AcpmuxServerPeer.refusedPaths, AcpmuxQuitProof.knownSocket, foreignDaemons, AcpmuxChiefHandoff.decided). Injecting a client instance through every call site is a separate redesign. The reviewer (a109fc29) found the registry matches AcpmuxServerPeer.refusedPaths, AcpmuxQuitProof.knownSocket, foreignDaemons and AcpmuxChiefHandoff.decided, and about 55 static call sites take only socketPath.",
+  "author": "lane/p7d-a-initialize-reconnect (claude opus fork p7d-A)",
+  "owner": "lane/p7d-a-initialize-reconnect",
+  "receipt": "Review (claude opus subagent a109fc29): SHIP at 1eb781cfa5c07686a4482b6c02c59907c09b9612",
+  "expiry": "2026-12-14"
+}
