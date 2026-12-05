@@ -146,8 +146,8 @@ extension Workspace {
             SessionPaneLayoutSnapshot(panelIds: [], selectedPanelId: nil)
         )
         let statusSnapshots = statusEntries.values
-            // A failed wake is runtime state; it must not come back after a relaunch.
-            .filter { $0.key != Self.agentWakeFailedStatusKey }
+            // A failed wake and a reconnect in progress are runtime state; neither comes back after a relaunch.
+            .filter { $0.key != Self.agentWakeFailedStatusKey && $0.key != Self.remoteTmuxReconnectingStatusKey }
             .sorted { lhs, rhs in lhs.key < rhs.key }
             .map { entry in
                 SessionStatusEntrySnapshot(
@@ -3278,6 +3278,8 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
     let sidebarMetadata = WorkspaceSidebarMetadataModel(
         limitProvider: WorkspaceSidebarLogEntryLimitProvider()
     )
+    /// Derived by the tmux mirror, separately from reported and persisted status metadata.
+    @Published var remoteTmuxReconnectingStatus: SidebarStatusEntry?
     var statusEntries: [String: SidebarStatusEntry] {
         get { sidebarMetadata.statusEntries }
         set { sidebarMetadata.statusEntries = newValue }
@@ -7085,17 +7087,6 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
             orderedPanelIds: localPanelIds,
             includeFallback: panelIds.isEmpty || localPanelIds.count == panelIds.count
         ).first
-    }
-
-    func sidebarStatusEntriesInDisplayOrder() -> [SidebarStatusEntry] {
-        return sidebarStatusEntriesVisibleForDisplay().sorted { lhs, rhs in
-            if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
-            let lhsUrgency = sidebarStatusUrgencyRank(forKey: lhs.key)
-            let rhsUrgency = sidebarStatusUrgencyRank(forKey: rhs.key)
-            if lhsUrgency != rhsUrgency { return lhsUrgency > rhsUrgency }
-            if lhs.timestamp != rhs.timestamp { return lhs.timestamp > rhs.timestamp }
-            return lhs.key < rhs.key
-        }
     }
 
     func sidebarMetadataBlocksInDisplayOrder() -> [SidebarMetadataBlock] {
