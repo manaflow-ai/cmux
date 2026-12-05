@@ -59,15 +59,12 @@ public struct ServicePush: Sendable {
               let payload = try? sealed.open(trust: trust, keys: keys) else { return nil }
         let stale = !PushTrustGate(trust: nil, keys: nil).isFresh(payload)
         let out = (content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
-        let banner = PushBanner(payload: payload)
-        out.title = banner.title
-        out.subtitle = banner.subtitle ?? ""
-        out.body = banner.body
+        // The banner, and how it interrupts and ranks: an ask is time sensitive and first (I63).
+        PushPresentation.apply(payload, to: out)
         // An old push replayed later: its text, no buttons.
         out.categoryIdentifier = stale ? PushCategory.sealed.rawValue : payload.category.rawValue
         out.threadIdentifier = payload.threadIdentifier
         out.targetContentIdentifier = payload.threadIdentifier
-        if payload.kind.isAsk { out.interruptionLevel = .timeSensitive }
         var info = payload.userInfo
         // The box as it came: the app opens it again before any button acts,
         // so content written here can't be what a reply is built from.

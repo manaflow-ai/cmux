@@ -89,6 +89,45 @@ pub struct NotifyEvent {
     /// A terminal notification that takes a typed reply (`notification-reply-v1`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replyable: Option<bool>,
+    /// What the event is about, for the phone's banner and long look (PROTOCOL.md "Sealed
+    /// push context"). Sealed only: the host leaves it out of every body the backend or APNs
+    /// can read (`sealed_notify::clear_body`), so a phone without a push key never gets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<NotifyContext>,
+}
+
+/// The sealed detail of an event: what the agent wants or did, in words the phone shows
+/// as they are (`PushBanner`). Every field is optional; a phone shows what there is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotifyContext {
+    /// What a permission asks for or what happened: `command`, `edit`, `read`, `fetch`,
+    /// `search`, `tool`, `plan`, `question`, `finished`, `error`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// The explicit detail: the command line, the file, the URL, the plan's or the agent's
+    /// last message's first lines, the error. Plain text, line breaks kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The tool the agent named (`Bash`, `Edit`, `shell`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// The agent's own words for why (an approval's `description`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The tab's folder name (never the path).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The tab's git branch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+impl NotifyContext {
+    /// None when it says nothing.
+    pub fn filled(self) -> Option<Self> {
+        (self != Self::default()).then_some(self)
+    }
 }
 
 /// One acpmux permission option (`optionId`, `name`, `kind`).

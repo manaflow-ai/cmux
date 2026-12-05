@@ -19,9 +19,11 @@
 //!   not bury the asks (PR #24156 review M3).
 //!
 //! A terminal push carries the program's own title and body (redacted), never
-//! the terminal's screen: until payloads are sealed (PR B) the screen, which
-//! shows the prompt's folder and whatever a command printed, stays on the Mac
-//! (review M2).
+//! the terminal's screen: the screen, which shows the prompt's folder and
+//! whatever a command printed, stays on the Mac (review M2). An agent hook's
+//! `message` (the approval's command or file, the last message, the error) and
+//! the tab's folder name and branch travel only in the push's sealed `context`
+//! (`notify_context`), which no clear body carries (`sealed_notify::clear_body`).
 //!
 //! A terminal agent's question (an agent hook's notification carrying the daemon's
 //! `question`: Claude Code AskUserQuestion, Codex `request_user_input`) pushes as kind
@@ -275,6 +277,27 @@ impl TerminalClassifier {
             .as_ref()
             .and_then(|p| valid_id(&p.workspace_id, 128))
             .or_else(|| text("workspace_id").and_then(|w| valid_id(w, 128)));
+        // What it is about (sealed only, `notify_context`): an agent hook's `message` (the
+        // approval text, the last message, the error), and the tab's folder and branch. A
+        // program's own notification gets the folder and branch only.
+        let message = (source == "agent").then(|| text("message")).flatten();
+        let context = crate::notify_context::located(
+            match (ask, agent_event.as_ref().map(|e| e.kind)) {
+                (true, _) => crate::notify_context::question(&questions),
+                (false, Some("completed")) => crate::notify_context::finished(message),
+                (false, Some("permission")) => crate::notify_context::terminal_permission(message, tool),
+                (false, Some(_)) => cmux_mobile_link::api::NotifyContext {
+                    action: Some("question".into()),
+                    detail: message.and_then(crate::notify_context::markdown_detail),
+                    ..Default::default()
+                },
+                (false, None) if source == "agent" && level == "error" => {
+                    crate::notify_context::error(message)
+                }
+                (false, None) => Default::default(),
+            },
+            place.as_ref(),
+        );
         if ask {
             // Named by what it asks (its prompts and option labels, which both of Claude
             // Code's hooks for one AskUserQuestion carry, in either order): one push per
@@ -309,6 +332,7 @@ impl TerminalClassifier {
                 title: Some(questions[0].question.clone()),
                 questions,
                 state: Some("waiting".into()),
+                context,
                 ..NotifyEvent::default()
             });
         }
@@ -328,6 +352,7 @@ impl TerminalClassifier {
                 title: Some(body).filter(|b| !b.is_empty() && kind == "permission"),
                 state: Some(state.into()),
                 replyable: Some(false),
+                context,
                 ..NotifyEvent::default()
             });
         }
@@ -344,6 +369,7 @@ impl TerminalClassifier {
             body: Some(body).filter(|b| !b.is_empty()),
             state: Some(state.into()),
             replyable: Some(event.get("reply").and_then(Value::as_bool).unwrap_or(false)),
+            context,
             ..NotifyEvent::default()
         })
     }
@@ -525,6 +551,7 @@ mod tests {
             workspace: "cmux-next".into(),
             tab_id: tab.into(),
             terminal,
+            ..Place::default()
         };
         map.surfaces.insert(7, place("s7", true));
         map.surfaces.insert(8, place("s8", false));
@@ -671,6 +698,11 @@ mod tests {
                 notification_id: Some("20".into()),
                 state: Some("finished".into()),
                 replyable: Some(false),
+                // Sealed only: what happened (no message on this hook, no folder known).
+                context: Some(cmux_mobile_link::api::NotifyContext {
+                    action: Some("finished".into()),
+                    ..Default::default()
+                }),
                 ..NotifyEvent::default()
             }
         );
@@ -743,6 +775,7 @@ mod tests {
                     workspace: "w".into(),
                     tab_id: format!("t{tab}"),
                     terminal: true,
+                    ..Place::default()
                 },
             );
         }

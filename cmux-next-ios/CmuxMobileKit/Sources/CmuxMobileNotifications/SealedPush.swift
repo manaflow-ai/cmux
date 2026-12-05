@@ -112,6 +112,18 @@ public struct PushBanner: Equatable, Sendable {
             self.init(title: Self.fixedTitle(p.kind, agent: agent), body: mac)
             return
         }
+        if let context = p.shownContext {
+            // The Mac's sealed context (I63): who and where, what happened, then the detail itself
+            // (the command, the file, the question, the last message). With no detail the phrase is
+            // the body, so a finished turn reads as two calm lines.
+            let phrase = context.phrase(kind: p.kind) ?? Self.fixedTitle(p.kind, agent: agent)
+            if let detail = p.contextDetail {
+                self.init(title: p.whoAndWhere, subtitle: phrase, body: detail)
+            } else {
+                self.init(title: p.whoAndWhere, body: phrase)
+            }
+            return
+        }
         guard rich else {
             self.init(title: Self.fixedTitle(p.kind, agent: agent), body: place.map { "\($0) · \(mac)" } ?? mac)
             return

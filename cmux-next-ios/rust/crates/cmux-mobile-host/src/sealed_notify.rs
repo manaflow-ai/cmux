@@ -15,6 +15,12 @@
 //! so then the body keeps it beside `sealed`, readable by the backend and
 //! APNs (`verify/notifications-trust.md`, residual risks).
 //!
+//! The event's `context` (what it is about: the command, the file, the last
+//! message, the tab's folder and branch; [`SEALED_ONLY_FIELDS`]) travels in the
+//! boxes only. Every body that can leave in clear goes through [`clear_body`]
+//! first, so a phone without a push key, the backend and APNs never read it,
+//! also when nothing is sealed at all.
+//!
 //! For a question or permission the box also carries the prompt's acpmux
 //! `decisionNonce` and `personInstance`, so the phone can sign an answer
 //! without its link (the mailbox).
@@ -49,6 +55,13 @@ pub const MAX_BOX_PLAINTEXT: usize = MAX_BOX_CHARS * 3 / 4 - (1 + 65 + 12 + 16);
 /// answer), then the last lines and the body altogether.
 pub fn fit(content: &mut Map<String, Value>) {
     let size = |c: &Map<String, Value>| Value::Object(c.clone()).to_string().len();
+    // The context's detail first: the banner shows its first lines anyway.
+    if size(content) > MAX_BOX_PLAINTEXT
+        && let Some(Value::String(detail)) = content.get_mut("context").and_then(|c| c.get_mut("detail"))
+        && detail.chars().count() > CONTEXT_DETAIL_FIT
+    {
+        *detail = detail.chars().take(CONTEXT_DETAIL_FIT).collect();
+    }
     while size(content) > MAX_BOX_PLAINTEXT {
         let tail = content.get_mut("tail").and_then(Value::as_array_mut);
         if let Some(tail) = tail.filter(|t| t.len() > 1) {
@@ -78,11 +91,31 @@ pub fn fit(content: &mut Map<String, Value>) {
             *text = text.chars().take(max).collect();
         }
     }
-    for field in ["questions", "tail", "body", "options"] {
+    for field in ["questions", "tail", "context", "body", "options"] {
         if size(content) > MAX_BOX_PLAINTEXT {
             content.remove(field);
         }
     }
+}
+
+/// The most of `context.detail` a box keeps when the content is over its budget.
+pub const CONTEXT_DETAIL_FIT: usize = 600;
+
+/// Fields that travel only inside a box, never in a body the backend or APNs
+/// can read: not beside `sealed` for a phone without a push key, and not when
+/// nothing is sealed (`clear_body`).
+pub const SEALED_ONLY_FIELDS: &[&str] = &["context"];
+
+/// `event` as it may leave in clear: without the [`SEALED_ONLY_FIELDS`].
+pub fn clear_body(event: &Value) -> Value {
+    let Some(fields) = event.as_object() else { return event.clone() };
+    Value::Object(
+        fields
+            .iter()
+            .filter(|(k, _)| !SEALED_ONLY_FIELDS.contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    )
 }
 
 /// Fields that route and coalesce a push: kept in clear.
@@ -115,9 +148,9 @@ pub fn sealed_bodies(
     all_sealed: bool,
     ask: Option<(String, String)>,
 ) -> Vec<Value> {
-    let Some(fields) = event.as_object() else { return vec![event.clone()] };
+    let Some(fields) = event.as_object() else { return vec![clear_body(event)] };
     if phones.is_empty() {
-        return vec![event.clone()];
+        return vec![clear_body(event)];
     }
     let event_id = fields.get("eventId").and_then(Value::as_str).unwrap_or_default();
     let mut content = fields.clone();
@@ -163,7 +196,8 @@ pub fn sealed_bodies(
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
     } else {
-        fields.clone()
+        // A phone without a push key reads the plain content, never the sealed-only context.
+        clear_body(event).as_object().cloned().unwrap_or_default()
     };
     let mut batches = sealed.chunks(MAX_SEALED_PER_REQUEST);
     let boxes = |chunk: &[(String, Value)]| Value::Object(chunk.iter().cloned().collect());
@@ -211,19 +245,19 @@ pub struct Sealer {
 impl Sealer {
     /// The bodies to post for `event`, lead first (`sealed_bodies`): sealed
     /// when this Mac has its identity key and some paired phone a push key;
-    /// else `event` as it is.
+    /// else `event` as it may leave in clear (`clear_body`).
     pub async fn bodies(&self, event: Value) -> Vec<Value> {
         let identity = self.identity.borrow().clone();
         let trust = self.trust.borrow().clone();
-        let Some(trust) = trust else { return vec![event] };
+        let Some(trust) = trust else { return vec![clear_body(&event)] };
         let phones = self.push_keys.for_paired(&trust);
         if phones.is_empty() {
-            return vec![event];
+            return vec![clear_body(&event)];
         }
         let all_sealed = phones.len() == trust.devices.len();
         let Some(identity) = identity else {
             // No key to seal with yet: never the content in clear for phones that expect boxes.
-            return vec![if all_sealed { routing_only(&event) } else { event }];
+            return vec![if all_sealed { routing_only(&event) } else { clear_body(&event) }];
         };
         let ask = match event.get("kind").and_then(Value::as_str) {
             Some("question" | "permission") => self.ask_secrets(&event).await,

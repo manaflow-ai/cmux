@@ -38,6 +38,7 @@ pub mod needs_you;
 pub mod netwatch;
 pub mod notify;
 pub mod notify_content;
+pub mod notify_context;
 pub mod notify_redact;
 #[cfg(test)]
 mod notify_secfix_tests;
@@ -48,6 +49,8 @@ pub mod peer;
 pub mod policy;
 pub mod push_keys;
 pub mod seal;
+#[cfg(test)]
+mod sealed_context_tests;
 pub mod sealed_notify;
 pub mod services;
 pub mod site_data;

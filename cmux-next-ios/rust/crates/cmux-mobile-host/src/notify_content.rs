@@ -170,6 +170,10 @@ pub struct Place {
     pub tab_id: String,
     /// A terminal tab (`pty`, `remote-terminal`), not an agent chat or a page.
     pub terminal: bool,
+    /// The tab's folder name (its cwd's last part, never the path) and git branch: the
+    /// long look's context line. They travel sealed only (`NotifyContext`).
+    pub folder: Option<String>,
+    pub branch: Option<String>,
 }
 
 /// The daemon's tabs by acpmux session (agent chat tabs) and by surface.
@@ -206,6 +210,8 @@ impl PlaceMap {
                             workspace: title.clone(),
                             tab_id: format!("s{surface}"),
                             terminal: matches!(kind, "pty" | "remote-terminal"),
+                            folder: text(&tab, "cwd").and_then(folder_name),
+                            branch: cut(&tab, "git_branch", 60),
                         };
                         if let Some(session) =
                             tab.pointer("/conversation/agent_session/session").and_then(Value::as_str)
@@ -219,6 +225,13 @@ impl PlaceMap {
         }
         map
     }
+}
+
+/// A path's last part (`/Users/me/src/api/` is `api`), cleaned like a label; never the path.
+pub fn folder_name(path: &str) -> Option<String> {
+    let name = path.trim().trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let name = label(name, 60);
+    (!name.is_empty() && name != "~").then_some(name)
 }
 
 /// The latest `PlaceMap`, shared by the acpmux and terminal notifiers.
@@ -394,6 +407,9 @@ mod tests {
             workspace: "cmux-next".into(),
             tab_id: "s7".into(),
             terminal: true,
+            // The folder's name, never its path.
+            folder: Some("secret".into()),
+            branch: None,
         };
         assert_eq!(map.surfaces.get(&7), Some(&terminal));
         assert_eq!(map.sessions.get("sess1").map(|p| (p.tab_id.as_str(), p.terminal)), Some(("s8", false)));

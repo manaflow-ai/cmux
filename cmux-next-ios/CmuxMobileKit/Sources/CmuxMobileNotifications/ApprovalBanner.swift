@@ -26,6 +26,9 @@ public struct ApprovalBanner: Equatable, Sendable {
     public var allow: PushForm.Row?
     /// The other answers, compact under the two (a lasting grant next to a single-use one).
     public var more: [PushForm.Row]
+    /// The Mac's sealed context (I63), when it sent one: `detail` is then its command or
+    /// file, and the card adds the agent's reason and the folder, branch and Mac.
+    public var context: PushContext?
 
     /// The prompt for `payload`; nil for anything but a permission request.
     public init?(payload p: PushPayload) {
@@ -46,6 +49,14 @@ public struct ApprovalBanner: Equatable, Sendable {
         self.deny = deny
         self.allow = allow
         more = rows.filter { $0.id != deny?.id && $0.id != allow?.id }
+        // The Mac's sealed context (I63): who and where, what it wants, the command or file.
+        context = p.shownContext
+        if let context {
+            title = p.whoAndWhere
+            scope = context.phrase(kind: p.kind) ?? scope
+            detailLabel = context.detailLabel
+            detail = p.contextDetail ?? detail
+        }
     }
 
     /// The request: the tool's title, else the body; an empty one counts as none (the Worker's `||`).
