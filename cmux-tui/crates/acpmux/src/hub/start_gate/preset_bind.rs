@@ -55,7 +55,7 @@ impl Hub {
                 preset_resolved: a.preset_resolved.take(),
                 preset_spawned: digest.clone(),
                 opencode_asks: spawn.env.contains_key(crate::opencode_ask::MARKER),
-                replay_mark,
+                replay_mark: replay_mark.clone(),
                 ..Default::default()
             };
         }
@@ -83,6 +83,24 @@ impl Hub {
                 "preset_mode_dropped",
                 json!({"preset": s.read_meta(|m| m.preset.clone())}),
             );
+            self.save_meta(s);
+        }
+        // The mark lives only in this start's record until its replay gives it back: a start that
+        // fails first, or a daemon restart (an update) during it, lost it, and the next start
+        // replayed the mode as nobody's. An Antigravity chat in Full access then took its agent's
+        // `auto` report for the person's pick and was saved in Auto (cmux#75252). The chat holds
+        // its mode, with the mark, until an agent takes it (`held_mode.rs`), saved with it.
+        let held = replay_mark.filter(|mark| {
+            let mut m = s.meta.lock().unwrap_or_else(|e| e.into_inner());
+            let hold = m.mode_held.is_none()
+                && crate::web_modes::mode_of(&m).as_deref() == Some(mark.as_str());
+            if hold {
+                m.mode_held =
+                    Some(crate::store::HeldMode { mode: mark.clone(), set_by_cmux: true });
+            }
+            hold
+        });
+        if held.is_some() {
             self.save_meta(s);
         }
     }

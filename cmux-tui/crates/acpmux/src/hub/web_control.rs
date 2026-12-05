@@ -202,7 +202,10 @@ impl Hub {
                         // Checked under this same lock as `CurrentMode` + `MarkSetByCmux`, and
                         // while a synthetic `full-access` `session/set_mode` is in flight, so an
                         // Antigravity `current_mode_update("auto")` echo can never race ahead of
-                        // or overwrite synthetic `full-access`.
+                        // or overwrite synthetic `full-access`. A chat in synthetic `full-access`
+                        // runs its agent in that backing mode, mark or not, so the agent's report
+                        // of it changes nothing: a chat whose mark a start had dropped was saved
+                        // in Auto by the echo `agy` sends after answering (cmux#75252).
                         let reported = v.as_str();
                         let family = crate::web_modes::family_of(&m);
                         let standin = super::start_mode::standin_wire_mode(
@@ -210,10 +213,8 @@ impl Hub {
                             &m,
                             super::start_mode::SYNTHETIC_FULL_ACCESS_ID,
                         );
-                        let synthetic_active = m.mode_set_by_cmux.as_deref()
-                            == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
-                            && crate::web_modes::mode_of(&m).as_deref()
-                                == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID);
+                        let synthetic_active = crate::web_modes::mode_of(&m).as_deref()
+                            == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID);
                         let synthetic_in_flight =
                             session.pending_synthetic_full_access.load(Ordering::SeqCst) > 0;
                         let synthetic_echo = (synthetic_active || synthetic_in_flight)
