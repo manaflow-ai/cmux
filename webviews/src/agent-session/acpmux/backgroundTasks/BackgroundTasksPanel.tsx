@@ -57,6 +57,7 @@ import { useT, type Translate } from "../i18n";
 import { Icon } from "../icons/Icon";
 import type { AcpmuxRow } from "../model";
 import { useNow } from "../subagents/subagentGroupModel";
+import type { Subagent } from "../subagents/subagentFold";
 import { useOwnLog, type OwnLogChat, type ReadOwnLog } from "../subagents/subagentOwnLog";
 import type { WorkflowAgent } from "../summary/workflow";
 import type { TranscriptRead } from "../summary/workflowTranscript";
@@ -69,6 +70,7 @@ import {
   type BackgroundState,
   type BackgroundTask,
   type StopTarget,
+  agentState,
 } from "./backgroundTasks";
 import { FOCUS_FRESH_MS } from "./openBackgroundTasks";
 import { SubagentTranscript } from "./SubagentTranscript";
@@ -103,6 +105,7 @@ export function BackgroundTasksPanel({
   groups,
   loading = false,
   views,
+  agents,
   expanded = false,
   initialDrill,
   focus,
@@ -122,6 +125,8 @@ export function BackgroundTasksPanel({
   loading?: boolean;
   /// The subagents' own rows (the snapshot's `subagentViews`), which a drill-in draws from.
   views?: Record<string, AcpmuxRow[]>;
+  /// The chat's subagents, by id: a drilled-in one opens on its result (SubagentResultHeader).
+  agents?: ReadonlyMap<string, Subagent>;
   /// The panel takes the whole right column (Expand); the side panel above it rests.
   expanded?: boolean;
   /// A gallery or a test opens on a transcript.
@@ -191,7 +196,7 @@ export function BackgroundTasksPanel({
   };
   const finished = useMemo(() => finishedGroupIds(groups), [groups]);
   const sections = useMemo(() => panelSections(groups), [groups]);
-  const drilled = drill && agentOf(groups, drill.agentId);
+  const drilled = drill && agentOf(groups, drill.agentId, agents);
   // A subagent's drill-in: the snapshot's view of it, else (or, once it finished, when fuller) its
   // own records, the rule its pane follows (Leo, 2026-11-12: "NO MESSAGES DISPLAYED?").
   const drillAgent = drill && !drill.workflow ? drill.agentId : undefined;
@@ -277,6 +282,7 @@ export function BackgroundTasksPanel({
                   key={`${stack.length}:${drill.agentId}`}
                   rows={drillRows}
                   running={drillRunning}
+                  agent={drilled?.agent}
                   anchor={drill.rowId}
                 />
               </NestedAgents.Provider>
@@ -357,9 +363,28 @@ const focusedIn = (tasks: readonly BackgroundTask[], focus: { toolCallId: string
   focus && tasks.some((task) => task.toolCallId === focus.toolCallId) ? focus.at : undefined;
 
 /// The group a subagent is, or the one it is a task of.
-type Drilled = { name: string; state: BackgroundState; startedAt?: number; endedAt?: number; workflow?: WorkflowAgent };
+type Drilled = {
+  name: string;
+  state: BackgroundState;
+  startedAt?: number;
+  endedAt?: number;
+  workflow?: WorkflowAgent;
+  /// The subagent itself, for its result-first head.
+  agent?: Subagent;
+};
 
-function agentOf(groups: readonly BackgroundGroup[], agentId: string): Drilled | undefined {
+function agentOf(
+  groups: readonly BackgroundGroup[],
+  agentId: string,
+  agents?: ReadonlyMap<string, Subagent>,
+): Drilled | undefined {
+  const agent = agents?.get(agentId);
+  const found = groupOf(groups, agentId);
+  if (found) return agent ? { ...found, agent } : found;
+  return agent ? { name: agent.name, state: agentState(agent), agent } : undefined;
+}
+
+function groupOf(groups: readonly BackgroundGroup[], agentId: string): Drilled | undefined {
   for (const group of groups) {
     const span = (of: { startedAt?: number; endedAt?: number }) => ({ startedAt: of.startedAt, endedAt: of.endedAt });
     if (group.agentId === agentId) return { name: group.name, state: group.state, ...span(group) };

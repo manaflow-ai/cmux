@@ -32,7 +32,8 @@ import { toolRunSummary } from "../conversation/toolRunSummary";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { SUBAGENTS } from "../subagents/subagentFold";
+import { SUBAGENTS, type Subagent } from "../subagents/subagentFold";
+import { SubagentResultHeader } from "../subagents/SubagentResultHeader";
 import {
   WINDOW,
   MOUNTED,
@@ -110,12 +111,15 @@ const sameRange = (current: Range, next: Range): Range =>
 export function SubagentTranscript({
   rows,
   running,
+  agent,
   anchor,
   onLoadOlder,
   notice,
 }: {
   rows: readonly AcpmuxRow[];
   running: boolean;
+  /// The subagent itself: its result-first head (state, time, report, Copy) above the rows.
+  agent?: Subagent;
   /// The row of the task that was opened: the transcript opens on it.
   anchor?: string;
   /// Set while older history can be read (a workflow agent's transcript): reaching the top reads it.
@@ -283,50 +287,53 @@ export function SubagentTranscript({
   }, [first, last, units.length, loadOlder]);
 
   return (
-    <div
-      ref={scroller}
-      className="acpmux-bg__transcript"
-      onScroll={(event) => {
-        const view = event.currentTarget;
-        atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
-        if (atBottom.current || placeFrame.current !== 0) return;
-        placeFrame.current = requestAnimationFrame(() => {
-          placeFrame.current = 0;
-          place.current = capture(view, true);
-        });
-      }}
-    >
-      {notice && <p className="acpmux-bg__notice">{notice}</p>}
-      {(first > 0 || loadOlder) && <div ref={top} className="acpmux-bg__sentinel" aria-hidden="true" />}
-      {blocks.map((block) => {
-        if (block.type === "row")
-          return <TranscriptRow key={block.row.id} row={block.row} version={block.row.version} />;
-        const ids = block.rows.map((row) => row.id);
-        const isOpen =
-          !ids.some((id) => shut.has(id)) &&
-          (ids.some((id) => opened.has(id)) || (look === "live" && block.running && block.id === lastRun));
-        return (
-          <RunLine
-            key={block.id}
-            run={block}
-            open={isOpen}
-            onToggle={() => {
-              const without = (set: ReadonlySet<string>) => new Set([...set].filter((id) => !ids.includes(id)));
-              setOpened((now) => (isOpen ? without(now) : new Set([...now, ...ids])));
-              setShut((now) => (isOpen ? new Set([...now, ...ids]) : without(now)));
-            }}
-          />
-        );
-      })}
-      {last !== undefined && <div ref={bottom} className="acpmux-bg__sentinel" aria-hidden="true" />}
-      {/* A spinner of its own only while nothing else shows the agent works: a running call carries its
-          own, and an empty spinner-only row under the last one said nothing (Leo, 2026-11-24). */}
-      {running && last === undefined && units.length === 0 && !notice && (
-        <div className="acpmux-bg__working">
-          <Spinner size={14} loading />
-        </div>
-      )}
-    </div>
+    <>
+      {agent && <SubagentResultHeader agent={agent} />}
+      <div
+        ref={scroller}
+        className="acpmux-bg__transcript"
+        onScroll={(event) => {
+          const view = event.currentTarget;
+          atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
+          if (atBottom.current || placeFrame.current !== 0) return;
+          placeFrame.current = requestAnimationFrame(() => {
+            placeFrame.current = 0;
+            place.current = capture(view, true);
+          });
+        }}
+      >
+        {notice && <p className="acpmux-bg__notice">{notice}</p>}
+        {(first > 0 || loadOlder) && <div ref={top} className="acpmux-bg__sentinel" aria-hidden="true" />}
+        {blocks.map((block) => {
+          if (block.type === "row")
+            return <TranscriptRow key={block.row.id} row={block.row} version={block.row.version} />;
+          const ids = block.rows.map((row) => row.id);
+          const isOpen =
+            !ids.some((id) => shut.has(id)) &&
+            (ids.some((id) => opened.has(id)) || (look === "live" && block.running && block.id === lastRun));
+          return (
+            <RunLine
+              key={block.id}
+              run={block}
+              open={isOpen}
+              onToggle={() => {
+                const without = (set: ReadonlySet<string>) => new Set([...set].filter((id) => !ids.includes(id)));
+                setOpened((now) => (isOpen ? without(now) : new Set([...now, ...ids])));
+                setShut((now) => (isOpen ? new Set([...now, ...ids]) : without(now)));
+              }}
+            />
+          );
+        })}
+        {last !== undefined && <div ref={bottom} className="acpmux-bg__sentinel" aria-hidden="true" />}
+        {/* A spinner of its own only while nothing else shows the agent works: a running call carries its
+            own, and an empty spinner-only row under the last one said nothing (Leo, 2026-11-24). */}
+        {running && last === undefined && units.length === 0 && !notice && (
+          <div className="acpmux-bg__working">
+            <Spinner size={14} loading />
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 
