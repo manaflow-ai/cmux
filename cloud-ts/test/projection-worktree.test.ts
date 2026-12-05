@@ -129,3 +129,34 @@ test("a repository's own folder and a folder with no repository are served as th
     removeDir(dir);
   }
 });
+
+test("a directory named like a credential is served when git tracks files in it, and left here when it does not", async () => {
+  const dir = tmp("cloud-ts-projection-wt-");
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(join(repo, "Sources", "Credentials"), { recursive: true });
+    mkdirSync(join(repo, "local", "credentials"), { recursive: true });
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(join(repo, "Sources", "Credentials", "Refresher.swift"), "struct Refresher {}\n");
+    writeFileSync(join(repo, "Sources", "Credentials", "id_rsa"), "an untracked key\n");
+    writeFileSync(join(repo, "local", "credentials", "token"), "secret\n");
+    writeFileSync(join(repo, ".gitignore"), "local/\nid_rsa\n");
+    git(repo, "add", ".gitignore", "Sources/Credentials/Refresher.swift");
+    git(repo, "commit", "-qm", "first");
+    const src = new ProjectionSource(repo);
+    // Before its directory is listed, nothing below such a name is read.
+    expect(() => src.read("Sources/Credentials/Refresher.swift", 0, 100)).toThrow(ProjectionError);
+    const machine = join(dir, "machine");
+    mkdirSync(machine);
+    await materialize(src, machine);
+    expect(readFileSync(join(machine, "Sources", "Credentials", "Refresher.swift"), "utf8")).toBe("struct Refresher {}\n");
+    expect(git(machine, "status", "--porcelain")).toBe("");
+    // What git does not track stays here: the key beside the tracked file, and the untracked directory whole.
+    expect((await src.list("Sources/Credentials", 100, [""])).dirs["Sources/Credentials"]!.map((e) => e.n)).toEqual(["Refresher.swift"]);
+    expect((await src.list("local", 100, [""])).dirs.local!.map((e) => e.n)).toEqual([]);
+    expect(() => src.read("local/credentials/token", 0, 100)).toThrow(ProjectionError);
+    expect(() => src.read("Sources/Credentials/id_rsa", 0, 100)).toThrow(ProjectionError);
+  } finally {
+    removeDir(dir);
+  }
+});

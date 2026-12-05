@@ -18,9 +18,9 @@ import type { CloudClient, LiveSocket } from "./index.ts";
 // - the directory that holds the asked name must really be inside the folder (`realpath`), so
 //   no link on the way leads out; a link itself is served as a link (its target text), never
 //   followed, and a file is opened with O_NOFOLLOW;
-// - only files, directories and links are listed (no sockets, devices or pipes), and files
-//   whose names say they hold a credential are left out, as a copied folder leaves them here,
-//   unless git tracks them (a copied folder brings those too, and `git status` stays clean).
+// - only files, directories and links are listed (no sockets, devices or pipes), and files and
+//   directories whose names say they hold a credential are left out, as a copied folder leaves
+//   them here, unless git tracks them (a copied folder brings those too, and `git status` stays clean).
 //
 // One thing outside the folder is served, because git in the folder is nothing without it: the
 // repository of a linked worktree (`git worktree add`). There `.git` is a file that names a
@@ -195,7 +195,8 @@ export class ProjectionSource {
     if (typeof path !== "string" || path.length > 16_384) throw new ProjectionError("ENOENT");
     if (path === "") return { dir: this.root, name: "", full: this.root };
     const parts = path.split("/");
-    if (parts.some(badPart) || parts.slice(0, -1).some((p) => projectionHides(p))) {
+    // A directory whose name says it holds a credential is passed only when it was listed (git tracks what is in it).
+    if (parts.some(badPart) || parts.slice(0, -1).some((p, i) => projectionHides(p) && !this.shown.has(join(this.root, ...parts.slice(0, i + 1))))) {
       this.stats.refused++;
       throw new ProjectionError("ENOENT");
     }
@@ -261,7 +262,8 @@ export class ProjectionSource {
       try {
         const st = await lstat(join(full, n));
         if (projectionHides(n)) {
-          if (inGit || st.isDirectory() || !(await this.tracked(full, n))) return null;
+          // A directory too, when git tracks files in it (`Sources/Credentials/`): left out, `git status` on the machine called them deleted.
+          if (inGit || !(await this.tracked(full, n))) return null;
           this.shown.add(join(full, n));
         }
         return entryOf(n, st, full);
