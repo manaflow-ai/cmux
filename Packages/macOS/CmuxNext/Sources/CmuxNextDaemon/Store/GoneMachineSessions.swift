@@ -3,9 +3,10 @@ import os
 /// Forgets the home registry's records of Cloud machines that are gone for good, and with each record the machine's
 /// sidebar section and placements (the home daemon's `forget-session` takes both in one call). Without it a deleted
 /// Cloud machine's record and section stayed forever: one Mac's sidebar held 55 sections of deleted machines (issue
-/// 74711). "Gone" is only what the machine's own record said (destroyed, or not found): ``machineGone(_:)`` runs when
-/// the app removes a machine on that word, and ``sweep(held:check:)`` asks it once per launch for each recorded Cloud
-/// machine the account's list did not show.
+/// 74711). "Gone" is only a destroyed record: not_found may be another account's or team's live machine, since home
+/// records name no account. ``machineGone(_:)`` runs when the app removes a machine on a destroyed record, and
+/// ``sweep(held:check:)`` reads the record once per launch for each recorded Cloud machine the account's list did not
+/// show.
 @MainActor
 public final class GoneMachineSessions {
     /// The home session's records (`list-personal`).
@@ -33,18 +34,20 @@ public final class GoneMachineSessions {
         Set(records.compactMap(cloudMachine).filter { !held.contains($0) }).sorted()
     }
 
-    /// `machineID`'s own record said it is destroyed or not found: every home record naming it is forgotten.
+    /// `machineID`'s own record said it is destroyed: every home record naming it is forgotten.
     public func machineGone(_ machineID: String) {
         for record in records() where Self.cloudMachine(of: record) == machineID { forgetOnce(record.id) }
     }
 
-    /// Once per launch, after the account's first machine list: each recorded Cloud machine the list did not show is
-    /// asked of its own record (`check`, one at a time). A gone one comes back through ``machineGone(_:)`` (the app
-    /// removes it on that word); an unread one waits for the next launch.
+    /// Once per launch, after a machine list: each recorded Cloud machine the list did not show is read by its own
+    /// record (`check`, one at a time), which calls ``machineGone(_:)`` for a destroyed one; an unread one waits for
+    /// the next launch. Before the home records have loaded nothing is asked and a later list tries again.
     public func sweep(held: Set<String>, check: @escaping @MainActor (String) async -> Void) {
         guard !swept else { return }
+        let records = records()
+        guard !records.isEmpty else { return }
         swept = true
-        let machines = Self.unheld(records(), held: held)
+        let machines = Self.unheld(records, held: held)
         guard !machines.isEmpty else { return }
         logger.info("asking \(machines.count, privacy: .public) recorded Cloud machines the list did not show")
         // task-owner: one sequential pass per launch over the recorded machines; each check is one record read.

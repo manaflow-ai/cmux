@@ -55,14 +55,25 @@ pub(crate) fn ops_of(operation: &str, fields: &Map<String, Value>) -> anyhow::Re
         let ops: Vec<Op> = serde_json::from_value(ops)
             .map_err(|error| anyhow::anyhow!("bad request: ops: {error}"))?;
         anyhow::ensure!(ops.len() <= MAX_OPS, "bad request: too_many");
-        return Ok(ops);
+        return client_ops(ops);
     }
     let tag = operation.strip_prefix("sidebar.").context("not a sidebar operation")?;
     let mut object = fields.clone();
     object.insert("op".into(), Value::String(tag.into()));
     let op: Op = serde_json::from_value(Value::Object(object))
         .map_err(|error| anyhow::anyhow!("bad request: {error}"))?;
-    Ok(vec![op])
+    client_ops(vec![op])
+}
+
+/// A client's ops, without `machine.forget`: only the daemon's
+/// `forget-session` forgets a machine (it never names this Mac), so no
+/// client can drop a live machine's section and placements.
+fn client_ops(ops: Vec<Op>) -> anyhow::Result<Vec<Op>> {
+    anyhow::ensure!(
+        !ops.iter().any(|op| matches!(op, Op::MachineForget { .. })),
+        "bad request: machine.forget is forget-session's"
+    );
+    Ok(ops)
 }
 
 /// When `ops` hold a `reset` or an `unpin`, append a `close` of this machine's placed

@@ -54,4 +54,18 @@ struct GoneMachineSessionsTests {
         sink.finish()
         #expect(await next.next() == nil) // the second sweep asked nothing
     }
+
+    @Test func theSweepWaitsForTheHomeRecords() async {
+        final class Box { var records: [SessionRecord] = [] }
+        let box = Box()
+        let (asked, sink) = AsyncStream.makeStream(of: String.self)
+        let gone = GoneMachineSessions(records: { box.records }, forget: { _ in })
+        gone.sweep(held: []) { sink.yield("early:\($0)") } // the records have not loaded: nothing asked, not spent
+        box.records = records
+        gone.sweep(held: ["vm-held", "vm-other"]) { sink.yield($0) }
+        var next = asked.makeAsyncIterator()
+        #expect(await next.next() == "vm-gone")
+        sink.finish()
+        #expect(await next.next() == nil)
+    }
 }
