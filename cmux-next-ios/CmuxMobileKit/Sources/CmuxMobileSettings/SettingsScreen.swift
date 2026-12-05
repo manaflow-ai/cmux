@@ -411,6 +411,11 @@ public enum SettingsRoute: Hashable, Sendable {
             self = .devices
             return
         }
+        // `folderAccessMac:<mac id>`: one Mac's Folders on Macs page (its captures).
+        if name.hasPrefix("folderAccessMac:"), name.count > "folderAccessMac:".count {
+            self = .folderAccessMac(String(name.dropFirst("folderAccessMac:".count)))
+            return
+        }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .folderAccess, .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
                                     .longPressMenus, .devSwitches]
