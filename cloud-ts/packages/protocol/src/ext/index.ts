@@ -10,5 +10,6 @@ export * from "./lifecycle.ts";
 export * from "./model-route.ts";
 export * from "./move.ts";
 export * from "./net.ts";
+export * from "./plan.ts";
 export * from "./repo.ts";
 export * from "./term.ts";

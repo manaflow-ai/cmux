@@ -20,6 +20,7 @@ import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
+import { refusalFields } from "./refusal.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
 
 export type Subscriber = LiveClient;
@@ -677,7 +678,7 @@ export class Control {
     for (const f of this.features) f.onThreadCreated?.(t, principal, this.ctx);
     this.rt.waitUntil(
       this.place(t, req, principal, promptId).catch((e) => {
-        this.append(id, { t: "error", message: (e as Error).message });
+        this.append(id, { t: "error", message: (e as Error).message, ...refusalFields(e) });
         this.setThread(t, { status: "error" });
       }),
     );

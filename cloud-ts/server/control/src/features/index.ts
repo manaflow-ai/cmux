@@ -12,6 +12,7 @@ import { mcp } from "./mcp.ts";
 import { modelRouteFeature } from "./model-route.ts";
 import { move } from "./move.ts";
 import { netFeature } from "./net.ts";
+import { plans } from "./plans.ts";
 import { projects } from "./projects.ts";
 import { repos } from "./repos.ts";
 import { termFeature } from "./term.ts";
@@ -19,6 +20,9 @@ import type { Feature } from "./types.ts";
 
 // One import and one entry per feature. Keep sorted by name; merges stay one-line.
 export const FEATURES: Feature[] = [
+  // First, out of order: `placeThread` stops at the first feature that places the thread, and the plan gate must
+  // run before any of them claims a machine (a paused spare, an environment's snapshot).
+  plans,
   accounts,
   activity,
   environments,

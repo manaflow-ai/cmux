@@ -40,10 +40,10 @@ export class CloudClient {
       headers: this.headers(),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const j = (await r.json().catch(() => null)) as (T & { error?: string }) | null;
+    const j = (await r.json().catch(() => null)) as (T & { error?: string; code?: unknown; details?: unknown }) | null;
     // The server answers a route it has with JSON, also when a record is missing; only a path it
     // does not know answers 404 with plain text.
-    if (!r.ok) throw new CloudError(r.status, j?.error ?? r.statusText, (r.status === 404 || r.status === 405) && j === null);
+    if (!r.ok) throw new CloudError(r.status, j?.error ?? r.statusText, (r.status === 404 || r.status === 405) && j === null, refusalOf(j));
     return (j ?? {}) as T;
   }
 
@@ -54,8 +54,8 @@ export class CloudClient {
     if (this.o.team) h["x-cmux-team"] = this.o.team;
     const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, { method, headers: h, body: body as BodyInit | undefined });
     if (r.ok) return r;
-    const j = (await r.json().catch(() => null)) as { error?: string } | null;
-    throw new CloudError(r.status, j?.error ?? r.statusText, (r.status === 404 || r.status === 405) && j === null);
+    const j = (await r.json().catch(() => null)) as { error?: string; code?: unknown; details?: unknown } | null;
+    throw new CloudError(r.status, j?.error ?? r.statusText, (r.status === 404 || r.status === 405) && j === null, refusalOf(j));
   }
 
   machines() {
@@ -119,9 +119,18 @@ export class CloudError extends Error {
     message: string,
     /** True when the server has no such route at all (a feature it lacks), not a missing record. */
     readonly noRoute = false,
+    /** The refusal's code and details when the server named one (a plan gate; protocol ext/plan.ts). */
+    readonly refusal?: { code: string; details?: Record<string, unknown> },
   ) {
     super(message);
   }
+}
+
+/** The code and details of an error body that names a refusal, else nothing. */
+function refusalOf(j: { code?: unknown; details?: unknown } | null): { code: string; details?: Record<string, unknown> } | undefined {
+  if (!j || typeof j.code !== "string" || !j.code) return undefined;
+  const d = j.details;
+  return { code: j.code, ...(d && typeof d === "object" && !Array.isArray(d) ? { details: d as Record<string, unknown> } : {}) };
 }
 
 export class LiveSocket {

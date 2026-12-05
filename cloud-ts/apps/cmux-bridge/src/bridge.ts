@@ -19,6 +19,7 @@ import type {
   ToolContent,
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
+import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import { BrowserProxy, type BrowserRoute, streamDial } from "./browser.ts";
 import { backendMissing } from "./config.ts";
@@ -141,6 +142,8 @@ type Session = SessionRecord & {
   thread?: ThreadInfo;
   /** While the thread starts: the stage its start is in. */
   stage?: string;
+  /** Why Cloud refused the last prompt (a plan gate, no sign-in), until the next prompt. Never stored. */
+  refusal?: Refusal;
 };
 
 export class Bridge {
@@ -411,6 +414,9 @@ export class Bridge {
         size: { id: s.size, ...SIZES[s.size] },
         terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}` : null,
         browser: this.browserRoute(s),
+        // A start Cloud refused by a rule the page has a card for (sign in, a plan, a size, a limit): its code,
+        // words and details, as the control plane said them (protocol ext/plan.ts).
+        refusal: s.refusal ?? null,
         ...this.extras.meta(s as ExtSession),
       },
     };
@@ -442,6 +448,32 @@ export class Bridge {
   /** Tells cmux where the chat's thread is (its start stage, status, machine): the start card and the chat's chrome read it. */
   private announce(s: Session) {
     this.update(s, { sessionUpdate: "session_info_update", _meta: this.meta(s) });
+  }
+
+  /**
+   * Asks the control plane whether a new chat on a machine of `size` would be let in now (its plan
+   * gates, `POST /v1/plan/admit`). A control plane without plans (no such route) lets everything in.
+   */
+  private async admit(size: MachineSize) {
+    try {
+      await this.client.call("POST", "/v1/plan/admit", { size });
+    } catch (e) {
+      if (e instanceof CloudError && e.noRoute) return;
+      throw e;
+    }
+  }
+
+  /**
+   * The refusal in a failed call, for the page's start card: the control plane's own (a plan gate), or
+   * `not_signed_in` when it took no account (401) and the bridge signs in as the cmux account.
+   */
+  private refusalOf(e: unknown): Refusal | undefined {
+    if (!(e instanceof CloudError)) return undefined;
+    if (e.status === 401) {
+      if (!this.auth.byCommand) return undefined; // a fixed token: nothing the cmux sign-in fixes
+      return { code: "not_signed_in", message: this.failure(e) };
+    }
+    return e.refusal ? { code: e.refusal.code, message: e.message, ...(e.refusal.details ? { details: e.refusal.details } : {}) } : undefined;
   }
 
   private failure(e: unknown): string {
@@ -555,7 +587,7 @@ export class Bridge {
   }
 
   private persist(s: Session) {
-    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, configuring: _c, loading: _g, subscribed: _s, thread: _h, ...rec } = s;
+    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, configuring: _c, loading: _g, subscribed: _s, thread: _h, refusal: _r, ...rec } = s;
     this.store.put(id, rec);
   }
 
@@ -578,9 +610,12 @@ export class Bridge {
       s.turn = { resolve, reject, cancelled: false, riders: [] };
     });
     const turn = s.turn!;
+    s.refusal = undefined;
     try {
       await this.extras.beforePrompt(s as ExtSession);
       if (!s.threadId) {
+        // Asked before anything is read or sent: a start the plan refuses brings no folder and makes no thread.
+        await this.admit(s.size);
         const extra = await this.extras.startFields(s as ExtSession);
         // A chat picked onto a folder of one of the person's machines starts there: nothing of this computer is brought.
         const brings = !s.repo && !s.start?.noFolder && !s.start?.machineCwd && bringsFolder(s.cwd, this.o.env ?? process.env);
@@ -642,7 +677,14 @@ export class Bridge {
       }
     } catch (e) {
       s.turn = undefined;
-      throw new RpcError(-32603, this.failure(e));
+      s.stage = undefined;
+      const refusal = this.refusalOf(e);
+      if (refusal) {
+        // Said on the chat first, so the page's start card has it before the prompt's failure arrives.
+        s.refusal = refusal;
+        this.announce(s);
+      }
+      throw new RpcError(-32603, refusal?.message ?? this.failure(e), refusal ? { "cmux.cloud": { refusal } } : undefined);
     }
     return done.finally(() => {
       if (turn.timer) clearTimeout(turn.timer);
@@ -926,6 +968,11 @@ export class Bridge {
           return;
         }
         if (s.turn) s.turn.failed = ev.message;
+        // A start refused while its machine was placed (a plan limit reached since the bridge asked).
+        if (live && ev.code) {
+          s.refusal = { code: ev.code, message: ev.message, ...(ev.details ? { details: ev.details } : {}) };
+          this.announce(s);
+        }
         return;
       case "turn_start":
         // A steer the harness could not take into the turn now runs as the next one.
