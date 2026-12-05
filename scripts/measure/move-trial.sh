@@ -203,8 +203,20 @@ build_at() {
   if [[ ! -f "$src/GhosttyKit.xcframework/Info.plist" && -x "$src/scripts/download-prebuilt-ghosttykit.sh" ]]; then
     (cd "$src" && ./scripts/download-prebuilt-ghosttykit.sh) >>"$log" 2>&1 || return 1
   fi
-  export CMUX_FLEET_BUILD_TAG="move-trial" CARGO_TARGET_DIR="$root/shared/cargo-target"
-  export CMUX_TUI_CLIENT_TARGET_DIR="$root/shared/cargo-client"
+  export CMUX_FLEET_BUILD_TAG="move-trial" CMUX_TUI_CLIENT_TARGET_DIR="$root/shared/cargo-client"
+  export CMUX_NEXT_ACPMUX_TARGET_DIR="$root/shared/cargo-acpmux"
+  # The web bundles need node 22.18+; a shared Mac's ssh or nohup shell may have none on PATH (the first run on
+  # 2026-12-05 failed there after 40 min). The repo's own .node-version goes into the run root's tool cache
+  # (ensure-setup-node.sh: nodejs.org tarball checked against SHASUMS256.txt), never into the Mac's own PATH.
+  if ! command -v node >/dev/null 2>&1 \
+    || ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)'; then
+    local nv nodebin
+    nv="$(cat "$src/.node-version")"
+    nodebin="$(RUNNER_TOOL_CACHE="$root/shared/tool-cache" GITHUB_PATH="$run_dir/out/node-path" \
+      "$src/scripts/ci/ensure-setup-node.sh" "$nv" >>"$log" 2>&1 && tail -n 1 "$run_dir/out/node-path")" || return 1
+    export PATH="$nodebin:$PATH"
+    say "node $(node --version) from $nodebin"
+  fi
   say "building the cmux-tui client set at ${ref:0:12}"
   client="$(cd "$src" && nice -n 10 ./scripts/cmux-next/build-cmux-tui-client.sh --print-path 2>>"$log")" || return 1
   say "building acpmux at ${ref:0:12}"
