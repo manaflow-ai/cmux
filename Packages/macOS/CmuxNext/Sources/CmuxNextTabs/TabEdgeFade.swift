@@ -10,6 +10,7 @@ import QuartzCore
     let mask = CAGradientLayer()
     /// Edges whose fade is shown or fading in (`update`).
     private(set) var edges: (leading: Bool, trailing: Bool) = (false, false)
+    private var generation = 0
 
     init(strip: TabStripView) {
         self.strip = strip
@@ -41,20 +42,24 @@ import QuartzCore
         let wasFaded = self.edges.leading || self.edges.trailing
         let isFaded = edges.leading || edges.trailing
         self.edges = edges
+        generation += 1
+        let gen = generation
         let opaque = NSColor.black.cgColor
         let clear = NSColor.clear.cgColor
         let colors = [opaque, opaque, edges.leading ? clear : opaque, opaque, opaque, edges.trailing ? clear : opaque]
-        if isFaded, tabsClip.layer?.mask !== fadeMask { tabsClip.layer?.mask = fadeMask }
+        let hadMask = tabsClip.layer?.mask === fadeMask
+        if isFaded, !hadMask { tabsClip.layer?.mask = fadeMask }
         let animates = strip.window != nil && (wasFaded || isFaded) && !Motion.isLiveResizing(strip.window) // in a live resize of its window the edge follows at once
         CATransaction.begin()
         CATransaction.setMainCompletion { [weak self] in
-            guard let self, let strip = self.strip, !(self.edges.leading || self.edges.trailing) else { return }
+            guard let self, self.generation == gen, let strip = self.strip, !(self.edges.leading || self.edges.trailing) else { return }
             if strip.tabsClip.layer?.mask != nil { strip.tabsClip.layer?.mask = nil }
         }
         if animates {
             // A freshly installed mask starts from fully opaque, not from
             // the colors it had when it came off.
-            Motion.tabs.set(fadeMask, "colors", to: colors, fade: .hover, from: wasFaded ? nil : Array(repeating: opaque, count: colors.count))
+            let opaqueColors = Array(repeating: opaque, count: colors.count)
+            Motion.tabs.set(fadeMask, "colors", to: colors, fade: .hover, from: hadMask ? nil : opaqueColors)
         } else {
             fadeMask.removeAnimation(forKey: "colors")
             Motion.tabs.transaction(nil) { fadeMask.colors = colors }

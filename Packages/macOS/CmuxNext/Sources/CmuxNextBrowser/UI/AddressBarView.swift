@@ -45,7 +45,7 @@ public final class AddressBarView: NSView {
     /// The trailing badges (browser focus mode, machine, bookmark star); hidden ones take no room. The tab's
     /// browser profile is the toolbar's profile button, outside the bar (`BrowserToolbarButtonsView.profileBadge`).
     let focusModeBadgeView = FocusModeBadgeView()
-    private var focusModeBadgeWanted = false
+    private var focusModeBadgeWanted = false; private var focusModeBadgeGeneration = 0
     private var badgeWidths: OmnibarNarrowFit.Widths? // the last measure's (``updateBadgeSpace()``)
     /// Whether a narrow bar folds, instead of ``OmnibarNarrowFit/setting`` (tests).
     var foldsWhenNarrowOverride: Bool?
@@ -300,24 +300,23 @@ public final class AddressBarView: NSView {
         if let armed { focusModeBadgeView.show(armed: armed); if focusModeBadgeWanted { updateBadgeSpace() } } // new words, width
         let shown = armed != nil
         guard focusModeBadgeWanted != shown else { return }
-        focusModeBadgeWanted = shown
-        // Fades off (the motion switches; Reduce Motion keeps a short fade): the badge appears and goes at once (no animator
-        // proxy, whose zero-length group can leave the old alpha until the next commit).
+        focusModeBadgeWanted = shown; focusModeBadgeGeneration += 1
+        let gen = focusModeBadgeGeneration
+        // Fades off (motion switches; Reduce Motion keeps a short fade): apply at once (no zero-length animator proxy).
         guard Motion.feedback.animatesFades, Motion.canAnimate(in: focusModeBadgeView) else {
-            focusModeBadgeView.alphaValue = shown ? 1 : 0
+            focusModeBadgeView.layer?.removeAnimation(forKey: "opacity"); focusModeBadgeView.alphaValue = shown ? 1 : 0
             focusModeBadgeView.isHidden = !shown
             return updateBadgeSpace()
         }
         if !shown {
             Motion.feedback.animate(.fadeOut, in: focusModeBadgeView, { focusModeBadgeView.animator().alphaValue = 0 }) { [weak self] in
-                // Shown again while fading out: stay visible.
-                guard let self, !focusModeBadgeWanted else { return }
+                // Shown again or superseded while fading out: stay visible for the active transition.
+                guard let self, self.focusModeBadgeGeneration == gen, !self.focusModeBadgeWanted else { return }
                 focusModeBadgeView.isHidden = true
                 updateBadgeSpace()
             }
         } else {
-            focusModeBadgeView.alphaValue = 0
-            focusModeBadgeView.isHidden = false
+            if focusModeBadgeView.isHidden { focusModeBadgeView.alphaValue = 0; focusModeBadgeView.isHidden = false }
             updateBadgeSpace()
             Motion.feedback.animate(.fadeIn, in: focusModeBadgeView) { focusModeBadgeView.animator().alphaValue = 1 }
         }

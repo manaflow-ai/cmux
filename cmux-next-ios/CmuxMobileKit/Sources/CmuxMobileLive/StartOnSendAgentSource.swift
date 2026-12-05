@@ -63,10 +63,12 @@ public final class StartOnSendAgentSource: AgentSessionSource {
 
     public let summary: AgentSessionSummary
     let macName: String
-    /// The Mac starts a tab's chat from the phone (`agent-session-start-app-tab-v1`); false: an
-    /// older Mac, where a message comes back after Send with "Update cmux on <Mac>…" (nothing
-    /// shows before it).
-    let supported: Bool
+    /// Whether the Mac may start a tab's chat from the phone, read at each Send (its daemon may
+    /// answer, or be updated, after the chat opened). False only for a Mac known to be older than
+    /// `agent-session-start-app-tab-v1`: a message comes back after Send with "Update cmux on
+    /// <Mac>…" (nothing shows before it). A Mac not heard from yet is asked.
+    private let isSupported: @MainActor () -> Bool
+    var supported: Bool { isSupported() }
     private let hooks: Hooks
     /// How many times the start waits for the Mac before the messages come back.
     public var macWaits = 20
@@ -81,11 +83,15 @@ public final class StartOnSendAgentSource: AgentSessionSource {
     /// The bound session's source, kept until the rebuilt chat holds it.
     private var handedTo: (any AgentSessionSource)?
 
-    public init(summary: AgentSessionSummary, macName: String?, supported: Bool, hooks: Hooks) {
+    public init(summary: AgentSessionSummary, macName: String?, supported: @escaping @MainActor () -> Bool, hooks: Hooks) {
         self.summary = summary
         self.macName = macName ?? summary.macName
-        self.supported = supported
+        self.isSupported = supported
         self.hooks = hooks
+    }
+
+    public convenience init(summary: AgentSessionSummary, macName: String?, supported: Bool, hooks: Hooks) {
+        self.init(summary: summary, macName: macName, supported: { supported }, hooks: hooks)
     }
 
     isolated deinit {
@@ -161,11 +167,13 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         guard !waiting.contains(where: { $0.promptID == prompt.promptID }) else { return }
         guard supported else {
             // The chat's one line after Send, the draft back in the composer (as I17's refused tabs).
+            startLog.info("not started: the Mac's daemon is older than the phone's start")
             emit(.promptNotSent(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
                                 reason: AgentStartCopy.update(macName)))
             return
         }
         waiting.append(prompt)
+        startLog.info("first message: starting the chat on the Mac (\(self.waiting.count, privacy: .public) waiting)")
         if waiting.count == 1, phase == .idle { phase = .starting }
         emit(.batch(opened(prompt, at: waiting.count - 1)))
         guard openAsk == nil else { return }
@@ -277,6 +285,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
 
     /// Every waiting message back to the composer with `reason`; the opening turn ends failed.
     private func giveBack(_ reason: String) {
+        startLog.info("not started, \(self.waiting.count, privacy: .public) message(s) back: \(reason, privacy: .private)")
         let back = waiting
         waiting = []
         setPhase(.idle)
