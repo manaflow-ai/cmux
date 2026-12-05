@@ -4,7 +4,7 @@ Lane ios-attachment-send, 2026-11-24. Case: Leo's iPhone on LTE sending a video 
 agent session on his Mac hung forever and could not be cancelled (relayed, 08:29Z):
 
 > "i also tried to send you a video and like it just blocked me endlessly on a send. it just
-> couldnt load or whatever idk at which point of the protocol i got f***ed on but you know what i
+> couldnt load or whatever idk at which point of the protocol i got stuck on but you know what i
 > mean. ... i also couldnt cancel out of the send. i need to be able to do that otherwise i cant
 > edit or anything to retry or delete and remove."
 
@@ -83,7 +83,7 @@ progress as the `compressing` stage; cancel stops the export.
 
 ## Next: transfer early, send less, wait on progress (Leo, 2026-11-24)
 
-Leo: "attachments and s**t potentially need to be optimistically transferred from phone to mac...
+Leo: "attachments and stuff potentially need to be optimistically transferred from phone to mac...
 and the size needs to be optimized too". And: "10s timeout for messages being sendsble is a shame.
 if it's making good progress, it shiukd be allowed to keep going?"
 

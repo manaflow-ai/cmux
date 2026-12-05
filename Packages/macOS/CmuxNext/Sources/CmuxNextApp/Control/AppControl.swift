@@ -8,6 +8,7 @@ public import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextErrorJournal
+import CmuxNextFeedback
 import CmuxNextMacScreen
 import CmuxNextNotifications
 import CmuxNextPages
@@ -96,10 +97,9 @@ final class AppControl {
         service.router.register(FeedControl.methods(services: services))
         service.router.register(ServerReachControl.methods(services: services))
         service.router.register(KeybindingControl.methods(services: services))
-        // `video.frames`: a video's numbers and frames for the agent tools `video_info` and `video_frames`.
-        service.router.register(VideoControl().methods())
-        // `agent.acpmux`: the acpmux this app's chat tabs use (`cmux agents chat new`, #23026).
-        let build = services.environment.build
+        // `video.frames` (agent tools `video_info`, `video_frames`); `feedback.submit` (`cmux feedback --email --body`).
+        service.router.register(VideoControl().methods() + FeedbackControl().methods())
+        let build = services.environment.build // `agent.acpmux`: the acpmux chat tabs use (`cmux agents chat new`, #23026)
         service.router.register([.agentAcpmux {
             let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
             return AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: ProcessInfo.processInfo.environment)

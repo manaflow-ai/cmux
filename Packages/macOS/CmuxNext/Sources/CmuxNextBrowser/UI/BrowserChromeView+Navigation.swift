@@ -56,9 +56,9 @@ extension BrowserChromeView {
         group.isHidden = false
         group.alphaValue = shows ? 1 : 0
         guard let move else {
-            group.isHidden = !shows
-            group.alphaValue = 1
-            return
+            let layers = [group.layer, addressBar.pill.layer, addressBar.chip.layer, addressBar.field.layer].compactMap(\.self)
+            for layer in layers { for key in layer.animationKeys() ?? [] where key.hasPrefix("navigation.slide.") { layer.removeAnimation(forKey: key) } }
+            group.isHidden = !shows; group.alphaValue = 1; return
         }
         toolbar.layoutSubtreeIfNeeded()
         let offset = fromX - addressBar.frame.minX
@@ -120,10 +120,14 @@ public struct OmnibarRowMorph {
         to.setShowsNavigation(!shows, animated: false)
     }
 
-    /// After the next row is in `pane`: the pane lays out first (the next row at its size, in the layout of the row that
-    /// showed: the slide starts there), then the row moves to its own layout.
+    /// After the next row is in `pane`: lay out the toolbar row (or `pane` when the chrome has not been sized yet)
+    /// so the slide starts at the previous row's layout, then move the row to its own layout.
     public func run(in pane: NSView) {
-        pane.layoutSubtreeIfNeeded()
+        if to.bounds.width > 0 {
+            to.toolbar.layoutSubtreeIfNeeded()
+        } else {
+            pane.layoutSubtreeIfNeeded()
+        }
         to.setShowsNavigation(shows, animated: true)
     }
 }

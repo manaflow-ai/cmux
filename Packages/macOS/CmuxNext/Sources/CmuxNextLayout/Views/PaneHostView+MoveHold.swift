@@ -76,7 +76,7 @@ extension PaneCommitMotion {
     /// An unzoom's pane that shows its last frame (`showsOldPicture`) has that picture at its old size inside the clip:
     /// the clip cuts it as it cuts held content, with the pane's edge, its padding and its corners, not the host's square
     /// edge (issue 72952, item 3). Content that rounds itself has the clip's moving corners rounded too
-    /// (``roundMovingClip(of:_:)``): its own rounded corners are at its rest rect, past the moving edge, so the square
+    /// (``roundMovingClip(of:)``): its own rounded corners are at its rest rect, past the moving edge, so the square
     /// clip cut it with wedges past the outline's rounded corners (issue 72952, item 1).
     func moveClip(of change: Change, _ token: MotionSpring, showsOldPicture: Bool = false) {
         let host = change.host
@@ -87,7 +87,7 @@ extension PaneCommitMotion {
         let rounds = clip.cornerRadius > 0 || host.contentRoundsItselfWith > 0
         guard held || moving || (grows && (host.clipView.frame != host.bounds || rounds)) else { return }
         move(clip, token, origin: .zero, size: change.size)
-        roundMovingClip(of: change, token)
+        roundMovingClip(of: change)
     }
 
     /// The end of one hold. The holder hears it, and a page's view passes it to the host that it is in. That view
