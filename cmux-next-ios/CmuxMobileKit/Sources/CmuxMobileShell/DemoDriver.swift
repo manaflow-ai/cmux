@@ -1586,6 +1586,14 @@ final class DemoStartScript {
         guard let catalog, let choices = AgentNewChatChoices(catalog: catalog, harness: start?.harness ?? summary.harness) else {
             return MockAgentSession(summary: summary, richFirstTurn: true, history: false)
         }
+        // Started on another harness than the tab's: the Mac binds the tab with the harness the
+        // chat runs (`agent-session-start`), so its tree then lists that agent, and the rebuilt
+        // chat's header and picker mark name it. The demo has no tree; its started chat does so.
+        var summary = summary
+        if choices.harness.id != summary.harness {
+            summary.harness = choices.harness.id
+            summary.agentName = choices.harness.name
+        }
         let picks = start ?? AgentChatStart()
         let efforts = choices.efforts(picks)
         let effort = efforts.isEmpty ? nil : ACPConfigOption(
