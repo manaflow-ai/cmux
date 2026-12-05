@@ -264,6 +264,10 @@ pub struct Verdict {
     /// launchd's Mach port names (macOS), as [`Sample::launchd_ports`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launchd_ports: Option<u64>,
+    /// launchd is critical on its own ([`launchd_ports::is_critical`]). Written only when true;
+    /// the app's level reads it, so the line lives here alone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub launchd_ports_critical: bool,
     /// Why it is over budget, one phrase each; empty when within it.
     pub over: Vec<String>,
     pub ok: bool,
@@ -335,6 +339,7 @@ pub fn evaluate(
         cpu_p50_pct: None,
         cpu_window_s: None,
         launchd_ports: sample.launchd_ports,
+        launchd_ports_critical: sample.launchd_ports.is_some_and(launchd_ports::is_critical),
         over,
         ok,
         warning,

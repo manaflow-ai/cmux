@@ -82,8 +82,7 @@ impl From<&crate::Verdict> for Reading {
 
 /// The level `reading` alone calls for while the app shows `holding`.
 pub fn level_for(reading: &Reading, holding: Level) -> Level {
-    let launchd_near_cap =
-        reading.launchd_ports.is_some_and(|p| p >= crate::launchd_ports::CRITICAL);
+    let launchd_near_cap = reading.launchd_ports.is_some_and(crate::launchd_ports::is_critical);
     if reading.pressure == "critical" || reading.over.len() >= 2 || launchd_near_cap {
         return Level::Critical;
     }
