@@ -66,7 +66,18 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private let topShelf = UIView()
     /// Like the embedded terminal, iOS 26 also needs a gradient fallback:
     /// a bare top edge container alone does not obscure text under the clock.
-    private let topFade = TopFadeView()
+    private let topFade = EdgeFadeView(edge: .top)
+    /// From the bottom stack's top to the page's bottom: the rows read up the transcript fade into
+    /// the page under the composer or the approval panel, as they do under the clock and under the
+    /// terminal's composer. Without it the rows showed sharp in the strip under the stack, and the
+    /// stack looked like it floated over the chat (I25, 2026-12-04).
+    ///
+    /// Drawn on every iOS, as the terminal's composer backing is. A bottom edge container
+    /// (`UIScrollEdgeElementContainerInteraction`) with no scroll pocket elements in it draws
+    /// nothing on iOS 27.2: UIKit made no bottom edge effect view for it, and the rows stayed sharp
+    /// under the stack. On the dock's host view, whose SwiftUI glass are pocket elements, it made an
+    /// effect view the host's full height (722 pt on a 17 Pro), and the tab has no host of ours.
+    private let bottomFade = EdgeFadeView(edge: .bottom)
     let emptyHost: UIHostingController<AnyView>
     private var dockHost: UIHostingController<AnyView>?
     private var dockContainer: PassthroughView?
@@ -254,6 +265,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let style = look?.interfaceStyle ?? .unspecified
         if overrideUserInterfaceStyle != style { overrideUserInterfaceStyle = style }
         topFade.ground = look?.groundColor
+        bottomFade.ground = look?.groundColor
     }
 
     override func viewDidLoad() {
@@ -301,6 +313,21 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 view.addSubview(topFade)
             }
         }
+
+        // Under the stack, above the rows; the stack's own views (and TabsKit's) draw over it.
+        // The system's bottom edge stays off, so it never stacks on the fade.
+        scrollView.bottomEdgeEffect.isHidden = true
+        bottomFade.isUserInteractionEnabled = false
+        bottomFade.isAccessibilityElement = false
+        bottomFade.alpha = 0
+        bottomFade.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bottomFade)
+        NSLayoutConstraint.activate([
+            bottomFade.topAnchor.constraint(equalTo: dockGuide.topAnchor),
+            bottomFade.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottomFade.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomFade.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
 
         for host in [emptyHost] + [dockHost, jumpHost].compactMap({ $0 }) {
             addChild(host)
@@ -1166,6 +1193,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     #endif
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        defer { updateBottomEdge() }
         let y = scrollView.contentOffset.y
         if scrollView.isTracking { onUserScroll?(lastOffsetY - y) }
         lastOffsetY = y
@@ -1183,6 +1211,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // person's own scroll resumes following while a match is shown.
             surface.following = true
         }
+    }
+
+    /// The bottom edge shows while rows are under the stack. On the newest row (and on its way
+    /// there with the follow) nothing is under it, and the soft edge would dim the last row's
+    /// bottom, as the terminal found (user report 2026-10-14).
+    private func updateBottomEdge() {
+        let resting = surface.following && !scrollView.isTracking
+        let under = !isEmpty && !resting && scrollView.contentOffset.y < bottomOffset.y - 1
+        let alpha: CGFloat = under ? 1 : 0
+        if bottomFade.alpha != alpha { bottomFade.alpha = alpha }
     }
 
     /// Shows the jump button only for a real scroll away from the newest
@@ -1650,19 +1688,22 @@ final class ChatKeyboardTrace {
 #endif
 
 #if os(iOS)
-/// Solid over the status bar, then fades to clear at the content inset so the
-/// first row at rest is unobscured. Matches the embedded terminal's fallback.
+/// At the top: solid over the status bar, then fades to clear at the content inset so the
+/// first row at rest is unobscured. At the bottom, the mirror: clear at the stack's top, then
+/// solid to the page's bottom. Matches the embedded terminal's fallback.
 @MainActor
-private final class TopFadeView: UIView {
+private final class EdgeFadeView: UIView {
     private static let tail: CGFloat = 18
+    private let edge: UIRectEdge
 
     override class var layerClass: AnyClass { CAGradientLayer.self }
 
     private var gradient: CAGradientLayer { layer as! CAGradientLayer }
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: TopFadeView, _: UITraitCollection) in
+    init(edge: UIRectEdge) {
+        self.edge = edge
+        super.init(frame: .zero)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: EdgeFadeView, _: UITraitCollection) in
             view.updateColors()
         }
         updateColors()
@@ -1673,8 +1714,9 @@ private final class TopFadeView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let solid = max(0, bounds.height - Self.tail) / max(bounds.height, 1)
-        gradient.locations = [0, NSNumber(value: Double(solid)), 1]
+        let height = max(bounds.height, 1)
+        let turn = edge == .bottom ? min(bounds.height, Self.tail) / height : max(0, bounds.height - Self.tail) / height
+        gradient.locations = [0, NSNumber(value: Double(turn)), 1]
     }
 
     /// The chat look's ground while the chat follows the Mac (``CmuxMobileChatLook/groundColor``).
@@ -1684,7 +1726,8 @@ private final class TopFadeView: UIView {
 
     private func updateColors() {
         let color = (ground ?? UIColor(Color.cmuxMobileBackground)).resolvedColor(with: traitCollection)
-        gradient.colors = [color.cgColor, color.cgColor, color.withAlphaComponent(0).cgColor]
+        let solid = color.cgColor, clear = color.withAlphaComponent(0).cgColor
+        gradient.colors = edge == .bottom ? [clear, solid, solid] : [solid, solid, clear]
     }
 }
 #endif
