@@ -146,3 +146,35 @@ fn the_note_carries_only_reason_codes_and_counts() {
     }
     assert_eq!(spare_note(&json!({"spare_fallback": "vm_01HXYZabc9"})), "spare_fallback=?");
 }
+
+#[test]
+fn an_unconfirmed_create_gives_the_retry_a_new_key() {
+    // cmux-platform UnansweredCreate.ts: the machine it may have made is being deleted; a resend of the
+    // same key answered that machine back, paused (2026-12-01 13:45Z).
+    let unconfirmed =
+        "Cloud could not confirm this create; any machine it made is being deleted. Try again.";
+    for code in ["cmux.cloud.upstream_error", "owner.unreachable", ""] {
+        assert!(renews_key(code, unconfirmed), "{code}");
+    }
+}
+
+#[test]
+fn an_idempotency_conflict_gives_the_retry_a_new_key() {
+    // The key is bound to other params: every resend is refused the same way (112 on 2026-12-01).
+    for code in ["cmux.cloud.idempotency_conflict", "idempotency.conflict"] {
+        assert!(renews_key(code, "the key was used with other params"), "{code}");
+    }
+}
+
+#[test]
+fn an_uncertain_create_keeps_its_key() {
+    for (code, message) in [
+        ("cmux.cloud.indeterminate", "still running"),
+        ("cmux.cloud.upstream_error", "the Cloud API did not answer"),
+        ("owner.unreachable", "Durable Object is overloaded"),
+        ("cmux.cloud.timed_out", ""),
+    ] {
+        assert!(!renews_key(code, message), "an uncertain outcome lost its key: {code}");
+    }
+    assert!(renews_key("cmux.cloud.plan_required", ""), "a definitive refusal still renews");
+}

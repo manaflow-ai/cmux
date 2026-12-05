@@ -41,6 +41,26 @@ pub fn is_definitive_refusal(code: &str) -> bool {
     DEFINITIVE.iter().any(|suffix| code.ends_with(suffix))
 }
 
+/// The words of the Cloud API's unconfirmed create (cmux-platform `UnansweredCreate.ts`
+/// `UNCONFIRMED_CREATE_MESSAGE`, code `owner.unreachable`): its contract is "a retry makes a new
+/// machine; the old one, if any, is deleted".
+const UNCONFIRMED_CREATE: &str = "could not confirm this create";
+
+/// Whether a create refused with `code` and `message` leaves its key unusable, so the next try asks
+/// with a new one: a definitive refusal ([`is_definitive_refusal`]); an `idempotency.conflict` (the key
+/// is bound to other params, and every resend of it is refused the same way: 112 refused resends of
+/// one key on 2026-12-01); or a create the person was told failed because Cloud could not confirm it
+/// (its machine, if any, is being deleted: a resend of the same key answered that machine back,
+/// paused, and the start failed "only a paused machine can be started", 2026-12-01 13:45Z). Any
+/// other failure (a lost answer, a timeout, an indeterminate one) keeps the key: it may have made a
+/// machine this same key must find.
+pub fn renews_key(code: &str, message: &str) -> bool {
+    is_definitive_refusal(code)
+        || code.ends_with("idempotency_conflict")
+        || code.ends_with("idempotency.conflict")
+        || message.to_ascii_lowercase().contains(UNCONFIRMED_CREATE)
+}
+
 /// How many times a create is asked again, each with a new key, after the machine it made or claimed
 /// was gone before it answered.
 pub const MACHINE_GONE_RETRIES: u32 = 2;
