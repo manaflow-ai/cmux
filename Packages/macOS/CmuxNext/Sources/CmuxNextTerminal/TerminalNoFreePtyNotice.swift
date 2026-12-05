@@ -1,0 +1,107 @@
+import AppKit
+import CmuxNextDesign
+import Darwin
+
+/// How full this Mac's PTY table is: the PTYs open (one `/dev/ttysNNN` node each) and the most macOS
+/// allows (`kern.tty.ptmx_max`). Two cheap reads, no process scan.
+struct PtyTableUsage: Equatable {
+    var open: Int
+    var limit: Int
+
+    /// This Mac's table now; nil when either part cannot be read.
+    static func read() -> PtyTableUsage? {
+        var limit: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.tty.ptmx_max", &limit, &size, nil, 0) == 0, limit > 0,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: "/dev") else { return nil }
+        return PtyTableUsage(open: names.count(where: isPtyNode), limit: Int(limit))
+    }
+
+    /// `ttys` and three or more digits: the legacy `ttys0`..`ttysf` nodes do not count against the limit.
+    static func isPtyNode(_ name: String) -> Bool {
+        guard name.hasPrefix("ttys") else { return false }
+        let digits = name.dropFirst(4)
+        return digits.count >= 3 && digits.allSatisfy(\.isASCII) && digits.allSatisfy(\.isNumber)
+    }
+}
+
+/// What a terminal whose shell could not start for lack of a free PTY shows in its own area, where Ghostty prints
+/// "Your system cannot allocate any more pty devices" into its surface (ghostty-org/ghostty b87bbd55c546,
+/// src/termio/Thread.zig): what happened, how full this Mac's table is and how much of it is cmux's, and what to
+/// do. Try Again (the restart button) sits under it. Built the first time a terminal needs it.
+final class TerminalNoFreePtyNotice: NSView {
+    private let title = ThemedLabel(labelWithString: "")
+    private let detail = ThemedLabel(wrappingLabelWithString: "")
+    /// The words shown, for accessibility and tests.
+    private(set) var shownText = ""
+
+    init() {
+        super.init(frame: .zero)
+        title.font = .systemFont(ofSize: TypeScale.body, weight: TypeScale.emphasis)
+        title.ink = .primary
+        title.alignment = .center
+        detail.font = .monospacedDigitSystemFont(ofSize: TypeScale.detail, weight: TypeScale.regular)
+        detail.ink = .secondary
+        detail.alignment = .center
+        detail.preferredMaxLayoutWidth = 360
+        let stack = NSStackView(views: [title, detail])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = Metrics.space2
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        setAccessibilityRole(.staticText)
+        isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    /// Shows the notice with this Mac's table (`usage`) and the terminals cmux has open (`cmuxTerminals`); either
+    /// nil (another machine's terminal, an unreadable table) leaves its part out.
+    func show(usage: PtyTableUsage?, cmuxTerminals: Int?) {
+        let strings = ModuleResourceBundle.terminal
+        let heading = Self.titleText(strings: strings)
+        let body = Self.detailText(usage: usage, cmuxTerminals: cmuxTerminals, strings: strings)
+        title.stringValue = heading
+        detail.stringValue = body
+        shownText = "\(heading)\n\(body)"
+        setAccessibilityLabel(shownText)
+        isHidden = false
+    }
+
+    static func titleText(strings: ModuleResourceBundle = .terminal) -> String {
+        strings.text("terminal.noFreePty.title", defaultValue: "This Mac is out of terminals")
+    }
+
+    /// The table's line (when known) and what to do.
+    static func detailText(usage: PtyTableUsage?, cmuxTerminals: Int?, strings: ModuleResourceBundle = .terminal) -> String {
+        let todo = strings.text("terminal.noFreePty.todo", defaultValue: "Close tabs or apps you no longer need, then try again.")
+        guard let usage else { return todo }
+        let limit = usage.limit
+        let table: String
+        switch (usage.open >= limit, cmuxTerminals) {
+        case (true, let cmux?):
+            table = strings.text("terminal.noFreePty.full.cmux",
+                                 defaultValue: "macOS allows \(limit) at a time. All are in use, \(cmux) of them by cmux.")
+        case (true, nil):
+            table = strings.text("terminal.noFreePty.full", defaultValue: "macOS allows \(limit) at a time. All are in use.")
+        case (false, let cmux?):
+            let open = usage.open
+            table = strings.text("terminal.noFreePty.used.cmux",
+                                 defaultValue: "macOS allows \(limit) at a time. \(open) are in use, \(cmux) of them by cmux.")
+        case (false, nil):
+            let open = usage.open
+            table = strings.text("terminal.noFreePty.used", defaultValue: "macOS allows \(limit) at a time. \(open) are in use.")
+        }
+        return "\(table)\n\(todo)"
+    }
+}

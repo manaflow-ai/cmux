@@ -116,7 +116,7 @@ final class TerminalEntry {
         self.themeKey = themeKey
         themeBinding = TerminalThemeBinding(scope: themeScope, session: session)
         themeScope.root(session.view)
-        watch = TerminalLinkWatch(store: store, surface: surface, io: io, session: session)
+        watch = TerminalLinkWatch(store: store, surface: surface, io: io, session: session, local: themeKey.machine == MachineRegistry.localID)
     }
 
     /// The daemon's tab replaced the provisional one: the same view and session attach to it,
@@ -127,7 +127,7 @@ final class TerminalEntry {
         self.themeKey = themeKey
         self.gate = nil
         watch.stop()
-        watch = TerminalLinkWatch(store: store, surface: target.surface, io: io, session: session)
+        watch = TerminalLinkWatch(store: store, surface: target.surface, io: io, session: session, local: themeKey.machine == MachineRegistry.localID)
         gate.resolve(target)
     }
 
