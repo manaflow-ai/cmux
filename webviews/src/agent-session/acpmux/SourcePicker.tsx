@@ -8,6 +8,7 @@ import { Popover } from "../../ui/Popover";
 import { MenuFolderIcon, PlusIcon, SearchIcon } from "./ComposerPickers";
 import { GitHubGlyph, LockIcon } from "./GitHubIcons";
 import { githubFolder, githubFolderRepo, githubFullName, matchingRepos, type GitHubPicker } from "./githubRepos";
+import type { CloudEnvironmentSource } from "./cloudTeamEnvironments";
 import { useT, type StringKey } from "./i18n";
 import { useProjectPaletteHost, type SourceIcon, type SourcePage } from "./projectPaletteHost";
 import {
@@ -21,6 +22,8 @@ import "./sourcePicker.css";
 
 export type SourcePickerOptions = {
   github?: GitHubPicker;
+  /// Cloud: the team's environments (and its teams), listed in the folder menu (cloudTeamEnvironments.ts).
+  environments?: CloudEnvironmentSource;
   cloudFolders?: readonly CloudFolder[];
   onCloudFolder?(folder: CloudFolder): void;
   onClone?(url: string): Promise<string>;

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { teardownDom } from "../../../test/support/domTeardown";
 import { importWithDom } from "../../../test/support/importWithDom";
+import { translate } from "./i18n";
 
 const { FolderPopover } = await importWithDom(() => import("./FolderPopover"));
 let root: Root | undefined;
@@ -154,4 +155,64 @@ test("a folder row of this Mac draws the project's badge, as the chip does", asy
     expect(row.querySelector('[data-icon="folder"]')).toBeNull();
   }
   expect(rows[0]!.querySelector(".acpmux-menu-label")?.textContent).toBe("cmux-workspace");
+});
+
+// cmux#74463 (Austin, 2026-12-04): the folder menu lists Cloud's environments, the team's, and switching teams lists
+// the other team's. No chip of their own.
+test("Cloud's folder menu lists the team's environments and its teams; picking each sends it", async () => {
+  const picked: string[] = [];
+  const teams: string[] = [];
+  const { popup } = await openPicker(300, undefined, {
+    sources: {
+      cloudFolders: [],
+      environments: {
+        rows: [
+          { id: "env_default", name: "Default", auto: true },
+          { id: "env_web", name: "web", auto: false },
+        ],
+        current: "auto",
+        onPick: (id) => picked.push(id),
+        teams: {
+          rows: [
+            { id: "team_me", name: "Personal", personal: true, active: true },
+            { id: "team_acme", name: "Acme", personal: false, active: false },
+          ],
+          current: "team_me",
+          onPick: (id) => teams.push(id),
+        },
+      },
+    },
+  });
+  const environmentRows = () => [...popup().querySelectorAll<HTMLElement>("[data-cloud-environment]")];
+  const teamRows = () => [...popup().querySelectorAll<HTMLElement>("[data-cloud-team]")];
+  expect(environmentRows().map((row) => row.textContent)).toEqual(["Default", "web"]);
+  // Auto checks the team's Default; the list is headed Environment, then Team.
+  expect(environmentRows()[0]!.dataset.current).toBe("");
+  expect(environmentRows()[1]!.dataset.current).toBeUndefined();
+  expect(environmentRows()[0]!.dataset.section).toBe(translate("composer.environment"));
+  expect(teamRows().map((row) => row.textContent)).toEqual(["Personal", "Acme"]);
+  expect(teamRows()[0]!.dataset.section).toBe(translate("cloudOptions.team"));
+  const option = (row: HTMLElement) => row.closest<HTMLElement>('[role="option"]') ?? row;
+  // Another team keeps the menu open on its environments.
+  await act(async () => option(teamRows()[1]!).click());
+  expect(teams).toEqual(["team_acme"]);
+  expect(popup()).not.toBeNull();
+  await act(async () => option(environmentRows()[1]!).click());
+  expect(picked).toEqual(["env_web"]);
+});
+
+test("Cloud's folder menu names no team with one team", async () => {
+  const { popup } = await openPicker(300, undefined, {
+    sources: {
+      cloudFolders: [],
+      environments: { rows: [{ id: "env_web", name: "web", auto: false }], current: "env_web", onPick: () => {} },
+    },
+  });
+  expect(popup().querySelector("[data-cloud-team]")).toBeNull();
+  expect(popup().querySelector("[data-cloud-environment='env_web']")?.getAttribute("data-current")).toBe("");
+});
+
+test("a folder menu with no environments source lists none", async () => {
+  const { popup } = await openPicker(300, undefined, { sources: { cloudFolders: [] } });
+  expect(popup().querySelector("[data-cloud-environment]")).toBeNull();
 });

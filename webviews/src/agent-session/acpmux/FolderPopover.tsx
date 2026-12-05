@@ -10,11 +10,14 @@ import { ExtraFolderList } from "./ExtraFolderList";
 import type { ExtraFolderRows } from "./extraFolders";
 import { widestLines, type FitLine } from "./folderFit";
 import { LockIcon, GitHubGlyph } from "./GitHubIcons";
+import { environmentRowPick, environmentRowPicked, type EnvironmentRow } from "./cloudTeamEnvironments";
+import type { CloudTeamRow } from "./cloudMachines";
 import { folderUsedAt, mergeByRecentUse, readAddedRepos, rememberAddedRepo, type AddedRepo } from "./addedRepos";
 import { githubFolder, githubFolderRepo, type GitHubStatus, reopenAfterConnect } from "./githubRepos";
 import { isGitHubLocation, keptRows, shownRows, type RowBlock, type ShownRows } from "./folderRows";
 import { useT } from "./i18n";
 import { FOLDER_MENU_LIST_CAP, folderMenuShortest, useLocationOpener, useLocationPopover } from "./locationPopover";
+import { Icon } from "./icons/Icon";
 import { ProjectBadge } from "./ProjectBadge";
 import { projectSuffixes } from "./projectSuffix";
 import {
@@ -114,6 +117,7 @@ export function FolderPopover({
   const cloningName = cloning ?? cloningRepository;
   const cloudFolders = sources?.cloudFolders;
   const cloud = cloudFolders !== undefined;
+  const environments = cloud ? sources?.environments : undefined;
   const github = sources?.github;
   // The repo wanted when Connect or Choose more repositories… started came back listed: it becomes the chat's
   // folder with no second click (Leo 2026-11-25).
@@ -235,12 +239,35 @@ export function FolderPopover({
       ),
     [cloudFolders, typed],
   );
+  // Cloud: the team's environments, then (with more than one) its teams, over the folders (cloudTeamEnvironments.ts).
+  const environmentRowsByValue = useMemo(
+    () =>
+      new Map(
+        (environments?.rows ?? [])
+          .filter((row) => matchesSourceQuery(row.name, typed))
+          .map((row): [string, EnvironmentRow] => [ENVIRONMENT + row.id, row]),
+      ),
+    [environments?.rows, typed],
+  );
+  const teamRowsByValue = useMemo(
+    () =>
+      new Map(
+        (environments?.teams?.rows ?? [])
+          .filter((team) => matchesSourceQuery(team.name, typed))
+          .map((team): [string, CloudTeamRow] => [TEAM + team.id, team]),
+      ),
+    [environments?.teams?.rows, typed],
+  );
   // Actions stay under the folders; arrows reach them after the last folder.
   // Add project… and No folder (always there; checked while nothing is picked and no new project is chosen).
   const pinned = sources ? [ACTION_ADD, ...(onNoProject ? [ACTION_NONE] : [])] : onBrowse ? [ACTION_BROWSE] : [];
   const rowBlocks = useMemo(
-    () => orderedRows({ cloud, cloudRows, githubRows, shown, typed, typedPath }),
-    [cloud, cloudRows, githubRows, shown, typed, typedPath],
+    () => [
+      ...leadingBlocks(environmentRowsByValue),
+      ...leadingBlocks(teamRowsByValue),
+      ...orderedRows({ cloud, cloudRows, githubRows, shown, typed, typedPath }),
+    ],
+    [cloud, cloudRows, githubRows, shown, typed, typedPath, environmentRowsByValue, teamRowsByValue],
   );
   // The rows first shown, kept while the menu stays open with nothing typed (keptRows). Typing, or opening/closing a repo's worktrees, deliberately restarts from the current list.
   const folds = typed ? undefined : expanded;
@@ -257,14 +284,19 @@ export function FolderPopover({
   const sections = useMemo(() => {
     const headings = new Map<string, string>();
     let previousPeer: string | undefined;
+    let previousKind: string | undefined;
     for (const value of listValues) {
+      const kind = environmentRowsByValue.has(value) ? "environment" : teamRowsByValue.has(value) ? "team" : "";
+      if (kind && kind !== previousKind)
+        headings.set(value, kind === "environment" ? t("composer.environment") : t("cloudOptions.team"));
+      previousKind = kind;
       const folder = cloudRows.get(value);
       if (!folder) continue;
       if (folder.peer !== previousPeer) headings.set(value, folder.machine);
       previousPeer = folder.peer;
     }
     return headings;
-  }, [cloudRows, listValues]);
+  }, [cloudRows, listValues, environmentRowsByValue, teamRowsByValue, t]);
   // A heading under other rows opens with a hairline; the list's first row has the field's line over it.
   const dividerOf = (value: string) => (sections.has(value) && value !== listValues[0] ? "" : undefined);
   const suggestions = [...pinned, ...listValues];
@@ -293,6 +325,8 @@ export function FolderPopover({
       .filter((value) => value !== ACTION_WORKTREE && !shown.get(value)?.worktree)
       .map((value): FitLine => {
         if (value === ACTION_NONE) return { text: t("project.noFolder"), kind: "row" };
+        const environmentRow = environmentRowsByValue.get(value) ?? teamRowsByValue.get(value);
+        if (environmentRow) return { text: environmentRow.name, kind: "row" };
         const repo = githubRows.get(value);
         if (repo) return { text: repo.fullName, kind: repo.private ? "lock" : "row" };
         const folder = cloudRows.get(value);
@@ -370,6 +404,18 @@ export function FolderPopover({
       browse();
       return;
     }
+    const team = teamRowsByValue.get(value);
+    if (team) {
+      // Another team's environments list in place; the menu stays open on them.
+      if (team.id !== environments?.teams?.current) environments?.teams?.onPick(team.id);
+      return;
+    }
+    const environmentRow = environmentRowsByValue.get(value);
+    if (environmentRow) {
+      close();
+      environments?.onPick(environmentRowPick(environmentRow));
+      return;
+    }
     const cloudFolder = cloudRows.get(value);
     const repo = githubRows.get(value);
     close();
@@ -411,6 +457,33 @@ export function FolderPopover({
           <span className="acpmux-menu-label">{t("project.newWorktree")}</span>
         </span>
       );
+    const environmentRow = environmentRowsByValue.get(value);
+    const teamRow = teamRowsByValue.get(value);
+    if (environmentRow || teamRow) {
+      const checked = environmentRow
+        ? environmentRowPicked(environmentRow, environments?.current ?? "")
+        : teamRow?.id === environments?.teams?.current;
+      return (
+        <span
+          className="acpmux-location-row"
+          data-section={sections.get(value)}
+          data-divider={dividerOf(value)}
+          data-cloud-environment={environmentRow?.id}
+          data-cloud-team={teamRow?.id}
+          data-current={checked ? "" : undefined}
+        >
+          <span className="acpmux-location-action-icon" aria-hidden="true">
+            {environmentRow ? <Icon name="terminal" size={14} row /> : <Icon name="team" size={14} row />}
+          </span>
+          <span className="acpmux-menu-text acpmux-location-name">
+            <span className="acpmux-menu-label">{environmentRow?.name ?? teamRow?.name}</span>
+          </span>
+          <span className="acpmux-location-check" aria-hidden="true">
+            {checked && <CheckIcon />}
+          </span>
+        </span>
+      );
+    }
     const githubRepo = githubRows.get(value);
     const cloudFolder = cloudRows.get(value);
     if (githubRepo || cloudFolder) {
@@ -714,6 +787,11 @@ export function FolderPopover({
   );
 }
 
+/// Rows that lead the list, each its own block (the Cloud environments and teams).
+function leadingBlocks(rows: ReadonlyMap<string, unknown>): RowBlock[] {
+  return [...rows.keys()].map((value) => ({ key: value, rows: [value], ids: [value] }));
+}
+
 /// The list's values in order: each repo's rows (lead, New Worktree, open worktrees) stay together, placed by its newest folder's use, with added repos among them by theirs. With words typed: folders in search order, the typed path, then matching repos. Cloud appends each machine's folders.
 function orderedRows({
   cloud,
@@ -789,6 +867,8 @@ const ACTION_BROWSE = ACTION + "browse";
 const ACTION_NONE = ACTION + "none";
 const ACTION_WORKTREE = ACTION + "worktree";
 const GITHUB_REPO = "\u0000github:repo:";
+const ENVIRONMENT = "\u0000cloud:environment:";
+const TEAM = "\u0000cloud:team:";
 
 function CheckIcon() {
   return (
