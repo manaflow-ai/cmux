@@ -188,9 +188,13 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         // 1. A pinch let go short of the grid (past the zoom's 0.96 start, short of its 75 % release).
         raiseKeyboard(app, kind: kind, step: "cancelled-pinch", raise: raise)
         pinch(app, kind: kind, to: 0.92, duration: 0.2)
-        pause(1.2)
-        let stillPage = !gridShown(app)
-        let keptKeyboard = keyboardUp(app)
+        pause(0.6)
+        // The zoom springs back to the page. On a busy page its grid can still be mounted (Done in
+        // the tree) 1.2 s after the pinch: the dark agent chat on cmux-next-ios-2 (f149f257's run,
+        // 2026-12-05), whose screenshot right after showed the page with its keyboard up. So wait
+        // for Done to go, up to 5 s; a pinch that opened the grid keeps it there.
+        let stillPage = waitForPage(app, timeout: 5)
+        let keptKeyboard = pinchKeepsKeyboard ? waitForKeyboard(app, up: true, timeout: 2) : keyboardUp(app)
         log(kind, "cancelled-pinch page=\(stillPage) keyboard=\(keptKeyboard)", stillPage && (keptKeyboard || !pinchKeepsKeyboard))
         shot(app, "\(kind)-2-cancelled-pinch")
         XCTAssertTrue(stillPage, "\(kind): a short pinch let go opened the grid")
@@ -349,6 +353,14 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while keyboardUp(app) != up, Date() < deadline { pause(0.1) }
         return keyboardUp(app) == up
+    }
+
+    /// The page again, the grid's Done gone, within `timeout`.
+    @MainActor
+    private func waitForPage(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while gridShown(app), Date() < deadline { pause(0.1) }
+        return !gridShown(app)
     }
 
     /// A fresh simulator covers its first letter keyboard with the system's one-time
