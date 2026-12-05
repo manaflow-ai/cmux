@@ -137,8 +137,8 @@ const MENU_ROWS = [
   "Change Background…",
   "Move to Cloud",
   "Find in Chat…",
+  "Toggle Event Inspector",
   "Copy Agent Identifier",
-  "Point at Element…",
 ];
 const MODEL_ROWS = ["Opus 5.5", "Fable 5.1", "Sonnet 5.5", "Haiku 5.5", "Effort", "Fast mode"];
 

@@ -32,7 +32,6 @@ public final class UIInspectorController {
     private let host: Host
     /// The picker's monitor, installed only between `start()` and `stop()`.
     private var monitor: Any?
-    private var inspectNotification: NSObjectProtocol?
     private var watchesToggle = false // armed by the first start(), when the tunables are active
     private weak var activePage: AgentPaneView?
     private var selectionGeneration = 0
@@ -46,11 +45,6 @@ public final class UIInspectorController {
 
     public init(host: Host) {
         self.host = host
-        inspectNotification = NotificationCenter.default.addObserver(
-            forName: .cmuxNextInspectUIElement, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.inspectFromContextMenu() }
-        }
     }
 
     // AppKit monitor removal is main-thread-only. The controller can be
@@ -60,7 +54,6 @@ public final class UIInspectorController {
         guard Thread.isMainThread else { return }
         MainActor.assumeIsolated { // main-proof: the guard above returns unless Thread.isMainThread.
             if let monitor { NSEvent.removeMonitor(monitor) }
-            if let inspectNotification { NotificationCenter.default.removeObserver(inspectNotification) }
         }
     }
 
