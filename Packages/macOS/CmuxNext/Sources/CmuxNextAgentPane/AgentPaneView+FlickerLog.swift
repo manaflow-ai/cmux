@@ -11,14 +11,23 @@ extension AgentPaneView {
         return page.showsChromium ? 0 : page.knownWebContentPid
     }
 
-    /// The page host's `diag.flicker` batch (``AgentPageProvider/onFlicker``) into the app's ring
-    /// file, as ``AgentPaneBridge`` does for the old host: the line is built here and written on the
-    /// log's utility queue.
+    /// The page host's `diag.flicker` batch (``AgentPageProvider/onFlicker``): the same three jobs as
+    /// the old host's (``AgentPaneBridge``), through ``notePageFlicker(_:)``.
     func recordPageFlicker(_ params: JSONValue) {
-        let object = params.foundationObject as? [String: Any]
-        forwardFocusLoss(object)
-        guard let flickerLog else { return }
-        flickerLog.recordPage(object, page: AgentPageFlickerLog.pageName(self), pid: flickerPid)
+        notePageFlicker(params.foundationObject as? [String: Any])
+    }
+
+    /// One `diag.flicker` batch from either page host (``AgentPageFlickerLog/route(_:focusLost:record:busy:)``):
+    /// its focus losses to the focus log, its lines to the ring file (built here, written on the log's
+    /// utility queue), and a long frame to app health as `busy`, so the health model holds a reload of a
+    /// page whose thread still runs.
+    func notePageFlicker(_ object: [String: Any]?) {
+        AgentPageFlickerLog.route(
+            object,
+            focusLost: { forwardFocusLoss($0) },
+            record: { flickerLog?.recordPage($0, page: AgentPageFlickerLog.pageName(self), pid: flickerPid) },
+            busy: { page?.reportBusy() }
+        )
     }
 
     /// The batch's `focus-lost` events (focusLossWatch.ts: a text input of the page lost the

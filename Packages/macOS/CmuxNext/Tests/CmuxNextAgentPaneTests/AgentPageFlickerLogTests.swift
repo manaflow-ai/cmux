@@ -145,5 +145,23 @@ struct AgentPageFlickerLogTests {
         #expect(written[0]["page"] as? String == "chat:s1" && written[0]["from"] as? String == "page" && written[0]["pid"] == nil)
         #expect(written[0]["miss120"] as? Double == 3 && written[1]["ms"] as? Double == 140)
     }
+
+    /// Both page hosts send their `diag.flicker` batch through one route, and a long frame in it reaches
+    /// app health as `busy` even with the ring file off. The page host (every Chromium chat) only wrote
+    /// the file, so its visible chat drawing 77 long frames in its last minute read as "Not answering
+    /// for 60 s" and was reloaded under Leo (2026-12-01 13:10:57Z).
+    @Test func aLongFrameReachesAppHealthAsBusyFromEitherHost() {
+        var busy = 0, recorded = 0, focus = 0
+        let route = { (params: [String: Any]) in
+            AgentPageFlickerLog.route(params, focusLost: { _ in focus += 1 }, record: { _ in recorded += 1 }, busy: { busy += 1 })
+        }
+        route(["events": [["kind": "long-frame", "at": 1.0, "ms": 140.0], ["kind": "long-frame", "at": 2.0, "ms": 205.0]]])
+        #expect(busy == 1 && recorded == 1 && focus == 1)
+        route(["events": [["kind": "visibility", "at": 3.0, "state": "visible"]]])
+        #expect(busy == 1 && recorded == 2)
+        // The ring file off (no `record` effect) still reports the page busy.
+        AgentPageFlickerLog.route(["events": [["kind": "long-frame", "at": 4.0, "ms": 300.0]]], focusLost: { _ in }, record: { _ in }, busy: { busy += 1 })
+        #expect(busy == 2)
+    }
 }
 #endif
