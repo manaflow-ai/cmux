@@ -105,6 +105,28 @@ class PackUnpack(unittest.TestCase):
         self.assertFalse(out.exists() and "ok=true" in out.read_text())
         self.assertEqual(subprocess.run(["git", "config", "core.sparseCheckout"], cwd=ws).returncode, 1)
 
+    def test_mirror_checkout_borrows_the_mirror_and_matches_the_unpack(self) -> None:
+        mirror = self.tmp / "mirror.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.src), str(mirror)], check=True)
+        pack, ws_pack, ws, out = self.pack("p5"), self.tmp / "ws5p", self.tmp / "ws5", self.tmp / "out5"
+        self.assertEqual(self.run_script(str(pack / "unpack.sh"), "unpack", self.sha, str(pack), workspace=ws_pack).returncode, 0)
+        done = self.run_script(str(SCRIPT), "mirror", self.sha, str(mirror), workspace=ws, out=out)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("github.com git fetches this job: 0", done.stdout)
+        self.assertEqual(out.read_text().strip(), "ok=true")
+        self.assertEqual(git(ws, "rev-parse", "HEAD"), self.sha)
+        self.assertEqual(self.files(ws), self.files(ws_pack))
+        self.assertEqual((ws / ".git/objects/info/alternates").read_text().split(), [f"{mirror}/objects"])
+        self.assertEqual(git(ws, "status", "--porcelain"), "")
+
+    def test_mirror_without_the_commit_leaves_nothing(self) -> None:
+        mirror, ws, out = self.tmp / "empty.git", self.tmp / "ws6", self.tmp / "out6"
+        subprocess.run(["git", "init", "-q", "--bare", str(mirror)], check=True)
+        done = self.run_script(str(SCRIPT), "mirror", self.sha, str(mirror), workspace=ws, out=out)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertFalse(out.exists())
+        self.assertFalse((ws / ".git").exists())
+
 
 class Wiring(unittest.TestCase):
     def test_every_build_ref_checkout_follows_the_unpack(self) -> None:
@@ -123,6 +145,8 @@ class Wiring(unittest.TestCase):
                 with self.subTest(job=job_id):
                     self.assertEqual(steps[i - 1].get("id"), "nightly-source")
                     self.assertEqual(steps[i - 2].get("id"), "nightly-source-get")
+                    self.assertEqual(steps[i - 3].get("id"), "nightly-source-mirror")
+                    self.assertIn("steps.nightly-source-mirror.outputs.ok != 'true'", str(steps[i - 2].get("if")))
                     self.assertIn("steps.nightly-source.outputs.ok != 'true'", str(step.get("if")))
         self.assertGreaterEqual(consumers, 9)
         resolve = jobs["resolve-nightly-cmux-tui-client"]["steps"]
