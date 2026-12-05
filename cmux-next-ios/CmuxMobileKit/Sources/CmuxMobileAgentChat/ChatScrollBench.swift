@@ -96,9 +96,12 @@ final class ChatScrollBench: NSObject {
         var paged: Bool
         var running: Bool
         var applied: Double
+        var counts: [String: Double] = [:]
 
         var json: [String: Any] {
-            ["pt": num(pt), "row": id, "kind": kind, "phase": phase, "pass": pass, "atMs": num(atMs, 0),
+            var did: [String: Any] = [:]
+            for (name, value) in counts { did[String(name.dropFirst(5))] = num(value, 1) }
+            return ["did": did, "pt": num(pt), "row": id, "kind": kind, "phase": phase, "pass": pass, "atMs": num(atMs, 0),
              "contentDelta": num(contentDelta, 1), "paged": paged, "running": running, "applied": num(applied, 1)]
         }
     }
@@ -129,6 +132,9 @@ final class ChatScrollBench: NSObject {
         var landMs: Double?
         var landedOnFirstTurn: Bool?
         var measureMs = 0.0, heldPt = 0.0
+        var counts: [String: Double] = [:]
+        var seedMissKinds: [String: Int] = [:]
+        var worstFrames: [[String: Any]] = []
         var memMaxMB = 0.0
         var cpuStart = 0.0, mainCpuStart = 0.0
 
@@ -204,6 +210,7 @@ final class ChatScrollBench: NSObject {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(perfGauge(_:)), name: ChatPerfSignal.gaugeName, object: nil)
         center.addObserver(self, selector: #selector(perfCount(_:)), name: ChatPerfSignal.countName, object: nil)
+        center.addObserver(self, selector: #selector(perfEvent(_:)), name: ChatPerfSignal.eventName, object: nil)
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -216,8 +223,18 @@ final class ChatScrollBench: NSObject {
         gauges[name] = value
     }
 
+    private var frameCounts: [String: Double] = [:]
+    private var lastFrameCounts: [String: Double] = [:]
+
+    @objc private func perfEvent(_ note: Notification) {
+        guard let name = note.userInfo?["name"] as? String, let detail = note.userInfo?["detail"] as? String else { return }
+        if name == "chat.seedMiss" { stats.seedMissKinds[detail, default: 0] += 1 }
+    }
+
     @objc private func perfCount(_ note: Notification) {
         guard let name = note.userInfo?["name"] as? String, let by = note.userInfo?["by"] as? Double else { return }
+        stats.counts[name, default: 0] += by
+        frameCounts[name, default: 0] += by
         switch name {
         case "chat.measureMs": stats.measureMs += by
         case "chat.heldPt": stats.heldPt += by
@@ -288,6 +305,16 @@ final class ChatScrollBench: NSObject {
         if ms > 33.4 { stats.over33 += 1 }
         if ms > 100 { stats.over100 += 1 }
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
+        // What the list did in the slowest frames (its own counters over the frame).
+        if ms > 50 {
+            var frame: [String: Any] = ["ms": num(ms, 0), "paged": paged, "atMs": num((now - stepStart) * 1000, 0)]
+            for (name, value) in frameCounts { frame[String(name.dropFirst(5))] = num(value, 1) }
+            stats.worstFrames.append(frame)
+            stats.worstFrames.sort { (($0["ms"] as? NSNumber)?.doubleValue ?? 0) > (($1["ms"] as? NSNumber)?.doubleValue ?? 0) }
+            if stats.worstFrames.count > 5 { stats.worstFrames.removeLast() }
+        }
+        lastFrameCounts = frameCounts
+        frameCounts = [:]
         if paged { stats.pageEvents += 1 }
         if stepFrames > 0, abs(contentDelta) > 1 {
             if paged {
@@ -569,7 +596,7 @@ final class ChatScrollBench: NSObject {
         let record = ShiftRecord(
             pt: Double(first.moved), id: first.expect.id, kind: port.list?.row(first.expect.id)?.costKind ?? "?",
             phase: step.name, pass: pass, atMs: (now - stepStart) * 1000, contentDelta: Double(contentDelta),
-            paged: paged, running: running, applied: Double(expectApplied))
+            paged: paged, running: running, applied: Double(expectApplied), counts: lastFrameCounts)
         stats.note(record)
         allShifts.append(record)
         allShifts.sort { abs($0.pt) > abs($1.pt) }
@@ -643,6 +670,11 @@ final class ChatScrollBench: NSObject {
             let worst: [[String: Any]] = stats.worstShifts.prefix(3).map { $0.json }
             line["worstShifts"] = worst
         }
+        var counts: [String: Any] = [:]
+        for (name, value) in stats.counts { counts[String(name.dropFirst(5))] = num(value, 1) }
+        line["counts"] = counts
+        if !stats.seedMissKinds.isEmpty { line["seedMissKinds"] = stats.seedMissKinds }
+        if !stats.worstFrames.isEmpty { line["worstFrames"] = stats.worstFrames }
         results.append(line)
         emit(Self.line(line))
     }

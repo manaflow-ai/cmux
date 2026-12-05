@@ -366,6 +366,7 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
             if off > 0.5 {
                 ChatPerfSignal.count("chat.seedMiss")
                 ChatPerfSignal.count("chat.seedMissPt", Double(off))
+                ChatPerfSignal.event("chat.seedMiss", String(item.id.prefix(2)))
             }
         }
         measured[item.id, default: RowHeights()].record(Measured(revision: item.revision, fold: item.fold, width: width,
@@ -383,12 +384,16 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         markDirty(row)
         // A row above what the reader sees grew or shrank: keep what they see in place.
         let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
-        if !followsBottom(), row < tops.count, tops[row] + heights[row] - delta <= visibleTop {
+        // So does a row that starts above the top edge (the one coming in under the header as the
+        // reader scrolls up): it grows or shrinks upward, out of sight, and every row below it on
+        // screen stays where it is. Sized downward, it pushed the whole screen by its error.
+        if !followsBottom(), row < tops.count, tops[row] < visibleTop - 0.5 {
             context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
         }
         // A row resized after it was put in: what the steady list is built to keep at zero.
         ChatPerfSignal.count("chat.resizedRows")
         ChatPerfSignal.count("chat.resizedPt", Double(abs(delta)))
+        if context.contentOffsetAdjustment.y == 0 { ChatPerfSignal.count("chat.resizedOnScreenPt", Double(abs(delta))) }
         #if DEBUG
         ChatMotionLog.note(String(format: "agent selfsize row=%d delta=%.1f adjust=%.1f inh=%.3f", row, delta,
                                   context.contentOffsetAdjustment.y, UIView.inheritedAnimationDuration))
@@ -1158,6 +1163,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.
         let endsEarly = source.pagesHistory && store.newerOnDisk > 0
+        let buildStart = CACurrentMediaTime()
         var built = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
                                   askOpen: !endsEarly && (store.pendingPermission != nil || store.pendingQuestion != nil),
                                   permissionBarHidden: surface.permissionBarHidden,
@@ -1340,7 +1346,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var waitingTurns: [String] = []
         var waitingRows = 0
         if steady != nil {
+            ChatPerfSignal.count("chat.buildMs", (CACurrentMediaTime() - buildStart) * 1000)
+            let commitStart = CACurrentMediaTime()
             let settled = steadyCommit(staged, streamsOffScreen: streamsOffScreen)
+            ChatPerfSignal.count("chat.commitMs", (CACurrentMediaTime() - commitStart) * 1000)
             ids = settled.ids
             items = settled.items
             waitingTurns = Array(staged[..<settled.boundary]) + Array(staged[settled.end...])
@@ -1379,6 +1388,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Steady: the rows at the top of what the reader sees, held where they are whatever goes in or
         // changes above them, following or not (a following chat's newest row is the controller's).
         let steadyAnchors = steady != nil && loaded ? steadyAnchorRows() : []
+        let applyStart = CACurrentMediaTime()
+        defer { ChatPerfSignal.count("chat.applyMs", (CACurrentMediaTime() - applyStart) * 1000) }
         layout.setItems(items)
         // A row whose cell type changes (native and SwiftUI) is reloaded; reconfiguring one
         // must dequeue the same cell type.
