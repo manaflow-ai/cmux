@@ -160,11 +160,29 @@ final class TerminalDemoDriver {
         if selected.contains("kbclaudereal") { await keyboardOverTUI(command: "claude --real") }
         if selected.contains("kbclauderealstream") { await keyboardOverTUI(command: "claude --real --stream") }
         if selected.contains("kbshell") { await keyboardOverShell() }
+        if selected.contains("findlower") { await findThenLowerKeyboard() }
         if selected.contains("historyfling") { await historyFling() }
         mark("end")
         if let log = model.controller?.presentLog, !log.isEmpty,
            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
             try? log.joined(separator: "\n").write(to: documents.appendingPathComponent("present-log.txt"), atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// The keyboard lowered under the find bar (the key row's keyboard key), three times: the bar
+    /// and the keyboard leave together and the keyboard stays down (Aziz, 2026-12-04).
+    private func findThenLowerKeyboard() async {
+        for index in 1...3 {
+            mark("find kb show \(index)")
+            model.controller?.focusTerminal()
+            await wait(1.5)
+            mark("find show \(index)")
+            model.showFind()
+            await wait(2)
+            mark("find lower \(index)")
+            model.toggleKeyboard()
+            await wait(2.5)
+            mark("state " + (model.controller?.debugState ?? "-"))
         }
     }
 
