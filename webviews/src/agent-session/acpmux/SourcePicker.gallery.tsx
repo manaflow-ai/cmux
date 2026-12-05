@@ -270,7 +270,7 @@ export default componentEntry<Props>({
       },
     },
     "cloud-empty": entry(
-      "Cloud offers four sources even with no repositories or folders.",
+      "Cloud from this Mac offers five sources, Folder on this Mac among them, even with no repositories or folders.",
       unavailable("not_configured"),
       cloud,
     ),
