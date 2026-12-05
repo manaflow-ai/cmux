@@ -642,7 +642,7 @@ def main_push_starts_a_run() -> bool:
 
 def test_a_burst_of_ten_pushes_in_five_minutes_starts_exactly_one_run() -> None:
     """Leo, 2026-11-25: "every commit to main starts its own nightly run, so 7 or more run at once.
-    but why? prevent dumb shit like this" and "shouldnt we have like a 10 or 15 or 20 or 30 minute
+    but why? prevent silly things like this" and "shouldnt we have like a 10 or 15 or 20 or 30 minute
     timer per?". A push to main starts no run; the 15-minute tick starts one, for the newest commit."""
     assert not main_push_starts_a_run(), "a push to main must not start a Nightly run"
     minutes = tick_minutes()
