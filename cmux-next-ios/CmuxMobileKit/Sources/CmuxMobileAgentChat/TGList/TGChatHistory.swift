@@ -1,6 +1,10 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileDiff
+import CmuxMobileMarkdown
+import CmuxMobileModel
 import CmuxMobileSupport
+import Observation
 import SwiftUI
 import UIKit
 

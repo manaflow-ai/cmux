@@ -56,6 +56,7 @@ enum TGListAnchor {
 /// row's side (far).
 @MainActor
 final class TGListView: UIView, UIScrollViewDelegate {
+    @MainActor
     private final class Node {
         let view = UIView()
         var content: UIView?
