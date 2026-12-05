@@ -465,8 +465,9 @@ final class CloudService {
     /// or after this app added or removed a machine, is stale.
     @ObservationIgnored private var listGeneration = 0
     @ObservationIgnored var approvalScopeEpoch = 0 // bumped at account teardown: fences a keyed start still in flight
-    /// Each plan read's turn: an older read that lands late does not replace a newer one.
-    @ObservationIgnored private var planGeneration = 0
+    /// Each plan read's turn: an older read that lands late does not replace a newer one, and a read
+    /// asked before a newer one still lands while none newer has (``CloudPlanReadOrder``).
+    @ObservationIgnored private var planOrder = CloudPlanReadOrder()
     /// Orders every read of machine records (a list, Machine Status's one record) by when it was asked.
     @ObservationIgnored private var recordReads = 0
     /// Per machine, the read whose record it holds: an older read's answer that lands later changes nothing.
@@ -536,18 +537,17 @@ final class CloudService {
     /// or not. The list no longer carries them; a plan that cannot be read keeps the last one, so a
     /// blip shows no paywall. Only the latest read for the account signed in now lands.
     private func readPlan(account: [String?]) {
-        planGeneration += 1
-        let generation = planGeneration
+        let generation = planOrder.ask()
         // task-owner: fire-and-forget plan read; result lands only for the latest generation and signed-in account, nothing to cancel
         Task { [weak self] in
             guard let self else { return }
             let answer: JSONValue
             do { answer = try await appOps("cloud.plan.get", .object([:]), nil, .script) } catch {
                 logger.error("plan read failed: \(String(describing: error), privacy: .public)")
-                if planGeneration == generation, listAccount == account, auth.isSignedIn { planReadError = CloudStrings.errorText(error) }
+                if planOrder.mayFail(generation), listAccount == account, auth.isSignedIn { planReadError = CloudStrings.errorText(error) }
                 return
             }
-            guard planGeneration == generation, listAccount == account, auth.isSignedIn else { return }
+            guard listAccount == account, auth.isSignedIn, planOrder.land(generation) else { return }
             planReadError = nil; planRead(answer)
         }
     }
