@@ -236,6 +236,85 @@ async fn the_token_is_new_at_every_launch_private_and_never_in_a_reply() {
     assert_eq!(origin_of(&init), "local");
 }
 
+/// Leo, 2026-12-05, on his own Mac: his prompt to a Claude chat that Mac started came back
+/// "Only the cmux app on this Mac can control a Claude chat started on this Mac..." ("what is
+/// this stupid message"). The daemon logged his app's pane, from loopback with the pane's
+/// origin, "without this launch's LocalApp token: served as remote-origin" for an hour: the
+/// token file no longer held the token the daemon accepts, so each reconnect read none (or a
+/// dead one) and the pane stayed a remote client until the next launch. Now the daemon puts its
+/// token back in the file and tells that pane to reconnect; the reconnect is local. A client
+/// that sends a wrong token while the file holds the right one stays remote, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_that_read_a_removed_or_replaced_token_file_reconnects_as_local() {
+    let d = Daemon::start("heal");
+    let launch = d.local_token();
+    for spoil in ["removed", "replaced"] {
+        let file = d.home.join("run/localapp.token");
+        match spoil {
+            "removed" => std::fs::remove_file(&file).unwrap(),
+            _ => std::fs::write(&file, "0".repeat(64)).unwrap(),
+        }
+        // What the app sends after reading the spoiled file: no token, or the dead one.
+        let read = std::fs::read_to_string(&file).ok();
+        let (_, init) = hello(&d, Some(PANE), read.as_deref()).await;
+        assert_eq!(
+            init["error"]["data"]["reason"],
+            json!("local_app.token_renewed"),
+            "{spoil}: {init}"
+        );
+        assert_eq!(init["error"]["data"]["retryable"], json!(true), "{spoil}: {init}");
+        assert!(!init.to_string().contains(&launch), "{spoil}: the reply carried the token");
+        assert_eq!(d.local_token(), launch, "{spoil}: the file holds this launch's token again");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{spoil}");
+        }
+        // The app's reconnect reads the file again: its pane is local.
+        let (_, init) = hello(&d, Some(PANE), Some(&d.local_token())).await;
+        assert_eq!(origin_of(&init), "local", "{spoil}: {init}");
+    }
+    // The file holds this launch's token: a wrong one stays remote and is not told to reconnect.
+    let (_, init) = hello(&d, Some(PANE), Some(&"1".repeat(64))).await;
+    assert_eq!(origin_of(&init), "remote", "{init}");
+    let (_, init) = hello(&d, Some(PANE), None).await;
+    assert_eq!(origin_of(&init), "remote", "{init}");
+    // A hello that is not the pane (no Origin header) never rewrites the file.
+    std::fs::remove_file(d.home.join("run/localapp.token")).unwrap();
+    let (_, init) = hello(&d, None, None).await;
+    assert_eq!(origin_of(&init), "remote", "{init}");
+    assert!(!d.home.join("run/localapp.token").exists(), "only the pane's hello puts it back");
+}
+
+/// The pane's own hello whose first frame comes after the daemon's wait for it (the app busy right
+/// after a daemon restart) is closed, never served as a remote client: served, its late
+/// `initialize` kept the connection remote for its whole life and every Claude chat of this Mac
+/// refused the person's own app (D13). Leo, 2026-12-05, of that refusal (paraphrased): what is
+/// this message. Its reconnect, with the token in time, is local.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_hello_whose_first_frame_is_late_is_closed_and_its_reconnect_is_local() {
+    let d = Daemon::start("late-first-frame");
+    let mut req = d.ws.as_str().into_client_request().unwrap();
+    let h = req.headers_mut();
+    h.insert("authorization", format!("Bearer {}", d.listener_token).parse().unwrap());
+    h.insert("origin", PANE.parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.expect("upgrade");
+    // Past the daemon's 10 s wait for the first frame, the connection ends with nothing served.
+    let ended = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match ws.next().await {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "a pane hello with no first frame in time is closed");
+    let (_, init) = hello(&d, Some(PANE), Some(&d.local_token())).await;
+    assert_eq!(origin_of(&init), "local", "{init}");
+}
+
 /// The agent pane's chat menu (cx-jlzsf): Archive and Mark as Unread are
 /// acpmux requests the page sends on its own connection, the app's pane
 /// (LocalApp) and a plain browser tab on the listener (the dev host, remote

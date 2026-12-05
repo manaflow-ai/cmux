@@ -46,6 +46,7 @@ export function DeliveryFailure({ row }: { row: AcpmuxRow }) {
   if (rowIds[rowIds.length - 1] !== row.id) return null;
   const cause = sendCause(delivery);
   const fix = isTrustCause(cause) ? sends?.trustFolder : undefined;
+  const newChat = cause === "local-claude" ? sends?.newChat : undefined;
   const takeBack = () => void window.cmuxAcpmuxActions?.["chat.editFailedPrompt"]?.({ rowId: row.id, rowIds });
   return (
     <div
@@ -61,6 +62,11 @@ export function DeliveryFailure({ row }: { row: AcpmuxRow }) {
         {fix && (
           <button type="button" className="cv-user__cancel cv-user__fix" onClick={fix}>
             {t("trust.trustFolder")}
+          </button>
+        )}
+        {newChat && (
+          <button type="button" className="cv-user__cancel cv-user__fix" onClick={newChat}>
+            {t("sidebar.newChat")}
           </button>
         )}
         <Tooltip label={t("composer.queueEditMessage")}>

@@ -3188,6 +3188,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       runs,
       ...(trustBlock ? { trustBlock } : {}),
       ...(canTrustFolder ? { trustFolder: () => trustNow.current() } : {}),
+      newChat: () => void callNative("chat.new", {}).catch(() => undefined),
     }),
     [runs, trustBlock, canTrustFolder],
   );

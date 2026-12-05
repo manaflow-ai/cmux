@@ -658,6 +658,11 @@ impl Hub {
     /// phone and a peer forwarding for its Web client stay refused, and the
     /// refusal names the one action that works there (`action: new_chat`):
     /// a new chat from that device, which runs under the Web's own rules.
+    /// D13's refusal text. It names no step that does nothing: this Mac's own app is never the
+    /// device refused (a pane that read a removed or replaced LocalApp token file is told to
+    /// reconnect and is local again, `server/local_app.rs` `heal_file`), so "close and reopen the
+    /// chat" is gone. Leo, 2026-12-05, of the old text on his own Mac: "what is this stupid
+    /// message"; 2026-11-14, from his phone: "wtf do i do these options dont do anything".
     pub(crate) fn local_claude_refusal(
         &self,
         meta: &crate::store::SessionMeta,
@@ -682,14 +687,11 @@ impl Hub {
         // be Claude is refused (unknown: refused).
         let refused = !meta.remote_origin && (stdio != Some(false) || family);
         refused.then(|| {
-            RpcError::new(
-                -32000,
-                "Only the cmux app on this Mac can control a Claude chat started on this Mac. From another device, start a new chat there. On this Mac itself, close and reopen the chat to reconnect.",
-            )
-            .with_data(json!({
+            RpcError::new(-32000, LOCAL_CLAUDE_REFUSED).with_data(json!({
                 "reason": "remote.local_claude_session",
                 "harness": meta.harness,
                 "action": "new_chat",
+                "session": meta.id,
             }))
         })
     }
@@ -865,7 +867,7 @@ fn cloud_v2_place_option(harness: &str, id: &str) -> bool {
     harness == crate::config::CLOUD_V2_PROFILE && id.starts_with("cloud_")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod cloud_v2_place_option_tests {
     use super::cloud_v2_place_option;
 
@@ -878,3 +880,7 @@ mod cloud_v2_place_option_tests {
         assert!(!cloud_v2_place_option("claude", "cloud_repo"));
     }
 }
+
+/// The text of D13's refusal (`Hub::local_claude_refusal`): who may type into the chat and the
+/// one step that works for everyone else.
+pub(crate) const LOCAL_CLAUDE_REFUSED: &str = "This Claude chat runs with this Mac's own Claude settings, so only this Mac's cmux app and the owner's own phone and Macs can type into it. From another device or account, start a new chat there.";
