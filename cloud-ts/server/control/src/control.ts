@@ -438,6 +438,9 @@ export class Control {
     // Its newest word is this one already: a request that came again is not said twice.
     const last = this.o.store.events(t.id, Math.max(0, t.lastSeq - 1)).at(-1);
     if (last?.ev.t === "error" && last.ev.code === MACHINE_DELETED) return;
+    // A start that failed has said why, with what the start card offers (Retry); the machine made for it is deleted
+    // right after. Its reason stays the chat's newest word: this one would replace it on the card.
+    if (t.status === "error" && last?.ev.t === "error" && last.ev.code === "cloud_start_failed") return;
     this.append(t.id, { t: "error", message: machineDeleted().message, code: MACHINE_DELETED });
     this.setThread(t, { status: "error" });
   }

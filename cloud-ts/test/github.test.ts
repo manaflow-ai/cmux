@@ -891,6 +891,11 @@ describe("a host that orders the clone before GitHub's own start work", () => {
     const err = app.control.events(r.thread.id).map((e) => e.ev).find((e) => e.t === "error");
     expect(err).toMatchObject({ code: "cloud_start_failed", details: { retryable: true, reason: "repo_clone_failed", repo: "acme/gone" } });
     expect((err as { message: string }).message).toStartWith("acme/gone: clone failed:");
+    // The machine made for the start is deleted after it: the start's own reason stays the chat's newest word.
+    await app.control.deleteMachine(app.control.getThread(r.thread.id)!.machineId!);
+    const errors = app.control.events(r.thread.id).map((e) => e.ev).filter((e) => e.t === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ code: "cloud_start_failed" });
   }, 60_000);
 });
 
