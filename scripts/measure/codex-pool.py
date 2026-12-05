@@ -374,15 +374,27 @@ class Arm:
             await asyncio.sleep(0.1)
 
 
+    @staticmethod
+    def native_pid(name):
+        """The shared server's own process: npm's `codex` may be a node launcher whose child, the
+        native server, has the same command line; a crash is the native server's."""
+        pids = [int(p) for p in subprocess.run(["pgrep", "-f", f"listen unix://.*{name}.sock"],
+                                                capture_output=True, text=True).stdout.split()]
+        parents = {}
+        for pid in pids:
+            out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True).stdout
+            parents[pid] = int(out.strip() or 0)
+        leaves = [p for p in pids if p not in parents.values()]
+        assert len(leaves) == 1, (pids, parents)
+        return leaves[0]
+
     async def crash(self, args, provider, live, lt, chats, threads, live_err):
         live_err.flush()
         live_err.seek(0)
         found = re.search(r"shared Codex app-server (\S+)", live_err.read())
         assert found, "the live chat is not on a shared server"
         name = found.group(1)
-        pids = subprocess.run(["pgrep", "-f", f"listen unix://.*{name}.sock"],
-                              capture_output=True, text=True).stdout.split()
-        assert len(pids) == 1, pids
+        pids = [str(self.native_pid(name))]
         marker = f"POOLSLOW_{self.marker}"
         task = asyncio.create_task(live.turn(lt, f"{self.next_marker()} {marker}"))
         while marker not in provider.held:
@@ -424,8 +436,7 @@ class Arm:
 
         # A turn that had started a command when the server is killed ends as failed, with why,
         # and the chat's next turn runs.
-        pids = subprocess.run(["pgrep", "-f", f"listen unix://.*{name}.sock"],
-                              capture_output=True, text=True).stdout.split()
+        pids = [str(self.native_pid(name))]
         live.tool_started.clear()
         task = asyncio.create_task(live.turn(lt, f"{self.next_marker()} POOLTOOL_{self.marker}",
                                              sandboxPolicy={"type": "dangerFullAccess"}))

@@ -1179,9 +1179,13 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
             .arg("--listen")
             .arg(format!("unix://{}", socket.display()))
             .stdin(std::process::Stdio::null())
+            // A group of its own: npm's `codex` is a node launcher with the native server as its
+            // child, and a launcher killed outright leaves that child holding the threads.
+            .process_group(0)
             .kill_on_drop(true)
             .spawn()
             .with_context(|| format!("start {program}"))?;
+        let group = child.id();
         eprintln!("acpmux codex-pool-serve: {} pid {:?}", socket.display(), child.id());
         let mut tick = tokio::time::interval(watch);
         tick.tick().await;
@@ -1195,10 +1199,13 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
                     }
                     eprintln!("acpmux codex-pool-serve: app-server ended: {status:?}; {} in the last {}s",
                               ends.len(), RESTART_WINDOW.as_secs());
+                    // What is left of it (the native server under a killed launcher) goes too,
+                    // so the next one holds every thread.
+                    signal_group(group, libc::SIGKILL);
                     break ends.len() > RESTARTS;
                 }
                 _ = term.recv() => {
-                    end_server(&mut child).await;
+                    end_server(&mut child, group).await;
                     return Ok(());
                 }
                 _ = tick.tick() => {
@@ -1210,7 +1217,7 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
                     }
                     if idle >= server_idle {
                         eprintln!("acpmux codex-pool-serve: no loaded thread for {}s; ending", idle.as_secs());
-                        end_server(&mut child).await;
+                        end_server(&mut child, group).await;
                         forget_chats(socket);
                         return Ok(());
                     }
@@ -1228,14 +1235,20 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
 
 /// End the server as Codex ends on its own (SIGTERM: it finishes what it writes), then kill it.
 #[cfg(unix)]
-async fn end_server(child: &mut tokio::process::Child) {
-    if let Some(pid) = child.id() {
-        // SAFETY: the child is unreaped, so the pid is still ours.
-        unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-    }
+async fn end_server(child: &mut tokio::process::Child, group: Option<u32>) {
+    signal_group(group, libc::SIGTERM);
     if tokio::time::timeout(Duration::from_secs(10), child.wait()).await.is_err() {
         let _ = child.kill().await;
     }
+    signal_group(group, libc::SIGKILL);
+}
+
+/// Send `signal` to the server's process group (its id is the server's pid).
+#[cfg(unix)]
+fn signal_group(group: Option<u32>, signal: libc::c_int) {
+    let Some(group) = group.and_then(|g| libc::pid_t::try_from(g).ok()) else { return };
+    // SAFETY: the group the keeper made for its server; no other process joins it.
+    unsafe { libc::killpg(group, signal) };
 }
 
 /// A server that ended idle holds no chat's thread: forget which chats were on it.
