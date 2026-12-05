@@ -11,6 +11,8 @@
 .github/actions/cache-restore/action.yml
 .github/actions/cache-save/**
 .github/actions/cache-save/action.yml
+.github/actions/cargo-build-r2/**
+.github/actions/cargo-build-r2/action.yml
 .github/actions/download-test-product/action.yml
 .github/actions/fleet-client/**
 .github/actions/fleet-client/action.yml

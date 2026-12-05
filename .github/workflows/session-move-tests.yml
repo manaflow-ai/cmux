@@ -97,6 +97,33 @@ jobs:
           jobs="$(bash "$s" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
+      # Use fixed paths only with private temporary storage. Start with an empty directory
+      # so a cancelled job's files cannot affect a later job.
+      - name: Select the transfer_cli cargo cache paths
+        id: cargo-paths
+        if: ${{ github.repository == 'manaflow-ai/cmux' }}
+        shell: bash
+        run: |
+          [[ ${CMUX_RUNNER_WORK:-} == */work && /tmp -ef "${CMUX_RUNNER_WORK%/work}/tmp" ]] || exit 0
+          home="${CARGO_HOME:-$HOME/.cargo}"
+          [[ "$home" == /* && -z "${CARGO_TARGET_DIR:-}${CARGO_BUILD_TARGET_DIR:-}" ]] || exit 0
+          for file in credentials.toml credentials; do
+            [[ ! -e "$home/$file" && ! -L "$home/$file" ]] || exit 0
+          done
+          root=/tmp/cmux-session-move-cargo
+          umask 077
+          mkdir -- "$root" || exit 0
+          trap 'rm -rf -- "$root"' EXIT
+          mkdir "$root/cargo"
+          # Keep the configuration from runner-cargo-home, with the same link-only approach.
+          for file in config.toml config; do
+            if [[ -f "$home/$file" ]]; then
+              ln -s "$home/$file" "$root/cargo/$file"
+            fi
+          done
+          echo "portable-root=$root" >> "$GITHUB_OUTPUT"
+          trap - EXIT
+
       # One target dir for the transfer_cli build.
       # In R2 (.github/actions/cargo-build-r2), not the 10 GB GitHub cache: that store churned ~10 GB/h on 2026-11-28
       # and kept nothing unread past ~35 min, so this entry was evicted before most runs read it. Keyed on the
@@ -109,12 +136,19 @@ jobs:
         with:
           mode: restore
           name: cmux-tui-session-move
+          portable-root: ${{ steps.cargo-paths.outputs.portable-root }}
 
       # The build and the run are separate steps, so a slow compile and a stuck test each name themselves.
       - name: Build transfer_cli
+        id: build-transfer
         working-directory: cmux-tui
         timeout-minutes: 20
+        env:
+          PORTABLE_CACHE_ROOT: ${{ steps.cargo-paths.outputs.portable-root }}
         run: |
+          if [[ -n "$PORTABLE_CACHE_ROOT" ]]; then
+            export CARGO_HOME="$PORTABLE_CACHE_ROOT/cargo" CARGO_TARGET_DIR="$PORTABLE_CACHE_ROOT/target"
+          fi
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked -p acpmux --test transfer_cli --no-run
 
@@ -125,8 +159,12 @@ jobs:
         timeout-minutes: 12
         env:
           SHA: ${{ github.sha }}
+          PORTABLE_CACHE_ROOT: ${{ steps.cargo-paths.outputs.portable-root }}
         run: |
           set -o pipefail
+          if [[ -n "$PORTABLE_CACHE_ROOT" ]]; then
+            export CARGO_HOME="$PORTABLE_CACHE_ROOT/cargo" CARGO_TARGET_DIR="$PORTABLE_CACHE_ROOT/target"
+          fi
           echo "Commit: $SHA" >> "$GITHUB_STEP_SUMMARY"
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           rc=0
@@ -140,15 +178,24 @@ jobs:
 
       # Only a feat-cmux-next push writes it; the next-cache-writer environment holds the R2 credentials.
       - name: Save the cargo build to R2
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+        if: ${{ !cancelled() && steps.build-transfer.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
         continue-on-error: true
         timeout-minutes: 8
         uses: ./.github/actions/cargo-build-r2
         with:
           mode: save
           name: cmux-tui-session-move
+          portable-root: ${{ steps.cargo-paths.outputs.portable-root }}
           restored: ${{ steps.rust-cache.outputs.cache-hit }}
           registry-restored: ${{ steps.rust-cache.outputs.registry-hit }}
           access-key-id: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
           secret-access-key: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
           account-id: ${{ secrets.CI_CACHE_R2_ACCOUNT_ID }}
+
+      - name: Remove the temporary transfer_cli cache
+        if: ${{ always() && steps.cargo-paths.outputs.portable-root != '' }}
+        timeout-minutes: 1
+        shell: bash
+        env:
+          PORTABLE_CACHE_ROOT: ${{ steps.cargo-paths.outputs.portable-root }}
+        run: rm -rf -- "$PORTABLE_CACHE_ROOT"

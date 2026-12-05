@@ -10,6 +10,7 @@ description: >-
   and .cargo/config.toml) plus `rustc -Vv` and a hash of the checkout path (cargo's fingerprints
   hold absolute paths). A miss restores the newest entry under the same name and checkout path. Only a
   feat-cmux-next push saves (the caller's gate and this action's); a restore that fails is a cold build.
+  A caller with fixed logical Cargo paths can opt into a separate target namespace with portable-root.
 
   `mode: restore` early in the job, `mode: save` at its end with the same `name`. Save needs the R2
   write secrets, which only the next-cache-writer environment holds.
@@ -25,6 +26,11 @@ inputs:
     description: The cargo workspace directory.
     required: false
     default: cmux-tui
+  portable-root:
+    description: >-
+      Optional fixed absolute directory unique to this job. The caller builds with CARGO_HOME at its
+      cargo subdirectory and CARGO_TARGET_DIR at its target subdirectory.
+    default: ""
   restored:
     description: "save only: this job's restore step's `cache-hit`; an exact hit is not saved again."
     required: false
@@ -68,18 +74,41 @@ runs:
       env:
         WS: ${{ inputs.workspace }}
         NAME: ${{ inputs.name }}
+        PORTABLE_ROOT: ${{ inputs.portable-root }}
       run: |
         set -euo pipefail
         inputs="$( { git ls-files -z -- "$WS/Cargo.lock" "$WS/**/Cargo.lock" "$WS/rust-toolchain.toml" '.cargo/config.toml' \
           | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-        checkout="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
-        prefix="$NAME-cargo-v1-$checkout-"
+        target="$WS/target"
+        cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+        if [[ -n "$PORTABLE_ROOT" ]]; then
+          target="$PORTABLE_ROOT/target"
+          cargo_home="$PORTABLE_ROOT/cargo"
+          platform="$( {
+            printf '%s\n' "$target" "$cargo_home" "${CC:-}" "${CXX:-}" "${CFLAGS:-}" "${CXXFLAGS:-}"
+            uname -m
+            cat /etc/os-release
+            getconf GNU_LIBC_VERSION
+            cc --version
+            c++ --version
+            ld --version
+            if command -v clang >/dev/null; then clang --version; fi
+            for file in "$cargo_home/config.toml" "$cargo_home/config"; do
+              if [[ -f "$file" ]]; then sha256sum "$file"; fi
+            done
+          } | sha256sum | cut -c1-16)"
+          prefix="$NAME-cargo-portable-v1-$platform-"
+        else
+          checkout="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
+          prefix="$NAME-cargo-v1-$checkout-"
+        fi
         {
           echo "target-prefix=$prefix"
           echo "target-key=$prefix$inputs"
           echo "registry-prefix=cargo-registry-v1-"
           echo "registry-key=cargo-registry-v1-$inputs"
-          echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
+          echo "target=$target"
+          echo "registry=$cargo_home/registry"
         } >> "$GITHUB_OUTPUT"
 
     - name: Restore the cargo build from R2
@@ -92,7 +121,7 @@ runs:
         CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       with:
         backend: r2
-        path: ${{ inputs.workspace }}/target
+        path: ${{ steps.key.outputs.target }}
         key: ${{ steps.key.outputs.target-key }}
         restore-keys: ${{ steps.key.outputs.target-prefix }}
 
@@ -119,13 +148,18 @@ runs:
       env:
         WS: ${{ inputs.workspace }}
         REGISTRY: ${{ steps.key.outputs.registry }}
+        TARGET: ${{ steps.key.outputs.target }}
+        PORTABLE_ROOT: ${{ inputs.portable-root }}
       run: |
         set -euo pipefail
-        [[ -d "$WS/target" ]] || { echo "no $WS/target to save"; exit 1; }
+        [[ -d "$TARGET" ]] || { echo "no $TARGET to save"; exit 1; }
+        if [[ -n "$PORTABLE_ROOT" ]]; then
+          export CARGO_HOME="$PORTABLE_ROOT/cargo" CARGO_TARGET_DIR="$TARGET"
+        fi
         cargo metadata --no-deps --format-version 1 --manifest-path "$WS/Cargo.toml" > "$RUNNER_TEMP/cargo-metadata.json"
-        python3 -I scripts/ci/cargo_target_strip.py "$WS/target" --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
+        python3 -I scripts/ci/cargo_target_strip.py "$TARGET" --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
         rm -rf "$REGISTRY/src"
-        du -sh "$WS/target" "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
+        du -sh "$TARGET" "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
 
     - name: Save the cargo build to R2
       if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.strip.outcome == 'success' }}
@@ -139,7 +173,7 @@ runs:
         CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', inputs.account-id) }}
       with:
         backend: r2
-        path: ${{ inputs.workspace }}/target
+        path: ${{ steps.key.outputs.target }}
         key: ${{ steps.key.outputs.target-key }}
 
     - name: Save the cargo registry to R2

@@ -65,8 +65,10 @@ class CacheRestoreReceiptTests(unittest.TestCase):
             guard = "tests/test_ci_pull_request_caches_are_read_only.py"
             (fixture / guard).parent.mkdir(parents=True)
             shutil.copyfile(ROOT / guard, fixture / guard)
-            # The guard reads jobs through tests/workflow_jobs.py, which it imports from its own tree.
-            shutil.copyfile(ROOT / "tests/workflow_jobs.py", fixture / "tests/workflow_jobs.py")
+            # The guard loads these helpers from its own tree.
+            for helper in ("workflow_jobs.py", "git_fixture_env.py", "fleet_test_host.py"):
+                path = Path("tests") / helper
+                shutil.copyfile(ROOT / path, fixture / path)
             # workflow_jobs finds each `${{ }}` with scripts/ci/gh_expressions.py.
             (fixture / "scripts/ci").mkdir(parents=True)
             shutil.copyfile(ROOT / "scripts/ci/gh_expressions.py", fixture / "scripts/ci/gh_expressions.py")

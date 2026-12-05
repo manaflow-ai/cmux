@@ -10,16 +10,22 @@ local cache-restore and cache-save actions choose the store.
 
 from __future__ import annotations
 
-import sys
+import importlib.util
 import json
 import os
 import subprocess
+import sys
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", Path(__file__).with_name("git_fixture_env.py"))
+git_fixture_env = importlib.util.module_from_spec(fixture_spec)
+fixture_spec.loader.exec_module(git_fixture_env)
+
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 
@@ -60,8 +66,109 @@ def reads_secret_prefix(value: object, *prefixes: str) -> bool:
 NIGHTLY_WORKFLOWS = ("nightly.yml", "nightly-compilation-cache.yml")
 
 
+def check_transfer_cache(failures: list[str]) -> None:
+    workflow = load_workflow("session-move-tests.yml")
+    steps = workflow["jobs"]["transfer-cli"]["steps"]
+    select = next(step for step in steps if step.get("id") == "cargo-paths")
+    build = next(step for step in steps if step.get("name") == "Build transfer_cli")
+    run = next(step for step in steps if step.get("name") == "cargo test -p acpmux --test transfer_cli")
+    restore, save = (step for step in steps if step.get("uses") == "./.github/actions/cargo-build-r2")
+    portable_root = "${{ steps.cargo-paths.outputs.portable-root }}"
+    if any(step["with"].get("portable-root") != portable_root for step in (restore, save)):
+        failures.append("transfer_cli must restore and save under the same cache root")
+    if any(step.get("env", {}).get("PORTABLE_CACHE_ROOT") != portable_root for step in (build, run)):
+        failures.append("transfer_cli must build and test with the same root it restores")
+    expected_save = ("${{ !cancelled() && steps." + build["id"] + ".outcome == 'success'"
+                     " && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}")
+    if save.get("if") != expected_save or reads_secret_prefix(restore, "CI_CACHE_R2_"):
+        failures.append("transfer_cli may write R2 only on a base push after a successful build")
+
+    action = yaml.load((ROOT / ".github/actions/cargo-build-r2/action.yml").read_text(), Loader=_LOADER)
+    action_steps = action["runs"]["steps"]
+    key = next(step["run"] for step in action_steps if step.get("id") == "key")
+    strip = next(step for step in action_steps if step.get("id") == "strip")
+    target_cache = [step for step in action_steps if step.get("with", {}).get("key") == "${{ steps.key.outputs.target-key }}"]
+    target_path = "${{ steps.key.outputs.target }}"
+    if (strip["env"].get("TARGET") != target_path or len(target_cache) != 2
+            or any(step["with"]["path"] != target_path for step in target_cache)):
+        failures.append("cargo-build-r2 must restore, strip and save the same target path")
+
+    with tempfile.TemporaryDirectory() as temporary:
+        fixture = Path(temporary)
+        slot = fixture / "slot"
+        slot.mkdir()
+        (slot / "tmp").mkdir()
+        home = fixture / "cargo"
+        home.mkdir()
+        config = home / "config.toml"
+        config.write_text("[net]\noffline = true\n")
+        output = fixture / "output"
+        env = {**os.environ, "GITHUB_OUTPUT": str(output), "CARGO_HOME": str(home),
+               "CARGO_TARGET_DIR": "", "CARGO_BUILD_TARGET_DIR": ""}
+        # The symlink gives the private mount check the same device and inode without requiring mount permissions.
+        seen_tmp = fixture / "seen-tmp"
+        seen_tmp.symlink_to(slot / "tmp", target_is_directory=True)
+        select_run = select["run"].replace("/tmp -ef", '"$SEEN_TMP" -ef').replace("root=/tmp/", 'root="$SEEN_TMP"/')
+
+        def select_root(work: str, cargo_target: str = "") -> str:
+            output.write_text("")
+            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", select_run],
+                           env={**env, "CMUX_RUNNER_WORK": work, "SEEN_TMP": str(seen_tmp),
+                                "CARGO_TARGET_DIR": cargo_target}, check=True, capture_output=True)
+            return output.read_text().strip().removeprefix("portable-root=")
+
+        if select_root("") or select_root(str(fixture / "wrong-slot/work")):
+            failures.append("transfer_cli must keep legacy paths without the private slot mount")
+        if select_root(str(slot / "work"), str(fixture / "custom-target")):
+            failures.append("transfer_cli must preserve an explicit Cargo target directory")
+        (home / "credentials.toml").touch()
+        if select_root(str(slot / "work")):
+            failures.append("transfer_cli must keep the existing Cargo home when it has credentials")
+        (home / "credentials.toml").unlink()
+        root = select_root(str(slot / "work"))
+        if not root or not (Path(root) / "cargo/config.toml").is_symlink():
+            failures.append("transfer_cli must use fresh slot storage and preserve Cargo configuration")
+        if select_root(str(slot / "work")):
+            failures.append("transfer_cli must never reuse a previous job's temporary root")
+
+        # The key hashes workspace files relative to cwd, so vary the path value on identical input trees.
+        # Stub only the tool versions; exercise the action's command, path selection and exact/prefix keys.
+        bin_dir = fixture / "bin"
+        bin_dir.mkdir()
+        for tool in ("cargo", "rustc", "getconf", "cc", "c++", "ld", "clang"):
+            stub = bin_dir / tool
+            stub.write_text("#!/bin/sh\necho fixed-test-version\n")
+            stub.chmod(0o755)
+
+        checkout_dir = fixture / "checkout"
+        lockfile = checkout_dir / "cmux-tui/Cargo.lock"
+        lockfile.parent.mkdir(parents=True)
+        lockfile.write_text("version = 4\n")
+        git_fixture_env.init_repo(checkout_dir)
+        subprocess.run(["git", "add", "cmux-tui/Cargo.lock"], cwd=checkout_dir, check=True)
+
+        def keys(portable: str, checkout: str) -> dict[str, str]:
+            output.write_text("")
+            subprocess.run(["bash", "-c", key], cwd=checkout_dir, check=True, capture_output=True, env={
+                **env, "PATH": f"{bin_dir}:{os.environ['PATH']}", "WS": "cmux-tui", "NAME": "transfer",
+                "PORTABLE_ROOT": portable, "GITHUB_WORKSPACE": checkout,
+            })
+            return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+        legacy_a, legacy_b = (keys("", checkout) for checkout in ("/slot-a/repo", "/slot-b/repo"))
+        if legacy_a["target-key"] == legacy_b["target-key"] or legacy_a["target"] != "cmux-tui/target":
+            failures.append("other cargo-build-r2 callers must keep the checkout-scoped target cache")
+        if root:
+            shared_a, shared_b = (keys(root, checkout) for checkout in ("/slot-a/repo", "/slot-b/repo"))
+            if (shared_a != shared_b or shared_a["target-key"] == legacy_a["target-key"]
+                    or shared_a["registry-key"] != legacy_a["registry-key"]
+                    or shared_a["target"] != f"{root}/target" or shared_a["registry"] != f"{root}/cargo/registry"):
+                failures.append("the portable target must cross checkout paths and share only the registry key")
+
+
 def main() -> int:
     failures: list[str] = []
+    check_transfer_cache(failures)
 
     ci_steps = cache_steps("ci-macos.yml")
     if not ci_steps:
