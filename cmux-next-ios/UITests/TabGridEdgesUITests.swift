@@ -83,9 +83,10 @@ final class TabGridEdgesUITests: XCTestCase {
         pause(1.5)
         let cards = app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'"))
         guard let pick = cards.allElementsBoundByIndex.first(where: {
-            $0.exists && $0.frame.minY > screen.height * 0.3 && $0.frame.maxY < screen.height * 0.75
+            $0.exists && abs($0.frame.midY - screen.height / 2) < screen.height * 0.15
         }) else { return XCTFail("a card mid-screen\n\(app.debugDescription)") }
         let label = pick.label
+        let title = String(label.dropLast(", tab".count))
         pick.tap()
         pause(1.6)
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
@@ -100,12 +101,14 @@ final class TabGridEdgesUITests: XCTestCase {
         tabs.tap()
         pause(1.6)
         shot(app, "reveal")
-        let card = app.buttons[label].firstMatch
-        let frame = card.exists ? card.frame : .zero
-        print("CMUX_GRID_EDGES reveal \(label) frame=\(frame) restingTop=\(restingTop) topRow=\(topRow) bar=\(bar)")
-        XCTAssertTrue(card.exists && frame.height > 0, "\(label) is on the grid after the jump\n\(app.debugDescription)")
-        XCTAssertEqual(frame.minY, restingTop, accuracy: 4, "\(label) sits where the first row rests (\(frame), first row \(restingTop))")
-        XCTAssertLessThanOrEqual(frame.maxY, bar + 1, "\(label) ends above the bottom bar (\(frame), bar starts \(bar))")
+        // The active card's close button is its own ("Close <title>"), at the card's top-trailing corner.
+        let close = app.buttons["Close \(title)"].firstMatch
+        let top = close.exists ? close.frame.minY : -1
+        let card = visibleCards(app, screen: screen).first { abs($0.minY - top) < 1 }
+        print("CMUX_GRID_EDGES reveal \(label) top=\(top) card=\(String(describing: card)) restingTop=\(restingTop) topRow=\(topRow) bar=\(bar)")
+        XCTAssertTrue(close.exists, "\(title)'s card is on the grid after the jump\n\(app.debugDescription)")
+        XCTAssertEqual(top, restingTop, accuracy: 4, "\(title) sits where the first row rests (top \(top), first row \(restingTop))")
+        XCTAssertLessThanOrEqual(card?.maxY ?? .infinity, bar + 1, "\(title) ends above the bottom bar (\(String(describing: card)), bar starts \(bar))")
         app.terminate()
     }
 
@@ -121,7 +124,8 @@ final class TabGridEdgesUITests: XCTestCase {
             app.swipeUp(velocity: .slow)
             pause(1.2)
             let cards = app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'"))
-            let pick = cards.allElementsBoundByIndex.first { $0.exists && $0.frame.minY > screen.height * 0.3 && $0.frame.maxY < screen.height * 0.75 }
+            // A card's element is framed loosely around it, its centre the card's: pick by the centre.
+            let pick = cards.allElementsBoundByIndex.first { $0.exists && abs($0.frame.midY - screen.height / 2) < screen.height * 0.15 }
             guard let pick else { return XCTFail("a card mid-screen, round \(round)\n\(app.debugDescription)") }
             pick.tap()
             pause(1.6)
@@ -190,12 +194,25 @@ final class TabGridEdgesUITests: XCTestCase {
         return (topRow, bar)
     }
 
-    /// The grid's cards on screen (their accessibility frames), labelled "<title>, tab".
+    /// The grid's cards on screen. A card's own element is framed loosely (its content is laid out at
+    /// the page's size and scaled), so each card is read from its close button: 30 pt square at the
+    /// card's top-trailing corner, its top the card's top. A card with its title row is one row pitch
+    /// less the 16 pt row gap tall, the pitch read from the close buttons' rows.
     @MainActor
     private func visibleCards(_ app: XCUIApplication, screen: CGRect) -> [CGRect] {
-        app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'")).allElementsBoundByIndex
+        let closes = app.buttons.matching(NSPredicate(format: "identifier == 'xmark' OR label BEGINSWITH 'Close '")).allElementsBoundByIndex
             .compactMap { $0.exists ? $0.frame : nil }
-            .filter { $0.width > 60 && $0.maxY > 0 && $0.minY < screen.height }
+            .filter { $0.width > 10 && $0.width < 60 }
+        let tops = Array(Set(closes.map { ($0.minY * 2).rounded() / 2 })).sorted()
+        let pitch = zip(tops, tops.dropFirst()).map { $1 - $0 }.filter { $0 > 100 }.min() ?? 288
+        let width = ((screen.width - 48) / 2).rounded(.down)
+        var seen = Set<String>()
+        return closes.compactMap { c in
+            let key = "\(Int(c.maxX.rounded())):\(Int(c.minY.rounded()))"
+            guard seen.insert(key).inserted else { return nil }
+            return CGRect(x: c.maxX - width, y: c.minY, width: width, height: pitch - 16)
+        }
+        .filter { $0.maxY > 0 && $0.minY < screen.height }
     }
 
     private func pause(_ seconds: TimeInterval) {
