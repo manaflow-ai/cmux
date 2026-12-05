@@ -10572,6 +10572,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     composerStoodIn.current = false;
     setNewTabStartFailure(undefined);
   }, [newTab]);
+  // The app's omnibar row over the New Tab page goes with the page, the moment a start leaves it, not
+  // when the chat's session answers (Leo, 2026-12-05: the omnibar "overstays" after Return). Only a
+  // change is told; a page that never left says nothing.
+  const toldNewTabShown = useRef(showNewTab);
+  useLayoutEffect(() => {
+    if (toldNewTabShown.current === showNewTab) return;
+    toldNewTabShown.current = showNewTab;
+    void callNative("newTab.shown", { shown: showNewTab }).catch(() => undefined);
+  }, [showNewTab]);
   // Activity disconnects the hidden page's draft/attachment/choice holds during setup. Keep the
   // reload hold in the parent until the page is visible and reconnects.
   useWebSwapHold(showNewTab && harnessesOpen ? "newtab.setup" : null);

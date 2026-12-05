@@ -311,6 +311,10 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
         "newTab.touched" => bare("touched"),
         "newTab.context" => bare("newTabContext"),
         "newTab.cloudPick" => bare("newTabCloudPick"),
+        "newTab.shown" => p
+            .flag("shown")
+            .filter(|_| p.only(&["shown"]))
+            .map(|shown| case("newTabShown", json!({"shown": shown}))),
         "newTab.warm" => p
             .text("warm")
             .filter(|t| !t.is_empty() && t.len() <= MAXIMUM_WARM_BYTES)

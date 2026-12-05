@@ -90,8 +90,18 @@ public final class AgentPaneModel {
     public private(set) var newTab: AgentPaneNewTab? {
         didSet {
             if newTab != nil { cloudOpenLeaseSpent = false }
-            if (oldValue == nil) != (newTab == nil) { onNewTabChange?() }
+            if (oldValue == nil) != (newTab == nil) {
+                pageLeftNewTab = false
+                onNewTabChange?()
+            }
         }
+    }
+    /// The page left its New Tab screen for a start that has not answered yet (`newTab.shown {shown: false}`):
+    /// the omnibar row goes at once, with the screen, instead of staying over the chat until the session is
+    /// adopted (Leo, 2026-12-05: the omnibar "overstays" after Return). Cleared when the page is a New Tab
+    /// page again or became a chat.
+    @ObservationIgnored public private(set) var pageLeftNewTab = false {
+        didSet { if oldValue != pageLeftNewTab, newTab != nil { onNewTabChange?() } }
     }
     @ObservationIgnored var onNewTabChange: (() -> Void)? // it became or left a New Tab page (the view's bar on top)
     /// Receives the current opening’s focused-field acknowledgement.
@@ -688,7 +698,7 @@ public final class AgentPaneModel {
     public func respond(to request: AgentPaneRequest, userGesture: Bool = false) async -> [String: Any] {
         switch request {
         // Boot traffic, and a request the host refused (it changed nothing), leave it untouched.
-        case .ready, .reconnect, .uiPointerReport, .framePacing, .renderRate, .checkpointAvailability, .commandAvailability, .composerFilled, .painted, .renderFailed, .launchSettle, .inputEchoed, .clientReady, .newTabInputReady, .newTabContext, .newTabCloudPick, .newTabWarm, .unsupported,
+        case .ready, .reconnect, .uiPointerReport, .framePacing, .renderRate, .checkpointAvailability, .commandAvailability, .composerFilled, .painted, .renderFailed, .launchSettle, .inputEchoed, .clientReady, .newTabInputReady, .newTabContext, .newTabCloudPick, .newTabWarm, .newTabShown, .unsupported,
              .transportOpen, .transportSend, .transportClose, .transportAck, .transportGesture, .transportGestureRelease, .chatsPage, .quickFloatingState, .quickContext,
              .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .miniSubject, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList), .cloudMachine(.recoveryList), .cloudMachine(.prewarm),
              .sandboxState, .subagentShown, .dictationSources: break
@@ -811,6 +821,7 @@ public final class AgentPaneModel {
         // Cloud's last pick names a folder of this Mac or a repository: a chat on another machine gets none.
         case .newTabCloudPick: return AgentPaneReply.success(remoteChat ? [:] : Self.cloudPickReply(folder: cloudPick(), agent: cloudAgentPick(), modes: newChatModes()))
         // Another machine's chats are not this Mac's: only a local page's list warms the next page.
+        case .newTabShown(let shown): if newTab != nil { pageLeftNewTab = !shown }; return AgentPaneReply.success()
         case .newTabWarm(let warm): if !remoteChat { AgentPaneNewTab.warmed = warm }; return AgentPaneReply.success()
         case .newTabInputReady(let token): guard newTab?.inputToken == token else { return Self.unsupported("newTab.inputReady") }; onNewTabInputReady?(token); return AgentPaneReply.success()
         case .rememberNewTab(let pick): guard let onRememberNewTab else { return Self.unsupported("newTab.remember") }; onRememberNewTab(pick); return AgentPaneReply.success()

@@ -41,6 +41,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .newTabCloudPick: "newTabCloudPick"
         case .newTabInputReady: "newTabInputReady"
         case .newTabWarm: "newTabWarm"
+        case .newTabShown: "newTabShown"
         case .jump: "jump"
         case .editShortcut: "editShortcut"
         case .runAction: "runAction"
