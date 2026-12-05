@@ -171,12 +171,13 @@ import Testing
         #expect(bottom <= demo.fieldTop + 0.5, "the newest bubble (\(id)) ends at \(bottom), under the message box (top \(demo.fieldTop))")
     }
 
-    /// The clip's first and last frames: under "3 Replies", a Chief bubble ("Starting a new agent on it...") drew
-    /// under the message box. That message is a thread reply (optchat 61194, `reply_to` 61193): the Chief's turn
-    /// streamed it in the transcript, then posted it in the thread under the turn's key, and the stream's row stayed
-    /// in the transcript past its last row. With the thread closed, no transcript row shows the reply and no row
-    /// starts under the message box.
-    @Test func aStreamedReplyPostedInAThreadLeavesNoRowInTheTranscript() async throws {
+    /// The clip's first and last frames: under "3 Replies", a Chief bubble ("Starting a new agent on it...") ran
+    /// under the message box. That bubble is a thread reply (optchat 61194, `reply_to` 61193), shown inline under its
+    /// root as Messages does; the chat held newer messages below it (61212-61214), so the transcript was scrolled up
+    /// and the rows under the box were the rest of the transcript. The Chief's turn streamed that reply in the
+    /// transcript and posted it in the thread under the turn's key: at the newest row it shows once, inline, and ends
+    /// above the message box.
+    @Test func aStreamedThreadReplyAtTheNewestEndsAboveTheMessageBox() async throws {
         let r = try await HomeChatRig(history: 6)
         defer { r.stop() }
         let ask = "\(HomeChatRig.tag) make one PR with everything and tell me what to verify"
@@ -196,15 +197,16 @@ import Testing
         let demo = try #require(r.view.controller.demo)
         #expect(!demo.threadOpen)
         #expect(r.view.controller.store?.state.ui.streams.isEmpty == true, "the turn's stream ended")
-        var stray: [String] = [], under: [String] = []
+        #expect(r.view.controller.store?.state.conversation.messages.last?.replyTo != nil, "the posted reply is a thread reply")
+        var shown: [CGFloat] = [], under: [String] = []
         for case let cell as RowCell in demo.collection.visibleCells where !cell.isHidden && cell.contentView.layer.opacity > Animate.hiddenOpacity {
             guard let spec = cell.spec, case let .part(p) = spec.kind else { continue }
             let body = cell.convert(RowDraw.bodyRect(spec), to: demo)
-            if case let .text(t, _) = p.part, t == words { stray.append("\(spec.key) at y \(body.minY)") }
-            if body.minY >= demo.fieldTop { under.append("\(spec.key) at y \(body.minY)") }
+            if case let .text(t, _) = p.part, t == words { shown.append(body.maxY) }
+            if body.maxY > demo.fieldTop + 0.5 { under.append("\(spec.key) ends at y \(body.maxY)") }
         }
-        #expect(stray.isEmpty, "the thread reply draws in the transcript: \(stray)")
-        #expect(under.isEmpty, "rows start under the message box (top \(demo.fieldTop)): \(under)")
+        #expect(shown.count == 1, "the reply shows \(shown.count) times in the transcript (inline once)")
+        #expect(under.isEmpty, "rows end under the message box (top \(demo.fieldTop)): \(under)")
     }
 
     /// The pane as drawn, the transcript and then the open thread, into `.build/long-thread-root-shots/` (the
