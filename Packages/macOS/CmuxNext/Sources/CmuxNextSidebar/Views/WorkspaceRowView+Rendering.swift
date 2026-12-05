@@ -377,7 +377,7 @@ extension WorkspaceRowView {
         layoutStatus(x: textX, width: max(0, b.width - Metrics.space3 - textX), head: b.maxY, bottom: full.maxY)
         if titleArrivalPending && !titleArrivalScheduled {
             titleArrivalScheduled = true
-            CATransaction.setCompletionBlock { [weak self] in self?.startTitleArrival() }
+            CATransaction.begin(); CATransaction.setCompletionBlock { [weak self] in self?.startTitleArrival() }; CATransaction.commit()
         }
         // No needsDisplay here: `updateLayer` reads no layout value, and configure, hover, selection,
         // drop target and appearance changes mark display themselves. Each display costs AppKit a
