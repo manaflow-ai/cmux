@@ -217,27 +217,79 @@ final class MacScreenHomeView: MacScreenThemedView {
         root.subviews.flatMap { [$0] + views(under: $0) }
     }
 
+    /// What one section of the page was built from: the section is built again only when this changes.
+    struct SectionKey: Equatable {
+        enum Part: Equatable {
+            case header, firstUse
+            case devices(MacScreenHomeSnapshot.Devices, MacScreenDevicesLook, MacScreenSetupPlacement, offlineExpanded: Bool)
+            case sharing(MacScreenHomeSnapshot.Sharing, MacScreenSharingLook)
+            case keyboard(MacScreenHomeSnapshot.Keyboard)
+        }
+        var part: Part
+        var borders: Bool
+        var typeSizes: [CGFloat]
+    }
+
+    /// The sections shown now, in order, each with what it was built from.
+    private(set) var sections: [(key: SectionKey, view: NSView)] = []
+
     /// Builds the rows of `snapshot` (the page's own draw; tests and galleries pass a made-up one).
+    ///
+    /// Only a section whose inputs changed is built again: a hub session tick, a permission read or one
+    /// device going offline used to tear down and re-add every row of the page, and with a long device list
+    /// that churn was 9-16 s of Auto Layout solving on the main thread (hang-watch 091ebfd102, hq#40963).
     func build(_ snapshot: MacScreenHomeSnapshot) {
         built = snapshot
-        buildGeneration += 1
-        column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         builtWithBorders = colors.borders
-        needsLayout = true
-        layoutPage()
-        MacScreenStack.addFullWidth(header(), to: column)
-        if snapshot.sharing?.showFirstUse == true {
-            MacScreenStack.addFullWidth(firstUseGuide(), to: column)
-        }
+        var parts: [SectionKey.Part] = [.header]
+        if snapshot.sharing?.showFirstUse == true { parts.append(.firstUse) }
         if let list = snapshot.devices {
-            MacScreenStack.addFullWidth(yourDevices(list, look: snapshot.devicesLook, placement: snapshot.setupPlacement), to: column)
+            parts.append(.devices(list, snapshot.devicesLook, snapshot.setupPlacement, offlineExpanded: offlineExpanded))
         }
-        if let sharing = snapshot.sharing { MacScreenStack.addFullWidth(sharingSection(sharing, look: snapshot.sharingLook), to: column) }
-        if let keyboard = snapshot.keyboard { MacScreenStack.addFullWidth(keyboardSection(keyboard), to: column) }
+        if let sharing = snapshot.sharing { parts.append(.sharing(sharing, snapshot.sharingLook)) }
+        if let keyboard = snapshot.keyboard { parts.append(.keyboard(keyboard)) }
+        let keys = parts.map { SectionKey(part: $0, borders: colors.borders, typeSizes: snapshot.typeSizes) }
+        let old = sections
+        var reused = Set<ObjectIdentifier>()
+        let next: [(key: SectionKey, view: NSView)] = keys.map { key in
+            if let match = old.first(where: { $0.key == key && !reused.contains(ObjectIdentifier($0.view)) }) {
+                reused.insert(ObjectIdentifier(match.view))
+                return match
+            }
+            return (key, section(key.part))
+        }
+        guard next.map({ ObjectIdentifier($0.view) }) != old.map({ ObjectIdentifier($0.view) }) else { return }
+        for entry in old where !reused.contains(ObjectIdentifier(entry.view)) { entry.view.removeFromSuperview() }
+        for (index, entry) in next.enumerated() {
+            if entry.view.superview === column {
+                if column.arrangedSubviews.firstIndex(of: entry.view) != index {
+                    column.removeArrangedSubview(entry.view)
+                    column.insertArrangedSubview(entry.view, at: index)
+                }
+            } else {
+                column.insertArrangedSubview(entry.view, at: index)
+                entry.view.widthAnchor.constraint(
+                    equalTo: column.widthAnchor, constant: -(column.edgeInsets.left + column.edgeInsets.right)
+                ).isActive = true
+                paint(entry.view)
+            }
+        }
+        sections = next
         wrappingLabels.endBuild(views(under: column))
-        paint(column)
-        // The pass above measured the emptied column: the new rows are measured on the next one.
+        // The rows changed: the page measures again on the next pass.
+        buildGeneration += 1
         laidOutFor = nil
+        needsLayout = true
+    }
+
+    private func section(_ part: SectionKey.Part) -> NSView {
+        switch part {
+        case .header: header()
+        case .firstUse: firstUseGuide()
+        case let .devices(list, look, placement, _): yourDevices(list, look: look, placement: placement)
+        case let .sharing(sharing, look): sharingSection(sharing, look: look)
+        case let .keyboard(keyboard): keyboardSection(keyboard)
+        }
     }
 
     private func header() -> NSView {
