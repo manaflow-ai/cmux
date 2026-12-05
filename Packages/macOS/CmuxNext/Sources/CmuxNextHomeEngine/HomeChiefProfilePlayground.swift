@@ -44,7 +44,7 @@ public enum HomeChiefProfilePlayground {
     }
 
     private static func profile(showing tab: HomeChiefProfileTab) -> HomeChiefProfileView {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("chief-profile-playground")
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("chief-profile-playground", isDirectory: true)
         let card = HomeChiefSettingsView(muxHome: home, source: SampleEngine())
         card.addAppearanceRow("Show Chief Pet", control: NSSwitch())
         let bubble = ThemedPopUpButton(frame: .zero, pullsDown: false)
