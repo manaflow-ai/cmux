@@ -34,6 +34,11 @@ struct WorkspaceTabPage: View {
                     source.remember(context.safeAreaInsets, pageSize: context.pageSize)
                     source.pageAppeared(tabID)
                 }
+                // Cards follow the page's insets when they change with no page appearing (iPhone
+                // Duo folded or unfolded, its side bar moving to the other edge).
+                .onChange(of: context.safeAreaInsets) { _, insets in
+                    source.remember(insets, pageSize: context.pageSize)
+                }
         }
     }
 
@@ -46,6 +51,7 @@ struct WorkspaceTabPage: View {
             AgentChatTranscript(
                 store: source.chatStore(tab, workspace), surface: surface,
                 topInset: insets.top + 8, chromeBottom: insets.top,
+                leadingInset: insets.leading, trailingInset: insets.trailing,
                 onUserScroll: { context.reportScroll(fingerDelta: $0) }
             )
             .background(CmuxMobileChatBackdrop())
@@ -60,6 +66,7 @@ struct WorkspaceTabPage: View {
             // Claude Code and Codex: the terminal and a View Only chat of its session, both parked;
             // the page menu's Show Chat / Show Terminal row swaps them.
             TerminalChatPage(source: source, tab: tab, workspace: workspace, topInset: insets.top,
+                             leadingInset: insets.leading, trailingInset: insets.trailing,
                              reportScroll: { context.reportScroll(fingerDelta: $0) }) {
                 terminalPage(tab, workspace)
             }
@@ -92,6 +99,7 @@ struct WorkspaceTabPage: View {
             } else {
                 BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
                             reportScroll: { context.reportScroll(fingerDelta: $0) })
+                    .browserPageSideInsets(insets)
             }
         case .simulator:
             if let model = source.simulator(tab) {

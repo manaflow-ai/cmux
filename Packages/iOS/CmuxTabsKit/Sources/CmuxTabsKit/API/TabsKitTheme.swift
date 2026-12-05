@@ -93,6 +93,12 @@ public struct TabsKitTheme: Sendable {
         public var sideInset: CGFloat = 34
         /// Glass circle diameter and bar height (48).
         public var control: CGFloat = 48
+        /// The top-left circle that leaves the tab (``TabsDataSource/leave(_:)``): its symbol and
+        /// VoiceOver label. A pushed page keeps Back's chevron; a page that is the detail of a
+        /// split view (the list beside it, as on the Mac) shows the sidebar toggle instead.
+        public var exitSymbol: String = "chevron.left"
+        public var exitLabel: String = "Back"
+        public var exitHint: String = "Leaves the tab"
         /// Gap between circles and the capsule (8).
         public var gap: CGFloat = 8
         /// Extra width of the back pill when forward history exists.

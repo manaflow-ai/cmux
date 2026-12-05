@@ -15,6 +15,12 @@ struct OverviewLayout: Equatable, Sendable {
     /// The first `pinned` items are pinned: Safari shows them as capsules
     /// (177 x 30, two per row, 16 pt apart) above the grid.
     var pinned: Int = 0
+    /// The screen's leading and trailing safe-area insets (iPhone Duo's vertical bar on one
+    /// side; 0 on other iPhones). Cards and the grid's controls lay out between them; the
+    /// backdrop and the bottom bar's band still span the screen. Each side is its own: never
+    /// mirrored.
+    var safeLeading: CGFloat = 0
+    var safeTrailing: CGFloat = 0
 
     static let pinnedHeight: CGFloat = 30
 
@@ -33,11 +39,17 @@ struct OverviewLayout: Equatable, Sendable {
     /// insets and title row, and "1 Tab" in the bar.
     var isLone: Bool { count - pinned == 1 }
 
+    /// The band between the side insets: the whole width where there are none.
+    var bandMinX: CGFloat { safeLeading }
+    var bandMaxX: CGFloat { max(safeLeading, size.width - safeTrailing) }
+    var bandWidth: CGFloat { bandMaxX - bandMinX }
+    var bandMidX: CGFloat { (bandMinX + bandMaxX) / 2 }
+
     /// Two-column card width: 177 pt on a 402 pt screen, 196 pt on 440.
-    var columnWidth: CGFloat { ((size.width - 3 * Self.gridInset) / 2).rounded(.down) }
+    var columnWidth: CGFloat { ((bandWidth - 3 * Self.gridInset) / 2).rounded(.down) }
     /// The card width: two thirds of the screen for a lone tab, else the
     /// column width.
-    var cardWidth: CGFloat { isLone ? (size.width * 2 / 3).rounded() : columnWidth }
+    var cardWidth: CGFloat { isLone ? (bandWidth * 2 / 3).rounded() : columnWidth }
     var cardHeight: CGFloat { cardWidth * Self.cardAspect }
     /// Page points (from the page's top) a card shows.
     var cardPageHeight: CGFloat { size.width * Self.cardAspect }
@@ -69,15 +81,15 @@ struct OverviewLayout: Equatable, Sendable {
     func card(_ index: Int) -> CGRect {
         if index < pinned {
             let col = index % 2, row = index / 2
-            let x = col == 0 ? Self.gridInset : size.width - Self.gridInset - columnWidth
+            let x = col == 0 ? bandMinX + Self.gridInset : bandMaxX - Self.gridInset - columnWidth
             return CGRect(x: x, y: pinnedTop + CGFloat(row) * (Self.pinnedHeight + Self.rowGap), width: columnWidth, height: Self.pinnedHeight)
         }
         let index = index - pinned
         if isLone, index == 0 {
-            return CGRect(x: (size.width - cardWidth) / 2, y: top, width: cardWidth, height: cardHeight)
+            return CGRect(x: bandMinX + (bandWidth - cardWidth) / 2, y: top, width: cardWidth, height: cardHeight)
         }
         let col = index % 2, row = index / 2
-        let x = col == 0 ? Self.gridInset : size.width - Self.gridInset - cardWidth
+        let x = col == 0 ? bandMinX + Self.gridInset : bandMaxX - Self.gridInset - cardWidth
         return CGRect(x: x, y: top + CGFloat(row) * pitch, width: cardWidth, height: cardHeight)
     }
 

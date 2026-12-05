@@ -22,9 +22,26 @@ public final class TerminalTabHost {
     private var controllerMade = false
     /// A place handed over before the controller was made.
     private var handedPlace: TerminalScrollPlace?
+    /// The pages that show the controller (`SharedContentHomes`).
+    private var pageHomes = SharedContentHomes<TerminalPageHome>()
 
     public init(model: TerminalModel) {
         self.model = model
+    }
+
+    /// A page's home was made: the controller moves into it (from a page being replaced).
+    func claimPage(_ home: TerminalPageHome) {
+        pageHomes.claim(home)
+        home.adopt(controller)
+    }
+
+    /// A page's home goes. If it held the controller, the newest page left takes it, so the
+    /// page that stays never ends up empty.
+    func releasePage(_ home: TerminalPageHome) {
+        guard controllerMade else { return }
+        if let next = pageHomes.release(home, held: controller.parent === home) {
+            next.adopt(controller)
+        }
     }
 
     /// Where the reader is in the scrollback, kept by the tab when the warm
@@ -73,7 +90,7 @@ public final class TerminalTabHost {
 /// the composer and its top is clipped under the status bar.
 public struct TerminalTabPage: View {
     let host: TerminalTabHost
-    /// Status bar (top) and toolbar (bottom) over the page.
+    /// Status bar (top) and toolbar (bottom) over the page, and the screen's side insets.
     let insets: EdgeInsets
     /// The page is settled full screen (no zoom, swipe or open menu).
     let isInteractive: Bool
@@ -263,20 +280,20 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
     let insets: EdgeInsets
     let isInteractive: Bool
 
-    func makeUIViewController(context: Context) -> TerminalViewController {
-        let controller = host.controller
-        // The same controller comes back when the tab is shown again; a page
-        // being replaced may still hold it for a moment.
-        if controller.parent != nil {
-            controller.willMove(toParent: nil)
-            controller.view.removeFromSuperview()
-            controller.removeFromParent()
-        }
-        return controller
+    func makeUIViewController(context: Context) -> TerminalPageHome {
+        // The same controller comes back when the tab is shown again, and a page being
+        // replaced may still hold it for a moment: each page is a home of its own, and the
+        // host moves the controller between them (`TerminalTabHost.claimPage`).
+        let home = TerminalPageHome(host: host)
+        host.claimPage(home)
+        return home
     }
 
-    func updateUIViewController(_ controller: TerminalViewController, context: Context) {
-        controller.setEmbeddedInsets(UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0))
+    func updateUIViewController(_ home: TerminalPageHome, context: Context) {
+        let controller = host.controller
+        // The side insets too (iPhone Duo's vertical bar): the rows, the grid the phone claims and
+        // the composer keep between them. The hosted controller has no safe area of its own.
+        controller.setEmbeddedInsets(UIEdgeInsets(insets, layoutDirection: context.environment.layoutDirection))
         // Zoomed into the grid or mid-swipe the page is a picture: SwiftUI's
         // `accessibilityHidden` does not reach a representable's UIKit views,
         // so its composer, Return and Scroll to bottom stayed exposed and took
@@ -304,7 +321,37 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         var wasInteractive: Bool?
     }
 
-    static func dismantleUIViewController(_ controller: TerminalViewController, coordinator: Coordinator) {}
+    static func dismantleUIViewController(_ home: TerminalPageHome, coordinator: Coordinator) {
+        home.host?.releasePage(home)
+    }
+}
+
+/// One page's place for its tab's terminal controller (see `TerminalTabHost.claimPage`).
+final class TerminalPageHome: UIViewController {
+    private(set) weak var host: TerminalTabHost?
+
+    init(host: TerminalTabHost) {
+        self.host = host
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Takes the controller from wherever it is.
+    func adopt(_ controller: UIViewController) {
+        guard controller.parent !== self else { return }
+        if controller.parent != nil {
+            controller.willMove(toParent: nil)
+            controller.view.removeFromSuperview()
+            controller.removeFromParent()
+        }
+        addChild(controller)
+        controller.view.frame = view.bounds
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(controller.view)
+        controller.didMove(toParent: self)
+    }
 }
 
 extension TerminalTabPage {

@@ -543,7 +543,9 @@ struct TabOverview<Source: TabsDataSource>: View {
     private var selectControls: some View {
         let d = theme.metrics.overviewTopControl
         let y = layout.safeTop + 4 + d / 2
-        let leadingX = ToolbarLayout.topLeading(metrics: theme.metrics, rowY: y - d / 2, corner: leadingCorner)
+        // Inside a side inset, and past the part of the window controls' corner beyond it.
+        let leadingX = layout.bandMinX + ToolbarLayout.topLeading(
+            metrics: theme.metrics, rowY: y - d / 2, corner: ToolbarLayout.bandCorner(leadingCorner, safeLeading: layout.bandMinX))
         let keys = selection.keys(in: source.tabs.map(\.id))
         let links = source.links(for: keys)
         return ZStack(alignment: .topLeading) {
@@ -582,23 +584,23 @@ struct TabOverview<Source: TabsDataSource>: View {
             .glassEffect(.regular.interactive(), in: .capsule)
             .fixedSize()
             // Leading edge 20 pt in (past the iPad window controls' corner, as the page's Back),
-            // whatever the group's width at this size.
-            .frame(width: layout.size.width - 20 - leadingX, alignment: .leading)
-            .position(x: (leadingX + layout.size.width - 20) / 2, y: y)
+            // whatever the group's width at this size (inside a side inset).
+            .frame(width: layout.bandMaxX - 20 - leadingX, alignment: .leading)
+            .position(x: (leadingX + layout.bandMaxX - 20) / 2, y: y)
             Button { endSelecting() } label: {
                 Image(systemName: "checkmark").font(.system(size: theme.metrics.doneGlyph, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: d, height: d).contentShape(.circle)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
-            .position(x: layout.size.width - 20 - d / 2, y: y)
+            .position(x: layout.bandMaxX - 20 - d / 2, y: y)
             .accessibilityLabel("Done")
             Text(selection.title)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(theme.colors.label)
                 .padding(.horizontal, 12).frame(height: 28)
                 .glassEffect(.regular, in: .capsule)
-                .position(x: layout.size.width / 2, y: layout.top + 14)
+                .position(x: layout.bandMidX, y: layout.top + 14)
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
@@ -617,7 +619,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                     .contentShape(.circle)
             }
             .glassEffect(.regular.interactive(), in: .circle)
-            .position(x: layout.size.width - 20 - d / 2, y: y)
+            .position(x: layout.bandMaxX - 20 - d / 2, y: y)
             .accessibilityLabel("More")
             .accessibilityIdentifier("tabs.overview.more")
         }
@@ -650,7 +652,7 @@ struct TabOverview<Source: TabsDataSource>: View {
             // Several kinds: (+) asks which.
             newTabButton
                 .glassEffect(.regular.interactive(), in: .circle)
-                .position(x: 38 + 24, y: bar.midY)
+                .position(x: layout.bandMinX + 38 + 24, y: bar.midY)
                 .accessibilityIdentifier("tabs.overview.new")
             }
 
@@ -661,7 +663,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                 .padding(.horizontal, 22)
                 .frame(height: theme.metrics.overviewTopControl)
                 .glassEffect(.regular, in: .capsule)
-                .position(x: layout.size.width / 2, y: bar.midY)
+                .position(x: layout.bandMidX, y: bar.midY)
                 // Safari swaps the count at once (no crossfade).
                 .contentTransition(.identity)
                 .transaction { $0.animation = nil }
@@ -675,7 +677,7 @@ struct TabOverview<Source: TabsDataSource>: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
-            .position(x: layout.size.width - 38 - 24, y: bar.midY)
+            .position(x: layout.bandMaxX - 38 - 24, y: bar.midY)
             .accessibilityLabel("Done")
             .accessibilityIdentifier("tabs.overview.done")
             }

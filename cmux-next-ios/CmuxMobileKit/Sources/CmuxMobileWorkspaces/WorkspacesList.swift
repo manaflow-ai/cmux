@@ -43,6 +43,9 @@ public struct WorkspacesList: View {
     var openAccount: (() -> Void)?
     /// The terminal pages: a pressed row starts its opening tab's attach ahead of the page.
     var terminal: (any TerminalTabContent)?
+    /// The workspace open beside the list (the Workspaces split view, as the Mac's sidebar
+    /// selection): its row keeps the press fill. Nil when the page is pushed over the list.
+    var selectedWorkspaceID: String?
     @State private var filter: MacFilter
     /// Reloads the failed team/Mac discovery, not just already-connected workspaces.
     var retryLoad: (() async -> Void)?
@@ -105,6 +108,7 @@ public struct WorkspacesList: View {
                 switchTeam: ((String) -> Void)? = nil, openAccount: (() -> Void)? = nil,
                 terminal: (any TerminalTabContent)? = nil,
                 filter: MacFilter = MacFilter(),
+                selectedWorkspaceID: String? = nil,
                 open: @escaping (Workspace) -> Void) {
         self.store = store
         self.creator = creator
@@ -117,6 +121,7 @@ public struct WorkspacesList: View {
         self.openAccount = openAccount
         self.terminal = terminal
         _filter = State(initialValue: filter)
+        self.selectedWorkspaceID = selectedWorkspaceID
         self.open = open
     }
 
@@ -576,6 +581,7 @@ public struct WorkspacesList: View {
         /// This phone's folds (`AppStore.groupFoldsRevision`): an empty group's header has no row
         /// to carry its fold, so a tap on it changes only this.
         var groupFolds: Int
+        var selected: String?
     }
 
     /// Sections and items for the collection, built once per change of their input.
@@ -603,7 +609,7 @@ public struct WorkspacesList: View {
                                    grouping: grouping, unfolded: unfolded, searching: !query.isEmpty, scopeMacID: scope.macID,
                                    typeSize: typeSize, canReconnect: reconnect != nil, sameNames: sameNames,
                                    groupsRevision: creator.groupsRevision, macGroups: macGroups,
-                                   groupFolds: store.groupFoldsRevision)
+                                   groupFolds: store.groupFoldsRevision, selected: selectedWorkspaceID)
         let patch = inboxMemo.lastPatch
         let version = inboxMemo.builds
         return listMemo.value(input, patch: { last, model in
@@ -850,7 +856,7 @@ public struct WorkspacesList: View {
                                  offlineMacName: status == .offline ? macName : nil, isStale: inbox.stale.contains(ws.id),
                                  tracksMacData: tracks, canManage: canManage, canArrange: canArrange,
                                  canDuplicate: canManage && !ws.isHome, canMoveUp: moves.up, canMoveDown: moves.down,
-                                 compact: compactList)
+                                 compact: compactList, isSelected: ws.id == selectedWorkspaceID)
     }
 
     /// A Mac workspace group's header, as its sidebar shows it: a tap folds or
@@ -1366,6 +1372,8 @@ struct WorkspaceRowModel: Equatable {
     var canMoveDown: Bool
     /// Settings → Compact Workspace List: the name line only.
     var compact = false
+    /// Open beside the list (``WorkspacesList/selectedWorkspaceID``).
+    var isSelected = false
 }
 
 /// One Workspaces row and what it carries: the tap, the press fill, the
@@ -1391,7 +1399,8 @@ struct WorkspaceListRow: View, Equatable {
         }
         // Not the List's cell highlight: it stuck on as a gray pill while a
         // swipe was under way. A press fill that ends when the touch moves.
-        .buttonStyle(RowPressStyle { host.rowPressBegan(ws, status: model.status) })
+        .buttonStyle(RowPressStyle(isSelected: model.isSelected) { host.rowPressBegan(ws, status: model.status) })
+        .accessibilityAddTraits(model.isSelected ? .isSelected : [])
         // Last-known rows (live mode), dimmed until the Mac answers on this link.
         .opacity(model.isStale ? 0.55 : 1)
         .animation(theme.motion.smooth.animation.unlessReduceMotion, value: model.isStale)
@@ -1607,6 +1616,8 @@ struct FrameProbe: UIViewRepresentable {
 /// row is drawn as selected before or after a page opens
 /// (`WorkspaceRowNoHighlightUITests`).
 struct RowPressStyle: ButtonStyle {
+    /// The row is the selection beside the list (a split view's): the fill stays.
+    var isSelected = false
     /// The press began (the fill shows): the row's warm ahead (`rowPressBegan`).
     var pressBegan: () -> Void = {}
 
@@ -1614,7 +1625,7 @@ struct RowPressStyle: ButtonStyle {
         configuration.label
             .background {
                 theme.colors.fillSelected.color
-                    .opacity(configuration.isPressed ? 1 : 0)
+                    .opacity(configuration.isPressed || isSelected ? 1 : 0)
                     .padding(.vertical, -10)
                     .padding(.trailing, -20)
                     // The release's (and any enclosing) animation never reaches the fill.

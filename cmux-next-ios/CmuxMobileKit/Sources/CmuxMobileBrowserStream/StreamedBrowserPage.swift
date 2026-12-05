@@ -112,6 +112,10 @@ public struct StreamedBrowserPage: View {
         }
         .padding(.top, insets.top)
         .padding(.bottom, insets.bottom)
+        // Between the screen's side insets (iPhone Duo's vertical bar): the streamed viewport is
+        // that wide, and the Keyboard button stays clear of the bar; the black runs under it.
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
         // Above the page, under the toolbar: the page's own top color, set with each frame it
         // belongs to (`BrowserVideoDecoder.topEdge`), not a drawn band.
         .background(alignment: .top) {
@@ -311,6 +315,8 @@ public struct StreamedBrowserCard: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, insets.top)
                     .padding(.bottom, insets.bottom)
+                    .padding(.leading, insets.leading)
+                    .padding(.trailing, insets.trailing)
             } else if let image = model.snapshot?.image {
                 GeometryReader { geo in
                     Image(decorative: image, scale: 1).resizable().interpolation(.medium)

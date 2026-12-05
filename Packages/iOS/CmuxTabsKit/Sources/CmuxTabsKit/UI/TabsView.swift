@@ -31,8 +31,11 @@ public struct TabsView<Source: TabsDataSource>: View {
             GeometryReader { outer in
                 GeometryReader { full in
                     let kb = withKeyboard.safeAreaInsets.bottom
+                    // Each side's inset is read on its own (iPhone Duo's vertical bar sits on one
+                    // side only); the page, the bar and the grid keep their controls between them.
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
                                safeBottom: outer.safeAreaInsets.bottom,
+                               safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
                         // The window controls' corner on iPad (an iPhone app in a window): the top
                         // row starts past it, as a navigation bar's leading items do.
@@ -60,6 +63,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let size: CGSize
     let safeTop: CGFloat
     let safeBottom: CGFloat
+    /// The screen's side safe-area insets, each its own (0 on iPhones without a side bar).
+    let safeLeading: CGFloat
+    let safeTrailing: CGFloat
     /// Software keyboard height from the screen bottom (0 when hidden).
     let keyboard: CGFloat
 
@@ -189,13 +195,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private var overviewLayout: OverviewLayout {
         OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
-                       pinned: pinnedCount)
+                       pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing)
     }
 
     private var toolbarLayout: ToolbarLayout {
         ToolbarLayout.make(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                            editing: chrome.editing, splitBack: activeTab?.navigation.canGoForward == true, labelWidth: 69,
-                           noBack: activeTab?.features.contains(.history) != true, leadingCorner: leadingCorner)
+                           noBack: activeTab?.features.contains(.history) != true, leadingCorner: leadingCorner,
+                           safeLeading: safeLeading, safeTrailing: safeTrailing)
     }
 
     var body: some View {
@@ -256,6 +263,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
                     .padding(.bottom, keyboard > 0 ? keyboard
                              : theme.metrics.barEdge == .top ? safeBottom : size.height - layout.capsule.minY + 8)
+                    // Between the side insets: its controls stay clear of a side bar.
+                    .padding(.leading, safeLeading)
+                    .padding(.trailing, safeTrailing)
                     .frame(width: size.width, height: size.height)
                     .offset(x: livePageX(tab.id) + (livePagesOn && chrome.swiping ? chrome.swipeOffset : 0))
                     .allowsHitTesting(isActive && !(livePagesOn && chrome.swiping))
@@ -265,7 +275,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Out of the hierarchy on the settled grid (invisible there, and
             // accessibility tools list hidden views too).
             if zoomState.phase != .overview {
-            TabsToolbar(chrome: chrome, tab: activeTab, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard,
+            TabsToolbar(chrome: chrome, tab: activeTab, size: size, safeTop: safeTop, safeBottom: safeBottom,
+                        safeLeading: safeLeading, safeTrailing: safeTrailing, keyboard: keyboard,
                         history: source.providesHistoryMenus ? { direction in
                             activeID.map { source.history(direction, for: $0) } ?? []
                         } : nil,
@@ -305,7 +316,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // the first frame after the tap instead of after its first layout.
             if !overviewVisible, activeTab != nil {
                 let anchor = menuAnchor ?? layout.capsule
-                let menuCapsule = menuAnchor.map { PageMenu.capsule(from: $0, screenWidth: size.width, menuWidth: theme.metrics.menuWidth) }
+                let menuCapsule = menuAnchor.map { PageMenu.capsule(from: $0, screenWidth: size.width, menuWidth: theme.metrics.menuWidth,
+                                                                    safeLeading: safeLeading, safeTrailing: safeTrailing) }
                     ?? layout.capsule
                 PageMenu(groups: menuGroups,
                          origin: CGRect(x: anchor.minX, y: anchor.minY, width: theme.metrics.control, height: theme.metrics.control),
@@ -331,6 +343,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .padding(.vertical, 10)
                     .glassEffect(.regular, in: .rect(cornerRadius: 20))
                     .padding(.horizontal, 24)
+                    .padding(.leading, safeLeading)
+                    .padding(.trailing, safeTrailing)
                     // Under a top bar, not over it.
                     .padding(.top, theme.metrics.barEdge == .top ? layout.capsule.maxY + 8 : safeTop + 8)
                     .frame(width: size.width, alignment: .top)
@@ -544,7 +558,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let chrome = chrome, theme = theme, strip = showsStrip
         var context = TabsKitContentContext(
             pageSize: size,
-            safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: 0, bottom: top ? safeBottom : barInset, trailing: 0),
+            safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: safeLeading, bottom: top ? safeBottom : barInset,
+                                       trailing: safeTrailing),
             isInteractive: zoomState.pageInteractive && !chrome.swiping && !chrome.editing && !chrome.menuOpen,
             isZoomGestureActive: zoomPinchActive,
             isToolbarCollapsed: chrome.bar == .collapsed,
@@ -745,7 +760,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private func zoomEndpoint() -> CGRect {
         if let id = newTabZoomID, id == zoomTabId {
             guard newTabZoom.fromLoneSlot else { return newTabZoom.rect(in: fullRect) }
-            let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1)
+            let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1,
+                                      safeLeading: safeLeading, safeTrailing: safeTrailing)
             return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown, variant: zoomState.motion)
         }
         let index: Int
@@ -762,6 +778,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private var addressEditing: TabsKitAddressEditing {
         TabsKitAddressEditing(query: chrome.editText, tab: activeTab, tabs: tabs, safeTop: safeTop,
+                              safeLeading: safeLeading, safeTrailing: safeTrailing,
                               onGo: { go($0) },
                               onSwitch: { id in
                                   source.activate(id)
@@ -823,7 +840,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         source.overviewWillAppear()
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
-        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount)
+        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount,
+                                  safeLeading: safeLeading, safeTrailing: safeTrailing)
         let offset = grid.offset(revealing: index, from: overviewScroll)
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()
@@ -1102,7 +1120,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let bottom = size.height - max(keyboard, safeBottom)
         let geometry = QuickSlideGeometry(size: size, strip: layout.stripFrame(metrics: theme.metrics), count: stripEntries.count,
                                           // The rail stops above the composer and the terminal's key row.
-                                          railBottom: bottom - 96, dropBottom: bottom - 12)
+                                          railBottom: bottom - 96, dropBottom: bottom - 12,
+                                          safeLeading: safeLeading, safeTrailing: safeTrailing)
         return QuickSlideContext(mode: mode, state: quickSlide, geometry: geometry, onJump: quickJump,
                                  landing: theme.metrics.quickSlideLanding, screenRadius: theme.metrics.screenRadius)
     }
