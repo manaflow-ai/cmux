@@ -425,7 +425,11 @@ struct PagedTabStrip: View {
                 // thread can hand the touch to the button first) and paged the row: the chip under the
                 // finger now is the next one over, and a tap on the neighbor paged two tabs (r12,
                 // iPhone 16e and 17 Pro, 2026-12-04: "tap 2 from 0" for a tap on chip 1).
-                guard lastChipTap < began else { return }
+                // Only a tap just taken can be this touch's. The touch's time is the event's clock and
+                // `lastChipTap` the wall's: were the two to stand apart, every tap after the first
+                // would be dropped here (Aziz's phone, 2026-12-04: the drawer opened once, then no
+                // tap on the chip did anything until the screen was left; cause not confirmed).
+                guard lastChipTap < began || Date().timeIntervalSince(lastChipTap) > Self.stripTouchHolds else { return }
                 guard held < (holdOpens ? Self.holdOpensAfter : Self.tapLongest) else {
                     trace = "tap ignored: held \(String(format: "%.2f", held)) s"
                     return

@@ -291,6 +291,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Kept mounted (transparent) so the droplet starts growing on
             // the first frame after the tap instead of after its first layout.
             if !overviewVisible, activeTab != nil {
+                // The tab drawer shares the menu's rows and clocks: under it the droplet stays shut
+                // and unseen (it showed through the drawer's glass, and as a circle beside the chip
+                // when the drawer closed; Aziz's phone, 2026-12-04).
+                let pageMenuOpen = chrome.menuOpen && drawerChip == nil
                 let anchor = menuAnchor ?? layout.capsule
                 let menuCapsule = menuAnchor.map { PageMenu.capsule(from: $0, screenWidth: size.width, menuWidth: theme.metrics.menuWidth) }
                     ?? layout.capsule
@@ -299,14 +303,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
                          capsule: menuCapsule, topLimit: safeTop + 8,
                          // A top bar's menu drops down from it; one a page's bottom row opened grows up.
                          bottomLimit: theme.metrics.barEdge == .top && menuAnchor == nil ? size.height - max(keyboard, safeBottom) - 8 : nil,
-                         expanded: menuExpanded, contentVisible: menuContent,
+                         expanded: menuExpanded && pageMenuOpen, contentVisible: menuContent && pageMenuOpen,
                          onDismiss: closeMenu, onSelect: { item in
                              closeMenu()
                              item.action()
                          })
-                    .opacity(chrome.menuOpen ? 1 : 0)
-                    .allowsHitTesting(chrome.menuOpen)
-                    .accessibilityHidden(!chrome.menuOpen)
+                    .opacity(pageMenuOpen ? 1 : 0)
+                    .allowsHitTesting(pageMenuOpen)
+                    .accessibilityHidden(!pageMenuOpen)
             }
 
             // The tab's drawer, out of its chip in the top bar.
@@ -832,7 +836,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     private func closeDrawer() {
-        guard drawerChip != nil, menuExpanded else { return }
+        guard drawerChip != nil else { return }
+        // Already shut (a second tap while it closes): gone at once, never left over the bar.
+        guard menuExpanded else { return endDrawer() }
         withAnimation(theme.motion.resolve(.easeIn(duration: 0.1))) { menuContent = false }
         withAnimation(theme.motion.resolve(.easeOut(duration: 0.2).delay(0.06))) { chrome.drawerChrome = 1 }
         withAnimation(theme.motion.resolve(.spring(response: 0.3, dampingFraction: 0.92))) { menuExpanded = false } completion: {
