@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextTerminal
+import CmuxNextTerminalSharing
 import CmuxNextWindowRules
 
 /// `tab.restart` (ownership.md 3.2, cx-7e7b): an ended shell restarts under its terminal id (`restart-tab`);
@@ -60,6 +61,7 @@ enum TerminalTabContent {
         let entry = BenchSpans.measure("terminal.surface") { services.cache.terminal(for: tab, daemon: daemon) }
         services.themes.catchUp(entry, fresh: true)
         TabRestart.offer(on: entry, tab: tab, daemon: daemon, registry: services.registry)
+        ConnectedDevicesAction.offer(on: entry.session.view, tab: tab.id, registry: services.registry)
         // A pane that still starts offers Close in its label: Close Tab on this tab, the one path of
         // its shortcut on the focused pane and of the tab's close button (the tab keeps its id at the confirm).
         let close = ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab.id), origin: .user)

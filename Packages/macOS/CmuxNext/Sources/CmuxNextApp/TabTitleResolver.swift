@@ -1,3 +1,4 @@
+import CmuxAgentBrands
 import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextBridge
@@ -30,6 +31,10 @@ struct TabTitleResolver {
     var conversationTitle: @MainActor (TabModel) -> String = { _ in Strings.untitledBrowser }
     /// The page an app or page tab shows, named and badged like that page.
     var page: @MainActor (TabModel) -> (title: String, icon: TabIcon)? = { _ in nil }
+    /// The mark of an agent chat tab whose record does not name its harness yet (a tab just opened on a run): that
+    /// run's harness's. It drew the plain chat icon for a frame before its mark, which showed when a chat took its
+    /// terminal's cell (Switch to Chat).
+    var chatMark: @MainActor (TabModel) -> TabIcon? = { _ in nil }
     /// An incognito browser tab's live title (its daemon record is a placeholder); nil `Bool`: look the tab up.
     var incognitoTitle: @MainActor (TabModel, Bool?) -> String?? = { _, _ in nil }
     /// The Cloud tab a Mac tab shows in place (``CloudFrontedChats``): the Mac tab reads as that chat.
@@ -46,9 +51,17 @@ struct TabTitleResolver {
         conversationTitle = { [weak services] tab in services?.home.tabTitle(for: tab) ?? Strings.untitledBrowser }
         page = { [weak services] tab in
             guard let services else { return nil }
+            // A terminal that takes its chat's place, or gives it back, reads as the conversation meanwhile (`TerminalChatTabs.faces`).
+            if let face = services.agentTabs.terminalChat.face(of: tab, machine: services.agentTabs.daemonListing(tab)?.machineID) {
+                return (TerminalChatTabs.title(of: face, lane: face.run.flatMap { services.agentLanes.lane($0) }, named: tab.name), face.icon)
+            }
             if let app = tab.appTab, let provider = services.apps.pageProvider(appID: app.app),
                let page = services.pages.storeTabItem(tab, page: provider.page) { return page }
             return tab.page != nil ? services.pages.storeTabItem(tab) : nil
+        }
+        chatMark = { [weak services] tab in
+            guard let services, tab.kind == .conversation, (tab.agentSession?.harness ?? "").isEmpty, let run = services.agentTabs.session(of: tab.id) else { return nil }
+            return services.agentLanes.lane(run)?.harness.flatMap { AgentBrandCatalog.brand(for: $0) }.map { .agentMark($0.rawValue) }
         }
         fronted = { [weak services] tab in services.flatMap { CloudFrontedChats.shown(by: tab, services: $0) } }
         frontedFallbackTitle = { [weak services] tab in services.flatMap { CloudFrontedChats.fallbackTitle(for: tab, services: $0) } }

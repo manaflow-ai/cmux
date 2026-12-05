@@ -588,6 +588,7 @@ impl Hub {
             model,
             effort,
             binding: credential.and_then(|c| c.connection()).map(str::to_owned),
+            session_rules: crate::context_inventory::new_session_rules(draft, &spawn),
         };
         Ok(PoolSpec { key, spawn, draft: draft.clone(), answer })
     }
@@ -1377,11 +1378,11 @@ impl Hub {
             );
         } else if let Some(res) = &p.new_result {
             let sid = res.get("sessionId").and_then(Value::as_str).map(str::to_owned);
-            session
-                .meta
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set_agent_session_id(sid, "non-claude");
+            let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+            // Its `session/new` carried the rules this chat captured (the key matched).
+            m.cmux_rules_session = sid.clone().filter(|_| p.key.session_rules.is_some());
+            m.set_agent_session_id(sid, "non-claude");
+            drop(m);
             self.absorb_session_response(session, res);
         }
         self.append(session, "mux", "pool_taken", json!({"rssBytes": p.rss}));
