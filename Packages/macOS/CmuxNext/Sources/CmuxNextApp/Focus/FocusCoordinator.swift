@@ -265,7 +265,7 @@ extension FocusEvent.Source {
     /// stays the last event after its dispatch, so it counts only inside `sendEvent`; cx-3hw0i.2).
     static var current: FocusEvent.Source {
         let app = NSApp as? CmuxApplication
-        switch app?.isHandlingSendEvent() == true ? (app?.inputDispatch?.event?.type ?? NSApp.currentEvent?.type) : nil {
+        return switch app?.isHandlingSendEvent() == true ? (app?.inputDispatch?.event?.type ?? NSApp.currentEvent?.type) : nil {
         case .keyDown, .keyUp, .flagsChanged: .keyboard
         case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: .mouse
         default: .programmatic
