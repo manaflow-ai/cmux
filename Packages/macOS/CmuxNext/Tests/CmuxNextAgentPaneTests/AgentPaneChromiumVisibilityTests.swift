@@ -217,7 +217,7 @@ struct AgentPaneChromiumVisibilityTests {
 
     /// A prewarmed spare parked off screen must paint before it is adopted. Hidden by its parking's alpha, a
     /// Chromium spare never painted, and every Cmd-T waited for the pane hold's 500 ms limit (Leo 2026-10-30:
-    /// "MAN WE FUCKINGKNOW WHAT THE NEW TAB PAGE LOOKS LIKE HOW CAN IT BE FUCKING SDLOW").
+    /// "Man we know what the new tab page looks like how can it be sdlow").
     @Test func anOffscreenParkingKeepsAParkedSpareDrawing() async throws {
         let (view, chromium, window) = try await pane()
         defer { view.page?.close(); window.close() }

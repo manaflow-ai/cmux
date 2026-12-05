@@ -1,8 +1,8 @@
 // l10n-allow-file: gallery fixtures and design captions (candidate looks), not shipped copy.
 //
 // Auto as a Where choice, beside This Mac, Cloud and the account's machines: how it could look. Leo,
-// 2026-11-22: "AUTO SHOULD LOOK BETTER. MAKE IT FUCKING LOOK SPECIAL. BUT CONSSITENT TEXT-WISE. BUT
-// MAKE IT FLAVOURFUL. TASTEFUL BUT FUCKING EXCITING. ... IF YOU TOGGLE IT ON IN THE UI, BOOM. WHO KNOWS
+// 2026-11-22: "Auto should look better. Make it look special. But conssitent text-WISE. BUT
+// make it flavourful. Tasteful but exciting. ... If you toggle it on in the UI, boom. Who knows
 // WHERE YOUR AGENT WILL BE!? BUT IT DOESN'T MATTER, BECAUSE YOU CAN BRING IT BACK TO YOU OR BACK TO
 // CLOUD OR BACK TO ANOTHER MACHINE THAT IS UNDER YOUR JURISTICTION."
 //

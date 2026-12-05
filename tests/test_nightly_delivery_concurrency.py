@@ -97,7 +97,7 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
     top = document["concurrency"]["group"]
     # The nightly-next branch is the expression's first operand, so no other branch can win first. A
     # nightly-next push shares one group, so a waiting push run is replaced by a newer one and only the
-    # newest head builds and signs (Leo, 2026-11-05: "why do multiple merges even build the f***ing
+    # newest head builds and signs (Leo, 2026-11-05: "why do multiple merges even build the
     # nightlies anyway?"); the loop's own retry (nightly_next_loop_retry) joins it, and every other
     # nightly-next run stays run-scoped, among them the tail a loop run dispatches after its GitHub release
     # (nightly_next_post_publish), so nothing replaces that tail and it never holds the push group. Only the

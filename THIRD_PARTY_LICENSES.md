@@ -1413,6 +1413,24 @@ MIT License text: see the Primer Octicons section above.
 
 ---
 
+<!-- notices-section: manual-bun-runtime-cloud-v2-bridge -->
+## Bun runtime (Cloud v2 bridge)
+
+- **License:** MIT License (Bun itself); the runtime statically links third-party
+  components under their own licenses, among them JavaScriptCore/WebKit (LGPL-2.1
+  and BSD), BoringSSL, zlib, libuv, c-ares, mimalloc, simdutf and others.
+- **Source:** https://github.com/oven-sh/bun
+- **Component licenses:** https://github.com/oven-sh/bun/blob/main/LICENSE.md
+  (the full list for the Bun version that built this app, with the source of the
+  LGPL parts: https://github.com/oven-sh/WebKit)
+- **Where:** `Contents/Resources/bin/cmux-cloud-v2-bridge`, produced by
+  `bun build --compile` from first-party TypeScript (cloud-ts/apps/cmux-bridge).
+
+Bun's MIT license text is the MIT License reproduced in the sections earlier in
+this document.
+
+---
+
 <!-- notices-section: manual-shared-license-texts -->
 ## Shared License Texts
 
