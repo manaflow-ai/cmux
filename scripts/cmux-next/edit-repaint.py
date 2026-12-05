@@ -336,6 +336,39 @@ def place_section(app):
     return run.returncode == 0
 
 
+def cli_json(app, *words):
+    """The app's own CLI with `words`, its output parsed when it is JSON (else its tail)."""
+    env = dict(os.environ)
+    env["CMUX_SOCKET_PATH"] = getattr(app, "cli_socket", None) or app.socket
+    try:
+        run = subprocess.run([app.cli, *words], capture_output=True, text=True, timeout=20, env=env)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"error": f"did not run: {error}"}
+    try:
+        return {"exit": run.returncode, "json": json.loads(run.stdout)}
+    except ValueError:
+        return {"exit": run.returncode, "output": (run.stdout + run.stderr)[-1500:]}
+
+
+def section_diagnosis(app, out):
+    """Why the placed section has no open view: the local apps the daemon lists, a screen capture of the window, and
+    whether placing the section in another region mounts it."""
+    found = {"ext_list": cli_json(app, "ext", "list", "--json"),
+             "views": app.rpc("apps.views", {}, timeout=10),
+             "look": app.rpc("sidebar.sections.look", {}, timeout=10)}
+    shot = os.path.join(out, "section-miss.png")
+    subprocess.run(["screencapture", "-x", shot], capture_output=True, timeout=30)
+    found["screen"] = os.path.basename(shot) if os.path.exists(shot) else None
+    for region in ("middle", "top"):
+        placed = cli_json(app, "apps", "place", f"{APP_ID}#cmux.section/1", "--region", region)
+        mounted = wait_until(lambda: bool(views(app, INTERFACES["extension"])[0]), f"the section in {region}",
+                             timeout=10, interval=0.2, raise_on_timeout=False)
+        found[region] = {"place": placed, "mounted": bool(mounted)}
+        if mounted:
+            break
+    return found
+
+
 def palette_lists(app, title):
     """Whether `palette.query` returns a row that is the saved command: its title is `title` and its id or
     action names COMMAND_ACTION. Only `items` count: the reply echoes the query itself in `query`."""
@@ -480,6 +513,10 @@ def main():
             if not wait_until(lambda: all(view_shows(app, INTERFACES[c], words[c]) for c in shown),
                               "the customize views", timeout=60, interval=0.2, raise_on_timeout=False):
                 print(f"edit-repaint: the customize views {shown} did not show their words in 60 s", flush=True)
+                if "extension" in shown and not views(app, INTERFACES["extension"])[0]:
+                    result["section_diagnosis"] = section_diagnosis(app, opts.out)
+                    print(f"edit-repaint: section diagnosis: {json.dumps(result['section_diagnosis'])[:4000]}",
+                          flush=True)
             settle(app, opts.out, "the window with the customize app")
             if "pane" in cases:
                 # focus: the pane's tab is selected, so pixel rounds snapshot the pane, not the tab before it.
