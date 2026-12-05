@@ -1020,6 +1020,137 @@ fn macos_desktop_smoke() {
     }
 }
 
+/// Live, on a display worker only (`cmux-ci run --display` marks the step
+/// CMUX_CI_DISPLAY_ROUTED=1; CMUX_CU_LIVE=1 on your own Mac): it moves the
+/// pointer. Leo, 2026-11-29: "it's weird that computer use couldnt work in
+/// the background". Two apps' windows overlap; with the person's pointer
+/// where the front one covers the back one, the back one is not under the
+/// pointer (its frame holds it, which is what the gate used to ask), and a
+/// background scroll to it with the person busy goes through, the front app
+/// unchanged.
+#[test]
+fn live_pointer_over_ignores_a_window_covered_at_the_pointer() {
+    use crate::engine::{CallContext, Engine, EngineParts, PersonActivity};
+    use crate::policy::OriginKind;
+    use std::time::Duration;
+    let display = std::env::var("CMUX_CI_DISPLAY_ROUTED").as_deref() == Ok("1");
+    if !display && std::env::var("CMUX_CU_LIVE").as_deref() != Ok("1") {
+        println!("skipped: not a display step (CMUX_CI_DISPLAY_ROUTED=1 or CMUX_CU_LIVE=1)");
+        return;
+    }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGWarpMouseCursorPosition(p: sys::CGPoint) -> i32;
+    }
+    let warp = |p: Point| {
+        // SAFETY: plain C call with a point by value.
+        unsafe { CGWarpMouseCursorPosition(sys::CGPoint { x: p.x, y: p.y }) };
+    };
+    // Two apps' windows that are likely to overlap (both open near the top left).
+    for app in ["TextEdit", "Finder"] {
+        let _ = std::process::Command::new("open").args(["-g", "-a", app]).status();
+    }
+    let _ = std::process::Command::new("open").args(["-g", "/Applications"]).status();
+    let d = MacDesktop::new(None);
+    let mut pair = None;
+    for _ in 0..40 {
+        let wins: Vec<_> =
+            cgwindows::on_screen().into_iter().filter(|w| w.is_app_window()).collect();
+        'find: for (i, front) in wins.iter().enumerate() {
+            for back in &wins[i + 1..] {
+                if back.pid == front.pid || !front.frame.intersects(&back.frame) {
+                    continue;
+                }
+                // A point in both, not too near an edge, with nothing else in front of the front one.
+                let x0 = front.frame.x.max(back.frame.x) + 8.0;
+                let y0 = front.frame.y.max(back.frame.y) + 8.0;
+                let x1 =
+                    (front.frame.x + front.frame.width).min(back.frame.x + back.frame.width) - 8.0;
+                let y1 = (front.frame.y + front.frame.height).min(back.frame.y + back.frame.height)
+                    - 8.0;
+                if x1 <= x0 || y1 <= y0 {
+                    continue;
+                }
+                let p = Point { x: (x0 + x1) / 2.0, y: (y0 + y1) / 2.0 };
+                if wins[..i].iter().any(|w| w.frame.contains(p)) {
+                    continue;
+                }
+                pair = Some((front.clone(), back.clone(), p));
+                break 'find;
+            }
+        }
+        if pair.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let Some((front, back, p)) = pair else {
+        let wins = cgwindows::on_screen();
+        assert!(!display, "no two apps' windows overlap on this display: {wins:?}");
+        println!("skipped: no two apps' windows overlap");
+        return;
+    };
+    let window = |id: u32| d.window(&id.to_string()).unwrap().expect("window");
+    let (front_w, back_w) = (window(front.id), window(back.id));
+    println!("front {} pid {} {:?}", front.id, front.pid, front.frame);
+    println!("back  {} pid {} {:?}", back.id, back.pid, back.frame);
+    let parked = d.pointer();
+    warp(p);
+    let at = d.pointer().expect("pointer");
+    println!("pointer at {at:?} (asked {p:?})");
+    assert!(
+        back_w.frame.contains(at),
+        "the back window's frame holds the pointer (the old gate said over)"
+    );
+    assert!(d.pointer_over(&front_w), "the front window is under the pointer");
+    assert!(!d.pointer_over(&back_w), "the back window is covered at the pointer");
+
+    // The engine: the person is busy, the pointer sits on the front app over the
+    // back window, and a background scroll to the back window goes through.
+    struct Busy;
+    impl PersonActivity for Busy {
+        fn wait_idle(&self, _limit: Duration) -> bool {
+            false
+        }
+    }
+    let frontmost_before = active_pid();
+    let mut parts = EngineParts::new(Arc::new(MacDesktop::new(None)));
+    parts.takeover = Arc::new(Busy);
+    let e = Engine::new(parts);
+    let ctx = CallContext {
+        session: "live".into(),
+        label: "live".into(),
+        call_id: None,
+        origin: OriginKind::Local,
+        tag: None,
+    };
+    let out =
+        e.call(&ctx, "scroll", &serde_json::json!({"window_id": back.id.to_string(), "dy": 1}));
+    println!(
+        "background scroll to the covered window: is_error={} code={:?} body={}",
+        out.is_error, out.code, out.body
+    );
+    assert_ne!(out.code.as_deref(), Some("person_in_control"), "{:?}", out.body);
+    // The same call with the pointer over the back window's visible part waits (refused at once by Busy).
+    let open = Point {
+        x: back.frame.x + back.frame.width - 8.0,
+        y: back.frame.y + back.frame.height - 8.0,
+    };
+    let now = cgwindows::on_screen();
+    let above = now.iter().take_while(|w| w.id != back.id);
+    if !above.filter(|w| w.pid != back.pid && w.is_app_window()).any(|w| w.frame.contains(open)) {
+        warp(open);
+        let out =
+            e.call(&ctx, "scroll", &serde_json::json!({"window_id": back.id.to_string(), "dy": 1}));
+        println!("background scroll with the pointer on its visible part: code={:?}", out.code);
+        assert_eq!(out.code.as_deref(), Some("person_in_control"), "{:?}", out.body);
+    }
+    assert_eq!(active_pid(), frontmost_before, "the front app is unchanged");
+    if let Some(back_to) = parked {
+        warp(back_to);
+    }
+}
+
 #[test]
 fn shortcuts_match_menu_items_by_char_and_modifiers() {
     use crate::keys::KeyCombo;
