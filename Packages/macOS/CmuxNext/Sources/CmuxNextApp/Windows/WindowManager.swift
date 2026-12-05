@@ -84,7 +84,6 @@ final class WindowManager {
     var cloudList: (CloudService) -> CloudMachineListFacts = \.listFacts
     /// Windows being closed by the registry (not by the user).
     var programmaticCloses: Set<String> = []
-    typealias RestoreStep = WindowRestoreStep
     typealias RestorePhase = WindowRestorePhase
     private(set) var restorePhase: RestorePhase = .waitingLaunch
     var maySaveWindows: Bool { restorePhase == .restored(recordsInstalled: true) }

@@ -356,7 +356,6 @@ final class AcpmuxPermissionFeedBridge {
         case sessionAnswer
         case ownInstall
         case byNotPlain
-        case notPending
         case changed
         case notOffered
         case scope

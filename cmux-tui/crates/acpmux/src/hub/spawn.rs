@@ -99,6 +99,8 @@ impl Hub {
         }
         if let Some(id) = session_id {
             params.set("sessionId", json!(id));
+        } else if let Some(rules) = crate::context_inventory::new_session_rules(meta, profile) {
+            crate::context_inventory::send_session_rules(&mut params, rules);
         }
         params
     }

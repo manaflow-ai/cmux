@@ -609,6 +609,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// the daemon and reopens at relaunch.
     func browserDidClose(closesTab: Bool = true) {
         browserID = nil
+        hideExtensionPopups() // its action popup went with the browser: the press monitor ends with it
         runtime.arriving.ended(id)
         paintAsk?.cancel()
         paintAsk = nil
@@ -831,7 +832,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         pendingFocus = focused && (!canTake || browserID == nil)
         if !focused { keyedPageWindow = nil }
         guard !focused || canTake, let browserID else { return }
-        if focused { grantFocus(browserID) } else { runtime.shim?.setFocus(browserID, 0) }
+        if focused { grantFocus(browserID) } else {
+            runtime.shim?.setFocus(browserID, 0)
+            if presentation == .inTree { host.hostView.inTree.resignKeyboard(browser: browserID) }
+        }
     }
 
     /// Whether the page is on screen and may take focus: the pane shows it, the content lifecycle

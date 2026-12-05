@@ -156,7 +156,7 @@ extension NewTabPage {
             closeFrame.scheduleFrame { BenchSpans.measure("newTab.closePage") { pane?.close([StripTabID(key)]) } }
             if docksChat, let pane { MainPaneLayout.dockChat(of: pane, keeping: surface, focus: true, services: services) }
         }
-        if case .terminal = request.kind, request.run, command(request.text) == nil { return } // opens nothing
+        if case .terminal = request.kind, request.run, command(request.text) == nil { return }; if request.cloudTerminal != nil { return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: false) } // opens nothing; a Cloud v2 chat's Terminal opens on the chat's right and the chat stays
         // The pick lands where links do, in the pane on the right (Lawrence 2026-10-19); the Debug toggle
         // `newTab.picksFollowLinks` off keeps it in the page's place, like a browser's new tab (Leo 2026-10-20), as do the page's create buttons (`inPlace`)
         // and a browser pick, a navigation (Lawrence 2026-11-11: `navigatesInPlace`; Option-Return's `beside` opens where links go).
@@ -178,7 +178,7 @@ extension NewTabPage {
             pane.newTerminalTab(cwd: cwd, typingAhead: key, then: closePage)
         case .terminal:
             guard let command = command(request.text) else { return }
-            pane.newTerminalTab(cwd: cwd, typing: command, then: closePage)
+            pane.newTerminalTab(cwd: cwd, typing: command, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, then: closePage))
         case .browser:
             let url = browserURL(request, services: services)
             let engine = BrowserEngineTag.engine(for: url)
@@ -223,7 +223,7 @@ extension NewTabPage {
                 return true
             case .terminal:
                 guard let command = command(request.text) else { return false }
-                target.newTerminalTab(cwd: cwd, typing: command, placementOwner: placed != nil, then: landed)
+                target.newTerminalTab(cwd: cwd, typing: command, placementOwner: placed != nil, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, then: landed))
                 return true
             case .browser:
                 let url = browserURL(request, services: services)

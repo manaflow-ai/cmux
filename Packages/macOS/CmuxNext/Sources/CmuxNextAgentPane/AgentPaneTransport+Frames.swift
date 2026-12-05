@@ -368,7 +368,7 @@ extension AgentPaneTransport {
             // home folder (or above it) never by a plain click either: the pane asks about it first
             // (`workspace.useFolder`, cx-nn3e), and only that answer makes it a root.
             if case .failure(let refusal) = result, refusal.error == .pathOutsideRoots, refusal.outsidePath != nil,
-               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, gestures.consume() {
+               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, gestures.consumeForStart(connection: id) {
                 startGesture = true
                 // The one gesture grants every typed folder the frame names, not only the first:
                 // a new chat's Add folder… can name several (cmux#34407).
@@ -382,7 +382,7 @@ extension AgentPaneTransport {
             case .success(let gestureRootsUsed):
                 // A folder of the new tab page's scan counts only when the user picked it.
                 if !gestureRootsUsed.isEmpty {
-                    guard gestures.consume() else {
+                    guard gestures.consumeForStart(connection: id) else {
                         return Self.refuse(.refuse(.pathOutsideRoots, method: facts.method, requestID: facts.pageID), socket: socket)
                     }
                     startGesture = true

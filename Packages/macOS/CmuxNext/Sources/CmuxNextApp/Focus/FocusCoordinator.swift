@@ -281,7 +281,7 @@ extension FocusEvent.Source {
     init(dispatching event: NSEvent?) {
         switch event?.type {
         case .keyDown, .keyUp, .flagsChanged: self = .keyboard
-        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .leftMouseDragged: self = .mouse
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: self = .mouse
         default: self = .programmatic
         }
     }
