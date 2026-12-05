@@ -42,6 +42,26 @@ public nonisolated struct BrowserDesignModeStrings: Sendable {
         String(localized: "browser.designMode.commentSave", defaultValue: "Return to save", bundle: .localizedModule)
     }
 
+    /// The bubble's button that adds a new pick with its comment.
+    public var commentAddButton: String {
+        String(localized: "browser.designMode.commentAddButton", defaultValue: "Add", bundle: .localizedModule)
+    }
+
+    /// The bubble's button that removes an added pick.
+    public var commentDelete: String {
+        String(localized: "browser.designMode.commentDelete", defaultValue: "Delete", bundle: .localizedModule)
+    }
+
+    /// The bubble's button that closes it and keeps the old comment.
+    public var commentCancel: String {
+        String(localized: "browser.designMode.commentCancel", defaultValue: "Cancel", bundle: .localizedModule)
+    }
+
+    /// The bubble's button that saves an edited comment.
+    public var commentSaveButton: String {
+        String(localized: "browser.designMode.commentSaveButton", defaultValue: "Save", bundle: .localizedModule)
+    }
+
     /// The bubble's hint when the workspace's agent chat keeps comment threads (`diff-comments-threads-v1`):
     /// Command-Return adds the pick and sends it to the agent at once.
     public var commentSend: String {
