@@ -6,7 +6,7 @@ import Testing
 /// cmux#74478: a chat still loading never asks the person to Try Again (its only answer is yes).
 /// Past the shared quiet bound it says so in one quiet line and reads the chat again on its own,
 /// with a jittered backoff so chats loading together do not retry in step.
-@Suite struct AgentChatLoadingRetryTests {
+@MainActor @Suite struct AgentChatLoadingRetryTests {
     @Test func theQuietLineAndFirstRetryWaitTheSharedBound() {
         #expect(AgentChatLoadingState.slowAfter == QuietStatusGate.threshold)
     }
