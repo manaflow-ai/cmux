@@ -112,6 +112,7 @@ struct HostSizePolicyEditor: View {
 /// Settings → Terminal → Terminal Size When Shared: the phone's Macs.
 struct TerminalSizingMacsPage: View {
     let store: AppStore
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var macs: [MacDevice] {
         MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)
@@ -136,7 +137,12 @@ struct TerminalSizingMacsPage: View {
                     NavigationLink(value: SettingsRoute.terminalSizingMac(mac.id)) {
                         HStack(spacing: CmuxMobileListColumn.groupedGap) {
                             SettingsIcon("laptopcomputer").foregroundStyle(theme.colors.label)
-                            HStack(spacing: 6) {
+                            // The tag under the name at accessibility sizes, as on Devices: beside it,
+                            // it would squeeze the name.
+                            let layout = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                : AnyLayout(HStackLayout(spacing: 6))
+                            layout {
                                 UnbrokenText(mac.name).foregroundStyle(theme.colors.label)
                                 if let tag = sameNames.tag(for: mac.id) { MacNameTag(tag) }
                             }

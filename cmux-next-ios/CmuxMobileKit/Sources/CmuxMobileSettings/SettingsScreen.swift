@@ -491,6 +491,7 @@ struct SettingsChoiceRow: View {
     let symbol: String?
     let selected: Bool
     let choose: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(_ title: String, detail: String? = nil, symbol: String? = nil, selected: Bool, choose: @escaping () -> Void) {
         self.title = title
@@ -507,7 +508,9 @@ struct SettingsChoiceRow: View {
             theme.haptics.selection()
         } label: {
             HStack(alignment: .center, spacing: CmuxMobileListColumn.groupedGap) {
-                if let symbol {
+                // At accessibility sizes the icon goes, so the title keeps the width for whole words
+                // (beside an icon and the checkmark, "Automatic" broke mid-word at AX5).
+                if let symbol, !typeSize.isAccessibilitySize {
                     SettingsIcon(symbol).foregroundStyle(theme.colors.label).accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {

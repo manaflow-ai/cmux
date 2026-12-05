@@ -11,6 +11,7 @@ private let theme = CmuxMobileTheme.standard
 /// Automatic what it decides for each kind of page.
 struct BrowserSettingsPage: View {
     let settings: SettingsStore
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         @Bindable var settings = settings
@@ -33,20 +34,21 @@ struct BrowserSettingsPage: View {
                     ForEach(Self.automaticRules, id: \.title) { rule in
                         HStack(spacing: CmuxMobileListColumn.groupedGap) {
                             // The icon column every settings row uses: where the page opens, iPhone or Mac.
-                            SettingsIcon(rule.onPhone ? "iphone" : "play.display")
-                                .foregroundStyle(theme.colors.label2)
-                                .accessibilityHidden(true)
+                            if !typeSize.isAccessibilitySize {
+                                SettingsIcon(rule.onPhone ? "iphone" : "play.display")
+                                    .foregroundStyle(theme.colors.label2)
+                                    .accessibilityHidden(true)
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 UnbrokenText(rule.title).foregroundStyle(theme.colors.label)
                                 Text(verbatim: rule.example).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                                // At accessibility sizes the pill goes under the example, out of the title's way.
+                                if typeSize.isAccessibilitySize { placePill(rule.onPhone).padding(.top, 4) }
                             }
-                            Spacer(minLength: 8)
-                            Text(rule.onPhone ? "iPhone" : "Stream")
-                                .font(theme.type.meta.weight(.medium))
-                                .foregroundStyle(theme.colors.label2)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(theme.colors.surfaceRaised.color, in: .capsule)
+                            if !typeSize.isAccessibilitySize {
+                                Spacer(minLength: 8)
+                                placePill(rule.onPhone)
+                            }
                         }
                         .padding(.vertical, 2)
                         .accessibilityElement(children: .combine)
@@ -79,6 +81,16 @@ struct BrowserSettingsPage: View {
         case .phone: String(localized: "Every page this iPhone can load opens in its own browser.")
         case .stream: String(localized: "Every page shows the Mac's browser, streamed.")
         }
+    }
+
+    /// Where a kind of page opens: "iPhone" or "Stream", in a pill.
+    private func placePill(_ onPhone: Bool) -> some View {
+        Text(onPhone ? "iPhone" : "Stream")
+            .font(theme.type.meta.weight(.medium))
+            .foregroundStyle(theme.colors.label2)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(theme.colors.surfaceRaised.color, in: .capsule)
     }
 
     /// Each choice's icon, the same marks the rules below use (iPhone, Mac stream).
