@@ -464,7 +464,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
             services.presentation.setNeedsShowSelected(self)
             return
         }
-        if key != currentTabKey {
+        AgentPaneNewTabFrame.uncover(view.contentHost); if key != currentTabKey { // a cold New Tab key's picture (`NewTabPage.open`) goes in the turn that shows the page over its own picture, or the tab shown instead
             InputJournal.shared.append(window: state?.id, .content(tab: key ?? "-", event: "show pane=\(paneKey) from=\(currentTabKey ?? "-")"))
             // Another tab's last page from the launch must not stay under this one.
             view.clearLaunchImage()

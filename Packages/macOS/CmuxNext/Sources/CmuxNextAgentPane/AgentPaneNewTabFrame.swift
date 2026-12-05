@@ -129,6 +129,34 @@ public final class AgentPaneNewTabFrame {
     }
 }
 
+/// The picture that a cold New Tab key lays over its pane (``AgentPaneNewTabFrame/cover(_:appearance:)``). It takes no clicks.
+private final class NewTabKeyCover: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+extension AgentPaneNewTabFrame {
+    /// A New Tab key with no page ready: the strip shows the new cell at the key, and the page view is made at the next
+    /// frame. The frame at `host`'s size and `appearance` goes over what `host` shows in the key's turn, so the cell and
+    /// the page's picture show in one frame. The pane's next show takes it away (``uncover(_:)``) in the turn that puts
+    /// the page over its own picture. No frame of that size and look: nothing changes.
+    public func cover(_ host: NSView, appearance: NSAppearance.Name?) {
+        Self.uncover(host)
+        guard let image = image(size: host.bounds.size, appearance: appearance) else { return }
+        let view = NewTabKeyCover(frame: host.bounds)
+        view.wantsLayer = true
+        view.autoresizingMask = [.width, .height]
+        view.layer?.contentsGravity = .topLeft // placed as the pane's own picture of the page (`showLaunchImage`)
+        view.layer?.contentsScale = image.recommendedLayerContentsScale(host.window?.backingScaleFactor ?? 2)
+        view.layer?.contents = image.layerContents(forContentsScale: view.layer?.contentsScale ?? 2)
+        host.addSubview(view, positioned: .above, relativeTo: nil)
+    }
+
+    /// Takes away the picture that ``cover(_:appearance:)`` laid over `host`.
+    public static func uncover(_ host: NSView) {
+        for view in host.subviews where view is NewTabKeyCover { view.removeFromSuperview() }
+    }
+}
+
 extension AgentPageRedraw {
     /// From the pane view's ``AgentPaneView/layout()``: a New Tab page that has not painted asks its pane for its
     /// picture (``AgentPaneView/drawsLastPage``) at each size it gets in a pane. A pane can show its page before the
