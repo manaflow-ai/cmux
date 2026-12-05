@@ -4681,9 +4681,16 @@ jobs:
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
             scripts/ci/nightly-steps/macos-matrix-gate.sh
+            scripts/ci/nightly-steps/toolchain-verify.sh
             scripts/ci/lib/signing-runtime-guard.sh
             scripts/fuzz/macos-matrix
+            rust-toolchain.toml
+            **/rust-toolchain.toml
+            .node-version
+            .node-version-22
           sparse-checkout-cone-mode: false
+      - name: Verify the image toolchains against this repo pins
+        run: bash .publish-tooling/scripts/ci/nightly-steps/toolchain-verify.sh .publish-tooling
       - name: Check this macOS on this host
         id: matrix
         timeout-minutes: 370
