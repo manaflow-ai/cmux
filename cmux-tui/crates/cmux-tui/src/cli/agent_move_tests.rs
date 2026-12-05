@@ -199,7 +199,8 @@ fn global_scan_keeps_multiple_sessions_before_move_switches() {
 
 #[test]
 fn via_is_read_and_never_reaches_acpmux() {
-    let request = request(&["move", "chat", "--via", "handoff", "--to", "gcp-3", "--dry-run"]).unwrap();
+    let request =
+        request(&["move", "chat", "--via", "handoff", "--to", "gcp-3", "--dry-run"]).unwrap();
     assert_eq!(request.options, strings(&["--via", "handoff", "--dry-run"]));
     assert_eq!(
         acpmux_words(request),
