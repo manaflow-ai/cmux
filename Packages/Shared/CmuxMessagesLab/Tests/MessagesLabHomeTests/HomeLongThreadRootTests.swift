@@ -197,7 +197,7 @@ import Testing
         #expect(!demo.threadOpen)
         #expect(r.view.controller.store?.state.ui.streams.isEmpty == true, "the turn's stream ended")
         var stray: [String] = [], under: [String] = []
-        for case let cell as RowCell in demo.collection.visibleCells where !cell.isHidden && cell.alphaValue > 0 {
+        for case let cell as RowCell in demo.collection.visibleCells where !cell.isHidden && cell.contentView.layer.opacity > Animate.hiddenOpacity {
             guard let spec = cell.spec, case let .part(p) = spec.kind else { continue }
             let body = cell.convert(RowDraw.bodyRect(spec), to: demo)
             if case let .text(t, _) = p.part, t == words { stray.append("\(spec.key) at y \(body.minY)") }
