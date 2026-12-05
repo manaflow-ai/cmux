@@ -54,39 +54,10 @@ public struct DevSwitch: Sendable, Hashable, Identifiable {
 /// The catalog of known switches and the operations every entry point shares.
 public enum DevSwitches {
     /// The catalog: what Settings > Developer > Switches lists and `switch.sh list` prints.
-    /// Adding a switch is one entry here (name, title, default, then value: label pairs);
+    /// Adding a switch is its own `DevSwitches/DevSwitch+<Name>.swift` file and one line in
+    /// `DevSwitches/DevSwitchCatalog.swift` (name, title, default, then value: label pairs);
     /// feature code reads `devswitch.<name>` on its own.
-    public static let all: [DevSwitch] = [
-        // Where a web tab's page back and forward live (CmuxTabsKit `TabsKitHistoryStyle`; the Thumb Dock ships).
-        DevSwitch("tabs.history", title: "Tab History", default: "dock", [
-            "dock": "Thumb Dock", "today": "Today", "split": "Split Back", "address": "Address Pill", "hold": "Hold Back",
-        ]),
-        // Neighbor tabs stay live while sliding between tabs, or show snapshots.
-        DevSwitch("tabs.liveNeighbors", title: "Live Neighbor Tabs", default: "on", [
-            "on": "On", "off": "Off (snapshots)",
-        ]),
-        // The new-tab chip opens a menu, or the old chip that stops at the last tab.
-        DevSwitch("tabs.newTabMenu", title: "New Tab Menu", default: "on", [
-            "on": "Chip menu", "off": "Old chip (stops at last tab)",
-        ]),
-        // A pick in the New Tab menu opens its tab here at once and the Mac's tab takes it over,
-        // or waits for the Mac's tab (WorkspaceTabsSource.newTabNowKey; paged strip lane).
-        DevSwitch("tabs.newTabNow", title: "Instant New Tab", default: "on", [
-            "on": "Open at once", "off": "Wait for the Mac",
-        ]),
-        // One gesture to any tab of the strip, the last tab and New Tab included (CmuxTabsKit
-        // `TabsKitQuickSlide`; WorkspaceScreen reads it). Release builds default to off in code.
-        DevSwitch("tabs.quickSlide", title: "Quick Slide", default: "dock", [
-            "dock": "Fisheye dock", "scrub": "Hold-and-scrub strip", "rail": "Edge index rail",
-            "drop": "Pull-down tab drawer", "fling": "Momentum fling", "off": "Off",
-        ]),
-        // Plans, prices and StoreKit (BillingGate): off as v1 ships; release builds ignore the switch.
-        DevSwitch("billing.enabled", title: "Billing", default: "off", [
-            "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",
-        ]),
-        // The Feed tab, its routes and its loads (FeedGate): hidden by default; release builds ignore the switch.
-        FeedGate.devSwitch,
-    ]
+    public static let all: [DevSwitch] = catalog
 
     public static let keyPrefix = "devswitch."
 

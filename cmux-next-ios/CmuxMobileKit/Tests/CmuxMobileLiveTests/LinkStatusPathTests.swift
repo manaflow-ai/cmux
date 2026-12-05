@@ -169,6 +169,8 @@ import Testing
         #expect(ConnectionBannerState.offline.offersRetry)
         #expect(ConnectionBannerState.macOffline("Studio").offersRetry)
         #expect(!ConnectionBannerState.connected.offersRetry)
+        // A first dial never connected, so it does not say "Reconnecting".
+        #expect(ConnectionBannerState.connecting(to: "Studio").text == "Connecting…")
         #expect(ConnectionBannerState.reconnecting(to: "Studio").text == "Reconnecting…")
     }
     #endif

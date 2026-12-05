@@ -87,6 +87,8 @@ pub(crate) mod cloud_offload;
 pub mod cmux_tools_answer;
 mod cold_archive;
 mod cold_segments;
+#[cfg(all(test, target_os = "linux"))]
+mod launch_read_bench_tests;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
 pub(crate) mod cold_wake;
@@ -162,6 +164,7 @@ mod health_view;
 mod held_append_bench;
 mod held_asks;
 mod held_lock;
+mod held_mode;
 pub mod here;
 pub(crate) mod history_delete;
 mod history_fold;
@@ -536,7 +539,6 @@ mod turns_copy_stop_tests;
 mod unattended_ask;
 pub(crate) mod unattended_presets;
 mod unread_steer;
-// What one small update costs at 100, 1,000 and 3,000 sessions (manual, `--ignored`).
 #[cfg(test)]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
@@ -587,7 +589,7 @@ pub(crate) use auto_hold::{AUTO_AWAY, AUTO_CLIENT};
 /// start-chat`): why it is continued by itself (`capacity`, `transport`), and the wait its own
 /// `retry after` names.
 pub use auto_resume::reset_hint::retry_after_ms;
-pub use bg_tasks::{BgScope, bg_owner_words};
+pub use bg_tasks::{BgListFilter, BgScope, bg_owner_words};
 pub use cloud_offload::HistoryOffloadRequest;
 pub(crate) use cold_archive::COLD_CHANGED;
 pub use digest::{MAX_FROM_AGENT_CHARS, declared_sender, on_peer_host};
@@ -597,6 +599,8 @@ pub use file_uploads::window as file_put_window;
 pub use fork::Retarget;
 pub(crate) use fork::offers_fork;
 pub use handoff::{HANDOFF_OPERATIONS, MAX_CAPSULE_BYTES};
+/// The harness-magic features on now (`harness_magic::on_now`).
+pub use harness_magic::on_now as harness_magic_on_now;
 pub use history_delete::HistoryDeleteRequest;
 pub(crate) use idle::SessionAtWork;
 pub(crate) use idle_census::LaunchServers;
@@ -652,7 +656,7 @@ pub(crate) use crate::shell_readonly;
 pub(crate) use crate::time_breakdown;
 pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
 pub use new_request::{
-    NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
+    AdoptShown, NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
     suffixed_name, terminal_harness_refusal,
 };
 pub use paging::{
@@ -1353,6 +1357,10 @@ pub struct Hub {
     pub(super) acp_ages: StdMutex<live_ages::LiveAges>,
     /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
     pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
+    /// The binary each ACP probe last ran (`probe_one_at`), for a harness it left with no list: an
+    /// `agy` older than 1.5.0 has no `agy acp`, so its probe fails and records no fingerprint with a
+    /// list. Updating it then probes again at once (`changed_acp_fingerprints`), not 15 min later.
+    pub(super) probed_binaries: StdMutex<HashMap<String, crate::live_models::CacheKey>>,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
@@ -1965,6 +1973,7 @@ impl Hub {
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
             acp_ages: StdMutex::new(live_ages::LiveAges::default()),
             acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
+            probed_binaries: StdMutex::new(HashMap::new()),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,

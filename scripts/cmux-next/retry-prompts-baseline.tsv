@@ -112,7 +112,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/RemoteBrowserPageEve
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserModel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCloudBackend.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefConversationScreen.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefOffCardView.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefQuestionViews.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefQuestions.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefReplicaBackend.swift	2
@@ -122,7 +121,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudAutomationsScreen.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudChiefs.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudMachines.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudMachinesScreen.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift	2
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/GitHubConnect.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/HomeNewMessageDirectory.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift	1
@@ -159,9 +158,11 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift	
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChooser.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserPage.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TaskComposerScreen.swift	1
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+AgentChats.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+GroupsScreens.swift	3
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Menus.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Palette.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift	5
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift	2
 cmux-next-ios/backend/src/index.ts	1
 cmux-next-ios/rust/crates/cmux-mobile-host/src/cloud_acp.rs	1

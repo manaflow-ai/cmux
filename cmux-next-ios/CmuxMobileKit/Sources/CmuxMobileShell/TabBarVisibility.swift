@@ -27,21 +27,41 @@ struct TabBarVisibility: ViewModifier {
 }
 
 /// Sets `UITabBarController.isTabBarHidden` to the shell's value for the tab
-/// it sits in, when that tab is on screen: on each update, when the tab
+/// it sits in, when that tab is on screen: after each update, when the tab
 /// appears, and on each layout (SwiftUI's own tab bar changes lay the tab out
 /// again).
-private struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
+struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
     let hidden: Bool
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.hidden = hidden
-        controller.apply(animated: !context.transaction.disablesAnimations)
+        controller.applyAfterUpdate(animated: !context.transaction.disablesAnimations)
     }
 
     final class Controller: UIViewController {
         var hidden = false
+        /// A change from an update waits for the update to end (`applyAfterUpdate`).
+        private var pendingAnimated: Bool?
+
+        /// From SwiftUI's update: the change lands on the main queue's next turn, once the
+        /// update is over. Hiding the bar there changed every tab's safe area while SwiftUI
+        /// was still computing the views that read it, which logged "Cycle detected through
+        /// attribute" twice on every workspace open and made SwiftUI break the cycle at a
+        /// value of its choosing. One request per turn; the last update's value wins.
+        func applyAfterUpdate(animated: Bool) {
+            if pendingAnimated != nil {
+                pendingAnimated = pendingAnimated == true || animated
+                return
+            }
+            pendingAnimated = animated
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let animated = self.pendingAnimated else { return }
+                self.pendingAnimated = nil
+                self.apply(animated: animated)
+            }
+        }
 
         override func loadView() {
             view = UIView()

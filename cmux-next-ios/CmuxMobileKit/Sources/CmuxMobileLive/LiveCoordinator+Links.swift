@@ -127,12 +127,18 @@ extension LiveCoordinator {
         session.workspaces.onNotification = { [weak session] post in session?.terminalFeed.notificationPosted(post) }
         let outputMac = session.macID
         session.workspaces.onTerminalOutput = { [weak self] tab in self?.onTerminalOutput?(tab, outputMac) }
-        session.acpmux.onWatchEvent = { [weak session] event in
+        session.acpmux.onWatchEvent = { [weak self, weak session] event in
             guard let session else { return }
             session.feed.handle(event, sessions: session.acpmux.sessions)
             // The rows are mapped once a display frame, however many watch events the frame
             // brought (each event mapped every chat on the main actor).
             session.schedulePendingSync()
+            // The agents channel answered: what failed on an earlier one is over, however the
+            // channel came back (I62: a reopened channel was ready while the old error still showed).
+            if case .sessionsLoaded = event, session.acpmux.isReady, session.chatsError != nil {
+                session.chatsError = nil
+                self?.phaseChanged(session)
+            }
         }
         session.creation.capabilities = { [weak self] mac in self?.store.macCapabilities[mac] }
         observe(session)
@@ -324,6 +330,8 @@ extension LiveCoordinator {
 
     /// Opens `link`'s `acpmux` channel and binds the chats to it, gated on `passed`.
     private func bindChats(_ session: MacSession, _ link: any MacLink, passed: Task<Bool, Never>) async {
+        // This link binds its own channel: a recovery left from the last one stops.
+        session.agentsKeeper.stop()
         do {
             let channel = try await link.openChannel(service: "acpmux", args: AcpmuxConnection.channelArgs)
             // The link closed while the channel opened: nothing more on it.
@@ -1225,9 +1233,12 @@ extension LiveCoordinator {
         let liveTabs = sessions.values.reduce(into: Set<String>()) { tabs, other in tabs.formUnion(other.tree?.surfaces.keys ?? [:].keys) }
         StreamedBrowserDirectory.shared.retain(tabs: liveTabs.union(store.workspaces.flatMap { $0.tabs.map(\.id) }))
         // New browser tabs of this Mac open on the phone or stream, as the person's rule says.
-        StreamedBrowserDirectory.shared.listed(macID: macID, browserTabs: tree.workspaces.flatMap { workspace in
-            workspace.tabs.filter { $0.kind == .browser }.map { (id: $0.id, url: $0.url) }
-        })
+        let browserTabs = tree.workspaces.flatMap { $0.tabs.filter { $0.kind == .browser } }
+        // Each tab's `tab_` resource id: a tab the Mac restored after a restart (a new
+        // surface id) is the same tab, never a new one to place again.
+        StreamedBrowserDirectory.shared.listed(
+            macID: macID, browserTabs: browserTabs.map { (id: $0.id, url: $0.url) },
+            resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
         scheduleSnapshotSave()
         // History items name their workspace and tab once the tree places their session.
@@ -1243,7 +1254,9 @@ extension LiveCoordinator {
             guard let self, !stopped else { return }
             feedSavePending = false
             // Encoded and written off the main thread (a save per change dropped frames while scrolling).
-            archive.saveInBackground(feedStore.items)
+            // The Feed's newest, at any depth (`newestRows`: the window's top rows, or the head while
+            // the reader is deep in history), as the archive always kept.
+            archive.saveInBackground(feedStore.newestRows)
         }
     }
 

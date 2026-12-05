@@ -1250,6 +1250,8 @@ jobs:
             scripts/ci/lan_cache_fetch.py
             scripts/ci/ios_gate_screen_diff.py
             scripts/ci/deadline_http.py
+            # setup-cmux-tui-rust runs it when ~/.cargo/bin joins PATH (tests/test_ci_sparse_checkout_runs.py).
+            scripts/ci/keep-job-zig-first.sh
             # The cmux-shotdiff build sources cargo-mem-env.sh, which runs the other two.
             scripts/ci/cargo-mem-env.sh
             scripts/ci/cargo-mem-jobs.sh

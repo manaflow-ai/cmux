@@ -6,6 +6,7 @@ import { DENSITY_ROWS } from "./density";
 import { rowsByKey, type SchemaRow } from "./schema";
 import type { LooksRun } from "./ops";
 import { installDom } from "./testDom";
+import { labsGateOf } from "./labsGates";
 import type { Rendered } from "./testing";
 
 const restore = installDom();
@@ -198,6 +199,13 @@ describe("editors", () => {
         // appearance.favoriteThemes is the pickers' stars, likewise not a row. Rotate Starred Themes
         // shows only once a theme is starred, which this page has none of (themePane.test.tsx draws it).
         if (row.key === "appearance.rotateFavoriteThemes") continue;
+        // A row behind a Labs feature flag (labsGates.ts, e.g. cloud.autoCloud behind labs.autoCloud) is not drawn
+        // while its flag is off, as it is on this page.
+        if (labsGateOf(row.key)) {
+          if (page.container.querySelector(`[data-row-key="${row.key}"]`))
+            failures.push(`${row.key}: drawn with its Labs flag off`);
+          continue;
+        }
         if (row.key === "appearance.themeEdits" || row.key === "appearance.favoriteThemes") {
           if (page.container.querySelector(`[data-row-key="${row.key}"]`)) failures.push(`${row.key}: drawn as a row`);
           continue;

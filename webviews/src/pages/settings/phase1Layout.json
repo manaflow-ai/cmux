@@ -1526,6 +1526,11 @@
               "summary": "Automatically reopen terminal agent sessions after a crash or restart."
             },
             {
+              "key": "sessions.askAgentResume",
+              "title": "Offer resume for other agents",
+              "summary": "When an agent without resume support starts in a terminal, cmux asks once to turn it on."
+            },
+            {
               "key": "app.warnBeforeClosingAgentSession",
               "title": "Warn before closing working agent",
               "summary": "Ask for confirmation before closing a tab with a running agent."
