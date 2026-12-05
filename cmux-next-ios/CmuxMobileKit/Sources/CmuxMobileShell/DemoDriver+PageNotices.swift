@@ -33,11 +33,13 @@ extension DemoDriver {
             .map { Date(timeIntervalSince1970: $0) }
     }
 
-    /// Waits until ``dropAt`` (demo pacing on the shared wall clock, not synchronization).
+    /// Waits until ``dropAt`` (demo pacing on the shared wall clock, not synchronization). With a
+    /// tight tolerance: a sleep's default leeway is a tenth of it, so a 20 s wait could drop the
+    /// link 2 s late and skew what the test times.
     func waitForDrop() async {
         guard let at = Self.dropAt else { return }
         let wait = at.timeIntervalSinceNow
-        if wait > 0 { await pause(wait) }
+        if wait > 0 { try? await Task.sleep(for: .seconds(wait), tolerance: .milliseconds(10)) }
     }
 
     func pageNotice(_ name: String) async {
@@ -107,7 +109,7 @@ final class DroppingAgentSource: AgentSessionSource {
         let down = downAt.map { max(0, $0.timeIntervalSinceNow) } ?? downAfter
         let back = backAfter
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(down))
+            try? await Task.sleep(for: .seconds(down), tolerance: .milliseconds(10)) // at `downAt`, not seconds after
             continuation.yield(.status(.disconnected))
             try? await Task.sleep(for: .seconds(back))
             continuation.yield(.status(.idle))
