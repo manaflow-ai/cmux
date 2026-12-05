@@ -273,6 +273,12 @@ PARTS = [
     {"name": "tabs", "args": [*MEASURE, "--suite=budgets", "--only=tab_scale,tab_close,surfaces_scale"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "tabs", "run_seconds": 1500,
      "goal": "tabs-keep-speed"},
+    # A Chromium page's frames while it scrolls and animates beside a printing terminal, and each frame producer's time
+    # in a Core Animation commit (scripts/cmux-next/page-frame-bench.py, debug.commit_producers): the rows of the
+    # budgets page.scroll.frame, terminal.commit.producer, page.commit.producer and frame.commit.all_producers
+    # (perf-budget-table.tsv). Its own part, so home-idle keeps its args (and its rows their part config).
+    {"name": "page-frames", "args": [*MEASURE, "--suite=budgets", "--only=page"],
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "page-frames"},
     # The app's idle memory, empty and with 10 idle agent chats open (memory-agents-cron.py, bench_memory.py on the
     # acpmux test agent): the rows behind goals ram-baseline and memory-per-chat in cmuxterm-hq's NOW (CMUX-571). Its
     # settled samples (150 s after the launch and after the last open, memory.app_agents.settled.) add about 5 minutes.
@@ -575,6 +581,10 @@ PARTS = [
     # 2,000-chat fixture sized like real stores; the p95 per keystroke (chat_search.keystroke) and, report-only, the
     # scan through `_acpmux/chats_search` (chat_search.scan_keystroke). The release build runs first under its own cap.
     {"name": "chat-search", "where": "linux", "kind": "webui", "needs": "chat-search", "feeds_goal": "chat-history-search"},
+    # The newest nightly's app bundle and DMG size (scripts/measure/bundle-size-linux.sh: the nightly's size step,
+    # bundle-size.py summary, on the published DMG), the row of the budget disk.app. Reported only (REPORT_ONLY_ROW_RE):
+    # the nightly is not the measured commit. About 2 minutes (a 240 MB download and its APFS unpack).
+    {"name": "bundle-size", "where": "linux", "kind": "webui", "needs": "bundle-size"},
 ]
 PART_BY_NAME = {p["name"]: p for p in PARTS}
 # Which part measures a row (bisect re-measures only the parts of the regressed rows).
@@ -584,7 +594,7 @@ ROW_PARTS = [
     (r"^(cmd_n|cmd_t|ctrl_backtick|cmd_d|cmd_shift_d)\.", "motion"),
     (r"^(tab_switch|palette)\.", "switch"), (r"^perf_gate\.", "perf-gate"), (r"^(sidebar|workspace_switch)\.", "sidebar"),
     (r"^workspace_scaling\.", "workspace-scaling"),
-    (r"^memory\.app_agents\.", "memory-agents"), (r"^idle_budget\.", "idle-budget"), (r"^(home|idle)\.", "home-idle"), (r"^(acp|anim)\.", "chat-anim"), (r"^launch\.dock\.", "launch-dock"),
+    (r"^memory\.app_agents\.", "memory-agents"), (r"^idle_budget\.", "idle-budget"), (r"^(home|idle)\.", "home-idle"), (r"^(page|commit)\.", "page-frames"), (r"^(acp|anim)\.", "chat-anim"), (r"^launch\.dock\.", "launch-dock"),
     (r"^launch\.cold\.", "launch-cold"),
     (r"^launch\.relaunch\.", "relaunch"), (r"^launch\.wake_proxy\.", "wake"), (r"^launch\.", "launch"),
     (r"^terminal\.throughput\.", "throughput"), (r"^typing\.", "typing-load"),
@@ -617,6 +627,7 @@ ROW_PARTS = [
     (r"^webui\.daemon_restart\.", "daemon-restart"),
     (r"^webui\.coord_sim\.", "coord-sim"),
     (r"^webui\.chat_search\.", "chat-search"),
+    (r"^webui\.bundle_size\.", "bundle-size"),
     (r"^webui\.", "web-ui"),
 ]
 # Rows that are stored and shown but never judged: higher is better there (MB/s, a ratio to Ghostty), and every rule
@@ -630,8 +641,8 @@ ROW_PARTS = [
 # rounds over each load's own DOMContentLoaded, is the row judged, so a slow runner opens no regression. The power
 # part's Ghostty idle mW and the app's ratio to it are the terminal row's comparison: shown, not judged (that row has
 # Ghostty's mW as budget). The chat search's fill and the CLI's scan (chat-search) are context for its judged
-# keystroke row: shown, not judged.
-REPORT_ONLY_ROW_RE = re.compile(r"^(terminal\.throughput\.|infinite_tabs\.mac\.|memory\.app_agents\.breakdown\.|cloud\.claim_to_ready"
+# keystroke row: shown, not judged. The nightly's bundle and DMG size (bundle-size) is reported only.
+REPORT_ONLY_ROW_RE = re.compile(r"^(terminal\.throughput\.|webui\.bundle_size\.|infinite_tabs\.mac\.|memory\.app_agents\.breakdown\.|cloud\.claim_to_ready"
                                 r"|acp\.[^.]+\.typing\.(to_listener|to_work|to_frame_frames)$"
                                 r"|acp\.[^.]+\.frame_interval$|acp\.[^.]+-(capped|full|nolimit)\."
                                 r"|launch\.wake_proxy\.awake_echo_ms$"
@@ -1516,6 +1527,8 @@ def linux_bench_runs(root, part="diff-viewer"):
     if part == "chat-search":
         script = os.path.join(root, CHAT_SEARCH)
         return {"build": (["bash", script, "build-only"], root or ".", {}), "suite": (["bash", script], root or ".", {})}
+    if part == "bundle-size":
+        return {"suite": (["bash", os.path.join(root, BUNDLE_SIZE)], root or ".", {})}
     if part == "infinite-items":
         # The release build first, in a run of its own: each run has its own cap (linux_run_seconds: 30 minutes, the
         # builds the part's build_seconds) and the linux job's cap covers them all (linux_job_minutes). A cold build of acpmux, cmux-tui and its Zig terminal engine
@@ -3499,6 +3512,10 @@ def supported_parts_at(sha):
                                  drive.stdout if drive.returncode == 0 else None)
         elif need == "chat-search":
             ok = has_path(sha, f"{CHAT_SEARCH}")
+        elif need == "bundle-size":
+            ok = has_path(sha, f"{BUNDLE_SIZE}")
+        elif need == "page-frames":
+            ok = has_path(sha, f"{PAGE_FRAME_BENCH}")
         elif need == "terminal-throughput":
             text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
@@ -3591,6 +3608,8 @@ DAEMON_RESTART = "scripts/measure/daemon-restart-linux.sh"
 COORD_SIM = "scripts/measure/coord-sim-linux.sh"
 COORD_SIM_DRIVE = "cmux-tui/crates/coord-sim/src/drive.rs"
 COORD_SIM_STUB = "not built yet"
+BUNDLE_SIZE = "scripts/measure/bundle-size-linux.sh"
+PAGE_FRAME_BENCH = "scripts/cmux-next/page-frame-bench.py"
 
 
 def suite_bench_of(part):

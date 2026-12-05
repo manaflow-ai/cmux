@@ -204,6 +204,22 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(values["acp.chromium.typing.to_frame"], (5, 8))  # drew at the display's refresh: kept
         self.assertEqual(values["acp.own-capped.typing.to_frame"], (10, 17))  # an arm is the experiment: kept
         self.assertEqual(pb.refresh_mismatches(dict(rows), None), [])  # the real display: no check
+    def test_idle_rows_carry_the_apps_own_wakeups_and_its_longest_main_turn(self):
+        rows = pb.rows_idle({"scenarios": {"terminals": {
+            "processes": [{"kind": "app", "cpu_percent": 0.2, "wakeups_per_s": 3.4}, {"kind": "daemon", "wakeups_per_s": 9}],
+            "main_max_gap_ms": 21.5, "main_wakes_per_s": 0.6}}})
+        self.assertEqual(rows["idle.terminals.app_wakeups_per_s"], (3.4, 3.4))
+        self.assertEqual(rows["idle.terminals.main_stall_ms"], (21.5, 21.5))
+        self.assertEqual(rows["idle.terminals.main_wakes_per_s"], (0.6, 0.6))
+        # A build without debug.hangs: no stall row, so the budget table says not measured, never a pass.
+        self.assertNotIn("idle.terminals.main_stall_ms", pb.rows_idle({"scenarios": {"terminals": {"processes": []}}}))
+
+    def test_page_rows_come_from_the_page_frame_bench(self):
+        rep = {"rows": {"page.chromium.scroll.frame": [8.3, 9.1], "commit.all.producer": [0.4, 1.2], "bad": [1, None]}}
+        self.assertEqual(pb.rows_page(rep), {"page.chromium.scroll.frame": (8.3, 9.1), "commit.all.producer": (0.4, 1.2)})
+        self.assertEqual(pb.rows_page(None), {})
+        self.assertNotIn("page", pb.BENCHES, "opt-in: the default suite (stable-next's gate) does not run it")
+        self.assertIn("page", pb.OPT_IN_BENCHES)
 
     def test_typing_stages_become_rows_that_are_never_judged(self):
         """CMUX-571 typing-latency: the chat composer's typing stages (key to page, key to edit and render done) are
@@ -290,7 +306,10 @@ class MappingTests(unittest.TestCase):
                  "tab_switch.terminal.30.e2e", "tab_close.terminal.burst.input_to_commit",
                  "tab_close.chat.burst.input_to_commit", "cmd_t.idle_30ws.key_to_visible",
                  "ctrl_backtick.idle_10ws.key_to_visible",
-                 "sidebar.400.ticking.row_maps_per_tick"]
+                 "sidebar.400.ticking.row_maps_per_tick",
+                 "idle.terminals.app_wakeups_per_s", "idle.terminals.main_stall_ms", "idle.chromium-static.main_wakes_per_s",
+                 "page.chromium.scroll.frame", "page.chromium.animate.frame", "commit.terminal.producer",
+                 "commit.page.producer", "commit.all.producer"]
         for name in names:
             self.assertTrue(pb.budget_for(name, budgets).get("p95"), name)
         for pattern in budgets["rows"]:
