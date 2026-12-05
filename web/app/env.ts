@@ -229,7 +229,7 @@ export const env = createEnv({
     CMUX_FEEDBACK_RATE_LIMIT_ID: z.string().min(1).optional(),
     // `cmux feedback` CLI reports go to this tracker first (full POST URL and
     // its server-side key). Unset: they go to the feedback inbox by email.
-    CMUX_FEEDBACK_TRACKER_URL: z.string().url().optional(),
+    CMUX_FEEDBACK_TRACKER_URL: z.string().url().startsWith("https://").optional(),
     CMUX_FEEDBACK_TRACKER_API_KEY: z.string().min(1).optional(),
     CMUX_FEEDBACK_TRACKER_DOMAIN: z.string().min(1).optional(),
     CMUX_CLIENT_CONFIG_RATE_LIMIT_ID: z.string().min(1).optional(),

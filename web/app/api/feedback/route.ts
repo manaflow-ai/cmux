@@ -6,7 +6,7 @@ import { z } from "zod";
 import { env } from "@/app/env";
 import { reportMissingRateLimitRule } from "../../../services/rateLimitObservability";
 import { recordSpanError, setSpanAttributes, withApiRouteSpan } from "../../../services/telemetry";
-import { handleCliFeedback } from "./cli-report";
+import { cliError, handleCliFeedback } from "./cli-report";
 import type { FeedbackTracker } from "./feedbackTracker";
 
 
@@ -63,10 +63,12 @@ export async function POST(request: Request) {
       const isCliReport = isJsonRequest(request);
       const tracker = resolveFeedbackTracker();
       if (!feedbackConfig && !(isCliReport && tracker)) {
-        return jsonError("Feedback endpoint is not configured", 503);
+        return isCliReport
+          ? cliError("service_unavailable", "The feedback service is not available.", 503)
+          : jsonError("Feedback endpoint is not configured", 503);
       }
 
-      const rateLimitResponse = await enforceFeedbackRateLimit(request, span);
+      const rateLimitResponse = await enforceFeedbackRateLimit(request, span, isCliReport);
       if (rateLimitResponse) {
         return rateLimitResponse;
       }
@@ -235,7 +237,17 @@ function isJsonRequest(request: Request) {
 async function enforceFeedbackRateLimit(
   request: Request,
   span: Parameters<typeof setSpanAttributes>[0],
+  isCliReport: boolean,
 ): Promise<Response | null> {
+  // The CLI reads `{error: code, message}`; the app reads `{error: sentence}`.
+  const refuse = (status: 429 | 503) => {
+    if (isCliReport) {
+      return status === 429
+        ? cliError("rate_limited", "Too many reports. Try again later.", 429)
+        : cliError("service_unavailable", "The feedback service is not available.", 503);
+    }
+    return jsonError(status === 429 ? "Rate limit exceeded" : "service_unavailable", status);
+  };
   if (process.env.VERCEL !== "1") {
     return null;
   }
@@ -252,13 +264,13 @@ async function enforceFeedbackRateLimit(
     console.error("feedback.route.rate_limit_error", {
       failure: "check_failed",
     });
-    return jsonError("service_unavailable", 503);
+    return refuse(503);
   }
   const { error, rateLimited } = result;
 
   setSpanAttributes(span, { "cmux.rate_limited": rateLimited || error === "blocked" });
   if (rateLimited || error === "blocked") {
-    return jsonError("Rate limit exceeded", 429);
+    return refuse(429);
   }
 
   if (error === "not-found") {
@@ -267,7 +279,7 @@ async function enforceFeedbackRateLimit(
     void reportMissingRateLimitRule({ route: "/api/feedback", reason: "not-found" });
   } else if (error) {
     console.error("feedback.route.rate_limit_error", error);
-    return jsonError("service_unavailable", 503);
+    return refuse(503);
   }
   return null;
 }

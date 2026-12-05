@@ -62,6 +62,8 @@ export async function forwardCliFeedback(
       }),
       signal: AbortSignal.timeout(trackerTimeoutMs),
       cache: "no-store",
+      // The request carries the server key: never follow it anywhere else.
+      redirect: "error",
     });
   } catch {
     return { kind: "unavailable" };
@@ -92,5 +94,7 @@ export async function forwardCliFeedback(
       ? { kind: "rate_limited", retryAfterSeconds: retry }
       : { kind: "rate_limited" };
   }
+  // Status only: a 401/403 here means a wrong or rotated key.
+  console.error("feedback.route.tracker_failed", { status: response.status });
   return { kind: "unavailable" };
 }

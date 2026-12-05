@@ -201,7 +201,7 @@ describe("feedback route: CLI reports", () => {
     expect(sendEmail).not.toHaveBeenCalled();
   });
 
-  test("the CLI path is rate limited like the app path", async () => {
+  test("the CLI path is rate limited like the app path, in the CLI's error shape", async () => {
     process.env.VERCEL = "1";
     checkRateLimit.mockResolvedValue({ rateLimited: true, error: null });
     fakeTracker(201, { id: "never" });
@@ -209,9 +209,49 @@ describe("feedback route: CLI reports", () => {
     const res = await POST(cliRequest());
 
     expect(res.status).toBe(429);
+    expect((await res.json()).error).toBe("rate_limited");
     expect(trackerCalls).toHaveLength(0);
   });
+
+  test("an unknown tracker refusal falls back to the inbox", async () => {
+    fakeTracker(400, { error: "domain_not_owned", message: "nope" });
+
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ ok: true, similarCount: 0 });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  test("a failed inbox copy does not fail a report the tracker took", async () => {
+    fakeTracker(201, { id: "rep_3", similarCount: 1 });
+    nextEmailSend(async () => {
+      throw new Error("mail down");
+    });
+
+    const res = await POST(cliRequest({ email: "me@example.test" }));
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ ok: true, id: "rep_3", similarCount: 1 });
+  });
+
+  test("the inbox fallback failing answers 502", async () => {
+    fakeTracker(500, {});
+    nextEmailSend(async () => ({ data: null, error: { name: "x" } }));
+
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toBe("service_unavailable");
+  });
 });
+
+/** The next email send answers with `next` instead of the default success. */
+function nextEmailSend(next: () => Promise<unknown>): void {
+  (sendEmail as unknown as {
+    mockImplementationOnce(impl: () => Promise<unknown>): void;
+  }).mockImplementationOnce(next);
+}
 
 function cliRequest(
   overrides: Record<string, unknown> = {},

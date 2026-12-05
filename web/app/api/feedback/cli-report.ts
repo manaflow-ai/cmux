@@ -54,7 +54,8 @@ export async function handleCliFeedback(
       case "sent":
         if (report.email && config.email) {
           // The tracker has the report; a failed inbox copy only loses the reply address.
-          await emailCliFeedback(report, config.email, result.id);
+          const copied = await emailCliFeedback(report, config.email, result.id);
+          setSpanAttributes(span, { "cmux.feedback.inbox_copy_sent": copied });
         }
         return cliJson({ ok: true, id: result.id, similarCount: result.similarCount }, 201);
       case "rejected":
@@ -124,7 +125,7 @@ async function emailCliFeedback(
   return true;
 }
 
-function cliError(error: string, message: string, status: number): Response {
+export function cliError(error: string, message: string, status: number): Response {
   return cliJson({ error, message }, status);
 }
 
