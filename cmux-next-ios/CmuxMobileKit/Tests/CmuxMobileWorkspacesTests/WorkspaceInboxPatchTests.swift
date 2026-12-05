@@ -93,6 +93,53 @@ import Testing
         #expect(inbox == WorkspaceInbox(scope: .all, macs: Self.macs, workspaces: store.workspaces))
     }
 
+    /// A busy Mac in its own sidebar order: an agent's title spinner stamps its row's activity
+    /// time on every tick, and a new time does not move a row the Mac places. The row updates in
+    /// place: before, each tick built the whole inbox (and the list's model) once a display frame,
+    /// 23% of the main thread at rest with 664 rows under a busy Mac (perf loop, 2026-12-04).
+    @Test func aNewActivityTimeKeepsAMacOrderedRowInPlace() {
+        let store = Self.store(Self.rows(500, macOrder: true))
+        let memo = WorkspaceInbox.Memo()
+        _ = memo.inbox(Self.input(store, memo))
+        let whole = memo.wholeBuilds, read = memo.rowsEvaluated
+        var row = store.workspaces[250]
+        row.lastActivityAt = Self.now.addingTimeInterval(60)
+        row.title = "codex: refactor the dialer (spinner)"
+        store.updateWorkspaces(macID: row.macID, rows: [row])
+        let inbox = memo.inbox(Self.input(store, memo))
+        #expect(memo.wholeBuilds == whole, "a Mac-ordered row's new activity time built the whole inbox")
+        #expect(memo.rowsEvaluated - read == 1)
+        #expect(memo.lastPatchedRows == ["w250"], "the row kept its place: the list redraws it alone")
+        #expect(inbox == WorkspaceInbox(scope: .all, macs: Self.macs, workspaces: store.workspaces))
+        // A move in the Mac's own order still builds whole.
+        var moved = store.workspaces[10]
+        moved.sidebarIndex = 400
+        store.updateWorkspaces(macID: moved.macID, rows: [moved])
+        let reordered = memo.inbox(Self.input(store, memo))
+        #expect(memo.wholeBuilds == whole + 1)
+        #expect(reordered == WorkspaceInbox(scope: .all, macs: Self.macs, workspaces: store.workspaces))
+    }
+
+    /// Beside a Mac in its own order, an older Mac's rows (no sidebar place) sort by time after
+    /// the placed ones: one of them moving up by its time is an update with a move, not a whole build.
+    @Test func anUnplacedRowMovesByTimeBesideAMacOrder() {
+        var rows = Self.rows(300, macOrder: true)
+        for i in rows.indices where rows[i].macID == "m2" { rows[i].sidebarIndex = nil }
+        let store = Self.store(rows)
+        let memo = WorkspaceInbox.Memo()
+        _ = memo.inbox(Self.input(store, memo))
+        let whole = memo.wholeBuilds
+        var row = store.workspaces[201]
+        #expect(row.macID == "m2" && row.sidebarIndex == nil)
+        row.lastActivityAt = Self.now.addingTimeInterval(60)
+        store.updateWorkspaces(macID: row.macID, rows: [row])
+        let inbox = memo.inbox(Self.input(store, memo))
+        #expect(memo.wholeBuilds == whole, "an unplaced row's move built the whole inbox")
+        #expect(memo.lastPatch?.moved == true)
+        #expect(inbox.recent.first { $0.sidebarIndex == nil }?.id == "w201")
+        #expect(inbox == WorkspaceInbox(scope: .all, macs: Self.macs, workspaces: store.workspaces))
+    }
+
     /// Rows coming or going, an offline Mac's row, a new search or a reorder in the Mac's own
     /// order still build the inbox whole.
     @Test func otherChangesBuildWhole() {
@@ -130,6 +177,8 @@ import Testing
         var scope: MacScope
         var query: String
         var macOrder: Bool
+        /// Macs whose rows carry no sidebar place (an older Mac beside one in its own order).
+        var unplaced: [String] = []
         var testDescription: String { name }
     }
 
@@ -138,13 +187,16 @@ import Testing
         Case(name: "search", scope: .all, query: "agent 1", macOrder: false),
         Case(name: "one Mac", scope: .mac("m1"), query: "", macOrder: false),
         Case(name: "Mac order", scope: .all, query: "", macOrder: true),
+        Case(name: "Mac order beside unplaced rows", scope: .all, query: "", macOrder: true, unplaced: ["m2"]),
     ]
 
     /// 400 random live changes (activity that moves a row, an agent asking or answering, a
     /// working flag, a title, a pin, through either store path): after each one the updated inbox
     /// is exactly the inbox a whole build makes.
     @Test(arguments: cases) func everyUpdateIsTheWholeBuild(_ c: Case) {
-        let store = Self.store(Self.rows(90, macOrder: c.macOrder, macs: ["m1", "m2", "m3"]))
+        var rows = Self.rows(90, macOrder: c.macOrder, macs: ["m1", "m2", "m3"])
+        for i in rows.indices where c.unplaced.contains(rows[i].macID) { rows[i].sidebarIndex = nil }
+        let store = Self.store(rows)
         let memo = WorkspaceInbox.Memo()
         _ = memo.inbox(Self.input(store, memo, scope: c.scope, query: c.query))
         var random = Generator(state: 7)
