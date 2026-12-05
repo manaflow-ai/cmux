@@ -13,6 +13,8 @@ import XCTest
 ///   the Mac's `chat.new {harness}`; the chat itself stays as it was.
 /// - Fork Conversation… from the picker's menu: the tab's question of where the copy opens; In a New
 ///   Tab opens the copy. A refusal shows the Mac's words.
+/// - Fork Conversation… sits above the other agents, so it shows without a scroll in the menu a raised
+///   keyboard leaves on an iPhone 16e with three other agents listed (below them, it was under the fold).
 ///
 /// Each state is a screenshot, and the run's video shows them in order.
 final class AgentHarnessSwitchUITests: XCTestCase {
@@ -33,6 +35,8 @@ final class AgentHarnessSwitchUITests: XCTestCase {
     @MainActor func testForkFromComposerDark() throws { try fork(dark: true, refused: false) }
     @MainActor func testForkRefusedShowsTheMacsWordsLight() throws { try fork(dark: false, refused: true) }
     @MainActor func testForkRefusedShowsTheMacsWordsDark() throws { try fork(dark: true, refused: true) }
+    @MainActor func testForkShowsWithoutScrollingLight() throws { try forkInView(dark: false) }
+    @MainActor func testForkShowsWithoutScrollingDark() throws { try forkInView(dark: true) }
 
     // MARK: An empty tab
 
@@ -155,8 +159,6 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         openPicker(app)
         let row = forkRow(app)
         let listed = row.waitForExistence(timeout: 5)
-        // With the keyboard up the menu is short: Fork Conversation… is its last row, under the fold.
-        if listed { reveal(row, in: app) }
         pause(0.6)
         attach(app, "\(name)-\(look)-1-menu")
         XCTAssertTrue(listed, "Fork Conversation… in the picker's menu\n\(app.debugDescription)")
@@ -182,6 +184,35 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         }
     }
 
+    /// The menu as it opens, unscrolled, with the keyboard up: Fork Conversation… is in view and
+    /// takes a tap, above the Mac's three other agents (Codex, Cursor, Antigravity). Below them it
+    /// sat under the fold on an iPhone 16e (2026-12-05).
+    @MainActor
+    private func forkInView(dark: Bool) throws {
+        let look = dark ? "dark" : "light"
+        let app = launchTab(look)
+        defer { app.terminate() }
+        openPicker(app)
+        let row = forkRow(app)
+        let listed = row.waitForExistence(timeout: 5)
+        pause(0.8)
+        attach(app, "fork-top-\(look)-1-menu")
+        XCTAssertTrue(listed, "Fork Conversation… in the picker's menu\n\(app.debugDescription)")
+        let codex = agentRow(app, "Codex")
+        XCTAssertTrue(codex.exists && agentRow(app, "Cursor").exists && agentRow(app, "Antigravity").exists,
+                      "the Mac's three other agents are listed\n\(app.debugDescription)")
+        XCTAssertTrue(row.isHittable, "Fork Conversation… takes a tap without a scroll: \(row.frame)\n\(app.debugDescription)")
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            XCTAssertLessThanOrEqual(row.frame.maxY, keyboard.frame.minY, "Fork Conversation… is above the keyboard")
+        }
+        XCTAssertLessThan(row.frame.minY, codex.frame.minY, "Fork Conversation… is above the other agents")
+        row.tap()
+        XCTAssertTrue(app.buttons["In a New Tab"].firstMatch.waitForExistence(timeout: 5),
+                      "a tap asks where the copy opens\n\(app.debugDescription)")
+        attach(app, "fork-top-\(look)-2-destinations")
+    }
+
     // MARK: Helpers
 
     /// The picker menu's row for the Mac's agent `name` ("Codex, Opens a new chat", "Claude Code,
@@ -196,21 +227,6 @@ final class AgentHarnessSwitchUITests: XCTestCase {
     @MainActor
     private func forkRow(_ app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label == %@", "Fork Conversation…")).firstMatch
-    }
-
-    /// Scrolls the open menu until `row` shows, so its picture has it (a tap would scroll to it
-    /// anyway). A flick on one of the menu's rows scrolls the menu.
-    @MainActor
-    private func reveal(_ row: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<3 where !row.isHittable {
-            let anchor = app.buttons.matching(NSPredicate(format: "identifier IN %@",
-                                                          ["agentChat.composer.effort", "agentChat.composer.mode",
-                                                           "agentChat.composer.model.harness"])).allElementsBoundByIndex
-                .first { $0.isHittable }
-            guard let anchor else { return }
-            anchor.swipeUp()
-            pause(0.5)
-        }
     }
 
     /// The Claude chat of the mock workspace as a tab (horizontal tabs), on the Mac's catalog.

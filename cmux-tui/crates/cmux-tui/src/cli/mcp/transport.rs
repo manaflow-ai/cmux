@@ -453,8 +453,10 @@ fn own_app_host() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let exe = std::env::current_exe().ok();
-        let identity =
-            crate::app_identity::AppIdentity::detect(|key| std::env::var(key).ok(), exe.as_deref())?;
+        let identity = crate::app_identity::AppIdentity::detect(
+            |key| std::env::var(key).ok(),
+            exe.as_deref(),
+        )?;
         let daemon = crate::app_identity::app_daemon_socket(&identity)?;
         Some(cmux_tui_platform::browser_host_socket::for_daemon(&daemon))
     }
