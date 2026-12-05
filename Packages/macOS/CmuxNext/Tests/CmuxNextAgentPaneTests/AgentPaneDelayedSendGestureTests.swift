@@ -115,6 +115,23 @@ struct AgentPaneDelayedSendGestureTests {
         #expect(gestures.reserve(connection: 1, intent: try option("one-more", "v")) == nil)
     }
 
+    /// A start that reserved its mode ticket first still has the Send's gesture for its folder; nothing later does.
+    @Test func theSendThatPaidForAPickAlsoGrantsTheStartsFolder() throws {
+        let clock = Slow.Clock()
+        let gestures = AgentPaneUserGestures(now: { clock.now })
+        let mode = try #require(AgentPaneGestureIntent(gestureParams: [
+            "intent": ["method": "session/set_mode", "params": ["modeId": "auto"]],
+        ]))
+        #expect(!gestures.consumeForStart(connection: 1), "no gesture, no folder")
+        gestures.record()
+        _ = try #require(gestures.reserve(connection: 1, intent: mode))
+        #expect(!gestures.consume(), "the ticket spent the gesture")
+        #expect(!gestures.consumeForStart(connection: 2), "another connection's start")
+        #expect(gestures.consumeForStart(connection: 1))
+        clock.now += AgentPaneUserGestures.startPicksWindow + 0.1
+        #expect(!gestures.consumeForStart(connection: 1), "the Send's handler is long over")
+    }
+
     /// Other grants keep their lifetime: only a send ignores the gesture's age.
     @Test func otherGrantsStillNeedAFreshGesture() {
         let clock = Slow.Clock()

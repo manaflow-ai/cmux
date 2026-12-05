@@ -285,6 +285,12 @@ import CmuxNextCompat
         return true
     }
 
+    /// The gesture a new chat's start needs for a folder outside the pane's roots (`session/new`): the person's
+    /// own, or the one that just paid for the same Send's pick ticket on `connection` (``startPicksWindow``). A
+    /// start that carries a mode reserves that ticket before the start goes out, which spent the one gesture
+    /// and left the folder refused ("This folder is outside the folders this pane may use").
+    func consumeForStart(connection: Int) -> Bool { consume() || takeStartPick(connection: connection) }
+
     /// The uploads whose send ticket ended while they held it (a newer send's ticket, a prompt that
     /// went out, the connection's end, a stall): the uploader cancels them. Finish and cancel
     /// (``releaseUpload(_:)``) are not reported.
