@@ -319,6 +319,22 @@ import Testing
         #expect(abs(take.lead + 5 - (80 + Self.group(window) + Self.block + 6)) < 0.5, "the strip's own gap before its first tab is part of the gap")
     }
 
+    /// The bar's fill at rest is the selected tab's on a 1/255 alpha step (Lucas 2026-12-05: "make sure the omnibar
+    /// is #212326, right now its #212327"): a layer keeps a fill's exact alpha (about 0.072), a drawn view rounds it
+    /// to 18/255, so the bar's layer read one level over the vertical tab list's selected tab.
+    @Test func theBarsFillIsOnAByteAlphaStep() throws {
+        let exact = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.072)
+        #expect(abs(exact.onByteAlpha.alphaComponent - 18.0 / 255) < 0.0001 && exact.onByteAlpha.redComponent == 1)
+        Self.placement(.separate)
+        defer { Self.placement(nil) }
+        let (chrome, window) = Self.chrome(navigation: true)
+        defer { window.close() }
+        chrome.layoutSubtreeIfNeeded()
+        let fill = try #require(chrome.addressBar.pill.layer?.backgroundColor, "the bar at rest has a fill")
+        let step = fill.alpha * 255
+        #expect(fill.alpha > 0 && abs(step - step.rounded()) < 0.001, "the fill's alpha is \(fill.alpha): \(step) of 255")
+    }
+
     /// The app's own rows: a New Tab page's and a pane's own field (a terminal's) show no Back, Forward or Reload
     /// (Lucas 2026-12-05: "just not on the new tab page"), and a pane that goes to a browser tab slides to its row.
     @Test func theAppsRowsWithNoPageShowNoBackForwardOrReload() {
