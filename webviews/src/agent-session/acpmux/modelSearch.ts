@@ -68,20 +68,17 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     return this.findWaiting(query).rows;
   }
 
+  /** Whether `query` found nothing and its effort or fast words still being typed waited (the rows
+   * `find` gives are those the rest of the query finds). */
+  waited(query: ParsedQuery): boolean {
+    return query.typing !== undefined && query.typing.length > 0 && this.findExact(query).rows.length === 0;
+  }
+
   private findWaiting(query: ParsedQuery): Result<M, E> {
     const result = this.findExact(query);
     if (result.rows.length > 0 || !query.typing) return result;
     const { typing, ...rest } = query;
     return this.findExact({ ...rest, words: query.words.slice(0, query.words.length - typing.length) });
-  }
-
-  /** The rows `query` finds in catalog order (the order `matchingModels` keeps), with `find`'s wait
-   * for an effort or fast word still being typed. */
-  findInOrder(query: ParsedQuery): readonly SearchRow<M, E>[] {
-    const result = this.findExact(query);
-    if (result.rows.length > 0 || !query.typing) return result.rows;
-    const { typing, ...rest } = query;
-    return this.findExact({ ...rest, words: query.words.slice(0, query.words.length - typing.length) }).rows;
   }
 
   private findExact(query: ParsedQuery): Result<M, E> {
