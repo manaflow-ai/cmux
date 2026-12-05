@@ -17,6 +17,10 @@
 // 4. Rules c and d only take a candidate whose numbers the chat named are no longer than N: a cmux
 //    chat that named #27262 means no pull request by "#1 / #2" (Leo 2026-10-29: "these auto
 //    render to the pr instead of just #1 #2..."). With no candidate left, N is text.
+// 5. `name #N` names its repository (Leo 2026-12-05: "wrong repo attribution", of "leo-workspace
+//    #19225" drawn as cmux#19225): one this machine's folders have (githubReferences.ts
+//    rememberRepositories), else the one of that name the folder or the chat names
+//    (repositoryNamed). A name no repository, or two, has is text, never the folder's link.
 import { createContext } from "react";
 import { githubReferences, isGithubOwner } from "../../../githubReferences";
 import type { AcpmuxRow } from "../model";
@@ -299,4 +303,19 @@ export function chooseRepository(
   const found = existing ? candidates.filter((_, index) => existing[index]) : [];
   if (found.length) return { repository: found[0]!, alternatives: found.slice(1) };
   return fallback !== undefined && candidates[0] === fallback ? { repository: fallback, alternatives: [] } : undefined;
+}
+
+/** The one repository named `name` (`leo-workspace #12`, githubReferences.ts `named`) among the
+ *  folder's (`fallback`) and the ones the chat linked; none, or two of that name, is undefined, so
+ *  the words stay text rather than link to a repository nobody named. */
+export function repositoryNamed(
+  name: string,
+  fallback: string | undefined,
+  scope: ReferenceScope | null,
+): string | undefined {
+  const key = name.toLowerCase();
+  const found = new Map<string, string>();
+  for (const repo of [...(fallback ? [fallback] : []), ...(scope?.evidence.linked ?? [])])
+    if (repo.slice(repo.indexOf("/") + 1).toLowerCase() === key) found.set(repo.toLowerCase(), repo);
+  return found.size === 1 ? [...found.values()][0] : undefined;
 }
