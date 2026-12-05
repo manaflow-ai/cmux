@@ -112,18 +112,18 @@ use team claude` records on a cmux Cloud machine), or sign in to Claude here."
 }
 
 /// The launch error of a sandboxed remote-origin Claude launch (a peer's `acpmux new --machine`,
-/// a remote device) on a joined machine with no sign-in of its own. The hub's route needs this
-/// daemon's loopback egress proxy, which a remote chain's sandbox never reaches, so a team choice
-/// does not help it: the fixes are a launch that starts here, one its caller puts at the VM
-/// boundary (`hub/vm_boundary.rs`: unsandboxed, it takes the route as a local launch does), or a
-/// sign-in here.
+/// a remote device) on a joined machine with no sign-in of its own and no team choice. Its
+/// sandbox reaches the hub's route through the forwarder on its API port (`joined_forward.rs`)
+/// once the machine chooses team, so the fixes are that choice or a sign-in here.
 pub(crate) fn remote_no_sign_in() -> String {
-    "This machine is joined to your team, but a Claude session started from another machine \
-cannot use your team's model route here (its sandbox reaches no local proxy) and this machine \
-has no Claude sign-in of its own. Start the session on this machine (`acpmux new` run here, not \
-`--machine` from a peer), start it from a peer that holds this machine as a dedicated agent VM \
-(`vmBoundary`), or sign in to Claude here."
-        .to_owned()
+    let file = format!("~/{}/claude", crate::codex_cloud_auth::CHOICE_DIR);
+    let dir = format!("~/{}", crate::codex_cloud_auth::CHOICE_DIR);
+    format!(
+        "This machine is joined to your team, but it has no Claude sign-in of its own and no \
+choice recorded, so a Claude session started from another machine has nothing to sign in with \
+here. To use your team's model route for it, run `mkdir -p {dir} && echo team > {file}` on this \
+machine, or sign in to Claude here."
+    )
 }
 
 /// The `details.cause` of a turn [`type_remote_signed_out`] typed: a client or a revive pass
@@ -158,8 +158,8 @@ pub(crate) fn type_remote_signed_out(
     data.insert(
         "recovery".into(),
         serde_json::json!(
-            "Start the session on this machine (`acpmux new` run here, not `--machine` from a \
-             peer), or sign in to Claude here. Until then every send to this session fails the same way."
+            "Choose the team's route on this machine (`echo team > ~/.config/cmux/agent-auth/claude`, as the \
+             message says) or sign in to Claude here; the session's agent then restarts on it."
         ),
     );
     data.insert(
@@ -167,6 +167,15 @@ pub(crate) fn type_remote_signed_out(
         serde_json::json!({"harness": harness, "cause": REMOTE_NO_SIGN_IN_CAUSE}),
     );
     true
+}
+
+/// The turn error of a remote-origin Claude that was not signed in, when this machine has chosen
+/// the team's route since its agent started: the agent restarts and its next spawn takes the
+/// route through the forwarder (`joined_forward.rs`), so the next send goes there.
+pub(crate) fn remote_route_chosen_text() -> String {
+    "Claude started here before this machine chose your team's model route, so it had no sign-in. \
+Its agent restarts on the team's route now; send the message again."
+        .to_owned()
 }
 
 /// The launch error of a launch that chose the team's route (`CMUX_<AGENT>_AUTH=team` or the

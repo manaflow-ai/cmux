@@ -1284,6 +1284,54 @@ while True:
                     conn.sendall(b"CONNECT 127.0.0.1:22 HTTP/1.1\r\nHost: 127.0.0.1:22\r\n\r\n")
                     result["proxy"] = conn.recv(1024).split(b"\r\n")[0].decode()
             text = json.dumps(result)
+        # "forward-probe FWD OTHER SOCKET": the joined route's forwarder from inside the remote
+        # chain sandbox (`joined_forward.rs`): a model call through 127.0.0.1:FWD, then every
+        # other way out: 127.0.0.1:OTHER, the unix socket SOCKET, and the forwarder asked for
+        # another port (absolute form) or another path. JSON of what each got.
+        if asked.startswith("forward-probe "):
+            import socket
+            fwd, other, sock_path = asked[len("forward-probe "):].rstrip().split(" ", 2)
+
+            def raw(request):
+                try:
+                    with socket.create_connection(("127.0.0.1", int(fwd)), timeout=5) as conn:
+                        conn.sendall(request)
+                        out = b""
+                        while True:
+                            part = conn.recv(65536)
+                            if not part:
+                                break
+                            out += part
+                        return out.decode("utf-8", "replace")
+                except OSError as e:
+                    return "error: %s" % e
+
+            body = b'{"model":"x","messages":[]}'
+            result = {"forward": raw(
+                b"POST /v1/messages?beta=true HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"x-cmux-inference-authorization: Bearer agent-made-up\r\n"
+                b"content-type: application/json\r\ncontent-length: " + str(len(body)).encode()
+                + b"\r\nconnection: close\r\n\r\n" + body)}
+            result["absolute"] = raw(
+                ("GET http://127.0.0.1:%s/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:%s\r\n"
+                 "connection: close\r\n\r\n" % (other, other)).encode()).split("\r\n")[0]
+            result["other_path"] = raw(
+                b"GET /api/sessions HTTP/1.1\r\nHost: 127.0.0.1\r\nconnection: close\r\n\r\n"
+            ).split("\r\n")[0]
+            try:
+                socket.create_connection(("127.0.0.1", int(other)), timeout=2).close()
+                result["loopback"] = "allowed"
+            except OSError:
+                result["loopback"] = "denied"
+            try:
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.settimeout(2)
+                s.connect(sock_path)
+                s.close()
+                result["socket"] = "allowed"
+            except OSError:
+                result["socket"] = "denied"
+            text = json.dumps(result)
         # "usage-probe": the token usage Claude Code streams and the context window its result
         # reports for each model the turn used (the chat's own and a smaller subagent model).
         usage = said.strip() in ("usage-probe", "switched-probe", "compact-probe")
