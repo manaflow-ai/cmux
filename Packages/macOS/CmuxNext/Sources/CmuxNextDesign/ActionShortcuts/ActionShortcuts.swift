@@ -16,6 +16,11 @@ public final class ActionShortcuts {
     /// for a chord), and clears it without a binding. Nil before the App installs it.
     public var showOnMenuItem: (@MainActor (String, NSMenuItem) -> Void)?
 
+    /// Installs the registry's reads (the App, once): `display` for ``display``, `menuRow` for ``showOnMenuItem``.
+    public func install(display: @escaping @MainActor (String) -> String?, menuRow: @escaping @MainActor (String, NSMenuItem) -> Void) {
+        (self.display, showOnMenuItem) = (display, menuRow)
+    }
+
     /// `action`'s keys now; nil for none.
     public func keys(for action: String) -> String? {
         guard let keys = display?(action), !keys.isEmpty else { return nil }
