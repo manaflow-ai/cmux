@@ -1914,6 +1914,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     func row(_ id: String) -> ChatRow? { rows[id] }
 
+    #if DEBUG
+    /// Row `id` measured off screen now (the scroll bench: which of a seed and a cell that disagree is right).
+    func benchMeasure(_ id: String) -> CGFloat? {
+        guard let steady, let row = rows[id] else { return nil }
+        return steady.measure(row, context: lookup.context, width: layout.columnWidth)
+    }
+    #endif
+
     // MARK: Warm-up
 
     /// Row kinds whose first draw happened (or was warmed): a kind's first cell made its labels'

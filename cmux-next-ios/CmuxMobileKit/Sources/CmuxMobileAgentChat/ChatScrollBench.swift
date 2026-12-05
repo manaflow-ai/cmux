@@ -241,7 +241,20 @@ final class ChatScrollBench: NSObject {
                 let text = String(describing: kind)
                 return String(text.prefix(160)) + " … " + String(text.suffix(260))
             } ?? "?"
-            seedMissRows.append(["row": parts.first ?? "", "seed": parts.dropFirst().first ?? "", "cell": parts.last ?? "", "kind": kind])
+            let id = parts.first ?? ""
+            let index = seedMissRows.count
+            seedMissRows.append(["row": id, "seed": parts.dropFirst().first ?? "", "cell": parts.last ?? "", "kind": kind])
+            // Measured off screen again, now and a moment later: whichever of the two it agrees with was right.
+            Task { @MainActor [weak self] in
+                guard let self, index < self.seedMissRows.count else { return }
+                self.seedMissRows[index]["again"] = self.port.list?.benchMeasure(id).map { "\($0)" } ?? "?"
+                self.seedMissRows[index]["cellNow"] = self.port.list?.cell(for: id).map { "\($0.frame.height)" } ?? "none"
+                try? await Task.sleep(for: .milliseconds(600))
+                guard index < self.seedMissRows.count else { return }
+                self.seedMissRows[index]["againLater"] = self.port.list?.benchMeasure(id).map { "\($0)" } ?? "?"
+                self.seedMissRows[index]["cellLater"] = self.port.list?.cell(for: id).map { "\($0.frame.height)" } ?? "none"
+                self.seedMissRows[index]["kindLater"] = self.port.list?.row(id).map { String(String(describing: $0.kind).suffix(200)) } ?? "?"
+            }
         }
         if name == "chat.resized", stats.seedMissKinds.count < 60 { stats.seedMissKinds["r " + detail, default: 0] += 1 }
     }
