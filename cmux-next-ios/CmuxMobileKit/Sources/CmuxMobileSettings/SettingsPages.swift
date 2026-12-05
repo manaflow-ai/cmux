@@ -502,9 +502,14 @@ struct NotificationsPage: View {
     }
 }
 
-/// Settings → Transport: the path each connected Mac's link rides now (``LinkReportSection``), and how
+/// Settings → Connection: the path each connected Mac's link rides now (``LinkReportSection``), and how
 /// this iPhone reaches your Macs. DEBUG and Demo builds add the Relay only developer switch.
 struct TransportPage: View {
+    /// The page's title and its Settings row's: "Connection" (TransportKind's note on the words).
+    static var title: String {
+        String(localized: "mobile.settings.connection", defaultValue: "Connection", bundle: .module)
+    }
+
     let settings: SettingsStore
     let store: AppStore
     /// Whether the service has a relay (nil: not known yet).
@@ -637,7 +642,7 @@ struct TransportPage: View {
             }
             #endif
         }
-        .settingsPage("Transport")
+        .settingsPage(LocalizedStringKey(Self.title))
         // The link reports the Connection section shows, read once a second only while this page shows.
         .task { await store.followLinkReports() }
         .task(id: settings.transport) {
@@ -686,16 +691,20 @@ struct TransportPage: View {
                 .accessibilityIdentifier("settings.transport.tailscale.open")
             }
             Toggle(isOn: fallback) {
-                Text("Fall back to WireGuard")
+                Text(verbatim: String(localized: "mobile.transport.tailscale.fallback", defaultValue: "Fall back to built-in", bundle: .module))
             }
             .accessibilityIdentifier("settings.transport.tailscale.fallback")
         } header: {
             Text("Tailscale")
         } footer: {
             if tailscaleUp {
-                Text("Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to WireGuard on, a Mac that isn't on your tailnet is reached the built-in way instead.")
+                Text(verbatim: String(localized: "mobile.transport.tailscale.footerUp",
+                                      defaultValue: "Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to built-in on, a Mac that isn't on your tailnet is reached the built-in way instead.",
+                                      bundle: .module))
             } else {
-                Text("Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to WireGuard is on.")
+                Text(verbatim: String(localized: "mobile.transport.tailscale.footerDown",
+                                      defaultValue: "Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to built-in is on.",
+                                      bundle: .module))
             }
         }
     }
