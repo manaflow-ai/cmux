@@ -1681,6 +1681,7 @@ extension ChatRow {
         case .actions: "actions"
         case .nextStep: "nextStep"
         case .whoElse: "whoElse"
+        case .notice: "notice"
         case .subagentOf: "subagentOf"
         case .subagentFooter: "subagentFooter"
         }
@@ -1746,6 +1747,8 @@ extension ChatRow {
             case .rule: return 9
             }
         case .thought, .tool, .toolGroup, .working: return 32
+        // One tool-row line; a long host line wraps.
+        case .notice(let notice): return max(32, lines(notice.text, chars: 7.8) * 20 + 12)
         // The native line's own height (ChatNativeWidgets `worked`): 32, and its hairline 4 pt under it
         // when the answer follows. A third of a point off per line moved every row under it as each came
         // in (40 answer-only turns, one "Worked for" each).

@@ -95,7 +95,10 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case queuePaused(Bool, reason: String?)
     /// The agent's request to its model failed and it is trying again (Claude Code's
     /// `system/api_retry`): the running turn says so instead of a bare "Working".
-    case retrying(attempt: Int, maxAttempts: Int, status: Int?)
+    case retrying(attempt: Int, maxAttempts: Int, status: Int?, busy: Bool? = nil)
+    /// A note acpmux wrote into the chat (a compaction, a move to the fallback harness, a policy
+    /// the harness cannot keep, a host's line): one quiet line where it happened (``AgentNotice``).
+    case notice(AgentNotice)
     /// `permission_request` / `_acpmux/permission_pending` that is a tool permission.
     case permissionRequest(ACPPermissionRequest)
     /// A permission request that maps to a question (AskUserQuestion, Codex user input).

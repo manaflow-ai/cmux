@@ -78,6 +78,21 @@ final class AgentChatGalleryUITests: XCTestCase {
         }
     }
 
+    /// acpmux's notes in the transcript (compaction, failover, policy, host line; `notice-*`) and the
+    /// retry line (`retrying*`), light and dark, default and largest text: the side-by-side with the
+    /// Mac's `agent-pane.compaction-note` and `agent-pane.turn-retry` captures. Screens only.
+    @MainActor
+    func testNotices() {
+        let ids = scenarioIDs().filter { $0.hasPrefix("notice-") || $0.hasPrefix("retrying") }
+        XCTAssertFalse(ids.isEmpty, "the gallery lists the notice scenarios")
+        for size in ["default", "ax5"] {
+            for look in ["light", "dark"] {
+                XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+                for id in ids { capture(id, size: size, look: look) }
+            }
+        }
+    }
+
     /// The animated states, for the recording (`video`): when each starts and ends (Unix seconds, the
     /// simulator shares the host's clock) goes into the `chatgallery-motion-times` attachment, so the
     /// run's video is cut per state.

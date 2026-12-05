@@ -568,4 +568,31 @@ struct WorkedLine: View {
         }
     }
 }
+
+/// A note acpmux wrote into the chat (``AgentNotice``), drawn as the Mac's `CompactionNote`,
+/// `FailoverNote`, `PolicyUnenforcedNote` and `NoticeRow` draw it: one quiet tool-row line, the
+/// note's icon and its words in the secondary color, nothing to tap.
+struct NoticeLine: View {
+    let notice: AgentNotice
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 8) {
+            if let symbol = notice.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 14))
+                    .foregroundStyle(notice.isFailure ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                    .frame(width: 18)
+            }
+            Text(notice.text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 32)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat.notice")
+    }
+}
 #endif
