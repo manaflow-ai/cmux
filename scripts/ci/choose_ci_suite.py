@@ -663,7 +663,17 @@ def main(argv: list[str]) -> int:
         help="`git diff -U0` of Sources/, Packages/ and CLI/; adds the suites that could observe it",
     )
     parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument(
+        "--head",
+        help="read the tree from this commit's git objects (git_root.py), writing nothing to disk, instead of --root; "
+        "a caller replaying many commits needs no checkout or extraction per commit",
+    )
+    parser.add_argument("--repo", type=Path, default=Path.cwd(), help="the repository --head is read from")
     args = parser.parse_args(argv)
+    if args.head:
+        from git_root import GitRoot  # noqa: E402
+
+        args.root = GitRoot(str(args.repo), args.head)
 
     labels = None
     if args.event_path:
