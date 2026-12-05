@@ -108,7 +108,10 @@ impl Http for Fake<'_> {
                     return invalid();
                 }
                 if std::mem::take(&mut s.refuse_approve) {
-                    return Ok((503, json!({"error": {"code": "vault.unavailable", "message": "try again"}})));
+                    return Ok((
+                        503,
+                        json!({"error": {"code": "vault.unavailable", "message": "try again"}}),
+                    ));
                 }
                 let approver_active = s.devices.iter().any(|d| {
                     Some(d["id"].as_str().unwrap()) == device.as_deref() && d["state"] == "active"
@@ -116,7 +119,10 @@ impl Http for Fake<'_> {
                 let target_pending =
                     s.devices.iter().any(|d| d["id"] == *target && d["state"] == "pending");
                 if !approver_active || !target_pending {
-                    return Ok((409, json!({"error": {"code": "vault.device.not_pending", "message": "no"}})));
+                    return Ok((
+                        409,
+                        json!({"error": {"code": "vault.device.not_pending", "message": "no"}}),
+                    ));
                 }
                 s.wraps.insert(
                     (*target).to_owned(),
@@ -170,7 +176,10 @@ impl Http for Fake<'_> {
                     s.wraps.insert(wrap["device"].as_str().unwrap().to_owned(), wrap.clone());
                 }
                 if std::mem::take(&mut s.rotated_by_another) {
-                    return Ok((409, json!({"error": {"code": "vault.epoch.stale", "message": "moved"}})));
+                    return Ok((
+                        409,
+                        json!({"error": {"code": "vault.epoch.stale", "message": "moved"}}),
+                    ));
                 }
                 ok(json!({}))
             }
@@ -186,7 +195,11 @@ impl Http for Fake<'_> {
                 ok(json!({"machines": machines}))
             }
             ("PUT", ["machines", _, "delivery"])
-                if body.unwrap()["items"].as_array().unwrap().iter().any(|i| !sized(&i["enc"], [32, 1665])) =>
+                if body.unwrap()["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|i| !sized(&i["enc"], [32, 1665])) =>
             {
                 invalid()
             }
@@ -478,7 +491,12 @@ fn approve_as_before(server: &RefCell<Server>, approver: &Store, target: &Store)
     let w = crypto::wrap_key(&vk, "personal", &tid, tkey.public_bytes(), epoch).unwrap();
     let body = json!({"vault": "personal", "epoch": epoch, "enc": crate::b64::encode(&w.enc), "ct": crate::b64::encode(&w.ct)});
     let (status, _) = Fake(server)
-        .send("POST", &format!("{BASE}/devices/{tid}/approve"), &[(DEVICE_HEADER, &aid)], Some(&body))
+        .send(
+            "POST",
+            &format!("{BASE}/devices/{tid}/approve"),
+            &[(DEVICE_HEADER, &aid)],
+            Some(&body),
+        )
         .unwrap();
     assert_eq!(status, 200);
 }
@@ -528,7 +546,10 @@ fn upgrade_moves_a_lone_v1_device_to_post_quantum_and_rotates() {
 
     // Again: nothing to do.
     let again = mac.upgrade().unwrap();
-    assert_eq!((again.outcome.as_str(), again.rotated, again.epoch), ("current", false, before + 1));
+    assert_eq!(
+        (again.outcome.as_str(), again.rotated, again.epoch),
+        ("current", false, before + 1)
+    );
     for body in &server.borrow().seen {
         assert!(!body.contains("sk-test-upgrade-1"), "a value reached the server");
     }

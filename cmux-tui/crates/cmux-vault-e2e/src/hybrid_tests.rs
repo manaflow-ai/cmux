@@ -65,7 +65,10 @@ fn hybrid_kem_matches_the_draft_test_vector() {
     assert_eq!(enc.to_bytes().as_slice(), hex(&v["enc"]));
     assert_eq!(shared.0.as_slice(), hex(&v["shared_secret"]));
     let enc = <MlKem1024P384 as Kem>::EncappedKey::from_bytes(&hex(&v["enc"])).unwrap();
-    assert_eq!(MlKem1024P384::decap(&sk, None, &enc).unwrap().0.as_slice(), hex(&v["shared_secret"]));
+    assert_eq!(
+        MlKem1024P384::decap(&sk, None, &enc).unwrap().0.as_slice(),
+        hex(&v["shared_secret"])
+    );
 
     // The whole HPKE context (KEM 0x0051, HKDF-SHA384, AES-256-GCM): every encryption in order, both ways, and
     // every export.
@@ -78,9 +81,13 @@ fn hybrid_kem_matches_the_draft_test_vector() {
     )
     .unwrap();
     assert_eq!(sender_enc.to_bytes().as_slice(), hex(&v["enc"]));
-    let mut receiver =
-        hpke::setup_receiver::<AesGcm256, HkdfSha384, MlKem1024P384>(&OpModeR::Base, &sk, &enc, &info)
-            .unwrap();
+    let mut receiver = hpke::setup_receiver::<AesGcm256, HkdfSha384, MlKem1024P384>(
+        &OpModeR::Base,
+        &sk,
+        &enc,
+        &info,
+    )
+    .unwrap();
     let encryptions = v["encryptions"].as_array().unwrap();
     assert_eq!(encryptions.len(), 10);
     for e in encryptions {
@@ -159,7 +166,10 @@ fn a_new_device_key_is_post_quantum_and_keeps_its_shape() {
     assert_eq!(old.suite(), Suite::X25519);
     assert_eq!((old.public_bytes().len(), old.private_bytes().len()), (32, 32));
     assert!(old.x25519_private().is_some());
-    assert_eq!(DeviceKey::from_private(old.private_bytes()).unwrap().public_bytes(), old.public_bytes());
+    assert_eq!(
+        DeviceKey::from_private(old.private_bytes()).unwrap().public_bytes(),
+        old.public_bytes()
+    );
 }
 
 #[test]
@@ -168,7 +178,12 @@ fn stored_keys_of_no_known_shape_are_refused() {
     let mut wrong_tag = key.private_bytes().to_vec();
     wrong_tag[1] = 0x50;
     for bad in [&[][..], &[0_u8; 31], &[0_u8; 33], &wrong_tag, &key.private_bytes()[..33]] {
-        assert_eq!(DeviceKey::from_private(bad).unwrap_err(), CryptoError::BadKey, "{} bytes", bad.len());
+        assert_eq!(
+            DeviceKey::from_private(bad).unwrap_err(),
+            CryptoError::BadKey,
+            "{} bytes",
+            bad.len()
+        );
     }
     assert_eq!(Suite::of_public(&[0_u8; 1665]), None);
     assert_eq!(Suite::of_public(&key.public_bytes()[1..]), None);
@@ -188,7 +203,9 @@ fn a_v2_wrap_opens_only_for_its_device_vault_and_epoch() {
     assert_eq!(opened.as_bytes(), vk.as_bytes());
 
     // Moved to another device id, vault or epoch.
-    for (vault, id, epoch) in [("personal", "dev_b", 3), ("team:team_x", "dev_a", 3), ("personal", "dev_a", 4)] {
+    for (vault, id, epoch) in
+        [("personal", "dev_b", 3), ("team:team_x", "dev_a", 3), ("personal", "dev_a", 4)]
+    {
         assert_eq!(
             crypto::unwrap_key(&device, vault, id, epoch, &wrap).unwrap_err(),
             CryptoError::OpenFailed
@@ -202,17 +219,26 @@ fn a_v2_wrap_opens_only_for_its_device_vault_and_epoch() {
         let mut enc = wrap.enc.clone();
         enc[at] ^= 0x01;
         let changed = Sealed { enc, ct: wrap.ct.clone() };
-        assert!(crypto::unwrap_key(&device, "personal", "dev_a", 3, &changed).is_err(), "enc byte {at}");
+        assert!(
+            crypto::unwrap_key(&device, "personal", "dev_a", 3, &changed).is_err(),
+            "enc byte {at}"
+        );
     }
     for at in [0, 31, 32, 47] {
         let mut ct = wrap.ct.clone();
         ct[at] ^= 0x80;
         let changed = Sealed { enc: wrap.enc.clone(), ct };
-        assert!(crypto::unwrap_key(&device, "personal", "dev_a", 3, &changed).is_err(), "ct byte {at}");
+        assert!(
+            crypto::unwrap_key(&device, "personal", "dev_a", 3, &changed).is_err(),
+            "ct byte {at}"
+        );
     }
     // A cut enc.
     let cut = Sealed { enc: wrap.enc[..1600].to_vec(), ct: wrap.ct.clone() };
-    assert_eq!(crypto::unwrap_key(&device, "personal", "dev_a", 3, &cut).unwrap_err(), CryptoError::OpenFailed);
+    assert_eq!(
+        crypto::unwrap_key(&device, "personal", "dev_a", 3, &cut).unwrap_err(),
+        CryptoError::OpenFailed
+    );
 }
 
 #[test]
@@ -225,7 +251,10 @@ fn a_wrap_of_one_suite_never_opens_as_the_other() {
     assert_eq!((to_new.enc.len(), to_old.enc.len()), (1665, 32));
     assert!(crypto::unwrap_key(&old, "personal", "dev_a", 1, &to_new).is_err());
     assert!(crypto::unwrap_key(&new, "personal", "dev_a", 1, &to_old).is_err());
-    assert_eq!(crypto::unwrap_key(&old, "personal", "dev_a", 1, &to_old).unwrap().as_bytes(), vk.as_bytes());
+    assert_eq!(
+        crypto::unwrap_key(&old, "personal", "dev_a", 1, &to_old).unwrap().as_bytes(),
+        vk.as_bytes()
+    );
     // A public key of neither shape takes no wrap.
     assert_eq!(
         crypto::wrap_key(&vk, "personal", "dev_a", &new.public_bytes()[..1666], 1).unwrap_err(),
@@ -236,8 +265,10 @@ fn a_wrap_of_one_suite_never_opens_as_the_other() {
 #[test]
 fn a_delivery_seals_to_either_suite_of_daemon_key() {
     for daemon in [DeviceKey::generate().unwrap(), DeviceKey::generate_x25519().unwrap()] {
-        let sealed = crypto::seal_delivery(daemon.public_bytes(), "vm_x", "A", 7, b"value").unwrap();
-        let opened = crypto::open_delivery(daemon.private_bytes(), "vm_x", "A", 7, &sealed).unwrap();
+        let sealed =
+            crypto::seal_delivery(daemon.public_bytes(), "vm_x", "A", 7, b"value").unwrap();
+        let opened =
+            crypto::open_delivery(daemon.private_bytes(), "vm_x", "A", 7, &sealed).unwrap();
         assert_eq!(opened.as_slice(), b"value");
         assert!(crypto::open_delivery(daemon.private_bytes(), "vm_x", "A", 8, &sealed).is_err());
     }

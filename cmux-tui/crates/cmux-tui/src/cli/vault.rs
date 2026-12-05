@@ -562,12 +562,21 @@ pub(super) fn perform(
         Verb::Upgrade => {
             let up = vault.upgrade()?;
             let mut text = match up.outcome.as_str() {
-                "off" => "This device has no vault key yet: `cmux vault on` makes a post-quantum one.".to_owned(),
-                "upgraded" => "This device's vault key is post-quantum now (ML-KEM-1024 with P-384).".to_owned(),
+                "off" => {
+                    "This device has no vault key yet: `cmux vault on` makes a post-quantum one."
+                        .to_owned()
+                }
+                "upgraded" => {
+                    "This device's vault key is post-quantum now (ML-KEM-1024 with P-384)."
+                        .to_owned()
+                }
                 _ => "This device's vault key is already post-quantum.".to_owned(),
             };
             if up.rotated {
-                text.push_str(&format!(" Every device is post-quantum, so the vault key was rotated (epoch {}).", up.epoch));
+                text.push_str(&format!(
+                    " Every device is post-quantum, so the vault key was rotated (epoch {}).",
+                    up.epoch
+                ));
             }
             for d in &up.legacy_devices {
                 text.push_str(&format!(
