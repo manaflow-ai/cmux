@@ -349,6 +349,9 @@ extension PaneCommitMotionTests {
         try #require(Self.inFlight(screen), "SETUP: the first act shows in one frame")
         let gone = leaving.compactMap { Self.hosts(of: screen)[$0] ?? harness.root.context.hosts[$0] }
         try #require(gone.count == leaving.count && gone.allSatisfy { !$0.isHidden }, "SETUP: a pane that the first act took out does not show under the others")
+        // The first act's commit, as the app makes it before the next key: its moves start at a real time, so the start
+        // check below sees a copy of one that does not start with it.
+        CATransaction.flush()
         Self.show(second, in: harness)
         try #require(Self.inFlight(screen), "SETUP: the second act ends the motion")
         let shown = Self.hosts(of: screen).values
