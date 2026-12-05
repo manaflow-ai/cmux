@@ -159,7 +159,7 @@ function HostRemoteMedia({ url, alt, fallback }: { url: string; alt: string; fal
   const failed = state === "failed";
   return (
     <span ref={setFrame} className={`cv-media is-${kind} is-remote`} data-failed={failed || undefined}>
-      <PlayTriangle size={12} className="cv-chip__icon" aria-hidden="true" />
+      <PlayTriangle size={12} className="cv-chip__icon" />
       {failed && fallback ? fallback : <span className="cv-media__label">{name}</span>}
       {host && <span className="cv-media__host">{host}</span>}
       {failed && <span className="cv-image-placeholder__note">{t("image.unavailable")}</span>}
