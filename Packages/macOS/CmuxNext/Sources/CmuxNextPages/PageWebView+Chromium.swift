@@ -43,13 +43,14 @@ extension PageWebView {
         defer { if session.toldHidden != wasHidden { healthFeed?.pageVisibilityChanged(self) } }
         guard requested, window != nil, !isHiddenOrHasHiddenAncestor else { return session.setVisible(false) }
         let ancestors = sequence(first: self as NSView, next: \.superview).dropFirst()
-        let clear = ancestors.contains { $0.alphaValue <= 0.001 && !($0 is PageOffscreenParking) }
+        let clearAncestor = ancestors.contains { $0.alphaValue <= 0.001 && !($0 is PageOffscreenParking) }
+        let clear = clearAncestor && !InTreePages.shared.isActive // in tree it draws unseen under a hold (else: gray)
         let outside = liesOutsideWindowContent
         let shown = outside || !clear
         // Out of sight on purpose: parked, or outside the window under a clear ancestor (the reserved Cmd-N
         // workspace, `addPrewarmedSubview`). A page outside the window with no clear ancestor (a column
         // scrolled out of the viewport) keeps its visibility: nothing lays it out again when it scrolls back.
-        let away = shown && (inOffscreenParking || (outside && clear))
+        let away = shown && (inOffscreenParking || (outside && clearAncestor))
         session.setVisible(away ? drawsAway : shown)
         if away, drawsAway { drawAwayIfNeeded(); boundUnpaintedAwayDrawing() }
         if !away, shown { awayDrawing.resetUnpaintedBound() }
