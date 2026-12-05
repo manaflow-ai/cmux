@@ -8,6 +8,8 @@
 # It also rewrites bin/daemon-capabilities.json from that client
 # (write-daemon-capabilities.sh). Not required: a nightly ships the newest
 # published tree, which can predate `capabilities`; then the bundle has none.
+# Refreshes acpmux.version from this final client too: the root compile may
+# have recorded another checkout or companion ref before this client arrived.
 #
 # CMUX_TUI_TREE_FROM ("<commit> <commits> <hours>", nightly.yml's tree_from): the app's own commit's tree
 # was not published, so it bundles this older commit's tree (older-tree-for-tip.sh); recorded as tree_from=.
@@ -36,4 +38,9 @@ version_line="$("$bin" --version 2>/dev/null | head -n 1 || true)"
   [[ -z "${CMUX_TUI_TREE_FROM:-}" ]] || printf 'tree_from=%s\n' "$CMUX_TUI_TREE_FROM"
 } > "$bin.version"
 echo "cmux-tui.version: $commit${key:+ (tree $key)} ($(lipo -archs "$bin"))"
-"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/write-daemon-capabilities.sh" "$app/Contents/Resources/bin"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/lib/acpmux-alias.sh"
+# The final manifest, not the compile-time CMUX_NEXT_ACPMUX_BIN.ref, owns this
+# metadata. Keep the bridge untouched and repair the alias before probing it.
+cmux_write_acpmux_alias "$app/Contents/Resources/bin" "$commit"
+"$script_dir/write-daemon-capabilities.sh" "$app/Contents/Resources/bin"
