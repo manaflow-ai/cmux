@@ -290,7 +290,8 @@ async fn ask_socket(socket: &Path, session_id: &str, transfer_id: &str) -> Optio
     }
     let ask = async {
         let client = crate::client::Client::connect(socket).await.ok()?;
-        let hello = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-transfer-watch"}});
+        let hello = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-transfer-watch"},
+                           "_meta": crate::abi_hello::meta()});
         client.request(crate::rpc::method::INITIALIZE, hello).await.ok()?;
         let forget = json!({"transferId": transfer_id, "sessionId": session_id});
         let answer = client.request("_acpmux/transfer_forget", forget).await.ok()?;
