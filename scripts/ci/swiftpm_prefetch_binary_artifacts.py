@@ -414,24 +414,47 @@ def curl_download(url: str, destination: Path, environ=os.environ, run=subproces
     fetch(url, destination, environ, run)
 
 
-def stored_artifact(url: str, checksum: str, store: Path, download=curl_download) -> Path:
-    """The store's file for `checksum`, downloaded from `url` when missing; ValueError on a mismatch."""
+def stored_artifact(url: str, checksum: str, store: Path, download=curl_download,
+                    cache: Path | None = None) -> Path:
+    """Return a verified store object, recovering it from the SwiftPM URL cache before downloading."""
+    started = time.monotonic()
     blob = store / "sha256" / f"{checksum}.zip"
+
+    def ready(source: str) -> Path:
+        say(f"artifact sha256={checksum} bytes={blob.stat().st_size} source={source} "
+            f"elapsed_ms={round((time.monotonic() - started) * 1000)}")
+        return blob
+
     if blob.is_file():
         if sha256(blob) == checksum:
-            return blob
+            return ready("store")
         blob.unlink()
     blob.parent.mkdir(parents=True, exist_ok=True)
-    partial = blob.with_name(f".{checksum}.{os.getpid()}.partial")
+    fd, name = tempfile.mkstemp(prefix=f".{checksum}.", suffix=".partial", dir=blob.parent)
+    os.close(fd)
+    partial = Path(name)
     try:
+        if cache is not None:
+            entry = cache / swiftpm_cache_key(url)
+            if entry.is_file() and not entry.is_symlink():
+                try:
+                    # Copy rather than hard-link the mutable URL cache entry. Verify the
+                    # private copy, not the source path that another process might replace.
+                    shutil.copyfile(entry, partial)
+                    if sha256(partial) == checksum:
+                        partial.replace(blob)
+                        return ready("swiftpm-cache")
+                except OSError:
+                    pass  # a concurrent cleanup or unreadable entry is a normal cache miss
+        partial.unlink(missing_ok=True)
         download(url, partial)
         actual = sha256(partial)
         if actual != checksum:
             raise ValueError(f"{url} has checksum {actual}, the manifest says {checksum}")
         partial.replace(blob)
+        return ready("download")
     finally:
         partial.unlink(missing_ok=True)
-    return blob
 
 
 def install_built_zip(url: str, blob: Path, checksum: str, cache: Path, store: Path | None = None) -> Path:
@@ -548,7 +571,7 @@ def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", d
     with seed_lock(store):
         for url, checksum in sorted(artifacts.items()):
             try:
-                entry = link_into_cache(stored_artifact(url, checksum, store, download), cache, url)
+                entry = link_into_cache(stored_artifact(url, checksum, store, download, cache=cache), cache, url)
                 say(f"cached {url} ({checksum[:12]}) at {entry}")
             except Exception as error:  # noqa: BLE001 - SwiftPM downloads it as before
                 missed += 1
