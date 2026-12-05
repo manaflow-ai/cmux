@@ -71,6 +71,8 @@ public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswe
         defer { line.close() }
         guard let entry = await line.ownPending(of: session, chiefHomeID: chiefHomeID).first(where: { $0["permissionId"] as? String == permission }),
               let request = entry["request"] as? [String: Any], AcpmuxPermissionPrompt.question(request) != nil,
+              // Never a card the daemon raises for the person alone (a folder trust, a chat move).
+              AcpmuxPermissionOptions.questionKeys(request) != nil,
               let json = AcpmuxSecretKey.canonicalJSON(request), let digest = AcpmuxSecretKey.canonicalDigest(request) else { return nil }
         return AgentPendingQuestion(requestJSON: json, digest: digest)
     }
