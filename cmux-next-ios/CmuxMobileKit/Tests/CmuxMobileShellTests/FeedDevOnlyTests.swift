@@ -23,18 +23,6 @@ import Testing
                           lastOpen: LastOpenMemory(load: { saved }, save: { _ in }), feedEnabled: feedEnabled)
     }
 
-    /// Waits until the shell's moves have run (at most 2 s). `navigate` runs a move's steps at once
-    /// only while no tracked stack is in a window anywhere in the process, and suites that put a
-    /// shell on screen (WorkspaceOverPageTests, WorkspacesSplitTests, ShellAttachesLiveOnColdLaunchTests)
-    /// run beside this one: then the steps run on the next frames, and a check in the same turn
-    /// read the tab before the move (focused run 20261205T160401Z-28499: `.settings`, not `.feed`).
-    func settled(_ shell: ShellModel) async {
-        let deadline = ContinuousClock.now + .seconds(2)
-        while shell.navigator.running || !shell.navigator.queue.isEmpty, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     /// Every target a notification tap or a cmux link can resolve to (`NotificationTarget`).
     var everyTarget: [NotificationTarget] {
         [.chief(conversationID: nil), .chief(conversationID: "home"), .chat(chat), .workspace(id: "nope", tabID: nil),
@@ -68,7 +56,7 @@ import Testing
         let shell = makeShell(feedEnabled: true)
         shell.tab = .settings
         shell.open(target: .chat(chat))
-        await settled(shell)
+        await shell.navigationSettled()
         #expect(shell.tab == .feed)
         shell.feedEnabled = false
         #expect(shell.tab == .home)
@@ -108,20 +96,20 @@ import Testing
             let shell = makeShell(feedEnabled: false)
             shell.tab = .settings
             shell.open(target: target)
-            await settled(shell)
+            await shell.navigationSettled()
             #expect(shell.tab != .feed, "\(target)")
             #expect(shell.feedPath.isEmpty, "\(target)")
         }
         // A chat opens on Home, which shows agent chats too.
         let shell = makeShell(feedEnabled: false)
         shell.open(target: .chat(chat))
-        await settled(shell)
+        await shell.navigationSettled()
         #expect(shell.tab == .home)
         #expect(shell.homePath.count == 1)
         // A Feed notification opens the default screen.
         shell.tab = .settings
         shell.open(target: .feed)
-        await settled(shell)
+        await shell.navigationSettled()
         #expect(shell.tab == .home)
         #expect(shell.routeFallbackTab == .home)
     }
@@ -142,7 +130,7 @@ import Testing
             let shell = makeShell(feedEnabled: false)
             shell.tab = .settings
             _ = shell.open(route)
-            await settled(shell)
+            await shell.navigationSettled()
             #expect(shell.tab != .feed, "\(route.kind)")
             #expect(shell.feedPath.isEmpty, "\(route.kind)")
             #expect(shell.toast?.text.contains("Feed") != true, "\(route.kind)")
@@ -167,16 +155,16 @@ import Testing
         #expect(shell.routeFallbackTab == .feed)
         shell.tab = .settings
         shell.open(target: .chat(chat))
-        await settled(shell)
+        await shell.navigationSettled()
         #expect(shell.tab == .feed)
         #expect(shell.feedPath == [chat])
         shell.tab = .settings
         shell.open(target: .feed)
-        await settled(shell)
+        await shell.navigationSettled()
         #expect(shell.tab == .feed)
         shell.tab = .settings
         shell.open(target: .wait)
-        await settled(shell)
+        await shell.navigationSettled()
         #expect(shell.tab == .feed)
         #expect(RootTab.available(.feed, feedEnabled: true) == .feed)
     }
@@ -185,7 +173,7 @@ import Testing
         let shell = makeShell(feedEnabled: true)
         shell.tab = .settings
         _ = shell.open(NotificationRoute(kind: "terminal", mac: "m", workspaceID: "gone", tabID: "t"))
-        await settled(shell)
+        await shell.navigationSettled()
         #expect(shell.tab == .feed)
     }
 }
