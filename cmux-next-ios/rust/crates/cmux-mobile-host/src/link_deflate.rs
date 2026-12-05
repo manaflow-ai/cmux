@@ -36,6 +36,10 @@ pub const MIN_BYTES: usize = 16 << 10;
 /// Past this, a message is compressed on a blocking thread (megabytes take milliseconds).
 const BLOCKING_BYTES: usize = 1 << 20;
 
+/// The longest line a phone inflates (`DaemonClient.maxEnvelopeText`): a longer line goes as it is,
+/// which the phone reads with no bound, where its envelope would end the channel.
+pub const MAX_LINE_BYTES: usize = 32 << 20;
+
 /// Whether the channel's `args` ask for envelopes.
 pub fn asked(args: &Value) -> bool {
     args.get("compression").and_then(Value::as_str) == Some(DEFLATE)
@@ -59,10 +63,11 @@ pub async fn frame(on: bool, text: &str) -> Bytes {
 }
 
 /// A daemon line (with its newline) for a line channel (`chief`) whose phone asked (`on`): the
-/// envelope of its text, newline left out, when it is [`MIN_BYTES`] or more and shrinks, else the
-/// line. The phone reads an envelope at a line's start in place of that line (`DaemonClient`).
+/// envelope of its text, newline left out, when it is [`MIN_BYTES`] to [`MAX_LINE_BYTES`] long and
+/// shrinks, else the line. The phone reads an envelope at a line's start in place of that line
+/// (`DaemonClient`).
 pub async fn line_frame(on: bool, mut line: Vec<u8>) -> Bytes {
-    if !on || line.len() < MIN_BYTES {
+    if !on || line.len() < MIN_BYTES || line.len() > MAX_LINE_BYTES {
         return Bytes::from(line);
     }
     let newline = line.last() == Some(&b'\n');
@@ -147,6 +152,23 @@ mod tests {
         let large = session_list(500);
         assert_eq!(&frame(false, &large).await[..], large.as_bytes());
         assert_eq!(frame(true, &large).await[0], MARKER);
+    }
+
+    #[tokio::test]
+    async fn a_line_goes_as_an_envelope_the_phone_can_inflate_or_as_itself() {
+        let line = format!("{}\n", session_list(500)).into_bytes();
+        let framed = line_frame(true, line.clone()).await;
+        assert_eq!(framed[0], MARKER);
+        let mut back = Vec::new();
+        DeflateDecoder::new(&framed[9..]).read_to_end(&mut back).unwrap();
+        assert_eq!(back, line[..line.len() - 1], "the newline stays out");
+        assert_eq!(&line_frame(false, line.clone()).await[..], &line[..]);
+        let small = b"{\"id\":\"l\",\"ok\":true}\n".to_vec();
+        assert_eq!(&line_frame(true, small.clone()).await[..], &small[..]);
+        // Past what the phone inflates, the line goes as it is (it deflates well, so only the bound keeps it).
+        let mut huge = vec![b'a'; MAX_LINE_BYTES];
+        huge.push(b'\n');
+        assert_eq!(line_frame(true, huge.clone()).await.len(), huge.len());
     }
 
     #[test]

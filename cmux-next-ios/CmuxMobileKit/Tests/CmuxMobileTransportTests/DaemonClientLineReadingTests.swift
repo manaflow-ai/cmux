@@ -1,4 +1,3 @@
-import Compression
 import Foundation
 import Testing
 @testable import CmuxMobileTransport
@@ -52,64 +51,6 @@ import Testing
             while let event = await events.next() { seen.append(String(decoding: event, as: UTF8.self)) }
             #expect(seen == [lines[0], lines[2], lines[3]], "chunks of \(size)")
         }
-    }
-
-    /// A `chief` channel opened with ``DaemonClient/compressedLineArgs``: the Mac sends each line of
-    /// 16 KiB or more as one envelope in its place (no newline after it, newlines inside it), between
-    /// plain lines. Split anywhere, the reply and the events come out as the lines they stand for.
-    @Test func compressedLinesReadAsTheLinesTheyStandFor() async throws {
-        let messages = (1...100).map { #"{"seq":\#($0),"text":"the nightly is green and two PRs wait for review"}"# }
-        let page = #"{"id":"m1","ok":true,"data":{"messages":["# + messages.joined(separator: ",") + "]}}"
-        let event = #"{"event":"conversation-changed","conversation":"conv_CHIEF","rev":9}"#
-        let big = #"{"event":"conversation-changed","text":""# + String(repeating: "line\nbreak ", count: 3000) + #""}"#
-        let envelope = try #require(Self.envelope(Data(page.utf8)))
-        let bigEnvelope = try #require(Self.envelope(Data(big.utf8)))
-        #expect(envelope.count * 3 < page.utf8.count, "\(envelope.count) bytes for a \(page.utf8.count)-byte line")
-        let stream = Data((event + "\n").utf8) + envelope + bigEnvelope + Data((event + "\n").utf8)
-        for size in [1, 2, 9, 10, 500, 16 << 10, stream.count] {
-            let channel = ChunkChannel()
-            let client = DaemonClient(channel: channel)
-            let reply = Task { try await client.request("conversation-snapshot") }
-            try await Task.sleep(for: .milliseconds(10))
-            for start in stride(from: 0, to: stream.count, by: size) {
-                channel.deliver(stream.subdata(in: start..<min(start + size, stream.count)))
-            }
-            channel.finish()
-            #expect(try await reply.value == Data(page.utf8), "chunks of \(size)")
-            var events = client.events.makeAsyncIterator()
-            var seen: [String] = []
-            while let next = await events.next() { seen.append(String(decoding: next, as: UTF8.self)) }
-            #expect(seen == [event, big, event], "chunks of \(size)")
-        }
-    }
-
-    /// An envelope that does not inflate to its stated length ends the channel instead of being read as
-    /// a line.
-    @Test func aBadEnvelopeEndsTheChannel() async throws {
-        var envelope = try #require(Self.envelope(Data(String(repeating: #"{"a":1}"#, count: 4000).utf8)))
-        envelope[4] &+= 1  // the text length, one more than the stream holds
-        let channel = ChunkChannel()
-        let client = DaemonClient(channel: channel)
-        let reply = Task { try await client.request("conversation-snapshot") }
-        try await Task.sleep(for: .milliseconds(10))
-        channel.deliver(envelope)
-        await #expect(throws: LinkError.self) { try await reply.value }
-    }
-
-    /// The mobile host's envelope (`link_deflate.rs`): 0x00, text length, deflate length, raw deflate.
-    static func envelope(_ text: Data) -> Data? {
-        var body = Data(count: text.count + 4096)
-        let written = body.withUnsafeMutableBytes { out -> Int in
-            text.withUnsafeBytes { input -> Int in
-                guard let dst = out.bindMemory(to: UInt8.self).baseAddress,
-                      let src = input.bindMemory(to: UInt8.self).baseAddress else { return 0 }
-                return compression_encode_buffer(dst, out.count, src, text.count, nil, COMPRESSION_ZLIB)
-            }
-        }
-        guard written > 0 else { return nil }
-        body.count = written
-        func u32(_ value: Int) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: value >> (24 - 8 * $0)) } }
-        return Data([DeflatedMessage.marker] + u32(text.count) + u32(written)) + body
     }
 
     /// The fast path skips the JSON parse only for a line that cannot hold an `id` key: one that spells

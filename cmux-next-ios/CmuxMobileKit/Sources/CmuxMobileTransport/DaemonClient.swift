@@ -36,10 +36,15 @@ public actor DaemonClient {
     /// The open args of a line channel (`chief`) whose large lines may come compressed: each line of
     /// 16 KiB or more from a host that can arrives as one ``DeflatedMessage`` envelope in its place,
     /// with no newline after it (cmux-mobile-host `link_deflate.rs`). An older host ignores them and
-    /// sends lines. Chief history pages are JSON that deflates about 4.5x (a 100-message page of a
-    /// long Chief: 69 KB to 18 KB; its whole history 8.2 MB to 2 MB).
+    /// sends lines. Read that channel with a client made with `compressedLines: true`. Chief history
+    /// pages are JSON that deflates about 4.5x (a 100-message page of a long Chief: 69 KB to 18 KB).
+    #if canImport(Compression)
     public static let compressedLineArgs = ["compression": "deflate"]
-    /// The longest line an envelope may inflate to: a 500-message page is under 1 MB.
+    #else
+    public static let compressedLineArgs: [String: String] = [:]  // no inflater here: the host sends lines
+    #endif
+    /// The longest line an envelope may inflate to (hostd's `MAX_LINE_BYTES` sends longer lines as
+    /// they are): a 500-message page is under 1 MB.
     static let maxEnvelopeText = 32 << 20
 
     /// The `LinkError` code of a request whose deadline passed.
@@ -58,8 +63,14 @@ public actor DaemonClient {
     private var sequence: UInt64 = 0
     public var receivedPosition: UInt64 { sequence }
 
-    public init(channel: any LinkChannel, orderedEvents: Bool = false, eventCapacity: Int = Int.max) {
+    /// Whether a line starting with 0x00 is an envelope: only on a channel opened with
+    /// ``compressedLineArgs``, so no line of another channel is ever read as one.
+    private let readsCompressedLines: Bool
+
+    /// `compressedLines`: the channel was opened with ``compressedLineArgs``.
+    public init(channel: any LinkChannel, orderedEvents: Bool = false, eventCapacity: Int = Int.max, compressedLines: Bool = false) {
         self.channel = channel
+        readsCompressedLines = compressedLines
         let eventBuffer = BoundedDaemonEventBuffer(capacity: eventCapacity, initiallyClosed: orderedEvents)
         self.eventBuffer = eventBuffer
         self.events = DaemonEventStream(buffer: eventBuffer)
@@ -343,7 +354,8 @@ public actor DaemonClient {
                 while true {
                     // A line's first byte 0x00 (never JSON's) starts a compressed line: its header says
                     // where it ends, and its bytes may hold newlines, so it is read before any search.
-                    if lineStart < buffer.count, buffer[buffer.startIndex + lineStart] == DeflatedMessage.marker {
+                    if readsCompressedLines, lineStart < buffer.count,
+                       buffer[buffer.startIndex + lineStart] == DeflatedMessage.marker {
                         // Only its header is read until the whole envelope is in: no copy per chunk.
                         let start = buffer.startIndex + lineStart
                         guard buffer.count - lineStart >= DeflatedMessage.headerBytes else { waitsForEnvelope = true; break }
