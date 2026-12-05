@@ -307,20 +307,33 @@ final class ReviewerWalkUITests: XCTestCase {
     }
 
     /// Every label and value on screen, judged against ``forbidden``. Developer rows are DEBUG only.
+    /// A finding names the element that carries the copy (its type, frame and identifier, from the tree's line), and the
+    /// screen's whole tree is attached: copy can sit in the tree off screen, behind a pushed page.
     @MainActor private func scanCopy(_ app: XCUIApplication, screen: String) {
         let text = app.debugDescription
         let regex = try! NSRegularExpression(pattern: #"(?:label|value): '([^']*)'"#)
-        let range = NSRange(text.startIndex..., in: text)
         var seen = Set<String>()
-        for match in regex.matches(in: text, range: range) {
-            guard let r = Range(match.range(at: 1), in: text) else { continue }
-            let label = String(text[r])
-            guard !label.isEmpty, seen.insert(label).inserted else { continue }
-            let lower = label.lowercased()
-            if lower.contains("developer") || lower.contains("dev switch") || lower.contains("mock") { continue }
-            for (rule, pattern) in Self.forbidden where lower.range(of: pattern, options: .regularExpression) != nil {
-                finding("\(screen): [\(rule)] \"\(label.prefix(120))\"")
+        var found = false
+        for line in text.split(separator: "\n").map(String.init) {
+            let range = NSRange(line.startIndex..., in: line)
+            for match in regex.matches(in: line, range: range) {
+                guard let r = Range(match.range(at: 1), in: line) else { continue }
+                let label = String(line[r])
+                guard !label.isEmpty, seen.insert(label).inserted else { continue }
+                let lower = label.lowercased()
+                if lower.contains("developer") || lower.contains("dev switch") || lower.contains("mock") { continue }
+                for (rule, pattern) in Self.forbidden where lower.range(of: pattern, options: .regularExpression) != nil {
+                    let element = line.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: #" <AX element.*$"#, with: "", options: .regularExpression)
+                    finding("\(screen): [\(rule)] \"\(label.prefix(120))\" in \(element.prefix(200))")
+                    found = true
+                }
             }
+        }
+        if found {
+            let tree = XCTAttachment(string: text)
+            tree.name = "walk-tree-\(screen.replacingOccurrences(of: " ", with: "-"))"
+            tree.lifetime = .keepAlways
+            add(tree)
         }
     }
 
