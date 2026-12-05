@@ -2952,32 +2952,14 @@ jobs:
     permissions:
       contents: read
     # Why: note-191
-    timeout-minutes: ${{ 50 }}
+    timeout-minutes: 50
     outputs:
       verdict: ${{ steps.client.outputs.verdict }}
     steps:
-      - if: ${{ false }}
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            .github/actions/fleet-client
-            scripts/ci/fleet_client_fetch.py
-            scripts/ci/cmux-next-steps/fast-tier-fleet-mac-submit.sh
-            scripts/ci/reset-stale-submodules.sh
-          persist-credentials: false
-      - if: ${{ false }}
-        run: scripts/ci/reset-stale-submodules.sh
-      - if: ${{ false }}
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/fleet-client
-        with:
-          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: Run the fast tier's Swift suites on the build fleet
         id: client
         env:
-          # A Linux waiter holds no Mac, so it waits out a full fleet queue instead of handing the suites to one.
-          QUEUE_WAIT: ${{ 1200 }}
+          QUEUE_WAIT: 1200
           # Why: note-192
           REF: ${{ github.sha }}
           # Why: note-193
