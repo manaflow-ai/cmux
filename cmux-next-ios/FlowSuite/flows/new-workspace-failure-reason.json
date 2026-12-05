@@ -10,8 +10,7 @@
     "CmuxMobileModelTests/WorkspaceCreatorTests"
   ],
   "ui": [
-    "NewWorkspaceFailureReasonUITests",
-    "NewWorkspaceDefaultAgentUITests"
+    "NewWorkspaceFailureReasonUITests"
   ],
   "scripts": [
     "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host --lib -- creation_log side_completion"
