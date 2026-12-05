@@ -277,8 +277,8 @@ extension CloudFrontedChats {
     private static func placeBrowser(in source: PaneController, besideChat: Bool, split: SplitDirection?, focusing: FocusState.Target, services: AppServices, make: @escaping LinkOpener.Make) -> Bool {
         if besideChat { return services.linkOpener.open(from: source, besideChat: true, kind: .browser, opening: .tool, focusing: focusing, make) }
         guard let split else { return make(source, nil) }
-        let handle = source.pane.handle, daemon = source.daemon, edge: PaneEdge = split == .right ? .right : .bottom
-        // task-owner: one split move for the newly opened browser tab; ends when the daemon answers.
-        return make(source) { [weak source] surface in Task { [weak source] in guard let conn = daemon.connection else { return }; _ = try? await conn.moveTabToSplit(surface, pane: handle, edge: edge, keepFocus: false); source?.workspace?.expectFocus(on: surface, target: focusing, generation: nil) } }
+        let target = source.daemon.store.daemonTargetReadNow(source.pane.handle), daemon = source.daemon, edge: PaneEdge = split == .right ? .right : .bottom
+        // task-owner: one split move for the newly opened browser tab; ends when the daemon answers (its pane read at the press, #74465).
+        return make(source) { [weak source] surface in Task { [weak source] in guard let conn = daemon.connection, let pane = try? await target() else { return }; _ = try? await conn.moveTabToSplit(surface, pane: pane, edge: edge, keepFocus: false); source?.workspace?.expectFocus(on: surface, target: focusing, generation: nil) } }
     }
 }
