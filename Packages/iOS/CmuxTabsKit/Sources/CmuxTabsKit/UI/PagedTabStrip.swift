@@ -274,6 +274,12 @@ struct PagedTabStrip: View {
         .highPriorityGesture(drag, isEnabled: !holdOpens)
         // A tap that is neither is the chip's (`chipTap`), beside those, never behind them.
         .simultaneousGesture(chipTap)
+        #if DEBUG
+        // A recording's scripted tap on the active chip (`TabsKitDemo.tabMenu`).
+        .onReceive(NotificationCenter.default.publisher(for: TabsKitDemo.tabMenu)) { note in
+            if note.userInfo?[TabsKitDemo.openKey] as? Bool != false { onActiveTap(activeCapsule) }
+        }
+        #endif
         .onChange(of: scrubLive) { _, live in
             guard !live, let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
             DispatchQueue.main.async {

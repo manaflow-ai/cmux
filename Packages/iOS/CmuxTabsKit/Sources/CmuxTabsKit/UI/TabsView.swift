@@ -321,6 +321,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     // A turned or resized screen moved the chip: the drawer closes where it stands.
                     .onChange(of: size) { _, _ in endDrawer() }
                     .onChange(of: activeID) { _, _ in endDrawer() }
+                    #if DEBUG
+                    // A recording's scripted close (`TabsKitDemo.tabMenu`).
+                    .onReceive(NotificationCenter.default.publisher(for: TabsKitDemo.tabMenu)) { note in
+                        if note.userInfo?[TabsKitDemo.openKey] as? Bool == false { closeDrawer() }
+                    }
+                    #endif
             }
 
             if let notice = source.notice {
