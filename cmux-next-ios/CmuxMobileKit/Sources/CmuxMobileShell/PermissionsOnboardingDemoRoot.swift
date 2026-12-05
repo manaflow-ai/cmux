@@ -52,9 +52,7 @@ public struct PermissionsOnboardingDemoRoot: View {
             set: { _ in }
         )) {
             Button("Don't Allow", role: .cancel) { fixture.system.answer(false) }
-                .accessibilityIdentifier("permissions.demo.alert.dont-allow")
             Button("Allow") { fixture.system.answer(true) }
-                .accessibilityIdentifier("permissions.demo.alert.allow")
         } message: {
             Text(fixture.system.alertMessage)
         }
@@ -72,6 +70,10 @@ final class PermissionsDemoSystem {
     private(set) var asked: [OnboardingPermission] = []
     /// The permission whose stand-in alert is up.
     private(set) var alert: OnboardingPermission?
+    /// The last alert shown: its words stay while it animates out.
+    private var shown: OnboardingPermission?
+    /// When the last alert was answered: the next waits for it to leave, as iOS shows one alert at a time.
+    @ObservationIgnored private var answeredAt: Date?
     /// Answers each alert by itself after a moment (nil: a tap answers).
     let autoAnswer: Bool?
     @ObservationIgnored private var waiting: CheckedContinuation<Bool, Never>?
@@ -93,14 +95,14 @@ final class PermissionsDemoSystem {
 
     /// iOS's words for each alert (the local network's message is the app's NSLocalNetworkUsageDescription).
     var alertTitle: String {
-        switch alert {
+        switch alert ?? shown {
         case .localNetwork: "“cmux” would like to find and connect to devices on your local network."
         default: "“cmux” Would Like to Send You Notifications"
         }
     }
 
     var alertMessage: String {
-        switch alert {
+        switch alert ?? shown {
         case .localNetwork: "Connect directly to your Mac on this network for a faster, private link."
         default: "Notifications may include alerts, sounds, and icon badges. These can be configured in Settings."
         }
@@ -109,7 +111,11 @@ final class PermissionsDemoSystem {
     private func request(_ permission: OnboardingPermission) async -> PermissionAnswer {
         // No Wi-Fi: the prototype probe has nowhere to send, so iOS shows nothing.
         if permission == .localNetwork, localNetwork == .unavailable { return .unavailable }
+        if let answeredAt, Date().timeIntervalSince(answeredAt) < 0.8 {
+            try? await Task.sleep(for: .seconds(0.8 - Date().timeIntervalSince(answeredAt)))
+        }
         asked.append(permission)
+        shown = permission
         alert = permission
         if let autoAnswer {
             // Pacing for an unattended clip: the alert stays long enough to read, then answers as a tap would.
@@ -129,6 +135,7 @@ final class PermissionsDemoSystem {
         guard let waiting else { return }
         self.waiting = nil
         alert = nil
+        answeredAt = Date()
         waiting.resume(returning: allow)
     }
 }
@@ -226,7 +233,7 @@ private struct PermissionsOnboardingDemoResult: View {
                 row("Local network", fixture.system.localNetwork.rawValue, id: "permissions.demo.local-network",
                     raw: fixture.system.localNetwork.rawValue)
                 let asked = fixture.system.asked.map(\.rawValue).joined(separator: ",")
-                row("iOS alerts shown", asked.isEmpty ? "None" : asked, id: "permissions.demo.asked", raw: asked)
+                row("iOS alerts shown", asked.isEmpty ? "None" : asked, id: "permissions.demo.asked", raw: asked.isEmpty ? "none" : asked)
             } header: {
                 Text(verbatim: applied.wrote ? "The page wrote" : "Skipped: nothing written")
             }

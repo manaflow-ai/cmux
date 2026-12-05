@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 import Network
+import UIKit
 
 /// PROTOTYPE (T14, setup's permissions page behind `devswitch.onboarding.permissions`): shows iOS's Local Network
 /// alert on purpose, from a switch, instead of the moment the Rust link first dials a Mac's LAN address.
@@ -48,7 +49,13 @@ public enum LocalNetworkPrompt {
     /// Sends the probe and waits for iOS's answer, at most `wait` (the alert stays up until the person answers).
     public static func ask(defaults: UserDefaults = .standard, wait: Duration = .seconds(30)) async -> Outcome {
         guard let target = probeTarget() else { return .unavailable }
-        let outcome = await Probe(host: target).run(wait: wait)
+        let probe = Probe(host: target)
+        // iOS's alert makes the app inactive; back to active, the person answered: a denial need not wait out
+        // the whole bound.
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in probe.answered() }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let outcome = await probe.run(wait: wait)
         defaults.set(outcome.rawValue, forKey: outcomeKey)
         return outcome
     }
@@ -124,6 +131,14 @@ public enum LocalNetworkPrompt {
                 queue.asyncAfter(deadline: .now() + seconds) { [self] in
                     finish(.notAllowed)
                 }
+            }
+        }
+
+        /// The app is active again after iOS's alert: an Allow lets the next send through within a second; still
+        /// refused two seconds on, the answer was Don't Allow.
+        func answered() {
+            queue.asyncAfter(deadline: .now() + 2) { [self] in
+                if lock.withLock({ denied }) { finish(.notAllowed) }
             }
         }
 

@@ -14,6 +14,18 @@ final class PermissionsOnboardingUITests: UIStateCaptureCase {
     private static let axText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
     private static let largeText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
 
+    /// Each test's wall-clock start and end in the console, so the run's one screen recording (`video`) can be
+    /// cut into a clip per flow.
+    override func setUp() {
+        super.setUp()
+        print("PERMFLOW start \(name) \(Date().timeIntervalSince1970)")
+    }
+
+    override func tearDown() {
+        print("PERMFLOW end \(name) \(Date().timeIntervalSince1970)")
+        super.tearDown()
+    }
+
     private static func demo(_ variant: String, _ extra: [String] = []) -> [String] {
         ["-cmux-mobile-permissions-onboarding", variant] + extra
     }
@@ -79,7 +91,9 @@ final class PermissionsOnboardingUITests: UIStateCaptureCase {
         let app = launch("minimal")
         defer { app.terminate() }
         XCTAssertTrue(app.switches["permissions.toggle.macFolders"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.switches.count, 1, "one optional switch")
+        for other in ["notifications", "localNetwork", "macSignIns"] {
+            XCTAssertFalse(C.any(app, "permissions.toggle.\(other)").exists, "one optional switch: no \(other)")
+        }
         XCTAssertTrue(app.buttons["permissions.continue"].exists)
         XCTAssertTrue(app.buttons["permissions.minimal.skip"].exists)
     }
@@ -101,7 +115,7 @@ final class PermissionsOnboardingUITests: UIStateCaptureCase {
         XCTAssertEqual(value(app, "permissions.demo.folders"), "allowsAllMacs=true")
         XCTAssertEqual(value(app, "permissions.demo.signin.demo-permissions-mbp"), "ask")
         XCTAssertEqual(value(app, "permissions.demo.signin.demo-permissions-studio"), "ask")
-        XCTAssertEqual(value(app, "permissions.demo.asked"), "", "no iOS alert")
+        XCTAssertEqual(value(app, "permissions.demo.asked"), "none", "no iOS alert")
         beat()
         attachShot(group: "flow", id: "checklist-after-continue", look: .light, miss: nil)
     }
@@ -168,7 +182,7 @@ final class PermissionsOnboardingUITests: UIStateCaptureCase {
         app.buttons["permissions.cards.skip"].tap()
         XCTAssertTrue(C.any(app, "permissions.demo.result").waitForExistence(timeout: 10))
         XCTAssertEqual(value(app, "permissions.demo.folders"), "allowsAllMacs=false")
-        XCTAssertEqual(value(app, "permissions.demo.asked"), "")
+        XCTAssertEqual(value(app, "permissions.demo.asked"), "none")
     }
 
     /// Recommended: a disclosure shows its details; Use Recommended turns on folders and asks iOS twice (Allow,
@@ -215,7 +229,7 @@ final class PermissionsOnboardingUITests: UIStateCaptureCase {
         XCTAssertEqual(value(app, "permissions.demo.signin.demo-permissions-mbp"), "always")
         XCTAssertEqual(value(app, "permissions.demo.signin.demo-permissions-studio"), "always")
         XCTAssertEqual(value(app, "permissions.demo.folders"), "allowsAllMacs=false")
-        XCTAssertEqual(value(app, "permissions.demo.asked"), "")
+        XCTAssertEqual(value(app, "permissions.demo.asked"), "none")
     }
 
     /// Minimal: Skip writes nothing even with the switch on; Continue writes it (Start Over between).
