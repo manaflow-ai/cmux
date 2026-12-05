@@ -484,7 +484,7 @@ public struct WorkspacesList: View {
             .overlay {
                 // Loading with no Mac line yet: the page's one skeleton (`content`) covers the list.
                 if !inbox.isLoading, inbox.isEmpty {
-                    emptyState
+                    emptyState(inbox)
                 }
             }
             .cmuxMobilePullDownSearch(text: $query)
@@ -616,8 +616,8 @@ public struct WorkspacesList: View {
     }
 
     /// Sections and items for the collection, in the SwiftUI list's order:
-    /// the asleep note, Needs You, Pinned, Recent (with its group headers),
-    /// each Mac's fold, then the placeholders.
+    /// the asleep note (over kept rows only: with none, the page's empty state says it),
+    /// Needs You, Pinned, Recent (with its group headers), each Mac's fold, then the placeholders.
     private func buildListModel(_ inbox: WorkspaceInbox, _ input: ListModelInput) -> WorkspacesListModel {
         let names = input.names
         let rights = input.rights
@@ -635,7 +635,7 @@ public struct WorkspacesList: View {
                 return (WorkspacesListModel.rowID(ws.id), .row(rowModel(ws, inbox, names, rights: mac, pending: pending, tracks: tracks)))
             }
         }
-        if inbox.allAsleep && !input.searching { add("asleep", [("asleep", .asleep)]) }
+        if inbox.asleepNote == .overRows { add("asleep", [("asleep", .asleep)]) }
         if !inbox.needsYou.isEmpty { add("needs", [("title.needs", .title("Needs You"))] + rows(inbox.needsYou)) }
         if !inbox.pinned.isEmpty { add("pinned", [("title.pinned", .title("Pinned"))] + rows(inbox.pinned)) }
         if !inbox.recent.isEmpty {
@@ -722,7 +722,7 @@ public struct WorkspacesList: View {
         case let .title(title):
             AnyView(SectionTitle(title: title))
         case .asleep:
-            AnyView(asleepHeader)
+            AnyView(WorkspacesAsleepNote())
         case let .group(header):
             AnyView(groupHeader(header))
         case let .folder(header):
@@ -1036,29 +1036,10 @@ public struct WorkspacesList: View {
         .accessibilityIdentifier("workspaces.fold.\(fold.mac.id)")
     }
 
-    private var asleepHeader: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "moon.zzz")
-                .font(.system(size: 28))
-                .foregroundStyle(theme.colors.label)
-                .accessibilityHidden(true)
-            // The service only knows no Mac has cmux connected (quit, restarting, no network
-            // or asleep): never claim the Mac sleeps (Aziz, 2026-11-25: "it says mac is asleep incorrect").
-            Text("Your Macs are offline")
-                .font(theme.type.emptyTitle)
-                .foregroundStyle(theme.colors.label)
-            Text("Open cmux on a Mac and make sure it's awake and online to open its workspaces.")
-                .font(theme.type.rowSubtitle)
-                .foregroundStyle(theme.colors.label2)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("workspaces.empty.asleep")
-    }
 
-    @ViewBuilder private var emptyState: some View {
+    /// The list's empty state. Every Mac offline is the inbox's call (`asleepNote`): here only
+    /// when it kept no row, so it never shows under the list's own note.
+    @ViewBuilder private func emptyState(_ inbox: WorkspaceInbox) -> some View {
         if !query.trimmingCharacters(in: .whitespaces).isEmpty {
             ContentUnavailableView.search(text: query)
         } else if let mac = scopedMac {
@@ -1072,14 +1053,19 @@ public struct WorkspacesList: View {
                 primary: { createTapStart(on: target.id) }
             )
             .accessibilityIdentifier("workspaces.empty.all")
-        } else {
+        } else if inbox.asleepNote == .emptyPage {
             EmptyState(
                 symbol: "moon.zzz",
-                // Same as the header above: the service only knows no Mac has cmux connected.
+                // Same as the note above: the service only knows no Mac has cmux connected.
                 title: "Your Macs are offline",
                 message: "Open cmux on a Mac and make sure it's awake and online to see its workspaces."
             )
             .accessibilityIdentifier("workspaces.empty.asleep")
+        } else {
+            // A Mac is online, nothing is listed and no Mac takes a new workspace from here: never
+            // "offline" for an online Mac.
+            EmptyState(symbol: "macwindow", title: "No workspaces")
+                .accessibilityIdentifier("workspaces.empty.all")
         }
     }
 
@@ -1170,6 +1156,40 @@ public struct WorkspacesList: View {
 
     func retry() async {
         await retryLoad?()
+    }
+}
+
+/// "Your Macs are offline" over the offline Macs' kept rows (`WorkspaceInbox.asleepNote`
+/// `.overRows`): the list's first item. The connection banner floats over the list's top (SPEC 7.4;
+/// the rows stay put when it comes and goes, WorkspacesBannerReaderTests), and with every Mac offline
+/// it is the moon "Offline · Retry" pill, so the note keeps the pill's band clear above its moon at
+/// every text size: the pill covered the moon (Aziz, TestFlight, 2026-12-04). The band is always
+/// kept, pill or not, so nothing moves when the pill comes or goes.
+struct WorkspacesAsleepNote: View {
+    /// The pill's band from the list's top: 8 pt above the 36 pt capsule and 8 below it, plus 12 of air.
+    @ScaledMetric(relativeTo: .footnote) private var bannerBand: CGFloat = 64
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "moon.zzz")
+                .font(.system(size: 28))
+                .foregroundStyle(theme.colors.label)
+                .accessibilityHidden(true)
+            // The service only knows no Mac has cmux connected (quit, restarting, no network
+            // or asleep): never claim the Mac sleeps (Aziz, 2026-11-25: "it says mac is asleep incorrect").
+            Text("Your Macs are offline")
+                .font(theme.type.emptyTitle)
+                .foregroundStyle(theme.colors.label)
+            Text("Open cmux on a Mac and make sure it's awake and online to open its workspaces.")
+                .font(theme.type.rowSubtitle)
+                .foregroundStyle(theme.colors.label2)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, bannerBand)
+        .padding(.bottom, 28)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("workspaces.asleep.note")
     }
 }
 
