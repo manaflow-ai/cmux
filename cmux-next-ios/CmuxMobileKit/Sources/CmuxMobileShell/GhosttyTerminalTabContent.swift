@@ -990,9 +990,6 @@ private final class SizeReleaseBackgroundTask {
     }
 }
 
-/// The host a tab's page shows now. Observed: when a placeholder host is
-/// replaced by the live one, the page on screen swaps to it (R1-0).
-@MainActor
 /// A tab's host model for its page notice, observed: set when the host is built, nil once it goes.
 @MainActor
 @Observable
@@ -1000,6 +997,9 @@ final class TerminalNoticeModel {
     var model: TerminalModel?
 }
 
+/// The host a tab's page shows now. Observed: when a placeholder host is
+/// replaced by the live one, the page on screen swaps to it (R1-0).
+@MainActor
 @Observable
 final class TerminalTabSlot {
     var host: TerminalTabHost
