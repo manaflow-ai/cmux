@@ -209,11 +209,11 @@ public final class ChiefSession {
         // has with that copy, so nothing posts twice). Another Chief (or no outbox): their text goes
         // back into Chief's composer, which the user sends again (``keepUnsent(_:)``). Only text
         // there: a photo the store never confirmed is not kept.
-        // The outbox names its own: an offline store (the link coming back) may know no sender.
-        let pending = Set(outbox?.pending ?? [])
+        // An offline store (the link coming back) knows no sender: mine are the last link's.
+        if let me = store.meID { unsentSenderID = me }
+        let me = store.meID ?? unsentSenderID
         let unsent = store.messages.filter { message in
-            message.seq == nil && !message.isScheduled
-                && (message.senderID == store.meID || message.clientMessageID.map(pending.contains) == true)
+            message.senderID == me && message.seq == nil && !message.isScheduled
                 && (message.delivery == .sending || message.delivery?.isFailed == true || message.delivery?.isWaiting == true)
         }
         let nextTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
@@ -816,6 +816,8 @@ public final class ChiefSession {
     /// Holds sends that met a dropping link until it is back (``ChiefSendOutbox``); nil where its
     /// Rust core is not linked (macOS `swift test`).
     @ObservationIgnored private(set) var outbox: ChiefSendOutbox?
+    /// The sender of my messages on the last store that knew one (``use(_:identity:)``).
+    @ObservationIgnored private var unsentSenderID: String?
 
     /// Tests: an outbox with their own clock.
     func useOutbox(_ outbox: ChiefSendOutbox?) {
