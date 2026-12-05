@@ -580,9 +580,10 @@ elif (( HAS_WORK_TREE )); then
                 bash -c 'cd "$1" && shift && "$0" -I scripts/ci/swift_build_break_lint.py --changed "$@"' \
                 "$PYTHON3_BIN" "$REPO_ROOT" "${TYPECHECK_CHANGED[@]}"
         fi
-        if command -v cmux-typecheck-changed >/dev/null 2>&1; then
+        TYPECHECK_CMD="$(command -v cmux-typecheck-changed || command -v check-typecheck-changed || true)"
+        if [[ -n "$TYPECHECK_CMD" ]]; then
             bounded "typecheck" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's cmux-next/compile checks it" refuse -- \
-                bash -c 'cd "$1" && shift && cmux-typecheck-changed "$@"' _ "$REPO_ROOT" "${TYPECHECK_CHANGED[@]}"
+                bash -c 'cd "$1" && shift && "$0" "$@"' "$TYPECHECK_CMD" "$REPO_ROOT" "${TYPECHECK_CHANGED[@]}"
         else
             echo "pre-push: typecheck skipped: no cmux-typecheck-changed on PATH; CI's cmux-next/compile judges it." >&2
         fi
