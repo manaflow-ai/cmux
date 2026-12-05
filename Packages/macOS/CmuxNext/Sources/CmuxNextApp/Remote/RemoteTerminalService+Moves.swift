@@ -34,7 +34,7 @@ extension RemoteTerminalService {
         guard tab.kind == .pty || tab.kind == .remoteTerminal else {
             return reopen(tab, in: target, closingOn: sourceConnection, on: destinationConnection, completion: completion)
         }
-        let targetHandle = target.handle
+        let landing = destination.store.daemonTargetReadNow(target.handle) // read now: a split still opening has settled once the keep answers (#74465)
         let surface = tab.surface
         let title = tab.displayTitle.isEmpty ? nil : tab.displayTitle
         if tab.kind == .remoteTerminal, let ref = tab.remote, destination.identity?.sessionID == ref.sessionID {
@@ -88,7 +88,7 @@ extension RemoteTerminalService {
             // Kept first: closing the old tab must never end it. A failed keep fails the move; the tab stays.
             let kept = try await terminalConnection?.keepTerminalIfReaping(ref.terminalID)
             if let known = kept ?? resource { self?.remember(ref, resource: known) }
-            return try await destinationConnection.newRemoteTerminalTab(ref, in: try await destination.store.daemonTarget(targetHandle), title: title).surface
+            return try await destinationConnection.newRemoteTerminalTab(ref, in: try await landing(), title: title).surface
         }
     }
 
@@ -115,7 +115,7 @@ extension RemoteTerminalService {
         guard let machineConnection = machine.connection, let homeConnection = home.connection,
               let session = machine.identity?.sessionID else { return ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) }
         let name = sessionName(of: machine)
-        let paneHandle = pane.handle
+        let target = home.store.daemonTargetReadNow(pane.handle) // read now: a split beside a Cloud chat settles before the terminal exists (#74465)
         let detached = machine.supports(DaemonCapability.detachedTerminals.rawValue)
         let existing = machine.store.workspaces.first { $0.key != nil }?.key
         services.registry.track(Task { [weak self] in
@@ -139,11 +139,11 @@ extension RemoteTerminalService {
                 }
                 let ref = RemoteTerminalRef(sessionID: session, terminalID: terminal, sessionName: name)
                 if let resource { self?.remember(ref, resource: resource) }
-                let target = try await home.store.daemonTarget(paneHandle), created = try await homeConnection.newRemoteTerminalTab(ref, in: target, title: RemoteStrings.terminalOn(name)) // a pane still opening: its daemon pane, never the stand-in (#74465)
+                let paneHandle = try await target(), created = try await homeConnection.newRemoteTerminalTab(ref, in: paneHandle, title: RemoteStrings.terminalOn(name))
                 if let tabName { try await homeConnection.renameTab(created.surface, to: tabName) }
                 // Placed by moving the new tab to a split of its pane (move-tab-to-split): no local seed shell.
                 if let direction {
-                    _ = try await homeConnection.moveTabToSplit(created.surface, pane: target, edge: direction == .right ? .right : .bottom,
+                    _ = try await homeConnection.moveTabToSplit(created.surface, pane: paneHandle, edge: direction == .right ? .right : .bottom,
                                                                 ratio: ratio, keepFocus: keepFocus)
                 }
                 createdSurface = created.surface; placed?(created.surface)
