@@ -101,6 +101,7 @@ const METER_TITLE: Record<BillingMeter["id"], string> = {
   memory: "settingsPage.billing.meter.memory",
   saved_machines: "settingsPage.billing.meter.savedMachines",
   spend_past_plan: "settingsPage.billing.meter.spendPastPlan",
+  ai_models: "settingsPage.billing.meter.aiModels",
 };
 
 function amount(unit: BillingMeter["unit"], value: number): string {
