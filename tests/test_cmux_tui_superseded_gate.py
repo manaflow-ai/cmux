@@ -57,7 +57,7 @@ NAMES = re.compile(r"\b(?:github|vars|needs)\.[\w.-]+")
 
 
 def evaluate(condition: str, values: dict) -> bool:
-    """Evaluate a job's `if:` (==, !=, &&, ||, !, parentheses, startsWith, contains, cancelled) over VALUES.
+    """Evaluate a job's `if:` (==, !=, &&, ||, !, parentheses, startsWith, contains, format, cancelled) over VALUES.
 
     A vars or needs name VALUES does not hold reads as '' (an unset repository variable, a skipped job's output)."""
     body = condition.strip()
@@ -74,6 +74,7 @@ def evaluate(condition: str, values: dict) -> bool:
     py = NAMES.sub(lambda m: f"_val[{m.group(0)!r}]", py)
     py = re.sub(r"\bstartsWith\(", "_starts(", py)
     py = re.sub(r"\bcontains\(", "_contains(", py)
+    py = re.sub(r"\bformat\(", "_format(", py)
     py = py.replace("cancelled()", "False").replace("&&", " and ").replace("||", " or ")
     py = re.sub(r"!(?!=)", " not ", py)
     scope = {
@@ -81,6 +82,10 @@ def evaluate(condition: str, values: dict) -> bool:
         "_val": {n: values.get(n, "") for n in NAMES.findall(body)},
         "_starts": lambda a, b: str(a).lower().startswith(str(b).lower()),
         "_contains": lambda a, b: str(b).lower() in str(a).lower(),
+        # format('{0}', vars.NAME) is how a switch reads unset as unset: a bare vars.NAME == '0' is true when NAME is
+        # unset on GitHub (null coerces to 0), which this evaluator's '' does not show (test_ci_ios_fast_verdict.py
+        # test_no_new_switch_reads_unset_as_zero refuses the bare form).
+        "_format": lambda fmt, *args: re.sub(r"\{(\d+)\}", lambda m: str(args[int(m.group(1))]), fmt),
     }
     # GitHub compares a number with a string as numbers: github.run_attempt != 1.
     py = re.sub(r"(_val\['github\.run_attempt'\]) (==|!=) (\d+)", r"int(\1) \2 \3", py)
