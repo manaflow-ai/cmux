@@ -59,12 +59,14 @@ extension NewTabPageAtItsFrameTests {
             })
             let size = NewTabSparePool.newTabContentSize(in: pane)
             try #require(size != pane.view.contentHost.bounds.size, "setup: the New Tab page's size is the host's: \(size)")
-            try await Self.coldKeyOverItsPicture(row, services, pane, size: size)
+            try await Self.coldKeyOverItsPicture(row, services, pane, size: size, groundUnderPicture: true)
         }
     }
 
     /// Stores a picture with clear areas at `size`, presses Cmd-T once, and checks the key's turn and 3 frames.
-    static func coldKeyOverItsPicture(_ row: String, _ services: AppServices, _ pane: PaneController, size: CGSize) async throws {
+    /// `groundUnderPicture`: the host paints no ground at the key (a chat in the tab row painted it), so the picture's own
+    /// view must paint the host's resting ground under its clear areas, else the window's backdrop shows there.
+    static func coldKeyOverItsPicture(_ row: String, _ services: AppServices, _ pane: PaneController, size: CGSize, groundUnderPicture: Bool = false) async throws {
         let tabs = services.agentTabs
         NewTabOpenFramesTests.useEachNewTabPage(services)
         let old = try #require(pane.view.content, "setup: the pane shows no tab before the key")
@@ -92,6 +94,12 @@ extension NewTabPageAtItsFrameTests {
             #expect(!state.oldInFront, "at \(moment) the pane's body shows the tab before the new one: \(state.words)")
             #expect(state.newTabInFront, "at \(moment) the pane's body shows neither the New Tab page nor its picture at the page's place: \(state.words)")
             #expect(!draws(old), "at \(moment) the tab before draws under the New Tab picture's clear areas: \(state.words)")
+            if groundUnderPicture, moment == "the key's turn" {
+                let host = pane.view.contentHost, cover = host.keyCover, hostGround = host.layer?.backgroundColor
+                let ground = "host ground \(hostGround.map { "\($0)" } ?? "none"), resting ground \(host.restingGround.map { "\($0)" } ?? "none (see-through)"), picture ground \(cover?.layer?.backgroundColor.map { "\($0)" } ?? "none")"
+                print("NEWTAB-FRAME \(row) \(moment) ground: \(ground)")
+                #expect(cover != nil && (hostGround?.alpha ?? 0) == 0 && cover?.layer?.backgroundColor == host.restingGround, "at \(moment) the picture's clear areas do not show the pane's resting ground: \(ground)")
+            }
         }
     }
 
