@@ -1,0 +1,8 @@
+{
+  "envs": [["dark", "none"], ["light", "none"]],
+  "shots": [
+    { "name": "table-before-tool", "entry": "agent-pane.substantive-answer-fold", "variant": "table-before-tool", "width": 760, "height": 680, "deviceScaleFactor": 2, "arms": { "now": "" } },
+    { "name": "bullets-then-send", "entry": "agent-pane.substantive-answer-fold", "variant": "bullets-then-send", "width": 760, "height": 680, "deviceScaleFactor": 2, "arms": { "now": "" } },
+    { "name": "chat-motion-pass", "entry": "agent-pane.chat-motion-pass", "variant": "mid-turn-send", "width": 1500, "height": 900, "deviceScaleFactor": 1, "arms": { "now": "" } }
+  ]
+}
