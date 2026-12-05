@@ -47,7 +47,7 @@ package nonisolated struct FeedbackControl: Sendable {
             draft.attachments.append(attachment)
         }
         draft.email = draft.trimmedEmail
-        do {
+        do throws(FeedbackSubmissionError) {
             try await client.submit(draft, metadata: metadata)
         } catch {
             throw ControlError(code: "request_failed", message: FeedbackStrings.message(for: error))

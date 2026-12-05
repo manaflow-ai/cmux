@@ -175,7 +175,7 @@ public final class SendFeedbackView: NSView {
         let draft = self.draft, metadata = self.metadata(), client = self.client
         sending = Task { [weak self] in
             let failure: FeedbackSubmissionError?
-            do {
+            do throws(FeedbackSubmissionError) {
                 try await client.submit(draft, metadata: metadata)
                 failure = nil
             } catch {
