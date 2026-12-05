@@ -73,17 +73,17 @@ struct ChatQuoteDelivery {
     }
 
     /// The live agent chat a person sent a message to last (``WindowRules/lastPrompted(_:prompt:)``); nil when
-    /// none was. A chat tab reports no agent status, so the roster's last prompt per surface (terminals') is empty
-    /// for it: its page's last sent prompt (``AgentPaneTransport/lastPromptSentMs``) counts too.
+    /// none was. A chat tab reports no agent status, so this reads only its page's last sent prompt
+    /// (``AgentPaneTransport/lastPromptSentMs``). The roster's per-surface record is for terminals, and its surface
+    /// ids are one daemon's, so a remote chat could match a local terminal's id.
     static func lastPromptedChat(services: AppServices, in only: [WorkspaceModel]? = nil) -> (tab: TabModel, view: AgentPaneView)? {
         let tabs = services.agentTabs
-        let prompts = services.daemon.store.agents.lastPromptBySurface
         let chats = (only ?? services.daemon.store.workspaces).flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).compactMap { tab -> (tab: TabModel, view: AgentPaneView)? in
             guard !tabs.isNewTabPage(tab.id), let view = tabs.existingView(tab.id), view.model.hasHandshake else { return nil }
             return (tab, view)
         }
         return WindowRules().lastPrompted(chats, prompt: { chat in
-            [prompts[chat.tab.surface], chat.view.model.transport.lastPromptSentMs].compactMap(\.self).max()
+            chat.view.model.transport.lastPromptSentMs
         })
     }
 
