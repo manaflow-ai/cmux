@@ -304,7 +304,7 @@ fn reads_of_one_acpmux_share_one_connection() {
         });
     }
     let socket = Some(path.as_path());
-    let waited = super::acp::wait_turn("chat", std::time::Duration::from_secs(5), socket).unwrap();
+    let waited = super::acp::wait_turn("chat", Duration::from_secs(5), socket).unwrap();
     assert_eq!(waited["timedOut"], false);
     super::acp::events_before("chat", u64::MAX, 1000, socket).unwrap();
     super::acp::events("chat", 0, 100, socket).unwrap();
