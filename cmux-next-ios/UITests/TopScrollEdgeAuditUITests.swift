@@ -115,8 +115,11 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
                 if source.waitForExistence(timeout: 5) {
                     source.tap()
                     pause(2)
-                    // A short file: 40 pt drags, so all three places are before its end.
-                    record(app, a, "file-source", towardTop: false, firstDrag: 40)
+                    // A short file (under 300 pt to scroll): to its end, then 40 pt drags back toward
+                    // its top, so the three places differ and the text stays under the bar.
+                    drag(app, by: -app.frame.height * 0.45)
+                    pause(1)
+                    record(app, a, "file-source", towardTop: true, firstDrag: 40)
                 } else {
                     XCTFail("\(a): the preview's Source\n\(app.debugDescription)")
                 }
@@ -135,8 +138,15 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
     private func record(_ app: XCUIApplication, _ a: String, _ screen: String, towardTop: Bool, expectsEdge: Bool = true,
                         coversBar: Bool = true, firstDrag: CGFloat? = nil, dragAt: CGFloat = 0.55) {
         let name = "\(a)-\(screen)"
-        save(app, "\(name)-0-open")
-        let sign: CGFloat = towardTop ? 1 : -1
+        let (_, opened) = save(app, "\(name)-0-open")
+        // Toward the side with room: a chat that opened short of its end (its history still coming)
+        // has none above it.
+        var up = towardTop
+        if let room = EdgeProfile.room(report: opened) {
+            if up, room.above < 300, room.below > room.above { up = false }
+            if !up, room.below < 300, room.above > room.below { up = true }
+        }
+        let sign: CGFloat = up ? 1 : -1
         var pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)] = []
         var reports: [String] = []
         for k in 1...3 {
@@ -367,6 +377,20 @@ struct EdgeProfile {
     /// The bottom of the top edge effect view showing over the bar, from the edge probe's report
     /// (`effect;UIKit.ScrollEdgeEffectView;X,Y,W,H;alpha=A;...`): on screen (starting near x 0, not
     /// a page beside it), most of the screen wide, starting at or above the bar's top, alpha over 0.5.
+    /// How far the screen's first scroll view can move toward its top (`above`) and its end
+    /// (`below`), in points, from the edge probe's `scroll 0;...;y=;top=;h=;bottom=` line.
+    static func room(report: String) -> (above: Double, below: Double)? {
+        guard let line = report.split(separator: "\n").first(where: { $0.hasPrefix("scroll 0;") }) else { return nil }
+        let fields = line.split(separator: ";")
+        func value(_ key: String) -> Double? {
+            fields.first { $0.hasPrefix("\(key)=") }.flatMap { Double($0.dropFirst(key.count + 1)) }
+        }
+        let frame = fields.count > 2 ? fields[2].split(separator: ",").compactMap { Double($0) } : []
+        guard let y = value("y"), let top = value("top"), let height = value("h"), frame.count == 4 else { return nil }
+        let bottom = value("bottom") ?? 0
+        return (y + top, max(0, height + bottom - frame[3] - y))
+    }
+
     /// The most of the content that may show under the top bar's lower 24 pt.
     static let footLimit = 0.6
 
