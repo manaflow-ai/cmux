@@ -46,12 +46,12 @@ public final class HomeGroupInfoModel {
 
     /// The contacts the search shows.
     var shownAddable: [HomeContact] {
-        let query = search.trimmingCharacters(in: .whitespaces)
-        return query.isEmpty ? addable : addable.filter { $0.name.localizedStandardContains(query) }
+        let shown = Set(sheetView.shownAddable.map(\.id))
+        return addable.filter { shown.contains($0.id.rawValue) }
     }
 
     var canRename: Bool {
-        !isRunning && nameDraft.trimmingCharacters(in: .whitespacesAndNewlines) != info.title
+        sheetView.canRename
     }
 
     func toggle(_ id: ParticipantID) {
@@ -123,4 +123,38 @@ public final class HomeGroupInfoModel {
         status = outcome.message
         if case .notReachable = outcome { offersInvite = true } else { offersInvite = false }
     }
+}
+
+// MARK: Rust
+
+extension HomeGroupInfoModel {
+    // What the sheet shows of its drafts is `inbox.group_sheet_view` (Rust): the addable people the
+    // search keeps, and whether Rename is on.
+    private var sheetView: SheetView {
+        let sheet = SheetRequest.Sheet(title: info.title, addable: addable.map(HomeComposeRules.Contact.init), nameDraft: nameDraft,
+                                       search: search, running: isRunning ? "rename" : nil)
+        return HomeInboxRules().call("group_sheet_view", SheetRequest(sheet: sheet),
+                                     fallback: SheetView(shownAddable: addable.map { ShownContact(id: $0.id.rawValue) }, canRename: false))
+    }
+}
+
+private struct SheetRequest: Encodable {
+    struct Sheet: Encodable {
+        var title: String
+        var addable: [HomeComposeRules.Contact]
+        var nameDraft: String
+        var search: String
+        var running: String?
+    }
+
+    var sheet: Sheet
+}
+
+private struct ShownContact: Decodable {
+    var id: String
+}
+
+private struct SheetView: Decodable {
+    var shownAddable: [ShownContact]
+    var canRename: Bool
 }
