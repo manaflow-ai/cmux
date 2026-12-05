@@ -215,7 +215,7 @@ struct ReopenCoordinatorTests {
         coordinator.beginCloseSizing(machineID: "local")
         coordinator.beginCloseSizing(machineID: "local")
         var order: [String] = []
-        let (entered, markEntered) = AsyncStream<Void>.makeStream()
+        let (entered, markEntered) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let waiter = Task { @MainActor in
             markEntered.yield(())
             markEntered.finish()
@@ -230,6 +230,42 @@ struct ReopenCoordinatorTests {
         coordinator.endCloseSizing(machineID: "local")
         await waiter.value
         #expect(order == ["reopen-remote", "sizing-1-done", "reopen-local"])
+    }
+
+    @Test func cancellingCloseSizingWaitUnblocksLaneWithoutWedging() async throws {
+        let coordinator = ReopenCoordinator()
+        coordinator.beginCloseSizing(machineID: "local")
+        let (entered, markEntered) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let first = Task { @MainActor in
+            try await coordinator.runOnReopenLane(machineID: "local") {
+                markEntered.yield(())
+                markEntered.finish()
+                await coordinator.waitForPendingCloseSizing(machineID: "local")
+                try Task.checkCancellation()
+                return "first"
+            }
+        }
+        for await _ in entered { break }
+        await Task.yield()
+        first.cancel()
+        do {
+            _ = try await first.value
+            Issue.record("expected cancelled reopen waiter to throw CancellationError")
+        } catch is CancellationError {}
+
+        // Reopen lane must still advance for subsequent reopens after cancellation.
+        let second = try await coordinator.runOnReopenLane(machineID: "local") { "second" }
+        #expect(second == "second")
+        // Settling the original close-sizing later must not double-resume.
+        coordinator.endCloseSizing(machineID: "local")
+        #expect(!coordinator.isReopeningTabs(machineID: "local"))
+        coordinator.beginTabReopen(machineID: "local")
+        coordinator.beginTabReopen(machineID: "local")
+        #expect(coordinator.isReopeningTabs(machineID: "local"))
+        coordinator.endTabReopen(machineID: "local")
+        #expect(coordinator.isReopeningTabs(machineID: "local"))
+        coordinator.endTabReopen(machineID: "local")
+        #expect(!coordinator.isReopeningTabs(machineID: "local"))
     }
 }
 

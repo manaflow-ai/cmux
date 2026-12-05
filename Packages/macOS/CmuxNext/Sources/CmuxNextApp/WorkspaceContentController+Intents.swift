@@ -15,8 +15,7 @@ extension WorkspaceContentController {
             if isParked, state.isOnScreenBeside(workspace.id) { services.windows.show(workspaceID: workspace.id, in: state) }
             focus.send(.focusPane(pane.rawValue, source: .intent))
         case .setSplitRatio, .setColumnWidth, .setLayoutSizes:
-            // A gesture's ended sizes. One value goes as its own command; more go as one commit on a daemon with
-            // `layout-sizes-batch-v1`, else as each value's own command, in order (`LayoutSizeCommands`).
+            // A gesture's ended sizes: one command, or one `set-layout-sizes` batch when supported.
             guard let sizes = intent.sizes else { return }
             if handles.sizeValues(sizes.values) == nil { applyLayoutIfChanged() }
             guard let wire = handles.gestureSizeValues(sizes.values, noticeOn: daemon) else { return layoutModel.rejectTransaction(sizes.transaction) }
@@ -28,8 +27,7 @@ extension WorkspaceContentController {
             guard daemon.supports(DaemonCapability.dockColumns.rawValue), let handle = handles.panes[anyPane] else {
                 return layoutModel.rejectTransaction(transaction)
             }
-            // A top or bottom dock needs edge-docks-v1; a daemon without it
-            // would refuse the edge, so the intent rolls back here.
+            // A top or bottom dock needs edge-docks-v1; roll back otherwise.
             if dock?.edge.isBand == true, !daemon.supports(DaemonCapability.edgeDocks.rawValue) {
                 return layoutModel.rejectTransaction(transaction)
             }
@@ -200,9 +198,11 @@ extension WorkspaceContentController {
         }
     }
 
-    /// Sends a gesture's one command; its result settles or rolls back the layout's override.
     private func sendGesture(_ transaction: LayoutTransactionID, label: String, closeSizing: Bool = false, _ body: @escaping DaemonCommandBody) {
         let coordinator = closeSizing ? services.machines.reopenCoordinator : nil
+        if coordinator?.isReopeningTabs(machineID: daemon.machineID) == true {
+            gestureTransactions.answered(transaction); return layoutModel.rejectTransaction(transaction)
+        }
         coordinator?.beginCloseSizing(machineID: daemon.machineID)
         Task { [weak self, daemon, layoutModel] in
             defer { coordinator?.endCloseSizing(machineID: daemon.machineID) }

@@ -42,9 +42,7 @@ enum DaemonClosedHistory {
         return install + "/" + windowID
     }
 
-    /// The facts of who owns `entry` for Cmd-Shift-T (decision 1, reopen-closed.md 4): the window
-    /// record a close left names one of this app's windows (on this Mac's daemon), as the registry
-    /// knows it; else the window that lists its workspace. `installs`: this install's ids, read once.
+    /// Owner facts for Cmd-Shift-T window scoping (reopen-closed.md 4).
     private static func ownerFacts(_ entry: Entry, installs: [String], in services: AppServices) -> WindowRules.OwnerFacts {
         let registry = services.windows.registry.value
         let recorded = entry.daemon.isLocal ? entry.item.window.flatMap { CloudInstallIDs.windowID($0, installs: installs) } : nil
@@ -54,9 +52,7 @@ enum DaemonClosedHistory {
                                       workspaceWindow: workspace.flatMap { registry.owner(of: $0.id) })
     }
 
-    /// Cmd-Shift-T's item for window `window`: the newest unclaimed group of any level (tab, screen,
-    /// workspace, window) that left this window, else the newest one no live window owns (a closed
-    /// window among them); never a group of another live window (`closed::newest`).
+    /// Cmd-Shift-T's newest unclaimed group owned by `window` (or no live window).
     static func newest(for window: String?, in services: AppServices) -> Entry? {
         let all = entries(allKinds, in: services, excludingClaimed: true), installs = services.cloud.installIDs.all()
         guard !all.isEmpty else { return nil }
@@ -94,8 +90,11 @@ enum DaemonClosedHistory {
         let pane = item.paneID.flatMap { id in daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).first { $0.resourceID == id } }
         let clock = ContinuousClock(), start = clock.now
         if daemon.isLocal { services.cache.pageRequests.closedHistories.expect(item) }
-        var claimSucceeded = false
-        defer { coordinator.finishClaim(machineID: daemon.machineID, itemID: item.id, succeeded: claimSucceeded, stillPresent: daemon.store.closedItems.contains { $0.id == item.id }) }
+        var claimSucceeded = false, tabReopenActive = false
+        defer {
+            if tabReopenActive { coordinator.endTabReopen(machineID: daemon.machineID) }
+            coordinator.finishClaim(machineID: daemon.machineID, itemID: item.id, succeeded: claimSucceeded, stillPresent: daemon.store.closedItems.contains { $0.id == item.id })
+        }
         guard let connection = daemon.connection else { return ActionWorkFailure(MiscHandlerStrings.daemonOffline) }
         let reopened: StateResourceClient.ReopenedItem
         let holds = PendingWorkspaceRows.shared.reopens
@@ -103,14 +102,19 @@ enum DaemonClosedHistory {
         do {
             reopened = try await coordinator.runOnReopenLane(machineID: daemon.machineID) {
                 if item.kind == .tab, let wsID = item.workspaceID, let ws = daemon.store.workspace(resourceID: wsID) {
-                    for content in services.windows.controllers.compactMap(\.content) where content.workspace === ws {
+                    for content in services.windows.controllers.flatMap(\.mountedContents) where content.workspace === ws {
                         content.applyLayoutIfChanged(); content.layoutModel.discardLandedCloseSizes()
                     }
                 }
                 await coordinator.waitForPendingCloseSizing(machineID: daemon.machineID)
-                return try await connection.state.reopenClosed(item.id)
+                try Task.checkCancellation()
+                if item.kind == .tab { coordinator.beginTabReopen(machineID: daemon.machineID) }
+                do { return try await connection.state.reopenClosed(item.id) } catch {
+                    if item.kind == .tab { coordinator.endTabReopen(machineID: daemon.machineID) }
+                    throw error
+                }
             }
-            claimSucceeded = true
+            claimSucceeded = true; tabReopenActive = (item.kind == .tab)
             if let hold { holds.release(hold, after: { _ = await daemon.appliedThroughReply(on: connection, after: "reopen placed") }, catchingUp: { [doc = services.sidebarDoc] in doc.catchingUp }) }
             // Where a slow restore spends its time (nxdog52: the first Cmd-Z took over 2 s).
             let reply = start.duration(to: clock.now), tabs = reopened.tabIDs
@@ -179,9 +183,7 @@ enum DaemonClosedHistory {
         services.windows.releaseClosedWindow(id: windowID)
     }
 
-    /// Sends the agent-home folders of deleted closed workspaces (the
-    /// daemon moved them to `.trash-pending`, cx-gzh.9.2) to the Trash, off
-    /// the main thread. At launch and after each delete or clear.
+    /// Sends agent-home folders of deleted closed workspaces to the Trash off the main thread.
     static func emptyAgentHomeTrash() { AgentHome.emptyStandardTrashPendingInBackground() }
 
     /// Deletes `entry` for good on its daemon (History's Remove, Search
@@ -205,10 +207,7 @@ enum DaemonClosedHistory {
         })
     }
 
-    /// Clears every connected daemon's closed history: the groups closed at
-    /// or after `since`, every group for nil (Clear History). `since` is this
-    /// Mac's clock; a remote daemon with a skewed clock clears a range off by
-    /// that skew.
+    /// Clears closed history at or after `since` (nil: all) on every serving daemon.
     static func clear(since: Date?, services: AppServices) {
         let sinceMs = since.map { UInt64(max(0, $0.timeIntervalSince1970 * 1000)) }
         for entry in entries([.window], in: services) where sinceMs.map({ entry.item.closedAtMs >= $0 }) ?? true {

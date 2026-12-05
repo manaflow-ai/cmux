@@ -72,6 +72,10 @@ pub(crate) struct ReopenChainPlan {
 pub(crate) struct LiveChain {
     axis: SplitDir,
     cells: Vec<ChainCell>,
+    /// True when `top` sits beneath a perpendicular split inside an outer
+    /// same-axis ancestor or while another recorded cell lives elsewhere in
+    /// the scoped tree (so `top` is only a fraction of the recorded chain).
+    nested_under_outer_chain: bool,
 }
 
 enum AfterCell {
@@ -248,9 +252,27 @@ impl ReopenChainPlan {
         if !found {
             return None;
         }
+        let top = walk_up_axis(&path, axis)?;
+        let top_idx = path.iter().position(|n| std::ptr::eq(*n, top))?;
         let mut cells = Vec::new();
-        flatten_live_node(walk_up_axis(&path, axis)?, axis, 1.0, pane_ids, &mut cells)?;
-        Some(LiveChain { axis, cells })
+        flatten_live_node(top, axis, 1.0, pane_ids, &mut cells)?;
+        let has_axis_ancestor =
+            path.get(..top_idx).into_iter().flatten().any(|n| matches!(n, Node::Split { dir, .. } if *dir == axis));
+        let top_panes: HashSet<&str> =
+            cells.iter().flat_map(|c| c.panes.iter().map(String::as_str)).collect();
+        let other_recorded_outside = !has_axis_ancestor
+            && scoped.pane_ids_vec().into_iter().filter_map(|p| pane_ids.get(&p)).any(|pub_id| {
+                let id = pub_id.as_str();
+                !top_panes.contains(id)
+                    && self.chain.cells.iter().enumerate().any(|(i, c)| {
+                        i != self.chain.index
+                            && c.panes.iter().any(|p| {
+                                self.reopened_panes.get(p).map(String::as_str).unwrap_or(p.as_str())
+                                    == id
+                            })
+                    })
+            });
+        Some(LiveChain { axis, cells, nested_under_outer_chain: has_axis_ancestor || other_recorded_outside })
     }
 
     fn compute_ratios(
@@ -327,7 +349,13 @@ impl ReopenChainPlan {
                     .collect();
             }
         }
-        // Case B: scale live surviving cells by (1 - w_c), give reopened pane w_c.
+        // Case B: when wrapped inside a perpendicular split beneath an outer
+        // same-axis chain (or with another recorded cell elsewhere in the tree),
+        // keep parent-relative `split.ratio` instead of outer `chain.share`.
+        if before.cells.len() == 1 && before.nested_under_outer_chain {
+            return None;
+        }
+        // Otherwise scale live surviving cells by (1 - w_c), give reopened pane w_c.
         let w_c = self.chain.share;
         let scale = 1.0 - w_c;
         if !scale.is_finite() || scale <= 0.0 {

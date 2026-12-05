@@ -112,15 +112,16 @@ extension LayoutModel {
         return PaneCloseReply.call("pane_close_overlay", request)?.layout ?? layout
     }
 
-    /// Shown closes that landed (`landed` left the daemon's tree between `old` and `new`): the sizes
-    /// each screen's change leaves, against the landed sizes, join them (even ratios of each landed
-    /// pane's chain, and under fit-screen the column widths), one by one in show order.
+    /// Shown closes that landed on screens that did not simultaneously gain panes (coalesced close+reopen).
     func noteLandedCloses(from old: [LayoutScreen], to new: [LayoutScreen], landed: Set<PaneID>) {
         struct Request: Encodable {
             var old, new: [PaneCloseReply.Screen], closes: [PaneID], landedPanes: [PaneID], landed: LandedCloseSizes
             var sizing: PaneCloseReply.Sizing
         }
-        let old = old.filter { screen in landed.contains(where: screen.layout.contains) }
+        let old = old.filter { screen in
+            landed.contains(where: screen.layout.contains)
+                && new.first { $0.id == screen.id }.map { Set($0.layout.panes).isSubset(of: screen.layout.panes) } ?? false
+        }
         guard !old.isEmpty else { return }
         let new = new.filter { screen in old.contains { $0.id == screen.id } }
         let request = Request(old: old.map(PaneCloseReply.Screen.init), new: new.map(PaneCloseReply.Screen.init), closes: orderedPaneCloses,
@@ -128,6 +129,8 @@ extension LayoutModel {
         if let sizes = PaneCloseReply.call("pane_close_note_landed", request)?.landed { landedCloseSizes = sizes }
     }
 
+    /// True while synchronously emitting close-equalization intents (re-entrancy safe).
+    public var isEmittingCloseSizing: Bool { closeSizingDepth > 0 }
     /// Drops unsent close-equalization sizes before a reopen sends `closed.reopen`.
     public func discardLandedCloseSizes() { landedCloseSizes = LandedCloseSizes() }
 
@@ -138,30 +141,28 @@ extension LayoutModel {
         let request = Request(screens: daemonScreens.map(\.layout), closing: Array(paneCloses.keys), landed: landedCloseSizes)
         guard let flush = PaneCloseReply.call("pane_close_flush", request) else { return }
         landedCloseSizes = flush.landed ?? LandedCloseSizes()
-        isEmittingCloseSizing = true; defer { isEmittingCloseSizing = false }
+        closeSizingDepth += 1; defer { closeSizingDepth -= 1 }
         for change in flush.ratios ?? [] { setSplitRatio(change.split, ratio: change.ratio, transaction: .make(), phase: .ended) }
         for resize in flush.widths ?? [] { setColumnWidth(resize.column, width: resize.width, transaction: .make(), phase: .ended) }
     }
 
-    /// Sends even/fit-screen close sizing intents for un-shown panes that left between two daemon trees.
+    /// Sends even/fit-screen close sizing intents for un-shown pure closes (no panes added on that screen).
     func applyCloseSizing(from old: [LayoutScreen], to new: [LayoutScreen], landed: Set<PaneID> = []) {
         struct Request: Encodable { var old, new: [PaneCloseReply.Screen], landed: [PaneID], sizing: PaneCloseReply.Sizing }
         let sizing = closeSizing
         let new = new.filter { screen in
-            old.first { $0.id == screen.id }.map { !Set($0.layout.panes).isSubset(of: screen.layout.panes) } ?? false
+            old.first { $0.id == screen.id }.map { Set(screen.layout.panes).isStrictSubset(of: Set($0.layout.panes)) } ?? false
         }
         guard sizing.even || sizing.fits, !new.isEmpty else { return }
         let old = old.filter { screen in new.contains { $0.id == screen.id } }
         let request = Request(old: old.map(PaneCloseReply.Screen.init), new: new.map(PaneCloseReply.Screen.init), landed: Array(landed), sizing: sizing)
         guard let sizes = PaneCloseReply.call("pane_close_sizing", request) else { return }
-        isEmittingCloseSizing = true; defer { isEmittingCloseSizing = false }
+        closeSizingDepth += 1; defer { closeSizingDepth -= 1 }
         applySplitSizing(sizes.ratios ?? [])
         for resize in sizes.widths ?? [] { setColumnWidth(resize.column, width: resize.width, transaction: .make(), phase: .ended) }
     }
 
-    /// `layout` without `pane`: its sibling in its place, or, for a column's only pane, without its
-    /// column, or, in a column with rows, out of its row (as cmux-tui's tree shows it after the close).
-    /// Nil when `pane` is the screen's last pane.
+    /// `layout` without `pane`, or nil when `pane` is the screen's last pane.
     nonisolated static func removingSplitPane(_ pane: PaneID, from layout: ScreenLayout) -> ScreenLayout? {
         struct Request: Encodable { var pane: PaneID, layout: ScreenLayout }
         return PaneCloseReply.call("pane_close_remove", Request(pane: pane, layout: layout))?.layout

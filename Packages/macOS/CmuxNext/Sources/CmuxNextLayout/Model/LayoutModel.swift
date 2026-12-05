@@ -218,9 +218,9 @@ public final class LayoutModel {
     @ObservationIgnored var paneCloses: [PaneID: PaneCloseHold] = [:]
     /// The last pending close's order (`PaneCloseHold.sequence`).
     @ObservationIgnored var paneCloseSequence = 0
-    /// Even ratios and fit-screen widths of landed closes not yet sent; true while emitting close-sizing intents.
+    /// Even ratios and fit-screen widths of landed closes not yet sent; nesting depth while emitting close-sizing intents.
     @ObservationIgnored var landedCloseSizes = LandedCloseSizes()
-    @ObservationIgnored public internal(set) var isEmittingCloseSizing = false
+    @ObservationIgnored var closeSizingDepth = 0
     /// Until this uptime, a ratio-only change is an explicit equalize the screens spring (Lawrence 2026-10-16).
     @ObservationIgnored public internal(set) var explicitReflowUntil: TimeInterval = 0
     static let explicitReflowWindow: TimeInterval = 0.6

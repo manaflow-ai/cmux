@@ -467,18 +467,39 @@ fn nested_perpendicular_splits_are_untouched_and_tolerate_inner_edits() {
     assert_shares_eq(&screen_shares(&mux, "ns", SplitDir::Right), &[0.22, 0.33, 0.45], "shrink");
     mux.shutdown();
 
-    // Closing a pane whose sibling is a perpendicular split (`around = s_vert`) in a 3-cell chain.
+    // Closing a pane whose immediate sibling is a perpendicular split (`around = s_vert`)
+    // inside a 3-cell horizontal chain: pd | (pa | (pb / pc)).
     let mux = Mux::new_for_test("reopen-nested-around", SurfaceOptions::default());
     mux.new_workspace(Some("keeper".into()), None).unwrap();
-    let sa = mux.new_workspace(Some("a".into()), None).unwrap().id;
+    let sd = mux.new_workspace(Some("a".into()), None).unwrap().id;
+    let pd = pane_of(&mux, sd);
+    let sa = mux.split(pd, SplitDir::Right, None).unwrap().id;
     let pa = pane_of(&mux, sa);
     let pb = pane_of(&mux, mux.split(pa, SplitDir::Right, None).unwrap().id);
     let _pc = pane_of(&mux, mux.split(pb, SplitDir::Down, None).unwrap().id);
-    let _pd = pane_of(&mux, mux.split(pa, SplitDir::Right, None).unwrap().id);
-    // Re-set vertical ratio on (pb / pc) and build exact 3-cell horizontal chain: pa | pd | (pb / pc).
     assert!(mux.set_ratio(pb, SplitDir::Down, 0.28));
     apply_chain_shares(&mux, "a", SplitDir::Right, &[0.25, 0.25, 0.50]);
+    let s_vert_pub = mux.with_state(|state| {
+        let root = &state.workspaces.iter().find(|w| w.name == "a").unwrap().screens[0].root;
+        let split = root.deepest_split_for_pane(pb, SplitDir::Down).unwrap();
+        state.resource_indexes.split_ids[&split].to_string()
+    });
     assert!(mux.close_surface(sa).unwrap());
+    let stored: Value = mux
+        .read_registry_state(|conn| {
+            let raw: String = conn.query_row(
+                "SELECT record_json FROM closed_groups ORDER BY seq DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(serde_json::from_str(&raw)?)
+        })
+        .unwrap();
+    assert_eq!(
+        stored["members"][0]["split"]["around"].as_str(),
+        Some(s_vert_pub.as_str()),
+        "pa's sibling must be vertical split pb/pc so `around` is populated: {stored}"
+    );
     equalize_screen(&mux, "a", SplitDir::Right);
     mutate(&mux, "closed.reopen", json!({}), "reopen-pa");
     assert_shares_eq(&screen_shares(&mux, "a", SplitDir::Right), &[0.25, 0.25, 0.50], "around");
@@ -488,6 +509,33 @@ fn nested_perpendicular_splits_are_untouched_and_tolerate_inner_edits() {
         root.split_ratio(split).unwrap()
     });
     assert!((f64::from(pb_ratio) - 0.28).abs() <= EPS, "vertical ratio changed: {pb_ratio}");
+    mux.shutdown();
+
+    // Case B perpendicular wrap: close p4 from 4-pane horizontal chain [0.25; 4] (parent ratio 0.5),
+    // split surviving neighbor p3 vertically (p3 / p3b) inside outer Right chain, then reopen p4.
+    // Reopened split inside (p3 | p4') / p3b must keep parent-relative 0.5 instead of outer 0.25.
+    let mux = Mux::new_for_test("reopen-perp-wrap", SurfaceOptions::default());
+    mux.new_workspace(Some("keeper".into()), None).unwrap();
+    let panes = make_four_terminal_panes(&mux, "pw", SplitDir::Right, &[0.25; 4]);
+    let p3 = panes[2];
+    assert!(mux.close_surface(first_tab_of(&mux, panes[3])).unwrap());
+    equalize_screen(&mux, "pw", SplitDir::Right);
+    let _p3b = pane_of(&mux, mux.split(p3, SplitDir::Down, None).unwrap().id);
+    mutate(&mux, "closed.reopen", json!({}), "reopen-p4-in-vert");
+    let inner_ratio = mux.with_state(|state| {
+        let root = &state.workspaces.iter().find(|w| w.name == "pw").unwrap().screens[0].root;
+        let split = root.deepest_split_for_pane(p3, SplitDir::Right).unwrap();
+        root.split_ratio(split).unwrap()
+    });
+    assert!(
+        (f64::from(inner_ratio) - 0.5).abs() <= EPS,
+        "expected parent-relative 0.50 inside p3's vertical cell, got {inner_ratio}"
+    );
+    assert_shares_eq(
+        &screen_shares(&mux, "pw", SplitDir::Right),
+        &[1.0 / 3.0; 3],
+        "outer horizontal chain untouched",
+    );
     mux.shutdown();
 }
 
