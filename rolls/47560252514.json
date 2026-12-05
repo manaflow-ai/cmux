@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47560252514",
+  "recorded_at": "2026-12-05T19:43:04Z",
+  "reason": "cmux-tui f6515bdcd667 changes the image's cmux-tui (pinned 359d0ba1ef1e)",
+  "dry_run": false,
+  "cmux_tui": "f6515bdcd667cfe5d9a3a7b68a8ef0dc6d56dbdb",
+  "fixes": [
+    {
+      "sha": "8b4a67e088a53f05ea88eb41df7405157c39fe7b",
+      "mergedAt": "2026-12-05T10:33:05-08:00",
+      "subject": "[hold] iPhone: Delete Account goes to the account Worker (account-api.cmux.dev), by Stack project (#74834)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T19:43:04Z",
+    "snapshot_id": "sh-b35a527e10624d0b947ccca5f6173ad6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47560252514): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "23df0ff4b317a6cbc1298a86b40e19c862e35adb",
+    "image": "cloud-native-auto-f6515bdc-47560252514-1",
+    "revision": "ci-47560252514-1",
+    "at": "2026-12-05T19:43:04Z"
+  },
+  "rolled_back": false
+}
