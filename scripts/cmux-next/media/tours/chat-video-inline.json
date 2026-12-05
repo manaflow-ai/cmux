@@ -1,8 +1,21 @@
 {
-  "title": "Web video in a chat: a sent prompt and the reply that link a PR clip in a sentence keep the link and show the clip's first frame below the paragraph, ready to play; a clip from any other site is one compact row with Load (it is fetched only after that click); light, then dark",
+  "title": "Web video in a chat: the person's prompt and a subagent-style reply each link a PR clip in a sentence; the link stays and the clip's first frame shows below the paragraph, ready to play; a clip from any other site is one compact row with Load (fetched only after that click); light, then dark",
   "settings": {
     "appearance": {
       "theme": "light:Soft Blue Light,dark:Soft Blue"
+    }
+  },
+  "harnessFixture": {
+    "harnesses": {
+      "fake": {
+        "argv": [
+          "python3",
+          "-I",
+          "-c",
+          "import json,sys,uuid\nREPLY=\"**Shots and clip:** the PR body has a before/after table and a [clip](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74162/before-after.mp4), captured on the build host.\\n\\nThe same flow from the docs site: [walkthrough](https://media.example.com/recordings/login-flow.mp4).\"\nfor line in sys.stdin:\n    try: m=json.loads(line)\n    except ValueError: continue\n    rid,meth=m.get('id'),m.get('method')\n    if rid is None: continue\n    if meth=='initialize': r={'protocolVersion':1,'agentInfo':{'name':'fake','title':'Agent','version':'1.0.0'},'agentCapabilities':{'loadSession':False,'promptCapabilities':{}}}\n    elif meth=='session/new': r={'sessionId':str(uuid.uuid4())}\n    elif meth=='session/prompt':\n        sid=m['params'].get('sessionId')\n        sys.stdout.write(json.dumps({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':sid,'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':REPLY}}}})+'\\n')\n        r={'stopReason':'end_turn'}\n    else: r={}\n    sys.stdout.write(json.dumps({'jsonrpc':'2.0','id':rid,'result':r})+'\\n'); sys.stdout.flush()\n"
+        ],
+        "description": "A stand-in agent that answers each prompt with a subagent-style report linking a PR clip and a clip on another site (chat video tour)"
+      }
     }
   },
   "steps": [
@@ -29,7 +42,7 @@
       "shot": false
     },
     {
-      "title": "chat: on the fake harness, which echoes the prompt as its reply",
+      "title": "chat: on the stand-in agent, which answers with a subagent-style report",
       "rpc": {
         "method": "debug.agent_pane",
         "params": {
@@ -42,15 +55,15 @@
       "shot": false
     },
     {
-      "title": "reply: a subagent's report that links a PR clip in a sentence, and a clip on another site",
+      "title": "prompt: the person links a PR clip in a sentence; the agent answers with a report linking a PR clip and a clip on another site",
       "rpc": {
         "method": "debug.agent_pane",
         "params": {
           "action": "send_prompt",
-          "text": "**Shots and clip:** the PR body has a before/after table and a [clip](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74162/before-after.mp4), captured on the build host.\n\nThe same flow from the docs site: [walkthrough](https://media.example.com/recordings/login-flow.mp4)."
+          "text": "Here is the [clip](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74162/before-after.mp4) from the PR. Can you check what broke?"
         }
       },
-      "wait": 4,
+      "wait": 6,
       "shot": false
     },
     {
