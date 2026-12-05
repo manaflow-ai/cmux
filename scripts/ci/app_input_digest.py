@@ -24,11 +24,15 @@ from __future__ import annotations
 import argparse
 import functools
 import hashlib
+import os
 import re
 import subprocess
 import sys
 
-SCHEMA = "cmux-app-input-digest/v2"  # v2: package tests and measure scripts out, the model catalog in
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import job_input_fingerprint as fingerprint  # noqa: E402
+
+SCHEMA = "cmux-app-input-digest/v2"  # v2: package tests and measure scripts out; what the product key lists, in
 WORKFLOW = ".github/workflows/nightly.yml"
 ALWAYS_PREFIXES = ("scripts/ci/nightly-steps/", ".github/actions/")
 
@@ -61,6 +65,9 @@ KEEP_PREFIXES = ("web/data/model-catalog/",)
 
 REF_RE = re.compile(rb"(?:\.github|scripts)/[A-Za-z0-9_./-]+")
 BARE_RE = re.compile(rb"[A-Za-z0-9_-]+\.(?:py|sh)")
+# A CI script that imports a sibling (`sys.path.insert` then `import cmux_next_route`) names no file:
+# the module name stands for scripts/ci/<name>.py.
+IMPORT_RE = re.compile(rb"(?m)^[ \t]*(?:from|import)[ \t]+([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def git(*args: str, text: bool = True) -> str | bytes:
@@ -81,21 +88,39 @@ def tree_entries(rev: str) -> dict[str, tuple[str, str, str]]:
     return entries
 
 
-def denied(path: str) -> bool:
+def deny_root(path: str) -> str | None:
+    """The denied tree (or file) `path` sits in, or None when it is an input."""
     if path.startswith(KEEP_PREFIXES):
-        return False
-    if path.startswith(DENY_SCRIPT_PREFIXES) or PACKAGE_TESTS_RE.match(path):
-        return True
+        return None
+    for prefix in DENY_SCRIPT_PREFIXES:
+        if path.startswith(prefix):
+            return prefix.rstrip("/")
+    tests = PACKAGE_TESTS_RE.match(path)
+    if tests:
+        return tests.group(0).rstrip("/")
     if path in DENY_FILES or path.rsplit("/", 1)[-1] in DENY_NAMES:
-        return True
-    if path.startswith(DENY_PREFIXES):
-        return True
+        return path
+    for prefix in DENY_PREFIXES:
+        if path.startswith(prefix):
+            return prefix.rstrip("/")
     if path.startswith("README") and path.endswith(".md"):
-        return True
+        return path
     # Skill and release-note prose is not bundled except where it is named above.
     if path.startswith("skills/") and path.endswith(".md") and not path.startswith("skills/cmux-computer-use/"):
-        return True
-    return False
+        return path
+    return None
+
+
+def denied(path: str) -> bool:
+    return deny_root(path) is not None
+
+
+def listed(path: str, keeps: set[str], root: str = "") -> bool:
+    """True when the product key lists `path` or a directory holding it at or below `root`, the tree it
+    would drop it from: `workers/cmux-vm/cli` keeps its files out of a denied `workers/`, while
+    `Packages` never keeps `Packages/*/Tests` (the same rule as job_input_fingerprint.product_inputs)."""
+    parts = path.split("/")
+    return any("/".join(parts[:i]) in keeps and i >= len(root.split("/")) for i in range(1, len(parts) + 1))
 
 
 _BATCH: subprocess.Popen | None = None
@@ -129,6 +154,7 @@ def blob_refs(oid: str) -> tuple[frozenset[str], frozenset[str]]:
         return frozenset(), frozenset()
     paths = frozenset(m.decode().rstrip(".") for m in REF_RE.findall(data))
     bare = frozenset(m.decode() for m in BARE_RE.findall(data))
+    bare |= frozenset(m.decode() + ".py" for m in IMPORT_RE.findall(data))
     return paths, bare
 
 
@@ -177,16 +203,21 @@ def digest_for(rev: str, fixed_ci: set[str] | None = None) -> str:
         ci = ci_closure(entries)
     else:
         ci = {p for p in entries if p in fixed_ci or p.startswith(ALWAYS_PREFIXES)}
+    # What the nightly product key lists stays in here too: the bundled cmux-tui tree's inputs reach into
+    # workers/, plans/ and web/ (scripts/cmux-next/cmux-tui-tree-inputs.txt).
+    keeps = fingerprint.product_keeps(".", rev)
     h = hashlib.sha256(SCHEMA.encode() + b"\n")
     lines = []
     for path, (mode, kind, oid) in entries.items():
         if kind not in ("blob", "commit"):
             continue
         if path.startswith((".github/", "scripts/ci/")):
-            if path not in ci:
+            if path not in ci and not listed(path, keeps):
                 continue
-        elif denied(path):
-            continue
+        else:
+            root = deny_root(path)
+            if root is not None and not listed(path, keeps, root):
+                continue
         lines.append(f"{mode} {kind} {oid}\t{path}")
     for line in sorted(lines):
         h.update(line.encode("utf-8") + b"\n")

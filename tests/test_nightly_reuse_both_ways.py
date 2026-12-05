@@ -38,7 +38,17 @@ DIGEST = ROOT / "scripts/ci/app_input_digest.py"
 FILES = {
     **NIGHTLY_FILES,
     # The real workflow names the Xcode pin, so it is in the digest's CI closure too.
-    ".github/workflows/nightly.yml": "name: Nightly macOS build\n# scripts/ci/xcode-pins.txt\n",
+    ".github/workflows/nightly.yml": "name: Nightly macOS build\n# scripts/ci/xcode-pins.txt\n# python3 scripts/ci/pack_app.py\n",
+    # The real list reaches outside the app's trees: the cmux-vm CLI the client build bundles and a gate script.
+    "scripts/cmux-next/cmux-tui-tree-inputs.txt": ("tree cmux-tui\nblob backend/catalog/ops.json\ntree workers/cmux-vm/cli\n"
+                                                   "blob scripts/cmux-next/tests/run-v2-gates.test.sh\n"),
+    "workers/cmux-vm/cli/src/lib.rs": "pub fn cli() {}\n",
+    "workers/site/index.ts": "site\n",
+    "scripts/cmux-next/tests/run-v2-gates.test.sh": "gates\n",
+    "scripts/cmux-next/tests/other.test.sh": "other\n",
+    # A CI script that imports a sibling by module name only.
+    "scripts/ci/pack_app.py": "import sys\nsys.path.insert(0, '.')\nimport pack_helpers\n",
+    "scripts/ci/pack_helpers.py": "LEVEL = 1\n",
     "README.ja.md": "readme\n",
     "scripts/measure/newtab-chat-view-nightly.py": "print('measure')\n",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/EditKeysTests.swift": "let t = 1\n",
@@ -100,7 +110,8 @@ class BothWays(unittest.TestCase):
         for name in ("scripts/measure/newtab-chat-view-nightly.py",
                      "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/EditKeysTests.swift",
                      ".github/workflows/cmux-next-ios-kit.yml", "tests/test_ci_owned_mac_jobs_no_sudo.py",
-                     "docs/guide.md", "README.md", "README.ja.md"):
+                     "docs/guide.md", "README.md", "README.ja.md", "workers/site/index.ts",
+                     "scripts/cmux-next/tests/other.test.sh"):
             with self.subTest(path=name):
                 before = self.keys()
                 self.append(name, "# changed\n")
@@ -127,7 +138,9 @@ class BothWays(unittest.TestCase):
                      "cmux-tui/src/main.rs", "webviews/src/app.ts", "scripts/ci/xcode-pins.txt",
                      "Packages/macOS/CmuxNext/Package.resolved", "cmux-tui/Cargo.lock",
                      "scripts/cmux-next/build-step.sh", ".github/workflows/nightly.yml",
-                     "web/data/model-catalog/models.json"):
+                     "web/data/model-catalog/models.json", "workers/cmux-vm/cli/src/lib.rs",
+                     "plans/cmux-next/daemon-capabilities.json", "scripts/cmux-next/tests/run-v2-gates.test.sh",
+                     "scripts/ci/pack_helpers.py"):
             with self.subTest(path=name):
                 before = self.keys()
                 self.append(name)
@@ -155,6 +168,35 @@ class BothWays(unittest.TestCase):
         before = self.keys()
         gitlink("2" * 40)
         self.assertKeysChanged(before, "a ghostty submodule bump")
+
+
+class KeysAgree(unittest.TestCase):
+    """At this checkout, every path the nightly product key keeps outside CI is in the app input digest too:
+    a path only one key reads is a path the other would reuse a stale app across."""
+
+    def test_the_digest_keeps_every_path_the_product_key_keeps(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("app_input_digest", DIGEST)
+        digest = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(digest)
+        cwd = os.getcwd()
+        os.chdir(ROOT)
+        try:
+            entries = digest.tree_entries("HEAD")
+            keeps = fingerprint.product_keeps(str(ROOT), "HEAD")
+            product = fingerprint.product_inputs(str(ROOT), "HEAD")
+        finally:
+            os.chdir(cwd)
+        missed = []
+        for path in entries:
+            if path.startswith((".github/", "scripts/ci/")):
+                continue
+            parts = path.split("/")
+            in_product = any("/".join(parts[:i]) in product for i in range(1, len(parts) + 1))
+            root = digest.deny_root(path)
+            if in_product and root is not None and not digest.listed(path, keeps, root):
+                missed.append(path)
+        self.assertEqual(missed[:20], [], f"{len(missed)} product inputs the digest skips")
 
 
 if __name__ == "__main__":
