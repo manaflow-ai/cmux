@@ -35,7 +35,7 @@ extension SendFeedbackView {
 
         let messageHeader = NSStackView(views: [messageCaption, NSView(), counterLabel])
         messageHeader.orientation = .horizontal
-        messageHeader.alignment = .firstBaseline
+        messageHeader.alignment = .centerY
         messageHeader.widthAnchor.constraint(equalToConstant: width).isActive = true
         buildMessage(width: width)
 
@@ -152,10 +152,10 @@ extension SendFeedbackView {
     private func rebuildAttachmentRows() {
         let shown = attachmentList.arrangedSubviews.compactMap { $0.identifier?.rawValue }
         let wanted = draft.attachments.map { "cmux.sendFeedback.attachment.\($0.id.uuidString)" }
+        attachmentList.isHidden = wanted.isEmpty
         guard shown != wanted else { return }
         attachmentList.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for attachment in draft.attachments { attachmentList.addArrangedSubview(row(for: attachment)) }
-        attachmentList.isHidden = draft.attachments.isEmpty
     }
 
     private func row(for attachment: FeedbackAttachment) -> NSView {
@@ -195,17 +195,6 @@ extension SendFeedbackView {
                 for case let image as NSImageView in row.subviews { image.contentTintColor = Palette.textSecondary }
             }
         }
-    }
-
-    public override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyColors()
-        surface.applyTheme()
-    }
-
-    public override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        applyColors()
     }
 }
 

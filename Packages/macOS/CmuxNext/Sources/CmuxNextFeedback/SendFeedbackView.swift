@@ -161,7 +161,7 @@ public final class SendFeedbackView: NSView {
         problemText = nil
         isSubmitting = true
         refresh()
-        let draft = draft, metadata = metadata(), client = client
+        let draft = self.draft, metadata = self.metadata(), client = self.client
         sending = Task { [weak self] in
             let failure: FeedbackSubmissionError?
             do {
@@ -205,6 +205,17 @@ public final class SendFeedbackView: NSView {
     }
 
     public override var acceptsFirstResponder: Bool { true }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+        surface.applyTheme()
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+    }
 
     /// The system Open panel for images, with Classic's title and button.
     static let openPanelChooser: ImageChooser = { done in

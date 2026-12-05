@@ -1,4 +1,5 @@
 public import Foundation
+import UniformTypeIdentifiers
 
 /// An image the sender picked: its file, name, size and MIME type, read from the file's resource values.
 public nonisolated struct FeedbackAttachment: Identifiable, Sendable, Equatable {

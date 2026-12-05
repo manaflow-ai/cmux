@@ -71,11 +71,11 @@ public nonisolated struct FeedbackAppMetadata: Sendable, Equatable {
 
     private static var architectureName: String {
         #if arch(arm64)
-        "arm64"
+        return "arm64"
         #elseif arch(x86_64)
-        "x86_64"
+        return "x86_64"
         #else
-        "unknown"
+        return "unknown"
         #endif
     }
 

@@ -9,12 +9,12 @@ actor FeedbackRequestLog {
     func record(_ request: URLRequest) { requests.append(request) }
 }
 
-func httpResponse(_ status: Int) -> URLResponse {
+nonisolated func httpResponse(_ status: Int) -> URLResponse {
     HTTPURLResponse(url: URL(fileURLWithPath: "/"), statusCode: status, httpVersion: nil, headerFields: nil) ?? URLResponse()
 }
 
 /// A transport that records each request and answers `status`.
-func recordingTransport(_ log: FeedbackRequestLog, status: Int = 200) -> FeedbackClient.Transport {
+nonisolated func recordingTransport(_ log: FeedbackRequestLog, status: Int = 200) -> FeedbackClient.Transport {
     { request in
         await log.record(request)
         return (Data(#"{"ok":true}"#.utf8), httpResponse(status))
