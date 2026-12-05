@@ -90,6 +90,10 @@ public final class TerminalModel {
     var showFileImporter = false {
         didSet { updateCovered() }
     }
+    /// The composer's camera, full screen over the page.
+    var showCamera = false {
+        didSet { updateCovered() }
+    }
     /// Sends one attachment to the Mac and returns its path there (the
     /// link's `upload` service). Nil until the page has a Mac to send to:
     /// Send then keeps the attachments and says so.
@@ -239,10 +243,34 @@ public final class TerminalModel {
         sizeClaimer.set(appActive: active)
     }
 
-    /// A sheet of the page's own covers it (Files and Links, the photo
-    /// picker, the file importer).
+    /// The system's UI is over the app in the foreground (the app switcher,
+    /// Control Center, Notification Center, a system alert, Face ID) or the
+    /// app lock covers it: the person is not looking at the terminal.
+    public func setAppObscured(_ obscured: Bool) {
+        sizeClaimer.set(obscured: obscured)
+    }
+
+    /// A live page beside the active one (a warm neighbour of the horizontal
+    /// tabs): one never shown gives up the claim a new session starts with
+    /// at once, so a tab nobody opened never resizes the Mac's pane.
+    public func setPageNeighbour(_ neighbour: Bool) {
+        sizeClaimer.set(neighbour: neighbour)
+    }
+
+    /// Something of the workspace covers the settled page: the terminal's
+    /// own chat face, or a sheet that takes the screen (the command palette,
+    /// New Agent Chat With…, Screen Sharing, Move and Group).
+    public func setCoveredByWorkspace(_ covered: Bool) {
+        guard coveredByWorkspace != covered else { return }
+        coveredByWorkspace = covered
+        updateCovered()
+    }
+    @ObservationIgnored private var coveredByWorkspace = false
+
+    /// Something covers the page: a sheet of its own (Files and Links, the
+    /// photo picker, the file importer, the camera) or of its workspace.
     private func updateCovered() {
-        sizeClaimer?.set(covered: showArtifacts || showPhotoPicker || showFileImporter)
+        sizeClaimer?.set(covered: showArtifacts || showPhotoPicker || showFileImporter || showCamera || coveredByWorkspace)
     }
 
     /// The Mac's output after an attach is drawn: a held last frame (a cold
@@ -849,7 +877,7 @@ public final class TerminalModel {
         // Keys that leave the terminal (classic: paste, zoom, compose, hide)
         // first turn off an armed modifier, so it cannot linger unseen.
         let resetsModifiers: Bool = switch key {
-        case .paste, .zoomOut, .zoomIn, .composer, .hideChrome, .launcher: true
+        case .paste, .zoomOut, .zoomIn, .composer, .hideChrome, .launcher, .custom: true
         default: false
         }
         if resetsModifiers { surface.input.sticky.reset() }
@@ -877,6 +905,19 @@ public final class TerminalModel {
         case .zoomOut, .zoomIn: zoom(larger: key == .zoomIn)
         case .composer: composeKeyTapped()
         case .hideChrome: setChromeHidden(true)
+        case .function(let number):
+            if let usage = KeyBarStroke.functionKey("f\(number)") { surface.sendKey(usage: usage) }
+        case .custom(let custom):
+            switch custom.kind {
+            case .text:
+                if !custom.value.isEmpty { surface.perform([.text(custom.value)]) }
+                if custom.pressesReturn { surface.sendKey(usage: TerminalHIDUsage.enter) }
+            case .keys:
+                // Each stroke as written, with no sticky modifier mixed in.
+                if case .success(let strokes) = KeyBarStroke.parse(custom.value) {
+                    surface.perform(strokes.flatMap(\.actions))
+                }
+            }
         }
         sticky = surface.input.sticky
     }
