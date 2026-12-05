@@ -153,6 +153,15 @@ export function shownSidebarSections(devBuild: boolean): Array<{ section: Sideba
 /** Categories hidden from the Settings UI (Phase 1 overhaul, Lucas 2026-11-30). */
 const HIDDEN_CATEGORIES: ReadonlySet<string> = new Set(["customize", "mcpServers"]);
 
+/** Hidden categories another page draws: MCP Servers card and its chats switch live on Agents
+ * (phase1Layout.json, PHASE1_CARDS), so a link to them opens Agents, not the default category. */
+const FOLDED_INTO: Readonly<Record<string, string>> = { mcpServers: "agents" };
+
+/** The page that draws hidden category SECTION, or null when no page does. */
+export function foldedInto(section: string): string | null {
+  return FOLDED_INTO[section] ?? null;
+}
+
 /** The categories this build shows: DEV-only ones (Development) only when `devBuild`, never hidden ones. */
 export function shownCategories(devBuild: boolean): readonly Category[] {
   return categories.filter((category) => !HIDDEN_CATEGORIES.has(category.id) && (devBuild || !category.devOnly));
@@ -162,7 +171,8 @@ export function shownCategories(devBuild: boolean): readonly Category[] {
  * --section development`, a focused key) opens the default category. */
 export function shownSection(section: string, devBuild: boolean): string {
   const category = categoryById(section);
-  return HIDDEN_CATEGORIES.has(category.id) || (category.devOnly && !devBuild) ? defaultCategory : section;
+  if (HIDDEN_CATEGORIES.has(category.id)) return foldedInto(category.id) ?? defaultCategory;
+  return category.devOnly && !devBuild ? defaultCategory : section;
 }
 
 /** Where each row lives: its category and group. */
