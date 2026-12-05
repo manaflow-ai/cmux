@@ -12,6 +12,7 @@
 /// The list is what the bridge tells a chat in no folder unasked (as the repository picker is read,
 /// cloudV2GitHub.ts): opening a menu has no press to spend on an ask. An action is a press, and asks.
 /// Off (no `cloud-v2` harness), every call goes to the app as before.
+import { cloudV2ListSignedIn } from "./cloudV2";
 import { isCloudChatFolder } from "./folderlessCloud";
 import type { CloudFolder } from "./sourcePickerModel";
 
@@ -64,6 +65,14 @@ export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefin
     });
   }
   return rows;
+}
+
+/// Why the bridge could not read the machine list (no account, a refused team), when its answer says so. A list
+/// that failed is empty and says nothing of sign-in (cloudV2.ts `cloudV2ListSignedIn`).
+export function cloudV2MachinesError(meta: unknown): string | undefined {
+  const cloud = (meta as Record<string, unknown> | null | undefined)?.["cmux.cloud"];
+  const error = (cloud as { machines?: { error?: unknown } } | undefined)?.machines?.error;
+  return typeof error === "string" && error ? error : undefined;
 }
 
 /// The machines last read, for what is not a host call: which ids are Cloud v2's, and their folders.
@@ -139,6 +148,8 @@ export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: 
   let last: { at: number; rows: CloudV2MachineRow[] } | undefined;
   let running: Promise<CloudV2MachineRow[] | undefined> | undefined;
   let failed: number | undefined;
+  /// The bridge's reason its last list could not be read; a signed-out account must not read as signed in.
+  let listError: string | undefined;
   const keep = (rows: CloudV2MachineRow[]) => {
     last = { at: now(), rows };
     known = rows;
@@ -155,6 +166,7 @@ export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: 
         const rows = cloudV2MachineRows(meta);
         if (!rows) return false;
         heardRows = rows;
+        listError = cloudV2MachinesError(meta);
         return true;
       })
       .then(
@@ -186,7 +198,7 @@ export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: 
       }
       return {
         ...(own && typeof own === "object" ? own : {}),
-        signedIn: true,
+        signedIn: cloudV2ListSignedIn(own, listError),
         loaded: true,
         machines: rows,
         lastSeenAt: undefined,
