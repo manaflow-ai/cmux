@@ -824,7 +824,19 @@ final class LongTextStore: @unchecked Sendable {
     private var tick = 0
     private var lineageSerial = 0
     static let maxIndexes = 12
-    static let syncBytes = 512 << 10
+    /// Texts up to this many bytes are scanned on the caller's thread; a larger one shows a placeholder until its scan
+    /// lands (`scanQueue`, then `LongTextCenter.scheduleReplace`). cmux: set on the store, and the queue injectable, so a
+    /// test can hold a scan and check what follows its landing (HomeLongThreadRootTests, CMUX-2276).
+    var syncBytes: Int {
+        get { lock.lock(); defer { lock.unlock() }; return syncLimit }
+        set { lock.lock(); syncLimit = newValue; lock.unlock() }
+    }
+    var scanQueue: DispatchQueue {
+        get { lock.lock(); defer { lock.unlock() }; return scanner }
+        set { lock.lock(); scanner = newValue; lock.unlock() }
+    }
+    private var syncLimit = 512 << 10
+    private var scanner = DispatchQueue.global(qos: .userInitiated)
 
     func size(_ text: String, width: CGFloat) -> CGSize { layout(text, width: width).size }
     /// The row size of a message's long text part: folded (LongTextFold) or full.
@@ -946,7 +958,7 @@ final class LongTextStore: @unchecked Sendable {
             lineageSerial += 1
             let lineage = lineageSerial
             LongTextStats.indexBuilds += 1
-            if p.count <= LongTextStore.syncBytes {
+            if p.count <= syncBytes {
                 let i = LongTextIndex.build(t, lineage: lineage)
                 register(i, addr: addr, print: pr, head: hd, replacing: nil)
                 return i
@@ -954,7 +966,7 @@ final class LongTextStore: @unchecked Sendable {
             // Large: a placeholder (estimated height, no tiles) until the scan finishes off main.
             let ph = LongTextIndex.placeholder(t, lineage: lineage)
             register(ph, addr: addr, print: pr, head: hd, replacing: nil)
-            DispatchQueue.global(qos: .userInitiated).async {
+            scanQueue.async {
                 let i = LongTextIndex.build(t, lineage: lineage)
                 LongTextCenter.scheduleReplace(lineage: lineage) {
                     self.register(i, addr: addr, print: pr, head: hd, replacing: ph)

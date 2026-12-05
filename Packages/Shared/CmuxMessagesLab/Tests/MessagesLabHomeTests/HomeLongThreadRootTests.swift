@@ -14,15 +14,17 @@ import Testing
 @MainActor @Suite(.serialized) struct HomeLongThreadRootTests {
     static let lines = 265
 
-    static func longText() -> String {
-        (1...lines).map { "\(HomeChatRig.tag) Speaker \($0 % 2 + 1): line \($0) of the meeting notes Hgjpqy" }.joined(separator: "\n")
+    /// `salt` goes on the first line: a text whose first 512 bytes differ is indexed anew (LongTextStore matches a text
+    /// it indexed before by its bytes, and a text with the same start as a stream that grew).
+    static func longText(salt: String = "") -> String {
+        (1...lines).map { "\(HomeChatRig.tag) \($0 == 1 ? salt : "")Speaker \($0 % 2 + 1): line \($0) of the meeting notes Hgjpqy" }.joined(separator: "\n")
     }
 
     /// My long message with two Chief replies in its thread, then (`more`) a short message of mine with three.
     /// Returns the rig and the long message's id in the view (MessagesLab's row id, not the store's).
-    private func rig(more: Bool = false) async throws -> (HomeChatRig, ID) {
+    private func rig(more: Bool = false, salt: String = "") async throws -> (HomeChatRig, ID) {
         let r = try await HomeChatRig(history: 6)
-        let text = Self.longText()
+        let text = Self.longText(salt: salt)
         await r.send(text)
         await HomeChatRig.until { [store = r.store] in
             store.transcript(for: HomeChatRig.conversation).contains { $0.plainText == text && $0.messageID != nil }
@@ -171,6 +173,56 @@ import Testing
         #expect(bottom <= demo.fieldTop + 0.5, "the newest bubble (\(id)) ends at \(bottom), under the message box (top \(demo.fieldTop))")
     }
 
+    /// The thread opened while the root's scan was still running (`LongTextStore.shared.scanQueue` held; a text past
+    /// `syncBytes` shows a placeholder until its scan lands): its copy drew no text, as the placeholder has none. When
+    /// the scan lands (`LongTextCenter.publish`), the copy draws the root's first and last lines and its band: it is
+    /// derived and drawn again on that event, with no timer.
+    @Test func aRootWhoseScanLandsAfterTheOpenDrawsItsTextThen() async throws {
+        let held = DispatchQueue(label: "cmux2276.scan-held")
+        held.suspend()
+        let store = LongTextStore.shared
+        let (sync, queue) = (store.syncBytes, store.scanQueue)
+        store.syncBytes = 1024
+        store.scanQueue = held
+        var released = false
+        defer {
+            store.syncBytes = sync
+            store.scanQueue = queue
+            if !released { held.resume() }
+        }
+        let (r, root) = try await rig(salt: "scan held \(UUID().uuidString) ")
+        defer { r.stop() }
+        let demo = try openThread(r, root: root)
+        let (_, spec0) = try rootCopy(demo, root: root)
+        let layout0 = layoutOf(spec0)
+        try #require(!layout0.index.ready, "the scan is held, so the root is still a placeholder at the open")
+        held.resume()
+        released = true
+        await HomeChatRig.until { [spec0] in
+            guard case let .part(p) = spec0.kind, case let .text(t, _) = p.part else { return true }
+            return LongTextStore.shared.layout(t, width: spec0.width, message: p.ref.messageId, markdown: p.markdownFormat).index.ready
+        }
+        for _ in 0..<4 { r.frame() }
+        let (v, spec) = try rootCopy(demo, root: root)
+        let layout = layoutOf(spec)
+        try #require(layout.index.ready, "the scan landed")
+        try #require(LongTextFold.isFolded(root, layout))
+        let rows = try lightRows(v)
+        let body = RowDraw.bodyRect(spec)
+        let lh = Fixture.lineHeight, textTop = body.minY + Fixture.bubblePadY
+        let headEnd = textTop + CGFloat(LongTextFold.headLines) * lh
+        let bandEnd = headEnd + LongTextFold.bandHeight
+        var blank: [String] = []
+        for i in 0..<LongTextFold.headLines where light(rows, textTop + CGFloat(i) * lh, textTop + CGFloat(i + 1) * lh) < 40 {
+            blank.append("head line \(i + 1)")
+        }
+        for i in 0..<LongTextFold.tailLines where light(rows, bandEnd + CGFloat(i) * lh, bandEnd + CGFloat(i + 1) * lh) < 40 {
+            blank.append("tail line \(Self.lines - LongTextFold.tailLines + i + 1)")
+        }
+        #expect(blank.isEmpty, "after the scan landed, the thread view's root is blank at \(blank.count) of 80 lines: \(blank.prefix(6))")
+        #expect(light(rows, headEnd, bandEnd) >= 40, "after the scan landed, the thread view's root draws no \"Show all\" band")
+    }
+
     /// The clip's first and last frames: under "3 Replies", a Chief bubble ("Starting a new agent on it...") ran
     /// under the message box. That bubble is a thread reply (optchat 61194, `reply_to` 61193), shown inline under its
     /// root as Messages does; the chat held newer messages below it (61212-61214), so the transcript was scrolled up
@@ -209,22 +261,99 @@ import Testing
         #expect(under.isEmpty, "rows end under the message box (top \(demo.fieldTop)): \(under)")
     }
 
-    /// The pane as drawn, the transcript and then the open thread, into `.build/long-thread-root-shots/` (the
-    /// before and after pictures of CMUX-2276: a fleet or GUI-host step returns them with `--artifact`).
-    @Test func theTranscriptAndTheOpenThreadRenderToTheShots() async throws {
+    /// The window server composites the GUI host's window (`CMUX_WINDOW_CAPTURE` set: cmux-lawrence-2 through
+    /// nx-remote `--needs gui`); elsewhere no picture shows what a person sees with a thread open.
+    static let windowCapture = ProcessInfo.processInfo.environment["CMUX_WINDOW_CAPTURE"] != nil
+
+    /// The pane, the transcript and then the open thread, into `.build/long-thread-root-shots/` (the before and after
+    /// pictures of CMUX-2276: the GUI-host step returns them with its artifacts). Taken from the window server, as a
+    /// person sees them: `CALayer.render(in:)` draws no `CABackdropLayer`, so an offscreen picture of an open thread
+    /// showed the transcript unblurred under it (its own "Delivered" 4 pt above the copy's: two labels).
+    @Test(.enabled(if: windowCapture, "set CMUX_WINDOW_CAPTURE on a GUI host to write the shots"))
+    func theTranscriptAndTheOpenThreadRenderToTheShots() async throws {
         let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let out = package.appendingPathComponent(".build/long-thread-root-shots", isDirectory: true)
         try? FileManager.default.removeItem(at: out)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        RowCell.synchronousBitmaps = true
-        defer { RowCell.synchronousBitmaps = false }
-        let (r, root) = try await rig(more: false)
-        defer { r.stop() }
+        let (r, root, restore) = try await onScreenRig()
+        defer { r.stop(); restore() }
         try await settle(r)
-        try write(render(r.view), to: out.appendingPathComponent("1-transcript.png"))
+        try write(try #require(Self.windowServerImage(r.window), "the window server gave no image of the test window"),
+                  to: out.appendingPathComponent("1-transcript.png"))
         _ = try openThread(r, root: root)
         try await settle(r)
-        try write(render(r.view), to: out.appendingPathComponent("2-thread.png"))
+        try write(try #require(Self.windowServerImage(r.window)), to: out.appendingPathComponent("2-thread.png"))
+    }
+
+    /// The doubled "Delivered" under the thread root (the PR's first shots, 2026-12-05): the thread view draws the root's
+    /// receipt once, and the transcript's own receipt sits under the backdrop, blurred away on screen (as in Lawrence's
+    /// clip: one "Read 2:13 AM"). The second label was the offscreen picture's: `CALayer.render(in:)` draws no
+    /// `CABackdropLayer` blur. On screen one label shows; offscreen two do (the check sees a doubled label).
+    @Test(.enabled(if: windowCapture, "set CMUX_WINDOW_CAPTURE on a GUI host"))
+    func theOpenThreadShowsTheRootsReceiptOnce() async throws {
+        let (r, root, restore) = try await onScreenRig()
+        defer { r.stop(); restore() }
+        let demo = try openThread(r, root: root)
+        try await settle(r)
+        let (v, spec) = try rootCopy(demo, root: root)
+        let body = RowDraw.bodyRect(spec).offsetBy(dx: v.frame.minX, dy: v.frame.minY)
+        let band = demo.convert(CGRect(x: body.maxX - 140, y: body.maxY, width: 140, height: 30), to: nil) // window, y up
+        let screen = try #require(Self.windowServerImage(r.window), "the window server gave no image of the test window")
+        let onScreen = try receiptRows(screen, band: band, imageTop: r.window.frame.height, scale: r.window.backingScaleFactor)
+        let offscreen = try receiptRows(render(r.view), band: band, imageTop: r.view.bounds.height, scale: 2)
+        #expect((5...10).contains(onScreen), "on screen the receipt under the thread root covers \(onScreen) pt rows (one label: about 8)")
+        #expect(offscreen >= onScreen + 3, "offscreen the check sees the transcript's receipt 4 pt above the copy's: \(offscreen) pt rows, on screen \(onScreen)")
+    }
+
+    /// The rig in a window on screen, Reduce Motion pinned (the backdrop blurs at once); `restore` undoes both.
+    private func onScreenRig() async throws -> (HomeChatRig, ID, () -> Void) {
+        let pin = MessagesLabHomeView.reduceMotionOverride
+        MessagesLabHomeView.reduceMotionOverride = true
+        RowCell.synchronousBitmaps = true
+        let (r, root) = try await rig(more: false)
+        r.window.orderFrontRegardless()
+        return (r, root, {
+            r.window.orderOut(nil)
+            RowCell.synchronousBitmaps = false
+            MessagesLabHomeView.reduceMotionOverride = pin
+        })
+    }
+
+    /// This process's window as the window server composites it (`CGWindowListCreateImage`, looked up at run time: the
+    /// SDK marks it unavailable to Swift; an app's own window needs no Screen Recording grant; the same call as
+    /// CmuxNextDesign's `NSWindow.windowServerImage(of:)`). Nil off a GUI session.
+    static func windowServerImage(_ window: NSWindow) -> CGImage? {
+        typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard window.windowNumber > 0, let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+        let create = unsafeBitCast(symbol, to: CreateImage.self)
+        // kCGWindowListOptionIncludingWindow; kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution.
+        return create(.null, 1 << 3, UInt32(window.windowNumber), (1 << 0) | (1 << 3))?.takeRetainedValue()
+    }
+
+    /// The point rows of `band` (window coordinates, y up) with light grey text pixels in `image`, whose top edge is
+    /// window y `imageTop` at `scale`: one "Delivered" covers about 8 (the first shots: grey 154 on 18); two 4 pt apart
+    /// about 12 (the one under the tint, grey 65 to 91). Blurred under the backdrop (9.5 pt) it stays under the threshold.
+    private func receiptRows(_ image: CGImage, band: CGRect, imageTop: CGFloat, scale: CGFloat) throws -> Int {
+        let w = image.width, h = image.height
+        let ctx = try #require(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let data = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
+        var rows = 0
+        for pt in 0..<Int(band.height) {
+            let y0 = Int(((imageTop - band.maxY) + CGFloat(pt)) * scale)
+            var n = 0
+            for y in y0..<min(h, y0 + Int(scale)) where y >= 0 {
+                for x in max(0, Int(band.minX * scale))..<min(w, Int(band.maxX * scale)) {
+                    let p = data + (y * w + x) * 4
+                    let r = Int(p[0]), g = Int(p[1]), b = Int(p[2])
+                    if (r + g + b) / 3 > 45, abs(r - g) < 24, abs(g - b) < 30 { n += 1 }
+                }
+            }
+            if n >= 4 { rows += 1 }
+        }
+        return rows
     }
 
     /// Frames until the tile queue has drawn the transcript's visible tiles (an offscreen window has no display link).

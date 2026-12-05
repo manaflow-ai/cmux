@@ -39,7 +39,28 @@
          pendingTiles.removeAll()
          return changed
      }
-@@ -891,15 +894,34 @@
+@@ -821,7 +824,19 @@
+     private var tick = 0
+     private var lineageSerial = 0
+     static let maxIndexes = 12
+-    static let syncBytes = 512 << 10
++    /// Texts up to this many bytes are scanned on the caller's thread; a larger one shows a placeholder until its scan
++    /// lands (`scanQueue`, then `LongTextCenter.scheduleReplace`). cmux: set on the store, and the queue injectable, so a
++    /// test can hold a scan and check what follows its landing (HomeLongThreadRootTests, CMUX-2276).
++    var syncBytes: Int {
++        get { lock.lock(); defer { lock.unlock() }; return syncLimit }
++        set { lock.lock(); syncLimit = newValue; lock.unlock() }
++    }
++    var scanQueue: DispatchQueue {
++        get { lock.lock(); defer { lock.unlock() }; return scanner }
++        set { lock.lock(); scanner = newValue; lock.unlock() }
++    }
++    private var syncLimit = 512 << 10
++    private var scanner = DispatchQueue.global(qos: .userInitiated)
+ 
+     func size(_ text: String, width: CGFloat) -> CGSize { layout(text, width: width).size }
+     /// The row size of a message's long text part: folded (LongTextFold) or full.
+@@ -891,15 +906,34 @@
              guard create else { return nil }
              // Streaming: the same text with more at the end keeps every block but the last
              // (a plain stream that turns into markdown is indexed again from its start).
@@ -79,7 +100,25 @@
                      let i = LongTextIndex.build(t, lineage: prev.lineage, prefix: prev, keep: keep)
                      LongTextStats.streamExtends += 1
                      let old = layoutsOf(prev)
-@@ -982,6 +1004,11 @@
+@@ -924,7 +958,7 @@
+             lineageSerial += 1
+             let lineage = lineageSerial
+             LongTextStats.indexBuilds += 1
+-            if p.count <= LongTextStore.syncBytes {
++            if p.count <= syncBytes {
+                 let i = LongTextIndex.build(t, lineage: lineage)
+                 register(i, addr: addr, print: pr, head: hd, replacing: nil)
+                 return i
+@@ -932,7 +966,7 @@
+             // Large: a placeholder (estimated height, no tiles) until the scan finishes off main.
+             let ph = LongTextIndex.placeholder(t, lineage: lineage)
+             register(ph, addr: addr, print: pr, head: hd, replacing: nil)
+-            DispatchQueue.global(qos: .userInitiated).async {
++            scanQueue.async {
+                 let i = LongTextIndex.build(t, lineage: lineage)
+                 LongTextCenter.scheduleReplace(lineage: lineage) {
+                     self.register(i, addr: addr, print: pr, head: hd, replacing: ph)
+@@ -982,6 +1016,11 @@
  /// fixed (80 lines and the band), so measurement never changes it.
  enum LongTextFold {
      static let headLines = 40, tailLines = 40
