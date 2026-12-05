@@ -520,7 +520,6 @@ struct EditedFilesCard: View {
         .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
     }
 }
-#endif
 
 /// A finished turn's "Worked for 5s ›" line, as the Mac's pane draws it (TurnRows.tsx `WorkedLine`):
 /// one muted line, a chevron that turns down when open, and a hairline under it that sets the work
@@ -569,3 +568,4 @@ struct WorkedLine: View {
         }
     }
 }
+#endif
