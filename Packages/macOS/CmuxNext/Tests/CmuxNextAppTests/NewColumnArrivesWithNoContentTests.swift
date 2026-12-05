@@ -18,8 +18,8 @@ import Testing
 /// budget (`PaneSelectionPresenter`, "cold"). The pane still arrives as one motion from the frame that shows it:
 /// - it waits for its terminal (with its terminal's ground in an opaque window, with none in a see-through one), and
 ///   its clip grows from the edge that it shares with the pane before it;
-/// - with no camera move it grows on the split's spring; when the focus reveals it past the screen's edge in the same
-///   turn (the strip's camera, or a column's row camera), it grows on the camera's spring, and both land in one frame;
+/// - it grows on the split's spring, also when the focus reveals it past the screen's edge in the same turn (the
+///   strip's camera, or a column's row camera): the camera moves on its own spring;
 /// - no pane that was there changes its size (columns and rows keep their sizes when one is made);
 /// - the daemon's echo, which gives the stand-in column or row the daemon's id with every pane in its place, comes
 ///   during the motion and ends nothing: the pane goes on growing, each divider line goes on moving, and the camera
@@ -248,10 +248,9 @@ import Testing
         }
         let reveals = PaneCommitMotion.cameraMoves(on: screen)
         #expect(reveals == shape.reveals, "a camera moves in the key's turn: \(reveals), expected \(shape.reveals)")
-        let spring: MotionSpring = shape.reveals ? .scroll : .split
-        let time = Motion.panes.spring(spring).settlingTime(within: PaneCommitMotion.rest)
+        let time = Motion.panes.spring(.split).settlingTime(within: PaneCommitMotion.rest)
         #expect(move.moves && move.animations.allSatisfy { abs($0.duration - time) < 0.001 },
-                "the new pane's move is not on the \(spring) spring (\(time) s): \(move.animations.map(\.duration))")
+                "the new pane's move is not on the split spring (\(time) s): \(move.animations.map(\.duration))")
 
         Self.keptSizes(turn.frames, root, "the frame that shows the new pane")
         var ticks = 0
@@ -284,6 +283,7 @@ import Testing
         let camera = (value: screen.scroll.value, target: screen.scroll.target)
         let views = screen.dividerViews.map { (kind: $0.key, view: $0.value) }
         let lines = views.filter { $0.view.layer.map { PaneCommitMotionTests.move(of: $0).moves } == true }
+        let slots = screen.layout
 
         Self.echo(turn, shape)
         let pane = try #require(content.panes.first { $0.value.pane.resourceID?.rawValue == turn.provisional.paneID }?.key,
@@ -295,7 +295,8 @@ import Testing
         try #require(ids != nil && ids != before, "SETUP: the echo did not give the new column or row the daemon's id (\(String(describing: ids)))")
         let notes = MotionTrace.notes.map { $0.text }.filter { $0.hasPrefix("layout.commit") }
         #expect(!notes.contains { $0.contains("ends early") }, "the echo ended the motion in flight: \(notes)")
-        #expect(notes.contains { $0.contains("sizes equal: true") }, "the echo is no rename at the same sizes: \(notes)")
+        // The motion lets an echo pass when each column and row keeps its panes in the same shape (only its id changes).
+        #expect(slots.hasSamePaneSlots(as: screen.layout), "the echo changes more than the ids of the columns and rows: \(notes)")
         #expect(PaneCommitMotionTests.inFlight(screen), "the motion is not in flight after the echo")
         #expect(PaneCommitMotionTests.move(of: layer).moves, "the new pane lost its move at the echo: it shows whole from the echo's frame")
         for (kind, view) in lines {
