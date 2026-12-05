@@ -150,6 +150,19 @@ class ReplayTests(unittest.TestCase):
         self.check(machine_link("import Foundation"), machine_link("public import Foundation"),
                    ["AgentPane/AgentPaneMachineLink.swift"], "public-uses-internal-import")
 
+    def test_74919_observable_macro_on_public_class_needs_public_observation(self):
+        def marks(imp):
+            return {"Bridge/CloudTerminalMarks.swift": f"""
+                {imp}
+                @MainActor
+                @Observable
+                public final class CloudTerminalMarks {{
+                    public init() {{}}
+                }}
+            """}
+        self.check(marks("import Observation"), marks("public import Observation"),
+                   ["Bridge/CloudTerminalMarks.swift"], "public-uses-internal-import")
+
     def test_72807_base_drops_nonisolated_deinit(self):
         # The culprit changed only the base class; the subclass that stops compiling is unchanged.
         self.check(live_resize(""), live_resize("nonisolated deinit {}"),
