@@ -137,7 +137,9 @@ import Testing
         await drain { r.frame(); b.frame() }
         let demoA = try #require(r.view.controller.demo), demoB = try #require(b.view.controller.demo)
         let before = try #require(transcriptRow(demoB, root)).height
-        #expect(demoA.longTextBandHit(try transcriptBand(demoA, root)), "pane A's band took no click")
+        // (A Bool first: `#expect` on the call itself reflects the whole view to print it.)
+        let took = demoA.longTextBandHit(try transcriptBand(demoA, root))
+        #expect(took, "pane A's band took no click")
         await drain { r.frame(); b.frame() }
         let a = try #require(transcriptRow(demoA, root)), inB = try #require(transcriptRow(demoB, root))
         #expect(a.height > before + 100, "pane A's row did not expand (\(before) to \(a.height))")
@@ -158,7 +160,9 @@ import Testing
         await drain { r.frame(); b.frame() }
         let demoA = try #require(r.view.controller.demo)
         let before = try #require(threadRow(demoB, root)).height
-        #expect(demoA.longTextBandHit(try transcriptBand(demoA, root)), "pane A's band took no click")
+        // (A Bool first: `#expect` on the call itself reflects the whole view to print it.)
+        let took = demoA.longTextBandHit(try transcriptBand(demoA, root))
+        #expect(took, "pane A's band took no click")
         await drain { r.frame(); b.frame() }
         let copy = try #require(threadRow(demoB, root))
         #expect(copy.height > before + 100 && abs(copy.height - expectedHeight(copy, scale: demoB.renderScale)) < 0.5,
@@ -180,12 +184,13 @@ import Testing
         let v = try #require(zip(demoA.threadViews, demoA.threadSpecs).first { $0.1.key == copy.key }?.0)
         guard case let .part(row) = copy.kind else { return }
         let band = try #require(TiledBubble.wholeBand(copy, row: row, body: RowDraw.bodyRect(copy)))
-        demoA.scrollThread(by: demoA.threadArea.midY - (v.frame.minY + band.rect.midY))
-        #expect(demoA.threadLongTextBandHit(CGPoint(x: band.rect.midX + v.frame.minX, y: band.rect.midY + v.frame.minY)),
-                "pane A's thread band took no click")
+        _ = demoA.scrollThread(by: demoA.threadArea.midY - (v.frame.minY + band.rect.midY))
+        let took = demoA.threadLongTextBandHit(CGPoint(x: band.rect.midX + v.frame.minX, y: band.rect.midY + v.frame.minY))
+        #expect(took, "pane A's thread band took no click")
         await drain { r.frame(); b.frame() }
         let inB = try #require(transcriptRow(demoB, root))
-        #expect(!LongTextFold.isFolded(root, LongTextStore.shared.layout(Self.text(inB), width: inB.width, message: root, markdown: false)))
+        let folded = LongTextFold.isFolded(root, LongTextStore.shared.layout(Self.text(inB), width: inB.width, message: root, markdown: false))
+        #expect(!folded, "pane A's thread band left the message folded")
         #expect(abs(inB.height - expectedHeight(inB, scale: demoB.renderScale)) < 0.5,
                 "pane B's row kept \(inB.height) pt after pane A's thread band expanded the message")
     }
