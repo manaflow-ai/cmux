@@ -1,6 +1,7 @@
 // One re-export line per extension namespace. Keep sorted; merges stay trivial.
 export * as auth from "./auth.ts";
 export * from "./bin.ts";
+export * from "./capabilities.ts";
 export * from "./env.ts";
 export * from "./folder.ts";
 export * from "./fs.ts";

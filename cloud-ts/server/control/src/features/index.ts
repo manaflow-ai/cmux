@@ -1,5 +1,6 @@
 import { accounts } from "./accounts.ts";
 import { activity } from "./activity.ts";
+import { capabilities } from "./capabilities.ts";
 import { environments } from "./environments.ts";
 import { folders } from "./folders.ts";
 import { fsFeature } from "./fs.ts";
@@ -25,6 +26,7 @@ export const FEATURES: Feature[] = [
   plans,
   accounts,
   activity,
+  capabilities,
   environments,
   folders,
   fsFeature,
