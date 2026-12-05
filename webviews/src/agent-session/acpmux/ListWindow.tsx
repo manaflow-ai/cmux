@@ -11,11 +11,16 @@
 // (ModelPicker.tsx ModelRows), with one row height; these entries differ in height.
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+/** The entries' identities, read by place: `key` reads one (the caller may make its entry for it), `known`
+ * only one made already, else undefined (the entry counts its estimate): a search's thousand matches are
+ * made only where the list draws them. */
+export type WindowKeys = { count: number; key(index: number): string; known(index: number): string | undefined };
+
 export type ListWindowProps = {
   /** The element that scrolls the entries (the list holding them, with rows before them). */
   scroller: HTMLElement | null;
   /** Each entry's identity, in order. */
-  keys: readonly string[];
+  keys: WindowKeys;
   /** An entry's height until it is drawn and measured. Stable while `keys` are (a scroll reads no entry again). */
   estimate(index: number): number;
   /** The entry the keyboard is on: drawn and brought into view (nearest edge) when it changes; -1 for none. */
@@ -61,35 +66,39 @@ const unmeasured = (learned: ReadonlyMap<number, number>, estimate: number) => l
 
 /** The drawn entries' heights that differ from what is known (a measured height, else `unmeasured`),
  * from the elements before the bottom spacer `tail`, last to first; the first height measured for an
- * estimate not measured before; and the first drawn element. */
+ * estimate not measured before; whether `starts` counted a drawn entry at another height than it has
+ * (an entry made by this draw, whose key `starts` did not know); and the first drawn element. */
 function measureDrawn(
   tail: HTMLElement,
   first: number,
   last: number,
-  keys: readonly string[],
+  keys: WindowKeys,
+  starts: readonly number[],
   sizes: ReadonlyMap<string, number>,
   learned: ReadonlyMap<number, number>,
   estimate: (index: number) => number,
 ) {
   let changed: Map<string, number> | undefined;
   let learnedNow: Map<number, number> | undefined;
+  let stale = false;
   let firstNode: HTMLElement = tail;
   let node = tail.previousElementSibling as HTMLElement | null;
   for (let index = last; index >= first && node; index -= 1) {
     const size = node.offsetHeight;
     const guess = estimate(index);
+    const key = keys.key(index);
     if (size > 0 && !learned.has(guess) && !learnedNow?.has(guess)) {
       if (!learnedNow) learnedNow = new Map(learned);
       learnedNow.set(guess, size);
     }
-    if (size > 0 && (sizes.get(keys[index]!) ?? unmeasured(learnedNow ?? learned, guess)) !== size) {
+    if (size > 0 && (sizes.get(key) ?? unmeasured(learnedNow ?? learned, guess)) !== size) {
       if (!changed) changed = new Map(sizes);
-      changed.set(keys[index]!, size);
-    }
+      changed.set(key, size);
+    } else if (size > 0 && starts[index + 1]! - starts[index]! !== size) stale = true;
     firstNode = node;
     node = node.previousElementSibling as HTMLElement | null;
   }
-  return { changed, learned: learnedNow, firstNode };
+  return { changed, learned: learnedNow, stale, firstNode };
 }
 
 /** The entries from the one that ends after `from` to the one that starts before `to` (none of an empty list). */
@@ -123,11 +132,13 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
   // and per new measure, not per scroll.
   const starts = useMemo(() => {
     const at = [0];
-    for (let index = 0; index < keys.length; index++)
-      at.push(at[index]! + (sizes.get(keys[index]!) ?? unmeasured(learned, estimate(index))));
+    for (let index = 0; index < keys.count; index++) {
+      const key = keys.known(index);
+      at.push(at[index]! + ((key === undefined ? undefined : sizes.get(key)) ?? unmeasured(learned, estimate(index))));
+    }
     return at;
   }, [keys, sizes, learned, estimate]);
-  const total = starts[keys.length]!;
+  const total = starts[keys.count]!;
 
   if (shownList !== listKey) {
     // Another list shows from its top.
@@ -135,7 +146,7 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
     setTop(0);
     setScrollTo({ top: 0 });
   }
-  const activeKey = active >= 0 && active < keys.length ? keys[active] : undefined;
+  const activeKey = active >= 0 && active < keys.count ? keys.key(active) : undefined;
   if (view && followed !== activeKey) {
     setFollowed(activeKey);
     if (activeKey !== undefined) {
@@ -187,10 +198,12 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
       // Where it landed (the scroller clamps); the same top sets nothing.
       setTop(scrollElement(scroller, scrollTo.top));
     }
-    const measured = measureDrawn(tail, first, last, keys, sizes, learned, estimate);
+    const measured = measureDrawn(tail, first, last, keys, starts, sizes, learned, estimate);
     const { changed, firstNode } = measured;
     if (measured.learned) setLearned(measured.learned);
+    // An entry this draw made counts its own height now (`starts` read it as unknown).
     if (changed) setSizes(changed);
+    else if (measured.stale && !measured.learned) setSizes(new Map(sizes));
     // Where the entries start in the scroller's content: the first drawn one's top, less the entries
     // above it (the top spacer's height).
     const box = scroller.getBoundingClientRect();
@@ -200,7 +213,7 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
         box.top -
         scroller.clientTop +
         scroller.scrollTop -
-        (keys.length > 0 ? starts[first]! : 0),
+        (keys.count > 0 ? starts[first]! : 0),
       height: laidOutHeight(scroller),
       width: scroller.clientWidth,
     };
@@ -214,7 +227,9 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
     );
   }, [scroller, scrollTo, first, last, keys, sizes, learned, estimate, starts, view]);
   // Every drawn entry's key: a mark on drawn rows is set again only when another entry is drawn.
-  const drawn = keys.slice(first, last + 1).join("\u0001");
+  const drawnKeys: string[] = [];
+  for (let index = first; index <= last; index++) drawnKeys.push(keys.key(index));
+  const drawn = drawnKeys.join("\u0001");
   useLayoutEffect(() => onDrawn?.(), [drawn, onDrawn]);
 
   // Keyed by place, not by entry: "o" turns a tab's rows into a search's, and each key of a search

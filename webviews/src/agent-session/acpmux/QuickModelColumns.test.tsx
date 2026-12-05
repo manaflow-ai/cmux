@@ -5,7 +5,7 @@ import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccounts";
-import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
+import { menuSizeNames, sectionsOfRows, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { translate } from "./i18n";
 import { settleReact } from "../../../test/support/domTeardown";
@@ -140,6 +140,8 @@ type Calls = {
   /// The chat routes set (`ChatAccounts.set`) and the family defaults set (`setDefault`), in order.
   routes: (string | null)[];
   defaults: string[];
+  /// The harnesses whose search rows the menu read (`search.sections`, Session `sections`).
+  rowsRead: string[];
 };
 
 function Harness({
@@ -190,6 +192,16 @@ function Harness({
           },
         }
       : {}),
+  };
+  const find = (query: string) => {
+    const words = query.split(" ");
+    const named = ["low", "medium", "high"].includes(words.at(-1) ?? "") ? words.pop() : undefined;
+    const text = words.join(" ");
+    return list.flatMap((family) =>
+      [...family.models, ...family.more]
+        .filter((row) => row.name.toLowerCase().includes(text))
+        .map((row) => (named ? { ...row, effort: named } : row)),
+    );
   };
   return (
     <QuickModelColumns
@@ -243,16 +255,20 @@ function Harness({
         account: { sessionId: "chat-1", accounts },
         search: {
           // A trailing level word names the level a match lands with, as the real search's does ("sol high").
-          find: (query) => {
-            const words = query.split(" ");
-            const named = ["low", "medium", "high"].includes(words.at(-1) ?? "") ? words.pop() : undefined;
-            const text = words.join(" ");
-            return list.flatMap((family) =>
-              [...family.models, ...family.more]
-                .filter((row) => row.name.toLowerCase().includes(text))
-                .map((row) => (named ? { ...row, effort: named } : row)),
-            );
-          },
+          find,
+          // Each harness's rows made when read, as ModelPicker's are: the menu says which it read.
+          ...(session.sections
+            ? {
+                sections: (query: string) =>
+                  sectionsOfRows(find(query)).map((section) => ({
+                    ...section,
+                    rows: () => {
+                      calls.rowsRead.push(section.family);
+                      return section.rows();
+                    },
+                  })),
+              }
+            : {}),
           pick(row) {
             calls.picks.push(row);
           },
@@ -288,6 +304,8 @@ type Session = {
   /// The pane runs a harness's own login in a terminal (ChatAccounts.logIn).
   terminalLogIn?: boolean;
   setup?: { text: string; detail?: string; busy: boolean; actions: { label: string; run(): void }[] };
+  /// The search gives each harness's matches as a section whose rows are made when read (ModelPicker's).
+  sections?: boolean;
 };
 
 async function openMenu(
@@ -309,6 +327,7 @@ async function openMenu(
     routes: [],
     defaults: [],
     terminalLogins: [],
+    rowsRead: [],
   };
   await act(async () => {
     root = createRoot(container);
@@ -1772,4 +1791,23 @@ test("harness install/setup strip sits in the models column, not above the left 
   const wrap = lists.querySelector(":scope > .acpmux-cols-setup-wrap");
   expect(wrap).not.toBeNull();
   expect(wrap?.querySelector(".acpmux-cols-setup")?.textContent).toContain("Installing Gemini CLI…");
+});
+
+// cmux#74194: the first search key used to make every match's row (977 for "o" on a full rail) before
+// drawing ~20. The menu reads a harness's rows only when one of them is drawn, picked or held.
+test("a search makes only the drawn harnesses' rows", async () => {
+  const many = (id: string, count: number): QuickFamily => ({
+    id,
+    name: id,
+    accountFamily: id,
+    models: Array.from({ length: count }, (_, index) => model(id, `Opus ${id} ${index}`)),
+    more: [],
+  });
+  const far = Array.from({ length: 12 }, (_, index) => many(`far${index}`, 40));
+  const calls = await openMenu([claude, codex, ...far], "medium", undefined, { sections: true });
+  await search("o");
+  expect(rows().some((row) => row.textContent?.includes("Opus"))).toBe(true);
+  expect(calls.rowsRead).toContain("claude");
+  expect(calls.rowsRead).not.toContain("far11");
+  expect(new Set(calls.rowsRead).size).toBeLessThan(far.length);
 });
