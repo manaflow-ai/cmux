@@ -106,8 +106,9 @@ enum WorkspaceStructureHandlers {
                 let resource = daemon.store.stateResourceID(workspace: key)
                 // Through the funnel: the action run waits for the layout's
                 // echo, so `created` names the tabs it made.
+                let targetSize = (windows.controller(for: target) ?? windows.active).flatMap { windowSinglePaneTerminalSize($0, screenCount: blueprint.screens.count) }
                 try await daemon.perform(label + " layout") { connection in
-                    try await WorkspaceBlueprintBuilder(daemon: daemon, connection: connection, key: key, browsers: withBrowsers, defaultEngine: engine)
+                    try await WorkspaceBlueprintBuilder(daemon: daemon, connection: connection, key: key, browsers: withBrowsers, defaultEngine: engine, targetSize: targetSize)
                         .build(blueprint)
                     if metadata, blueprint.color != nil || blueprint.icon != nil {
                         try await connection.state.setWorkspaceIdentity(key, resource: resource,

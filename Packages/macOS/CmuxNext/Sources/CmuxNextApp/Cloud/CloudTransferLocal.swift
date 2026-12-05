@@ -141,10 +141,10 @@ struct CloudTransferLocal {
     /// The person's copy: a new workspace here with a terminal in the copied folder.
     private func openCopy(_ folder: String, name: String) async throws {
         guard let connection = services.daemon.connection else { throw DaemonError.notConnected }
-        let workspace = NewWorkspacePlacements.placedKey(in: services.windows)
+        let workspace = NewWorkspacePlacements.placedKey(in: services.windows), size = servicesSinglePaneTerminalSize(services)
         _ = try await WorkspaceCreation.createWithFirstTab(workspace, name: name.isEmpty ? nil : name, on: connection,
                                                            repair: services.emptyWorkspaces) { result in
-            try await connection.createTerminal(in: result.key, cwd: folder)
+            try await connection.createTerminal(in: result.key, cwd: folder, size: size)
         }
         services.windows.reveal(workspaceID: workspace.rawValue)
     }
