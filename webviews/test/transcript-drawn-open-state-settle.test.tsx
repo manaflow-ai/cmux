@@ -10,6 +10,7 @@ import type { AcpmuxRow, RowHeights } from "../src/agent-session/acpmux/model";
 import type { FollowChase } from "../src/agent-session/acpmux/conversation/followChase";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
+import { drawShippedList } from "./support/shippedList";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -174,6 +175,11 @@ test("a disclosure choice on a row's call changes its signature", async () => {
 });
 
 test("after a motion comes to rest no row keeps an inline translate, and every mounted row is read", async () => {
+  // The shipped list's mechanism: its follow chase carries the thread on an inline translate, and its
+  // end settles the rows. The anchored list has no chase: a view that follows is written at its end in
+  // the pass that reads a height (list/listEngine.test.ts "a row that grows at the end keeps the end in
+  // view, without a render"), and its motions are Web Animations that leave no inline style.
+  const shippedList = drawShippedList(dom.window);
   observers.length = 0;
   chases.length = 0;
   const turns = Array.from({ length: 3 }, (_, index) => [
@@ -218,5 +224,6 @@ test("after a motion comes to rest no row keeps an inline translate, and every m
     expect(spacer.style.height).not.toBe(before);
   } finally {
     await act(async () => root.unmount());
+    shippedList();
   }
 });

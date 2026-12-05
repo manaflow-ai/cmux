@@ -434,6 +434,43 @@ def stored_artifact(url: str, checksum: str, store: Path, download=curl_download
     return blob
 
 
+def install_built_zip(url: str, blob: Path, checksum: str, cache: Path) -> Path:
+    """Put a zip this build compiled at SwiftPM's cache name for `url`.
+
+    `link_into_cache` treats an existing entry as this artifact only when its hash equals the blob's stem, so
+    the file it links is named `<checksum>.zip`. A checksum that is not the zip's hash fails the caller.
+    """
+    if not re.fullmatch(r"[0-9a-f]{64}", checksum):
+        raise ValueError(f"checksum is not 64 hex chars: {checksum}")
+    actual = sha256(blob)
+    if actual != checksum:
+        raise ValueError(f"{blob} hashes to {actual}, not {checksum}")
+    named = blob.with_name(f"{checksum}.zip")
+    if named != blob:
+        if named.exists():
+            named.unlink()
+        shutil.copyfile(blob, named)
+        blob = named
+    return link_into_cache(blob, cache, url)
+
+
+def install_built_cli(argv: list[str]) -> int:
+    """`--install-built URL ZIP CHECKSUM [--cache DIR]` seeds one locally built zip and fails on a bad checksum."""
+    parser = argparse.ArgumentParser(description="Seed SwiftPM's cache with a zip this checkout just built.")
+    parser.add_argument("--install-built", nargs=3, metavar=("URL", "ZIP", "CHECKSUM"))
+    parser.add_argument("--cache", type=Path, help="SwiftPM artifacts directory (default: SwiftPM's own)")
+    args = parser.parse_args(argv)
+    url, zip_path, checksum = args.install_built
+    cache = args.cache if args.cache is not None else swiftpm_artifact_cache()
+    try:
+        entry = install_built_zip(url, Path(zip_path), checksum, cache)
+    except (OSError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(entry)
+    return 0
+
+
 def link_into_cache(blob: Path, cache: Path, url: str) -> Path:
     """Put `blob` at SwiftPM's cache name for `url` (a hard link when the store shares its file system)."""
     cache.mkdir(parents=True, exist_ok=True)
@@ -516,6 +553,9 @@ def authenticate_pin_fetches(environ, packages: list[Path]) -> None:
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--install-built" in argv:
+        return install_built_cli(argv)
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     darwin = sys.platform == "darwin"
     parser.add_argument("--store", type=Path, required=not darwin, default=MAC_STORE if darwin else None,

@@ -4,7 +4,7 @@
 # Attempt 1 takes the owned side label (CI_PR_POOL_OWNED), a re-run vars.MACOS_RUNNER_26 or Blacksmith macOS;
 # only a fork's run uses GitHub's macos-26 (tests/test_ci_no_github_hosted_macos.py, test_ci_paid_queue_pin.py). Build the app, boot an iPhone simulator, launch it and drive the chat
 # composer keyboard (ComposerKeyboardPinUITests, both the Chief and the terminal composer) and the terminal
-# keyboard (TerminalKeyboardNoResizeUITests: vim and a mock Claude Code screen, keyboard up and down five
+# keyboard (TerminalKeyboardTUIResizeUITests: vim, htop, Claude Code screens and a shell, keyboard up and down five
 # times) through XCUITest. Every XCTAttachment screenshot, a screen recording and the result bundle's test
 # results are uploaded as the `ios-sim-screenshots` artifact. Same harness as ios-launch-tti-hosted.yml:
 # scripts/ci/cmux-next-ios-sim.sh test ui=SUITE,SUITE video.
@@ -116,7 +116,7 @@ jobs:
         run: |
           set -uo pipefail
           bash scripts/ci/cmux-next-ios-sim.sh test \
-            ui=ComposerKeyboardPinUITests,TerminalKeyboardNoResizeUITests video
+            ui=ComposerKeyboardPinUITests,TerminalKeyboardTUIResizeUITests video
           rc=$?
           echo "status=$rc" >> "$GITHUB_OUTPUT"
           exit "$rc"

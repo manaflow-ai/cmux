@@ -6,7 +6,8 @@
 // sidebar". The Environment list is the real one, with the cloud rows where Remote Control was.
 // The sidebar's rows are native (CmuxNextSidebar), so the mark here is a sketch of them for
 // choosing a look; the Swift row follows the pick.
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
+import { setHeaderState } from "../header/headerState";
 import { componentEntry } from "../../../gallery/format";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { SessionInfoPanel } from "../session-info/SessionInfo";
@@ -54,6 +55,12 @@ function Info({
   cloudRaw,
 }: Extract<Props, { stage: "info" }>) {
   const [view, setView] = useState<HybridView>(pin ? { ...VIEWS[state], pin } : VIEWS[state]);
+  // The app's chat state carries the move (`pane.tabState`'s `place`): the machine row's end word and menu read it.
+  useLayoutEffect(() => {
+    setHeaderState({
+      place: move ? { mode: "local", at: "local", move: { ...MOVES[move], session: "hybrid-gallery" } } : undefined,
+    });
+  }, [move]);
   return (
     <div className="acpmux-shell" style={{ height: "100%" }}>
       <SessionInfoPanel width={300} placement="overlay">
@@ -143,7 +150,7 @@ export default componentEntry<Props>({
   variants: {
     // Leo, 2026-12-01: "cuz this area could also have the move to cloud/local we just have to make sure we have the state".
     "machine-moving": {
-      note: "The machine row's choices on, no plan slots: a move to Cloud under way, its step and Cancel, from the composer chip's own state.",
+      note: "A move to Cloud under way: the row's end word says it (the chip's state), Cancel is in the row's menu, and no step line or card is drawn.",
       props: {
         stage: "info",
         look: "where",
@@ -155,7 +162,7 @@ export default componentEntry<Props>({
       },
     },
     "machine-move-failed": {
-      note: "A failed move: the plain failure, 'Still running on This Mac', and Retry. The chat stays where it ran.",
+      note: "A failed move: the row's end word says Failed, Retry and the plain failure are in the row's menu; no line under the row.",
       props: {
         stage: "info",
         look: "where",

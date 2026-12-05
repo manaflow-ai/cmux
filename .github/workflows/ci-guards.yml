@@ -534,6 +534,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_router_areas.py
 
+      - name: Validate the iPhone source scanners route (advisory, every cmux-next-ios head)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_source_scanners_route.py
+
       - name: Validate repo scripts run after checkout
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_repo_scripts_after_checkout.py
@@ -2724,6 +2728,10 @@ jobs:
       - name: Validate iOS live lease history log
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_lease_log.py
+
+      - name: Validate iOS live build slots and FFI cache folder
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_build_slots.py
 
       - name: Validate opaque App Store screenshots
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}

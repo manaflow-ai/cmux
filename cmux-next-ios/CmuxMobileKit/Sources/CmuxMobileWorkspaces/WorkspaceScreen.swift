@@ -65,7 +65,7 @@ public struct WorkspaceScreen: View {
     /// Developer switch `devswitch.shell.toolbarPlacement`: one toolbar at the top, or the bottom thumb row.
     @AppStorage(CmuxMobilePreferences.Key.toolbarPlacement) private var toolbarPlacementName = CmuxMobilePreferences.defaultToolbarPlacement
     private var toolbarPlacement: WorkspaceToolbarPlacement { .named(toolbarPlacementName) }
-    /// Settings › Horizontal tabs: the top bar's paged strip of the active tab's pane.
+    /// Settings › Horizontal tabs: the top bar's paged strip of the workspace's tabs, pane by pane.
     @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
     /// Developer switch `devswitch.tabs.quickSlide`: the strip's quick slide prototype.
     @AppStorage(CmuxMobilePreferences.Key.quickSlide) private var quickSlide = CmuxMobilePreferences.defaultQuickSlide
@@ -176,6 +176,12 @@ public struct WorkspaceScreen: View {
                             }
                     }
                 }
+            }
+            // Screen Sharing turned on or off while this workspace shows (its DEV switch, sign-out):
+            // + and the tab follow, and a hidden tab on screen falls back to the opening tab.
+            .onChange(of: screenSharing.map(ObjectIdentifier.init)) { _, _ in
+                source.screenSharing = screenSharing
+                source.offersScreenSharing = screenSharing != nil
             }
             // Rename Tab… (page and card menus), as the Mac's.
             .onChange(of: source.renamingTab?.id) { _, id in

@@ -341,7 +341,7 @@ extension AgentPaneTransport {
     /// posted one under their grant too) ends the hold.
     private func automationSeedHolds(_ facts: Facts, personSent: @autoclosure () -> Bool) -> Bool {
         guard facts.method == "session/prompt", gestures.automationSeedWaits else { return false }
-        guard personSent() || gestures.consumePosted(for: "session/prompt") else { return true }
+        guard personSent() || gestures.consumePosted(for: "session/prompt") else { Self.logger.error("agent pane transport held prompt: automation seed waits for the person's Send session=\(facts.sessionId ?? "-", privacy: .public)"); return true }
         gestures.releaseAutomationSeed()
         return false
     }
@@ -391,7 +391,7 @@ extension AgentPaneTransport {
             case .failure(let refusal):
                 // A folder that is gone: its path, which the page names ("The folder X no longer exists").
                 let detail = refusal.reason == AgentPaneGitHubFolder.cloudOnlyReason ? AgentPaneModel.gitHubFolderCloudOnlyMessage : (refusal.detail ?? refusal.missingPath)
-                return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket, detail: detail, reason: refusal.reason)
+                return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket, detail: detail, reason: refusal.reason, folder: refusal.outsidePath ?? refusal.missingPath)
             }
         }
         // The gesture rule: a ticket for its exact pick (R1: nothing else in `_meta`), else a live gesture.

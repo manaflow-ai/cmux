@@ -15,7 +15,7 @@ enum TabSearchFactsBuilder {
     static func facts(_ services: AppServices, cache: ControlWorkspaceInfoCache? = nil) -> ControlTabSearchFacts {
         ControlTabSearchFacts(lastActive: lastActive(services), closing: closing(services),
                               closed: cache?.closedTabs { closed(services) } ?? closed(services),
-                              titles: titles(services.machines.allWorkspaces.map(\.0), TabTitleResolver(services: services), cache: cache))
+                              titles: titles(services.machines.daemons.flatMap(\.store.workspaces), TabTitleResolver(services: services), cache: cache))
     }
 
     /// The strip's names (`TabTitleResolver`) of the agent chats in `workspaces`, by tab id: their

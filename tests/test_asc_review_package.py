@@ -161,8 +161,8 @@ class NotesTests(FakeAscCase):
                 self.assertIn(label, strings, f"the notes quote {label!r}, which the app does not show")
 
     def test_template_walks_sign_in_chief_and_account_deletion(self):
-        for label in ('"Continue with email"', '"Check your email"', '"Chief Is Off"', '"Turn On"', '"Delete Account"',
-                      '"Delete your cmux account?"', "Settings", '"Account"', '"Not now"'):
+        for label in ('"Continue with email"', '"Check your email"', '"Delete Account"',
+                      '"Delete your cmux account?"', '"Settings"', '"Account"', '"Not now"', "Chief"):
             self.assertIn(label, self.TEMPLATE)
 
     def test_template_promises_no_purchase_while_billing_is_off(self):
@@ -242,17 +242,20 @@ class NotesTests(FakeAscCase):
                              {"CMUX_IOS_REVIEW_CHIEF_NAME": "Chief"})
         self.assertIn("REVIEW_CHIEF_NAME", str(raised.exception))
 
-    def test_the_demo_steps_run_a_terminal_on_the_simulated_mac(self):
-        # The review path needs no Mac and no Cloud credits: the demo account's simulated Mac,
-        # whose terminal answers typed commands and whose browser tab opens a page.
+    def test_the_demo_steps_run_a_terminal_on_the_demo_mac(self):
+        # The review path needs no Mac: the demo account is already paired with a demo Mac
+        # (Aziz, 2026-12-04), whose terminal answers typed commands and whose browser tab opens a page.
         start = self.TEMPLATE.index("## REVIEW DEMO STEPS: START")
         block = self.TEMPLATE[start:self.TEMPLATE.index("## REVIEW DEMO STEPS: END")]
-        for text in ("simulated Mac", "not a real computer", "Workspaces", "website", "terminal", "git status", "Tabs"):
+        for text in ("already paired with a demo Mac named MacBook Pro", "Workspaces", "website", "terminal",
+                     "git status", "Tabs"):
             self.assertIn(text, block)
-        # Chief is still described, outside the required path, with its Turn On step.
-        rest = self.TEMPLATE[self.TEMPLATE.index("## REVIEW DEMO STEPS: END"):]
-        for text in ("Main · Cloud", '"Chief Is Off"', '"Turn On"'):
-            self.assertIn(text, rest)
+        # Never a real, remote or hosted computer, nor one that runs on the iPhone.
+        for text in ("real computer", "remote", "simulated", "run on the iPhone", "hosted"):
+            self.assertNotIn(text, self.TEMPLATE)
+        # Hidden in v1: no Cloud Chief, voice, calls or background audio (I56).
+        for text in ("Cloud", "Microphone", "Speech", "voice", "audio", "call"):
+            self.assertNotIn(text, pkg.TEMPLATE_COMMENT.sub("", self.TEMPLATE))
         self.assertNotIn("Chief named", block)
         self.assertNotIn("replaces the earlier", self.TEMPLATE)
 

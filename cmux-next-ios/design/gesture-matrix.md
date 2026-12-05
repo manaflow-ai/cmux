@@ -61,7 +61,7 @@ Test: the `GestureConflictUITests` method that guards it, or the unit suite.
 | 29 | Terminal | TUI x vertical pan vs selection | each owns its touch | OK | `TerminalTUILocalPanUITests` |
 | 30 | Terminal | text x long press, handles | in-place selection at the finger, not a whole chunk | OWNED: lane `ios-long-press-select` (ask-18247cdaa6) | its cells in `GestureConflictUITests` |
 | 31 | Terminal | key bar x horizontal scroll, joystick | key bar, no back | OK | |
-| 32 | Terminal | output x interactive dismissal | keyboard follows | OK | `TerminalKeyboardNoResizeUITests` |
+| 32 | Terminal | output x interactive dismissal | keyboard follows | OK | `TerminalKeyboardTUIResizeUITests` |
 | 33 | Artifacts | image x pinch, pan, dismiss drag | zoom first, dismiss when fitted | OK | |
 | 34 | Feed | row x vertical vs trailing swipe | scroll vertical | OK | `FeedSwipeActionsUITests` |
 | 35 | Feed | reply field x drag vs row swipe | text owns it | OPEN | cluster B |

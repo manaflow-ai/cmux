@@ -54,8 +54,19 @@ public final class TerminalModel {
     /// showing its last frame meanwhile), then what is going on. Retry sits
     /// beside it (``reconnect``).
     public var connectionLine: String? {
-        quietStatus.isShown ? connectionState.quietLine : nil
+        if shellEnded { return Self.processExitedLine }
+        return quietStatus.isShown ? connectionState.quietLine : nil
     }
+    /// The Mac's live list says this terminal's shell ended: the line says so at once, in the
+    /// Mac's words (its status line, `terminal.link.exited`), and nothing covers the screen.
+    public var shellEnded = false
+    /// The Mac's Restart Shell Here beside that line (nil: this phone cannot edit tabs).
+    /// Not observed: it changes with ``shellEnded``, which redraws the line.
+    @ObservationIgnored public var restartShell: (@MainActor () async -> Void)?
+    /// The Mac's status line for a shell that ended (`terminal.link.exited`).
+    public static let processExitedLine = "Process exited"
+    /// The Mac's restart button title (`terminal.restart.button`).
+    public static let restartShellTitle = "Restart Shell Here"
     var sticky = TerminalStickyModifiers()
 
     // Composer
@@ -80,17 +91,20 @@ public final class TerminalModel {
         didSet { updateCovered() }
     }
     /// Sends one attachment to the Mac and returns its path there (the
-    /// link's `upload` service). Nil hides the attachment menu: without a
-    /// Mac to receive them there is nothing honest to attach.
+    /// link's `upload` service). Nil until the page has a Mac to send to:
+    /// Send then keeps the attachments and says so.
     public var uploader: (@MainActor (_ payload: LinkUpload.Payload, _ name: String) async throws -> String)?
-    /// The composer shows its `+` menu: a Mac can receive attachments, or
-    /// the DEBUG mock stands in for one so layout captures match live (SPEC M4).
+    /// The composer shows its `+` menu: on every terminal of a Mac, from the
+    /// page's first frame, connected or not (the composer is whole in every
+    /// state of the link; a `+` that came with the live session moved the
+    /// field on every launch). Only the App Review demo's scripted shell,
+    /// which has no Mac behind it, has none; the DEBUG mock stands in for a
+    /// Mac so layout captures match live (SPEC M4).
     var attachmentsAvailable: Bool {
-        if uploader != nil { return true }
         #if DEBUG
-        return session is MockTerminalSession
+        return true
         #else
-        return false
+        return !(session is MockTerminalSession)
         #endif
     }
     #if DEBUG
@@ -153,6 +167,9 @@ public final class TerminalModel {
 
     /// The page drew output since its card snapshot (`TerminalCardLiveRefresh`).
     public var cardIsBehind: Bool { lastDrawnOutput > cardSnapshotAt }
+    /// The card was taken in the last 0.3 s and the page drew nothing since (the grid's zoom took it
+    /// as the page left): the page's leave takes no second one.
+    var cardIsFresh: Bool { !cardIsBehind && CACurrentMediaTime() - cardSnapshotAt < 0.3 }
 
     /// The page is in a window, so its presented frame can be copied for the card.
     public var canCaptureCard: Bool { controller?.viewIfLoaded?.window != nil }
@@ -531,6 +548,10 @@ public final class TerminalModel {
     /// Grid sizes this page sent the Mac (`TerminalViewController.sendResize`),
     /// for demos and UI tests.
     public internal(set) var ptyResizesSent = 0
+    /// How long a full-screen app's own redraw took to reach the screen after
+    /// the soft keyboard stopped (ms, one per keyboard move that changed its
+    /// rows), for demos and UI tests (`TerminalViewController.keyboardStopped`).
+    public internal(set) var keyboardRedrawMs: [Int] = []
     #if DEBUG
     /// DEBUG: the terminal demo driver's last step (`TerminalDemoDriver`).
     var demoNote = "start"
@@ -557,6 +578,14 @@ public final class TerminalModel {
     /// with no presented frame keeps the card as it is.
     public func refreshCardSnapshot() {
         guard let capture = controller?.capture(hidingCursor: false), capture.surface != nil || capture.fallback != nil else { return }
+        takeCard(capture)
+    }
+
+    /// The card from `capture` (the frame copied on the main thread): composed and checked for a
+    /// blank frame off the main thread, then put on the card unless a newer card came first. The
+    /// render on the main thread held it 739 ms as a terminal page left the screen (improve-loop,
+    /// 2026-12-04: CIContext building its pipeline in `viewWillDisappear`).
+    func takeCard(_ capture: TerminalPageCapture) {
         cardRenders += 1
         let serial = cardRenders
         cardSnapshotAt = CACurrentMediaTime()
@@ -771,6 +800,15 @@ public final class TerminalModel {
             addAttachment(ComposerAttachment(kind: .image, name: "Photo \(index + 1).png", thumbnail: image, data: image.pngData()))
         }
         addAttachment(ComposerAttachment(kind: .file, name: "build.log", data: Data(repeating: 0x61, count: 18_432)))
+    }
+
+    /// Demo drivers (`ws-terminal-composer` with `CMUX_MOBILE_DEMO_COMPOSER=sending`): attachments
+    /// upload to no Mac, each taking `seconds`, so captures see the send button while it sends.
+    public func demoSlowUploads(seconds: Double) {
+        uploader = { _, name in
+            try await Task.sleep(for: .seconds(seconds))
+            return "/tmp/cmux-demo/\(name)"
+        }
     }
 
     /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a

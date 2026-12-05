@@ -87,13 +87,15 @@ There are two kinds of browser in cmux, with different ids:
 | `browser_…` | the cmux-tui daemon | `cmux browser browser_… navigate --url URL`, `key`, `text`, `show`, `close` |
 
 In the app, use the `tab_…` form. Page commands accept a tab id or any unique
-prefix of one. `page` means the browser nearest you: one in your own workspace,
-then one in your sidebar group, never the person's focused tab elsewhere, a
-workspace that is merely next to yours in the sidebar (another task's), or one
-in another session. With none near you it fails: `page new-tab URL` opens your
-own beside you; to use another tab, list every tab with
-`cmux browser page tabs --all` and name one. `cmux --json identify` reports it
-as `browser`.
+prefix of one. Work only in a browser in your own workspace, never one in Home
+beside the Chief, the person's focused tab elsewhere, or another workspace,
+even one in your sidebar group, unless the person names it. `page` means the
+browser in your own workspace; with none there it fails. Your default is your
+own tab in a split right of your chat: `cmux browser right navigate URL --agent
+"<your name>"` opens it there (making the split when there is none), and later
+`cmux browser right <verb>` drives it. To use another tab the person named,
+list every tab with `cmux browser page tabs --all` and name it. `cmux --json
+identify` reports your browser as `browser`.
 
 ## Open a browser tab
 

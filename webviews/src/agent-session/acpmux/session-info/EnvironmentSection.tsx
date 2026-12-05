@@ -320,7 +320,9 @@ export function EnvironmentSection({
           <MachinePlace control={machinePlace} look="stacked" />
         </li>
       )}
-      {cloud && <MachinePlaceStatus control={cloud} />}
+      {/* Leo, 2026-12-04: "why do we show all this in progress stuff? we dont need them we just need it to work fast... let's have only the context menu selection thing and put it in session info only". The menu row's end word is
+          the move's status (Copying, Failed) and its menu has Cancel and Retry: no step line under it. */}
+      {cloud && <MachinePlaceStatus control={cloud} moveLine={!rowMenuSession} />}
       {machineCardView && (
         <li className="acpmux-session-info-machine-card" data-testid="session-info-machine-card">
           {machineCardView.header}

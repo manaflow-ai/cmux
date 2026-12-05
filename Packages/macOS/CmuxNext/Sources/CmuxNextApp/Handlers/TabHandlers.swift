@@ -93,14 +93,15 @@ enum TabHandlers {
         // `window` group there (`window-records-v1`). With no group to reopen (an older daemon, a
         // record write that failed) the app's registry reopens the last closed window.
         registry.bind("reopenClosedBrowserPanel", invoke: { _ in
-            if let entry = DaemonClosedHistory.newest(for: ctx.services.windows.active?.state.id, in: ctx.services) {
-                return DaemonClosedHistory.reopen(entry, services: ctx.services)
-            }
-            if ctx.services.windows.reopenClosedWindow() { return }
-            guard DaemonClosedHistory.isServed(in: ctx.services) else {
-                return ctx.refuse(RefusalStrings.needsDaemonCapability(DaemonCapability.stateResources.rawValue))
-            }
-            ctx.refuseQuietly(RefusalStrings.noRecentlyClosedTab)
+            let windowID = ctx.services.windows.active?.state.id
+            DaemonClosedHistory.reopenNext(in: ctx.services, pick: { DaemonClosedHistory.newest(for: windowID, in: ctx.services) }, onEmpty: {
+                if ctx.services.windows.reopenClosedWindow() { return nil }
+                if !DaemonClosedHistory.isServed(in: ctx.services) {
+                    let reason = RefusalStrings.needsDaemonCapability(DaemonCapability.stateResources.rawValue)
+                    ctx.refuse(reason); return ActionWorkFailure(refusal: .unavailable, reason: reason)
+                }
+                ctx.refuseQuietly(RefusalStrings.noRecentlyClosedTab); return nil
+            })
         })
     }
 

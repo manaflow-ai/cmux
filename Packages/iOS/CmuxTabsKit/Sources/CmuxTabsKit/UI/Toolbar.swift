@@ -174,8 +174,11 @@ struct TabsToolbar: View {
 
     private var showsStrip: Bool { strip != nil && !chrome.editing && theme.metrics.barEdge == .top }
     private var collapsed: Bool { chrome.bar == .collapsed && !chrome.editing }
-    /// Over the active page's band the bar takes the band's light or dark, as the status bar
-    /// does: a black terminal in light mode reads white chip titles, not black ones.
+    /// Over the active page's top color the bar takes its light or dark, as the status bar does:
+    /// a black terminal in light mode reads white chip titles, not black ones. The kit draws no
+    /// band of that color: each page's own scroll edge effect (or, for a page with no scroll
+    /// view, its own top fill) is what shows under the bar (Aziz, 2026-12-03: a hand-made band
+    /// read as an artificial grey strip over a black chat).
     private var bandScheme: ColorScheme? {
         guard showsStrip, let color = tab?.pageColor else { return nil }
         // Resolved for the screen's own appearance: `UITraitCollection.current` is not dark while
@@ -186,7 +189,10 @@ struct TabsToolbar: View {
     }
     private var historyState: BackForwardState { BackForwardState(tab: tab, sidesVisible: chrome.sidesVisible, editing: chrome.editing) }
     private var splitBack: Bool { historyStyle == .today && historyState.forwardShown }
-    private var pageControls: PageHistoryControls { PageHistoryControls(style: historyStyle, tab: tab, editing: chrome.editing) }
+    private var pageControls: PageHistoryControls {
+        PageHistoryControls(style: historyStyle, tab: tab, editing: chrome.editing,
+                            accessoryOwnsHistory: strip != nil && theme.metrics.barEdge == .top)
+    }
     /// The ← → capsule's width beside Back (`split`), gap included.
     private static let splitGap: CGFloat = 6
     private var backExtra: CGFloat? {
@@ -226,11 +232,6 @@ struct TabsToolbar: View {
                 .position(x: row.midX, y: row.midY)
                 .allowsHitTesting(!collapsed)
                 .accessibilityHidden(true)
-            if showsStrip, let strip {
-                // In the screen's own appearance: New Tab's blank page is the kit's background.
-                stripBand(strip, layout: layout)
-                    .environment(\.colorScheme, colorScheme)
-            }
             if showsStrip, let strip {
                 // Its chips fade out at both ends before Back and Tabs.
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
@@ -280,44 +281,6 @@ struct TabsToolbar: View {
         .animation(theme.motion.resolve(.easeInOut(duration: 0.2)), value: tab?.navigation.canGoBack == true)
         .onChange(of: loading, initial: true) { _, loading in updateProgress(loading: loading) }
         .onChange(of: tab?.navigation.progress ?? 1) { _, _ in updateProgress(loading: loading) }
-    }
-
-    // MARK: Strip band
-
-    /// Conductor's bar sits on the page's own color, which fades out below it (the top scroll
-    /// edge effect): the page scrolls under a calm band, never under the chips' text. Each
-    /// page's band is its own `TabsKitTab.pageColor` and slides with that page during a strip
-    /// swipe, so a terminal's or a chat's background runs up under the bar to the top of the
-    /// screen with no seam. A page with no color has no band. New Tab's blank page is the
-    /// kit's page background.
-    private func stripBand(_ strip: ToolbarStrip, layout: ToolbarLayout) -> some View {
-        let bottom = layout.capsule.maxY + 14
-        let active = strip.entries.firstIndex { $0.id == (strip.liveID ?? strip.activeID) } ?? 0
-        let offset = chrome.swiping ? chrome.swipeOffset : 0
-        let pages = strip.entries.enumerated().compactMap { index, entry -> (id: String, x: CGFloat, color: Color)? in
-            let x = CGFloat(index - active) * size.width + offset
-            let color: Color? = switch entry {
-            case .tab(let tab): tab.pageColor
-            case .newTab: theme.colors.pageBackground
-            }
-            guard abs(x) < size.width, let color else { return nil }
-            return (entry.viewID, x, color)
-        }
-        return ZStack(alignment: .topLeading) {
-            ForEach(pages, id: \.id) { page in
-                page.color
-                    .frame(width: size.width, height: bottom)
-                    .offset(x: page.x)
-            }
-        }
-        .frame(width: size.width, height: bottom, alignment: .topLeading)
-        .clipped()
-        .mask(LinearGradient(stops: [.init(color: .black, location: 0),
-                                     .init(color: .black, location: (layout.capsule.maxY - 6) / bottom),
-                                     .init(color: .clear, location: 1)],
-                             startPoint: .top, endPoint: .bottom))
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     // MARK: Back / forward
@@ -427,14 +390,14 @@ struct TabsToolbar: View {
                     .frame(width: each, height: height).contentShape(.rect)
             }
             .disabled(!pc.backEnabled)
-            .foregroundStyle(pc.backEnabled ? theme.colors.label : theme.colors.glyphDisabled)
+            .tabsKitHistoryGlyph(enabled: pc.backEnabled)
             .accessibilityLabel("Page Back")
             historyControl(.forward, action: onForward) {
                 Image(systemName: forward).font(.system(size: size, weight: .semibold))
                     .frame(width: each, height: height).contentShape(.rect)
             }
             .disabled(!pc.forwardEnabled)
-            .foregroundStyle(pc.forwardEnabled ? theme.colors.label : theme.colors.glyphDisabled)
+            .tabsKitHistoryGlyph(enabled: pc.forwardEnabled)
             .accessibilityLabel("Page Forward")
         }
         .buttonStyle(.plain)
@@ -473,7 +436,7 @@ struct TabsToolbar: View {
                     .contentShape(.rect)
             }
             .disabled(!canBack)
-            .foregroundStyle(canBack ? theme.colors.label : theme.colors.glyphDisabled)
+            .tabsKitHistoryGlyph(enabled: canBack)
             .frame(width: half, height: r.height)
             .accessibilityLabel("Back")
             if splitBack {
@@ -587,7 +550,7 @@ struct TabsToolbar: View {
                             .frame(width: Self.addressChevron, height: m.control).contentShape(.rect)
                     }
                     .disabled(!pc.backEnabled)
-                    .foregroundStyle(pc.backEnabled ? theme.colors.label : theme.colors.glyphDisabled)
+                    .tabsKitHistoryGlyph(enabled: pc.backEnabled)
                     .accessibilityLabel("Page Back")
                     Spacer(minLength: 0)
                     Button(action: unlessSwiped(onForward)) {
@@ -595,7 +558,7 @@ struct TabsToolbar: View {
                             .frame(width: Self.addressChevron, height: m.control).contentShape(.rect)
                     }
                     .disabled(!pc.forwardEnabled)
-                    .foregroundStyle(pc.forwardEnabled ? theme.colors.label : theme.colors.glyphDisabled)
+                    .tabsKitHistoryGlyph(enabled: pc.forwardEnabled)
                     .accessibilityLabel("Page Forward")
                     Spacer(minLength: 0).frame(width: 44 - 6)
                 }
@@ -870,9 +833,12 @@ struct GlassContentButtonStyle: ButtonStyle {
 }
 
 /// Safari's page-menu glyph: three left-aligned rounded lines, the last
-/// one shorter (16.3 x 12.3 pt, 1.8 pt strokes).
-struct PageMenuGlyph: Shape {
-    func path(in rect: CGRect) -> Path {
+/// one shorter (16.3 x 12.3 pt, 1.8 pt strokes). Public for a page's own address row (the
+/// strip's bottom row), which draws the bar's capsule.
+public struct PageMenuGlyph: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
         let t: CGFloat = 1.8
         let pitch = (rect.height - t) / 2
         var p = Path()

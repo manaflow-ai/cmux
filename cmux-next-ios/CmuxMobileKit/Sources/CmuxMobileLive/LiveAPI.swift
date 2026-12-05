@@ -414,11 +414,11 @@ extension LiveAPI {
             case (429, _):
                 text = "Too many requests. Wait a moment and try again."
             case (500..., _), (0, _):
-                text = "The Cloud service couldn't remove it. Try again in a moment."
+                text = "The cmux service couldn't remove it. Try again in a moment."
             default:
                 text = UserFacingError.isProse(failure.message)
-                    ? "The Cloud service refused: \(failure.message)"
-                    : "The Cloud service couldn't remove it. Try again in a moment."
+                    ? "The cmux service refused: \(failure.message)"
+                    : "The cmux service couldn't remove it. Try again in a moment."
             }
             return ServiceFailureMessage(text: text, requestID: failure.requestID)
         }
@@ -427,9 +427,9 @@ extension LiveAPI {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
                 return ServiceFailureMessage(text: "You're offline. Connect to the internet and try again.")
             case .timedOut:
-                return ServiceFailureMessage(text: "Can't reach the cmux Cloud service right now. Try again in a moment.")
+                return ServiceFailureMessage(text: "Can't reach the cmux service right now. Try again in a moment.")
             default:
-                return ServiceFailureMessage(text: "Couldn't reach the Cloud service. Try again in a moment.")
+                return ServiceFailureMessage(text: "Couldn't reach the cmux service. Try again in a moment.")
             }
         }
         return ServiceFailureMessage(text: UserFacingError.message(error, fallback: "Couldn't remove it. Try again."))
@@ -443,14 +443,14 @@ extension LiveAPI.Failure: LocalizedError {
         switch status {
         case 401: return "Your session expired. Sign in again."
         case 429: return "Too many requests. Wait a moment and try again."
-        case 500...: return "The Cloud service isn't available right now. Try again in a moment."
+        case 500...: return "The cmux service isn't available right now. Try again in a moment."
         default: break
         }
         if UserFacingError.isProse(message) { return message.trimmingCharacters(in: .whitespacesAndNewlines) }
         switch status {
         case 403: return "You don't have access to that."
         case 404: return "That isn't available anymore."
-        default: return "The Cloud service couldn't do that. Try again in a moment."
+        default: return "The cmux service couldn't do that. Try again in a moment."
         }
     }
 }

@@ -138,3 +138,32 @@ fn a_folder_moved_more_than_once_comes_back_from_the_projection_it_serves_else_t
     assert_eq!(pick(vec![stale.clone()], None), Some(stale));
     assert_eq!(pick(Vec::new(), Some("x")), None);
 }
+
+#[test]
+fn bring_back_uses_only_this_machines_projection_records() {
+    let record = |name: &str, machine: Option<&str>| Recorded {
+        name: name.to_owned(),
+        remote: "/home/cmux/work/repo-6b77d9".into(),
+        local: "/private/tmp/cml/repo".into(),
+        machine: machine.map(str::to_owned),
+    };
+    // 2026-12-04: the records an earlier move to a since-deleted machine left, one from before records
+    // named their machine; the chat now on machine "new" was copied there, not projected.
+    let legacy = record("chat-move-p1d70602316aedee0-18ede56baaff8dc0", None);
+    let gone = record("chat-move-p1d70602316aedee0-18ee02aba37128e0", Some("993114c5"));
+    let all = vec![legacy.clone(), gone.clone()];
+    assert!(
+        of_machine(all.clone(), Some("new"), None).is_empty(),
+        "the copy's pull, not a stale projection"
+    );
+    let own = record("chat-move-p1d70602316aedee0-18ee10000000000", Some("new"));
+    let mut with_own = all.clone();
+    with_own.push(own.clone());
+    assert_eq!(of_machine(with_own, Some("new"), None), vec![own]);
+    assert_eq!(
+        of_machine(all.clone(), Some("new"), Some(&legacy.name)),
+        vec![legacy],
+        "its live server's"
+    );
+    assert_eq!(of_machine(all.clone(), None, None), all, "no machine id: every record, as before");
+}

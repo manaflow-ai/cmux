@@ -381,6 +381,9 @@ public final class LiveCoordinator {
             if let archive { self?.scheduleFeedSave(archive) }
             for session in self?.sessions.values ?? [:].values { session.terminalFeed.itemsChanged(items) }
         }
+        // While the reader is deep (MEM-CAP) a live event changes the Feed's newest, not its window. Only
+        // with the Feed shown: hidden, there is no archive and no spill to read deep from.
+        if let archive { feedStore.onHeadChange = { [weak self] in self?.scheduleFeedSave(archive) } }
         let feedActions = MultiMacFeedActions(coordinator: self)
         self.feedActions = feedActions
         feedStore.actions = feedActions
@@ -390,7 +393,9 @@ public final class LiveCoordinator {
         store.tracksMacData = true
         store.macData = [:]
         store.macConnection = [:]
+        store.macLinkReport = [:]
         store.teamDataState = .loading
+        serveLinkReports()
         AgentSessionDirectory.shared.makeSource = { [weak self] summary in
             guard let self else { return DisconnectedAgentSource(summary: summary) }
             // The tab's own Mac (tab ids repeat across Macs); a chat of a Mac
@@ -958,6 +963,7 @@ public final class LiveCoordinator {
         session.acpmux.transcriptCache = transcriptCache
         let macID = mac.id
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
+        session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
         wire(session)
         sessions[mac.id] = session
         if let parked = parkedTerminals.removeValue(forKey: mac.id) {
@@ -973,6 +979,7 @@ public final class LiveCoordinator {
         let kept = session.terminals.filter { $0.session != nil }
         if !kept.isEmpty { parkedTerminals[id] = kept }
         session.pairingRetry?.cancel()
+        session.agentsKeeper.stop()
         macAccess[id] = nil
         for relay in session.cloudChats.values { relay.retire() }
         session.cloudChats.removeAll()
@@ -1166,6 +1173,8 @@ public final class LiveCoordinator {
         registeredTeamID = nil
         startedTeamID = nil
         closeAllSessions()
+        store.readLinkReports = nil
+        store.macLinkReport = [:]
         let link = idleSession.link
         Task { await link.resetWarmState() }
     }

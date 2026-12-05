@@ -28,6 +28,132 @@
         "ko": {"stringUnit": {"state": "translated", "value": "자동으로 다시 연결될 수 있습니다. 이를 방지하려면 Mac의 설정 → Mobile에서 끄세요."}},
         "ja": {"stringUnit": {"state": "translated", "value": "自動的に戻ることがあります。Mac の「設定」→「Mobile」でオフにすると防げます。"}}
       }
+    },
+    "mobile.link.path.directLAN": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Direct LAN"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Direkt (LAN)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Direct (LAN)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مباشر (شبكة محلية)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Directo (LAN)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "直接（區域網路）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "直连（局域网）"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "직접 (LAN)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "直接（LAN）"}}
+      }
+    },
+    "mobile.link.path.directInternet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Direct internet"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Direkt (Internet)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Direct (Internet)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مباشر (الإنترنت)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Directo (Internet)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "直接（網際網路）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "直连（互联网）"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "직접 (인터넷)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "直接（インターネット）"}}
+      }
+    },
+    "mobile.link.path.directTailnet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Tailnet"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Tailnet"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Tailnet"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Tailnet"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tailnet"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Tailnet"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Tailnet"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Tailnet"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Tailnet"}}
+      }
+    },
+    "mobile.link.path.turn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "TURN relay"}},
+        "de": {"stringUnit": {"state": "translated", "value": "TURN-Relay"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Relais TURN"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مرحّل TURN"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Relé TURN"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "TURN 中繼"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "TURN 中继"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "TURN 릴레이"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "TURN リレー"}}
+      }
+    },
+    "mobile.link.path.turnTLS": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "TURN over TLS"}},
+        "de": {"stringUnit": {"state": "translated", "value": "TURN über TLS"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "TURN via TLS"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "TURN عبر TLS"}},
+        "es": {"stringUnit": {"state": "translated", "value": "TURN sobre TLS"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "透過 TLS 的 TURN"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "基于 TLS 的 TURN"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "TLS를 통한 TURN"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "TLS 経由の TURN"}}
+      }
+    },
+    "mobile.link.path.httpsRelay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "HTTPS relay"}},
+        "de": {"stringUnit": {"state": "translated", "value": "HTTPS-Relay"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Relais HTTPS"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مرحّل HTTPS"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Relé HTTPS"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "HTTPS 中繼"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "HTTPS 中继"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "HTTPS 릴레이"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "HTTPS リレー"}}
+      }
+    },
+    "mobile.link.path.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No path"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Kein Pfad"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aucun chemin"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا يوجد مسار"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Sin ruta"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無路徑"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无路径"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "경로 없음"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "経路なし"}}
+      }
+    },
+    "mobile.link.overlay.rtt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "RTT %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "RTT %@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "RTT %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "RTT %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "RTT %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "往返 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "往返 %@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "왕복 %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "往復 %@"}}
+      }
+    },
+    "mobile.link.overlay.echo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Echo %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Echo %@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Écho %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الصدى %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eco %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "回顯 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "回显 %@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "에코 %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エコー %@"}}
+      }
     }
   },
   "version": "1.0"

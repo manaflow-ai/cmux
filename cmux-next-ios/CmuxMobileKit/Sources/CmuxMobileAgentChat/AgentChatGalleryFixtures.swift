@@ -2,6 +2,7 @@
 #if DEBUG && os(iOS)
 import CmuxAgentQuestion
 import Foundation
+import UIKit
 
 /// The agent chat gallery's scenarios (``AgentChatGalleryScenario``): each card, row and state the
 /// chat draws, as the records acpmux sends for Claude Code and Codex. Grouped as the audit page is.
@@ -78,6 +79,50 @@ enum AgentChatGalleryFixtures {
     static func lines(_ count: Int, _ make: (Int) -> String) -> String { (1...count).map(make).joined(separator: "\n") }
 
     static let image = AgentAttachment(id: "att-image", kind: .image, name: "connection-settings.png", data: MockScript.attachmentPNG)
+
+    /// A screenshot-like PNG as base64 (a title bar, a sidebar, lines of text, a tray), the Mac
+    /// gallery's ReadImageResult picture: a desktop window, or a phone screen (`tall`).
+    static func screenshotPNG(tall: Bool) -> String {
+        // width-allow: the pixel size of a fixture picture (a phone screenshot's), never a layout width.
+        let size = tall ? CGSize(width: 390, height: 844) : CGSize(width: 880, height: 520)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(hue: 0.61, saturation: 0.18, brightness: 0.96, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor(hue: 0.61, saturation: 0.14, brightness: 0.88, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: size.width, height: 34))
+            context.fill(CGRect(x: 0, y: 0, width: tall ? 0 : 190, height: size.height))
+            UIColor(hue: 0.61, saturation: 0.6, brightness: 0.75, alpha: 1).setFill()
+            let left: CGFloat = tall ? 24 : 222
+            for line in 0..<8 {
+                context.fill(CGRect(x: left, y: 70 + CGFloat(line) * 34, width: min(size.width - left - 18, 200 + CGFloat((line * 53) % 160)), height: 12))
+            }
+            UIColor(hue: 0.61, saturation: 0.14, brightness: 0.82, alpha: 1).setFill()
+            context.fill(CGRect(x: left, y: size.height - 120, width: size.width - left - 32, height: 88))
+            UIColor(hue: 0.42, saturation: 0.45, brightness: 0.62, alpha: 1).setFill()
+            for chip in 0..<(tall ? 1 : 4) { context.fill(CGRect(x: left + 18 + CGFloat(chip) * 140, y: size.height - 92, width: 120, height: 32)) }
+        }
+        return image.pngData()?.base64EncodedString() ?? ""
+    }
+
+    /// pi's bash call as acpmux relays it (hub/tool_shell.rs), decoded from its records: the
+    /// command in its input, its output only in `_meta.terminal_output.data`, one part per update,
+    /// and its exit in `rawOutput`.
+    static func piBash() -> ACPToolCall {
+        var call = ACPToolCall(id: "toolu_1", title: "cargo test -p demo", kind: .execute, status: .inProgress,
+                               rawInput: .object(["command": .string("cargo test -p demo"), "cwd": .string("/work/demo")]))
+        let records = [
+            #"{"toolCallId":"toolu_1","_meta":{"terminal_output":{"terminal_id":"toolu_1","data":"running 2 tests\ntest greet ... FAILED\n"}}}"#,
+            #"{"toolCallId":"toolu_1","_meta":{"terminal_output":{"terminal_id":"toolu_1","data":"test parse ... ok\n"}}}"#,
+            #"{"toolCallId":"toolu_1","status":"failed","rawOutput":{"exit_code":101},"_meta":{"terminal_output":{"terminal_id":"toolu_1","data":"\ntest result: FAILED. 1 passed; 1 failed\n"},"terminal_exit":{"terminal_id":"toolu_1","exit_code":101,"signal":null}}}"#,
+        ]
+        for record in records {
+            if let update = try? JSONDecoder().decode(ACPToolCallUpdate.self, from: Data(record.utf8)) { call.apply(update) }
+        }
+        return call
+    }
+
     static let file = AgentAttachment(id: "att-file", kind: .file, name: "crash-2026-12-03.log",
                                       data: Data("Thread 0 Crashed:\n0  cmux  LinkDialer.dial(_:) + 212\n".utf8))
 
@@ -427,11 +472,46 @@ enum AgentChatGalleryFixtures {
                       call(ACPToolCall(id: "o4", title: "", kind: .other, status: .completed)),
                       say("Done.", "t1-m4"),
                   ])),
-            .init(id: "tool-image-output", group: g, title: "Gap: a tool that returned an image (screenshot), expanded",
+            .init(id: "tool-image-output", group: g, title: "A tool that returned an image (screenshot), expanded",
                   events: turn("t1", "Take a screenshot of the settings page.", [
                       call(ACPToolCall(id: "i1", title: "mcp__playwright__browser_take_screenshot", kind: .other, status: .completed,
                                        content: [.content(.image(mimeType: "image/png", data: MockScript.attachmentPNG?.base64EncodedString() ?? ""))])),
                       say("Here's the settings page.", "t1-m"),
+                  ]), open: [.tools]),
+            .init(id: "tool-image-closed", group: g, title: "A tool that returned an image, closed: the image at the row's edge",
+                  events: turn("t1", "Take a screenshot of the settings page.", [
+                      call(ACPToolCall(id: "i1", title: "mcp__playwright__browser_take_screenshot", kind: .other, status: .completed,
+                                       content: [.content(.image(mimeType: "image/png", data: MockScript.attachmentPNG?.base64EncodedString() ?? ""))])),
+                      say("Here's the settings page.", "t1-m"),
+                  ])),
+            .init(id: "tool-image-read", group: g, title: "Claude Read of a phone screenshot (PNG): the image, expanded",
+                  events: turn("t1", "Look at the screenshot I saved.", [
+                      call(ACPToolCall(id: "i1", title: "Read after-tray-expanded.png", kind: .read, status: .completed,
+                                       content: [.content(.text("")), .content(.image(mimeType: "image/png", data: Self.screenshotPNG(tall: true)))],
+                                       locations: [.init(path: "/tmp/after-tray-expanded.png")])),
+                      say("The tray opens upward and covers the composer.", "t1-m"),
+                  ]), open: [.tools]),
+            .init(id: "tool-images-several", group: g, title: "A tool that returned three images, expanded",
+                  events: turn("t1", "Capture the three sizes.", [
+                      call(ACPToolCall(id: "i1", title: "mcp__playwright__browser_take_screenshot", kind: .other, status: .completed,
+                                       content: [.content(.text("Captured 3 viewports.")),
+                                                 .content(.image(mimeType: "image/png", data: Self.screenshotPNG(tall: false))),
+                                                 .content(.image(mimeType: "image/png", data: Self.screenshotPNG(tall: true))),
+                                                 .content(.image(mimeType: "image/png", data: MockScript.attachmentPNG?.base64EncodedString() ?? ""))])),
+                      say("All three sizes are captured.", "t1-m"),
+                  ]), open: [.tools]),
+            .init(id: "command-codex-formatted", group: g, title: "Codex command that failed before printing (output in rawOutput.formatted_output), expanded",
+                  harness: .codex,
+                  events: turn("t1", "Read the fetch module.", [
+                      call(ACPToolCall(id: "x1", title: "sed -n 1,80p src/net/fetch.ts", kind: .execute, status: .failed,
+                                       rawInput: .object(["command": .array([.string("bash"), .string("-lc"), .string("sed -n 1,80p src/net/fetch.ts")])]),
+                                       rawOutput: .object(["exit_code": .number(1), "formatted_output": .string("sed: src/net/fetch.ts: No such file or directory")]))),
+                      say("That file isn't there; the fetch helpers live in `src/lib/http.ts`.", "t1-m"),
+                  ]), open: [.tools]),
+            .init(id: "command-pi-terminal", group: g, title: "pi bash call whose output streams as _meta.terminal_output, expanded",
+                  events: turn("t1", "Run the demo tests.", [
+                      call(Self.piBash()),
+                      say("One test fails: `greet` still prints the old string.", "t1-m"),
                   ]), open: [.tools]),
             .init(id: "tool-terminal-output", group: g, title: "Gap: a command whose output is an ACP terminal, expanded",
                   events: turn("t1", "Run the dev server.", [
@@ -722,7 +802,7 @@ enum AgentChatGalleryFixtures {
                   events: prompt("t1", "Fix the reconnect delay.") + [call(read("r1", MockScript.dialerPath))],
                   draft: "Also check the relay.", runningTurn: "t1"),
             .init(id: "jump-to-bottom", group: g, title: "Long transcript scrolled up: jump-to-bottom button", events: long),
-            .init(id: "jump-running", group: g, title: "Jump-to-bottom while the agent works (spinner badge)", status: .running,
+            .init(id: "jump-running", group: g, title: "Jump-to-bottom while the agent works (the arrow alone, no spinner)", status: .running,
                   events: long + prompt("l6", "One more pass.", at: 20) + [call(exec("lx", "cargo test", exit: nil, status: .inProgress))], runningTurn: "l6"),
         ]
     }

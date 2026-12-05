@@ -98,6 +98,15 @@ public enum TerminalConnectionState: Sendable, Equatable {
         }
     }
 
+    /// Whether the link is on its way (connecting or reconnecting), not given up or offline: the
+    /// quiet line's spinner shows only then.
+    public var isReaching: Bool {
+        switch self {
+        case .connecting, .reattaching: true
+        case .offline, .failed, .attached: false
+        }
+    }
+
     /// A dropped tab (reattaching, or its Mac offline): a warm surface keeps
     /// its last frame live and readable under no overlay; the title pill says
     /// what is going on.

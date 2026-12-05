@@ -1,0 +1,16 @@
+{
+  "id": "agent-chats-status-line-header",
+  "title": "The Agent Chats list's status line (Updating, Reconnecting to your Mac, Showing chats from earlier) sits a section header's spacing under the search field, and the list's inset group keeps its rounded top in every state",
+  "source": [
+    "pr:74652"
+  ],
+  "kit": [],
+  "ui": [
+    "AgentChatsStatusLineUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsGallery.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/ListStatusRow.swift"
+  ]
+}

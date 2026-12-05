@@ -110,7 +110,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         case .macOffline: return .macOffline(mac, identity: homeMacID)
         case .unreachable: return ConnectionBannerState.connectionFailed.identified(homeMacID)
         case .failed: return .refreshFailed(identity: homeMacID)
-        case .connecting: return .connecting(to: mac, identity: homeMacID)
+        // A retry after the link came back (``HomeConnectionStatus/Kind/connecting``): a reconnect.
+        case .connecting: return .reconnecting(to: mac, identity: homeMacID)
         }
     }
 
@@ -700,8 +701,10 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
 
     /// What Home says while the Mac's list is not in (``HomeListNote``).
     private func listNote(searching: Bool) -> HomeListNote {
+        // The App Review demo's Mac has no live link: no list is on its way, so Home never
+        // says "Loading conversations…" for it (it would spin forever; 2.1).
         HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: homeMacID,
-                          macsMayExist: store.activeTeam == nil || !macs.isEmpty,
+                          macsMayExist: !store.showsReviewDemo && (store.activeTeam == nil || !macs.isEmpty),
                           searching: searching, failing: feed.problem != nil || homeIsOffline)
     }
 
@@ -851,8 +854,10 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         let team = store.activeTeam
         return HomeRecipientSnapshot(
             chiefs: HomeNewMessageDirectory.withLines(list.mainFirst(chiefs) { $0.conversation }.map(\.entry)), team: [], agentTabs: tabs,
-            teamName: inviteToTeam == nil ? nil : team.flatMap { $0.id.hasPrefix("personal-") ? nil : $0.name },
-            canCreateChief: newChiefAction != nil, canInvite: true,
+            // People (a teammate, an address, an invite) are messaged through the Cloud: none on the
+            // iPhone for now (CloudGate), so New Message addresses the Mac's Chiefs and agent chats only.
+            teamName: inviteToTeam == nil || !CloudGate.enabled ? nil : team.flatMap { $0.id.hasPrefix("personal-") ? nil : $0.name },
+            canCreateChief: newChiefAction != nil, canInvite: CloudGate.enabled,
             openCloudChiefAgent: sources.cloudChief?.id
         )
     }
@@ -1039,8 +1044,11 @@ struct CallChiefItem: View {
     let chief: ChiefSession
 
     var body: some View {
-        Button("Call Chief", systemImage: "phone") { ChiefCallLauncher.shared.call(chief) }
-            .accessibilityIdentifier("home.chief.call")
+        // No calls for v1 (UnfinishedFeature.chiefCalls): no menu item.
+        if UnfinishedFeature.chiefCalls.isEnabled() {
+            Button("Call Chief", systemImage: "phone") { ChiefCallLauncher.shared.call(chief) }
+                .accessibilityIdentifier("home.chief.call")
+        }
     }
 }
 
@@ -1173,7 +1181,7 @@ struct MacConversationScreen: View {
             if let session = loader.session ?? shownKept {
                 ChiefConversationScreen(session: session)
             } else {
-                CmuxSpinner().accessibilityIdentifier("home.conversation.loading")
+                CmuxSpinner(role: .page).accessibilityIdentifier("home.conversation.loading")
             }
         }
         // Owned by the screen: a retry button disappearing cannot cancel the load it requested.
@@ -1372,14 +1380,25 @@ struct ChiefAvatar: View {
 /// The three-dot typing bubble Messages shows on a pinned avatar. The dots
 /// pulse with a Core Animation animation on the render server: no per-frame
 /// body while a Chief types (it was a `TimelineView(.animation)` per bubble).
+/// When the agent-thinking DEV switch (`ui.spinner.thinking`) picks another
+/// style than the dots, the bubble draws that spinner in their place.
 struct TypingBubble: View {
+    @AppStorage(CmuxSpinnerStyle.switchKey) private var everywhere = CmuxSpinnerStyle.automatic
+    @AppStorage(CmuxSpinnerRole.thinking.switchKey) private var thinking = ""
+
     var body: some View {
-        TypingDots()
-            .frame(width: TypingDotsView.width, height: TypingDotsView.dot)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(theme.colors.surfaceRaised.color, in: .capsule)
-            .accessibilityLabel("Typing")
+        Group {
+            if CmuxSpinnerStyle.resolve(role: .thinking, everywhere: everywhere, roleValue: thinking) == .dots {
+                TypingDots()
+            } else {
+                CmuxSpinner(size: 16, tint: theme.colors.label2.color, role: .thinking)
+            }
+        }
+        .frame(width: TypingDotsView.width, height: TypingDotsView.dot)
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(theme.colors.surfaceRaised.color, in: .capsule)
+        .accessibilityLabel("Typing")
     }
 }
 

@@ -50,6 +50,11 @@ public struct AgentChatGalleryRoot: View {
             }
         }
         .preferredColorScheme(scheme)
+        .onAppear {
+            // The gallery replaces the shell, which starts the stall watchdog: a UI test that asks
+            // for it (`CMUX_MOBILE_STALL_WATCHDOG=1`) reads the main thread's stalls here too.
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_STALL_WATCHDOG"] == "1" { MainStallWatchdog.start() }
+        }
     }
 
     private var index: some View {

@@ -85,6 +85,9 @@ export type TranscriptShellDeps = {
   paneWidth: number;
   width: number;
   minimapPlaced: MinimapProps["placed"];
+  /// The list's own mover for the rail's jumps, when the list writes its scroll offset itself (the
+  /// anchored list). Not given: the rail moves the scroller, as on the shipped list.
+  mover?: MinimapProps["mover"];
   endReserve: number;
   find: ChatFind | undefined;
   countReveal: React.ContextType<typeof FindReveal> | undefined;
@@ -159,6 +162,7 @@ export function drawTranscriptShell({
   paneWidth,
   width,
   minimapPlaced,
+  mover,
   endReserve,
   find,
   countReveal,
@@ -256,6 +260,7 @@ export function drawTranscriptShell({
                 width={paneWidth}
                 columnWidth={width}
                 placed={minimapPlaced}
+                mover={mover}
                 topInset={topInset}
               />
             )}

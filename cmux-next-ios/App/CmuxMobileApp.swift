@@ -30,6 +30,9 @@ struct CmuxMobileApp: App {
         ClassicLeftovers.cleanUpIfDue()
         // Settings and account saved under the pre-rename (cnx) names move first.
         LegacyStorage.migrate()
+        // Predictive echo became off by default (2026-12-04): a stored "on" from before goes once,
+        // before the settings or a terminal read it.
+        CmuxMobilePreferences.migratePredictiveEchoDefault()
         #if !CMUX_MOBILE_PRODUCTION
         // Messages' own + menu and tapback art (ConversationSystemArt). Every shipping
         // build (Production, TestFlight/cmux INTERNAL, AppStore) carries no
@@ -50,6 +53,9 @@ struct CmuxMobileApp: App {
         // value is stored so a later Settings pick or `cmux-dev://switch` link is not hidden behind it.
         DevSwitches.prepareAtLaunch()
         #endif
+        // No audio messages while voice is hidden (UnfinishedFeature.voice, off in Release): Chief's
+        // composers draw no record button. Read after the switches above, before any composer exists.
+        ConversationAudioRecording.isOffered = UnfinishedFeature.voice.isEnabled()
         // The build's dev tag (Info.plist CmuxMobileDevTag, Debug configuration only): its cloud
         // requests carry `X-Cmux-Build-Space: dev:<slug>` so dev builds never share cloud data. A
         // Debug build (not Demo, which pairs with nightly Macs) without a usable tag refuses every
@@ -100,6 +106,8 @@ struct CmuxMobileApp: App {
                 PagedScreensGalleryRoot()
             } else if PagedListLabRoot.isRequested {
                 PagedListLabRoot()
+            } else if SpinnerLabRoot.isRequested {
+                SpinnerLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
             } else if ShellScreenSharingLink.isRequested {

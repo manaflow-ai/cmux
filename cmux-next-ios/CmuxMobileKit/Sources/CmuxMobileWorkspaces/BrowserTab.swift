@@ -43,8 +43,14 @@ public final class BrowserTabModel: BrowserTabState {
     /// Whether the page's port already forwards to this tab's Mac (its redirects and
     /// same-port links need no new port).
     @ObservationIgnored var loopbackIsOpen: (@MainActor (URL) -> Bool)?
-    /// The Mac's last refusal of a forwarded port ("Nothing is listening on port 3000 on this Mac.").
-    @ObservationIgnored var loopbackRefusal: (@MainActor (URL) -> String?)?
+    /// The Mac's last refusal of a forwarded port ("Nothing is listening on port 3000 on this
+    /// Mac."), and whether it said nothing listens there (the dev server isn't running).
+    @ObservationIgnored var loopbackRefusal: (@MainActor (URL) -> (detail: String, serverDown: Bool)?)?
+    /// A page that can't load here: true when the tab goes back to its Mac's page
+    /// instead (then no problem shows; `NativeBrowserTabs` moves it after this turn).
+    @ObservationIgnored var cantLoadHere: (@MainActor () -> Bool)?
+    /// A page committed in this web view: it shows something of its own now.
+    @ObservationIgnored var pageShown: (@MainActor () -> Void)?
     /// Reads an HTML file on the tab's Mac (`file:///…/report.html`) over the link (nil:
     /// such a page is the Mac's only).
     @ObservationIgnored var readMacHTML: (@MainActor (URL) async throws -> String)?
@@ -66,6 +72,9 @@ public final class BrowserTabModel: BrowserTabState {
         public var message: String
         /// What the card says instead of its usual explanation.
         public var detail: String?
+        /// The Mac refused the page's connection in its own words (`detail`): nothing
+        /// listens on that `localhost` port on the Mac (its dev server isn't running).
+        public var macRefused = false
     }
 
     /// Whether a Mac `localhost:<port>` page may load here.
@@ -154,16 +163,19 @@ public final class BrowserTabModel: BrowserTabState {
 
     func refuse(_ target: URL, detail: String? = nil) {
         url = target
+        if cantLoadHere?() == true { return }
         problem = Problem(url: target, isMacOnly: true, isPrivateNetwork: false, message: "", detail: detail)
     }
 
     func unreachable(_ target: URL, _ error: any Error) {
         let code = (error as NSError).code
         url = target
+        if cantLoadHere?() == true { return }
+        let refusal = PhoneReach(target) == .macLoopback ? loopbackRefusal?(target) : nil
         problem = Problem(url: target, isMacOnly: false, isPrivateNetwork: PhoneReach(target) == .privateNetwork,
                           isInsecure: (error as NSError).domain == NSURLErrorDomain && code == NSURLErrorAppTransportSecurityRequiresSecureConnection,
                           message: UserFacingError.message(error, fallback: "This page couldn't load."),
-                          detail: PhoneReach(target) == .macLoopback ? loopbackRefusal?(target) : nil)
+                          detail: refusal?.detail, macRefused: refusal?.serverDown == true)
     }
 
     public func clearProblem() { problem = nil }
@@ -202,7 +214,7 @@ public final class BrowserTabModel: BrowserTabState {
         watch(\.isLoading) { model, value in model.isLoading = value }
         watch(\.estimatedProgress) { model, value in model.progress = value }
         // The page's own top color (its theme-color, else its top background, iOS 15's
-        // `underPageBackgroundColor`): the horizontal tabs' band under the top bar takes it.
+        // `underPageBackgroundColor`): the top bar reads it for its own light or dark.
         watch(\.themeColor) { model, value in model.themeColor = value }
         watch(\.underPageBackgroundColor) { model, value in model.underPageColor = value }
     }
@@ -387,6 +399,10 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
         model?.clearProblem()
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        model?.pageShown?()
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         let error = error as NSError
         // A navigation replaced by the next one, or one this guard cancelled.
@@ -423,6 +439,18 @@ struct BrowserPage: UIViewRepresentable {
         // And it keeps the place it was read at, which its card's picture shows.
         if web.scrollView.contentOffset != offset { web.scrollView.contentOffset = offset }
         context.coordinator.attach(web.scrollView)
+        // The page runs up under the top bar and fades into it through the web view's own scroll
+        // edge effect, as Safari's does: the strip of the container under the bar is the edge's
+        // element container (no drawn band; Aziz, 2026-12-03).
+        web.scrollView.topEdgeEffect.style = .soft
+        context.coordinator.shelf.isUserInteractionEnabled = false
+        context.coordinator.shelf.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
+        context.coordinator.shelf.autoresizingMask = [.flexibleWidth]
+        container.addSubview(context.coordinator.shelf)
+        let edge = UIScrollEdgeElementContainerInteraction()
+        edge.scrollView = web.scrollView
+        edge.edge = .top
+        context.coordinator.shelf.addInteraction(edge)
         return container
     }
 
@@ -437,11 +465,15 @@ struct BrowserPage: UIViewRepresentable {
         }
         scroll.pinchGestureRecognizer?.isEnabled = !isZoomGestureActive
         context.coordinator.report = reportScroll
+        let shelf = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
+        if context.coordinator.shelf.frame != shelf { context.coordinator.shelf.frame = shelf }
     }
 
     @MainActor
     final class Coordinator {
         var report: (@MainActor (CGFloat) -> Void)?
+        /// The area under the top bar: the web view's top scroll edge element container.
+        let shelf = UIView()
         private var observation: NSKeyValueObservation?
         private var last: CGFloat = 0
 

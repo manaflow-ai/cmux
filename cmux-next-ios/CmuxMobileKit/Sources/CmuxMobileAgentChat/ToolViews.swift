@@ -26,9 +26,9 @@ extension EnvironmentValues {
 struct ToolRowView: View {
     let call: ACPToolCall
     @State private var localExpanded = false
-    @Environment(\.openSessionFile) private var openFile
     @Environment(\.chatDisclosures) private var disclosures
     @Environment(\.transcriptFoldHold) private var holdFold
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let wording = ToolWording()
 
     /// Kept by the transcript when it has a store (its rows are reused cells), else here.
@@ -43,7 +43,7 @@ struct ToolRowView: View {
             } label: {
                 header
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             // The 44 pt target overlaps the gaps between rows (a 32 pt row in the layout).
             .padding(.vertical, -6)
             if expanded {
@@ -53,51 +53,48 @@ struct ToolRowView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        // The files the call read or wrote open in the preview (long press).
-        .contextMenu {
-            if openFile.isAvailable {
-                ForEach(Array(call.locations.prefix(5).enumerated()), id: \.offset) { _, location in
-                    Button("Open \((location.path as NSString).lastPathComponent)", systemImage: "doc.text.magnifyingglass") {
-                        openFile(location.path, line: location.line)
-                    }
-                }
-            }
-            if let path = call.locations.first?.path {
-                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
-            }
-        }
     }
 
     private var header: some View {
         let (verb, object) = wording.verb(call)
-        return HStack(spacing: 8) {
+        // At accessibility sizes the object goes under the verb and wraps: on one line beside
+        // the verb, "LinkDialer.swift" read "Li…ft" at AX5 (I35 audit).
+        let stacked = typeSize.isAccessibilitySize
+        let words = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
+        return HStack(alignment: stacked ? .firstTextBaseline : .center, spacing: 8) {
             Image(systemName: wording.symbol(call))
                 .font(.system(size: 14))
                 .foregroundStyle(call.isFailed ? Color.cmuxMobileDanger : .secondary)
                 .frame(width: 18)
-            Group {
-                if call.isRunning {
-                    WorkingLabel(verb, font: .subheadline)
-                } else {
-                    Text(verb).font(.subheadline).foregroundStyle(.secondary)
+            words {
+                Group {
+                    if call.isRunning {
+                        WorkingLabel(verb, font: .subheadline)
+                    } else {
+                        Text(verb).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .layoutPriority(1)
+                if let object {
+                    Text(object)
+                        .font(.subheadline.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(stacked ? 4 : 1)
+                        // Commands cut at the tail (a token cut in the middle reads wrong);
+                        // paths keep the middle cut so the file name stays.
+                        .truncationMode(call.kind == .execute ? .tail : .middle)
+                }
+                if let code = call.exitCode, code != 0 {
+                    Text("Exit \(code)").font(.footnote).foregroundStyle(Color.cmuxMobileDanger)
                 }
             }
-            .layoutPriority(1)
-            if let object {
-                Text(object)
-                    .font(.subheadline.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    // Commands cut at the tail (a token cut in the middle reads wrong);
-                    // paths keep the middle cut so the file name stays.
-                    .truncationMode(call.kind == .execute ? .tail : .middle)
-            }
-            if let code = call.exitCode, code != 0 {
-                Text("Exit \(code)").font(.footnote).foregroundStyle(Color.cmuxMobileDanger)
-            }
             Spacer(minLength: 4)
+            // A call that returned images shows the first at its edge until the row opens to them.
+            if !expanded, !call.isRunning, let image = call.images.first {
+                ToolImageEdge(image: image)
+            }
             if call.isRunning {
-                CmuxSpinner().controlSize(.mini)
+                CmuxSpinner(role: .thinking).controlSize(.mini)
             } else {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
@@ -120,8 +117,13 @@ struct ToolOutputView: View {
     @State private var loadFailed = false
 
     var body: some View {
+        let images = call.images
         VStack(alignment: .leading, spacing: 4) {
-            card
+            // The images it returned come first, as on the Mac (ToolRow.tsx `ToolImages`).
+            if !images.isEmpty {
+                ToolImageStrip(images: images).padding(.leading, 26).padding(.bottom, 4)
+            }
+            card(hasImages: !images.isEmpty)
             if call.outputCut != nil {
                 if loadFailed {
                     Button("Couldn't load the full output. Try Again") {
@@ -144,8 +146,9 @@ struct ToolOutputView: View {
         }
     }
 
+    /// `hasImages`: the call returned images, so a call with no text shows them alone.
     @ViewBuilder
-    private var card: some View {
+    private func card(hasImages: Bool) -> some View {
         let output = call.outputText
         if call.kind == .execute {
             let command = call.command.map { "$ \($0)\n" } ?? ""
@@ -153,6 +156,8 @@ struct ToolOutputView: View {
         } else if !output.isEmpty {
             CodeCard(language: call.locations.first.map { ($0.path as NSString).pathExtension } ?? nil, code: output,
                      title: call.locations.first?.path ?? call.title, maxHeight: 12 * 19 + 60)
+        } else if hasImages {
+            EmptyView()
         } else {
             Text(call.isRunning ? "Loading output…" : "No output.")
                 .font(.footnote)
@@ -206,7 +211,7 @@ struct ToolGroupView: View {
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .padding(.vertical, -6)
             // The header's 44 pt target overlaps the first call's: the header
             // wins, so a tap on it always closes the group.
@@ -286,7 +291,7 @@ struct ThoughtRow: View {
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .padding(.vertical, -6)
             if expanded {
                 // Opened by the person: all of it. Opened because it is live: its newest
@@ -297,6 +302,8 @@ struct ThoughtRow: View {
                     .lineLimit(choice.chosen == true ? nil : 3)
                     // Wrapped, the tail can be more than three lines: cut its start, never its newest words.
                     .truncationMode(.head)
+                    // A hold selects the thinking's text (no transcript row has a long-press menu).
+                    .textSelection(.enabled)
                     .padding(.leading, 26)
                     .transition(.disclosureReveal)
             }
@@ -312,7 +319,6 @@ struct DiffSnippet: View {
     let previews: [ChatDiffCache.EditPreview]?
     /// The turn's changes, built when the diff opens (not per body), off the main thread.
     let changeSet: () async -> DiffChangeSet
-    @Environment(\.openSessionFile) private var openFile
     @Environment(\.openDiff) private var openDiff
     @Environment(\.chatDisclosures) private var disclosures
     @State private var localShowAll = false
@@ -342,7 +348,7 @@ struct DiffSnippet: View {
             Text(added ? "Created" : "Edited").font(.footnote.weight(.medium))
             Text((path as NSString).lastPathComponent).font(.footnote.monospaced().weight(.medium)).foregroundStyle(.primary).lineLimit(1)
             Spacer(minLength: 4)
-            CmuxSpinner().controlSize(.mini)
+            CmuxSpinner(role: .thinking).controlSize(.mini)
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 16)
@@ -394,6 +400,8 @@ struct DiffSnippet: View {
                 }
                 .font(.system(size: codeSize, design: .monospaced))
                 .lineSpacing(4)
+                // A hold selects the diff's text; the card's Open Diff is its header.
+                .textSelection(.enabled)
                 .fixedSize(horizontal: !wrapCode, vertical: true)
                 .padding(.horizontal, 16)
                 .padding(.bottom, preview.remaining > 0 ? 4 : 16)
@@ -419,13 +427,6 @@ struct DiffSnippet: View {
         .background(Color.cmuxMobileCodeBackground, in: .rect(cornerRadius: 20, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5)
-        }
-        .contextMenu {
-            Button("Open Diff", systemImage: "arrow.up.right.square") { open(file.id) }
-            if openFile.isAvailable, file.status != .deleted {
-                Button("Open File", systemImage: "doc.text.magnifyingglass") { openFile(file.path) }
-            }
-            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = file.path }
         }
     }
 

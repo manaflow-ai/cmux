@@ -12,6 +12,8 @@ import CmuxNextSidebar
 @MainActor
 struct WorkspaceLayoutRefs {
     let machines: MachineRegistry
+    private let sessions: DaemonSessionIndex // one value per pass: its session map is built once (`DaemonSessionIndex`)
+    init(machines: MachineRegistry) { (self.machines, sessions) = (machines, DaemonSessionIndex { machines.daemons }) }
 
     /// `<session>:<ws_…>`.
     nonisolated static func qualified(session: String, resource: String) -> String { "\(session):\(resource)" }
@@ -23,9 +25,8 @@ struct WorkspaceLayoutRefs {
         return session.isEmpty || resource.isEmpty ? nil : (session, resource)
     }
 
-    /// The layout ref of a workspace, or nil when its daemon has no
-    /// session id or the workspace no resource id (such a workspace cannot
-    /// be referenced across devices).
+    /// The layout ref of a workspace, or nil when its daemon has no session id or the workspace no
+    /// resource id (such a workspace cannot be referenced across devices).
     func ref(for workspace: WorkspaceModel, on daemon: DaemonService) -> LayoutItemRef? {
         guard let session = daemon.store.registryID, let resource = workspace.resourceID?.rawValue else { return nil }
         return .workspace(Self.qualified(session: session, resource: resource))
@@ -36,12 +37,11 @@ struct WorkspaceLayoutRefs {
         machines.workspace(id: id).flatMap { ref(for: $0.0, on: $0.1) }
     }
 
-    /// The open workspace a ref names, or nil (closed, another device's
-    /// session, or not a workspace ref).
+    /// The open workspace a ref names, or nil (closed, another device's session, or not a workspace ref), O(1): the store's index.
     func workspace(for ref: LayoutItemRef) -> (WorkspaceModel, DaemonService)? {
         guard ref.kind == LayoutItemRef.workspaceKind, let (session, resource) = Self.split(ref.value) else { return nil }
-        for daemon in machines.daemons where daemon.store.registryID == session {
-            if let workspace = daemon.store.workspaces.first(where: { $0.resourceID?.rawValue == resource }) { return (workspace, daemon) }
+        for daemon in sessions.daemons(session: session) {
+            if let workspace = daemon.store.workspace(resourceID: ResourceID(rawValue: resource)) { return (workspace, daemon) }
         }
         return nil
     }

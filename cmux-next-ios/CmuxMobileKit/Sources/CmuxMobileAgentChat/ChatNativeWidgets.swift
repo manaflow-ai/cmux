@@ -30,7 +30,8 @@ struct ChatNativeWidgets {
         case .thought(_, let isLive):
             return isLive ? nil : header(symbol: "brain", symbolColor: .secondaryLabel, title: "Thought", key: "thought-\(id)")
         case .tool(let call):
-            return call.isRunning ? nil : tool(call)
+            // A call that returned images shows one at its edge: its SwiftUI row draws it.
+            return call.isRunning || call.hasImages ? nil : tool(call)
         case .toolGroup(let calls, _):
             return calls.contains(where: \.isRunning) ? nil : group(calls)
         case .edit(let call, let files):

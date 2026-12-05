@@ -20,6 +20,7 @@ public struct TabsKitTheme: Sendable {
     /// Safari color tokens.
     public struct Colors: Sendable {
         public var label = Colors.pair(0x000000, 0xFFFFFF)
+        /// A disabled glyph on an opaque surface (menus). On glass, `tabsKitHistoryGlyph(enabled:)`.
         public var glyphDisabled = Colors.pair(0xC5C5C7, 0x5B5B5D)
         public var secondaryLabel = Colors.pair(0x3C3C43, 0xEBEBF5, lightAlpha: 0.6, darkAlpha: 0.6)
         /// Behind pages (start page, swipe gaps, placeholder cards).
@@ -64,7 +65,7 @@ public struct TabsKitTheme: Sendable {
         /// A bottom bar ignores it.
         public var controlsEdge: TabsKitBarEdge = .bottom
         /// What the top bar's middle shows: Safari's address capsule, or the paged strip of the
-        /// active tab's pane's tabs (`pagedTabs`, Conductor's horizontal tabs). The grid, Back and
+        /// workspace's tabs, pane by pane (`pagedTabs`, Conductor's horizontal tabs). The grid, Back and
         /// Tabs stay as they are in both.
         public var toolbarStyle: TabsKitToolbarStyle = .address
         /// The paged strip's chips (Conductor's iPhone toolbar measured at 3x, scaled to the kit's
@@ -172,7 +173,7 @@ public struct TabsKitTheme: Sendable {
 public enum TabsKitToolbarStyle: Sendable, Equatable {
     /// Safari's address capsule (title, subtitle, page menu, reload).
     case address
-    /// A paged horizontal strip of the active tab's pane's tabs: the active tab's chip sits in
+    /// A paged horizontal strip of the workspace's tabs, pane by pane: the active tab's chip sits in
     /// the middle, a drag pages the strip one chip at a time and the page follows it 1:1, and
     /// the strip's ends fade under the bar's side buttons (the native scroll edge effect).
     /// Only with `barEdge == .top`; a bottom bar keeps the address capsule.
@@ -261,6 +262,24 @@ extension View {
     /// Sets the theme of the `TabsView` below.
     public func tabsKitTheme(_ theme: TabsKitTheme) -> some View {
         environment(\.tabsKitTheme, theme)
+    }
+
+    /// A back or forward glyph on glass: the label tint, or, with nowhere to go, the system's
+    /// disabled tint (`.tertiary`, vibrant on the glass: what a disabled `UIBarButtonItem` draws and
+    /// Safari's own ‹ › show), so the chevron stays plainly there but reads as off. Not
+    /// `colors.glyphDisabled`: that fixed gray was measured over Safari's old opaque bar and sat
+    /// about as bright as the Liquid Glass under it (Aziz, 2026-12-04: "too obscured").
+    public func tabsKitHistoryGlyph(enabled: Bool) -> some View {
+        modifier(HistoryGlyphTint(enabled: enabled))
+    }
+}
+
+private struct HistoryGlyphTint: ViewModifier {
+    let enabled: Bool
+    @Environment(\.tabsKitTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(enabled ? AnyShapeStyle(theme.colors.label) : AnyShapeStyle(.tertiary))
     }
 }
 #endif

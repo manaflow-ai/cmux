@@ -131,7 +131,7 @@ struct TeamSidebar: View {
             HStack(spacing: 6) {
                 ZStack {
                     if shell.isFetchingInvite {
-                        CmuxSpinner()
+                        CmuxSpinner(role: .button)
                     } else {
                         Image(systemName: "person.badge.plus")
                             .font(.system(size: theme.metrics.glassSymbol, weight: .regular))

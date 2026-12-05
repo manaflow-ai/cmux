@@ -18,6 +18,7 @@ import { RAIL_ACCESSIBILITY_ID, railEdge, useRailSide } from "./railSide";
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { watchPress } from "../../../ui/pressRelease";
 import type { usePromptMarks } from "./promptMarks";
+import type { TranscriptMover } from "./transcriptMover";
 import {
   CARD_DELAY,
   JUMP_CURVE,
@@ -75,6 +76,7 @@ export function ScrollMap({
   placement,
   marks: bookmarks,
   jump,
+  mover,
   change,
 }: {
   rows: readonly AcpmuxRow[];
@@ -88,6 +90,8 @@ export function ScrollMap({
   marks: PromptMarks;
   /// The compact rail's jump to a prompt (ThreadMinimap), so a click lands and flashes the same.
   jump: (turn: number, how: "click" | "scrub") => number | undefined;
+  /// The transcript's own mover (ThreadMinimap `mover`): a click on a reply's mark asks it.
+  mover?: TranscriptMover;
   /// Where `rows` first differs from the last snapshot (VirtualTranscript), so the marks' rows index
   /// reads only the rows from there (mapGeometry.ts mapRows).
   change?: RowsChange;
@@ -243,6 +247,12 @@ export function ScrollMap({
     if (!mark || !node) return;
     if (mark.kind === "user" && mark.turn >= 0) {
       jump(mark.turn, "click");
+      return;
+    }
+    // The list's own mover puts the reply's row at the landing itself, at once.
+    const reply = rows[mark.row];
+    if (mover && reply) {
+      mover.toRow(reply.id, LANDING_OFFSET);
       return;
     }
     const target = () =>

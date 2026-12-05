@@ -483,15 +483,20 @@ struct TickHarnessCellsTests {
         // The person scrolls to the end until the spill is empty: a page per scroll.
         let before = store.items.count
         var scrolls = 0
+        // The window slides past `memoryCap` (MEM-CAP): every row read back is seen once on the way.
+        var seen = Set(store.items.map(\.id))
+        var overCap = 0
         while store.olderOnDisk > 0, scrolls < 1_000 {
             await store.loadOlderPage()
             scrolls += 1
+            seen.formUnion(store.items.map(\.id))
+            if store.items.count > FeedStore.memoryCap + openAsks.count { overCap += 1 }
         }
         let ids = store.items.map(\.id)
         report.finish(ops: emitted, virtual: clock.now, [
             "warnings": warnings, "disk_refusals": refusals, "events_while_refused": refusedWrites,
             "spill_rows": stored, "disk_bytes_mid": midBytes, "disk_bytes_end": endBytes,
-            "items_after_reload": ids.count, "scrolls": scrolls, "open_asks": openAsks.count,
+            "items_after_reload": ids.count, "rows_seen_on_reload": seen.count, "scrolls": scrolls, "open_asks": openAsks.count,
         ])
         #expect(emitted == events)
         #expect(warnings > 10 && refusals > 2, "seed \(seed): \(warnings) warnings, \(refusals) disk refusals")
@@ -504,6 +509,7 @@ struct TickHarnessCellsTests {
         #expect(midBytes > 0 && Double(endBytes) <= Double(midBytes) * 1.2, "seed \(seed): disk grew past the cap, \(midBytes) to \(endBytes) bytes")
         #expect(Set(ids).count == ids.count, "seed \(seed): reading back the spill duplicated an event")
         // Every row the spill held (pages and the rows short of a page) came back once.
-        #expect(ids.count - before == stored, "seed \(seed): \(ids.count - before) rows came back of \(stored) spilled")
+        #expect(seen.count - before == stored, "seed \(seed): \(seen.count - before) rows came back of \(stored) spilled")
+        #expect(overCap == 0, "seed \(seed): \(overCap) pages left more than \(FeedStore.memoryCap) events in memory")
     }
 }

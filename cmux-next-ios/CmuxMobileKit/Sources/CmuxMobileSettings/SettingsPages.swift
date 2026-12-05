@@ -3,6 +3,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileOnboarding
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -285,7 +286,7 @@ struct TeamPage: View {
         }
         .settingsPage(LocalizedStringKey(team.name))
         .task(id: team.id) { await loadMembers() }
-        .refreshable { await loadMembers() }
+        .cmuxRefreshable { await loadMembers() }
     }
 
     private func loadMembers() async {
@@ -501,8 +502,8 @@ struct NotificationsPage: View {
     }
 }
 
-/// Settings → Transport: how this iPhone reaches your Macs. DEBUG and Demo
-/// builds add the Relay only developer switch.
+/// Settings → Transport: the path each connected Mac's link rides now (``LinkReportSection``), and how
+/// this iPhone reaches your Macs. DEBUG and Demo builds add the Relay only developer switch.
 struct TransportPage: View {
     let settings: SettingsStore
     let store: AppStore
@@ -524,8 +525,11 @@ struct TransportPage: View {
     var body: some View {
         @Bindable var settings = settings
         List {
+            // Each connected Mac's path, round trip and keystroke echo; absent with no Mac linked.
+            LinkReportSection(store: store)
             Section {
-                ForEach(TransportKind.allCases) { kind in
+                // No WebRTC while it is hidden for v1 (UnfinishedFeature.webrtcTransport).
+                ForEach(TransportKind.offered()) { kind in
                     Button {
                         guard settings.transport != kind else { return }
                         settings.transport = kind
@@ -634,6 +638,8 @@ struct TransportPage: View {
             #endif
         }
         .settingsPage("Transport")
+        // The link reports the Connection section shows, read once a second only while this page shows.
+        .task { await store.followLinkReports() }
         .task(id: settings.transport) {
             // The Tailscale app connects and disconnects outside cmux: keep the row current.
             guard settings.transport == .tailscale else { return }

@@ -10,7 +10,10 @@ checkout, and checks that check_app calls both checkers through it.
 """
 from __future__ import annotations
 
+import os
+import plistlib
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -82,6 +85,68 @@ class BuiltCheckerTests(unittest.TestCase):
         self.assertIn("built_checker cmux-next-ios/scripts/check-production-binary.sh", body)
         self.assertIn("built_checker scripts/cmux-next/check-app-store-rules.py", body)
         self.assertNotIn('"$script_dir/check-production-binary.sh"', body)
+
+
+# `plutil -extract KEY raw FILE` for Linux runners (macOS has the real one): enough for check_voice_keys.
+PLUTIL_SHIM = """#!/usr/bin/env python3
+import plistlib, sys
+args = sys.argv[1:]
+if args[:1] != ["-extract"]:
+    sys.exit(2)
+info = plistlib.load(open(args[-1], "rb"))
+value = info.get(args[1])
+if value is None:
+    sys.exit(1)
+print(value)
+"""
+
+
+class VoiceKeysTests(unittest.TestCase):
+    """I56: the microphone and speech purpose strings follow the binary. A Release build with voice
+    compiled out carries neither key and passes; a binary that links either API without its key
+    fails (ITMS-90683); a DEV build that links them with the keys passes."""
+
+    def run_check(self, binary: bytes, framework: bytes = b"", **info: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "CmuxMobileApp.app"
+            (app / "Frameworks/WebRTC.framework").mkdir(parents=True)
+            (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "CmuxMobileApp", **info}))
+            (app / "CmuxMobileApp").write_bytes(b"\x00\xcf\xfa" + binary)
+            (app / "Frameworks/WebRTC.framework/WebRTC").write_bytes(b"\x00" + framework)
+            env = dict(os.environ)
+            if not shutil.which("plutil"):
+                shim = Path(tmp) / "bin/plutil"
+                shim.parent.mkdir()
+                shim.write_text(PLUTIL_SHIM)
+                shim.chmod(0o755)
+                env["PATH"] = f"{shim.parent}:{env['PATH']}"
+            script = f'set -euo pipefail\n{function_body("check_voice_keys")}\ncheck_voice_keys {app}\n'
+            out = subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True, env=env).stdout
+            return [line.split(" ")[0] for line in out.splitlines() if line]
+
+    def test_release_without_voice_passes_without_the_keys(self) -> None:
+        # The WebRTC framework's playback session category is not the microphone API.
+        self.assertEqual(self.run_check(b"_OBJC_CLASS_$_AVAudioPlayer", b"_AVAudioSessionCategoryPlayAndRecord"), [])
+
+    def test_linked_microphone_without_its_key_fails(self) -> None:
+        self.assertEqual(self.run_check(b"_OBJC_CLASS_$_AVAudioRecorder"), ["NSMicrophoneUsageDescription"])
+        self.assertEqual(self.run_check(b"requestRecordPermissionWithCompletionHandler:"), ["NSMicrophoneUsageDescription"])
+        self.assertEqual(self.run_check(b"", b"_OBJC_CLASS_$_AVAudioApplication"), ["NSMicrophoneUsageDescription"])
+
+    def test_linked_speech_without_its_key_fails(self) -> None:
+        self.assertEqual(self.run_check(b"_OBJC_CLASS_$_SFSpeechRecognizer",
+                                        NSMicrophoneUsageDescription="Record audio messages."),
+                         ["NSSpeechRecognitionUsageDescription"])
+
+    def test_dev_build_with_voice_and_its_keys_passes(self) -> None:
+        self.assertEqual(self.run_check(b"_OBJC_CLASS_$_AVAudioRecorder _OBJC_CLASS_$_SFSpeechRecognizer",
+                                        NSMicrophoneUsageDescription="Record audio messages.",
+                                        NSSpeechRecognitionUsageDescription="Turn voice notes into text."), [])
+
+    def test_check_app_no_longer_requires_the_microphone_key(self) -> None:
+        body = function_body("check_app")
+        self.assertNotIn("NSMicrophoneUsageDescription", body)
+        self.assertIn('check_voice_keys "$app"', body)
 
 
 if __name__ == "__main__":

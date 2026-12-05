@@ -60,8 +60,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored var newTabViewIDs: [String: String] = [:]
     /// The Mac's tab id to the tab it was picked over, until the Mac lists it in a pane.
     @ObservationIgnored var newTabPanes: [String: String] = [:]
-    /// Local tabs the Mac refused, with why: the tab shows Try Again (observed).
-    var newTabNowFailures: [String: String] = [:]
+    /// The Mac's reason for refusing a local tab (+NewTabNow), read once by `askMac`. Never drawn
+    /// over the tab: a chat shows it on its line over the composer when a send comes back (I17).
+    @ObservationIgnored var newTabNowRefusals: [String: String] = [:]
     /// A browser tab opened here whose address field opens for typing once it shows.
     @ObservationIgnored var addressEditingRequest: String?
     /// Mac tabs logged as hidden until their answer (once each).
@@ -103,6 +104,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored let streamed: StreamedBrowserDirectory
     /// Browser tabs this iPhone shows itself instead of the Mac's page (Open on iPhone).
     @ObservationIgnored let native: NativeBrowserTabs
+    /// Neighbour pages' web views built so far (WorkspaceTabsSource+NeighbourWebView.swift):
+    /// observed, so a waiting page and its card follow its web view.
+    var neighbourWebViewsBuilt = 0
+    /// When the last neighbour's web view was built, to space them apart.
+    @ObservationIgnored var lastNeighbourWebView: ContinuousClock.Instant?
     /// The chrome insets the pages were last laid out with, for cards.
     @ObservationIgnored private var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
     /// The page size (`rememberPageSize`): observed, so the cards follow a rotation.
@@ -140,7 +146,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // (a lag, a redial, a refresh): this screen stays on it, shows the opening tab only
             // until it is listed again, and never takes the stand-in as the person's choice (Leo,
             // 2026-11-21: "it brought me out of the terminal tab and into a browser tab").
-            if let chosen = store.chosenTab(for: workspace), !workspace.tabs.contains(where: { $0.id == chosen }) {
+            // The phone-side Screen Sharing tab is never a stand-in: it lists only once the screen
+            // offers Screen Sharing, and while that feature is hidden it never does.
+            if let chosen = store.chosenTab(for: workspace), chosen != Self.screenSharingTabID,
+               !workspace.tabs.contains(where: { $0.id == chosen }) {
                 selectedTabID = chosen
             }
         }
@@ -411,10 +420,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if case .agent = kind { options.append(Self.chooseAgentOption) }
         }
         // Launch Claude Teams and Launch Codex Teams (the Mac's palette rows): a terminal that
-        // runs the team, while this Mac opens terminals for the phone.
-        if kinds.contains(where: { if case .terminal = $0 { true } else { false } }), chatsBackend != nil {
-            options += AgentTeamsLaunch.allCases.map(Self.teamsOption)
-        }
+        // runs the team, while this Mac opens terminals for the phone. Each only while its
+        // feature shows (UnfinishedFeature, hidden for v1).
+        options += Self.teamsOptions(opensTerminals: kinds.contains(where: { if case .terminal = $0 { true } else { false } }),
+                                     launchesTeams: chatsBackend != nil, defaults: featureDefaults)
         for (kind, _) in creator.backend.unavailableTabKinds(on: workspace.macID)
         where !kinds.contains(where: { $0.family == kind.family }) {
             var option = Self.option(kind)
@@ -426,6 +435,15 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     static let teamsPrefix = "teams:"
+    /// Where the unfinished features' DEV switches are read (`UnfinishedFeature`); tests set their own.
+    @ObservationIgnored var featureDefaults: UserDefaults = .standard
+
+    /// + › Launch Claude Teams and Launch Codex Teams: while the Mac opens terminals for the phone
+    /// and launches teams, each whose feature shows (`AgentTeamsLaunch.offered`).
+    static func teamsOptions(opensTerminals: Bool, launchesTeams: Bool, defaults: UserDefaults) -> [TabsKitNewTabOption] {
+        guard opensTerminals, launchesTeams else { return [] }
+        return AgentTeamsLaunch.offered(in: defaults).map(teamsOption)
+    }
 
     static func teamsOption(_ teams: AgentTeamsLaunch) -> TabsKitNewTabOption {
         TabsKitNewTabOption(id: teamsPrefix + teams.rawValue, title: teams.title, systemImage: teams.systemImage, kind: .terminal)
@@ -434,7 +452,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Signed in with Screen Sharing set up: + offers the Mac's screen. Signed out, an open
     /// Screen Sharing tab is not listed.
     public var offersScreenSharing = false {
-        didSet { if offersScreenSharing != oldValue { refreshTabs() } }
+        didSet {
+            guard offersScreenSharing != oldValue else { return }
+            refreshTabs()
+            if !offersScreenSharing { screenSharingHidden() }
+        }
     }
     /// Screen Sharing is up (+ › Screen Sharing): the screen shows the account's Macs as a
     /// sheet and connects to this workspace's Mac. It is phone-side; the Mac opens no tab.
@@ -552,9 +574,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 navigation: TabsKitNavigationState(canGoBack: true, canGoForward: model?.canGoForward ?? false,
                                                    isLoading: model?.isLoading ?? false, progress: model?.progress ?? 1,
                                                    canGoBackInPage: model?.canGoBack ?? false),
-                features: .web,
+                // With the horizontal tabs the bottom row (`BrowserBottomRow`) has the page's ‹ ›.
+                features: [.web, .accessoryHistory],
                 // The page's own top color runs up under the horizontal tabs' bar.
                 pageColor: (model as? BrowserTabModel)?.topColor.map { Color(uiColor: $0) }
+                    // A streamed page's, sampled from its frames.
+                    ?? (model as? StreamedBrowserModel)?.topColor.map { Color(cgColor: $0) }
             )
         case .simulator:
             // A Mac phone tab: no address or page history; Back leaves the workspace.
@@ -906,6 +931,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
             return nil
         }
         if option.id == Self.screenSharingOption.id {
+            // Hidden (UnfinishedFeature.screenSharing) or signed out: + never lists it; a stale
+            // option opens nothing.
+            guard offersScreenSharing else { return nil }
             // Its tab already open: show it, never a second Screen Sharing over it.
             if isScreenSharingTabListed { openScreenSharingTab() } else { showingScreenSharing = true }
             return nil
@@ -948,12 +976,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     public var openedTab: TabsKitTab.ID?
 
     /// Asks the Mac for the tab and waits for it. Nothing is added here before the Mac
-    /// answers; a refusal shows a toast and changes nothing.
-    /// `provisional`: the local tab (+NewTabNow) the Mac's tab takes over; a refusal shows on it,
-    /// not as a toast.
+    /// answers; a refusal changes nothing and draws no card, alert or toast (Aziz, I37). The Mac's
+    /// reason goes to the log.
+    /// `provisional`: the local tab (+NewTabNow) the Mac's tab takes over; the reason is kept for
+    /// it (`newTabNowRefusals`), and a chat says it when a send comes back to its composer.
     func requestTab(_ option: TabsKitNewTabOption, openingAs provisional: String? = nil) async -> TabsKitTab.ID? {
         func refuse(_ text: String) {
-            if let provisional { newTabNowFailures[provisional] = text } else { show(text) }
+            tabsLog.error("tab request \(option.id, privacy: .public) refused on \(self.macName, privacy: .public): \(text, privacy: .public)")
+            if let provisional { newTabNowRefusals[provisional] = text }
         }
         guard let workspace = store.workspace(id: workspaceID) else {
             refuse("This workspace is no longer on \(macName).")
@@ -978,19 +1008,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // and first output follow in the terminal log).
             tabsLog.notice("new tab \(tab.id, privacy: .public) (\(option.id, privacy: .public)) listed by the Mac \(Int((Self.uptime - asked) * 1000), privacy: .public) ms after the pick")
         } catch let error as WorkspaceCreationError where error.isForPerson {
-            tabsLog.error("tab request refused on \(self.macName, privacy: .public): \(error.message, privacy: .public)")
             refuse(named(error.message))
-            CmuxMobileTheme.standard.haptics.error()
+            if provisional == nil { CmuxMobileTheme.standard.haptics.error() }
             return nil
         } catch {
-            let notice = TabNotice(action: .open(optionTitle: option.title), macName: macName, reason: Self.message(error))
-            if provisional != nil {
-                tabsLog.error("tab request refused on \(self.macName, privacy: .public): \(notice.detail, privacy: .public)")
-                refuse(notice.text)
-            } else {
-                show(notice)
-            }
-            CmuxMobileTheme.standard.haptics.error()
+            // Words for no person (a transport or daemon line): the log has them; the chat's line
+            // says only that the Mac didn't start it (`askMac`'s plain line).
+            tabsLog.error("tab request \(option.id, privacy: .public) failed on \(self.macName, privacy: .public): \(Self.message(error), privacy: .public)")
+            if provisional == nil { CmuxMobileTheme.standard.haptics.error() }
             return nil
         }
         // The mock keeps tabs in its own store; a live Mac's list already has it.
@@ -1420,7 +1445,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// as Safari keeps a tab's last frame while it loads: opening it shows that
     /// frame growing, not a black "Loading browser session…".
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool {
-        guard let tab = workspaceTab(id), tab.kind == .browser, let model = streamModel(tab) else { return true }
+        guard let tab = workspaceTab(id), tab.kind == .browser else { return true }
+        // A neighbour waiting for its web view shows its card (+NeighbourWebView).
+        if defersWebView(tab) { return false }
+        guard let model = streamModel(tab) else { return true }
         return !model.coversWithSnapshot
     }
 
@@ -1428,6 +1456,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Mac attach now (`TerminalTabContent.attachAhead`), so its page shows the Mac's screen
     /// in its first frames. A tab that shows its chat face needs no terminal attach.
     public func warmAhead(_ id: TabsKitTab.ID) {
+        // A browser neighbour still waiting for its web view builds it now, ahead of the landing.
+        if workspaceTab(id)?.kind == .browser { return buildNeighbourWebView(id) }
         guard let workspace, let tab = workspaceTab(id), tab.kind == .terminal,
               !showsChatFace(tab, in: workspace) else { return }
         terminal.attachAhead(for: tab, in: workspace)
@@ -1793,6 +1823,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The Mac's wording (`terminal.restart.button`, `action.tab.restart`).
     public static let restartShellTitle = "Restart Shell Here"
 
+    /// Whether the page shows `tab` as a shell that ended ("Process exited" by the composer, with
+    /// Restart Shell Here, as on the Mac): its Mac's live list says so. Last-known rows (a cold
+    /// launch, a link still coming up) may name a shell the Mac has started again since: until
+    /// the Mac answers, the page shows the terminal opening (its last frame).
+    public func showsEndedShell(_ tab: WorkspaceTab) -> Bool {
+        tab.hasEndedShell && !awaitsMacList
+    }
+
     /// Restart Shell Here: the Mac starts the tab's shell again; the tab turns live when
     /// the Mac's tree says so.
     public func restartShell(_ id: TabsKitTab.ID) async {
@@ -2134,7 +2172,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
     // Agent chats' actions: WorkspaceTabsSource+AgentChats.swift. Saved tab groups and the menus:
     // WorkspaceTabsSource+Menus.swift.
 }
-#endif
 
 extension EnvironmentValues {
     /// The live page's insets, for a tab card laid out as its page is (`WorkspaceTabCard`).
@@ -2143,4 +2180,4 @@ extension EnvironmentValues {
     /// page's own last frame where it has one, never the Mac's screen as plain text over it.
     @Entry public var workspaceTabCardPrefersFrame = false
 }
-
+#endif

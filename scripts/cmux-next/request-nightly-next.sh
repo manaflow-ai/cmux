@@ -576,8 +576,9 @@ ffi_pin_current() { # <sha>
   [[ -f "$checker" ]] || return 0
   git cat-file -e "$1:Packages/macOS/CmuxNext/app-ffi-pin.json" 2>/dev/null || return 0
   out="$(python3 -I "$checker" --repo "$repo_root" --rev "$1" --check-modified --report --max-findings 1 2>&1)" && return 0
-  # The nightly pins, in its own tree, the published release of the commit's FFI sources when the committed pin lags
-  # (nightly-app-ffi-tip-pin.sh in app-build-release.sh, #73593): promotable once that release is out.
+  # The nightly links the published release of the commit's FFI sources when the committed pin lags, and compiles
+  # CCmuxAppFFI from the checkout when that release is not out yet (nightly-app-ffi-tip-pin.sh, #73593). Promotion
+  # waits for the published release (--check-only builds nothing), so a tick does not start that compile.
   local tip_pin="$repo_root/scripts/cmux-next/nightly-app-ffi-tip-pin.sh" pinned_out
   if [[ -f "$tip_pin" ]] && pinned_out="$(bash "$tip_pin" --rev "$1" --check-only 2>&1)"; then
     echo "${1:0:12}: $(printf '%s\n' "$pinned_out" | tail -1)" >&2

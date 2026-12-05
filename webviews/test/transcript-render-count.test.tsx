@@ -9,6 +9,7 @@ import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
+import { mountedSettled } from "./support/mountedSettled";
 
 const { turnView } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/turns"));
 
@@ -86,6 +87,9 @@ test("the transcript's render count counts each commit once", async () => {
   try {
     await draw(base);
     await settleReact();
+    // The count starts with the transcript at rest: the rows around the view mount over the frames
+    // after the open, each step a commit of its own and none an update's (mountedSettled.ts).
+    await mountedSettled(dom.window);
     acpmuxPerf.resetRenders();
     const last = base.length - 1;
     for (let update = 1; update <= UPDATES; update += 1) {

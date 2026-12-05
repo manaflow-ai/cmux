@@ -1000,6 +1000,8 @@ impl Hub {
             mode_set_by_cmux: parent_meta.mode_set_by_cmux.clone().filter(|mode| {
                 crate::web_modes::mode_of(&parent_meta).as_deref() == Some(mode.as_str())
             }),
+            // A mode the chat holds for its next agent is the fork's too (`hub/held_mode.rs`).
+            mode_held: parent_meta.mode_held.clone(),
             modes: parent_meta
                 .modes
                 .clone()

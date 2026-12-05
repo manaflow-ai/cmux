@@ -804,6 +804,16 @@ jobs:
     permissions:
       contents: read
 
+  # Advisory (its job name says so): the iPhone app's pure source scanners, about a minute on Linux, on every head that
+  # touches cmux-next-ios/, drafts included. Not behind fast gates: it is cheaper than waiting for them.
+  ios-source-scanners-linux:
+    name: iPhone source scanners on Linux
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'ios-source-scanners-linux.yml') }}
+    uses: ./.github/workflows/ios-source-scanners-linux.yml
+    permissions:
+      contents: read
+
   compile-preflight:
     # The build a change can break, on every tier (Leo, 2026-11-27: "surely we can just have legit build fail
     # preflight checks"). No tier rule and no `start` gate: the land tier's cheap and none tiers skip every other

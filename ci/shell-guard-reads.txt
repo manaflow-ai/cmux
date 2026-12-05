@@ -51,6 +51,7 @@ ci/dev_app_linux.py
 ci/drop-previous-nightlies-with-other-sparkle-key.sh
 ci/fetch-previous-nightly-dmgs.py
 ci/finalize-sparkle-deltas.sh
+ci/keep-job-zig-first.sh
 ci/lan_cache_fetch.py
 ci/lib/signing-runtime-guard.sh
 ci/nightly-sparkle-key.sh
@@ -195,6 +196,7 @@ scripts/ci/ios_ffi_cache.py
 scripts/ci/ios_grid_parity.py
 scripts/ci/ios_launch_samples.py
 scripts/ci/ios_runner_pool.py
+scripts/ci/ios_sim_enospc.py
 scripts/ci/ios_sim_runtime.py
 scripts/ci/ios_sim_test_filter.py
 scripts/ci/ios_sim_time_profile.py
@@ -203,6 +205,7 @@ scripts/ci/ios_ux_parity.py
 scripts/ci/json.py
 scripts/ci/lan_cache_fetch.py
 scripts/ci/lib/fleet-cache-fallback.sh
+scripts/ci/lib/ios-sim-keyboard.sh
 scripts/ci/lib/notarization-ticket.sh
 scripts/ci/lib/notary-auth.sh
 scripts/ci/lib/notary-wait-recover.sh
@@ -389,6 +392,7 @@ scripts/cmux-next/side-instance.sh
 scripts/cmux-next/sign-cef.sh
 scripts/cmux-next/stale-module-second-build.sh
 scripts/cmux-next/stale-pcm-retry-needed.sh
+scripts/cmux-next/stamp-app-ffi-mtimes.sh
 scripts/cmux-next/store-package-sign.py
 scripts/cmux-next/swap-binary.sh
 scripts/cmux-next/sync-app-runtime.sh
@@ -423,6 +427,7 @@ scripts/ghosttykit-checksums.txt
 scripts/import-apple-developer-id-intermediates.sh
 scripts/install-cmux-tui-client.sh
 scripts/install-prebuilt-ghostty-cli-helper.sh
+scripts/install-rust-ci.sh
 scripts/install-zig-ci.sh
 scripts/ios-device-process.sh
 scripts/ios-live/README.md
@@ -507,6 +512,7 @@ scripts/web_lint_prepush.py
 scripts/webviews_bun_version.py
 skills/cmux-architecture/references/swift-6-0-compatibility.md
 skills/cmux-dev-workflow/references/dev-build-spaces.md
+tests/ID/rc.pending
 tests/app-ffi-release-paths.test.sh
 tests/beta.test.ts
 tests/check_ghostty_zig_workflows.py
@@ -584,6 +590,7 @@ tests/test_install_zig_ci_no_sudo.sh
 tests/test_install_zig_ci_tree_cache.sh
 tests/test_ios_live_lease_owner.py
 tests/test_ios_live_person_slot.sh
+tests/test_ios_sim_keyboard.py
 tests/test_ios_sim_set_volume.py
 tests/test_ios_sim_warm_dd.py
 tests/test_nightly_cmux_tui_resolve.py

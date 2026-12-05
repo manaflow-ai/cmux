@@ -50,7 +50,7 @@ import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { HarnessHealthNotice } from "../HarnessHealthNotice";
 import { Notice } from "../NoticeSlot";
 import { AutoResumeNotice } from "../AutoResumeNotice";
-import { MoveDock, AutoSizeDock } from "../place/PlaceMounts";
+import { AutoSizeDock } from "../place/PlaceMounts";
 import { liveAutoResume, type TurnPhase } from "../turnPhase";
 import { RulesNotice } from "../RulesNotice";
 import { composerShell, shellContextAttachments, type ShellRuns } from "../shell/shellRuns";
@@ -885,14 +885,8 @@ export function drawPaneComposer({
             {!showNewTab && <AutoResumeNotice state={liveAutoResume(liveTurnPhase, snapshot.autoResume)} />}
             {!showNewTab && !quick && (
               <>
-                <MoveDock
-                  session={snapshot.sessionId}
-                  say={notices.transient}
-                  claims={held("move.claims", () => ({
-                    queued: snapshot.queue.length,
-                    hasDraft: (composerHandle.current?.draftText() ?? "").trim() !== "",
-                  }))}
-                />
+                {/* No move card over the composer: a move's state shows in Session Info only (SessionInfoCloud).
+                    Leo, 2026-12-04: "let's have only the context menu selection thing and put it in session info only". */}
                 <AutoSizeDock say={notices.transient} />
               </>
             )}
@@ -1143,6 +1137,10 @@ export function drawPaneComposer({
                 !trustHolds &&
                 !trustHeld.pending() &&
                 !heldFork(snapshot.sessionId);
+              // The chat shown is one an adopt drew before its agent started (direct.ts `adoptStarting`): the
+              // host does not count it as this pane's yet and acpmux still sets it up, so a prompt for it
+              // waits in the pane's queue (`sendInTurn`) until the start is over. Undefined for any other chat.
+              const starting = directClient.current?.adoptStarting(snapshot.sessionId);
               /// Puts the prompt in the pane's queue (startingSends.ts): its row shows now, as sent when idle, and it
               /// goes once acpmux takes prompts and all earlier ones were taken, so none overtakes another (Leo,
               /// 2026-11-17: a message sent while another is queued must not go before it).
@@ -1156,6 +1154,9 @@ export function drawPaneComposer({
                   shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
                   async (words, attachments, held, steered, id) => {
                     await before;
+                    // A start that failed rejects here: acpmux removed the chat, so the prompt returns to the
+                    // composer with those behind it, never kept for a chat that is gone.
+                    await starting;
                     await untilAcpmuxTakesSends();
                     return sendWhenTaken(steer === true, sentIn)(
                       words,
@@ -1178,8 +1179,10 @@ export function drawPaneComposer({
               if (waitsInPane && holdsForComputerUseSetup(text, false, computerUsePlace, false)) return false;
               // Link down: a send with nothing ahead (no new-chat prompts, no untaken direct send) is kept on disk
               // and goes in order when the link returns (offlineSends.ts); others wait in the pane's queue (`sendInTurn`).
+              // A chat whose agent still starts (`starting`) keeps none on disk: a failed start removes the chat,
+              // and a prompt kept for it would never go or come back.
               if (waitsInPane && !window.cmuxAcpmuxActions?.["chat.send"]) {
-                if (snapshot.sessionId && !startingSends.busy && paneSends.direct === 0) {
+                if (snapshot.sessionId && !startingSends.busy && paneSends.direct === 0 && !starting) {
                   offlineSends.add(
                     snapshot.sessionId,
                     text,
@@ -1295,7 +1298,8 @@ export function drawPaneComposer({
                 !trustHeld.pending()
                   ? snapshot.sessionId
                   : undefined;
-              const offlineChat = ownOpenChat && !startingSends.busy ? ownOpenChat : undefined;
+              // Never for a chat whose agent still starts (`starting`): its prompt waits in the pane's queue.
+              const offlineChat = ownOpenChat && !startingSends.busy && !starting ? ownOpenChat : undefined;
               if (offlineChat && (connecting || offlineSends.pending(offlineChat))) {
                 offlineSends.add(
                   offlineChat,
@@ -1403,9 +1407,10 @@ export function drawPaneComposer({
                 !projectDraft &&
                 !snapshot.summary?.watching
               ) {
-                // Earlier prompts still wait, one is on its way to acpmux, or the page is not connected:
-                // this one goes after them (`sendInTurn`).
-                if (startingSends.busy || paneSends.direct > 0 || waitsToConnect) return sendInTurn();
+                // Earlier prompts still wait, one is on its way to acpmux, the page is not connected, or the
+                // chat's agent still starts (`starting`): this one goes after them (`sendInTurn`).
+                if (startingSends.busy || paneSends.direct > 0 || waitsToConnect || starting !== undefined)
+                  return sendInTurn();
                 const holder = composerHandle.current;
                 const sentOn = directClient.current;
                 // Until acpmux takes it (or refuses it), a prompt sent after it waits behind it.

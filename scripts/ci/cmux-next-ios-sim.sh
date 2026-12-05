@@ -259,6 +259,10 @@
 #                          ws-heavy-live feed-live ws-2000 (the first two: a
 #                          busy Mac on the real live path, ListStressSettings
 #                          CMUX_MOBILE_LIST_FLOOD)
+#                          ws-heavy-live-ls ws-500-live8-ls (those cases with the
+#                          Workspaces list's live structure on, DEV
+#                          workspaces.liveStructure: no reorder held while
+#                          scrolling, every structure change animated)
 #                          coord-sim (a heavy coordinator chat from coord-sim
 #                          streaming at 10x while it scrolls; its attach ms and
 #                          memory lines are in listperf/<run>.jsonl)
@@ -673,6 +677,8 @@ listperf_table=(
   "events-burst       inspector   LIST_COUNT=500 LIST_STREAM=1"
   "events-filter      inspector   LIST_COUNT=500 LIST_LIVE_HZ=20 LIST_FILTER=tool_call"
   "ws-heavy-live   workspaces  LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 LIST_FLOOD_BURST=500 LIST_PASSES=3 LIST_SPEED=2400"
+  "ws-heavy-live-ls  workspaces  LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 LIST_FLOOD_BURST=500 LIST_PASSES=3 LIST_SPEED=2400 LIST_LIVE_STRUCTURE=1"
+  "ws-500-live8-ls   workspaces  LIST_COUNT=500 LIST_LIVE_HZ=8 LIST_LIVE_STRUCTURE=1"
   "feed-live       feed        LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 FEED_STRESS=320 LIST_PASSES=2 LIST_SPEED=2400"
   "ws-2000         workspaces  LIST_COUNT=2000 LIST_PASSES=1"
   "ws-10000        workspaces  LIST_COUNT=10000 LIST_PASSES=1 LIST_SPEED=8000"
@@ -856,10 +862,21 @@ fi
 xcodegen_dir=""
 sims=""
 sim_proc_watch=""  # sim_proc_bound.py watch, once the step has its device set
+enospc_watch=""  # ios_sim_enospc.py watch, from the trap's setup below
 perf_udid=""
+simctl_install_err=""  # the last `simctl install`'s stderr (simctl below), for cleanup's full-disk scan
 cleanup() {
-  local result=$?
+  local result=$? enospc_line="" enospc_said=0
   if [[ -n "${sim_proc_watch:-}" ]]; then kill "$sim_proc_watch" 2>/dev/null || true; wait "$sim_proc_watch" 2>/dev/null || true; fi
+  # The full-disk watch's verdict (ios_sim_enospc.py), asked before anything here frees space: the simulator set this
+  # removes can be the space that ran out, and a scan after it found a disk with room (review of cmux#74521: the step
+  # the watch stopped exited 143, not 75). 28: it stopped the step for a full disk (it outlives the stop and answers
+  # this kill with 28); 27: a volume was nearly full at some read; else 0.
+  if [[ -n "${enospc_watch:-}" ]]; then
+    kill "$enospc_watch" 2>/dev/null || true
+    wait "$enospc_watch" 2>/dev/null || enospc_said=$?
+  fi
+  local enospc_low=""; [[ "$enospc_said" != 27 ]] || enospc_low=1
   if [[ -n "${work:-}" && -s "$work/sim-proc-bound.json" ]]; then
     note "$(python3 -I scripts/ci/sim_proc_bound.py summary "$work/sim-proc-bound.json" 2>&1)" || true
     if [[ -n "${out:-}" && -d "${out:-}" ]]; then cp "$work/sim-proc-bound.json" "$out/" || true; fi
@@ -925,6 +942,23 @@ cleanup() {
       (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip) || result=1
     fi
   fi
+  # A full disk is the host's, never the change's verdict (2026-12-04: on cmux10s-mac-mini a UI test's app install found
+  # no space and xcodebuild retried it for 3490 s with no test run). A failed step exits 75, the no-verdict exit the
+  # SwiftPM fetch uses, when the full-disk watch stopped it (28 above), or when its own logs or its last simctl install
+  # say the disk is full (ios_sim_enospc.py FULL_DISK: "No space left on device", NSPOSIXErrorDomain code 28, the
+  # installer's "not enough storage") while a volume was nearly full (27 above, or now). The controller reads 75 as no
+  # verdict, and this line's "No space left on device" as the host's disk_full class (build-fleet's fleet_alerts.go
+  # infraSignatures): host evidence toward holding the host. Guard: tests/test_ios_sim_enospc.py.
+  if [[ "$result" -ne 0 && "$enospc_said" == 28 ]]; then
+    enospc_line="the full-disk watch stopped the step (its ios_sim_enospc line above)"
+  elif [[ "$result" -ne 0 && -n "${work:-}" && -d "${work:-}" ]]; then
+    enospc_line="$(printf '%s\n' "${simctl_install_err:-}" | python3 -I scripts/ci/ios_sim_enospc.py scan \
+      ${enospc_low:+--low} --volume "${HOME:-/}" - "$work" 2>/dev/null)" || enospc_line=""
+  fi
+  if [[ -n "$enospc_line" ]]; then
+    note "- host fault: the disk is full (No space left on device): $enospc_line. No verdict (exit 75): run it again on a host with room" || true
+    result=75
+  fi
   # try: a host that could not set up (exit 3) is no verdict on the head. cmux-next-ios-try-ahead.yml hands the
   # verdict to the controller (report_check.go), which posts 69 as neutral and 3 as failure, and the picker
   # (try.sh list) would then call a head that builds "failed".
@@ -936,12 +970,21 @@ cleanup() {
     python3 -I scripts/ci/cmux_next_screen_sharing_proof.py --finalize-cleanup --status "$result" --sims "$sims" --out "$out" || result=1
     exit "$result"
   fi
+  # An EXIT trap's return does not change the script's exit status; the full-disk verdict must be the step's.
+  [[ -z "$enospc_line" ]] || exit 75
   return "$result"
 }
 trap cleanup EXIT
 # A cancelled step gets SIGTERM: exit, so the EXIT trap cleans up.
 trap 'exit 143' TERM
 trap 'exit 130' INT
+# The full-disk watch (cleanup above): every 5 s it reads the run's own logs ($work/*.log) and the free space of $work's
+# volume and of $HOME's (the default simulator device set's), and at a full-disk line while a volume is nearly full (or
+# two reads under 64 MiB free) stops the step's processes and the step (SIGTERM: exit 143, which cleanup makes 75), so
+# a retry loop on a full disk (an xcodebuild app install, 3490 s) ends in seconds. It lives until cleanup asks for its
+# verdict, or the step ends.
+python3 -I scripts/ci/ios_sim_enospc.py watch --dir "$work" --volume "${HOME:-/}" --pid $$ &
+enospc_watch=$!
 
 # sim_create NAME DEVICE_TYPE RUNTIME [SET]: every simulator this step makes, printed as its UDID and
 # shut down. On a build fleet worker that offers it, $CMUX_CI_SIM_CREATE (hq
@@ -1029,6 +1072,31 @@ sim_boot_reduce_motion() {
   note "- reduce motion ($2 simulator): on, ReduceMotionEnabled read back in the simulator: $value"
 }
 
+# sim_prime_appearance UDID [LOOK] [SET]: two real `simctl ui` changes, so XCUIDevice.shared.appearance works.
+# shellcheck source-path=SCRIPTDIR source=lib/ios-sim-appearance.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-appearance.sh"
+# sim_skip_keyboard_intro UDID [SET]: marks the keyboard's slide-to-type card as shown, so it never covers keys.
+# shellcheck source-path=SCRIPTDIR source=lib/ios-sim-keyboard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-keyboard.sh"
+# sim_boot_appearance UDID WHAT: boots a default-set simulator (unless booted) and primes its appearance, ending
+# light (a new iPhone's look), before any UI test: without it a test's `XCUIDevice.shared.appearance = .dark`
+# reads back dark while the app and every screenshot stay light (lib/ios-sim-appearance.sh). Lasts across reboots.
+sim_boot_appearance() {
+  local value
+  xcrun simctl boot "$1" >/dev/null 2>&1 || true
+  xcrun simctl bootstatus "$1" -b >/dev/null
+  if value="$(sim_prime_appearance "$1" light)"; then
+    note "- appearance ($2 simulator): primed for XCUIDevice.appearance, simctl reads $value"
+  else
+    note "- appearance ($2 simulator): WARNING: the prime did not take (simctl reads '$value'); a test's XCUIDevice.appearance may not change the screen"
+  fi
+  if value="$(sim_skip_keyboard_intro "$1")"; then
+    note "- keyboard ($2 simulator): slide-to-type intro marked shown, $sim_keyboard_intro_key reads $value"
+  else
+    note "- keyboard ($2 simulator): WARNING: $sim_keyboard_intro_key reads '$value'; the \"Speed up your typing\" card may cover the keyboard"
+  fi
+}
+
 # xcodegen: a pinned release, checksum-verified, in a temp dir of this step's
 # own, never the host's (aws-m4pro-2 has none, and the fleet's AWS Macs are not
 # provisioned by hand). Bump the version and the zip's sha256 together.
@@ -1105,6 +1173,14 @@ simctl() {
     display="$(sim_display "$2" "$sims")"
     xcrun simctl --set "$sims" io "$2" "$3" ${display:+"$display"} "${@:4}"
     return
+  fi
+  if [[ "${1-}" == install ]]; then
+    # Its stderr is kept for cleanup's full-disk scan ("App installation failed" for storage), in memory: a file in
+    # $work could not be written on the full disk it is there to name.
+    local status=0
+    simctl_install_err="$(xcrun simctl --set "$sims" "$@" 2>&1 >/dev/null)" || status=$?
+    [[ -z "$simctl_install_err" ]] || printf '%s\n' "$simctl_install_err" >&2
+    return "$status"
   fi
   xcrun simctl --set "$sims" "$@"
 }
@@ -2156,11 +2232,9 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
   # tolerates a booted device.
   ui_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"
   recorder=""
-  if [[ $ui_video -eq 1 || $ui_profile -eq 1 ]]; then
-    # Booted first so the recording covers the whole run; the test run uses the booted device.
-    xcrun simctl boot "$ui_udid" >/dev/null 2>&1 || true
-    xcrun simctl bootstatus "$ui_udid" -b >/dev/null
-  fi
+  # Booted here, before any UI test, so the recording covers the whole run and XCUIDevice.appearance works
+  # (sim_boot_appearance); the test runs use the booted device. The cold suites' reboots keep the prime.
+  sim_boot_appearance "$ui_udid" "UI test"
   [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$ui_udid" "UI test"
   if [[ -n "$parity_base" ]]; then
     # ux-parity: both runs see the same clock and bars, and start with no app data (a warm pool iPhone may
