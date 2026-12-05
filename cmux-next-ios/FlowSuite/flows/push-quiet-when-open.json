@@ -1,0 +1,13 @@
+{
+  "id": "push-quiet-when-open",
+  "title": "A push for the agent chat or terminal on screen (a workspace's tab, or a chat pushed on Home) shows no banner and plays no sound while the app is in front, as the Mac posts none for the tab in focus; another chat's push still banners, and Chief's rule is unchanged",
+  "source": ["finding:shell-01"],
+  "kit": ["CmuxMobileShellTests/PushQuietWhenOpenTests", "CmuxMobileShellTests/NotificationRouteTests"],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel+NotificationRoute.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Notifications.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionDirectory.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/PushQuietWhenOpenTests.swift"
+  ]
+}

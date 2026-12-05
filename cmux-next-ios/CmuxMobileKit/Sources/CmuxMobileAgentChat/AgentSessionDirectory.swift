@@ -132,6 +132,21 @@ public struct AgentChatDestination: Hashable, Sendable {
         self.workspaceID = workspaceID
         self.tabID = tabID
     }
+
+    /// The chats an ``AgentChatDestinationView`` shows now (pushed on Home, or the Feed), counted
+    /// from appear to disappear: a push about one shows no banner (`ShellModel.isShowing`), as
+    /// `ChiefSession.conversationOnScreen` does for Chief. A screen pushed on top, another tab
+    /// or the chat closing takes it off.
+    @MainActor private static var shown: [AgentChatDestination: Int] = [:]
+
+    @MainActor public static func isOnScreen(_ destination: AgentChatDestination) -> Bool { shown[destination, default: 0] > 0 }
+
+    @MainActor public static func appeared(_ destination: AgentChatDestination) { shown[destination, default: 0] += 1 }
+
+    @MainActor public static func disappeared(_ destination: AgentChatDestination) {
+        let left = shown[destination, default: 0] - 1
+        shown[destination] = left > 0 ? left : nil
+    }
 }
 
 /// Resolves a destination against the app store and shows the chat.
@@ -168,7 +183,11 @@ public struct AgentChatDestinationView: View {
         if let shown = remembered.shown(found, closed: confirmedClosed) {
             let mac = appStore.teams.flatMap(\.macs).first { $0.id == shown.workspace.macID }?.name ?? "Mac"
             AgentChatScreen(store: AgentSessionDirectory.shared.store(workspace: shown.workspace, tab: shown.tab, macName: mac))
-                .onAppear { appStore.noteOpened(tabID: shown.tab.id, in: shown.workspace.id) }
+                .onAppear {
+                    appStore.noteOpened(tabID: shown.tab.id, in: shown.workspace.id)
+                    AgentChatDestination.appeared(destination)
+                }
+                .onDisappear { AgentChatDestination.disappeared(destination) }
                 .task(id: found == nil ? (linkUp(shown.workspace.macID) ? 2 : 1) : 0) {
                     // A reconnect can list the workspace without the tab for a few seconds: the chat
                     // stays, and goes back only once the tab stays missing on a connected Mac.

@@ -657,18 +657,6 @@ final class ShellModel {
         openRoute(route) // ShellModel+NotificationRoute.swift
     }
 
-    /// Whether the route's chat is on screen now (its notification shows no banner).
-    func isShowing(_ route: NotificationRoute) -> Bool {
-        // Chief lives on Home: its conversation on screen there shows the message itself.
-        if route.kind == "chief" {
-            guard UIApplication.shared.applicationState == .active, tab == .home, let id = route.conversationID else { return false }
-            return ChiefSession.conversationOnScreen == id
-        }
-        guard UIApplication.shared.applicationState == .active, tab == .feed, let shown = feedPath.last,
-              let destination = live?.destination(sessionID: route.sessionID, workspaceID: route.workspaceID, tabID: route.tabID, macID: route.mac) else { return false }
-        return destination == shown
-    }
-
     /// The Mac refused a new workspace: its row is already gone; leave its
     /// screen if it is open, and say so.
     private func workspaceCreationFailed(_ placeholder: Workspace, message: String) {

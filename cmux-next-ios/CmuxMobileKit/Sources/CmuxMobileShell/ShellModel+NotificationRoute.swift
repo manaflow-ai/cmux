@@ -4,6 +4,7 @@ import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
+import UIKit
 
 /// Where a tapped notification opens (verify/rich-push.md, "Tap routing"),
 /// decided from what the phone knows now.
@@ -147,6 +148,50 @@ extension ShellModel {
             navigate([.tab(.workspaces), .workspaces([], rebuild: false)])
         case .wait, .feed:
             tab = routeFallbackTab
+        }
+    }
+
+    /// Whether the route's chat is on screen now: its notification shows no banner, plays no sound
+    /// and stays out of Notification Center (`willPresent`), as the Mac posts none for the tab in
+    /// focus (`NotificationCenterService.isViewed`, `notifications.decide`).
+    func isShowing(_ route: NotificationRoute) -> Bool {
+        isOnScreen(route, active: UIApplication.shared.applicationState == .active, locked: NotificationRouter.shared.appLocked)
+    }
+
+    /// ``isShowing(_:)``, with the app's state and the screens' own records given. Chief: its
+    /// conversation on Home. An agent chat or a terminal, resolved as a tap would open it
+    /// (``NotificationTarget/decide``): the workspace on top of Workspaces showing that tab, or the
+    /// chat pushed on Home (the Feed's top chat in a DEV build). Never under the lock or a sheet.
+    func isOnScreen(_ route: NotificationRoute, active: Bool, locked: Bool = false,
+                    chatOnScreen: @MainActor (AgentChatDestination) -> Bool = AgentChatDestination.isOnScreen,
+                    chiefOnScreen: @MainActor () -> String? = { ChiefSession.conversationOnScreen }) -> Bool {
+        guard active else { return false }
+        // Chief lives on Home: its conversation on screen there shows the message itself.
+        if route.kind == "chief" {
+            guard tab == .home, let id = route.conversationID else { return false }
+            return chiefOnScreen() == id
+        }
+        guard route.cloud == nil, route.link == nil, cloudChats == nil, !locked else { return false }
+        let target = NotificationTarget.decide(
+            route,
+            chat: { [live] in live?.destination(sessionID: $0.sessionID, workspaceID: $0.workspaceID, tabID: $0.tabID, macID: $0.mac) },
+            workspace: { [store] in store.workspace(id: $0) },
+            phase: { _ in .live }, canLink: { _ in false }, expired: true
+        )
+        let chat: AgentChatDestination
+        switch target {
+        case .chat(let destination): chat = destination
+        case .workspace(let id, let tabID?): chat = AgentChatDestination(workspaceID: id, tabID: tabID)
+        default: return false
+        }
+        switch tab {
+        case .workspaces:
+            guard let shown = workspacesPath.last, let workspace = store.workspace(id: shown.id),
+                  workspace.id == store.resolvedWorkspaceID(chat.workspaceID) else { return false }
+            return store.openingTab(for: workspace)?.id == chat.tabID
+        case .home: return chatOnScreen(chat)
+        case .feed: return feedPath.last == chat
+        case .settings: return false
         }
     }
 
