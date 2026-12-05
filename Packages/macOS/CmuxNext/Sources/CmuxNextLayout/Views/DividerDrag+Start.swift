@@ -41,10 +41,7 @@ extension DividerDrag {
             let band = edge?.isBand == true
             var drag = DividerDragState(kind: kind, transaction: .make(), grabOffset: grab, container: frame,
                                         axis: band ? .vertical : .horizontal, minimumA: band ? size.height : size.width, dockEdge: edge)
-            if edge == nil {
-                let scrolling = DockStripGeometry.docks(layout.columns).scrolling
-                let strip = StripStart(columns: scrolling.map { .init(id: $0.id, width: $0.width, minimum: $0.minimumSize(style: style).width) },
-                                       viewport: screen.geometry.stripWidth, gap: style.stripGap)
+            if edge == nil, let strip = stripStart() {
                 drag.strip = strip
                 drag.tradesAtStripEnd = strip.next(after: id) != nil
                     && Self.cameraHoldsStripEnd(maxOffset: screen.geometry.maxOffset, camera: screen.scroll.target)
@@ -61,6 +58,15 @@ extension DividerDrag {
                                         axis: .vertical, rows: RowDragStart(rows: column.rows, stack: stack, minimums: minimums))
             return drag
         }
+    }
+
+    /// The screen's scrolling columns as they are now, for a column-edge drag or double-click; nil on a split screen.
+    func stripStart() -> StripStart? {
+        guard case let .columns(all) = screen.layout else { return nil }
+        let style = screen.context.style
+        let scrolling = DockStripGeometry.docks(all).scrolling
+        return StripStart(columns: scrolling.map { .init(id: $0.id, width: $0.width, minimum: $0.minimumSize(style: style).width) },
+                          viewport: screen.geometry.stripWidth, gap: style.stripGap)
     }
 
     /// The strip overflows its viewport and the camera rests at its end (#55403): a column edge's width change alone

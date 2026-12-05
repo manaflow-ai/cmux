@@ -53,7 +53,8 @@ nonisolated struct KeyboardResizeGrowShrinkTests {
         Case(name: "strip, middle column", layout: strip([column("c0", 0.3, .leaf("p0")), column("c1", 0.3, .leaf("p1")), column("c2", 0.3, .leaf("p2"))]),
              pane: "p1", edge: .right),
         Case(name: "strip, last column", layout: strip([column("c0", 0.5, .leaf("p0")), column("c1", 0.5, .leaf("p1"))]), pane: "p1", edge: .left),
-        Case(name: "strip, one column", layout: strip([column("c0", 0.5, .leaf("p0"))]), pane: "p0", edge: .right),
+        // A lone strip column is always full width (the strip fills the screen, Lawrence 2026-12-03): no key resizes it
+        // (`ColumnStripFillTests.noKeyResizesALoneColumn`).
         Case(name: "left dock", layout: strip([column("d", 0.3, .leaf("pd"), dock: DockColumn(edge: .left, mode: .docked)), column("c0", 1, .leaf("p0"))]),
              pane: "pd", edge: .right),
         Case(name: "right dock", layout: strip([column("c0", 1, .leaf("p0")), column("d", 0.3, .leaf("pd"), dock: DockColumn(edge: .right, mode: .docked))]),

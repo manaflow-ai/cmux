@@ -23,6 +23,8 @@ public nonisolated enum ColumnStripGeometry {
     /// Columns that fit the viewport end exactly at its trailing edge: each
     /// width is rounded to a pixel on its own, so a rounded-up column is cut
     /// back to the room left, and no strip scrolls by a rounding error.
+    /// Columns whose widths end short of the trailing edge never leave empty
+    /// space: the last column widens to it.
     /// `minimumWidths` (per column, optional) widen a column whose split tree
     /// needs more room than its fraction gives, up to the viewport minus its
     /// gaps, so side-by-side panes never collapse.
@@ -62,6 +64,13 @@ public nonisolated enum ColumnStripGeometry {
             }
             frames.append(CGRect(x: x, y: 0, width: width, height: viewport.height))
             x += width + gap
+        }
+        // The strip always fills the viewport (Lawrence 2026-12-03): widths that end short of the trailing edge (a
+        // preset, a close, a width another client set) widen the last column to it, so no empty space shows beside
+        // the columns, and a lone column is full width. Drags already keep the widths filling (`StripStart.filling`).
+        if let last = frames.indices.last, x < viewport.width - edgeTolerance {
+            frames[last].size.width += viewport.width - x
+            x = viewport.width
         }
         // Float sums land within a hair of the viewport; that hair is not scrollable content.
         let contentWidth = frames.isEmpty ? viewport.width : (x - viewport.width < 0.001 ? min(x, viewport.width) : x)

@@ -104,11 +104,11 @@ nonisolated struct KeyboardResizeLoneColumnBesideDockTests {
         }
     }
 
-    /// A lone column with no dock still gets wider or narrower on its own (the "strip, one column" row of the table).
-    @Test func aLoneColumnWithNoDockStillSizesOnItsOwn() throws {
+    /// A lone column with no dock is always full width (the strip fills the screen, Lawrence 2026-12-03): no key
+    /// resizes it (the "strip, one column" row of the table).
+    @Test func aLoneColumnWithNoDockFillsTheScreenAndNoKeyResizesIt() throws {
         let layout = Grid.strip([Grid.column("c0", 0.5, .leaf("web"))])
-        let before = try #require(Self.shown(layout)["web"])
-        let after = try #require(Grid.press("web", .right, layout).flatMap { Self.shown($0)["web"] })
-        #expect(after.width > before.width + 1 && abs(after.minX - before.minX) < 0.5)
+        #expect(Grid.press("web", .right, layout) == nil)
+        #expect(Grid.press("web", .left, layout) == nil)
     }
 }
