@@ -30,8 +30,13 @@ struct AgentPaneInTreeLinkClickTests {
     /// A chat in Chromium, its page drawn in the pane's own window, with no WebKit view made.
     private func inTreeChat() async throws -> (AgentPaneView, NSWindow) {
         let file = try #require(AgentPageTestRoot.page)
+        // In-tree hosting draws Chromium's pixels in the pane window's own layer tree (`CEFTab.pageDrawsInHostLayer`
+        // is `inTree.isInTree`), so the person's click arrives in the pane's window. A fake page that reports
+        // otherwise is a page in Chromium's child window, whose clicks `judgeChromium` takes.
+        let hosting = FakeChromiumHosting()
+        hosting.onMade = { $0.drawsInHostLayer = true }
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
-                                              pageHost: true, testRoot: true, chromium: FakeChromiumHosting()))
+                                              pageHost: true, testRoot: true, chromium: hosting))
         let frame = NSRect(x: 0, y: 0, width: 400, height: 300)
         view.frame = frame
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -43,6 +48,7 @@ struct AgentPaneInTreeLinkClickTests {
         try #require(view.debugShowsChromium, "setup: the chat never showed in Chromium")
         let content = try #require(view.chromiumPage?.contentView)
         try #require(content.window === window, "setup: the Chromium page is not in the pane's window (in-tree)")
+        try #require(view.page?.drawsInOwnWindow == false, "setup: the Chromium page draws in a child window, not in-tree")
         try #require(view.webKitViewIfLoaded == nil,
                      "setup: the chat made a WebKit view; the click below would not prove the Chromium page takes it")
         return (view, window)
