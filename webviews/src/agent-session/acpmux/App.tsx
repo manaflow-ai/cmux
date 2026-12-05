@@ -6389,7 +6389,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   // Session Info's cloud controls (RFD 0075): where the chat may run, via chatPlace.set; where the app
   // reports a place they sit in Remote Control's row.
-  const sessionInfoCloud = useSessionInfoCloud(snapshot.sessionId, notices.transient);
+  const sessionInfoCloud = useSessionInfoCloud(snapshot.sessionId, notices.transient, {
+    onBridge: isCloudV2Chat(snapshot.summary),
+    moved: snapshot.summary?.cloudV2?.moved,
+  });
   // Sources remove a folder only for a live local chat; the daemon persists the list and restarts the
   // conversation via `_acpmux/set_directories`.
   const removeSessionFolder = useCallback(
