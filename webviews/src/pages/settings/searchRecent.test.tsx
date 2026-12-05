@@ -42,3 +42,17 @@ test("a new page state searches again", async () => {
   expect(again).not.toBe(font);
   expect(again).toEqual(font);
 });
+
+test("a new strings table searches again; an empty query keeps nothing", async () => {
+  page = await renderPage({ path: "/settings/general" });
+  const { installCatalog, stringsTable } = await import("./strings");
+  const state = page.store.getSnapshot();
+  const font = buildSidebarSearch("font", state);
+  // The same strings in a new table (a catalog install or a locale change makes a new one).
+  installCatalog({ en: { ...(stringsTable() as Record<string, string>) } });
+  const again = buildSidebarSearch("font", state);
+  expect(again).not.toBe(font);
+  expect(again).toEqual(font);
+  expect(buildSidebarSearch("   ", state).items).toEqual([]);
+  expect(buildSidebarSearch("font", state)).toBe(again);
+});
