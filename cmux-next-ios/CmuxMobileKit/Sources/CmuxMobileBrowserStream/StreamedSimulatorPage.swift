@@ -171,6 +171,9 @@ final class SimulatorStreamView: UIView, UIKeyInput {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard finger == nil, let touch = touches.first else { return }
         finger = touch
+        #if DEBUG
+        EdgeSwipeProbe.count("simDown")
+        #endif
         model.touch("down", at: normalized(touch.location(in: self)))
     }
 

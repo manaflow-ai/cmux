@@ -298,6 +298,7 @@ public struct WorkspaceScreen: View {
         case .chatFace(let id, let chat): source.swapTerminalChat(id, to: chat ? .chat : .terminal)
         case .rename(let id, let shown): source.renamingTab = shown ? source.workspaceTab(id) : nil
         case .screenSharing(let shown): source.showingScreenSharing = shown
+        case .screenSharingTab: source.openScreenSharingTab()
         case nil: break
         }
     }
@@ -330,6 +331,8 @@ public final class WorkspaceDemoDirector {
         case rename(String, Bool)
         /// The Screen Sharing sheet, open or closed.
         case screenSharing(Bool)
+        /// The Screen Sharing tab (the sheet's Open as Tab).
+        case screenSharingTab
     }
 
     public private(set) var command: Command?
@@ -385,11 +388,20 @@ private struct InteractivePopEnabler: UIViewControllerRepresentable {
             if let pop = navigation.interactivePopGestureRecognizer {
                 pop.isEnabled = true
                 pop.delegate = self
+                #if DEBUG
+                EdgeSwipeProbe.watch(pop)
+                #endif
             }
             if #available(iOS 26.0, *), let content = navigation.interactiveContentPopGestureRecognizer {
                 content.isEnabled = true
                 content.delegate = self
+                #if DEBUG
+                EdgeSwipeProbe.watch(content)
+                #endif
             }
+            #if DEBUG
+            EdgeSwipeProbe.install(in: view.window)
+            #endif
         }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
