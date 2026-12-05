@@ -148,5 +148,58 @@ class BlockingRuleTests(unittest.TestCase):
         self.assertEqual(hits(source), [])
 
 
+FILE = "Packages/macOS/CmuxNext/Sources/Mod/Fixture.swift"
+SOURCE = """nonisolated func f() {
+    // main-actor-ok(NSView): sizes the strip's view
+    let size = view.fittingSize
+    let p = Process() // main-actor-ok(NSWorkspace): opens a URL
+}
+"""
+
+
+def exemption_run(source: str, toml: str) -> tuple[dict, list]:
+    """collect() over a one-file tree with EXEMPTIONS = TOML: (hits by file and rule, stale rows)."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "Packages/macOS/CmuxNext").mkdir(parents=True)
+        (root / "Packages/macOS/CmuxNext/Package.swift").write_text("", encoding="utf-8")
+        (root / FILE).parent.mkdir(parents=True)
+        (root / FILE).write_text(source, encoding="utf-8")
+        (root / check.EXEMPTIONS).parent.mkdir(parents=True)
+        (root / check.EXEMPTIONS).write_text(toml, encoding="utf-8")
+        stale: list = []
+        return check.collect(str(root), None, stale), stale
+
+
+def row(site: str) -> str:
+    return f'[[exemption]]\nfile = "{FILE}"\nsite = "{site}"\nreason = "r"\nbound = "unmeasured"\n'
+
+
+class ExemptionsFileTests(unittest.TestCase):
+    """RFD 0226: every main-actor-ok has a row in main-actor-exemptions.toml, and every row has its site."""
+
+    def test_each_marker_with_a_row_passes(self):
+        found, stale = exemption_run(SOURCE, row("let size = view.fittingSize") + row("Process()"))
+        self.assertNotIn(check.NO_ROW_RULE, found.get(FILE, {}))
+        self.assertEqual(stale, [])
+
+    def test_marker_without_a_row_is_a_hit(self):
+        found, _ = exemption_run(SOURCE, row("let size = view.fittingSize"))
+        self.assertEqual([line for line, _ in found[FILE][check.NO_ROW_RULE]], [4])
+
+    def test_row_whose_site_is_gone_is_stale(self):
+        _, stale = exemption_run(SOURCE, row("let size = view.fittingSize") + row("Process()") + row("gone()"))
+        self.assertEqual([r["site"] for r in stale], ["gone()"])
+
+    def test_one_row_covers_one_marker(self):
+        twice = SOURCE.replace("    let p = Process()", "    let q = Process() // main-actor-ok(NSWorkspace): x\n    let p = Process()")
+        found, _ = exemption_run(twice, row("let size = view.fittingSize") + row("Process()"))
+        self.assertEqual(len(found[FILE][check.NO_ROW_RULE]), 1)
+
+    def test_row_without_a_bound_is_refused(self):
+        with self.assertRaises(SystemExit):
+            exemption_run(SOURCE, f'[[exemption]]\nfile = "{FILE}"\nsite = "Process()"\nreason = "r"\n')
+
+
 if __name__ == "__main__":
     unittest.main()

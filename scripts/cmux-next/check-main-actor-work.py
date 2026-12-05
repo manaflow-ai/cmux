@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Reads (scripts/ci/guard_step_inputs.py; check_pool_affected.py --verify --match check-main-actor-work.py holds it):
-# guard-inputs: Packages/macOS/CmuxNext/Package.swift Packages/macOS/CmuxNext/Sources/**/*.swift
+# guard-inputs: Packages/macOS/CmuxNext/Package.swift Packages/macOS/CmuxNext/Sources/**/*.swift scripts/cmux-next/main-actor-exemptions.toml
 """Ratchet for heavy non-UI work on the main actor in CmuxNext.
 
 plans/cmux-next/architecture.md section 5a: the main thread never waits and
@@ -17,7 +17,9 @@ targets. The scope tracking is lexical (brace depth), so it is a heuristic: a
 reviewed exception carries `// main-actor-ok(NSView): <what it does>` on the line
 or in the comment block directly above it, naming the AppKit (NS...) or Core
 Animation (CA...) type it touches. An exception without one counts as a hit of
-its own rule (UNTYPED_RULE), so the old untyped ones ratchet down to none.
+its own rule (UNTYPED_RULE), so the old untyped ones ratchet down to none. Every exception also needs a row in
+scripts/cmux-next/main-actor-exemptions.toml (file, site, reason, bound; RFD 0226's friend list, owned in
+.github/CODEOWNERS): one with no row fails (NO_ROW_RULE), and so does a row whose site is gone.
 
 The check is a ratchet: scripts/cmux-next/main-actor-work-baseline.json holds
 the per-file, per-rule hit counts of origin/feat-cmux-next. A count above the
@@ -130,6 +132,15 @@ FOUNDATION_NS = frozenset((
     "NSURLSession", "NSUUID", "NSUserDefaults", "NSValue",
 ))
 UNTYPED_RULE = "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)"
+# RFD 0226 (cmuxterm-hq docs/rfd/0226-chrome-threading-model.md, "Exemptions live in one owned file"): Chrome lets
+# the UI thread block only from a friend list in one file with its own OWNERS (base/threading/thread_restrictions.h).
+# Here that file is EXEMPTIONS: one row per `main-actor-ok` site, with its reason and its bound, owned in
+# .github/CODEOWNERS. An inline `main-actor-ok` with no row is a hit of NO_ROW_RULE (baseline 0: it always fails), and
+# a row whose site is gone fails too, so the file is the whole list. A row names its site by `file` and `site`, a
+# piece of the exempted code line (whitespace collapsed), not a line number, so moving the code does not touch it.
+EXEMPTIONS = "scripts/cmux-next/main-actor-exemptions.toml"
+NO_ROW_RULE = f"main-actor-ok with no row in {EXEMPTIONS} (add one: file, site, reason, bound)"
+ROW_KEYS = ("file", "site", "reason", "bound")
 
 
 def ui_type_named(line: str) -> bool:
@@ -321,6 +332,45 @@ def allowed(lines: list[str], index: int) -> bool:
     return False
 
 
+def squash(text: str) -> str:
+    """TEXT with every whitespace run made one space, for matching a row's `site`."""
+    return " ".join(text.split())
+
+
+def marker_sites(lines: list[str]) -> list[tuple[int, str]]:
+    """(marker line number, exempted code line) for each `main-actor-ok` in LINES.
+
+    A marker on a code line exempts that line; a marker in a comment block exempts the first code line under it.
+    """
+    sites: list[tuple[int, str]] = []
+    for index, raw in enumerate(lines):
+        if not ALLOW.search(raw):
+            continue
+        j = index
+        while j < len(lines) and (COMMENT_ONLY.match(lines[j]) or not lines[j].strip()):
+            j += 1
+        code = lines[j].split("// main-actor-ok", 1)[0] if j < len(lines) else ""
+        sites.append((index + 1, squash(code)))
+    return sites
+
+
+def load_exemptions(root: str) -> list[dict[str, str]]:
+    """The rows of EXEMPTIONS; a missing file is no rows, a row without one of ROW_KEYS is an error."""
+    import tomllib
+
+    path = os.path.join(root, EXEMPTIONS)
+    if not os.path.exists(path):
+        return []
+    with open(path, "rb") as handle:
+        rows = tomllib.load(handle).get("exemption", [])
+    for number, row in enumerate(rows, 1):
+        missing = [key for key in ROW_KEYS if not str(row.get(key, "")).strip()]
+        if missing:
+            raise SystemExit(f"check-main-actor-work: {EXEMPTIONS}: row {number} ({row.get('file', '?')}) "
+                             f"has no {', '.join(missing)}")
+    return rows
+
+
 def strip(line: str) -> str:
     code = STRING_LITERAL.sub('""', line)
     return code.split("//", 1)[0]
@@ -429,16 +479,25 @@ def changed_files(root: str, spec: str) -> set[str] | None:
     out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--no-renames", "-z", base, tip],
                          capture_output=True, check=True).stdout.decode("utf-8", "replace")
     paths = {p for p in out.split("\0") if p}
-    whole = {f"{PACKAGE}/Package.swift", BASELINE, "scripts/cmux-next/check-main-actor-work.py"}
+    whole = {f"{PACKAGE}/Package.swift", BASELINE, EXEMPTIONS, "scripts/cmux-next/check-main-actor-work.py"}
     return None if paths & whole else paths
 
 
-def collect(root: str, only: set[str] | None = None) -> dict[str, dict[str, list[tuple[int, str]]]]:
+def collect(root: str, only: set[str] | None = None,
+            stale: list[dict[str, str]] | None = None) -> dict[str, dict[str, list[tuple[int, str]]]]:
+    """Every hit by file and rule. A `main-actor-ok` with no EXEMPTIONS row is a NO_ROW_RULE hit; rows of a read file
+    whose site matched no marker go to STALE."""
     package_root = os.path.join(root, PACKAGE)
     sources = os.path.join(package_root, "Sources")
     with open(os.path.join(package_root, "Package.swift"), encoding="utf-8") as handle:
         targets = package_targets(handle.read())
     result: dict[str, dict[str, list[tuple[int, str]]]] = {}
+    rows = load_exemptions(root)
+    by_file: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        by_file.setdefault(row["file"], []).append(row)
+    used: set[int] = set()
+    read: set[str] = set()
     for dirpath, _, files in os.walk(sources):
         for filename in sorted(files):
             if not filename.endswith(".swift"):
@@ -450,6 +509,20 @@ def collect(root: str, only: set[str] | None = None) -> dict[str, dict[str, list
             in_package = os.path.relpath(path, package_root).replace(os.sep, "/")
             for line, rule, text in scan_file(path, default_isolation(in_package, targets) is True):
                 result.setdefault(relative, {}).setdefault(rule, []).append((line, text))
+            read.add(relative)
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                lines = handle.read().split("\n")
+            for line, code in marker_sites(lines):
+                row = next((r for r in by_file.get(relative, []) if id(r) not in used and squash(r["site"]) in code),
+                           None)
+                if row is None:
+                    result.setdefault(relative, {}).setdefault(NO_ROW_RULE, []).append((line, lines[line - 1].strip()))
+                else:
+                    used.add(id(row))
+    if stale is not None:
+        stale.extend(r for r in rows if r["file"] in read and id(r) not in used)
+        stale.extend(r for r in rows if not os.path.exists(os.path.join(root, r["file"]))
+                     and (only is None or r["file"] in only))
     return result
 
 
@@ -469,10 +542,13 @@ def main() -> int:
         print(f"check-main-actor-work: {args.changed_range}: "
               + ("Package.swift, the script or its baseline changed: every file" if only is None else
                  f"{sum(p.startswith(PACKAGE + '/Sources/') and p.endswith('.swift') for p in only)} changed Sources file(s)"))
-    hits = collect(root, only)
+    stale: list[dict[str, str]] = []
+    hits = collect(root, only, stale)
     counts = {f: {r: len(v) for r, v in rules.items()} for f, rules in sorted(hits.items())}
     baseline_path = os.path.join(root, BASELINE)
     if args.update_baseline:
+        # A missing row is never a baseline count: the row goes in EXEMPTIONS instead.
+        counts = {f: kept for f, rules in counts.items() if (kept := {r: n for r, n in rules.items() if r != NO_ROW_RULE})}
         with open(baseline_path, "w", encoding="utf-8") as handle:
             json.dump(counts, handle, indent=1, sort_keys=True)
             handle.write("\n")
@@ -492,7 +568,7 @@ def main() -> int:
     lowered = 0
     for f, rules in counts.items():
         for rule, count in rules.items():
-            allowed_count = baseline.get(f, {}).get(rule, 0)
+            allowed_count = 0 if rule == NO_ROW_RULE else baseline.get(f, {}).get(rule, 0)
             if count > allowed_count:
                 failures += 1
                 print(f"main-actor-work violation: {f}: {rule}: {count} hit(s), baseline {allowed_count}")
@@ -504,6 +580,10 @@ def main() -> int:
         for rule, allowed_count in rules.items():
             if counts.get(f, {}).get(rule, 0) < allowed_count:
                 lowered += 1
+    for row in stale:
+        failures += 1
+        print(f"main-actor-work violation: {EXEMPTIONS}: the row for {row['file']} (site {row['site']!r}) matches no "
+              "main-actor-ok there: delete the row, or fix its site to the exempted line")
     if failures:
         print(f"check-main-actor-work: {failures} violation(s): new main-actor hot spots. Move the work off the main actor "
               "(nonisolated type, @concurrent function, actor, or the Rust daemon). Only work on an AppKit or Core "
