@@ -401,3 +401,34 @@ fn cost_per_update_does_not_grow_with_unrelated_rooms() {
     }
     assert_eq!(visited, vec![2, 2], "subscribers visited for two changes");
 }
+
+/// Every note a room watcher hears carries its avatar strip (RFD 0141 phase 2): the room's
+/// faces with the watcher's own left out, and who types. Two watchers of one room, drawing
+/// for two people, each miss only themselves.
+#[tokio::test]
+async fn each_watcher_hears_a_strip_without_their_own_face() {
+    let presence = Presence::default();
+    let bob = Who { id: "tailnet:bob".into(), name: "Bob".into() };
+    presence.view("c", "conn-a", &ana(), true).unwrap();
+    let (as_ana, ana_heard) = heard();
+    let (as_bob, bob_heard) = heard();
+    presence.rooms_as("conn-a", &ana(), as_ana, vec![chat("c")]).unwrap();
+    presence.rooms_as("conn-b", &bob, as_bob, vec![chat("c")]).unwrap();
+
+    let snapshot = ana_heard.lock_or_recover()[0].clone();
+    assert_eq!(snapshot["strip"], json!({"faces": [], "more": 0}), "ana alone: {snapshot}");
+    let faces = |note: &Value| -> Vec<String> {
+        note["strip"]["faces"].as_array().unwrap().iter().map(|f| f["id"].to_string()).collect()
+    };
+    assert_eq!(faces(&bob_heard.lock_or_recover()[0]), ["\"tailnet:ana\""]);
+
+    presence.view("c", "conn-b", &bob, true).unwrap();
+    presence.typing("c", "conn-b", &bob, true).unwrap();
+    let to_ana = ana_heard.lock_or_recover().last().unwrap().clone();
+    assert_eq!(faces(&to_ana), ["\"tailnet:bob\""]);
+    assert_eq!(to_ana["strip"]["line"]["actors"][0]["name"], "Bob", "bob types: {to_ana}");
+    assert_eq!(to_ana["strip"]["line"]["actors"][0]["doing"], "typing");
+    let to_bob = bob_heard.lock_or_recover().last().unwrap().clone();
+    assert_eq!(faces(&to_bob), ["\"tailnet:ana\""]);
+    assert!(to_bob["strip"].get("line").is_none(), "bob never reads his own typing: {to_bob}");
+}
