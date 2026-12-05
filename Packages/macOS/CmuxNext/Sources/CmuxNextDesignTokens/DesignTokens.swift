@@ -28,7 +28,6 @@ public struct DesignTokens: Sendable {
     public static let radiusControl: CGFloat = DesignScale.NativeOverride.radiusControl
     public static let radiusPopup: CGFloat = DesignScale.radiusPopup
     public static let radiusCard: CGFloat = DesignScale.radiusCard
-    public static let radiusComposer: CGFloat = DesignScale.radiusComposer
 
     public static let glassPlainTint: CGFloat = DesignScale.NativeOverride.glassPlainTint
     public static let glassPlainBlur: CGFloat = DesignScale.glassChromeBlur
