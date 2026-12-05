@@ -43,13 +43,13 @@ const pick = async (rendered: Rendered, id: string) => {
 const ids = (rendered: Rendered) =>
   [...card(rendered).querySelectorAll<HTMLElement>("[data-connection]")].map((row) => row.dataset.connection);
 
-test("Cloud models sits alongside Cloud Environments and Cloud Workspaces", async () => {
+test("Cloud models sits alongside Cloud Workspaces; Cloud environments moved to Projects & Setup", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
   expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
-  expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).not.toBeNull();
+  expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).toBeNull();
   expect(rendered.container.textContent).toContain("Cloud Workspaces");
   expect(ops(rendered.provider, "cmux.settings.models.state")).toHaveLength(1);
 });
