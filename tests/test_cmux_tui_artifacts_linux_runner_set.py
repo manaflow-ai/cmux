@@ -65,7 +65,7 @@ NIGHTLY = "cmux-owned-build-x64"
 # The JIT-only nightly label (#47905): one job per VM, holding the nightly's App keys; it serves nightly runs only,
 # so no job of this workflow takes it (#48109; cmux-next.yml's push control jobs left it too:
 # tests/test_cmux_next_push_roots_on_nightly_jit.py).
-NIGHTLY_JIT = "cmux-gcp-nightly-jit-x64"
+NIGHTLY_JIT = "cmux-owned-nightly-jit-x64"
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
 FLEET = "cmux-fleet-linux-x64"
 LANE_BUILD = "cmux-owned-build-x64"
@@ -90,7 +90,7 @@ NIGHTLY_ARM = "github.run_attempt == 1 && (github.event_name == 'workflow_dispat
 # target follows the overflow switch to where pr-pipeline.yml's linux job restores it (scripts/ci/cmux-tui-test-target.sh).
 # #66718: the nightly path takes the nightly's one-job JIT VM on every attempt (a cmux-linux slot's 14 GiB OOMs it).
 DAEMON_TESTS_ARM = ("(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' "
-                    "|| github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || ")
+                    "|| github.ref == 'refs/heads/feat-cmux-next') && 'cmux-owned-nightly-jit-x64' || ")
 OVERFLOW_RECORD = '{"probe":"blacksmith-4vcpu-ubuntu-2404"}'
 # The short jobs that sat queued on 2026-10-30; each must stay in the set.
 SHORT_JOBS = (

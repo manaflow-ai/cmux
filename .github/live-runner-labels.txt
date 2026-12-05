@@ -1,10 +1,10 @@
 # Live runs-on label set (tests/test_ci_runs_on_live_set.py). A workflow runs-on may name only these.
 # Adding a label here needs a live runner behind it.
 cmux-fleet-linux-x64
-cmux-gcp-build-jit-x64
-cmux-gcp-highmem-jit-x64
-cmux-gcp-nightly-jit-x64
-cmux-gcp-perf-jit-x64
+cmux-owned-build-jit-x64
+cmux-owned-highmem-jit-x64
+cmux-owned-nightly-jit-x64
+cmux-owned-perf-jit-x64
 cmux-has-netem
 cmux-lane-host-linux
 cmux-lawrence-2
@@ -30,3 +30,7 @@ ubuntu-24.04
 ubuntu-24.04-arm
 ubuntu-latest
 windows-2025
+cmux-owned-pr-control-jit-x64
+cmux-owned-queue-jit-x64
+cmux-owned-repair-jit-x64
+cmux-owned-secret-jit-x64

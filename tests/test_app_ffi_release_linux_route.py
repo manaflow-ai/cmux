@@ -46,7 +46,7 @@ class FfiReleaseLinuxRoute(unittest.TestCase):
             self.assertEqual(step["env"]["GIT_HTTP_LOW_SPEED_TIME"], "60")
 
     def test_the_compare_only_shadow_stays_off_the_reserved_lane(self) -> None:
-        self.assertNotIn("cmux-gcp-nightly-jit-x64", self.jobs["macos-cross-shadow"]["runs-on"])
+        self.assertNotIn("cmux-owned-nightly-jit-x64", self.jobs["macos-cross-shadow"]["runs-on"])
 
 
 if __name__ == "__main__":

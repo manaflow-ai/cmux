@@ -57,16 +57,10 @@ COMMENT = re.compile(r"(^\s*#|\s#(\s|$))")
 # Files no PR may touch without Leo's word (.github/classic-frozen.txt, scope `all`). Each still names a GCP label;
 # delete its line when the file moves to an owned label.
 FROZEN_GCP = {".github/workflows/classic-frozen-guard.yml": "classic-frozen (all): moves with Leo's leo-approved label"}
-# Heavy one-job labels that keep their old names: the jobs on them need a fresh workspace (frozen-label: no stale-submodule
-# reset) or a whole VM (owned-pool-unfit), and since GCP went to zero (2026-12-04) owned elastic one-job runners
-# (<box>-el-*) serve them under these names. A persistent owned label would break the one-job rule, so they move
-# only to an owned one-job label of their own. Any other cmux-gcp-* name in code fails.
-OWNED_ONE_JOB_GCP_NAMES = {
-    "cmux-gcp-nightly-jit-x64": "nightly one-job VM",
-    "cmux-gcp-highmem-jit-x64": "high-memory one-job VM",
-    "cmux-gcp-build-jit-x64": "build one-job VM (fresh workspace)",
-    "cmux-gcp-perf-jit-x64": "benchmark one-job VM",
-}
+# No cmux-gcp-* name is exempt: every one-job JIT label has an owned twin (cmux-owned-<kind>-jit-x64) that owned elastic
+# runners serve (leo-workspace machines/fleet/owned_first_labels.json). Leo asked why CI still sent work to GCP
+# (2026-12-05). Any cmux-gcp-* name in code outside FROZEN_GCP fails.
+OWNED_ONE_JOB_GCP_NAMES: dict[str, str] = {}
 
 
 def code_of(line: str) -> str:
@@ -99,7 +93,7 @@ class NoGcpOrHostedDefault(unittest.TestCase):
     """2026-12-03: GCP CI goes to zero (Leo: "we can just use our own servers"), and the org's GitHub-hosted runners
     refuse every job ("recent account payments have failed", cmuxterm-hq run 47289836811). A job whose default is a
     cmux-gcp-* label waits for a runner that never comes (the machine channel's x86_64 build sat on
-    cmux-gcp-highmem-jit-x64 from 07:08Z). Every default and fallback names an owned label: cmux-linux,
+    cmux-owned-highmem-jit-x64 from 07:08Z). Every default and fallback names an owned label: cmux-linux,
     cmux-owned-ci-x64 (one fresh container per job) or cmux-owned-build-x64 (24G+ slots)."""
 
     def test_no_workflow_defaults_to_gcp_or_hosted(self):

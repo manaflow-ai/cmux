@@ -126,7 +126,7 @@ on:
         default: ""
         type: string
       linux_fat_runner:
-        description: "Optional label for the legs that take LINUX_FAT_RUNNER (default cmux-gcp-build-jit-x64)"
+        description: "Optional label for the legs that take LINUX_FAT_RUNNER (default cmux-owned-build-jit-x64)"
         required: false
         default: ""
         type: string

@@ -230,7 +230,7 @@ def trusted_runner_line(workflow: str, line: str) -> bool:
 # deleted after it, which no persistent runner carries and no variable moves. Outsider-triggered jobs only; a
 # merge-gating job still takes trusted_runner_line.
 # cmux-gcp-pr-control-jit-x64 stays for classic-frozen-guard.yml (classic-frozen: all) until its label moves with Leo's OK.
-OUTSIDER_JIT_LABELS = ("cmux-owned-ci-x64", "cmux-gcp-pr-control-jit-x64")
+OUTSIDER_JIT_LABELS = ("cmux-owned-ci-x64", "cmux-owned-pr-control-jit-x64")
 OUTSIDER_JIT_LINE = re.compile(r"^\s*runs-on:\s*(?:" + "|".join(
     re.escape(f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{label}' }}}}")
     for label in OUTSIDER_JIT_LABELS) + r")\s*(?:#.*)?$")

@@ -6,7 +6,7 @@ nightly, and its placements read the same RUNNER_POOLS Linux pools as every PR r
 blacksmith-16vcpu-ubuntu-2404, 2026-11-20 02:01Z). cmux-owned-ci-x64 is served only by cmuxterm-hq
 gha-runners' one-job JIT VMs, kept warm, for cmux-next.yml's control hops.
 
-They first took cmux-gcp-nightly-jit-x64 (#47764). On 2026-11-20 they filled it: 333 jobs queued there and the
+They first took cmux-owned-nightly-jit-x64 (#47764). On 2026-11-20 they filled it: 333 jobs queued there and the
 nightly's own pick-nightly-app-runner waited behind them (Leo: "then clearly the prioritization on teh nightly
 didnt work"). That label serves nightly runs only, so no cmux-next.yml job names it.
 
@@ -57,7 +57,7 @@ class PushRootsOnControlJit(unittest.TestCase):
     def test_no_job_takes_the_nightly_jit_label(self) -> None:
         for name, job in self.jobs.items():
             with self.subTest(job=name):
-                self.assertNotIn("cmux-gcp-nightly-jit-x64", str(job.get("runs-on", "")))
+                self.assertNotIn("cmux-owned-nightly-jit-x64", str(job.get("runs-on", "")))
 
 
 if __name__ == "__main__":
