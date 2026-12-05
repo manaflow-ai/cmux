@@ -7345,9 +7345,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // A Cloud v2 chat refused once its machine was up ended with that machine (Cloud deletes it): the prompt and
     // folder go to a new Cloud chat, whose Send is a new start. The card closes; the refused chat keeps its words.
     if (cloudV2RefusedCard(cloudStart)) {
-      const cwd = snapshotRef.current?.summary?.cwd;
-      dismissCloudFailure();
-      void openCloudChatWith({ prompt: cloudStart.task, ...(cwd ? { cwd } : {}) }).catch(() => undefined);
+      // The refused chat's folder, unless it is cmux's own for a chat with none (`agent-home/<id>`).
+      const own = snapshotRef.current?.summary?.cwd;
+      const cwd = isAgentHome(own) ? undefined : own;
+      // The card goes once the new chat opened: a refused open (no press left to open a tab) said nothing and
+      // took the card, and with it the only way to send the prompt again.
+      void openCloudChatWith({ prompt: cloudStart.task, ...(cwd ? { cwd } : {}) }).then(
+        dismissCloudFailure,
+        sayActionRefusal(notices.transient),
+      );
       return;
     }
     if (cloudRetryFolder.current) cloudFolderOnce.current = cloudRetryFolder.current;
