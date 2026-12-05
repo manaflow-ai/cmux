@@ -3414,7 +3414,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
         }
     }
-    }
 
     /// Scrolls the shell so `match` shows, a third of the way down the rows, unless it
     /// shows already. A full-screen app's matches are all on its screen.
