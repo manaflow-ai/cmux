@@ -163,4 +163,47 @@ struct StripPagingTests {
         #expect(many.index(at: many.anchor + 100, offset: many.offset(30)) == 31)
         #expect(many.index(at: many.anchor - 100 - 12, offset: many.offset(30)) == 29)
     }
+
+    /// The New Tab chip (the last chip) is held at the trailing edge with `peek` points in view while
+    /// the row has not brought it in (Aziz, 2026-12-04), never over the chip in the middle, and rides
+    /// in with the row from where the row brings it in: on the last tab and on itself it is in its place.
+    @Test func newTabIsHeldAtTheTrailingEdgeUntilTheRowBringsItIn() {
+        // Six tabs and New Tab (96 pt) on a 258 pt strip anchored at its middle (iPhone 17 Pro).
+        let widths: [CGFloat] = [166, 80, 120, 70, 90, 110, 96]
+        let p = StripPaging(widths: widths, gap: 10, anchor: 129, viewport: 258)
+        let peek: CGFloat = 44
+        let last = widths.count - 1
+        for page in 0..<last - 1 {
+            let x = p.offset(page)
+            let held = p.heldLastStart(offset: x, peek: peek)!
+            #expect(held == max(258 - peek, 129 + widths[page] / 2 + 2), "page \(page)")
+            // Clear of the current tab's chip: it keeps its width and its place.
+            #expect(held >= p.center(page) - x + widths[page] / 2)
+        }
+        // The first tab is as wide as a chip can be (166 = 258 - 2 x (10 + 36)): New Tab is just past it.
+        #expect(p.heldLastStart(offset: 0, peek: peek)! == 214)
+        // On the last tab New Tab is in its place when that is nearer than the held spot.
+        let onLast = p.offset(last - 1)
+        #expect(p.heldLastStart(offset: onLast, peek: peek)! == min(p.starts[last] - onLast, 214))
+        // On New Tab itself: centered on the anchor.
+        let onNew = p.offset(last)
+        #expect(abs(p.heldLastStart(offset: onNew, peek: peek)! - (129 - 96 / 2)) < 0.001)
+        // Between pages the held spot never jumps: it moves less than the row does.
+        var previous = p.heldLastStart(offset: 0, peek: peek)!
+        for step in 1...200 {
+            let x = p.offset(last) * CGFloat(step) / 200
+            let now = p.heldLastStart(offset: x, peek: peek)!
+            #expect(abs(now - previous) <= p.offset(last) / 200 + 0.5)
+            previous = now
+        }
+    }
+
+    /// One tab: New Tab is its neighbor, in its place when that shows enough of it, else held.
+    @Test func newTabBesideOneTab() {
+        let short = StripPaging(widths: [116, 96], gap: 10, anchor: 129, viewport: 258)
+        #expect(short.heldLastStart(offset: 0, peek: 44)! == 129 + 58 + 10)
+        let long = StripPaging(widths: [166, 96], gap: 10, anchor: 129, viewport: 258)
+        #expect(long.heldLastStart(offset: 0, peek: 44)! == 214)
+        #expect(StripPaging(widths: [], gap: 10, anchor: 129, viewport: 258).heldLastStart(offset: 0, peek: 44) == nil)
+    }
 }

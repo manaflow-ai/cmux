@@ -115,8 +115,6 @@ public final class TerminalComputerUsePreview: NSView {
     /// How long a done card stays (dimmed, with its check) before it goes by itself: the agent
     /// chat's `COMPUTER_USE_PREVIEW_DONE_LINGER_MS` (webviews computerUsePreview.ts), for parity.
     public static let doneLinger: Duration = .seconds(3)
-    /// The fade of a card that goes by itself, in seconds.
-    static let leaveSeconds: TimeInterval = 0.2
 
     /// A press that moves less than this is a click, more a drag.
     static let dragSlop: CGFloat = 4
@@ -144,6 +142,7 @@ public final class TerminalComputerUsePreview: NSView {
     private var hiddenHere = false
     /// The done session whose linger ran out: hidden until it runs again.
     private var settled: String?
+    private var fadeGeneration = 0
     /// The pending linger of a done card, with its session.
     private var linger: (session: String, task: Task<Void, Never>)?
     /// How long a done card stays here (tests shorten it).
@@ -271,8 +270,9 @@ public final class TerminalComputerUsePreview: NSView {
             pending = nil
             hiddenHere = false
             settled = nil
+            fadeGeneration += 1
             endLinger()
-            alphaValue = 1
+            Motion.withoutAnimation { animator().alphaValue = 1 }
             cursorPositioned = false
             agentCursor.body.removeAllAnimations()
             agentCursor.clearEffects()
@@ -309,9 +309,10 @@ public final class TerminalComputerUsePreview: NSView {
             layoutContents(animateCursor: sameSession && previous?.pointer != card.pointer, clicked: clicked)
         }
         if gone {
-            isHidden = true
+            let wasHidden = isHidden; fadeGeneration += 1; isHidden = true; Motion.withoutAnimation { self.animator().alphaValue = 1 }; if !wasHidden { superview?.needsLayout = true }
         } else {
-            if alphaValue < 1 { alphaValue = 1 }
+            fadeGeneration += 1
+            if alphaValue < 1 || layer?.animation(forKey: "opacity") != nil { Motion.overlays.animate(.fadeIn, in: self) { self.animator().alphaValue = 1 } }
             if isHidden, frameLayer.contents != nil { isHidden = false }
         }
     }
@@ -332,7 +333,7 @@ public final class TerminalComputerUsePreview: NSView {
         let task = Task { [weak self] in
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
-            await self?.lingerEnded(session)
+            self?.lingerEnded(session)
         }
         linger = (session, task)
     }
@@ -343,23 +344,18 @@ public final class TerminalComputerUsePreview: NSView {
     }
 
     /// The done card of `session` stayed its linger: it fades and goes until the session runs again.
-    private func lingerEnded(_ session: String) async {
+    private func lingerEnded(_ session: String) {
         guard linger?.session == session, card?.session == session, card?.done == true else { return }
         linger = nil
         settled = session
         guard !isHidden else { return }
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = Self.leaveSeconds
-                animator().alphaValue = 0
-            }, completionHandler: nil)
-            try? await Task.sleep(for: .seconds(Self.leaveSeconds))
-        }
-        // A card that ran again during the fade stays (``show(_:)`` put its alpha back).
-        guard settled == session, card?.session == session else { return }
-        isHidden = true
-        alphaValue = 1
-        superview?.needsLayout = true
+        fadeGeneration += 1
+        let gen = fadeGeneration
+        Motion.overlays.animate(.fadeOut, in: self, { self.animator().alphaValue = 0 }, completion: { [weak self] in
+            // A card that ran again during the fade stays (``show(_:)`` retargeted its alpha back).
+            guard let self, self.fadeGeneration == gen, self.settled == session, self.card?.session == session else { return }
+            self.isHidden = true; Motion.withoutAnimation { self.animator().alphaValue = 1 }; self.superview?.needsLayout = true
+        })
     }
 
     /// Whether the daemon's `place` has every part of the person's `move`.
