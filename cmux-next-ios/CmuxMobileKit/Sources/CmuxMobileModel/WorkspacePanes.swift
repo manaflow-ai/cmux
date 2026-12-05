@@ -294,8 +294,8 @@ public struct WorkspaceLayout: Hashable, Sendable {
         /// viewport columns, the scrolling strip is the window less what the docks take (a docked
         /// side dock its width, at most 75% of the window, 40% each with two; a top or bottom
         /// band its height, at most half the window, a third each with two, in either mode), and
-        /// each scrolling column is its share of the strip's width at the strip's height, rows at
-        /// their heights. Docked columns are never split, so they are left out. Without columns,
+        /// each scrolling column is its share of the strip's width at the strip's height (the last
+        /// one widened to the strip's edge when the shares end short), rows at their heights. Docked columns are never split, so they are left out. Without columns,
         /// the screen's tree in the window.
         public var autoLayoutFrames: [Int: CGRect] {
             guard !columns.isEmpty else { return root?.frames(in: CGRect(origin: .zero, size: Self.window)) ?? [:] }
@@ -317,8 +317,12 @@ public struct WorkspaceLayout: Hashable, Sendable {
             }
             var frames: [Int: CGRect] = [:]
             var x: CGFloat = 0
-            for column in columns where column.dock == nil {
-                let width = max(stripWidth, 0) * CGFloat(max(column.width, 0))
+            let scrolling = columns.filter { $0.dock == nil }
+            var widths = scrolling.map { max(stripWidth, 0) * CGFloat(max($0.width, 0)) }
+            // The Mac's strip always fills its width (`ColumnStripGeometry.frames`): widths that end short widen the
+            // last column to the strip's edge.
+            if let last = widths.indices.last, widths.reduce(0, +) < stripWidth { widths[last] += stripWidth - widths.reduce(0, +) }
+            for (column, width) in zip(scrolling, widths) {
                 frames.merge(column.frames(in: CGRect(x: x, y: stripTop, width: width, height: max(stripHeight, 0)))) { lhs, _ in lhs }
                 x += width
             }

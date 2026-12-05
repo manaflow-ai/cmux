@@ -90,3 +90,35 @@ fn a_split_tree_and_a_fitting_strip_fit_and_a_wide_strip_does_not() {
     assert!(screen(&[0.5, 0.5]).strip_fits_window());
     assert!(!screen(&[1.0, 0.5]).strip_fits_window());
 }
+
+#[test]
+fn columns_that_end_short_fill_the_window_before_a_column_opens() {
+    // Shown as [0.5, 0.5] by the app (the strip always fills the window): New Column keeps both.
+    let mut short = screen(&[0.5, 0.25]);
+    assert!(short.fill_strip_before_insert());
+    close(&widths(&short), &[0.5, 0.5]);
+    // A strip that fills or scrolls keeps its widths.
+    for widths_before in [[0.5, 0.5], [1.0, 0.5]] {
+        let mut full = screen(&widths_before);
+        assert!(!full.fill_strip_before_insert());
+        close(&widths(&full), &widths_before);
+    }
+    // A docked column does not count, and the last scrolling column takes the rest.
+    let mut docked = screen(&[0.3, 0.25, 0.25, 0.4]);
+    docked.layout_columns[3].dock = Some(ColumnDock::new(DockEdge::Right, DockMode::Docked));
+    assert!(docked.fill_strip_before_insert());
+    close(&widths(&docked), &[0.3, 0.25, 0.45, 0.4]);
+}
+
+#[test]
+fn every_column_insert_keeps_a_short_strips_last_column_at_its_shown_width() {
+    // A tab dragged to a new column inserts through `insert_layout_column_after`, as New Column
+    // does through `insert_layout_column_beside`: both fill the short strip first.
+    let mut short = screen(&[0.5, 0.25]);
+    assert!(short.insert_layout_column_after(11, 900, LayoutColumn::single(200, 0.4, 20)));
+    close(&widths(&short), &[0.5, 0.5, 0.4]);
+    // A refused insert (the target is in no column) changes no width.
+    let mut refused = screen(&[0.5, 0.25]);
+    assert!(!refused.insert_layout_column_after(99, 900, LayoutColumn::single(200, 0.4, 20)));
+    close(&widths(&refused), &[0.5, 0.25]);
+}
