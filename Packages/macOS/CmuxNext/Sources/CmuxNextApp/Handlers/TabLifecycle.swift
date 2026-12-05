@@ -293,6 +293,7 @@ enum TabLifecycle {
                                              target: url == nil ? .addressBar : .content, then: agentTab)
             if !homePlacement, slot == nil, let id = invocation.agentTabAnchorID, let anchor = pane.tabs.first(where: { $0.id == id }) { agentTab = NewTabSlot.placing(after: anchor, services: ctx.services, then: agentTab) } // right after its own tab (ActionInvocation.agentTabAnchorID)
         }
+        if scripted, !homePlacement { agentTab = AgentTabGroups.grouping(invocation, pane: pane, services: ctx.services, then: agentTab) } // its agent's tab group (CMUX-2251)
         switch profileRequest {
         case .cascade: break
         case .explicit(let id):

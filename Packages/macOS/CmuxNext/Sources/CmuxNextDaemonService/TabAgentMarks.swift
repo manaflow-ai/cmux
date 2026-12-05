@@ -17,6 +17,8 @@ public struct TabAgentMarks {
     /// Agents' split tabs a reply named before they mounted, by machine and surface: a surface number is
     /// only unique on its own daemon, so another machine's tab with the same number never takes the mark.
     private var settled: Set<String> = []
+    /// Each agent's tab group per machine and pane, and the joins under way (``AgentTabGroups``).
+    public let agentTabGroups = AgentTabGroupLedger()
 
     public init() {}
 
