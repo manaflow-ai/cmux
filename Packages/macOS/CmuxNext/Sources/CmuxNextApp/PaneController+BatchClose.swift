@@ -3,28 +3,6 @@ import CmuxNextBridge
 import CmuxNextDaemonService
 
 extension PaneController {
-    /// Several tabs (close others, to the left, to the right) close in one
-    /// daemon commit with `batch-close-v1` (`close-tabs`). Like a single
-    /// close (`closeCommand`), it only detaches their terminals, so the daemon
-    /// reaps them after its grace period and Reopen Closed Tab can show them
-    /// again meanwhile. One tab, or an older daemon, takes one command per tab.
-    /// The tabs leave the visible state now through one close intent on the
-    /// store (`DaemonStore.intendClose`), the same log as the creates: they stay
-    /// out until the daemon's records drop them, and come back only when the
-    /// daemon refused the close (tab-spam-race).
-    func close(_ ids: [StripTabID]) {
-        guard let prepared = prepareClose(ids) else { return }
-        let daemon = daemon
-        let runs = daemon.closeRuns(surfaces: prepared.surfaces, commands: prepared.commands)
-        let userClose = CloseUndoToasts.isUserClose // a refused user close shows RefusedCloseNotice
-        services.registry.track(Task { [services] in
-            let outcome = await daemon.runReportingOutcomes(runs)
-            if outcome.failed, userClose { RefusedCloseNotice(services: services).show(codes: outcome.codes, in: view.window) }
-            await prepared.finish(outcome.failed, outcome.unknown)
-            return outcome.failed ? "close failed (see the app log)" : nil
-        })
-    }
-
     /// One close gesture over tabs of several panes of one daemon (Close
     /// Other Panes): each pane runs its local half (`prepareClose`), then
     /// every tab goes in ONE daemon close (`close-tabs`, `batch-close-v1`), so
@@ -51,11 +29,13 @@ extension PaneController {
         guard !prepared.isEmpty else { return }
         let daemon = first.daemon
         let runs = daemon.closeRuns(surfaces: prepared.flatMap(\.surfaces), commands: prepared.flatMap(\.commands))
-        let services = first.services, window = first.view.window
+        let services = first.services, window = first.view.window, coordinator = services.machines.reopenCoordinator
+        let closeToken = coordinator.beginClose(on: daemon)
         services.registry.track(Task { [services, weak window] in
             let outcome = await daemon.runReportingOutcomes(runs)
             if outcome.failed, userClose { RefusedCloseNotice(services: services).show(codes: outcome.codes, in: window) }
             for part in prepared { await part.finish(outcome.failed, outcome.unknown) }
+            await coordinator.endClose(closeToken, on: daemon, succeeded: !outcome.failed)
             return outcome.failed ? "close failed (see the app log)" : nil
         })
     }

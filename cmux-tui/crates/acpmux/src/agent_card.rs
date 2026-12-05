@@ -349,12 +349,17 @@ const CAPABILITIES: &[Capability] = &[
         line: "Reach the person's other machines (machines, machine_exec, machine_read) and start a Cloud machine (machine_start).",
         detail: "machines lists the person's linked machines; machine_exec, machine_read and machine_edit work on them; machine_start makes a cmux Cloud machine of a size you pick.",
     },
+    // AutoCloud is behind the `labs.autoCloud` flag (not ready for launch): agents are not told
+    // about `--on auto`. When it ships, the line was: "This chat can move itself between Local,
+    // Cloud and AutoCloud (`cmux chat move --on local|cloud|auto`, or move_chat); its work comes
+    // along." and the detail added "auto is here while the Mac is up and in the Cloud while it
+    // sleeps".
     Capability {
         id: "move",
         server: None,
         places: &[],
-        line: "This chat can move itself between Local, Cloud and AutoCloud (`cmux chat move --on local|cloud|auto`, or move_chat); its work comes along.",
-        detail: "`cmux chat move --on PLACE` moves this chat (its own, with no SESSION): local is this Mac, cloud stays in cmux Cloud, auto is here while the Mac is up and in the Cloud while it sleeps; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
+        line: "This chat can move itself between Local and Cloud (`cmux chat move --on local|cloud`, or move_chat); its work comes along.",
+        detail: "`cmux chat move --on PLACE` moves this chat (its own, with no SESSION): local is this Mac, cloud stays in cmux Cloud; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
     },
     Capability {
         id: "grow",

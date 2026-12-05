@@ -245,6 +245,20 @@ extension PaneController {
                                                            split: split, then: then)
     }
 
+    /// Several tabs (close others, to the left, to the right) close in one
+    /// daemon commit with `batch-close-v1` (`close-tabs`). Like a single
+    /// close (`closeCommand`), it only detaches their terminals, so the daemon
+    /// reaps them after its grace period and Reopen Closed Tab can show them
+    /// again meanwhile. One tab, or an older daemon, takes one command per tab.
+    /// The tabs leave the visible state now through one close intent on the
+    /// store (`DaemonStore.intendClose`), the same log as the creates: they stay
+    /// out until the daemon's records drop them, and come back only when the
+    /// daemon refused the close (tab-spam-race).
+    func close(_ ids: [StripTabID]) {
+        guard let prepared = prepareClose(ids) else { return }
+        Self.send([prepared], from: self, userClose: CloseUndoToasts.isUserClose)
+    }
+
     /// The local half of a close of `ids`: app-local tabs and tabs still being
     /// created go now; the daemon tabs leave the visible state through one
     /// close intent, and the pane starts leaving when its last tab goes. Nil
@@ -271,7 +285,22 @@ extension PaneController {
             }
             if BenchSpans.measure("closeLocalTab", { services.closeLocalTab(id.rawValue) }) { continue }
             if daemon.cancelCreation(tab: id.rawValue) { services.keyRouter.creationInputCoordinator.drop(tab: id.rawValue, in: view.window); continue }
-            guard let tab = tab(id) else { continue }
+            guard let rawTab = tab(id) else { continue }
+            let tab: TabModel
+            if ProvisionalTab.isProvisional(surface: rawTab.surface) {
+                if let replaced = daemon.store.creations.replacement(ofStandIn: id.rawValue, in: pane),
+                   !ProvisionalTab.isProvisional(surface: replaced.surface) {
+                    tab = replaced
+                } else {
+                    services.keyRouter.creationInputCoordinator.drop(tab: id.rawValue, in: view.window)
+                    if daemon.store.creations.isUnderway(standIn: id.rawValue) {
+                        closeStandInTabWhenCreated(id: id.rawValue, paneHandle: pane.handle, daemon: daemon)
+                    }
+                    continue
+                }
+            } else {
+                tab = rawTab
+            }
             surfaces.append(tab.surface)
             keys.append(tab.id)
             // Built from the records before the intent takes the tabs out of them.
@@ -306,6 +335,27 @@ extension PaneController {
             for key in keys { services.cache.release(key) }
             if plan.resync { resyncStrip() }
         }
+    }
+
+    /// Closes a stand-in tab that `cancelCreation(tab:)` did not take (for example a provisional workspace's first tab
+    /// when another tab/pane already exists in that workspace): waits for its daemon pane via `daemonTarget` and closes
+    /// the confirmed daemon surface, never sending a stand-in surface to `close-surface` (`PaneNotReady`).
+    private func closeStandInTabWhenCreated(id: String, paneHandle: CmuxNextDaemon.PaneID, daemon: DaemonService) {
+        let store = daemon.store, coordinator = services.machines.reopenCoordinator
+        let closeToken = coordinator.beginClose(on: daemon)
+        services.registry.track(Task { [weak self] in
+            guard let targetPane = try? await store.daemonTarget(paneHandle),
+                  let pane = store.pane(targetPane),
+                  let surface = store.creations.replacement(ofStandIn: id, in: pane)?.surface,
+                  !ProvisionalTab.isProvisional(surface: surface) else {
+                await coordinator.endClose(closeToken, on: daemon, succeeded: false)
+                return nil
+            }
+            let ok = await daemon.run("close-surface tab_kind=stand_in entrypoint=deferred_close") { try await $0.closeTab(surface) }
+            self?.services.cache.release(id)
+            await coordinator.endClose(closeToken, on: daemon, succeeded: ok)
+            return nil
+        })
     }
 
     /// Moves a tab into `target` at `index` (display order), optimistic.
