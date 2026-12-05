@@ -13,6 +13,8 @@
 #   chat-scroll-bench.sh [--no-swap] [--history N] [--timeout SECONDS] [--env KEY=VALUE]...
 #
 #   --no-swap        run the app that is on the slot again (no rebuild)
+#   --video          also record the simulator's screen for the whole run (a 720 px wide H.264 .mp4 beside the
+#                    numbers). Recording loads the host, so read frame times from a run without it.
 #   --history N      earlier turns in the chat (CMUX_MOBILE_STRESS_HISTORY, default 200)
 #   --timeout S      the longest wait for `CHATBENCH done` (default 360)
 #   --env KEY=VALUE  one more launch environment line (CMUX_MOBILE_CHAT_BENCH_SPEED=8000,
@@ -34,10 +36,11 @@ top="$(git -C "$here" rev-parse --show-toplevel)"
 live="$top/scripts/ios-live/ios-live"
 die() { echo "chat-scroll-bench: $*" >&2; exit 1; }
 
-swap=1; history=200; timeout=360; extra=()
+swap=1; history=200; timeout=360; extra=(); video=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-swap) swap=0; shift ;;
+    --video) video=1; shift ;;
     --history) history="${2:?--history N}"; shift 2 ;;
     --timeout) timeout="${2:?--timeout SECONDS}"; shift 2 ;;
     --env) [[ "${2:-}" == [A-Z_]*=* ]] || die "--env KEY=VALUE"; extra+=("$2"); shift 2 ;;
@@ -150,6 +153,13 @@ for try in 1 2 3; do
   sleep 20
 done
 [[ -n "$launched" ]] || die "the relaunch failed on $host/$slot"
+# The recording, in its own session on the host (it must outlive this connection), stopped with an interrupt so
+# the file is closed properly.
+rec="$root/chat-bench-rec"
+if [[ "$video" == 1 ]]; then
+  on_host "rm -f ~/$rec.mov ~/$rec.mp4; cd ~; nohup xcrun simctl --set ~/$root/sims io cmux-ios-live-$slot recordVideo --codec h264 --force ~/$rec.mov </dev/null >~/$rec.log 2>&1 & echo \$! > ~/$rec.pid" \
+    || echo "chat-scroll-bench: the recording did not start" >&2
+fi
 echo "chat-scroll-bench: launched; waiting for CHATBENCH done (at most ${timeout} s)" >&2
 
 deadline=$(( $(date +%s) + timeout )); beat=$(( $(date +%s) + 240 )); lines=""; seen=0
@@ -176,7 +186,14 @@ on_host "f=\$($find_log); [ -n \"\$f\" ] && cat \"\${f%.log}.json\"" >"$out/$sta
 [[ -s "$out/$stamp.json" ]] || rm -f "$out/$stamp.json"
 "$live" shot "$out/$stamp.png" >/dev/null 2>&1 || { sleep 5; "$live" shot "$out/$stamp.png" >/dev/null; } \
   || echo "chat-scroll-bench: no screenshot came back" >&2
+if [[ "$video" == 1 ]]; then
+  on_host "kill -INT \$(cat ~/$rec.pid) 2>/dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 \$(cat ~/$rec.pid) 2>/dev/null || break; sleep 1; done
+    /opt/homebrew/bin/ffmpeg -y -loglevel error -i ~/$rec.mov -vf scale=720:-2 -c:v libx264 -crf 26 -preset veryfast -an ~/$rec.mp4" >/dev/null 2>&1 || true
+  on_host "cat ~/$rec.mp4" >"$out/$stamp.mp4" 2>/dev/null || true
+  [[ -s "$out/$stamp.mp4" ]] || { rm -f "$out/$stamp.mp4"; echo "chat-scroll-bench: no recording came back ($host:~/$rec.log)" >&2; }
+  on_host "rm -f ~/$rec.mov ~/$rec.mp4 ~/$rec.pid" >/dev/null 2>&1 || true
+fi
 "$live" lease beat 120 >/dev/null 2>&1 || true
-echo "chat-scroll-bench: saved $out/$stamp.log$([[ -s "$out/$stamp.json" ]] && echo ", $stamp.json")$([[ -s "$out/$stamp.png" ]] && echo ", $stamp.png")" >&2
+echo "chat-scroll-bench: saved $out/$stamp.log$([[ -s "$out/$stamp.json" ]] && echo ", $stamp.json")$([[ -s "$out/$stamp.png" ]] && echo ", $stamp.png")$([[ -s "$out/$stamp.mp4" ]] && echo ", $stamp.mp4")" >&2
 [[ "$lines" != *TIMEOUT ]] || exit 1
 grep -q '"ok":true' "$out/$stamp.log" || { echo "chat-scroll-bench: the run ended with an error (the summary line says which)" >&2; exit 1; }
