@@ -10,7 +10,8 @@ public import Foundation
 /// With no file, one terminal, as before. A file that does not load opens the one terminal too (the caller says so
 /// in a toast), so the key always shows the Dock. The App makes the workspace (named Dock, its first terminal
 /// started with ``firstTerminal(_:)``) and tracks ``fill(_:workspace:daemon:engine:)``.
-public enum DockSidebarSeed {
+public struct DockSidebarSeed {
+    public init() {}
     /// What the file asks for: its panes (browser ones only where `browsers`), and whether it is there but broken.
     public struct Plan: Sendable {
         public var panes: [DockConfig.Pane]
