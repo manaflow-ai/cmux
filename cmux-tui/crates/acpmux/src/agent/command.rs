@@ -619,6 +619,14 @@ fn build_harness_command(
     // And its own chat secrets, never another chat's (`chat_secrets.rs`).
     crate::chat_secrets::apply(&mut cmd, session.map(|(id, _)| id));
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);
+    // Never a background gateway priority, whoever set it (the hub, a profile, a login, this
+    // daemon's own env): every process the agent starts inherits its env
+    // (`subrouter_priority::is_background`). Any harness, any route.
+    if command_env_with(&cmd, !remote_environment).iter().any(|(k, v)| {
+        k == crate::subrouter_priority::ENV && crate::subrouter_priority::is_background(v)
+    }) {
+        cmd.env_remove(crate::subrouter_priority::ENV);
+    }
     // A Chief turn or compactor (fresh process per turn): one sticky
     // subrouter account, so its prompt cache stays readable (subrouter_session.rs).
     let claude_code = profile.kind == crate::config::HarnessKind::ClaudeStdio
@@ -705,6 +713,21 @@ fn build_harness_command(
     #[cfg(target_os = "linux")]
     if remote_environment {
         crate::linux_sandbox::scrub_loader_env(&mut cmd);
+    }
+    // And never a background priority line in the headers the agent and its children send
+    // (`subrouter_priority::custom_headers`), on any harness or route.
+    {
+        let env = command_env_with(&cmd, !remote_environment);
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let headers = get(crate::subrouter_session::HEADERS_ENV);
+        if headers.is_some()
+            && let Some(kept) = crate::subrouter_priority::custom_headers(
+                |k| (k == crate::subrouter_session::HEADERS_ENV).then(|| headers.clone()).flatten(),
+                false,
+            )
+        {
+            cmd.env(crate::subrouter_session::HEADERS_ENV, kept);
+        }
     }
     // `agents.envExclude`, last: whoever set a name (the daemon, the login shell, a profile,
     // `agents.env`, acpmux above), the agent never gets it; acpmux's session wiring stays.
