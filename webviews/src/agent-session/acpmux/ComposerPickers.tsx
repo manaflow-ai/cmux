@@ -82,14 +82,15 @@ import {
 import {
   cloudV2Agent,
   cloudV2ModelName,
+  cloudV2ModelUnnamed,
   cloudV2On,
-  cloudV2OwnModels,
-  cloudV2LastModel,
   cloudV2PendingChip,
-  rememberCloudV2Model,
   cloudV2PickerCatalog,
   cloudV2PickerEntries,
   isCloudV2Chat,
+  cloudV2OwnModels,
+  cloudV2LastModel,
+  rememberCloudV2Model,
 } from "./cloudV2";
 import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
 import { defaultModel } from "./harnessSwitch";
@@ -1030,7 +1031,8 @@ export function ComposerPickers({
   // after a relaunch, a refused start): the model this chat last showed, else the last Cloud v2 chat's here.
   const v2Chip = cloudV2PendingChip(
     { ...(chipHarness ? { harness: chipHarness } : {}), ...(shown ? { model: shown } : {}) },
-    switching || !summary?.sessionId,
+    // So does one whose session is open and names no model yet (no machine awake to list the agent's).
+    switching || !summary?.sessionId || cloudV2ModelUnnamed(shown),
     allEntries,
     (bare) => kinRows(bare).find((row) => row?.id === bare || row?.release === bare)?.name ?? modelIdName(bare, t),
     (agent) => ({ id: startingId(agent), name: startingModel(agent) }),

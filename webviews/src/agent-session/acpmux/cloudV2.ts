@@ -129,14 +129,23 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
-    return { ok: false, code: "cloud_start_failed", ...(message ? { message } : {}), retryable: true };
+    return {
+      ok: false,
+      code: "cloud_start_failed",
+      ...(message ? { message } : {}),
+      retryable: true,
+    };
   }
 }
 
 /// A start Cloud v2 refused by a rule (cloud-ts/packages/protocol/src/ext/plan.ts `Refusal`), as the bridge says it
 /// on the chat: `not_signed_in`, `cloud_plan_required`, `cloud_size_locked`, `cloud_machine_limit`,
 /// `cloud_saved_limit`, `cloud_hours_exhausted`, `cloud_plan_unavailable`.
-export type CloudV2Refusal = { code: string; message?: string; details?: Record<string, unknown> };
+export type CloudV2Refusal = {
+  code: string;
+  message?: string;
+  details?: Record<string, unknown>;
+};
 
 /// Refusals a later try can pass with nothing bought: a machine paused or deleted, or the plan read again.
 const RETRYABLE_REFUSALS: ReadonlySet<string> = new Set([
@@ -212,7 +221,12 @@ export type CloudV2Meta = {
 };
 
 /// A v2 machine's size as the bridge says it (`size` of its meta): its name (`sm`, `md`, ...) and what that is.
-export type CloudV2Size = { id: string; vcpu?: number; memGiB?: number; diskGiB?: number };
+export type CloudV2Size = {
+  id: string;
+  vcpu?: number;
+  memGiB?: number;
+  diskGiB?: number;
+};
 
 function machineSize(value: unknown): CloudV2Size | undefined {
   const from = value as Record<string, unknown> | null | undefined;
@@ -355,7 +369,13 @@ export function isCloudV2Chat(summary: { harness?: string } | undefined): boolea
 /// Its `family` is the agent it runs (`claude`, `codex`; cloudV2Agent), never the bridge's: the chat's mark, mode
 /// menu and model rows are that agent's, as a v1 Cloud chat's are.
 export function cloudV2Summary<
-  S extends { harness?: string; hostKind?: "local" | "cloud"; host?: string; model?: string; family?: string },
+  S extends {
+    harness?: string;
+    hostKind?: "local" | "cloud";
+    host?: string;
+    model?: string;
+    family?: string;
+  },
 >(summary: S | undefined, label: string): S | undefined {
   if (!summary || !isCloudV2Chat(summary)) return summary;
   const agent = cloudV2Agent(summary.model);
@@ -375,7 +395,13 @@ const shownEntries = new WeakMap<object, { label: string; shown: object }>();
 /// list, hover card or mention reads Cloud and the agent. The same array when no entry is a v2 chat; an entry's
 /// shown copy is kept while the entry is the same object, so a list that did not change keeps its identity per row.
 export function cloudV2Sessions<
-  E extends { harness?: string; hostKind?: "local" | "cloud"; host?: string; model?: string; family?: string },
+  E extends {
+    harness?: string;
+    hostKind?: "local" | "cloud";
+    host?: string;
+    model?: string;
+    family?: string;
+  },
 >(entries: readonly E[], label: string): readonly E[] {
   if (!entries.some(isCloudV2Chat)) return entries;
   return entries.map((entry) => {
@@ -425,6 +451,14 @@ export function cloudV2ModelId(id: string): string {
   return agent ? id.slice(agent.length + 1) : id;
 }
 
+/// Whether a v2 chat's model names no model: none reported, or its agent alone (`claude/default`, what the bridge
+/// answers until a machine has said which models the agent has). The chip then draws as a pending start's does
+/// (`cloudV2PendingChip`): the agent's model and mark, never the bridge profile ("CV Cloud V2") nor the bridge's
+/// own words for the default ("Claude Code default").
+export function cloudV2ModelUnnamed(model: string | undefined): boolean {
+  return !model || (cloudV2Agent(model) !== undefined && cloudV2ModelId(model) === "default");
+}
+
 /// What the composer's model chip draws for a v2 chat whose model is not reported: its start is pending, the
 /// bridge's session is not open, or the session is open and the bridge has not said a model yet (a chat that moved
 /// to Cloud, one reopened after a relaunch, a refused start). The picked agent's model and mark, as the New Tab's
@@ -458,7 +492,12 @@ export function cloudV2PendingChip(
   }
   const entry = entries.find((item) => item.id === agent) ?? entries.find((item) => item.family === agent);
   const start = entry ? starting(entry.id) : undefined;
-  if (start?.name) return { ...(start.id ? { id: start.id } : {}), name: start.name, mark: agent };
+  if (start?.name)
+    return {
+      ...(start.id ? { id: start.id } : {}),
+      name: start.name,
+      mark: agent,
+    };
   return { ...(entry?.name ? { name: entry.name } : {}), mark: agent };
 }
 
@@ -528,11 +567,19 @@ export function cloudV2PickerEntries<E extends { id: string; name: string; famil
     });
 }
 
-type CatalogModel = { id: string; name: string; shortName: string; efforts: unknown[]; searchText: string } & Record<
-  string,
-  unknown
->;
-type CatalogHarness<M> = { id: string; family?: string; acpmuxHarness: string | null; models: M[] };
+type CatalogModel = {
+  id: string;
+  name: string;
+  shortName: string;
+  efforts: unknown[];
+  searchText: string;
+} & Record<string, unknown>;
+type CatalogHarness<M> = {
+  id: string;
+  family?: string;
+  acpmuxHarness: string | null;
+  models: M[];
+};
 
 /// The model picker's catalog with the bridge's models named as their agent's (the picker's and the chip's rows):
 /// `claude/claude-opus-5-5` is "Opus 5.5" with Claude Code's levels, as on a local Claude chat. The ids stay the
@@ -591,7 +638,14 @@ export function cloudV2Terminal(summary: { harness?: string; cloudV2?: CloudV2Me
 export function cloudV2TerminalOpen(
   summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
   machineName: string,
-): { kind: "terminal"; text: string; run: true; machine: { id: string; name: string } } | undefined {
+):
+  | {
+      kind: "terminal";
+      text: string;
+      run: true;
+      machine: { id: string; name: string };
+    }
+  | undefined {
   const command = cloudV2Terminal(summary);
   if (!command) return undefined;
   return {
@@ -609,18 +663,33 @@ export function cloudV2TerminalOpen(
 export function cloudV2BrowserOpen(
   summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
   machineName: string,
-): { kind: "browser"; text: string; beside: true; machine: Record<string, unknown> } | "starting" | undefined {
+  url?: string,
+):
+  | {
+      kind: "browser";
+      text: string;
+      beside: true;
+      machine: Record<string, unknown>;
+    }
+  | "starting"
+  | undefined {
   if (!isCloudV2Chat(summary)) return undefined;
   const route = summary?.cloudV2?.browser;
   if (!route) return "starting";
   return {
     kind: "browser",
-    text: "",
+    // The page a native open names (Cmd-Shift-L with an address, a New Tab page pick): web addresses only.
+    text: url && /^https?:\/\//i.test(url) ? url : "",
     beside: true,
     machine: {
       id: route.machine,
       name: machineName,
-      proxy: { host: route.host, port: route.port, username: route.username, password: route.password },
+      proxy: {
+        host: route.host,
+        port: route.port,
+        username: route.username,
+        password: route.password,
+      },
     },
   };
 }
@@ -667,4 +736,26 @@ export function cloudV2ListSignedIn(own: unknown, listError?: string): boolean {
   const said = (own as { signedIn?: unknown } | null | undefined)?.signedIn;
   if (said === false || listError) return false;
   return true;
+}
+
+/// The names a v2 chat's page lists for the App (`pane.commandAvailability`) while its Terminal and Browser are its
+/// machine's: with them the App sends every native terminal or browser open from the chat, or from a machine terminal
+/// or machine browser the chat opened (Ctrl-`, Cmd-Shift-L, the palette, the menu bar, the pane toolbar, the New Tab
+/// page), to the page as `cloudTool:` (AgentPaneView+CloudTools.swift), which opens it as the header's buttons do.
+export const CLOUD_V2_TOOL_COMMANDS = {
+  terminal: "cloudTerminal",
+  browser: "cloudBrowser",
+} as const;
+
+/// The App's `cloudTool:terminal|<session>` or `cloudTool:browser|<session>|<url>`: the tool, the chat it is for and
+/// a browser's web address. Undefined for any other command and for a malformed one.
+export function cloudV2ToolCommand(
+  name: string,
+): { tool: "terminal" | "browser"; sessionId: string; url?: string } | undefined {
+  const prefix = "cloudTool:";
+  if (!name.startsWith(prefix)) return undefined;
+  const [tool, sessionId, ...rest] = name.slice(prefix.length).split("|");
+  if ((tool !== "terminal" && tool !== "browser") || !sessionId) return undefined;
+  const url = rest.join("|");
+  return tool === "browser" && /^https?:\/\//i.test(url) ? { tool, sessionId, url } : { tool, sessionId };
 }
