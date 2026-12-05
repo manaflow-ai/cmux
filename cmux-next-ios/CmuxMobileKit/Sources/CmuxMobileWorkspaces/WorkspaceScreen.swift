@@ -137,6 +137,8 @@ public struct WorkspaceScreen: View {
             .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
+            // The command palette's overlay styles and their ways in (Command Palette Style).
+            .modifier(PaletteStyleHost(source: source))
             .onAppear {
                 source.exit = { dismiss() }
                 source.openWorkspace = openWorkspace

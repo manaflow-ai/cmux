@@ -40,5 +40,6 @@ extension DevSwitches {
         .featuresVoice,
         .browserKeybar,
         .onboardingPermissions,
+        .paletteStyle,
     ]
 }

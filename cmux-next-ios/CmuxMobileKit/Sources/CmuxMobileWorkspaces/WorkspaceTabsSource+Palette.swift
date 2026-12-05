@@ -67,6 +67,7 @@ extension WorkspaceTabsSource {
     /// is gone (`paletteDismissed`).
     public func pick(_ command: PaletteCommand) {
         guard command.isEnabled else { return }
+        PaletteRecents.note(command.id)
         if command.navigates {
             pendingPaletteRun = nil
             palette = nil
