@@ -55,6 +55,56 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     /// New Task's one workspace opens from another tab (`startedTask`).
     @MainActor func testNewTaskFromHomeThenBack() { demo("nav-route-new-task", "light") }
 
+    /// The relaunch on a busy Mac (500 stress workspaces changing 8 times a second), as Aziz's
+    /// account has: the same restore and Back, and the main thread measured from launch to the
+    /// workspace page (`NAVHANG` line: every turn it held 100 ms or more).
+    @MainActor
+    func testRestoreUnderABusyMacThenBack() {
+        let pingLog = "/tmp/cmux-navbar-ping-\(UUID().uuidString).jsonl"
+        defer { try? FileManager.default.removeItem(atPath: pingLog) }
+        let json = #"{"rootTab":"workspaces","workspaceID":"ws-cmux","macID":"mac-studio"}"#
+        let saved = ["-cmuxMobile.lastOpenLocation", "<" + json.utf8.map { String(format: "%02x", $0) }.joined() + ">",
+                     "-devswitch.stress.mockAgents", "on"]
+        let started = Date().timeIntervalSince1970
+        let app = launch("dark", tab: nil, extra: saved, env: ["CMUX_MOBILE_STRESS_MOCK": "500", "CMUX_MOBILE_STRESS_MOCK_RATE": "8",
+                                                            "CMUX_MOBILE_PING_LOG": pingLog, "CMUX_MOBILE_PING_MS": "100"])
+        XCTAssertTrue(page(app, "ws-cmux").waitForExistence(timeout: 40), "the restore opens ws-cmux\n\(app.debugDescription)")
+        let opened = Date().timeIntervalSince1970
+        let holds = readHolds(pingLog, after: started)
+        let worst = holds.map(\.ms).max() ?? 0
+        let summary = "launch-to-page=\(String(format: "%.1f", opened - started))s holds>=100ms=\(holds.count) "
+            + "holds>=250ms=\(holds.filter { $0.ms >= 250 }.count) worstMs=\(Int(worst)) heldMs=\(Int(holds.map(\.ms).reduce(0, +)))"
+        print("NAVHANG restore-busy \(summary)")
+        let note = XCTAttachment(string: summary + "\n" + holds.map { "\(String(format: "%.3f", $0.t)) \(Int($0.ms)) ms" }.joined(separator: "\n"))
+        note.name = "restore-busy-main-thread"
+        note.lifetime = .keepAlways
+        add(note)
+        backAndCheck(app, from: "ws-cmux", "restore-busy")
+    }
+
+    /// Home's Chief is pushed by a link the same way (`cmux://conversation/...`), and hides the bar:
+    /// Back leaves Home with its bar.
+    @MainActor
+    func testChiefLinkFromWorkspacesThenBackKeepsHomeBar() {
+        let app = launch("light", tab: "workspaces")
+        XCTAssertTrue(app.navigationBars["Workspaces"].waitForExistence(timeout: 30), "Workspaces\n\(app.debugDescription)")
+        app.open(URL(string: "cmux://conversation/home/message/m1")!)
+        let tabBarGone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.tabBars.firstMatch)
+        wait(for: [tabBarGone], timeout: 15)
+        pause(1.2)
+        shoot(app, "chief-link-01-conversation")
+        let back = app.buttons.matching(NSPredicate(format: "label ==[c] 'Back'")).firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "Chief's Back\n\(app.debugDescription)")
+        back.tap()
+        let home = app.navigationBars["Home"]
+        let shown = home.waitForExistence(timeout: 5)
+        pause(1.0)
+        shoot(app, "chief-link-02-home-after-back")
+        print("NAVBAR step=chief-link-home bar=\(shown) frame=\(shown ? Int(home.frame.minY) : -1),\(shown ? Int(home.frame.height) : -1)")
+        XCTAssertTrue(shown, "Home's navigation bar is gone after Back from Chief\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["Teams"].firstMatch.exists, "Teams is in Home's bar")
+    }
+
     /// The person's own tap and Back: the bar was always right here (the control).
     @MainActor
     func testRowTapThenBack() {
@@ -140,11 +190,12 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func launch(_ look: String, tab: String?, extra: [String] = []) -> XCUIApplication {
+    private func launch(_ look: String, tab: String?, extra: [String] = [], env: [String: String] = [:]) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        for (key, value) in env { app.launchEnvironment[key] = value }
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.settings.appearance", look]
         if let tab {
             app.launchArguments += ["-cmux-mobile-tab", tab]
@@ -168,6 +219,17 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         let workspaces = app.buttons["Workspaces"].firstMatch
         if workspaces.exists, workspaces.isHittable { return workspaces }
         return app.buttons.matching(NSPredicate(format: "label ==[c] 'Back'")).firstMatch
+    }
+
+    /// The app's main-queue ping log (`CMUX_MOBILE_PING_LOG`): each turn the main thread held past the threshold.
+    private func readHolds(_ path: String, after start: Double) -> [(t: Double, ms: Double)] {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").compactMap { line in
+            guard let data = line.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Double],
+                  let t = object["t"], let ms = object["ms"], t >= start else { return nil }
+            return (t, ms)
+        }
     }
 
     /// The mock data's Mac-style ids (`AppStore.mockLinkIDs`): workspace n is `ws_` + n in 32 hex digits.
