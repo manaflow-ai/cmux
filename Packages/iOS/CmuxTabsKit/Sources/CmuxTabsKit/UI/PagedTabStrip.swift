@@ -102,8 +102,7 @@ struct PagedTabStrip: View {
     /// True while the drag gesture is live; SwiftUI resets it when the system cancels the drag (a
     /// navigation swipe that takes the touch), which never calls `onEnded`.
     @GestureState private var dragLive = false
-    /// When the last drag, hold or pull lifted (its lift's own time): a chip's tap whose touch went
-    /// down before it is that drag's touch; one that went down after it is a new touch.
+    /// When the last drag ended: a chip's tap that lands with a drag's release is the drag's.
     @State private var dragEnded = Date.distantPast
     /// Bumped by each tap on the active chip: its menu anchor presents the tab's menu.
     @State private var menuRequest = 0
@@ -312,15 +311,11 @@ struct PagedTabStrip: View {
         .onChange(of: p) { _, _ in if dragBase == nil { rest() } }
         .onChange(of: restToken) { _, _ in slide { rest() } }
         .onChange(of: tapLive) { _, live in
-            // A touch `chipTap` followed went away with no `onEnded` (cancelled: the system or
-            // another gesture took it). Forget it: its `tapStart` left set made the next touch
-            // that touch, held for seconds, and that tap did nothing.
+            // A touch `chipTap` followed went away with no `onEnded` (cancelled): count it.
             guard !live else { return }
             DispatchQueue.main.async {
                 guard !tapLive, tapStart != nil else { return }
                 tapCancels += 1
-                tapStart = nil
-                tapDown = nil
             }
         }
         .onChange(of: dragLive) { _, live in
@@ -463,7 +458,7 @@ struct PagedTabStrip: View {
                     touchNote = "on no chip"
                     return
                 }
-                touchNote = tapChip(shown[down.index], index: down.index, wasActive: down.wasActive, began: began)
+                touchNote = tapChip(shown[down.index], index: down.index, wasActive: down.wasActive)
             }
     }
 
@@ -494,25 +489,15 @@ struct PagedTabStrip: View {
     /// and the strip's `chipTap` can both see one touch: the second within `tapDebounce` is the same.
     /// `wasActive`: whether the chip was the current tab's when the touch went down (the strip's
     /// tap); a touch that began on a neighbor pages to it, never opens the menu of the tab it
-    /// paged to. `began`: when the strip's tap went down. A touch that went down after the last
-    /// drag lifted and after the last chip tap is a new tap, however soon after them, and is
-    /// always taken: the row may still spring from that drag, and a tap then goes to its chip
-    /// (Aziz, 2026-12-04: "the + button at the top is sometimes unresponsive and does nothing").
-    /// Before, any tap within 0.25 s of a drag's lift or within `tapDebounce` of the last chip
-    /// tap was dropped, a new touch or not. Returns what it did (the strip's `touchNote`).
+    /// paged to.
+    /// Returns what it did (the strip's `touchNote`).
     @discardableResult
-    private func tapChip(_ entry: StripEntry, index: Int, wasActive: Bool? = nil, began: Date? = nil) -> String {
+    private func tapChip(_ entry: StripEntry, index: Int, wasActive: Bool? = nil) -> String {
         // The chip's button (`wasActive` nil) for a touch the strip's tap is handling.
         if wasActive == nil, Date().timeIntervalSince(stripTouchAt) < Self.stripTouchHolds { return "the strip's touch" }
         guard dragBase == nil else { return "ignored: a drag is live" }
-        if let began {
-            guard began > dragEnded else { return "ignored: the touch of a drag" }
-            guard began > lastChipTap else { return "ignored: the touch of the last tap" }
-        } else {
-            // VoiceOver's activate through the chip's button, which no touch of the strip's precedes.
-            guard Date().timeIntervalSince(dragEnded) > 0.25 else { return "ignored: within 0.25 s of a drag" }
-            guard Date().timeIntervalSince(lastChipTap) > Self.tapDebounce else { return "ignored: within the debounce" }
-        }
+        guard Date().timeIntervalSince(dragEnded) > 0.25 else { return "ignored: within 0.25 s of a drag" }
+        guard Date().timeIntervalSince(lastChipTap) > Self.tapDebounce else { return "ignored: within the debounce" }
         lastChipTap = Date()
         let menu = newTabMenu == nil ? "" : " (its menu on)"
         if wasActive ?? (entry.id == activeID) {
@@ -561,7 +546,7 @@ struct PagedTabStrip: View {
                 let p = paging
                 let base = dragBase ?? x
                 dragBase = nil
-                dragEnded = v.time
+                dragEnded = Date()
                 let start = Int(p.position(offset: base).rounded())
                 let page: Int
                 if quickMode == .fling, let q = quick {
@@ -619,8 +604,7 @@ struct PagedTabStrip: View {
                 } else {
                     q.state.hover ?? activeIndex
                 }
-                let lifted: Date = if case .second(true, let drag?) = value { drag.time } else { Date() }
-                dragEnded = lifted
+                dragEnded = Date()
                 let frames = q.state.frames.stop()
                 q.state.trace = "\(q.mode.rawValue) -> \(index) of \(shown.count) ticks \(q.state.ticks) detents \(q.state.detents) | \(frames)"
                     + (q.state.previews.map { " | \($0.summary) scroll \(Int(q.state.dockScroll))" } ?? "")
@@ -683,7 +667,7 @@ struct PagedTabStrip: View {
     /// The pull lifted: on a tile it jumps there; a short pull leaves the drawer open for taps;
     /// a long one that lifts on no tile closes it.
     private func pullEnded(_ v: DragGesture.Value, _ q: QuickSlideContext) {
-        dragEnded = v.time
+        dragEnded = Date()
         if let index = q.geometry.dropGrid.index(at: v.location) {
             q.state.trace = "drop -> \(index) of \(shown.count) ticks \(q.state.ticks)"
             q.state.end()
