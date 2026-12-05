@@ -73,6 +73,27 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertTrue((self.chunks / "view.mjs").exists())
         self.assertFalse((self.chunks / "view.mjs.deflate").exists())
 
+    def test_only_the_agent_pane_opt_in_packs_the_entry_stylesheet(self) -> None:
+        css = self.app / "pane.css"
+        js = self.app / "pane.js"
+        packed = self.app / "pane.css.deflate"
+        stylesheet = b".a{color:red}\n" * 2000
+        css.write_bytes(stylesheet)
+        js.write_bytes(b"export const x = 1;\n" * 2000)
+
+        self.assertEqual(self.pack.main([str(self.app)]), 0)
+        self.assertFalse(packed.exists())
+        self.assertEqual(self.pack.main(["--pack-pane-css", str(self.app)]), 0)
+        self.assertFalse(css.exists())
+        self.assertTrue(js.exists())
+        self.assertEqual(zlib.decompress(packed.read_bytes(), -15), stylesheet)
+
+        self.assertEqual(self.pack.pack_folder(self.app, pack_pane_css=True), [])
+        css.write_bytes(b".a{color:blue}")
+        self.assertEqual(self.pack.pack_folder(self.app, pack_pane_css=True), [])
+        self.assertEqual(css.read_bytes(), b".a{color:blue}")
+        self.assertFalse(packed.exists())
+
     def test_symlinks_and_a_missing_folder_are_left_alone(self) -> None:
         target = Path(self.tmp.name) / "outside.mjs"
         target.write_bytes(b"export const v = 1;\n" * 2000)

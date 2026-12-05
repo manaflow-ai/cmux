@@ -7,6 +7,7 @@ new-version bundle an update installs (every agent page script new, pane.css und
 
 from __future__ import annotations
 
+import hashlib
 import os
 import plistlib
 import re
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -69,7 +71,7 @@ class NewVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             bundle = self.make_bundle(root)
             page = os.path.join(bundle, "Contents", "Resources", "agent-pane")
-            before = {name: open(os.path.join(page, name)).read() for name in ("pane.js", "chat-snapshot.js", "chunks/a.js", "locales/en.js", "pane.css")}
+            before = {name: Path(page, name).read_text() for name in ("pane.js", "chat-snapshot.js", "chunks/a.js", "locales/en.js", "pane.css")}
             ok = subprocess.CompletedProcess([], 0, "", "")
             with mock.patch.object(rr.subprocess, "run", return_value=ok) as run:
                 rr.new_version_bundle(bundle, 1)
@@ -91,6 +93,28 @@ class NewVersionTests(unittest.TestCase):
             os.makedirs(os.path.join(bundle, "Contents"))
             with self.assertRaises(RuntimeError):
                 rr.new_version_bundle(bundle, 1)
+
+    def test_new_version_hashes_the_served_bytes_of_packed_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            bundle = self.make_bundle(root)
+            page = Path(bundle, "Contents", "Resources", "agent-pane")
+            for name in ("pane.css", "chunks/a.js"):
+                path = page / name
+                packer = zlib.compressobj(wbits=-15)
+                path.with_suffix(path.suffix + ".deflate").write_bytes(
+                    packer.compress(path.read_bytes()) + packer.flush()
+                )
+                path.unlink()
+
+            with mock.patch.object(rr.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+                rr.new_version_bundle(bundle, 2)
+
+            css = zlib.decompress((page / "pane.css.deflate").read_bytes(), -15)
+            js = zlib.decompress((page / "chunks/a.js.deflate").read_bytes(), -15)
+            self.assertEqual(css, b"a{}\n/* bench-new-version 2 */\n")
+            self.assertEqual(js, b"2;\n/* bench-new-version 2 */\n")
+            self.assertFalse((page / "pane.css").exists())
+            self.assertIn(f"pane.css?h={hashlib.sha256(css).hexdigest()[:16]}", (page / "index.html").read_text())
 
 
 if __name__ == "__main__":
