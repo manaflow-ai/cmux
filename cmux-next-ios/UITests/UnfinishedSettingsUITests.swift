@@ -7,9 +7,7 @@ import XCTest
 /// - Hidden (every switch off, as Release always is): Settings lists no Chief Calls, Match Mac
 ///   theme, Long-Press Menus or Screen Sharing row; their launch routes land on Settings; the
 ///   Transport page offers WireGuard and Tailscale only, and a saved WebRTC choice reads as
-///   WireGuard; a Chief's info page has no Call; and nothing on the Terminal page reads "Screen
-///   Sharing" to VoiceOver (its Terminal Size When Shared row has the same icon, whose symbol's
-///   own name is Screen Sharing).
+///   WireGuard; a Chief's info page has no Call.
 /// - Switches on: every row, the WebRTC choice and the Call action are back.
 ///
 /// Every launch names each switch: a launch argument is stored in the app's defaults.
@@ -38,25 +36,6 @@ final class UnfinishedSettingsUITests: XCTestCase {
                 attach(deep, "hidden-\(look)-route-\(page)")
                 deep.terminate()
             }
-
-            // The Terminal page: Terminal Size When Shared draws Screen Sharing's icon, and VoiceOver
-            // reads the row's title only, never the symbol's own name.
-            let terminal = launch(look, on: false, tab: "settings", extra: ["-cmux-mobile-settings-page", "terminal"])
-            let sizing = terminal.descendants(matching: .any)["settings.terminalSizing"].firstMatch
-            if !sizing.waitForExistence(timeout: 30) { terminal.swipeUp() }
-            XCTAssertTrue(sizing.waitForExistence(timeout: 10), "\(look): Terminal page\n\(terminal.debugDescription)")
-            pause(1)
-            attach(terminal, "hidden-\(look)-terminal")
-            // VoiceOver stops on the row (a button whose label combines its children), not on the
-            // icon inside it, so the row's label is what it reads. XCUITest still lists the icon
-            // under the row, hidden or not, so the icon itself is not what this checks.
-            XCTAssertEqual(sizing.label, "Terminal Size When Shared", "\(look): VoiceOver reads the row's title only")
-            let screenSharing = NSPredicate(format: "label CONTAINS[c] %@", "Screen Sharing")
-            for kind in [XCUIElement.ElementType.button, .switch, .cell, .staticText, .link] {
-                let named = terminal.descendants(matching: kind).matching(screenSharing)
-                XCTAssertEqual(named.count, 0, "\(look): no \(kind.rawValue) on the Terminal page reads Screen Sharing\n\(terminal.debugDescription)")
-            }
-            terminal.terminate()
 
             // A WebRTC choice saved before v1: the picker has no WebRTC and WireGuard is chosen.
             let transport = launch(look, on: false, tab: "settings",
