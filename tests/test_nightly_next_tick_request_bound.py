@@ -59,7 +59,15 @@ class RequestWalkBoundTests(unittest.TestCase):
         for d in (self.repo, self.behavior, self.bin, self.runner_temp):
             d.mkdir()
         gh = self.bin / "gh"
-        gh.write_text("#!/usr/bin/env bash\nexit 0\n")
+        # A fake gh: `gh api repos/.../commits/<sha>/statuses` prints what the step's --jq would
+        # (failure <url> | success | none) from $STATUSES/<sha>; every other call prints nothing.
+        self.statuses = self.tmp / "statuses"
+        self.statuses.mkdir()
+        gh.write_text(
+            "#!/usr/bin/env bash\n"
+            'for a in "$@"; do case "$a" in */commits/*/statuses*) s="${a#*/commits/}"; cat "$STATUSES/${s%%/*}" 2>/dev/null || echo none;; esac; done\n'
+            "exit 0\n"
+        )
         gh.chmod(0o755)
         git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
         subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
@@ -89,6 +97,7 @@ class RequestWalkBoundTests(unittest.TestCase):
             RUNNER_TEMP=str(self.runner_temp),
             GITHUB_REPOSITORY="example/repo",
             BEHAVIOR=str(self.behavior),
+            STATUSES=str(self.statuses),
             GIT_TERMINAL_PROMPT="0",
         )
         full.update(env)
@@ -154,6 +163,62 @@ class RequestWalkBoundTests(unittest.TestCase):
         result, _ = self.run_step(TICK_STALL_MINUTES="0", TICK_WALK_BUDGET_SECONDS="1")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("::error title=nightly-next stalled::", result.stdout)
+
+    def compile_verdicts(self, *verdicts: str) -> None:
+        for sha, verdict in zip(self.shas, verdicts):
+            (self.statuses / sha).write_text(verdict + "\n")
+
+    def test_a_stall_behind_a_compile_failure_names_the_first_red_commit(self) -> None:
+        # 2026-12-05: feat-cmux-next did not compile from 6c917c82 (08:48Z) to cmux#75040 (10:33Z)
+        # and the alarm only said "nothing was promoted".
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        self.compile_verdicts("none", "failure https://ci/b", "failure https://ci/a")
+        result, _ = self.run_step(TICK_STALL_MINUTES="0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            f"::error title=nightly-next stalled::feat-cmux-next does not compile since {self.shas[2][:12]} (https://ci/a); "
+            "the 1 newer commits have no compile verdict yet. the oldest commit above nightly-next",
+            result.stdout,
+        )
+        self.assertLess(result.stdout.index("does not compile"), result.stdout.index("answered in"))
+
+    def test_a_red_run_ends_at_the_newest_green_compile(self) -> None:
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        self.compile_verdicts("failure https://ci/c", "success", "failure https://ci/a")
+        result, _ = self.run_step(TICK_STALL_MINUTES="0")
+        self.assertIn(f"does not compile since {self.shas[0][:12]} (https://ci/c).", result.stdout)
+
+    def test_a_newest_green_compile_names_no_compile_cause(self) -> None:
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        self.compile_verdicts("success", "failure https://ci/b", "failure https://ci/a")
+        result, _ = self.run_step(TICK_STALL_MINUTES="0")
+        self.assertIn("::error title=nightly-next stalled::the oldest commit above nightly-next", result.stdout)
+        self.assertNotIn("does not compile", result.stdout)
+
+    def test_a_reason_every_commit_shares_is_named_by_the_stall_alarm(self) -> None:
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        result, _ = self.run_step(TICK_STALL_MINUTES="0")
+        self.assertIn(
+            "::error title=nightly-next stalled::every one of the 3 commits asked is refused for one reason: "
+            "the nightly cannot resolve a published cmux-tui tree for it yet.",
+            result.stdout,
+        )
+
+    def test_mixed_reasons_name_no_shared_reason(self) -> None:
+        self.promote_oldest()
+        self.behave("refuse", "hang", "refuse", "refuse")
+        result, _ = self.run_step(TICK_STALL_MINUTES="0", TICK_COMMIT_SECONDS="1")
+        self.assertNotIn("refused for one reason", result.stdout)
+
+    def test_a_shared_reason_without_a_stall_raises_no_error(self) -> None:
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        result, _ = self.run_step()
+        self.assertNotIn("refused for one reason", result.stdout)
 
     def test_a_train_that_moved_recently_raises_no_stall_error(self) -> None:
         self.promote_oldest()
