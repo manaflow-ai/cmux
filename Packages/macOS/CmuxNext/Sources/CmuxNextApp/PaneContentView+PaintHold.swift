@@ -5,19 +5,9 @@ import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
 
-/// One that painted and is shown again waits for its frame at the size it
-/// shows at (`AgentPageRedraw`, a moved Chromium page: `AgentPaneView.movedPageWaits`).
-extension AgentPaneView: PaneFirstPaintGated {
-    public var awaitsFirstPaint: Bool { !model.hasPainted || redraw.awaits(self) || movedPageWaits }
-
-    public func whenFirstPainted(_ body: @escaping () -> Void) {
-        guard model.hasPainted else { return model.whenPainted(body) }
-        // It may answer from this view's own layout(): the hold ends once the window's pass is done.
-        whenDrawnAtItsSize { [weak self] in
-            if let window = self?.window as? ShellWindow { window.afterLayoutPass(body) } else { body() }
-        }
-    }
-}
+/// `AgentPaneView`'s own conformance is in `CmuxNextAgentPane` (`AgentPaneView+PaintHold.swift`); the app's shell
+/// window runs its block after the layout pass there.
+extension ShellWindow: LayoutPassDeferring {}
 
 /// A page tab: transparent until its document paints, like an agent page
 /// (no-flicker audit). Content that is not a page has nothing to wait for.
