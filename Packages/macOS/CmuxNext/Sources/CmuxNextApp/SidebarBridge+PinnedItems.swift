@@ -77,7 +77,7 @@ extension SidebarBridge {
         if services.windows.crossesKinds([workspace], to: state.id) { return services.registry.refuse(RefusalStrings.incognitoMismatch) }
         services.windows.show(workspaceID: workspace, in: state, from: .thisWindow) // first: mounts the pane this turn
         state.selection.jump(to: tab.id, in: pane.id, byPerson: true) // a click in this window's sidebar
-        state.focus.send(.selectTab(pane: pane.id, tab: tab.id, workspace: workspace, source: .intent))
+        state.focus.send(.selectTab(pane: pane.id, tab: tab.id, workspace: workspace, source: state.focus.intent))
         services.paneController(for: pane)?.select(StripTabID(tab.id))
     }
 }

@@ -61,8 +61,8 @@ extension PaneController {
     /// A user selection (strip click, shortcut, palette, CLI): goes through
     /// the focus coordinator, which selects and focuses (`applySelection`).
     /// An action run without view-change permission selects nothing.
-    func select(_ id: StripTabID, source: FocusEvent.Source = .intent) {
-        drawIfOnScreen("select")
+    func select(_ id: StripTabID, source given: FocusEvent.Source? = nil) {
+        let source = given ?? (workspace?.focus ?? state?.focus)?.intent ?? .cli; drawIfOnScreen("select")
         // The record can list the tab a main-actor hop before this strip (the focus topology) does: else the select is dropped.
         if stripIsStale { syncStripFromStore() }
         // `pane_intents_select`: only a switch this action may show is timed (a refused one never ends its interval); a user's switch may end

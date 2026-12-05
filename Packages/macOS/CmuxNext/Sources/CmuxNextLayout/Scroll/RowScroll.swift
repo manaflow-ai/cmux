@@ -8,6 +8,9 @@ public import CoreGraphics
 public nonisolated struct RowScroll {
     public let state = ColumnScrollState()
     private var slots: [RowID: ColumnID] = [:]
+    /// The panes of each row at the last strip: a row that comes under a new id with the panes of a row that left (the
+    /// daemon's echo of a key's New Row renames its stand-in rows) keeps that row's slot, so the camera keeps its anchor.
+    private var slotPanes: [RowID: Set<PaneID>] = [:]
     private var nextSlot = 0
 
     public init() {}
@@ -19,10 +22,19 @@ public nonisolated struct RowScroll {
 
     /// The rows of `column` as a strip on the vertical axis: x and y
     /// swapped and measured from the column's top. Assigns slots to new rows
-    /// and drops those of rows that left.
+    /// and drops those of rows that left, but for a renamed row (``slotPanes``).
+    /// The panes of the column at the last strip.
+    var panes: Set<PaneID> { slotPanes.values.reduce(into: []) { $0.formUnion($1) } }
+
     public mutating func strip(rows stack: RowStackGeometry, column: LayoutColumn, panes: [PaneID: CGRect]) -> ColumnStrip {
         let live = Set(column.rows.map(\.id))
+        var left = slots.filter { !live.contains($0.key) }
         slots = slots.filter { live.contains($0.key) }
+        for row in column.rows where slots[row.id] == nil {
+            guard let old = left.keys.first(where: { slotPanes[$0] == Set(row.root.panes) }) else { continue }
+            slots[row.id] = left.removeValue(forKey: old)
+        }
+        slotPanes = Dictionary(column.rows.map { ($0.id, Set($0.root.panes)) }, uniquingKeysWith: { first, _ in first })
         let top = stack.frame.minY
         func transposed(_ rect: CGRect) -> CGRect {
             CGRect(x: rect.minY - top, y: rect.minX, width: rect.height, height: rect.width)

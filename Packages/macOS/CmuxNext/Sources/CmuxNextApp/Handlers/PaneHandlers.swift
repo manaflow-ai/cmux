@@ -36,7 +36,7 @@ enum PaneHandlers {
     }
 
     static func focus(_ pane: LayoutPaneID, in content: WorkspaceContentController) {
-        content.focus.send(.focusPane(pane.rawValue, source: .intent))
+        content.focus.send(.focusPane(pane.rawValue, source: content.focus.intent))
     }
 
     /// A pane-navigation key (Focus Pane Left, Next Pane, a pane number, a column key) moves focus

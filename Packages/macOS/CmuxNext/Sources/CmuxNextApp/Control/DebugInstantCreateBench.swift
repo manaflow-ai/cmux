@@ -19,8 +19,8 @@ private typealias JSON = CmuxNextSettings.JSONValue
 /// Per run it reports, in ms after the key:
 /// - `key_ms`: the key's synchronous main-thread time (handler included);
 /// - `visible_ms`: the first display frame at which the result shows (Cmd-N: the window shows
-///   another workspace; Cmd-T, Ctrl-`: the focused pane shows another tab; Cmd-D / Cmd-Shift-D: the
-///   window's focused pane is a new pane);
+///   another workspace; Cmd-T, Ctrl-`: the focused pane shows another tab; Cmd-D / Cmd-Shift-D, New Column, New Row: the
+///   window's focused pane is a new pane, a commit and not yet its pixels: `pane_ms` any of it on screen, `content_ms` its terminal's picture);
 /// - `confirmed_ms`: the first frame at which the daemon's object replaced the provisional one
 ///   (no `pending_tab_` id, no provisional pane handle), or null within 5 s of the waits before it;
 /// - `committed_ms`: a lower bound for key-to-pixels, null when the result first held in the visible tick's own pass (``BenchFrames/lastCommitted``);
@@ -43,7 +43,7 @@ enum DebugInstantCreateBench {
     private static let frames = BenchFrames()
 
     enum Command: String, CaseIterable {
-        case newWorkspace = "new_workspace", newTab = "new_tab", newTerminal = "new_terminal", splitRight = "split_right", splitDown = "split_down", newBrowser = "new_browser", linkRight = "link_right", githubRight = "github_right", diffRight = "diff_right", splitBrowser = "split_browser", dockRespawn = "dock_respawn", headerTerminal = "header_terminal", newTabURL = "newtab_url"
+        case newWorkspace = "new_workspace", newTab = "new_tab", newTerminal = "new_terminal", splitRight = "split_right", splitDown = "split_down", newBrowser = "new_browser", linkRight = "link_right", githubRight = "github_right", diffRight = "diff_right", splitBrowser = "split_browser", dockRespawn = "dock_respawn", headerTerminal = "header_terminal", newTabURL = "newtab_url", newColumn = "new_column", newRow = "new_row"
 
         var key: (String, [String]) {
             switch self {
@@ -51,7 +51,7 @@ enum DebugInstantCreateBench {
             case .newTab: ("t", ["command"])
             case .newTerminal: ("`", ["control"])
             case .splitRight: ("d", ["command"])
-            case .splitDown: ("d", ["command", "shift"])
+            case .splitDown, .newColumn, .newRow: self == .splitDown ? ("d", ["command", "shift"]) : ("x", self == .newRow ? ["control", "shift", "command"] : ["control", "command"])
             case .newBrowser, .linkRight, .githubRight, .diffRight, .splitBrowser, .dockRespawn, .headerTerminal, .newTabURL: ("l", ["command", "shift"])
             }
         }
@@ -116,9 +116,8 @@ enum DebugInstantCreateBench {
         // A link or browser opened to the right: its new pane's page (any shown pane of the window), first paint or load end.
         let opensRight = command == .linkRight || command == .splitBrowser || command == .newTabURL
         // The GitHub page: the frame after it drew the pull request (its `shown` mark, not its loading state), with or without `visible`.
-        let github = command == .githubRight ? params["url"]?.stringValue : nil
         // The diff tab: the frame after its page reported the first hunk drawn (`cmux.diff.shown`).
-        let diff = command == .diffRight
+        let github = command == .githubRight ? params["url"]?.stringValue : nil, diff = command == .diffRight
         if visible != nil, typed != nil { _ = await frames.settled(until: { noteOmnibar(); return omnibar.done }, start: start, window: 0, deadline: 5_000) }
         let page = (visible == nil && github == nil && !diff) || (command != .newBrowser && !opensRight && github == nil && !diff) ? nil
             : await frames.settled(until: {
@@ -129,14 +128,14 @@ enum DebugInstantCreateBench {
         let opensNewTab = visible != nil && (command == .newWorkspace || command == .newTab), shownAt = OSAllocatedUnfairLock<Double?>(initialState: nil) // Cmd-N, Cmd-T: `shown_ms`, the first frame showing the page's empty state (its pixels or its picture) with nothing kept over it; `ready_ms` also counts a page held away or under the ground
         let ready = !opensNewTab ? nil : await frames.settled(until: { if shownAt.withLock({ $0 == nil }), Probe.newTabShown(controller) { shownAt.withLock { $0 = BenchSpans.ms(.now - start) } }; return Probe(controller).newTabReady(services) }, start: start, window: 0, deadline: 5_000)
         var shown = opensNewTab ? shownAt.withLock({ $0 }) : nil; if opensNewTab, shown == nil { shown = await frames.settled(until: { Probe.newTabShown(controller) }, start: start, window: 0, deadline: 5_000) }
-        let confirmed = visible == nil ? nil : await frames.settled(until: { Probe(controller).confirmed(command) }, start: start, window: 0, deadline: BenchSpans.ms(.now - start) + 5_000) // its own window, as the page's
+        let paneShows = [Command.splitRight, .splitDown, .newColumn, .newRow].contains(command) && visible != nil, firsts = OSAllocatedUnfairLock(initialState: [Double?](repeating: nil, count: 3)); @MainActor func notePanes(at: Double) -> Bool { let now = [paneShows && Probe.newPaneShows(controller, content: false), paneShows && Probe.newPaneShows(controller, content: true), Probe(controller).confirmed(command)]; return firsts.withLock { first in for index in now.indices where now[index] && first[index] == nil { first[index] = at }; return first[2] != nil && (!paneShows || (first[0] != nil && first[1] != nil)) } }; if let visible, !notePanes(at: visible) { _ = await frames.settled(until: { notePanes(at: BenchSpans.ms(.now - start)) }, start: start, window: 0, deadline: BenchSpans.ms(.now - start) + 5_000) }; let (paneOnScreen, paneContent, confirmed) = firsts.withLock { ($0[0], $0[1], $0[2]) } // one wait records the first frame tick of each mark (what holds when `visible` returns holds at its tick): `pane_ms` (the new pane's pixels on screen; a column the camera reveals is past the edge at `visible_ms`), `content_ms`, `confirmed`. Waits one after the other read each mark at the first tick after the mark before.
         let spans = BenchSpans.end(), stats = frames.stop()
         let refresh = { if case .object(let fields) = stats, let value = fields["refresh_ms"]?.doubleValue, value > 0 { return value }; return 1_000.0 / 60 }()
         return .object([
             "command": .string(command.rawValue), "key_ms": .number(keyMilliseconds),
             "visible_ms": visible.map { .number($0) } ?? .null, "confirmed_ms": confirmed.map { .number($0) } ?? .null,
             "committed_ms": committed.map { .number($0) } ?? .null, "key_changes": .number(Double(spans.count(where: { $0.name.hasPrefix("key.") }))), "spans_full": .bool(spans.count >= BenchSpans.capacity),
-            "page_ms": page.map { .number($0) } ?? .null, "ready_ms": ready.map { .number($0) } ?? .null, "shown_ms": shown.map { .number($0) } ?? .null, "chrome_ms": chrome.map { .number($0) } ?? .null, "omnibar": omnibar.report(editing: Probe(controller).browser?.chrome?.addressBar.editsAsFirstResponder, text: Probe(controller).browser?.chrome?.addressBar.displayedText), "github": .array(githubShown.withLock { $0 }.map(JSON.string)), "diff": diffShown.withLock { $0 } ?? .null,
+            "page_ms": page.map { .number($0) } ?? .null, "ready_ms": ready.map { .number($0) } ?? .null, "shown_ms": shown.map { .number($0) } ?? .null, "chrome_ms": chrome.map { .number($0) } ?? .null, "pane_ms": paneOnScreen.map { .number($0) } ?? .null, "content_ms": paneContent.map { .number($0) } ?? .null, "omnibar": omnibar.report(editing: Probe(controller).browser?.chrome?.addressBar.editsAsFirstResponder, text: Probe(controller).browser?.chrome?.addressBar.displayedText), "github": .array(githubShown.withLock { $0 }.map(JSON.string)), "diff": diffShown.withLock { $0 } ?? .null,
             "engine": .string(Probe(controller).browser.map { $0.tab.engineKind == .cef ? "cef" : "webkit" } ?? "none"), "spare_window": .string(services.cache.cef.spareWindowState), "webkit_spare": .string(webKitSpare.state), "webkit_spare_taken": .bool(services.cache.webKit.spareTab.taken > webKitSpare.taken),
             "frames_to_visible": visible.map { .number(($0 / refresh).rounded(.up)) } ?? .null, "main_thread_spans_ms": .number(BenchSpanSum(spans.map { (name: $0.name, milliseconds: $0.milliseconds) }).mainThread),
             "spans": .array(spans.map { .object(["name": .string($0.name), "at": .number($0.start), "ms": .number($0.milliseconds)]) }),
@@ -183,6 +182,7 @@ enum DebugInstantCreateBench {
             return services.cache.cef.benchMarks.firstPaints[browser.tab.id.rawValue] != nil
         }
         @MainActor static func newTabShown(_ c: WindowController) -> Bool { guard c.root.paintHold.kept == nil, let pane = c.content?.focusedPane, pane.view.paintHold.kept == nil, pane.view.window != nil, !pane.view.isHiddenOrHasHiddenAncestor, case .agent(let view) = pane.currentContent else { return false }; return view.debugPageOnScreen || pane.view.launchImageView != nil } // the focused pane shows its page's own pixels (``AgentPaneView/debugPageOnScreen``) or its picture; neither the window nor the pane keeps what showed before
+        @MainActor static func newPaneShows(_ c: WindowController, content: Bool) -> Bool { guard let pane = c.content?.focusedPane, let layout = c.content?.layoutView, pane.presence == .visible, !pane.view.isHiddenOrHasHiddenAncestor, layout.shownWidth(of: pane.layoutPaneID) >= 1 else { return false }; guard content else { return true }; if case .terminal(let entry) = pane.currentContent { return pane.view.hostsContent && entry.session.showsContent }; return false } // the focused (new) pane's pixels on screen: its host shown, at least 1 pt of its last frame inside the screen (`LayoutRootView.shownWidth`); with `content`, showing its terminal's own picture
         @MainActor func newTabReady(_ services: AppServices) -> Bool { tab.map { selected == $0 && (LocalPageTab.page(of: $0) == .nativeNewTab || services.agentTabs.existingView($0)?.isShownReady == true) } ?? false }
 
         func changed(_ command: Command, _ now: Probe) -> Bool {
@@ -190,7 +190,7 @@ enum DebugInstantCreateBench {
             case .newWorkspace: now.workspace != nil && now.workspace != workspace
             case .newTab, .newTerminal, .diffRight: now.pane == pane && now.tab != nil && now.tab != tab
             case .newBrowser: now.pane == pane && now.tab != nil && now.tab != tab && now.tab == now.selected
-            case .splitRight, .splitDown: now.workspace == workspace && now.pane != pane && now.paneCount > paneCount
+            case .splitRight, .splitDown, .newColumn, .newRow: now.workspace == workspace && now.pane != pane && now.paneCount > paneCount
             case .linkRight, .githubRight, .splitBrowser, .dockRespawn, .headerTerminal: now.workspace == workspace && now.paneCount > paneCount
             case .newTabURL: now.workspace == workspace && (now.paneCount > paneCount || (now.pane == pane && now.browser != nil && now.tab != tab))
             }
@@ -200,7 +200,7 @@ enum DebugInstantCreateBench {
             let realTab = tab.map { !$0.hasPrefix(ProvisionalTab.idPrefix) } ?? false
             switch command {
             case .newWorkspace, .newTab, .newTerminal, .newBrowser, .diffRight, .newTabURL: return realTab
-            case .splitRight, .splitDown, .linkRight, .githubRight, .splitBrowser, .dockRespawn, .headerTerminal: return realTab && (paneHandle ?? .max) < (1 << 62)
+            case .splitRight, .splitDown, .newColumn, .newRow, .linkRight, .githubRight, .splitBrowser, .dockRespawn, .headerTerminal: return realTab && (paneHandle ?? .max) < (1 << 62)
             }
         }
     }

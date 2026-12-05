@@ -259,8 +259,8 @@ extension PaneController {
            let browser = (workspace.recentPanes.compactMap { workspace.panes[$0] } + beside.compactMap { workspace.pane(for: $0.handle) }).first(where: { pane in
                guard case .browser? = pane.currentContent else { return false }
                return beside.contains { $0.handle == pane.pane.handle } }), let window = services.windowController(showing: browser) {
-            window.focus.send(.focusPane(browser.paneKey, source: .intent))
-            window.focus.send(.focusTarget(.addressBar, source: .intent))
+            window.focus.send(.focusPane(browser.paneKey, source: window.focus.intent))
+            window.focus.send(.focusTarget(.addressBar, source: window.focus.intent))
             return
         }
         // An agent chat: its composer takes the keyboard, not a new New Tab page beside it.

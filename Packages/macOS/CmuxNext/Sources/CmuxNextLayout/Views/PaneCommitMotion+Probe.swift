@@ -11,6 +11,12 @@ extension PaneCommitMotion {
         return kinds.isEmpty ? "each rides: true" : "each rides: false, the top view that does not ride: \(kinds.sorted().joined(separator: ", "))"
     }
 
+    /// For a probe's note of a pane that comes: whether its content area shows a view at the commit. A key's new pane
+    /// has none yet (its surface comes on a later frame) and rides on its terminal's ground.
+    static func arrivalNote(of host: PaneHostView) -> String {
+        host.content.paneCommitMotionTop == nil ? " comes with no content" : " comes"
+    }
+
     /// A rect for a probe's note: its origin and size, in whole points.
     static func rectNote(_ rect: CGRect) -> String {
         "\(Int(rect.minX.rounded())) \(Int(rect.minY.rounded())) \(Int(rect.width.rounded())) \(Int(rect.height.rounded()))"

@@ -100,10 +100,10 @@ enum DebugAgentPaneClick {
             }
         } else {
             DebugNativeInput.runPaneMonitors(down, in: window, services: services) // the local monitor sees mouse downs only
-            // As AppKit's click does, inside an input event: the clicked web view takes the keyboard (AgentPaneView.refusesSelfFocus).
+            // As AppKit's click does, inside an input event and its dispatch record (the focus source is the mouse): the clicked web view takes the keyboard (AgentPaneView.refusesSelfFocus).
             let app = NSApp as? CmuxApplication, outer = app?.isHandlingSendEvent() ?? false; app?.setHandlingSendEvent(true)
-            if hit?.isDescendant(of: webView) == true { window.makeFirstResponder(webView) }
-            SyntheticInput.click(webView, down: down, up: up); app?.setHandlingSendEvent(outer)
+            services.inputDispatch.dispatching(down) { if hit?.isDescendant(of: webView) == true { window.makeFirstResponder(webView) }; SyntheticInput.click(webView, down: down, up: up) }
+            app?.setHandlingSendEvent(outer)
             delivered = "view"
         }
         let page = (try? await view.callPageScript(report)) as? String

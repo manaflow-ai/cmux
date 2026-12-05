@@ -641,8 +641,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
     }
 
     /// Focuses this pane's content (the focus coordinator writes focus) and scrolls its column the least into view: the strip follows only a focus change, so a page shown in the already focused pane stayed off screen (goal screen-share-interaction-paths).
-    func focusContent(source: FocusEvent.Source = .intent) {
-        workspace?.focus.send(.focusPane(paneKey, source: source))
+    func focusContent(source: FocusEvent.Source? = nil) {
+        workspace.map { $0.focus.send(.focusPane(paneKey, source: source ?? $0.focus.intent)) }
         workspace?.layoutModel.revealColumn(containing: layoutPaneID)
     }
 

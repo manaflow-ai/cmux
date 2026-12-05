@@ -65,15 +65,11 @@ extension WorkspaceContentController {
                 ?? (tabs.isEmpty ? nil : tabs[min(max(model.defaultTabIndex, 0), tabs.count - 1)].id)
             panes.append(FocusTopology.Pane(id: id.rawValue, tabs: tabs, selected: selected))
         }
-        let screens = layoutModel.screens.map { screen -> [FocusTopology.Column] in
-            switch screen.layout {
-            case .splits(let root): [FocusTopology.Column(id: screen.id.rawValue, panes: root.panes.map(\.rawValue))]
-            case .columns:
-                screen.layout.visualColumns.map { FocusTopology.Column(id: $0.id.rawValue, panes: $0.root.panes.map(\.rawValue)) }
-            }
-        }
-        return FocusTopology(workspace: workspace.id, panes: panes, screens: screens)
+        return FocusTopology(workspace: workspace.id, panes: panes, screens: layoutModel.screens.map { $0.closeColumns.map { FocusTopology.Column(id: $0.id, panes: $0.panes, siblings: $0.siblings) } })
     }
+
+    /// Each shown column's close siblings by column id, from the layout as it shows now (a pending close's pane taken out).
+    var shownCloseSiblings: [String: [String: String]] { Dictionary(layoutModel.screens.flatMap(\.closeColumns).map { ($0.id, $0.siblings) }) { first, _ in first } }
 
     /// The shown workspace's focus history, newest first (focus.md 4a).
     var recentPanes: [LayoutPaneID] {
@@ -96,7 +92,7 @@ extension WorkspaceContentController {
         // topology yet, so waiting for its effect would let a later topology
         // echo restore the previously shown screen.
         layoutModel.focus(pane, notify: false)
-        focus.send(.focusPane(pane.rawValue, source: .intent))
+        focus.send(.focusPane(pane.rawValue, source: focus.intent))
     }
 
     /// Starts a user intent whose result lands later.

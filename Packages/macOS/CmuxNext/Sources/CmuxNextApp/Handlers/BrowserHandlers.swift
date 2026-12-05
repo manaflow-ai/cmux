@@ -36,12 +36,12 @@ enum BrowserHandlers {
             guard let pane = context.scope(invocation).pane, let window = context.services.windowController(showing: pane) else {
                 throw ActionFailure(message: MiscHandlerStrings.noBrowser)
             }
-            if window.focus.state.pane != pane.paneKey { window.focus.send(.focusPane(pane.paneKey, source: .intent)) }
+            if window.focus.state.pane != pane.paneKey { window.focus.send(.focusPane(pane.paneKey, source: window.focus.intent)) }
             let tab = window.focus.state.focusModeTab(for: entry.key)
             window.focus.send(.toggleBrowserFocusMode(tab: tab))
             // Entering puts the keyboard in the page (classic cmux parity): from the
             // address bar or find bar, focus mode would wait for a click otherwise.
-            if let tab = tab ?? window.focus.state.resolved.tab, window.focus.state.browserFocusMode.contains(tab) { window.focus.send(.focusTarget(.content, source: .intent)) }
+            if let tab = tab ?? window.focus.state.resolved.tab, window.focus.state.browserFocusMode.contains(tab) { window.focus.send(.focusTarget(.content, source: window.focus.intent)) }
         })
         // Any focused web view (WebInspectorTarget): disabled with the reason while none is.
         registry.bind("toggleBrowserDeveloperTools", unavailable: { DevToolsHandlers.noTargetReason(context) }, run: { invocation in

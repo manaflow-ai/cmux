@@ -201,7 +201,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         case .close:
             services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: key)))
         case .activate:
-            services.paneController(for: pane)?.select(StripTabID(key), source: .intent)
+            services.paneController(for: pane)?.select(StripTabID(key))
         case .contextMenu(let request):
             let leading = hitItems(for: request.target, tab: key)
             // WebKit shows its own menu: the rows go into it.
@@ -503,7 +503,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         }), let page = services.cache.existingBrowser(match.id)?.tab else { return false }
         if rule.navigates(match) { page.load(url) }
         guard let controller = services.paneController(for: pane) else { return true }
-        controller.select(StripTabID(match.id), source: .intent)
+        controller.select(StripTabID(match.id))
         controller.focusContent()
         return true
     }

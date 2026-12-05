@@ -16,7 +16,7 @@ extension WorkspaceContentController {
             // Mouse-down in a pane or layout keyboard navigation. A press in a workspace shown beside the focused one
             // (`sidebar.multiView`) focuses it first: a parked content's pane is not in the window's topology.
             if isParked, state.isOnScreenBeside(workspace.id) { services.windows.show(workspaceID: workspace.id, in: state) }
-            focus.send(.focusPane(pane.rawValue, source: .intent))
+            focus.send(.focusPane(pane.rawValue, source: focus.intent))
         case .setSplitRatio, .setColumnWidth, .setLayoutSizes:
             // A gesture's ended sizes. One value goes as its own command; more go as one commit on a daemon with
             // `layout-sizes-batch-v1`, else as each value's own command, in order (`LayoutSizeCommands`).

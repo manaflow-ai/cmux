@@ -77,8 +77,8 @@ extension AppActions {
                 // Chromium `OmniboxViewViews::SetFocus(is_user_initiated=true)`: Cmd-L in a focused omnibar shows the full URL and
                 // selects all again. The responder stays; focusing the pane first would hand focus to the page and back.
                 if bar?.isEditing != true {
-                    window.focus.send(.focusPane(pane.paneKey, source: .intent))
-                    window.focus.send(.focusTarget(.addressBar, source: .intent))
+                    window.focus.send(.focusPane(pane.paneKey, source: window.focus.intent))
+                    window.focus.send(.focusTarget(.addressBar, source: window.focus.intent))
                 } else if !search { bar?.focus() }
                 if search { bar?.beginSearch() }
             })

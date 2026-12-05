@@ -397,14 +397,14 @@ import Testing
 
     // MARK: Rows
 
-    private static func row(_ id: UInt64, _ height: Int, _ layout: LayoutNode) -> RowSnapshot {
+    static func row(_ id: UInt64, _ height: Int, _ layout: LayoutNode) -> RowSnapshot {
         RowSnapshot(id: DaemonRowID(rawValue: id), height: height, layout: layout)
     }
 
     /// A column of `rows` as cmux-tui sends it (`LayoutColumn::normalize_rows`, `fold`): the compat
     /// chain folds rows 2..n into Down splits whose ids are the row ids and whose ratios are the
     /// heights above over the heights through, in f32; one row is a plain column with that row's tree.
-    private static func column(_ id: UInt64, width: Double, rows: [RowSnapshot]) -> ColumnSnapshot {
+    static func column(_ id: UInt64, width: Double, rows: [RowSnapshot]) -> ColumnSnapshot {
         guard rows.count > 1 else { return ColumnSnapshot(id: DaemonColumnID(rawValue: id), width: width, layout: rows[0].layout) }
         var layout = rows[0].layout
         var before = Float(rows[0].height)

@@ -53,11 +53,11 @@ extension AppServices {
         let screen = screen ?? pane.flatMap { daemon(for: $0).store.location(of: $0)?.screen }
         if let screen, let content = window.content, content.workspace === workspace { ScreenCommands.select(LayoutScreenID(screen.id), in: content) }
         guard let pane else { return }
-        guard let tab else { return window.focus.send(.focusPane(pane.id, workspace: workspace.id, source: .intent)) }
+        guard let tab else { return window.focus.send(.focusPane(pane.id, workspace: workspace.id, source: window.focus.intent)) }
         let mounted = window.content?.pane(for: pane.handle).flatMap { $0.pane === pane ? $0 : nil } ?? paneController(for: pane), id = StripTabID(tab)
         if let mounted, mounted.stripModel.selectedID != id { DebugTabSwitch.began(mounted) }
         window.state.selection.jump(to: tab, in: pane.id, byPerson: ActionRunScope.isPersonsAction())
-        window.focus.send(.selectTab(pane: pane.id, tab: tab, workspace: workspace.id, source: .intent))
+        window.focus.send(.selectTab(pane: pane.id, tab: tab, workspace: workspace.id, source: window.focus.intent))
         mounted?.select(id)
     }
 

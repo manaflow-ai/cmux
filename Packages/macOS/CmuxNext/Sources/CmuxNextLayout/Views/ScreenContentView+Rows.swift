@@ -37,6 +37,13 @@ extension ScreenContentView {
     func syncRows(focused: PaneID?, source: ColumnFocusSource, animated: Bool, glides: Bool, reveals: Bool) -> Bool {
         var needsFrames = false
         let scrolling = baseGeometry.rowStacks.filter { $0.value.scrolls }
+        // A column that changed id in place with the same panes (the daemon's echo of a New Row's stand-in column on a
+        // screen of splits) keeps its camera.
+        for id in scrolling.keys where rowScrolls[id] == nil {
+            guard let panes = layout.columns.first(where: { $0.id == id }).map({ Set($0.trees.flatMap(\.panes)) }),
+                  let old = rowScrolls.first(where: { scrolling[$0.key] == nil && $0.value.panes == panes })?.key else { continue }
+            rowScrolls[id] = rowScrolls.removeValue(forKey: old)
+        }
         for id in rowScrolls.keys where scrolling[id] == nil {
             if animated, glides { carryRowOffset(of: id) }
             rowScrolls[id] = nil
