@@ -249,8 +249,8 @@ struct Left {
 }
 
 /// The folder the daemon keeps every prompt's images in, by their hash, however many chats name
-/// them (`hub/prompt_images.rs`). A deleted chat's images stay there; collecting the ones no chat
-/// names is its own change (they are shared by forks and copies), so they are counted apart.
+/// them (`hub/prompt_images.rs`). A deleted chat's images stay there until the hourly sweep deletes
+/// the ones no chat names, past a 7-day grace (`hub/image_sweep.rs`), so they are counted apart.
 const IMAGES: &str = "attachments/";
 
 fn leftovers(root: &Path, baseline: &BTreeMap<PathBuf, u64>, ids: &[(String, usize)]) -> Left {

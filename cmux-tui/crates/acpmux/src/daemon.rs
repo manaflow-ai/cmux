@@ -1032,6 +1032,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     hub.start_harness_checks();
     // Uploads past their age cap (`hub/file_uploads.rs`).
     hub.start_upload_sweep();
+    // Kept prompt images no chat names, past their grace or over the cap (`hub/image_sweep.rs`).
+    hub.start_image_sweep();
     // Each session's disk use against its budget (`hub/session_budget_watch.rs`); off with
     // ACPMUX_SESSION_DISK_WATCH=0.
     hub.start_session_budget_watch();

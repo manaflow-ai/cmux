@@ -24,6 +24,19 @@ fn dir() -> PathBuf {
     crate::config::home().join("attachments")
 }
 
+/// The folder the kept images live in (`image_sweep.rs` bounds it).
+pub(super) fn kept_dir() -> PathBuf {
+    dir()
+}
+
+/// Marks image `path` used now, so the sweep's grace (`image_sweep.rs`) counts from this prompt: an
+/// image already kept that a new prompt names again is as fresh as one just written. Best effort:
+/// a failure leaves the older time, and the sweep still keeps what a chat's log names.
+fn touch(path: &std::path::Path) {
+    let now = std::time::SystemTime::now();
+    let _ = std::fs::File::open(path).and_then(|file| file.set_modified(now));
+}
+
 /// The records that name a prompt's images.
 pub(super) const NAMING_KINDS: [&str; 3] = ["user_message", "queued", "queue_updated"];
 
@@ -327,7 +340,9 @@ fn keep_indexed(blocks: &[Value]) -> Vec<(usize, Value)> {
         .filter_map(|(index, (bytes, named))| {
             let id = named["id"].as_str()?;
             let path = dir().join(id);
-            if !path.is_file() {
+            if path.is_file() {
+                touch(&path);
+            } else {
                 let written = crate::config::refuse_lost_home(&path)
                     .map_err(std::io::Error::other)
                     // Through the folder this daemon holds (`home_fs`): a home replaced after

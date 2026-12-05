@@ -248,6 +248,14 @@ impl Config {
         }
     }
 
+    /// `imagesMaxMb` in bytes, or its 5 GiB default; None when it is 0 (no cap).
+    pub fn images_cap(&self) -> Option<u64> {
+        match self.images_max_mb.unwrap_or(5 * 1024) {
+            0 => None,
+            mb => Some(mb.saturating_mul(1024 * 1024)),
+        }
+    }
+
     /// `silentTurnMs`, or its 90 s default; None when it is 0 (off).
     pub fn silent_turn(&self) -> Option<std::time::Duration> {
         match self.silent_turn_ms.unwrap_or(90_000) {

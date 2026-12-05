@@ -353,6 +353,8 @@ pub(crate) mod prompt_admission;
 mod prompt_attribution;
 mod prompt_coach;
 pub(crate) mod prompt_images;
+// The kept prompt images' bound: unreferenced ones go after a grace, and over the cap.
+pub(crate) mod image_sweep;
 mod prompt_ledger;
 mod prompt_line;
 #[cfg(test)]

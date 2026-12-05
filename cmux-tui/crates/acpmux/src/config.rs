@@ -1699,6 +1699,11 @@ pub struct Config {
     /// older than this many days (`hub/file_uploads.rs`). Default 30; 0 keeps them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uploads_max_age_days: Option<u64>,
+    /// `imagesMaxMb`: the most the folder of kept prompt images (`attachments/`) may hold. Over
+    /// it, the daemon deletes images no chat names, oldest first; an image a chat names is never
+    /// deleted (`hub/image_sweep.rs`). Default 5120; 0 sets no cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images_max_mb: Option<u64>,
     /// `agentStartTimeoutMs`: the longest one agent start (spawn or adopt,
     /// `initialize`, session load or new, config replay) may take. Past it
     /// the request fails with a `deadline_exceeded` error and the agent is
