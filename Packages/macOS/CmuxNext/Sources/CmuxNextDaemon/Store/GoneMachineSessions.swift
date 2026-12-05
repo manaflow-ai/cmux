@@ -9,14 +9,14 @@ import os
 @MainActor
 public final class GoneMachineSessions {
     /// The home session's records (`list-personal`).
-    private let records: @MainActor () -> [SessionRecord]
+    private let records: () -> [SessionRecord]
     /// `forget-session` with force on the home session.
-    private let forget: @MainActor (String) async throws -> Void
+    private let forget: (String) async throws -> Void
     private var forgetting: Set<String> = []
     private var swept = false
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "gone-machine-sessions")
 
-    public init(records: @escaping @MainActor () -> [SessionRecord], forget: @escaping @MainActor (String) async throws -> Void) {
+    public init(records: @escaping () -> [SessionRecord], forget: @escaping (String) async throws -> Void) {
         self.records = records
         self.forget = forget
     }
