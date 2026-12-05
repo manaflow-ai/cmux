@@ -55,8 +55,11 @@ public final class BrowserPopupWindows {
     public func pages(openedBy key: String) -> [any BrowserTab] { entries.values.filter { $0.openerKey == key }.map(\.window.page) }
 
     /// What the popup pages tab `key` opened ask now, read inside Observation tracking (a popup opening or closing,
-    /// a page's prompt): the agent that drives tab `key` is told of them, a popup being no tab it can drive.
-    public func prompts(openedBy key: String) -> [BrowserPrompt] { pages(openedBy: key).flatMap(\.pendingPrompts) }
+    /// a page's prompt): the agent that drives tab `key` is told of them, a popup being no tab it can drive. An
+    /// extension's own window is left out: the extension made it, not the tab's page, so its questions stay the person's.
+    public func prompts(openedBy key: String) -> [BrowserPrompt] {
+        pages(openedBy: key).filter { !$0.isExtensionWindow }.flatMap(\.pendingPrompts)
+    }
 
     public var windows: [BrowserPopupWindow] { entries.values.map(\.window) }
 
