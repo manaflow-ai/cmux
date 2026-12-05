@@ -163,8 +163,7 @@ impl SearchIndex {
 
     fn prepare(connection: Connection) -> Result<Self, HistoryError> {
         connection.busy_timeout(Duration::from_millis(250))?;
-        connection
-            .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        crate::wal::apply(&connection)?;
         connection.execute_batch(SCHEMA)?;
         Ok(Self { connection })
     }
