@@ -194,16 +194,12 @@ public final class MacSignIns {
         saveStored()
     }
 
+    /// Every store a Mac's pages use is in ``storedMacs``: ``dataStore(for:)`` records the Mac before
+    /// it makes the store, and deleting the app deletes WebKit's data with it. No sweep over
+    /// `WKWebsiteDataStore.allDataStoreIdentifiers`: it reaches stores this code never made (a test
+    /// run's other suites crashed it with a segv while their pages used them).
     private func removeAllData(deleteStores: Bool) async {
         for macID in storedMacs.sorted() { await removeData(for: macID, deleteStore: deleteStores) }
-        guard deleteStores else { return }
-        // Stores whose Mac this iPhone no longer lists (a reinstall keeps WebKit's data): only Macs'
-        // pages make identified stores in this app.
-        for identifier in await WKWebsiteDataStore.allDataStoreIdentifiers {
-            let store = WKWebsiteDataStore(forIdentifier: identifier)
-            await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-            try? await WKWebsiteDataStore.remove(forIdentifier: identifier)
-        }
     }
     #else
     public func removeData(for macID: String) async {}

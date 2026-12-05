@@ -86,21 +86,24 @@ struct BrowserSettingsPage: View {
                 Section {
                     Button("Remove All Sign-ins from Macs") { confirmsRemoveAll = true }
                         .accessibilityIdentifier("settings.browser.signIns.removeAll")
+                        // On the button: from iOS 26 the dialog is a popover that points at what opened it.
+                        .confirmationDialog("Remove sign-ins from all your Macs on this iPhone?", isPresented: $confirmsRemoveAll,
+                                            titleVisibility: .visible) {
+                            Button("Remove All Sign-ins", role: .destructive) {
+                                Task {
+                                    await signIns.removeAllData()
+                                    theme.haptics.success()
+                                }
+                            }
+                            .accessibilityIdentifier("settings.browser.signIns.removeAll.confirm")
+                            Button("Cancel", role: .cancel) {}
+                        }
                 } footer: {
                     Text("Removes the cookies and site data that pages from your Macs keep on this iPhone. Your Macs keep their own.")
                 }
             }
         }
         .settingsPage("Browser")
-        .confirmationDialog("Remove sign-ins from all your Macs on this iPhone?", isPresented: $confirmsRemoveAll, titleVisibility: .visible) {
-            Button("Remove All Sign-ins", role: .destructive) {
-                Task {
-                    await signIns.removeAllData()
-                    theme.haptics.success()
-                }
-            }
-            .accessibilityIdentifier("settings.browser.signIns.removeAll.confirm")
-        }
     }
 
     /// Sign-ins from Macs: one row per Mac, its choice as the value.
@@ -215,20 +218,21 @@ struct BrowserSignInsMacPage: View {
                 Button("Remove Sign-ins") { confirmsRemove = true }
                     .disabled(!signIns.storedMacs.contains(macID))
                     .accessibilityIdentifier("settings.browser.signIns.remove")
+                    .confirmationDialog("Remove sign-ins from \(name) on this iPhone?", isPresented: $confirmsRemove, titleVisibility: .visible) {
+                        Button("Remove Sign-ins", role: .destructive) {
+                            Task {
+                                await signIns.removeData(for: macID)
+                                theme.haptics.success()
+                            }
+                        }
+                        .accessibilityIdentifier("settings.browser.signIns.remove.confirm")
+                        Button("Cancel", role: .cancel) {}
+                    }
             } footer: {
                 Text("Removes the cookies and site data that pages from \(name) keep on this iPhone, including sign-ins it brought over.")
             }
         }
         .settingsPage("\(name)")
-        .confirmationDialog("Remove sign-ins from \(name) on this iPhone?", isPresented: $confirmsRemove, titleVisibility: .visible) {
-            Button("Remove Sign-ins", role: .destructive) {
-                Task {
-                    await signIns.removeData(for: macID)
-                    theme.haptics.success()
-                }
-            }
-            .accessibilityIdentifier("settings.browser.signIns.remove.confirm")
-        }
     }
 }
 
