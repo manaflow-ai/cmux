@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
 import { cloudStartOpened } from "./cloudStartOpened";
-import { cloudStartBegun, cloudStartWayOn, type CloudStartProgress } from "./cloudStartProgress";
+import { cloudStartBegun, cloudStartEnded, cloudStartWayOn, type CloudStartProgress } from "./cloudStartProgress";
 import {
   cloudV2LocalHarness,
   cloudV2RefusalCarded,
   cloudV2RefusedCard,
   cloudV2RefusedConnected,
   cloudV2RefusedKey,
+  cloudV2SetupAwaited,
+  cloudV2SetupConnected,
   cloudV2StartRefused,
   cloudV2TurnRefusal,
 } from "./cloudV2StartRefused";
@@ -162,4 +164,23 @@ test("once a model is connected the late card is a plain Retry, and still draws 
   // A card of a start refused at the gates is left alone.
   const gates = cloudV2StartRefused(opened(), { refusal: SETUP });
   expect(cloudV2RefusedConnected(gates)).toBe(gates);
+});
+
+test("a Set up Cloud card over a v2 chat becomes Retry once its model is connected elsewhere", () => {
+  const begun = cloudStartBegun("start-1", "say hi", "/tmp/proj");
+  const card = cloudStartEnded(begun, "start-1", {
+    ok: false,
+    code: "cloud_setup_required",
+    details: { family: "claude" },
+  });
+  expect(cloudV2SetupAwaited(card, { harness: "cloud-v2" })).toBe("claude");
+  expect(cloudV2SetupAwaited(card, { harness: "claude" })).toBeUndefined();
+  const retry = cloudV2SetupConnected(card, "chat-1");
+  expect(retry?.key).toBe(cloudV2RefusedKey("chat-1"));
+  expect(retry?.task).toBe("say hi");
+  expect(retry?.code).toBe("cloud_start_failed");
+  expect(cloudStartWayOn(retry!)).toEqual(["retry", "run-here"]);
+  expect(retry?.cloudSetup).toBeUndefined();
+  expect(cloudV2SetupAwaited(retry, { harness: "cloud-v2" })).toBeUndefined();
+  expect(cloudV2RefusedCard(retry)).toBe(true);
 });

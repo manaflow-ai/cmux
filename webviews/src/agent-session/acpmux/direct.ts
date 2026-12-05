@@ -17167,6 +17167,11 @@ export class AcpmuxDirectClient {
   /// Asks Cloud v2's bridge with no chat on screen (cloudV2GitHub.ts: the repository picker): a session of
   /// `harness` nobody sees, the one option, the bridge's whole answer, and the session ended. The ticket is taken
   /// first: the session's start would spend the press it rides on.
+  /// The daemon's model connections (`_acpmux/connections`), as the bridge reads them for a Cloud v2 start's model
+  /// login: the Set up Cloud card's watch (cloudV2SetupWatch.ts). A read: needs no gesture.
+  cloudConnections(): Promise<unknown> {
+    return this.request("_acpmux/connections", {});
+  }
   /// `keepMs`: the session outlives the answer by that long. The bridge answers `cloud_prewarm` at once and asks
   /// the backend afterwards; a session ended with the answer took the bridge's process with it before it had asked.
   async cloudV2Ask(harness: string, configId: string, value: string, keepMs = 0): Promise<unknown> {

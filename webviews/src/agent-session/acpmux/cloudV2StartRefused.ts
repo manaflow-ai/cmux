@@ -94,3 +94,24 @@ export function cloudV2RefusedConnected(start: CloudStartProgress | undefined): 
   const begun = cloudStartBegun(start.key, start.task, undefined);
   return cloudStartEnded(begun, start.key, { ok: false, code: "cloud_start_failed", details: { retryable: true } });
 }
+
+/// A Set up Cloud card over a Cloud v2 chat whose model got connected without the card's own Connect click (in
+/// Settings, with the CLI): the wait is over. The refused chat's machine is gone, so whichever card it was becomes
+/// the late card's Retry (`cloudV2RefusedConnected`): a new Cloud chat with the prompt, on the person's click.
+export function cloudV2SetupConnected(
+  start: CloudStartProgress | undefined,
+  sessionId: string | null | undefined,
+): CloudStartProgress | undefined {
+  if (start?.state !== "failed" || !start.cloudSetup) return start;
+  return cloudV2RefusedConnected(cloudV2RefusedCard(start) ? start : { ...start, key: cloudV2RefusedKey(sessionId) });
+}
+
+/// The family whose connection the Set up Cloud card over the shown Cloud v2 chat waits for, or undefined: no such
+/// card, or the chat shown is not a v2 chat (the first Cloud's card has the host's own wait).
+export function cloudV2SetupAwaited(
+  start: CloudStartProgress | undefined,
+  summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
+): string | undefined {
+  if (start?.state !== "failed" || !start.cloudSetup || !isCloudV2Chat(summary)) return undefined;
+  return start.cloudSetup.family;
+}

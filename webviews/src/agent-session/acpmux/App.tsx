@@ -142,6 +142,7 @@ import { hatPillPlace } from "./hatPillPlace.experiment";
 import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
 import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
+import { watchCloudV2Setup } from "./cloudV2SetupWatch";
 import { CLOUD_V2_PREWARM_KEEP_MS, CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
 import { cloneFolderPickKept, githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
@@ -619,6 +620,8 @@ import {
   cloudV2RefusalCarded,
   cloudV2RefusedCard,
   cloudV2RefusedConnected,
+  cloudV2SetupAwaited,
+  cloudV2SetupConnected,
   cloudV2RefusedKey,
   cloudV2StartRefused,
   cloudV2TurnRefusal,
@@ -5466,6 +5469,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setUpCloudNow.current = setUpCloud;
     cancelCloudSignInNow.current = cancelCloudSignIn;
   });
+  // The card over a refused Cloud v2 chat watches the daemon's connections itself (cloudV2SetupWatch.ts): one
+  // added in Settings or with the CLI turns it into Retry, whether or not its Connect was clicked.
+  const cloudV2SetupFamily = cloudV2SetupAwaited(cloudStart, snapshot.summary);
+  const cloudV2SetupKey = cloudV2SetupFamily ? cloudStart?.key : undefined;
+  useEffect(() => {
+    if (!cloudV2SetupFamily || !cloudV2SetupKey) return;
+    return watchCloudV2Setup(cloudV2SetupFamily, {
+      read: () => directClient.current?.cloudConnections() ?? Promise.reject(new Error("")), // l10n-allow: never shown.
+      connected: () =>
+        setCloudStart((current) =>
+          current?.key === cloudV2SetupKey ? cloudV2SetupConnected(current, snapshotRef.current?.sessionId) : current,
+        ),
+    });
+  }, [cloudV2SetupFamily, cloudV2SetupKey]);
   const cloudSetupNeed = heldCloudSetup(cloudStart);
   const cloudSetupWaiting = cloudStart?.signingIn === true;
   const cloudPickerMachine = useCallback(
