@@ -1,7 +1,7 @@
 import CmuxNextSettings
 import Testing
 
-/// Settings has a Chief page (Leo 2026-10-20: "only having it as a popover is kind of crappy;
+/// Settings has a Chief page (Leo 2026-10-20: "only having it as a popover is kind of poor;
 /// there's a lot of settings you may or may not want for the chief"). It holds every Chief
 /// setting: the Chiefs list (each Chief's name, picture and backend), Chief Chat and Chief Pet.
 /// Before, they sat at the bottom of Agents, and the sidebar had no Chief entry.
