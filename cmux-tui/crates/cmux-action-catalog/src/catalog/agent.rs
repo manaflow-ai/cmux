@@ -295,7 +295,8 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "list.bullet.rectangle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "inspect", 0).folder("tools")], ..SurfacePlan::DEFAULT },
+        // Its own row: Tools ▸ held it and Point at Element…, which is in no right-click menu now.
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "inspect", 0)], ..SurfacePlan::DEFAULT },
         targets: &["pane"],
         cli_name: "agent toggle-acp-inspector",
         ..Action::DEFAULT
@@ -322,15 +323,10 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "scope",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[
-            Placement::at("agentChat", "inspect", 1).folder("tools").label(Text::raw("Point at Element…")),
-            // Native UI too (ask-5077a4ec48): the picker starts on the right-clicked tab, pane or sidebar row and
-            // costs nothing until then (UIInspectorController: no monitor, observer or hit-test outside a pick).
-            Placement::at("tab", "inspect", 510).label(Text::raw("Point at Element…")),
-            Placement::at("pane", "inspect", 511).label(Text::raw("Point at Element…")),
-            Placement::at("workspaceRow", "inspect", 410).label(Text::raw("Point at Element…")),
-            Placement::at("sidebarItem", "view", 130).label(Text::raw("Point at Element…")),
-        ], ..SurfacePlan::DEFAULT },
+        // In no right-click menu (Lawrence, 2026-12-03: "get rid of right click point at element"): the
+        // command palette, its key and the CLI start the picker. It was in the chat menu's Tools ▸ and
+        // on native tabs, panes, workspace rows and sidebar items (#24707, #39924, #49352).
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("minimalMenu"), ..SurfacePlan::DEFAULT },
         cli_name: "agent toggle-ui-pointer",
         ..Action::DEFAULT
     },
