@@ -66,7 +66,7 @@ final class ReviewDemoUITests: XCTestCase {
             let tabs = app.buttons["Tabs"].firstMatch
             XCTAssertTrue(tabs.waitForExistence(timeout: 10), "the workspace's Tabs button\n\(app.debugDescription)")
             tabs.tap()
-            let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'cmux' AND label ENDSWITH ', tab'")).firstMatch
+            let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'WebKit' AND label ENDSWITH ', tab'")).firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 10), "the browser tab's card\n\(app.debugDescription)")
             attach(app, "\(look)-04-tabs")
             card.tap()

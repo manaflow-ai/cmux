@@ -459,8 +459,7 @@ public final class LiveCoordinator {
         let hooks = StartOnSendAgentSource.Hooks(
             start: { [weak self, weak owner] homeConfirmed in
                 guard let owner, self?.sessions[owner.macID] === owner else { return .offline }
-                return try await owner.creation.startAppTab(tabID: tabID, macID: owner.macID,
-                                                            harness: summary.harness.isEmpty ? nil : summary.harness, cwd: summary.cwd,
+                return try await owner.creation.startAppTab(tabID: tabID, macID: owner.macID, cwd: summary.cwd,
                                                             homeConfirmed: homeConfirmed)
             },
             sessionSource: { [weak self, weak owner] session in
@@ -477,8 +476,11 @@ public final class LiveCoordinator {
                 if !owner.creation.canManage(on: owner.macID) { try? await Task.sleep(for: .seconds(1)) }
                 return ready && owner.creation.canManage(on: owner.macID)
             })
-        return StartOnSendAgentSource(summary: summary, macName: macName,
-                                      supported: owner.map { $0.creation.mayStartAppTab(on: $0.macID) } ?? true, hooks: hooks)
+        // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
+        // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).
+        return StartOnSendAgentSource(summary: summary, macName: macName, supported: { [weak owner] in
+            owner.map { $0.creation.mayStartAppTab(on: $0.macID) } ?? true
+        }, hooks: hooks)
     }
 
     /// The Mac's acpmux source for `session`; one that drops a kept copy too old to catch up from

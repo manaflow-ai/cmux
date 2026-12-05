@@ -29,7 +29,7 @@ Review path (no Mac needed):
 The demo account is already paired with a demo Mac named MacBook Pro. No other account has it.
 1. Open the "Workspaces" tab. It lists the MacBook Pro's three workspaces: website, api-server and notes.
 2. Tap website. Its terminal opens and shows recent commands. Type a command in the message box (ls -la, git status, echo hi or htop) and tap send; the terminal answers. q quits htop.
-3. Tap "Tabs" (bottom right), then the cmux docs tab. The page opens in the app. A browser tab is a web browser: its address bar opens any website.
+3. Tap "Tabs" (bottom right), then the WebKit docs tab. The page opens in the app. A browser tab is a web browser: its address bar opens any website.
 ## REVIEW DEMO STEPS: END
 
 What else the app does, for an account whose Mac runs cmux:
