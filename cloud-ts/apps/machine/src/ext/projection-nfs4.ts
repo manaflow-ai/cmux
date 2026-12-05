@@ -216,7 +216,7 @@ class Nfs4 {
     if (!b.subarray(0, 4).equals(this.boot)) throw new NfsError(NFS.STALE);
     const ino = b.readUInt32BE(4) * 0x1_0000_0000 + b.readUInt32BE(8);
     const n = ino === this.tree.root.ino ? this.tree.root : this.nodes.get(ino)?.deref();
-    if (!n) throw new NfsError(NFS.STALE);
+    if (!n || n.gone) throw new NfsError(NFS.STALE);
     return n;
   }
 
@@ -226,6 +226,15 @@ class Nfs4 {
     const n = (await this.tree.children(dir)).get(name) ?? this.tree.fold?.(dir, name);
     if (n) this.tree.known?.(n);
     return n;
+  }
+
+  /**
+   * What the kernel compares to know whether its copy of a file's bytes, or of a directory's names, is old: the
+   * modified time, and the count of changes the tree learned of (an edit that keeps the time, a name in a directory
+   * whose own time this machine has not read again).
+   */
+  private change(w: Writer, n: P9Node) {
+    w.u32(n.mtime).u32((n.mtimeNs + (n.rev ?? 0) * 1_000_003) >>> 0);
   }
 
   /** The attributes asked for that this server has, in the order of their numbers: a bitmap, then their values as one opaque. */
@@ -241,7 +250,7 @@ class Nfs4 {
       if (has(A.type)) w.u32(n.t === "d" ? 2 : n.t === "l" ? 5 : 1);
       if (has(A.fhExpire)) w.u32(0);
       // Changes when the file does on the person's computer (as far as this machine was told).
-      if (has(A.change)) w.u32(n.mtime).u32(n.mtimeNs);
+      if (has(A.change)) this.change(w, n);
       if (has(A.size)) w.u64(n.t === "d" ? 4096 : n.t === "l" ? Buffer.byteLength(n.link ?? "") : n.size);
       if (has(A.linkSupport)) w.u32(0);
       if (has(A.symlinkSupport)) w.u32(1);
@@ -302,6 +311,8 @@ class Nfs4 {
     const countAt = w.o;
     w.u32(0);
     if (minor !== 0) return w.put(statusAt, NFS.MINOR_VERS_MISMATCH);
+    // Asked of the person's computer at most every second or so, and only while the kernel is asking.
+    await this.tree.fresh?.();
     const at: { cur?: P9Node; saved?: P9Node } = {};
     for (let i = 0; i < n; i++) {
       let op = 0;
@@ -339,9 +350,13 @@ class Nfs4 {
       case OP.putrootfh:
         at.cur = this.tree.root;
         return;
-      case OP.putfh:
-        at.cur = this.nodeOf(r.opaque());
+      case OP.putfh: {
+        const n = this.nodeOf(r.opaque());
+        // What changed on the person's computer around it is read first: the answer is about the file as it is now.
+        if (this.tree.current && !(await this.tree.current(n))) throw new NfsError(NFS.STALE);
+        at.cur = n;
         return;
+      }
       case OP.getfh:
         w.opaque(this.handle(this.cur(at)));
         return;
@@ -516,7 +531,9 @@ class Nfs4 {
     }
     w.fixed(this.stateid(o, ++o.seqid));
     // Nothing changed in the directory: the same change before and after, read as one.
-    w.u32(1).u32(dir.mtime).u32(dir.mtimeNs).u32(dir.mtime).u32(dir.mtimeNs);
+    w.u32(1);
+    this.change(w, dir);
+    this.change(w, dir);
     w.u32(4); // locks are POSIX; no confirm asked
     w.u32(0); // no attributes set
     w.u32(0); // nothing delegated

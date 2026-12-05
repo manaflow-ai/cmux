@@ -237,16 +237,23 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
           const id = req.params.id!;
           const p = loadProjected(id);
           if (!p || !isMachine(rc, p.machineId)) return fail(403, "forbidden", "forbidden");
-          const b = (await req.json().catch(() => ({}))) as Partial<ProjectionFetch> & { off?: unknown; len?: unknown };
-          if (!okPath(b.path)) return errno("ENOENT", 400, "bad path");
+          const b = (await req.json().catch(() => ({}))) as { op?: unknown; path?: unknown; off?: unknown; len?: unknown };
+          const path = b.path;
+          if (b.op !== "changes" && !okPath(path)) return errno("ENOENT", 400, "bad path");
           rc.setIdleTimeout?.(Math.ceil(fetchMs / 1000) + 5);
           if (b.op === "list") {
             const forgot = Array.isArray((b as { forgot?: unknown }).forgot) ? ((b as { forgot: unknown[] }).forgot.filter((f) => f === "" || okPath(f)) as string[]).slice(0, PROJECTION_FORGOT_PATHS) : [];
             const walk = (b as { walk?: unknown }).walk;
-            return relay(id, p, { op: "list", path: b.path, ...(forgot.length ? { forgot } : {}), ...(walk === "deep" || walk === "wide" ? { walk } : {}) });
+            const only = (b as { only?: unknown }).only === true;
+            return relay(id, p, { op: "list", path: path as string, ...(forgot.length ? { forgot } : {}), ...(walk === "deep" || walk === "wide" ? { walk } : {}), ...(only ? { only } : {}) });
+          }
+          // What changed on the computer since the machine last asked: the machine reads those directories again.
+          if (b.op === "changes") {
+            const since = (b as { since?: unknown }).since;
+            return relay(id, p, { op: "changes", since: typeof since === "string" && since.length <= 64 ? since : "" });
           }
           if (b.op === "read" && Number.isSafeInteger(b.off) && Number.isSafeInteger(b.len) && (b.off as number) >= 0 && (b.len as number) >= 0)
-            return relay(id, p, { op: "read", path: b.path, off: b.off as number, len: Math.min(b.len as number, PROJECTION_READ_BYTES) });
+            return relay(id, p, { op: "read", path: path as string, off: b.off as number, len: Math.min(b.len as number, PROJECTION_READ_BYTES) });
           return errno("EIO", 400, "bad fetch");
         },
       },

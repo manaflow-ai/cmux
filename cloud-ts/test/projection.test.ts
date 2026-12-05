@@ -200,7 +200,8 @@ test("a small answer is filled with the folders beside the asked one, another sp
   const late = new ProjectionSource(f);
   const order = new ProjectedTree(
     late.projection(),
-    async (ask) => {
+    async (q) => {
+      const ask = q as { path?: string };
       if (ask.path === "") return Response.json({ dirs: { "": (await late.list("", 1)).dirs[""], "src/b/inner": [{ n: "x.ts", t: "f", m: 0o644, s: 2, mt: 1 }] } });
       if (ask.path === "src") return Response.json({ dirs: { src: (await late.list("src", 1)).dirs.src, "src/b": (await late.list("src/b", 1)).dirs["src/b"] } });
       throw new Error(`asked again: ${ask.path}`);
