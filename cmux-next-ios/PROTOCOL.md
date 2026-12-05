@@ -169,8 +169,8 @@ Worker was deployed before its database migration; the message names it), `membe
 | Method + path | Body / result |
 | --- | --- |
 | `POST /v1/devices` | `{deviceId, kind, name, teamId, wgPublicKey?, machineId?, siblingDeviceIds?}` → `{device:{deviceId,ownerUserId,teamId,kind,name,wgPublicKey,machineId?,createdAt,updatedAt,lastSeenAt}}` (upsert; caller must be a team member; a deviceId owned by another user is `403 not_owner`). `machineId` (added 2026-10-21, "Machine id" above; every Mac list, `hello` and `presence` carries it, and omits the key for a Mac that has none) is a Mac's only: 32 lowercase hex digits, else `400`; omitted keeps the stored one. `siblingDeviceIds` (with `machineId`, at most 16 UUIDs) are the device ids of other cmux builds found on the same Mac (their `device-id` files): each that is a Mac of the caller with no machine id yet gets this one, so a deleted build's record is listed as that computer's; another owner's device, a phone or a Mac that reported its own machine id is never changed |
-| `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
-| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?}]}` (`quietMs` added 2026-11-21: "Mac freshness"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
+| `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
+| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
 | `GET /v1/teams/:teamId/prefs` | → `{color, emoji, transparent}` for the caller (per user per team; `transparent` added in 0.12.0, always `false` without an icon) |
 | `PUT /v1/teams/:teamId/prefs` | `{color?: "#RRGGBB", emoji?: string\|null, transparent?: boolean}`. `emoji` is the avatar glyph: `null` = automatic (team initial), `""` = none (color only), otherwise exactly one grapheme (letter, digit, symbol or emoji; not whitespace). `transparent` (0.12.0) draws that grapheme with no background; `true` needs one (`400` otherwise; `false` is always accepted), `color` stays stored as the fallback for clients that predate it, an `emoji` change to `null` or `""` turns it off, and a PUT that sets `color` without `transparent` (any older build) turns it off. Answers the stored `{color, emoji, transparent}` |
 | `POST /v1/teams` | `{name}` (1 to 64 characters, trimmed, no control characters; 3 a minute per user) → `{team:{id,name}}`: creates a Stack team with the caller as creator and first member, using the project's server key (Stack refuses client-side team creation), then grants the caller `team_admin` so the web team settings treat them as its admin. If that grant fails, the team is deleted again and the route answers `502 team_create_failed`. `503 team_creation_unavailable` when the Worker has no server key for the caller's project; `403`/`502 team_create_failed` when Stack refuses. New clients list, create, rename and delete teams through the web team API (`/api/teams`, docs/team-settings-and-invites.md); this route stays for older builds. |
@@ -181,7 +181,7 @@ Worker was deployed before its database migration; the message names it), `membe
 | `PUT /v1/devices/:deviceId/push` | `{token, environment, topic, kinds?}` → `{push:{environment,topic,kinds,updatedAt}}` (0.7.0). Phone only, owner only. `token` is the APNs device token in hex (64 to 200 hex digits), `environment` `sandbox` or `production` (the app's `aps-environment`), `topic` its bundle id, which must be one of the Worker's `APNS_TOPICS`. `kinds` is which events to push (default all): `question`, `permission`, `completed`, `failed`, `chief` |
 | `DELETE /v1/devices/:deviceId/push` | → `{deleted:true}` (0.7.0): stop pushing to this phone (sign-out, notifications turned off) |
 | `POST /v1/devices/:deviceId/notify` | `{eventId, kind, agent?, place?, workspaceId?, tabId?, sessionId?}` → `{configured, sent, failed, dropped, skipped?, coalesced?, failures?}` (0.7.0; `failures` below). `:deviceId` is a Mac the caller owns. Pushes one event to every phone of the same owner that registered a token and wants that `kind`. Content minimization: the Mac sends only a kind, a short agent name (≤ 40 characters) and a short place such as the workspace title (≤ 60); the Worker writes the text itself ("Claude has a question", "Claude needs permission", "Claude finished", "Claude stopped with an error", "Chief replied") with the place as the body, and never forwards agent output, prompts, tool arguments or paths. The payload's `mobile` object carries `{mac, kind, eventId, workspaceId, tabId, sessionId}` so a tap opens that tab. APNs `thread-id` is the `sessionId`, so a phone groups a session's notifications (0.13.0: `<mac>:<sessionId>` and the other fields of "Push notifications" below, which also add the answer's `wants`). The collapse id is `eventId` (≤ 64) for a question or permission; for a finished turn, an error or a Chief reply it is one id per session (`turn-<sessionId>`, hashed when longer than 64), so a newer one replaces the older. The Worker passes at most one turn-ending event per Mac, session and finished-or-error in 15 s, once some phone wants the kind (the user hub's `turnPushAllowed`); the rest answer `{sent: 0, coalesced: true}`. The Mac reports only what a person can act on (`cmux-mobile-host` `notify.rs`): never a Chief's compactor (`cmux.chief.role` `compactor`, or an `optchat-compact-` name, preset or folder); a Chief turn session (`cmux.chief`) as `chief`, once per Chief; no finished turn of a sub-session or a Chief's child (their asks still push); and per session at most one finished turn and one error in 30 s, the newest held one sent when the window ends. `configured:false` when the Worker has no APNs key. Tokens APNs reports as gone are deleted (`dropped`). Rate limited per Mac (`429 rate_limited`) |
-| `DELETE /v1/me` | → `{deleted:{devices:n}}` (0.7.0): purges everything the Worker stores for the caller (devices with their push tokens, team prefs) and evicts the caller's sockets: the caller's hub closes every socket with 4002 `removed` and forgets its devices and sessions. The app calls it first when the user deletes their account, then deletes the Stack account through cmux's account deletion (`DELETE <cmux API>/api/account`, as the main cmux app) |
+| `DELETE /v1/me` | → `{deleted:{devices:n}}` (0.7.0): purges everything the Worker stores for the caller (devices with their push tokens, team prefs) and evicts the caller's sockets: the caller's hub closes every socket with 4002 `removed` and forgets its devices and sessions. The app calls it first when the user deletes their account, then deletes the Stack account through the account Worker (`AuthConfig.accountDeletionBaseURL`, chosen by the build's Stack project): `DELETE https://account-api.cmux.dev/api/account` for the production project (Release, Production, TestFlight, AppStore), `DELETE https://account-api-staging.cmux.dev/api/account` for the development project (Debug, Demo, TestFlightStaging). Delete Account asks the same Worker `GET /api/account/deletion-check` before it confirms. Both take the same headers (`Authorization: Bearer <access>`, `X-Stack-Refresh-Token`). The Worker's DELETE answers `202 {ok, deletionScheduled, jobId}` as soon as it has accepted the deletion (the account is blocked from then on, then deleted in the seconds after, the Stack user first); the app signs out on it. Its other answers are cmux.com's JSON. cmux.com's routes, which older builds call, stay in place: removing them is Lawrence's and Leo's call |
 | `POST /v1/me/bootstrap` | `{teamId, devices:[{deviceId,kind,name}]}` (at most 4) → `{devices:[{device}\|{error}], macs:{macs}\|{error}, myMacs:{macs}\|{error}, ice:{iceServers,ttl,turn}\|{error}}`: the phone's launch in one round trip (added in 0.8.0). Each part is the response of its own route (`POST /v1/devices` with `teamId`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`, `GET /v1/ice`), run at once; a part's error does not fail the others. A 404 means an older service: make the separate calls |
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
 | `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0 and `mailbox-withdraw-v1` from 0.20.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
@@ -265,7 +265,7 @@ not heard past `GONE_MS` with 4005 `silent` (reconnect: it is not a removal;
 hubs before 2026-11-29 sent 4002 `silent`, which hostd reads as a lost
 connection too).
 
-- server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below)
+- server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?,offlineReason?,offlineAt?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below; `offlineReason`, `offlineAt`: "Why a Mac is offline" below)
 - server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
 - client → server → peer: `{"type":"signal","to":deviceId,"from":deviceId,"sessionId":uuid,"payload":P}`.
   A `from` other than the socket's own deviceId is refused with `bad_request`.
@@ -482,6 +482,48 @@ without waking, so this costs nothing per ping.
   age at send time; it says nothing about later silence. The phone reads a
   fresh listing (the next `hello` or Mac route) to learn it again.
 - The hub's `online` and its rules for closing sockets do not change.
+
+### Why a Mac is offline (`going_offline`; added 2026-12-04, backward compatible)
+
+Before the Mac app lets hostd go for a reason it knows, hostd says why on its
+signaling socket, so a phone says "cmux isn't open on Studio", "Studio is
+asleep", "iPhone connections are off on Studio" or "Studio is signed out of
+cmux" instead of only that the Mac is offline.
+
+- Mac → server: `{"type":"going_offline","reason":R}`, `R` one of `quit`
+  (cmux quits), `sleep` (the Mac goes to sleep; its socket stays half open),
+  `connections_off` (Settings > Mobile > Allow iPhone Connections turned off),
+  `signed_out` (the account left this Mac: a sign-out, or another account
+  signed in). Sent only by the Mac's own socket; a phone's gets
+  `bad_request "only a Mac goes offline"`.
+- server → that Mac: `{"type":"offline_noted","reason":R|null}` once the hub
+  has kept it (`null`: a word it does not know, kept as nothing). hostd waits
+  for this at most 250 ms (`host.rs` `OFFLINE_WAIT`; the app waits at most
+  300 ms, `MobileHostSupervisor.offlineWait`), then lets go. A Worker that
+  predates the frame answers `bad_request "unknown frame type"`, which ends
+  the wait at once and fails no dial.
+- After `sleep` the socket sends no application `ping`, so the hub never
+  hears that Mac awake again on it ("Mac freshness"). A wake
+  (`network_changed`) opens a new socket. The other reasons keep the ping
+  until the socket closes (a quit can wait on the person).
+- `sleep` is best effort: the Mac app sends it on `NSWorkspace.willSleep`
+  and the Mac may sleep before the frame leaves. Then the Mac lists only
+  `online` and `quietMs`, as before.
+- Every Mac listing (`hello.macs`, `presence`, `GET /v1/teams/:teamId/macs`,
+  `GET /v1/me/macs`, `POST /v1/me/bootstrap`, and a Mac row of
+  `GET /v1/me/devices`) carries `offlineReason: R` and `offlineAt` (ISO time
+  it said so) for an offline Mac that said why before its socket went, and
+  for an online Mac that said `sleep` (its half-open socket: `online` stays
+  true until the hub retires it, then `offlineReason` stays `sleep`). Absent
+  otherwise: a Mac that went without saying (a crash, a lost network, a power
+  cut) lists only `online:false` and `lastSeenAt`, as before.
+- `sleep` is sent to the Mac's team at once as a `presence` frame; the other
+  reasons reach phones with the `presence` of the socket's close.
+- The Mac's next socket clears both fields everywhere (its connect `presence`
+  carries neither).
+- The hub keeps the word and its time in its own `macs` row (one per Mac, the
+  user's own hub): only that user's phones see it. Clients that do not know
+  the fields ignore them.
 
 ### Link stats (`link_stat`; added 2026-11-21, backward compatible)
 
@@ -1349,6 +1391,11 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   Any size: data frames until `eof`, up to the size the file had when it was opened. A host
   before 2026-10-28 refuses a file over 64 MiB with `too_large`.
 - `file-preview`: `{"path"}` uses the same authorization and confinement as `file`.
+  With `folders-switch-v1` (2026-12-04, scope word `folders-grant`): for a phone
+  this Mac holds a `folders` grant for, with the switch on, a path outside the
+  workspace roots is served under the `folders` scope (no credential or
+  settings tree, no hidden component, a protected folder only with Full Disk
+  Access; SECURITY.md `file`).
   Its first data frame is JSON `{"size": <bytes>}`, from the same open descriptor
   used to stream the file. Subsequent data frames contain raw file bytes until `eof`,
   up to that initial size, with no file-size cap. A file truncated while streaming
@@ -1801,6 +1848,37 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   answers `{"type":"site_data", "request","data":{"profile_id",
   "agents_profile","incognito","cookies", "local_storage"}}` or
   `{"type":"site_data_failed","request","reason"}`.
+- `folders` (2026-12-04, `folders-v1`; SECURITY.md `folders`): the folders this
+  Mac's cmux app can read, for a paired phone the person allowed on the phone.
+  `{"op", ...}`, one data frame, then `eof`:
+  - `{"op":"status"}` → `{"v":1, "granted", "home", "full_disk"}`: whether this
+    Mac holds this phone's grant, the Mac's home folder, whether the app has Full
+    Disk Access.
+  - `{"op":"grant", "trigger", "name"?}` records the person's Allow on the phone
+    for this phone's device id and identity key; `trigger` is
+    `allowed_on_iphone` (the alert's Allow, or Allow for that Mac in Settings >
+    Folders on Macs) or `allowed_up_front` (Allow All Macs); `name` is the
+    phone's name for the Mac's list. → the `status` frame.
+  - `{"op":"revoke"}` drops this phone's grant (the person's Don't Allow). →
+    `{"v":1, "granted": false}`.
+  - `{"op":"list", "path"?, "hidden"?}` one folder: `path` absolute or `~`
+    (default `~`), no `..`; `hidden` `"1"` includes dot and hidden items. →
+    `{"v":1, "path", "parent"?, "home", "full_disk", "truncated", "entries":
+    [{"name", "kind": "folder"|"file"|"link"|"other", "size"?, "modified_ms"?,
+    "hidden", "locked"?: "private"|"privacy"}]}`, folders first, at most 2,000.
+    `path` is the real path (symlinks resolved). `locked` items are listed but
+    never entered: `private` a credential or settings tree, `privacy` a folder
+    macOS protects while the app lacks Full Disk Access. A phone reads an
+    unknown `kind` as `other` and an unknown `locked` word as `private`.
+  Refusals (close codes): the Mac's switch off, `off`; no identity key on the
+  link, `unpaired`; `list` without a grant, `not_granted`; a bad op, a missing
+  or other trigger, a relative path or `..`, `bad_request`; a credential tree,
+  `forbidden`; a protected folder without Full Disk Access, `privacy`; missing,
+  `not_found`; the system refused the read, `unreadable`; a file, `not_a_folder`;
+  a machine peer, `not_offered`; an older Mac, `unknown_service`.
+  App control line: the app says `{"type":"folder_access","enabled":bool}` (Let
+  iPhones Browse Folders, on or off, at start and on each change); off forgets
+  every grant.
 - `surface`: `{"tab", "video"?, "video_tag"?}` a Mac phone tab showing a
   booted iOS simulator, streamed like a browser tab
   (verify/simulator-surface.md). With `cloud-desktop-v1`, `tab` may instead be
@@ -1891,6 +1969,8 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script. |
 | `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: after the person's consent on the phone (Open on iPhone, or Allow / Always Allow for that Mac), the tab's cookies and local storage for its own site only (RFD 0089); listed only while the person turned it on on the Mac. |
 | `site-data-switch-v1` | hostd `version` | (2026-12-04) The app reported the person's Share Cookies and Site Data on iPhone switch, on or off, and the host takes `site-data`'s `allowed_on_iphone` trigger. Without `site-data-handoff-v1` beside it the switch is off on that Mac: the phone says so once and loads the page signed out; with neither, an older Mac, and the phone says nothing. |
+| `folders-v1` | hostd `version` | (2026-12-04) The host serves `folders`: a paired phone the person allowed lists the folders the Mac's cmux app can read (SECURITY.md `folders`); listed only while the person's Let iPhones Browse Folders is on. |
+| `folders-switch-v1` | hostd `version` | (2026-12-04) The app reported the Let iPhones Browse Folders switch, on or off, and `file-preview` serves a granted phone under the `folders` scope. Without `folders-v1` beside it the switch is off on that Mac: Browse Folders… says which setting to turn on; with neither, an older Mac, and the phone offers no Browse Folders…. |
 | `cloud-mobile-chat-v1` | cmux-tui daemon | On a `cloud-acpmux` carrier hostd requires the Cloud daemon's `identify` to list it before declaring it (phone prompt restrictions). |
 | `conversation-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: conversation tabs read as `conversation` with their record, not `browser`. |
 | `page-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: page tabs read as `conversation` with their `page` (a phone tab is a simulator tab). |
