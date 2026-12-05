@@ -531,6 +531,8 @@ DEV_LABEL = re.compile(r"glaeda-(?:aws-)?dev-(?:xl|std|light)-xcode-[0-9]+(?:\.[
 SIDE_WORKFLOW_PATHS = frozenset({
     ".github/workflows/accounts-nightly-probe.yml",  # feat-cmux-next only; probe reads vars.CI_SIDE_LANE_RUNNER
     ".github/workflows/agent-brands.yml",  # feat-cmux-next only
+    ".github/workflows/ios-cmux-testflight.yml",  # feat-cmux-next only; archive takes pick-archive-runner (#74931)
+    ".github/workflows/nightly-golden-compile.yml",  # feat-cmux-next only; compile reads vars.CI_SIDE_LANE_RUNNER
     ".github/workflows/app-host-test-rerun.yml",
     ".github/workflows/auth-refresh-tests.yml",
     ".github/workflows/billing.yml",  # feat-cmux-next: ios-billing still takes the billing pool picker
