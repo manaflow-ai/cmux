@@ -117,7 +117,7 @@ struct AgentChatGalleryHost: View {
         self.scenario = scenario
         self.pushed = pushed
         let session = GallerySession(scenario: scenario)
-        // The quiet line shows at once (it waits 10 s in a real chat), so the capture holds it.
+        // The quiet line shows at once (it waits 3.5 s in a real chat), so the capture holds it.
         _store = State(initialValue: AgentChatStore(source: session, quietStatus: QuietStatusGate(delay: .zero)))
     }
 
