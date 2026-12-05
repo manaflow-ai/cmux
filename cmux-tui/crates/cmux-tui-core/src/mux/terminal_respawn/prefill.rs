@@ -102,6 +102,11 @@ impl Prefill {
         before_write: impl FnOnce(),
     ) -> Result<(), &'static str> {
         let ready_deadline = Instant::now() + READY_WAIT;
+        // A wait past the first check ends when the person types in the tab:
+        // the tab is theirs again, and a resume must never run after their
+        // own command.
+        let input_at_start = surface.terminal_last_input();
+        let mut waited = false;
         let deadline = Instant::now() + PROMPT_WAIT;
         let Ok(mut seen) = surface.terminal_stream_revision() else { return Err("terminal_ended") };
         let mut output = false;
@@ -136,6 +141,13 @@ impl Prefill {
             {
                 seen = revision;
             }
+            if waited && surface.terminal_last_input() != input_at_start {
+                eprintln!(
+                    "cmux-tui: respawned terminal not pre-filled ({:?}): person_typed",
+                    self.kind
+                );
+                return Err("person_typed");
+            }
             // The shell itself holds the terminal: not a job its startup files
             // started, nor a program one of them `exec`ed in its place (`exec ssh`).
             // A person's own resume command is theirs to quote for their shell.
@@ -155,6 +167,7 @@ impl Prefill {
                 // be that prompt. Input the person typed is theirs: never wait
                 // past it.
                 Ok(Err(why)) if why != "input_on_prompt" && Instant::now() < ready_deadline => {
+                    waited = true;
                     match surface.wait_for_terminal_stream_change(seen, Some(ready_deadline)) {
                         Ok(Some(revision)) => seen = revision,
                         Ok(None) => {
