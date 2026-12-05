@@ -4,7 +4,8 @@ import Testing
 @testable import CmuxNextAgentPane
 import CmuxNextSettings
 
-/// A fresh legacy document starts with the web default, even when its native model did not change.
+/// A fresh legacy document starts with the web default, even when its native model did not change. The default is
+/// `strip` (#55723), so the persisted view here is the other one, `inline`.
 @Suite(.serialized)
 @MainActor
 struct AgentPaneAttachmentViewReplayTests {
@@ -20,18 +21,18 @@ struct AgentPaneAttachmentViewReplayTests {
         try Data("<html></html>".utf8).write(to: file)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
         let page = try #require(JSContext())
-        page.evaluateScript("var window = { attachmentView: 'inline', cmuxAcpmuxComposer(value) { this.attachmentView = value.attachmentView; } };")
+        page.evaluateScript("var window = { attachmentView: 'strip', cmuxAcpmuxComposer(value) { this.attachmentView = value.attachmentView; } };")
         view.evaluateScript = { page.evaluateScript($0) }
         var persisted = AgentPaneComposerSetting.fallback
-        persisted.attachmentView = .strip
+        persisted.attachmentView = .inline
         persisted.push(to: view)
-        #expect(page.evaluateScript("window.attachmentView")?.toString() == "strip")
+        #expect(page.evaluateScript("window.attachmentView")?.toString() == "inline")
         let bridge = AgentPaneBridge(view: view)
         for _ in 0..<2 {
             // A reload clears only JavaScript state. The native setting stays equal to the last push.
-            page.evaluateScript("window.attachmentView = 'inline';")
+            page.evaluateScript("window.attachmentView = 'strip';")
             _ = await bridge.reply(to: .ready)
-            #expect(page.evaluateScript("window.attachmentView")?.toString() == "strip")
+            #expect(page.evaluateScript("window.attachmentView")?.toString() == "inline")
         }
     }
 }
