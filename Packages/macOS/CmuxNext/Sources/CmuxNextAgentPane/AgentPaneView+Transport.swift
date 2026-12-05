@@ -201,7 +201,7 @@ extension AgentPaneView {
             if event.isARepeat { return model.transport.gestures.repeatedKey() }
             guard let shown, (window.firstResponder as? NSView)?.isDescendant(of: shown) == true, showsForInput else { return }
         default:
-            guard let shown, shown.bounds.contains(shown.convert(event.locationInWindow, from: nil)), showsForInput, ownsClick(at: event.locationInWindow, in: window, target: shown) else { return }
+            guard let shown, shown.bounds.contains(shown.convert(event.locationInWindow, from: nil)), showsForInput, ownsClick(at: event.locationInWindow, in: window) else { return }
         }
         if !model.hostTouch.marked { model.hostTouch.mark(by: event) } // `showsForInput` above: a parked page has the pane's frame too, and gets no input
         // Repeats belong to the original press, whose DOM proof may still be redeeming.
@@ -245,10 +245,12 @@ extension AgentPaneView {
 
     /// Whether a click at `point` (window coordinates) lands in this pane: the window's hit test, as AppKit
     /// dispatches it, ends in this view and in no other agent pane over it (a view parked under the tab shown).
-    private func ownsClick(at point: CGPoint, in window: NSWindow, target: NSView) -> Bool {
-        guard let content = window.contentView,
-              let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point) else { return false }
-        return (hit === target || hit.isDescendant(of: target)) && hit.isDescendant(of: self)
+    private func ownsClick(at point: CGPoint, in window: NSWindow) -> Bool {
+        guard let content = window.contentView else { return false }
+        var view = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+        if let bar = topBar.view, let hit = view, hit.isDescendant(of: bar) { return false }
+        while let current = view, !(current is AgentPaneView) { view = current.superview }
+        return view === self
     }
 
     /// A key press or click another process posted: a credit for Send, Retry and Approve only while

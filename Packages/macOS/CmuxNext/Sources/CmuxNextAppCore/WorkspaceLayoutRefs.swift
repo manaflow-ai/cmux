@@ -12,8 +12,8 @@ public protocol WorkspaceRefMachines: AnyObject {
     func forEachRemoteDaemon(_ body: (DaemonService) -> Void)
 }
 
-/// Lazy per-pass map from `DaemonStore.registryID` to remote daemons, allocated only when remote
-/// machines exist so single-Mac lookups remain zero-allocation. Create a fresh ``WorkspaceLayoutRefs``
+/// Lazy per-pass map from `DaemonStore.registryID` to remote daemons; the dictionary is built
+/// only when a lookup misses `local` and a remote machine exists. Create a fresh ``WorkspaceLayoutRefs``
 /// per pass so machines that connect later are seen on the next pass.
 @MainActor
 private final class RemoteSessionIndex {
@@ -80,7 +80,7 @@ public struct WorkspaceLayoutRefs {
     }
 
     /// Resolves `(session, resource)` in O(1) via `StoreIndex.workspacesByResource`, checking
-    /// `local` first so the common single-Mac path allocates nothing and touches no remote stores.
+    /// `local` first so the common single-Mac path skips building the map and touches no remote stores.
     /// Remote lookups share this value's lazily built ``RemoteSessionIndex`` for the pass.
     private func workspace(session: String, resource: ResourceID) -> (WorkspaceModel, DaemonService)? {
         if machines.local.store.registryID == session,
