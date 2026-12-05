@@ -78,6 +78,10 @@ def denied(path: str) -> bool:
     # as agent prose. THIRD_PARTY_LICENSES.md is also a project resource.
     if path.startswith("skills/cmux-computer-use/"):
         return False
+    # These website paths are also direct inputs of the shipped web bundles.
+    # See the input routing in cmux-next-web-bundle-publish.yml.
+    if path.startswith("web/data/model-catalog/") or path == "web/services/upstreamError.ts":
+        return False
     if path in DENY_FILES or path.rsplit("/", 1)[-1] in DENY_NAMES:
         return True
     if path.startswith(DENY_PREFIXES):
@@ -102,17 +106,24 @@ def read_blob(oid: str) -> bytes:
         _BATCH.stdin.write(oid.encode() + b"\n")
         _BATCH.stdin.flush()
         header = _BATCH.stdout.readline().split()
-    except BrokenPipeError:
-        header = []
-    if len(header) != 3 or header[0] != oid.encode() or header[1] != b"blob":
-        raise ValueError(f"unavailable CI input blob: {oid}")
-    size = int(header[2])
-    if size > 2_000_000:
-        raise ValueError(f"CI input blob exceeds closure scan limit: {oid}")
-    data = _BATCH.stdout.read(size)
-    if len(data) != size or _BATCH.stdout.read(1) != b"\n":
-        raise ValueError(f"incomplete CI input blob: {oid}")
-    return data
+        if len(header) != 3 or header[0] != oid.encode() or header[1] != b"blob":
+            raise ValueError(f"unavailable CI input blob: {oid}")
+        size = int(header[2])
+        if size > 2_000_000:
+            raise ValueError(f"CI input blob exceeds closure scan limit: {oid}")
+        data = _BATCH.stdout.read(size)
+        if len(data) != size or _BATCH.stdout.read(1) != b"\n":
+            raise ValueError(f"incomplete CI input blob: {oid}")
+        return data
+    except (OSError, ValueError):
+        # An oversized or incomplete response can leave its body in the pipe.
+        # Discard this session so a caller can safely evaluate another revision.
+        proc, _BATCH = _BATCH, None
+        proc.kill()
+        proc.stdin.close()
+        proc.stdout.close()
+        proc.wait()
+        raise
 
 
 @functools.lru_cache(maxsize=None)
