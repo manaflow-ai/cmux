@@ -631,11 +631,75 @@ test("the rail lights each prompt in the view of a window that goes on past its 
   // view's foot: it left the view no height, and the rail lit the landed prompt alone.
   const inView = [14, 15, 16, 17, 18, 19].filter((index) => {
     const y = view.screenY(`user-${index + 1}`);
-    return y !== undefined && y >= 0 && y < view.scroller.clientHeight - 16;
+    return y !== undefined && y >= 0 && y < view.scroller.clientHeight;
   });
   expect(inView.length).toBeGreaterThan(1);
   expect(lit()).toEqual(inView);
 });
+
+for (const list of ["anchored", "shipped"] as const)
+  test(`a prompt that shows above the bottom stack lights its tick, one under the stack does not (${list} list)`, async () => {
+    // A bottom stack 88 px high on the view's foot. jsdom has no layout: the two boxes the list reads.
+    const STACK = 88;
+    const dock = doc.createElement("div");
+    dock.className = "acpmux-dock";
+    doc.body.append(dock);
+    const proto = dom.window.HTMLElement.prototype;
+    const real = proto.getBoundingClientRect;
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      const box = (top: number, height: number) =>
+        ({
+          top,
+          bottom: top + height,
+          height,
+          left: 0,
+          right: 1040,
+          width: 1040,
+          x: 0,
+          y: top,
+          toJSON() {},
+        }) as DOMRect;
+      if (this === dock) return box(VIEWPORT - STACK, STACK);
+      if (this.classList.contains("acpmux-scroll")) return box(0, VIEWPORT);
+      return real.call(this);
+    };
+    try {
+      const view = await mount({ rows: rowsOf(30), dock }, list);
+      await browseRailTo(10);
+      await act(async () => tick(10).click());
+      // The scroll event a browser sends after an offset moved (jsdom sends none): the shipped list draws from it.
+      await act(async () => view.scroller.dispatchEvent(new dom.window.Event("scroll")));
+      await settle(8);
+      // The shipped list's offset is a whole px: a part of a px off the landing.
+      expect(Math.abs(view.screenY("user-11")! - LANDING_OFFSET)).toBeLessThan(1);
+      const lit = () =>
+        ticks()
+          .filter((node) => node.dataset.tone === "current")
+          .map((node) => Number(node.dataset.tick));
+      /// The reader's own scroll that draws prompt 12 `y` px under the view's top.
+      const draw = async (y: number) => {
+        const delta = view.screenY("user-12")! - y;
+        await act(async () => {
+          view.rowNode("user-12")!.dispatchEvent(new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: delta }));
+          // scroll-writer-ok: the reader's own scroll, as a browser moves the view.
+          view.scroller.scrollTop += delta;
+          view.scroller.dispatchEvent(new dom.window.Event("scroll"));
+        });
+        await settle();
+        // A row's place can be a part of a px off the whole px asked for.
+        expect(Math.abs(view.screenY("user-12")! - y)).toBeLessThan(1);
+      };
+      // Its box starts 2 px above the stack: in the rest gap, which the band's own view ends above.
+      await draw(VIEWPORT - STACK - 2);
+      expect(lit()).toContain(11);
+      // 2 px down the stack it is under the stack.
+      await draw(VIEWPORT - STACK + 2);
+      expect(lit()).not.toContain(11);
+    } finally {
+      proto.getBoundingClientRect = real;
+      dock.remove();
+    }
+  });
 
 test("the first row of a far jump's window rests at the content's top, and stays when older rows land", async () => {
   // A chat of the last minute draws no date line: the window's first row is the prompt's own.

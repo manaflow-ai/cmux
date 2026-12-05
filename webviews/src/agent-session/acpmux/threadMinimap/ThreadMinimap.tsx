@@ -639,7 +639,9 @@ function ThreadMinimapView({
     restoring.current = { from: seen, by: (tops(anchored.index) ?? 0) - anchor.current!.layoutTop };
   const shift = restoring.current && restoring.current.from === seen ? restoring.current.by : 0;
   const top = (seen ?? scrollTop) + shift;
-  const onScreen = visibleTurns(turns, tops, layout.totalHeight, top, viewportHeight, loadedStart, topInset);
+  /// The view's foot for the lit ticks: the bottom stack's top, from the scroller's top.
+  const litFoot = foot ?? viewportHeight;
+  const onScreen = visibleTurns(turns, tops, layout.totalHeight, top, viewportHeight, loadedStart, topInset, litFoot);
   const boxHeight = railBox?.height ?? viewportHeight;
   const boxFoot = railBox?.foot ?? foot;
   /// The window the rail's 92% cap reads. Without a layout, the rail's own box stands in, not
@@ -745,6 +747,7 @@ function ThreadMinimapView({
     total: layout.totalHeight,
     marks,
     viewportHeight,
+    litFoot,
     onScreen,
     top,
     sessionId,
@@ -761,6 +764,7 @@ function ThreadMinimapView({
       total: layout.totalHeight,
       marks,
       viewportHeight,
+      litFoot,
       onScreen,
       top,
       sessionId,
@@ -807,7 +811,16 @@ function ThreadMinimapView({
       restoring.current = undefined;
       // The full-height map moves its own bar; no band here.
       if (!live.current.shown) return;
-      const next = visibleTurns(all, tops, total, top, height, live.current.loadedStart, topInsetNow.current);
+      const next = visibleTurns(
+        all,
+        tops,
+        total,
+        top,
+        height,
+        live.current.loadedStart,
+        topInsetNow.current,
+        live.current.litFoot,
+      );
       // Synchronous: a frame callback is outside React's batch and would draw the band after this
       // frame paints. Only a scroll that moves the band renders.
       if (!sameBand(next, drawn)) flushSync(() => setBandMoves((count) => count + 1));
@@ -895,7 +908,16 @@ function ThreadMinimapView({
       const first = held && all.at(held.index);
       if (held && first) held.layoutTop = tops(first.index) ?? 0;
       if (!live.current.shown) return;
-      const next = visibleTurns(all, tops, total, top, height, live.current.loadedStart, topInsetNow.current);
+      const next = visibleTurns(
+        all,
+        tops,
+        total,
+        top,
+        height,
+        live.current.loadedStart,
+        topInsetNow.current,
+        live.current.litFoot,
+      );
       if (!sameBand(next, drawn)) setBandMoves((count) => count + 1);
     };
     return () => {
@@ -956,6 +978,7 @@ function ThreadMinimapView({
         height,
         start,
         topInsetNow.current,
+        live.current.litFoot,
       );
       return !sameBand(at, band);
     };
@@ -1985,7 +2008,7 @@ function ThreadMinimapView({
               focused={focused}
               active={active}
               first={onScreen.lit}
-              last={onScreen.last}
+              last={onScreen.end}
               listFirst={listFirst}
               described={showCard ? cardRow : undefined}
               cardId={cardId}
