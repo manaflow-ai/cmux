@@ -125,6 +125,21 @@ function keptSearchGroups(found: readonly QuickModel[], rail: readonly QuickFami
   return groups;
 }
 
+/// A search's rows, twin rows and list entries, kept by its groups (themselves kept by its matches): a
+/// key that lists a query read before reads none of its rows again.
+const searchListsKept = new WeakMap<
+  readonly QuickSearchGroup[],
+  { rows: readonly QuickModel[]; twins: Set<QuickModel>; entries: ReturnType<typeof modelEntries> }
+>();
+function keptSearchLists(groups: readonly QuickSearchGroup[]) {
+  const kept = searchListsKept.get(groups);
+  if (kept) return kept;
+  const rows = groups.flatMap((group) => group.rows);
+  const lists = { rows, twins: twinRows(groups), entries: modelEntries(groups, rows) };
+  searchListsKept.set(groups, lists);
+  return lists;
+}
+
 /// What the avatar draws: an account's initial on its own fill, a key for an API key, or a person for
 /// the harness's own login.
 type Face = { id: string; name: string; glyph?: "key" | "person" };
@@ -558,6 +573,8 @@ function Columns({
   // Menu width: the person's own (edge drag), else the longest model name of every tab, so it never
   // changes between tabs; a narrower menu wraps a longer name.
   const ownWidth = useModelMenuWidth();
+  // The names' font this open read (the width effect below).
+  const openFont = useRef<string | undefined>(undefined);
   const [natural, setNatural] = useState<{ key: string; width: number; effort?: number; height?: number }>();
   // A drag in progress owns the width: a render meanwhile (a streaming reply) never resets it.
   const dragging = useRef(false);
@@ -723,12 +740,13 @@ function Columns({
     () => (found ? keptSearchGroups(found, list, runningFamily) : undefined),
     [found, list, runningFamily],
   );
+  const searchLists = useMemo(() => (groups ? keptSearchLists(groups) : undefined), [groups]);
   const isRunning = (model: QuickModel) =>
     model.family === families.current && (model.id === current || runsOffers(model, current));
   const typed = query !== "";
   // The list: a search's matches under their family's name, else the tab's models, then Legacy ones.
   const rows = useMemo<readonly QuickModel[]>(() => {
-    if (groups) return groups.flatMap((group) => group.rows);
+    if (searchLists) return searchLists.rows;
     const listed = shown ? [...shown.models, ...shown.more] : [];
     const runs = (model: QuickModel) =>
       model.family === runningFamily && (model.id === current || runsOffers(model, current));
@@ -737,10 +755,13 @@ function Columns({
       // Named as the chip names it ("Fable 5.2 · 1M context"), not by its id ("claude-fable-5-2[1m]").
       listed.unshift({ id: current, name: modelIdName(current, t), family: shown.id });
     return listed;
-  }, [groups, typed, shown, current, runningFamily, t]);
+  }, [searchLists, typed, shown, current, runningFamily, t]);
   // Rows listed twice under one name (two routes of one model) show their model id under the name, so
   // variants read apart (Lawrence 2026-11-05).
-  const twins = useMemo(() => twinRows(groups ?? [{ id: "", name: "", rows: [...rows] }]), [groups, rows]);
+  const twins = useMemo(
+    () => searchLists?.twins ?? twinRows([{ id: "", name: "", rows: [...rows] }]),
+    [searchLists, rows],
+  );
   const runningIndex = rows.findIndex(isRunning);
   // A started chat's pick of another harness's model, held for its next message (forkHold.ts): its row is
   // checked and the settings column shows the held effort and Fast.
@@ -864,8 +885,14 @@ function Columns({
   const tuneHasLevels = ladder.length > 0;
   // One fixed default height in every chat (Lucas 2026-11-12: "we should have a default fixed height"): search row, six levels (Low to Ultracode) and Fast, measured from drawn rows so it follows density and text size. More levels scroll between heading and Fast; providers scroll under the levels. An edge drag sets the person's own height.
   useLayoutEffect(() => {
-    if (!open) return;
-    const key = `${namesKey}\u0001${effortKey}\u0001${menuNameFont(modelsList.current)}`;
+    if (!open) {
+      openFont.current = undefined;
+      return;
+    }
+    // The names' font, read once an open has drawn a name (it changes on next open): a key that moves
+    // the highlight reads no style.
+    if (!openFont.current) openFont.current = menuNameFont(modelsList.current) || undefined;
+    const key = `${namesKey}\u0001${effortKey}\u0001${openFont.current ?? ""}`;
     if (natural?.key === key) return;
     const tune = modelsList.current
       ?.closest(".acpmux-cols-body")
@@ -1641,7 +1668,7 @@ function Columns({
 
   // The models column's entries: a search's harness headings and their matches, else the tab's rows.
   // Only those near the viewport are drawn (ListWindow): "o" matches most of a router's catalog.
-  const entries = useMemo(() => modelEntries(groups, rows), [groups, rows]);
+  const entries = useMemo(() => searchLists?.entries ?? modelEntries(undefined, rows), [searchLists, rows]);
   const activeEntry = hl < 0 ? -1 : (entries.ofRow[hl] ?? -1);
   const estimateEntry = useCallback(
     (index: number) => ("group" in entries.list[index]! ? HEADING_ESTIMATE : ROW_ESTIMATE),

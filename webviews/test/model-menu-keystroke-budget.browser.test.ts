@@ -74,6 +74,14 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
         return Math.ceil(list.clientHeight / row);
       });
       console.log(`model-menu "o": ${rows} rows mounted, ${viewRows} in view`);
+      // Drawn heights against the list's estimates (QuickModelColumns HEADING_ESTIMATE, ROW_ESTIMATE): an
+      // entry off its estimate is measured and the list drawn again.
+      const heights = await open.page.evaluate(() =>
+        [...document.querySelectorAll('.acpmux-cols-list[role="listbox"] > *')].map(
+          (element) => `${element.getAttribute("role") ?? element.className.split(" ")[0]}:${element.getBoundingClientRect().height}`,
+        ),
+      );
+      console.log(`model-menu "o": drawn heights ${[...new Set(heights)].join(" ")}`);
       expect(rows, `mounted rows against ${viewRows} in view`).toBeLessThanOrEqual(3 * viewRows + 3);
     } finally {
       await open.close();
@@ -82,7 +90,7 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
 
   // Printed, not asserted: where a key spends its time (self time by function, from a CPU profile,
   // with the line it runs), so a slow run names its cause. "o" alone (the first search, most of the
-  // catalog), then the rest of "opus" and back.
+  // catalog), "p" (the second, still most of it), then the rest of "opus" and back.
   test("prints where the keys of opus spend their time", async () => {
     const open = await server!.open("model-menu", 1);
     try {
@@ -101,7 +109,7 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
         }
         return (sources.get(scriptId)![line] ?? "").trim().slice(0, 110);
       };
-      for (const keys of [["o"], ["p", "u", "s", "Backspace", "Backspace", "Backspace", "Backspace"]]) {
+      for (const keys of [["o"], ["p"], ["u", "s", "Backspace", "Backspace", "Backspace", "Backspace"]]) {
         await cdp.send("Profiler.start");
         for (const key of keys) {
           await open.page.keyboard.press(key);
@@ -148,6 +156,52 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
             .map(([name, entry], index) => `  ${entry.ms.toFixed(1)}  ${name}  | ${lines[index]}`)
             .join("\n")}`,
         );
+      }
+    } finally {
+      await open.close();
+    }
+  });
+
+  // Printed, not asserted: each style recalculation and layout a key of "opus" runs (a trace), with
+  // how many elements it styled or laid out and the script that forced it, if one did: a key that
+  // restyles the whole menu, or lays it out twice, names its cause.
+  test("prints the style and layout work of each key of opus", async () => {
+    const open = await server!.open("model-menu", 1);
+    try {
+      const cdp = await open.page.context().newCDPSession(open.page);
+      await open.page.focus(".acpmux-cols input");
+      for (const key of ["o", "p", "u", "s", "Backspace"]) {
+        const events: { name: string; dur?: number; args?: Record<string, unknown> }[] = [];
+        const collect = (data: { value: typeof events }) => events.push(...data.value);
+        cdp.on("Tracing.dataCollected", collect);
+        const done = new Promise<void>((resolve) => cdp.once("Tracing.tracingComplete", () => resolve()));
+        await cdp.send("Tracing.start", {
+          categories: "devtools.timeline,disabled-by-default-devtools.timeline",
+          transferMode: "ReportEvents",
+        });
+        await open.page.keyboard.press(key);
+        await open.page.evaluate(
+          () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+        );
+        await cdp.send("Tracing.end");
+        await done;
+        cdp.off("Tracing.dataCollected", collect);
+        const lines = events
+          .filter((event) => (event.name === "UpdateLayoutTree" || event.name === "Layout") && event.dur)
+          .map((event) => {
+            const begin = (event.args?.beginData ?? {}) as {
+              dirtyObjects?: number;
+              totalObjects?: number;
+              stackTrace?: { functionName: string; lineNumber: number }[];
+            };
+            const count =
+              event.name === "Layout"
+                ? `${begin.dirtyObjects ?? "?"}/${begin.totalObjects ?? "?"} objects`
+                : `${(event.args?.elementCount as number | undefined) ?? "?"} elements`;
+            const forced = begin.stackTrace?.[0];
+            return `${event.name} ${((event.dur ?? 0) / 1000).toFixed(2)} ms ${count}${forced ? ` forced by ${forced.functionName || "(anonymous)"}:${forced.lineNumber + 1}` : ""}`;
+          });
+        console.log(`model-menu key ${key}: ${lines.length} style/layout passes\n  ${lines.join("\n  ")}`);
       }
     } finally {
       await open.close();

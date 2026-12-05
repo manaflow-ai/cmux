@@ -43,7 +43,7 @@ import { ModelSearchIndex, type SearchRow } from "./modelSearch";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
 import { effortWords, fitsQuery, modelEffort, parseQuery, settledWords, type ParsedQuery } from "./modelQuery";
 import { matchStrength, newestFirst, newestFirstBySection, newestFirstInPlaces } from "./modelRank";
-import { groupVariants } from "./modelVariants";
+import { groupVariants, variantClass } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
@@ -126,7 +126,85 @@ type QuickRowReads = {
   fastText: string;
   signInNoteFor: (entry: HarnessChoice) => string | undefined;
   needsSetup: (entry: HarnessChoice) => boolean;
+  /** Each searchable harness's models grouped once, by class (`choiceClasses`). */
+  classes: ReadonlyMap<HarnessChoice, ChoiceClasses> | undefined;
 };
+
+/// Each model of a list, keyed by the group it is in: a model several providers serve is one row
+/// (groupChoices), its providers' rows all keyed by it.
+function groupsOf(models: readonly ModelChoice[], running: string | undefined): Map<ModelChoice, ModelChoice> {
+  const byId = new Map(models.map((model) => [model.id, model]));
+  const groupOf = new Map<ModelChoice, ModelChoice>();
+  for (const group of groupChoices(models, running))
+    for (const member of group.offers ?? [group]) groupOf.set(byId.get(member.id)!, group);
+  return groupOf;
+}
+
+/// The groups `choiceClasses` made: kept across keys, so their search rows are kept too.
+const classGroups = new WeakSet<ModelChoice>();
+
+/// A harness's models by the class grouping can join them in (variantClass), in the harness's order,
+/// each class grouped once with the running model: a search whose matches hold all of a class (each
+/// key of "opus" holds most) reuses its groups instead of grouping every match again.
+type ChoiceClasses = {
+  classOf: ReadonlyMap<ModelChoice, string>;
+  classes: ReadonlyMap<string, { members: readonly ModelChoice[]; groupOf: ReadonlyMap<ModelChoice, ModelChoice> }>;
+};
+
+function choiceClasses(models: readonly ModelChoice[], running: string | undefined): ChoiceClasses {
+  const classOf = new Map<ModelChoice, string>();
+  const members = new Map<string, ModelChoice[]>();
+  for (const model of models) {
+    const key = variantClass(model);
+    classOf.set(model, key);
+    const list = members.get(key);
+    if (list) list.push(model);
+    else members.set(key, [model]);
+  }
+  const classes = new Map<string, { members: readonly ModelChoice[]; groupOf: ReadonlyMap<ModelChoice, ModelChoice> }>();
+  for (const [key, list] of members) {
+    const groupOf = groupsOf(list, running);
+    for (const group of groupOf.values()) classGroups.add(group);
+    classes.set(key, { members: list, groupOf });
+  }
+  return { classOf, classes };
+}
+
+/// The group of each of one harness's matches (in the harness's order): a class all of whose models
+/// matched reads its groups made once; the classes some matched are grouped from those, in one pass as
+/// before (a class's groups are its own, variantClass).
+function matchGroups(
+  matches: readonly ModelChoice[],
+  known: ChoiceClasses | undefined,
+  running: string | undefined,
+  groupOf: Map<ModelChoice, ModelChoice>,
+) {
+  if (!known) {
+    for (const [model, group] of groupsOf(matches, running)) groupOf.set(model, group);
+    return;
+  }
+  const buckets = new Map<string, ModelChoice[]>();
+  for (const match of matches) {
+    const key = known.classOf.get(match) ?? variantClass(match);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(match);
+    else buckets.set(key, [match]);
+  }
+  const partial = new Set<string>();
+  for (const [key, bucket] of buckets) {
+    const whole = known.classes.get(key);
+    if (whole && whole.members.length === bucket.length && bucket.every((model, at) => model === whole.members[at]))
+      for (const model of bucket) groupOf.set(model, whole.groupOf.get(model)!);
+    else partial.add(key);
+  }
+  if (partial.size === 0) return;
+  const rest = matches.filter((match) => partial.has(known.classOf.get(match) ?? variantClass(match)));
+  for (const [model, group] of groupsOf(rest, running)) groupOf.set(model, group);
+}
+
+/// A search row by what it reads, its group and how it matched: a row another key listed the same way
+/// is the same object, so a key builds rows only for the matches it lists anew.
+const quickRowKept = new WeakMap<QuickRowReads, WeakMap<ModelChoice, Map<string, QuickModel>>>();
 
 /// A query's rows, kept by its matches (the search index gives the same array for the same query) and
 /// what the rows read: a deleted letter lists the same row objects again.
@@ -165,33 +243,42 @@ function quickSearchRows(
     else byEntry.set(entry, [model]);
   }
   const groupOf = new Map<ModelChoice, ModelChoice>();
-  for (const [entry, matches] of byEntry) {
-    const byId = new Map(matches.map((match) => [match.id, match]));
-    for (const group of groupChoices(matches, entry.ids.includes(harness ?? "") ? running : undefined))
-      for (const member of group.offers ?? [group]) groupOf.set(byId.get(member.id)!, group);
-  }
+  for (const [entry, matches] of byEntry)
+    matchGroups(matches, reads.classes?.get(entry), entry.ids.includes(harness ?? "") ? running : undefined, groupOf);
+  let kept = quickRowKept.get(reads);
+  if (!kept) quickRowKept.set(reads, (kept = new WeakMap()));
   const seen = new Set<ModelChoice>();
-  const rows = found.flatMap(({ model: match, entry }) => {
+  const rows: QuickModel[] = [];
+  for (const { model: match, entry } of found) {
     const model = groupOf.get(match) ?? match;
-    if (seen.has(model)) return [];
+    if (seen.has(model)) continue;
     seen.add(model);
     const effort = modelEffort(model, typed.effort);
+    const strength = matchStrength(model.name, words);
+    const rowKey = `${strength}\u0000${effort ?? ""}\u0000${typed.fast ? 1 : 0}`;
+    let made = kept.get(model);
+    if (!made && classGroups.has(model)) kept.set(model, (made = new Map()));
+    const listed = made?.get(rowKey);
+    if (listed) {
+      rows.push(listed);
+      continue;
+    }
     // The menu heads each harness's matches with its name; one a pick signs in first says so.
     const setup = signInNoteFor(entry);
     const hint = [model.provider, effort, typed.fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
-    return [
-      {
-        ...quickRow(entry.id, model),
-        ...(!harnessFixed ? { harness: entry.name } : {}),
-        ...(hint ? { hint } : {}),
-        ...(rank(entry) > 0 ? { rank: rank(entry) } : {}),
-        ...(setup ? { setupNote: setup } : {}),
-        ...(effort ? { effort } : {}),
-        ...(typed.fast ? { fast: true } : {}),
-        match: matchStrength(model.name, words),
-      },
-    ];
-  });
+    const row: QuickModel = {
+      ...quickRow(entry.id, model),
+      ...(!harnessFixed ? { harness: entry.name } : {}),
+      ...(hint ? { hint } : {}),
+      ...(rank(entry) > 0 ? { rank: rank(entry) } : {}),
+      ...(setup ? { setupNote: setup } : {}),
+      ...(effort ? { effort } : {}),
+      ...(typed.fast ? { fast: true } : {}),
+      match: strength,
+    };
+    made?.set(rowKey, row);
+    rows.push(row);
+  }
   const ranked = [
     ...newestFirstBySection(
       rows,
@@ -1403,9 +1490,23 @@ export function ModelPicker(props: ModelPickerProps) {
   /// The compact menu's search: the full picker's search over the menu's harnesses. Rows name their
   /// harness when the menu has a rail, and carry the typed effort and fast mode ("gpt high fast") into the pick.
   // What a search row reads besides the match: a new search (and a new set of kept rows) when one changes.
+  // Each harness's models grouped once (choiceClasses) with the index, so a key groups only the
+  // classes it lists part of.
+  const quickClasses = useMemo(
+    () =>
+      modelsNeeded
+        ? new Map(
+            quickSearchable.map((entry) => [
+              entry,
+              choiceClasses(choicesFor(entry, lang), entry.ids.includes(harness ?? "") ? props.model : undefined),
+            ]),
+          )
+        : undefined,
+    [modelsNeeded, quickSearchable, lang, harness, props.model],
+  );
   const quickRowReads = useMemo<QuickRowReads>(
-    () => ({ harness, model: props.model, harnessFixed, fastText, signInNoteFor, needsSetup }),
-    [harness, props.model, harnessFixed, fastText, signInNoteFor, needsSetup],
+    () => ({ harness, model: props.model, harnessFixed, fastText, signInNoteFor, needsSetup, classes: quickClasses }),
+    [harness, props.model, harnessFixed, fastText, signInNoteFor, needsSetup, quickClasses],
   );
   const quickSearch = useCallback(
     (text: string, typed = parseQuery(text, vocabulary)): QuickModel[] => {

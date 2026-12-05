@@ -86,6 +86,16 @@ function readProvider(model: VariantModel): ProviderParts {
   };
 }
 
+/// What `groupVariants` can join a row with: a row that names a provider joins only rows of its model
+/// key ("openrouter/x/m" and "groq/m"), a bare id only the same id. A list's groups are each class's own,
+/// so a class grouped once groups the same whenever all of it is listed again in the same order: the
+/// compact menu's search groups a harness's classes once and reuses them on each key (ModelPicker
+/// `choiceClasses`).
+export function variantClass(model: VariantModel): string {
+  const { provider, key } = providerOf(model);
+  return provider ? `p\u0000${key}` : `i\u0000${model.id}`;
+}
+
 /// The owner a row's id names between its provider and its model ("openrouter/qwen/coder-3" is
 /// "qwen"); a "provider/model" id names none.
 const ownerOf = (id: string): string | undefined => {
