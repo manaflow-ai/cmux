@@ -75,12 +75,40 @@ function rowTitle(row: SchemaRow, isEnglish: boolean): string {
   return (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
 }
 
+/** How many recent queries' results the sidebar keeps for one page state. */
+const RECENT_QUERIES = 64;
+
+/**
+ * Each page state's recent results, by locale and query. The state is one object until a value, the
+ * host or the UI changes (SettingsStore.getSnapshot), so a new state searches again, and a state no
+ * one holds takes its results with it.
+ */
+const recentSearches = new WeakMap<SettingsState, Map<string, SidebarSearchModel>>();
+
 /**
  * Builds Linear-style grouped sidebar search results: each matching category appears once as a
- * clickable icon + title header, with its matching settings cleanly indented beneath it.
+ * clickable icon + title header, with its matching settings cleanly indented beneath it. A query
+ * searched before with the same page state gets the same results back without searching again:
+ * deleting walks back through the queries just typed, and each delete scored every setting again
+ * (searchRecent.test).
  */
 export function buildSidebarSearch(query: string, state: SettingsState): SidebarSearchModel {
   const trimmed = query.trim();
+  let recent = recentSearches.get(state);
+  if (!recent) {
+    recent = new Map();
+    recentSearches.set(state, recent);
+  }
+  const key = `${locale()}\n${trimmed}`;
+  const known = recent.get(key);
+  if (known) return known;
+  const model = searchSidebar(trimmed, state);
+  if (recent.size >= RECENT_QUERIES) recent.delete(recent.keys().next().value!);
+  recent.set(key, model);
+  return model;
+}
+
+function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchModel {
   if (!trimmed) return { sections: [], items: [], defaultActiveIndex: 0, totalCount: 0 };
   const devBuild = state.host?.dev_build === true;
   const isEnglish = locale() === "en";
