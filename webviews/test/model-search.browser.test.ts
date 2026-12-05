@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
+import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
@@ -42,6 +43,7 @@ await requireBrowserLane("model-search.browser.test.ts", async () => {
   async function searched(query: string, look = ""): Promise<Page> {
     const port = (vite!.httpServer!.address() as { port: number }).port;
     const page = await browser!.newPage({ viewport: { width: 640, height: 900 } });
+    await installPaintedFrames(page);
     await page.goto(`http://127.0.0.1:${port}/test/browser/model-search.html${look}`);
     await page.click(".acpmux-picker-button");
     await page.waitForSelector(".acpmux-cols-search input[type=search]");
@@ -54,33 +56,77 @@ await requireBrowserLane("model-search.browser.test.ts", async () => {
 
   /// Search groups are sibling headings in the models column. Long names wrap; the name's tooltip is
   /// the name alone, a same-named row shows its id under it, and their boxes must stay inside the row.
+  /// The column draws only the entries near its view (ListWindow), so this scrolls it through, half a
+  /// view at a time, and reads each entry where it is drawn, by its place in the list.
   const read = (page: Page) =>
-    page.evaluate(() => {
+    page.evaluate(async () => {
       const menu = document.querySelector<HTMLElement>(".acpmux-cols")!;
       const models = menu.querySelector<HTMLElement>("[role=listbox]")!;
+      let scroller: HTMLElement | null = models;
+      while (scroller && scroller.scrollHeight <= scroller.clientHeight + 1) scroller = scroller.parentElement;
+      type Row = {
+        name: string;
+        title: string;
+        id: string;
+        labelInside: boolean;
+        ellipsis: string;
+        height: number;
+      };
+      // Each entry by its identity (data-flip: harness and model, or the heading's harness), with where it sits.
+      const entries = new Map<string, { top: number } & ({ heading: string } | { row: Row })>();
+      const readDrawn = () => {
+        // Where each entry sits in the list's content, the list's own scroll or a parent's.
+        const base = models.getBoundingClientRect().top - models.scrollTop;
+        for (const child of models.children) {
+          const top = Math.round(child.getBoundingClientRect().top - base);
+          const key = child.getAttribute("data-flip");
+          if (key === null || entries.has(key)) continue;
+          if (child.matches(".acpmux-cols-group")) entries.set(key, { top, heading: child.textContent ?? "" });
+          if (!child.matches("[role=option]")) continue;
+          const row = child as HTMLElement;
+          const label = row.querySelector<HTMLElement>(".acpmux-cols-name")!;
+          const area = row.getBoundingClientRect();
+          const text = label.getBoundingClientRect();
+          entries.set(key, {
+            top,
+            row: {
+              name: label.textContent ?? "",
+              title: label.title,
+              id: row.querySelector<HTMLElement>(".acpmux-cols-id")?.textContent ?? "",
+              labelInside: text.left >= area.left && text.right <= area.right + 1,
+              ellipsis: getComputedStyle(label).textOverflow,
+              height: area.height,
+            },
+          });
+        }
+      };
+      readDrawn();
+      if (scroller) {
+        const start = scroller.scrollTop;
+        const step = Math.max(1, Math.floor(scroller.clientHeight / 2));
+        for (let at = step; at < scroller.scrollHeight; at += step) {
+          scroller.scrollTop = at;
+          // The scroll event draws the window anew; read it as the next frame paints it.
+          await window.cmuxPaintFrame();
+          await window.cmuxPaintFrame();
+          readDrawn();
+        }
+        scroller.scrollTop = start;
+        await window.cmuxPaintFrame();
+        await window.cmuxPaintFrame();
+      }
       let heading = "";
-      const rows = [...models.children].flatMap((child) => {
-        if (child.matches(".acpmux-cols-group")) heading = child.textContent ?? "";
-        if (!child.matches("[role=option]")) return [];
-        const row = child as HTMLElement;
-        const label = row.querySelector<HTMLElement>(".acpmux-cols-name")!;
-        const area = row.getBoundingClientRect();
-        const text = label.getBoundingClientRect();
-        return [
-          {
-            name: label.textContent ?? "",
-            heading,
-            title: label.title,
-            id: row.querySelector<HTMLElement>(".acpmux-cols-id")?.textContent ?? "",
-            labelInside: text.left >= area.left && text.right <= area.right + 1,
-            ellipsis: getComputedStyle(label).textOverflow,
-            height: area.height,
-          },
-        ];
+      const inOrder = [...entries.values()].sort((a, b) => a.top - b.top);
+      const rows = inOrder.flatMap((entry) => {
+        if ("heading" in entry) {
+          heading = entry.heading;
+          return [];
+        }
+        return [{ ...entry.row, heading }];
       });
       const note = models.querySelector<HTMLElement>(".acpmux-cols-note");
       return {
-        headings: [...models.querySelectorAll(".acpmux-cols-group")].map((label) => label.textContent),
+        headings: inOrder.flatMap((entry) => ("heading" in entry ? [entry.heading] : [])),
         tabs: [...menu.querySelectorAll<HTMLElement>(".acpmux-cols-tab[role=tab]")].map((tab) => ({
           name: tab.getAttribute("aria-label"),
           selected: tab.getAttribute("aria-selected") === "true",
