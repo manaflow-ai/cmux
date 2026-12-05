@@ -1,7 +1,9 @@
 // The `cmux feedback` CLI path of /api/feedback: a JSON report the person
 // confirmed in the CLI. It goes to the feedback tracker with the server's
 // key; when the tracker is down or not configured, it goes to the feedback
-// inbox by email instead. Title, body and email are never logged.
+// inbox by email instead. The reporter's email never goes to the tracker:
+// when they gave one, the team inbox gets a copy with replyTo set and the
+// tracker id. Title, body and email are never logged.
 
 import { NextResponse } from "next/server";
 import { Resend } from "resend";
@@ -9,7 +11,6 @@ import { Resend } from "resend";
 import { setSpanAttributes } from "../../../services/telemetry";
 import {
   type CliFeedback,
-  cliFeedbackBody,
   cliFeedbackSchema,
   type FeedbackTracker,
   forwardCliFeedback,
@@ -51,6 +52,10 @@ export async function handleCliFeedback(
     setSpanAttributes(span, { "cmux.feedback.tracker_result": result.kind });
     switch (result.kind) {
       case "sent":
+        if (report.email && config.email) {
+          // The tracker has the report; a failed inbox copy only loses the reply address.
+          await emailCliFeedback(report, config.email, result.id);
+        }
         return cliJson({ ok: true, id: result.id, similarCount: result.similarCount }, 201);
       case "rejected":
         return cliError(result.error, result.message, 400);
@@ -77,15 +82,16 @@ export async function handleCliFeedback(
   if (!sent) {
     return cliError("service_unavailable", "The feedback service is not available.", 502);
   }
-  return cliJson({ ok: true, id: "email", similarCount: 0 }, 201);
+  // The inbox has no report id, so the answer carries none.
+  return cliJson({ ok: true, similarCount: 0 }, 201);
 }
 
 async function emailCliFeedback(
   report: CliFeedback,
   email: NonNullable<CliFeedbackConfig["email"]>,
+  trackerId?: string,
 ): Promise<boolean> {
-  const resend = new Resend(email.resendApiKey);
-  const { error } = await resend.emails.send({
+  const message = {
     from: `Manaflow <${email.fromEmail}>`,
     to: [email.recipient],
     ...(report.email ? { replyTo: report.email } : {}),
@@ -95,15 +101,24 @@ async function emailCliFeedback(
       `CLI version: ${report.meta.cliVersion}`,
       `OS: ${report.meta.os} ${report.meta.arch}`,
       `Agent: ${report.meta.agent ?? "none"}`,
+      `Reply to: ${report.email ?? "not given"}`,
+      `Tracker id: ${trackerId ?? "none (the tracker did not take it)"}`,
       "",
       report.title,
       "",
-      cliFeedbackBody(report),
+      report.body.trim(),
     ].join("\n"),
-  });
-  if (error) {
-    // The provider error names no report content.
-    console.error("feedback.route.cli_email_failed", { name: error.name });
+  };
+  let failure: string | undefined;
+  try {
+    const { error } = await new Resend(email.resendApiKey).emails.send(message);
+    failure = error ? error.name : undefined;
+  } catch {
+    failure = "send_threw";
+  }
+  if (failure) {
+    // The provider error name carries no report content.
+    console.error("feedback.route.cli_email_failed", { name: failure });
     return false;
   }
   return true;

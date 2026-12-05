@@ -33,13 +33,6 @@ export type ForwardResult =
   | { kind: "rate_limited"; retryAfterSeconds?: number }
   | { kind: "unavailable" };
 
-/** The report body as stored: the user's text, then the reply address when they gave one. */
-export function cliFeedbackBody(report: CliFeedback): string {
-  const body = report.body.trim();
-  if (!report.email) return body;
-  return [body, `Reply to: ${report.email}`].filter(Boolean).join("\n\n");
-}
-
 export async function forwardCliFeedback(
   report: CliFeedback,
   tracker: FeedbackTracker,
@@ -61,7 +54,8 @@ export async function forwardCliFeedback(
       body: JSON.stringify({
         domain: tracker.domain,
         title: report.title,
-        body: cliFeedbackBody(report),
+        // Never the reporter's email: it stays in cmux's own inbox.
+        body: report.body.trim(),
         type: report.type,
         meta,
         maskSecrets: false,

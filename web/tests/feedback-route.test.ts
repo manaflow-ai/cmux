@@ -116,11 +116,26 @@ describe("feedback route: CLI reports", () => {
     expect(JSON.parse(String(call.init.body))).toEqual({
       domain: "cmux.com",
       title: "Split pane loses focus",
-      body: "Ran cmux split; focus went to the old pane.\n\nReply to: me@example.test",
+      body: "Ran cmux split; focus went to the old pane.",
       type: "bug",
       meta: { cliVersion: "cmux 0.9.1", os: "darwin arm64", agent: "claude-code" },
       maskSecrets: false,
     });
+    expect(String(call.init.body)).not.toContain("me@example.test");
+    // The reply address goes only to cmux's own inbox, with the tracker id.
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    const sent = (sendEmail.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+    expect(sent.replyTo).toBe("me@example.test");
+    expect(String(sent.text)).toContain("Tracker id: rep_1");
+  });
+
+  test("sends no inbox copy when the tracker took a report without an email", async () => {
+    fakeTracker(201, { id: "rep_2", similarCount: 0 });
+
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ ok: true, id: "rep_2", similarCount: 0 });
     expect(sendEmail).not.toHaveBeenCalled();
   });
 
@@ -157,7 +172,7 @@ describe("feedback route: CLI reports", () => {
       const res = await POST(cliRequest({ email: "me@example.test" }));
 
       expect(res.status).toBe(201);
-      expect(await res.json()).toEqual({ ok: true, id: "email", similarCount: 0 });
+      expect(await res.json()).toEqual({ ok: true, similarCount: 0 });
       expect(sendEmail).toHaveBeenCalledTimes(1);
       const sent = (sendEmail.mock.calls[0] as unknown as [Record<string, unknown>])[0];
       expect(sent.subject).toBe("cmux CLI feedback [bug] Split pane loses focus");
