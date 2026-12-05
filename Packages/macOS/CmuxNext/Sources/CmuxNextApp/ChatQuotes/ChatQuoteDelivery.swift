@@ -57,9 +57,13 @@ struct ChatQuoteDelivery {
             // No live opener (a shell's `cmux open` records none): the chat a person sent a message to last
             // (Lucas, 2026-12-05: "a chat that was last interacted with ... last user message"), else the
             // agent chat focused last in the viewer's workspace.
-            if let chat = lastPromptedChat(services: services) { return (chat.view, tabs.session(of: chat.tab.id)) }
-            guard let viewer, let (_, pane) = services.locateTabOnAnyMachine(viewer),
-                  let chat = services.workspaceAgentChat(near: pane), chat.view.model.hasHandshake else { return nil }
+            // In the viewer's workspace first, then anywhere.
+            let pane = viewer.flatMap { services.locateTabOnAnyMachine($0)?.1 }
+            let workspace = pane.flatMap { services.daemon(for: $0).store.workspace(containing: $0.handle) }
+            if let chat = workspace.flatMap({ lastPromptedChat(services: services, in: [$0]) }) ?? lastPromptedChat(services: services) {
+                return (chat.view, tabs.session(of: chat.tab.id))
+            }
+            guard let pane, let chat = services.workspaceAgentChat(near: pane), chat.view.model.hasHandshake else { return nil }
             return (chat.view, tabs.session(of: chat.tab.id))
         }
     }
@@ -72,10 +76,10 @@ struct ChatQuoteDelivery {
 
     /// The live agent chat whose agent a person prompted last (`jumpToLastPrompt`'s rule: the roster's
     /// last prompt per surface, ``WindowRules/lastPrompted(_:prompt:)``); nil when no live chat was prompted.
-    static func lastPromptedChat(services: AppServices) -> (tab: TabModel, view: AgentPaneView)? {
+    static func lastPromptedChat(services: AppServices, in only: [WorkspaceModel]? = nil) -> (tab: TabModel, view: AgentPaneView)? {
         let tabs = services.agentTabs
         let prompts = services.daemon.store.agents.lastPromptBySurface
-        let chats = services.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).compactMap { tab -> (tab: TabModel, view: AgentPaneView)? in
+        let chats = (only ?? services.daemon.store.workspaces).flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).compactMap { tab -> (tab: TabModel, view: AgentPaneView)? in
             guard !tabs.isNewTabPage(tab.id), let view = tabs.existingView(tab.id), view.model.hasHandshake else { return nil }
             return (tab, view)
         }
