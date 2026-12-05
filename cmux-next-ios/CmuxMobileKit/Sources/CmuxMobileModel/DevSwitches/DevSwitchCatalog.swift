@@ -39,5 +39,6 @@ extension DevSwitches {
         .tabsQuickSlideLanding,
         .featuresVoice,
         .browserKeybar,
+        .perfDashboard,
     ]
 }
