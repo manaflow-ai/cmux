@@ -9217,7 +9217,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Leo, 2026-11-04: "as the user's selected cloud/is typing in it… that's when we can do an
   // optimistic resume". A keystroke in a Cloud chat whose machine reads paused wakes it with that
   // key's gesture (its scope credit; the sending Enter keeps its own), once per sleep.
-  const wakeOnTyping = () => {
+  const wakeOnTyping = (text: string) => {
+    // Every key in a Cloud draft, also in an empty chat whose local session already opened: `onNewChatDraft`
+    // hears only a chat with no session, so such a draft never asked for its standby (CloudV2Prewarm throttles).
+    cloudV2Prewarm.drafted(text, cloudV2DraftTarget.current);
     const chat = cloudTypingWakes({
       ...cloudWakeState,
       asleep: cloudAsleep || cloudRecovery.state === "paused" || chatMachine?.stage === "paused",

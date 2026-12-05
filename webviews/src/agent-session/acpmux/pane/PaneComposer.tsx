@@ -297,7 +297,7 @@ export type PaneComposerDeps = {
   onNewChatDraft: (text: string) => Promise<unknown>;
   onCloudTyping: (text: string, sessionId?: string) => void;
   onCloudMachinePicked: (machine: CloudMachine | undefined) => void;
-  wakeOnTyping: () => void;
+  wakeOnTyping: (text: string) => void;
   handleCmuxCommand: (
     command: CmuxCommand,
     typedArgs?: string,
