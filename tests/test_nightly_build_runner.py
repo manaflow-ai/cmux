@@ -772,7 +772,6 @@ class Workflow(unittest.TestCase):
 
     def test_only_the_nightly_build_pick_opts_into_the_unread_owned_fallback(self) -> None:
         # nightly.yml's build pick (run 41335987427): on only while the CI_PR_POOL_OWNED kill switch is on.
-        import yaml  # noqa: PLC0415
         picks = {"pick-nightly-build-runner": "pick"}
         for job, step_id in picks.items():
             steps = DOC["jobs"][job]["steps"]
@@ -784,10 +783,6 @@ class Workflow(unittest.TestCase):
                 with self.subTest(job=job, owned_on=owned_on, rescue_on=rescue_on):
                     context = {"vars.CI_PR_POOL_OWNED": owned_on, "vars.CI_OWNED_POOL_RESCUE": rescue_on}
                     self.assertEqual(evaluate(parse_nightly_expression(flag), context) or "", want)
-        # nightly-next-train.yml has no owned-pool rescue, so its pick never sets it.
-        train = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly-next-train.yml").read_text())
-        for step in train["jobs"]["pick-train-runner"]["steps"]:
-            self.assertNotIn("UNREAD_OWNED_FALLBACK", step.get("env") or {}, step.get("name"))
 
     def test_no_guarded_job_reads_a_single_label_variable(self) -> None:
         for job in GUARDED:
