@@ -185,7 +185,7 @@ struct StreamQualityTrackerTests {
         #expect(r12 == nil)
         tracker.frame(at: base + 100 * ms)
         tracker.frame(at: base + 120 * ms)
-        #expect(try take(&tracker, at: base + 200 * ms).freezeCount == 0)
+        #expect(try take(&tracker, at: base + 200 * ms).counters.freezeCount == 0)
         let r13 = tracker.takeSummary(at: base + 300 * ms)
         #expect(r13 == nil)
     }
