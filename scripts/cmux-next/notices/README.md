@@ -31,9 +31,11 @@ Rust and Zig standard libraries: `cmux-tui/build-support/notices/toolchains/`
 (shared with cmux-browser) stores rustc's `COPYRIGHT-library.html` per Rust
 release and Zig's `LICENSE`, with sha256 and source in `toolchains.json`. The
 Xcode "Bundle CLI resources" phase installs them under
-`Contents/Resources/toolchain-licenses/`. The bundle-map requirement `rust-std`
-reads each `/rustc/<commit>/` path inside a Mach-O and needs that rustc's
-reviewed text; `zig-std` needs the Zig text. `toolchain_notices.py check-repo`
+`Contents/Resources/toolchain-licenses/`, each Rust text gzip-compressed
+(`rust-<version>/COPYRIGHT-library.html.gz`, 2.6 MB of HTML down to 85 KB; the
+checks compare the decompressed bytes with the reviewed sha256). The bundle-map
+requirement `rust-std` reads each `/rustc/<commit>/` path inside a Mach-O and
+needs that rustc's reviewed text; `zig-std` needs the Zig text. `toolchain_notices.py check-repo`
 (notices CI and `verify-app-bundle-licenses.sh`) fails when a
 `rust-toolchain.toml` channel or a Ghostty `minimum_zig_version` no longer
 matches, so a toolchain bump stops until its text is reviewed.
@@ -48,7 +50,7 @@ The gzip module's zlib copy and ft-hb.c are not compiled (system zlib, no HarfBu
 their terms do not ship; the note in MANIFEST.json gives the symbol evidence.
 
 musl: GhosttyNextKit's Termio inlines Zig's `std.math.cbrt` (ported from musl), so the
-app binary (`Contents/MacOS/cmux`) and the iOS pane carry musl's COPYRIGHT (hand-written
+app code (`Contents/Frameworks/CmuxNextApp.framework`) and the iOS pane carry musl's COPYRIGHT (hand-written
 section, checked by `ios_notices.py check-repo`; the pane takes the reviewed file of
 `cmux-tui/dist/notices/package-notices.json`). The cmux-tui Darwin packages link no
 musl-derived code (`package-notices.json` `darwin.review`); `package_notices.py
@@ -73,7 +75,9 @@ only while bundle-map.json maps it, like the browser host. The npm platform pack
 for macOS and Linux carry the same binary as `bin/cmux-agent-screen-detection`; their
 notice (package_notices.py) has its crates and the herdr Apache-2.0 text.
 
-CEF binaries need Chromium's `CREDITS.html` (`install-cef-credits.sh`) and
+CEF binaries need Chromium's `CREDITS.html`, shipped gzip-compressed as
+`CREDITS.html.gz` (`install-cef-credits.sh`; 5.6 MB down to 0.6 MB, every byte
+kept; nothing reads it at runtime, CEF serves chrome://credits from its pak), and
 CEF's own `LICENSE.txt` (`install-cef-license.sh`) in the embedded framework.
 
 Remote browser host: `Contents/Helpers/cmux-remote-browser-host.app` holds a pinned prebuilt
@@ -84,6 +88,16 @@ binary (`remote-browser-host.pin.json`) and four helper copies of it. Its Rust s
 CEF's libcef_dll wrapper and loads the app's CEF (same `cef_sha256`, embed-remote-browser-host.sh),
 so it needs the CEF framework's CREDITS.html and LICENSE.txt. `bin/cmux-mobile-host` (cmux-next-ios) has its
 own section from `cmux-next-ios/rust/Cargo.lock`.
+
+Local-lock sections: the diff sidecar (`Native/DiffSidecar/Cargo.lock`), the Home Chief brain host
+(`Native/OptChat/optchat-chief/Cargo.lock`) and the iPhone connection host (`cmux-next-ios/rust/Cargo.lock`)
+build from this repository's own locks, not from the cmux-tui pin. Tree mode reads this tree. The committed
+file (pin mode) reads them, and the `cmux-tui` crates they link by path, at the feat-cmux-next commit in
+`local-src.pin`, and links their first-party crates at the permanent tag
+`cmux-notices-src-<commit, 11 characters>`, which must be on origin at that commit. To bump it: set `commit=`
+to a feat-cmux-next commit, push the tag
+(`git tag -a cmux-notices-src-<11> <commit> -m "source for the committed notice's local-lock sections"`, then
+`git push origin refs/tags/cmux-notices-src-<11>`), and regenerate.
 
 Ghostty's Zig packages: `cmux-tui/build-support/notices/ghostty/`
 (collect-ghostty-licenses.py, verify-ghostty-license-bundle.py, pinned-licenses/),

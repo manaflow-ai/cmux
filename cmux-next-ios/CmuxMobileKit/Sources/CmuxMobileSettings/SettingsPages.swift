@@ -3,6 +3,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileOnboarding
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -25,6 +26,8 @@ struct AccountPage: View {
     let auth: CmuxMobileAuthModel
     let directory: (any SettingsDeviceDirectory)?
     @State private var methods: SettingsLoad<[SignInMethod]> = .loading
+    /// The account `methods` was loaded for.
+    @State private var methodsUserID: String?
     @State private var confirmsDeletion = false
     /// Apple's subscription page while the App Store warning is up.
     @State private var renewingSubscription: URL?
@@ -128,7 +131,7 @@ struct AccountPage: View {
         // the App Store. This alert stands in for the confirmation above, so
         // its Delete Account deletes.
         .alert(
-            Text(String(localized: "mobile.account.deleteAppStore.title", defaultValue: "Your App Store subscription will keep renewing", bundle: .module)),
+            Text(String(localized: "mobile.account.deleteAppStore.title", defaultValue: "Your subscription keeps renewing", bundle: .module)),
             isPresented: Binding(get: { renewingSubscription != nil }, set: { if !$0 { renewingSubscription = nil } }),
             presenting: renewingSubscription
         ) { manageURL in
@@ -138,7 +141,7 @@ struct AccountPage: View {
             Button("Delete Account", role: .destructive) { Task { await delete() } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text(String(localized: "mobile.account.deleteAppStore.message", defaultValue: "Deleting your cmux account doesn't cancel your App Store subscription. Apple keeps charging you until you cancel it in the App Store. Deleting your account also signs you out everywhere and can't be undone.", bundle: .module))
+            Text(String(localized: "mobile.account.deleteAppStore.message", defaultValue: "Deleting your cmux account doesn't cancel your App Store subscription: cancel it in the App Store. Deletion signs you out everywhere and is permanent.", bundle: .module))
         }
         .alert("Account not deleted", isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -177,7 +180,12 @@ struct AccountPage: View {
     }
 
     private func loadMethods() async {
-        methods = .loading
+        // The page reloads each time it is shown again (a tab switch back to Settings): it keeps
+        // the rows it has instead of swapping them for "Loading" and back, as the Team page does.
+        // Only a first load or another account shows "Loading".
+        let userID = auth.user?.id
+        if case .loaded = methods, methodsUserID == userID {} else { methods = .loading }
+        methodsUserID = userID
         do {
             methods = .loaded(try await auth.signInMethods())
         } catch is CancellationError {
@@ -278,7 +286,7 @@ struct TeamPage: View {
         }
         .settingsPage(LocalizedStringKey(team.name))
         .task(id: team.id) { await loadMembers() }
-        .refreshable { await loadMembers() }
+        .cmuxRefreshable { await loadMembers() }
     }
 
     private func loadMembers() async {
@@ -333,14 +341,6 @@ struct TerminalPage: View {
                 Text("Shows a Jump to bottom button above the composer when you scroll up. Full-screen apps such as vim never show it.")
             }
             Section {
-                Toggle(isOn: $settings.terminalChatToggle) {
-                    SettingsLabel("Terminal and Chat Toggle", symbol: "arrow.left.arrow.right")
-                }
-                .accessibilityIdentifier("settings.terminalChatToggle")
-            } footer: {
-                Text("Adds Show Chat and Show Terminal to a Claude Code or Codex tab's menu when both views can open. Still in progress.")
-            }
-            Section {
                 Toggle(isOn: $settings.wrapCode) { SettingsLabel("Wrap code and diff lines", symbol: "text.word.spacing") }
                 Toggle(isOn: $settings.keyClicks) { SettingsLabel("Key clicks", symbol: "keyboard") }
             } header: {
@@ -384,10 +384,19 @@ struct ComposerPage: View {
 struct NotificationsPage: View {
     let settings: SettingsStore
     /// The account's Macs, for per-Mac on and off.
-    var macs: [MacDevice] = []
+    let macs: [MacDevice]
     @State private var permission: NotificationPermission?
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+
+    /// `permission` is the answer the Settings root already read, so the page opens with the
+    /// "Allow notifications" value, its footer and the dimmed sections drawn instead of popping
+    /// in a moment later. `refresh()` still reads the system again when the page appears.
+    init(settings: SettingsStore, macs: [MacDevice] = [], permission: NotificationPermission? = nil) {
+        self.settings = settings
+        self.macs = macs
+        _permission = State(initialValue: permission)
+    }
 
     private var push: Bool { BuildCapabilities.current.push }
 
@@ -493,31 +502,49 @@ struct NotificationsPage: View {
     }
 }
 
-/// Settings → Transport: how this iPhone reaches your Macs. DEBUG and Demo
-/// builds add the Relay only developer switch.
+/// Settings → Transport: the path each connected Mac's link rides now (``LinkReportSection``), and how
+/// this iPhone reaches your Macs. DEBUG and Demo builds add the Relay only developer switch.
 struct TransportPage: View {
     let settings: SettingsStore
     let store: AppStore
     /// Whether the service has a relay (nil: not known yet).
     let relayAvailable: Bool?
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    /// Whether this iPhone is on a tailnet now (``TailscaleStatus``), checked while the page shows.
+    @State private var tailscaleUp = TailscaleStatus.isConnected
     #if DEBUG
     @AppStorage(DeveloperOptions.relayOnlyKey) private var relayOnly = false
     @AppStorage(DeveloperOptions.blockUDPKey) private var blockUDP = false
+    @AppStorage(DeveloperOptions.forceRelayKey) private var forceRelay = false
+    @AppStorage(DeveloperOptions.proxyOnlyKey) private var proxyOnly = false
+    @AppStorage(DeveloperOptions.dropWireGuardKey) private var dropWireGuard = false
     @AppStorage(DeveloperOptions.browserVideoOnChannelKey) private var browserVideoOnChannel = false
     #endif
 
     var body: some View {
         @Bindable var settings = settings
         List {
+            // Each connected Mac's path, round trip and keystroke echo; absent with no Mac linked.
+            LinkReportSection(store: store)
             Section {
-                ForEach(TransportKind.allCases) { kind in
+                // No WebRTC while it is hidden for v1 (UnfinishedFeature.webrtcTransport).
+                ForEach(TransportKind.offered()) { kind in
                     Button {
                         guard settings.transport != kind else { return }
                         settings.transport = kind
                         theme.haptics.selection()
                     } label: {
                         HStack(spacing: 12) {
-                            UnbrokenText(kind.pickerTitle).foregroundStyle(theme.colors.label)
+                            VStack(alignment: .leading, spacing: 2) {
+                                UnbrokenText(kind.pickerTitle).foregroundStyle(theme.colors.label)
+                                if let detail = kind.pickerDetail {
+                                    Text(detail)
+                                        .font(theme.type.meta)
+                                        .foregroundStyle(theme.colors.label2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
                             Spacer(minLength: 8)
                             Image(systemName: "checkmark")
                                 .font(.body.weight(.semibold))
@@ -537,6 +564,9 @@ struct TransportPage: View {
                 } else {
                     Text("Switching reconnects to your Macs.")
                 }
+            }
+            if settings.transport == .tailscale {
+                tailscaleSection(fallback: $settings.tailscaleFallback)
             }
             Section {
                 Picker(selection: $settings.ultra) {
@@ -585,6 +615,19 @@ struct TransportPage: View {
                 }
                 .disabled(relayAvailable == false && !blockUDP)
                 .accessibilityIdentifier("settings.transport.blockUDP")
+                // The last resort on its own: cmux's WebSocket relay over HTTPS, at the next connection.
+                Toggle(isOn: $forceRelay) {
+                    Text("Relay via cmux (HTTPS) only")
+                }
+                .accessibilityIdentifier("settings.transport.forceRelay")
+                Toggle(isOn: $proxyOnly) {
+                    Text("Proxy only")
+                }
+                .accessibilityIdentifier("settings.transport.proxyOnly")
+                Toggle(isOn: $dropWireGuard) {
+                    Text("Drop WireGuard")
+                }
+                .accessibilityIdentifier("settings.transport.dropWireGuard")
                 Toggle(isOn: $browserVideoOnChannel) {
                     Text("Browser video on channel")
                 }
@@ -595,6 +638,66 @@ struct TransportPage: View {
             #endif
         }
         .settingsPage("Transport")
+        // The link reports the Connection section shows, read once a second only while this page shows.
+        .task { await store.followLinkReports() }
+        .task(id: settings.transport) {
+            // The Tailscale app connects and disconnects outside cmux: keep the row current.
+            guard settings.transport == .tailscale else { return }
+            while !Task.isCancelled {
+                tailscaleUp = TailscaleStatus.isConnected
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { tailscaleUp = TailscaleStatus.isConnected }
+        }
+    }
+
+    /// Tailscale only: whether this iPhone is on a tailnet, a way to fix it, and the fallback.
+    @ViewBuilder
+    private func tailscaleSection(fallback: Binding<Bool>) -> some View {
+        Section {
+            HStack(spacing: 12) {
+                Text("Tailscale")
+                    .foregroundStyle(theme.colors.label)
+                Spacer(minLength: 8)
+                Text(tailscaleUp ? "Connected" : "Not connected")
+                    .foregroundStyle(tailscaleUp ? theme.colors.label2 : theme.colors.danger)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("settings.transport.tailscale.status")
+            if !tailscaleUp {
+                Button {
+                    openURL(TailscaleStatus.appURL) { opened in
+                        if !opened { openURL(TailscaleStatus.appStoreURL) }
+                    }
+                } label: {
+                    // The iOS "open another app" row: accent-tinted words, the leave-the-app arrow at the end.
+                    HStack(spacing: 12) {
+                        Text("Open Tailscale")
+                        Spacer(minLength: 8)
+                        Image(systemName: "arrow.up.forward.app")
+                            .imageScale(.medium)
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(theme.colors.accent)
+                    .contentShape(.rect)
+                }
+                .accessibilityIdentifier("settings.transport.tailscale.open")
+            }
+            Toggle(isOn: fallback) {
+                Text("Fall back to WireGuard")
+            }
+            .accessibilityIdentifier("settings.transport.tailscale.fallback")
+        } header: {
+            Text("Tailscale")
+        } footer: {
+            if tailscaleUp {
+                Text("Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to WireGuard on, a Mac that isn't on your tailnet is reached the built-in way instead.")
+            } else {
+                Text("Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to WireGuard is on.")
+            }
+        }
     }
 
 }
@@ -630,6 +733,9 @@ struct TransportDetails: View {
             #if DEBUG
             if explainsDeveloperOptions {
                 Text("Relay only forces TURN. Block UDP uses TURN over TLS for WireGuard; WebRTC is unchanged. Both reconnect immediately.")
+                    .font(theme.type.meta)
+                    .foregroundStyle(theme.colors.label2)
+                Text("Proxy only blocks UDP and lets TURN over TLS out only through the system's proxy. Drop WireGuard drops WireGuard over UDP while STUN still answers, as a firewall that inspects packets. Both apply at the next connection.")
                     .font(theme.type.meta)
                     .foregroundStyle(theme.colors.label2)
                 Text("Browser video on channel skips the media lane at the next connection.")
@@ -698,7 +804,7 @@ struct Acknowledgement: Sendable {
         self.url = URL(string: url)!
     }
 
-    static let groups: [Group] = [
+    static var groups: [Group] { [
         Group(title: "Terminal", items: [
             Acknowledgement("Ghostty", "MIT", "Terminal emulation and rendering", "https://github.com/ghostty-org/ghostty"),
         ]),
@@ -722,10 +828,11 @@ struct Acknowledgement: Sendable {
             Acknowledgement("swift-asn1", "Apache 2.0", "Used by swift-crypto", "https://github.com/apple/swift-asn1"),
         ]),
         Group(title: "Rendering", items: [
-            Acknowledgement("marked", "MIT", "Markdown in the Feed", "https://github.com/markedjs/marked"),
+            Acknowledgement("marked", "MIT", FeedGate.isEnabled() ? LocalizedStringResource("Markdown in the Feed") : LocalizedStringResource("Markdown"), "https://github.com/markedjs/marked"),
             Acknowledgement("Temml", "MIT", "Math", "https://github.com/ronkok/Temml"),
             Acknowledgement("highlight.js", "BSD 3-Clause", "Code highlighting", "https://github.com/highlightjs/highlight.js"),
+            Acknowledgement("Geist", "SIL OFL 1.1", "The welcome screen's wordmark", "https://github.com/vercel/geist-font"),
         ]),
-    ]
+    ] }
 }
 #endif

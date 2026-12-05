@@ -625,8 +625,15 @@ public final class WorkspaceCreator {
         self.defaults = defaults
         recents = RecentDirectories(defaults: defaults)
         preferredMacID = defaults.string(forKey: Self.preferredMacKey)
-        // Where New Task opens, as last chosen (a terminal until a chat is chosen).
-        if let raw = defaults.string(forKey: Self.taskLaunchKey), let launch = TaskLaunch(rawValue: raw) { taskDraft.launch = launch }
+        #if DEBUG
+        // UI tests start each scene from a clean setup (the kept one is the last scene's).
+        if CommandLine.arguments.contains("-cmux-mobile-fresh-task-setup") {
+            for key in [Self.taskSetupKey, Self.taskLaunchKey, Self.agentSettingsKey] { defaults.removeObject(forKey: key) }
+        }
+        #endif
+        // New Task starts as it was last left: its agents, Mac, folder and Chat or Terminal (a
+        // terminal until a chat is chosen); each agent's settings are kept per agent.
+        restoreTaskSetup()
     }
 
     /// The active team's Macs this backend can create on, in team order.
@@ -952,6 +959,8 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     public var failNext: String?
     /// The refusal is the Mac's words for the person (a live chat refusal), shown as they are.
     public var failNextForPerson = false
+    /// The next tab create is refused with these words (a workspace create is not).
+    public var failNextTab: String?
     /// What Jump to Latest Unread and Jump to Last Prompt find (`TabAttentionBackend`).
     public var attention: (unread: TabAttentionPlace?, prompt: TabAttentionPlace?) = (nil, nil)
     /// Where Toggle Terminal and Chat's pairings and faces are kept (the shell's; none keeps nothing).
@@ -968,9 +977,13 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     /// Agents can start from the phone (off: no agent entries, so no New Task).
     public var offersAgents = true
+    /// Agent chats (acpmux, the `""` entry) can start, as a live Mac offers them, beside the named
+    /// harnesses: New Workspace's New Agent Chat ▸ (its captures).
+    public var offersAgentChats = false
 
     public func options(on macID: String) -> WorkspaceCreationOptions {
-        WorkspaceCreationOptions(directories: true, agents: offersAgents ? ["claude", "codex"] : [], browser: true, cloneFromGit: false)
+        let agents = offersAgents ? (offersAgentChats ? ["", "claude", "codex"] : ["claude", "codex"]) : []
+        return WorkspaceCreationOptions(directories: true, agents: agents, browser: true, cloneFromGit: false)
     }
 
     public func create(_ request: NewWorkspaceRequest, placeholder: Workspace) async throws -> Workspace {
@@ -1055,13 +1068,27 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
                 AgentHarnessChoice(id: "codex", name: "Codex", family: "codex", unavailableReason: AgentCatalog.refusedReason),
             ])
         }
+        // As a Mac's acpmux lists them: each model's efforts, the modes a phone may start, and
+        // what the agent's chats reported (mode names). No Fast mode: a phone may not set it.
+        let claudeEfforts = ["low", "medium", "high", "xhigh", "max"]
+        let modes = [AgentSettingChoice(id: "default", name: "Manual", detail: "Always ask before making changes"),
+                     AgentSettingChoice(id: "plan", name: "Plan", detail: "Create a plan before making changes")]
         return AgentCatalog(harnesses: [
             AgentHarnessChoice(id: "claude", name: "Claude Code", family: "claude", isDefault: true,
-                               models: [AgentModelChoice(id: "opus", name: "Opus"), AgentModelChoice(id: "sonnet", name: "Sonnet")],
-                               defaultModel: "opus"),
+                               models: [AgentModelChoice(id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: claudeEfforts, defaultEffort: "high",
+                                                         shortName: "Opus 5.5", aliases: ["opus"]),
+                                        AgentModelChoice(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", efforts: claudeEfforts,
+                                                         defaultEffort: "high", shortName: "Sonnet 5.5", aliases: ["sonnet"]),
+                                        AgentModelChoice(id: "claude-haiku-5-5", name: "Claude Haiku 5.5", shortName: "Haiku 5.5", aliases: ["haiku"]),
+                                        AgentModelChoice(id: "claude-opus-5", name: "Claude Opus 5", efforts: claudeEfforts, defaultEffort: "high",
+                                                         shortName: "Opus 5", isCurrent: false),
+                                        AgentModelChoice(id: "claude-opus-4-8", name: "Claude Opus 4.8", efforts: ["low", "medium", "high"],
+                                                         defaultEffort: "high", shortName: "Opus 4.8", isCurrent: false)],
+                               defaultModel: "opus", askingModes: ["default", "plan"], reportedModes: modes),
             AgentHarnessChoice(id: "claude-cr", name: "Claude Code Router", family: "claude",
-                               models: [AgentModelChoice(id: "gpt-5.5", name: "GPT-5.5"), AgentModelChoice(id: "kimi-k2", name: "Kimi K2")],
-                               defaultModel: "gpt-5.5"),
+                               models: [AgentModelChoice(id: "gpt-5.5", name: "GPT-5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
+                                        AgentModelChoice(id: "kimi-k2", name: "Kimi K2")],
+                               defaultModel: "gpt-5.5", askingModes: ["default", "plan"], reportedModes: modes),
             AgentHarnessChoice(id: "codex", name: "Codex", family: "codex", unavailableReason: AgentCatalog.refusedReason),
         ])
     }
@@ -1069,6 +1096,10 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// Mock mode only: the tab exists in the mock store alone.
     public func createTab(_ kind: NewTabKind, in workspace: Workspace) async throws -> WorkspaceTab {
         try await settle()
+        if let message = failNextTab {
+            failNextTab = nil
+            throw WorkspaceCreationError(message, isForPerson: true)
+        }
         let id = "t-\(UUID().uuidString.prefix(8).lowercased())"
         return switch kind {
         case .agent(let start):
@@ -1145,10 +1176,13 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     /// Tabs Restart Shell Here was sent for, in order (tests).
     public private(set) var restartedShells: [String] = []
+    /// Mock mode: the Mac started a tab's shell again (a demo sends its tree with the shell running).
+    public var onRestartShell: (@MainActor (WorkspaceTab, Workspace) -> Void)?
 
     public func restartShell(_ tab: WorkspaceTab, in workspace: Workspace) async throws {
         try await settle()
         restartedShells.append(tab.id)
+        onRestartShell?(tab, workspace)
     }
 
     /// Every edit the mock received, in order (tests).

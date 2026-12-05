@@ -1,13 +1,14 @@
 import React, { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { DismissButton } from "../../../ui/DismissButton";
 import { Icon } from "../icons/Icon";
+import { NeedsYouLabel } from "../needsYou/NeedsYouMark";
 import { experimentArm } from "../../../experiments/experiment";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
-import { Check, ChevronDown, ChevronLeft, ChevronRight } from "../conversation/icons";
+import { Check, ChevronRight } from "../conversation/icons";
+import { CardDismiss } from "./CardDismiss";
 import { usePaneLanguage, useT, type Translate } from "../i18n";
 import { ANSWER_HOLD_MS, useAnswerHold } from "../answerHold";
-import { Keycap } from "../Keycap";
+import { KeyHint } from "../../../ui/KeyHint";
 import { NativeError } from "../nativeError";
 import { knownRefusalText } from "../transportErrors";
 import {
@@ -46,9 +47,10 @@ import { questionPreviewLayout, type QuestionPreviewLayout } from "./previewLayo
 import { QUESTION_KEY_REQUEST_EVENT, type QuestionKeyRequestEvent } from "./keyReply";
 import { shownPreview, previewText } from "./questionCardModel";
 import { focusRoute } from "../../../ui/focusRoute";
+import { intl } from "../../../ui/intl";
+import { WithFacts } from "../chips/FactsHoverCard";
 
-/// The keys a pending card answers while focus is inside it (the AgentQuestionCardState inputs).
-/// Arrow keys may repeat; a held digit, Enter or Space answers once.
+/// Keys a pending card answers while focus is inside it (AgentQuestionCardState inputs). Arrows may repeat; a held digit, Enter or Space answers once.
 function inputForKey(key: string): CardInput | undefined {
   if (/^[1-9]$/.test(key)) return { type: "number", value: Number(key) };
   switch (key) {
@@ -71,22 +73,14 @@ function inputForKey(key: string): CardInput | undefined {
 
 const REPEATS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
-/// Ordinary questions use a numbered prompt card with a custom answer and Skip / Send. Close
-/// folds it without answering. Consent and preview questions keep their own layouts. An ask of
-/// several questions says Next while another item is open, and names any answers it still needs.
-/// Bare keys work while focus is inside the card, and it takes the keyboard on arrival only when
-/// nothing else has it or the composer is empty. A click chooses an option and never sends it (Leo,
-/// 2026-10-24: "just clicking it directly just automatically sends the input. So it makes the skip
-/// and submit buttons redundant"): Submit or ⌘↩ sends, Enter sends the highlighted row, and a
-/// double-click on a single-choice option chooses and sends it. A yes-or-no ask (model.ts
-/// `consentChoice`, the folder trust card) is ChatGPT's consent card instead: the question, one muted
-/// line of what Allow does, and its two buttons, Deny with esc and Allow with ↩ (Leo's 2026-10-29
-/// reference). Escape skips the waiting ask,
-/// including from Other, and claims the key so it cannot also stop the turn or hide the floating
-/// chat. Other accepts Enter to submit and Shift-Enter for a newline. A reply acpmux refuses shows
-/// its error on the card, which takes input again for a retry. Only a person's click or key sends
-/// an answer. Memoized on its immutable question (and reply handler): a decided ask's record in the
-/// transcript never redraws while tokens stream elsewhere in the turn.
+/// Every pending ask is one card (Lucas, 2026-11-24, one look for every harness and previews): a "Needs your input" line with pager and close, the question as title, numbered rows (checkboxes for several answers), the preview beside them, and a last row with custom answer, Skip and Send.
+/// Close folds it to a pill without answering. A multi-question ask says Next while another item is open and names answers still needed.
+/// Bare keys work while focus is in the card; it takes the keyboard on arrival only if nothing else has it or the composer is empty.
+/// A click chooses and never sends (Leo, 2026-10-24: "just clicking it directly just automatically sends the input. So it makes the skip and submit buttons redundant"): Submit or ⌘↩ sends, Enter sends the highlighted row, double-click on a single-choice option chooses and sends.
+/// A yes-or-no ask (model.ts `consentChoice`, folder trust card) is ChatGPT's consent card: question, one muted line on what Allow does, Deny (esc) and Allow (↩) (Leo's 2026-10-29 reference).
+/// Escape skips the ask, including from Other, and claims the key so it cannot also stop the turn or hide the floating chat. Other: Enter submits, Shift-Enter newline.
+/// A reply acpmux refuses shows its error on the card, which takes input again. Only a person's click or key sends.
+/// Memoized on its immutable question and reply handler, so a decided ask never redraws while tokens stream elsewhere.
 export const QuestionCard = memo(function QuestionCard({
   question,
   onReply,
@@ -97,51 +91,54 @@ export const QuestionCard = memo(function QuestionCard({
   if (question.state.kind === "answered")
     return <AnsweredQuestion question={question} answer={question.state.answer} />;
   if (question.state.kind === "cancelled") return <CancelledQuestion question={question} />;
-  // Keyed by the ask: a new ask starts unfolded with fresh choices.
+  // Keyed by ask: a new ask starts unfolded with fresh choices.
   return <PendingAsk key={question.id} question={question} onReply={onReply} />;
 });
 
-/// Hands the host a reply. A promise that rejects means the reply was refused and the ask stays.
+/// Hands the host a reply; a rejected promise means refused and the ask stays.
 type ReplyHandler = (reply: QuestionReply) => void | Promise<unknown>;
 
-/// Folding keeps the pending card mounted, so choices and custom text survive. Ordinary questions
-/// close from their header and reopen from Needs your input; consent and preview cards keep their pill.
+/// Folding keeps the card mounted, so choices and custom text survive. A question closes from its header and reopens from the pill; a consent has no close (Deny is its no).
 function PendingAsk({ question, onReply }: { question: AgentQuestion; onReply: ReplyHandler }) {
-  const t = useT();
   const cardId = useId();
   const [open, setOpen] = useState(true);
   const ask = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(true);
-  const promptCard = question.source.harness !== "acp" && !consentChoice(question) && !question.items.some(hasPreviews);
+  const consent = consentChoice(question) !== undefined;
   useLayoutEffect(() => {
     const reopened = open && !wasOpen.current;
+    const closed = !open && wasOpen.current;
     wasOpen.current = open;
-    if (!reopened || !promptCard) return;
+    // Closing removes the focused close button: the reopening pill takes the keyboard.
+    if (closed) {
+      // A click does not focus a WebKit button, so the keyboard may still sit on a hidden row.
+      const pill = ask.current?.querySelector<HTMLElement>(".acpmux-question-status");
+      const active = ask.current?.ownerDocument.activeElement;
+      if (pill && (!active || active === ask.current?.ownerDocument.body || ask.current?.contains(active)))
+        focusRoute(pill, "person", "closed an agent's question");
+      return;
+    }
+    if (!reopened) return;
     focusRoute(
       ask.current?.querySelector<HTMLElement>(".acpmux-question-other textarea, [data-row][data-highlighted]"),
       "system",
       "an agent's question",
     );
-  }, [open, promptCard]);
+  }, [open]);
   return (
-    <div
-      ref={ask}
-      className="acpmux-question-ask"
-      data-prompt-card={promptCard || undefined}
-      data-folded={!open || undefined}
-    >
-      {(!promptCard || !open) && (
+    <div ref={ask} className="acpmux-question-ask" data-consent={consent || undefined} data-folded={!open || undefined}>
+      {!open && (
         <button
           type="button"
           className="acpmux-question-status"
+          data-dock-clear=""
           aria-expanded={open}
           aria-controls={cardId}
-          onClick={() => setOpen((shown) => !shown)}
+          onClick={() => setOpen(true)}
         >
           <span className="acpmux-question-status-pill">
-            <span className="acpmux-needs-you-dot" aria-hidden="true" />
-            {t("question.needsInput")}
-            <ChevronDown size={12} className="acpmux-question-status-chevron" />
+            <NeedsYouLabel />
+            <ChevronRight size={12} className="acpmux-question-status-chevron" />
           </span>
         </button>
       )}
@@ -150,16 +147,13 @@ function PendingAsk({ question, onReply }: { question: AgentQuestion; onReply: R
         hidden={!open}
         question={question}
         onReply={onReply}
-        promptCard={promptCard}
         onDismiss={() => setOpen(false)}
       />
     </div>
   );
 }
 
-/// A refused reply's message when it is already in the person's language: the app's reply
-/// (NativeError's userMessage) or the pane's own words for a lost or timed-out request
-/// (`native.*`, direct.ts). Any other message is acpmux's English, meant for its CLI.
+/// A refused reply's message when already in the person's language: the app's (NativeError userMessage) or the pane's own for lost or timed-out requests (`native.*`, direct.ts). Other messages are acpmux's English, for its CLI.
 function localizedMessage(error: unknown): string | undefined {
   if (!(error instanceof Error) || !error.message) return undefined;
   const { code } = error as { code?: unknown };
@@ -167,9 +161,7 @@ function localizedMessage(error: unknown): string | undefined {
   return local ? error.message : undefined;
 }
 
-/// Whether a card that just arrived may take the keyboard: nothing in the page has it, or the
-/// composer has it, and either way the composer holds no draft. A half-written (or restored)
-/// prompt keeps it, so a typed digit or Enter never answers the ask by surprise.
+/// Whether a new card may take the keyboard: nothing has it, or the composer has it, and the composer holds no draft. A half-written or restored prompt keeps it, so a digit or Enter never answers by surprise.
 function keyboardIsIdle(document: Document): boolean {
   const active = document.activeElement;
   if (!active || active === document.body) return !composerHasDraft(document);
@@ -192,20 +184,16 @@ function enterReply(question: AgentQuestion, state: CardState): string | undefin
   }
 }
 
-// The rows are buttons with radio or checkbox roles (a radiogroup or group), not native inputs:
-// one roving tab stop and the reducer's keys drive them, and the Other row turns into a text field
-// in place. aria-checked carries the choice.
+// Rows are buttons with radio or checkbox roles, not native inputs: one roving tab stop and the reducer's keys drive them, and Other becomes a text field in place. aria-checked carries the choice.
 function PendingQuestion({
   id,
   hidden,
   question,
   onReply,
-  promptCard,
   onDismiss,
 }: {
   id: string;
   hidden: boolean;
-  promptCard: boolean;
   onDismiss(): void;
   question: AgentQuestion;
   onReply: ReplyHandler;
@@ -215,32 +203,26 @@ function PendingQuestion({
   const previewId = useId();
   const hintId = useId();
   const language = usePaneLanguage();
-  const listFormat = new Intl.ListFormat(language, { type: "conjunction" });
+  const listFormat = intl.ListFormat(language, { type: "conjunction" });
   const group = useRef<HTMLFieldSetElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [stored, setStored] = useState(() => cardState(question));
-  // The ask being answered, read at once: a second click before the card renders again (a
-  // consent's double click) must not answer twice.
+  // The ask being answered, read at once so a second click before re-render (a consent's double click) cannot answer twice.
   const sending = useRef<string | undefined>(undefined);
-  // The ask a person already answered: the owner clears it a moment later, and until then a
-  // second click or key must not answer it again. A refused reply clears it for a retry. Held for
-  // ANSWER_HOLD_MS at most (answerHold.ts): an owner that never clears the ask (the agent
-  // exited, the link dropped) leaves the card taking an answer again, never dimmed for good.
+  // The ask already answered: the owner clears it shortly, and until then a second click or key must not answer again. A refused reply clears it. Held at most ANSWER_HOLD_MS (answerHold.ts), so an owner that never clears it (agent exited, link dropped) never leaves the card dimmed for good.
   const [sentFor, setSentFor] = useAnswerHold<string>(ANSWER_HOLD_MS, (askId) => {
     if (sending.current === askId) sending.current = undefined;
   });
   const [keyPendingFor, setKeyPendingFor] = useAnswerHold<string>(ANSWER_HOLD_MS, (askId) => {
     if (sending.current === askId) sending.current = undefined;
   });
-  // The last reply's refusal, shown until the next try: the card's sentence, then the pane's words
-  // for a refusal it knows (transportErrors.ts) or a message already in the person's language (the
-  // app's or the pane's own). acpmux's English is for its CLI.
+  // The last reply's refusal, shown until the next try: the card's sentence, then the pane's words for a known refusal (transportErrors.ts) or a message already localized. acpmux's English is for its CLI.
   const [refused, setRefused] = useState<{ reason?: string } | undefined>();
-  // The row under the pointer: its preview shows while it is hovered, then the highlighted row's.
+  // The row under the pointer: its preview shows while hovered, then the highlighted row's.
   const [hovered, setHovered] = useState<{ item: string; row: number } | undefined>();
   // Where the preview draws (previewLayout.experiment.ts); read once per card.
   const [layout] = useState<QuestionPreviewLayout>(() => experimentArm(questionPreviewLayout));
-  // A new snapshot of the same ask keeps the person's choices; another ask starts fresh.
+  // A new snapshot of the same ask keeps choices; another ask starts fresh.
   let state = stored;
   if (stored.question !== question) {
     state = stored.question.id === question.id ? updateCard(stored, question) : cardState(question);
@@ -252,7 +234,7 @@ function PendingQuestion({
 
   const refuseReply = useCallback(
     (askId: string, error: unknown) => {
-      // The ask stays pending: say why on the card and take input again.
+      // The ask stays pending: say why and take input again.
       if (sending.current === askId) sending.current = undefined;
       setSentFor((current) => (current === askId ? undefined : current));
       const known = knownRefusalText(error);
@@ -291,8 +273,7 @@ function PendingQuestion({
         return;
       currentRequest = request.id;
       sending.current = question.id;
-      // Mark only the card busy: disabling Other or changing its editing state before the
-      // native host redeems its snapshot would revoke the exact DOM evidence it is checking.
+      // Mark only the card busy: disabling Other or changing its editing state before the native host redeems its snapshot would revoke the DOM evidence it checks.
       setKeyPendingFor(question.id);
       setRefused(undefined);
       void request.result.then(
@@ -322,7 +303,7 @@ function PendingQuestion({
     const view = card?.ownerDocument.defaultView ?? window;
     view.dispatchEvent(new view.Event(COMPOSER_READY_EVENT));
   };
-  // A yes-or-no ask (consentChoice) draws as its two buttons, with no option list, Skip or Submit.
+  // A yes-or-no ask (consentChoice) draws as two buttons, no list, Skip or Submit.
   const consent = consentChoice(question);
   const skip = () => {
     if (sent) return;
@@ -344,8 +325,7 @@ function PendingQuestion({
       return;
     }
     if (!card) return;
-    // Focus follows the highlight (a roving tab stop) while the keyboard is in the list, and a
-    // clicked row takes it so its keys work next; the Other field takes it while editing.
+    // Focus follows the highlight (roving tab stop) while the keyboard is in the list; a clicked row takes it; Other's field takes it while editing.
     if (next.editingOther) card.querySelector<HTMLTextAreaElement>(".acpmux-question-other textarea")?.focus();
     else if (
       keyboardInList ||
@@ -361,24 +341,24 @@ function PendingQuestion({
     const step = sendCard(state, input);
     const card = group.current;
     const focused = card?.ownerDocument.activeElement;
-    // Whether the keyboard is in the list or the Other field (it may unmount during the update).
+    // Whether the keyboard is in the list or Other field (it may unmount during the update).
     const inList =
-      focused instanceof HTMLElement && focused.closest(".acpmux-question-rows, .acpmux-question-other") !== null;
+      focused instanceof HTMLElement &&
+      focused.closest(".acpmux-question-rows, .acpmux-question-other, .acpmux-question-other-choice") !== null;
     flushSync(() => setStored(step.state));
     apply(step.effect, step.state, input, inList || focused === card);
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    // WebKit sends the Enter that commits an IME candidate after compositionend, as keyCode 229.
+    // WebKit sends the Enter committing an IME candidate after compositionend, as keyCode 229.
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    // A consent's Return (or ⌘↩) is its Allow, except on a focused Not now, which presses that.
+    // A consent's Return (or ⌘↩) is Allow, except on a focused Not now, which presses that.
     if (consent && event.key === "Enter" && !event.ctrlKey && !event.altKey && !event.shiftKey) {
       if (!event.metaKey && (event.target as HTMLElement).closest(".acpmux-question-skip")) return;
       event.preventDefault();
       if (!event.repeat) dispatch({ type: "number", value: consent.accept + 1 });
       return;
     }
-    // ⌘↩ submits from anywhere in the card, the Other field included. With nothing chosen yet it
-    // answers like Enter: the highlighted row, then Submit once every item has an answer.
+    // ⌘↩ submits from anywhere in the card, Other included. With nothing chosen it acts like Enter: the highlighted row, then Submit once every item is answered.
     if (event.key === "Enter" && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
       event.preventDefault();
       if (!event.repeat) dispatch(canSubmit(state) ? { type: "submit" } : { type: "confirm" });
@@ -386,7 +366,7 @@ function PendingQuestion({
     }
     const target = event.target as HTMLElement;
     const inOther = target.closest(".acpmux-question-other") !== null;
-    // Ctrl-N/P are list navigation, never text-editing shortcuts in Other.
+    // Ctrl-N/P navigate the list, never edit text in Other.
     if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !inOther) {
       const key = event.key.toLowerCase();
       if (key === "n" || key === "p") {
@@ -401,17 +381,16 @@ function PendingQuestion({
       if (!event.repeat) skip();
       return;
     }
-    // A consent has no list, so its number and arrow keys pick nothing out of sight. They are
-    // still consumed, so a digit never falls through to the composer as typed text.
+    // A consent has no list, so number and arrow keys pick nothing, but are consumed so a digit never reaches the composer as text.
     if (consent) {
       if (/^[1-9]$|^Arrow(?:Up|Down)$/.test(event.key)) event.preventDefault();
       return;
     }
-    // In Other, plain Enter submits; Shift-Enter and every other editing key stay native.
+    // In Other, plain Enter submits; Shift-Enter and other editing keys stay native.
     if (inOther) {
       if (event.key !== "Enter") return;
     } else if (
-      target.closest(".acpmux-question-actions, .acpmux-question-tabs, .acpmux-question-bar") &&
+      target.closest(".acpmux-question-actions, .acpmux-question-bar") &&
       !/^[1-9]$|^Arrow(?:Up|Down)$/.test(event.key)
     ) {
       return; // Enter and Space press the focused Submit, Skip or tab button.
@@ -422,13 +401,11 @@ function PendingQuestion({
     if (event.repeat && !REPEATS.has(event.key)) return;
     dispatch(input);
   };
-  // The keys reach the card from its focused rows, field and buttons, so it listens natively:
-  // the fieldset is a group, not a control of its own. It runs
-  // before the composer's document listener, which skips a key the card prevented.
+  // Keys reach the card from focused rows, field and buttons, so it listens natively (the fieldset is a group, not a control). It runs before the composer's document listener, which skips prevented keys.
   useEffect(() => {
     const element = group.current;
     if (!element) return;
-    // ui-allow: the keys are the shared AgentQuestionCardState inputs (number keys, a roving highlight, items), which no src/ui widget offers; the Mac card answers the same keys.
+    // ui-allow: keys are the shared AgentQuestionCardState inputs (number keys, roving highlight, items), which no src/ui widget offers; the Mac card answers the same keys.
     const header = bar.current;
     element.addEventListener("keydown", onKeyDown);
     header?.addEventListener("keydown", onKeyDown);
@@ -437,8 +414,7 @@ function PendingQuestion({
       header?.removeEventListener("keydown", onKeyDown);
     };
   });
-  // A new ask takes an idle keyboard, so its keys work without a click first. Only on arrival:
-  // later snapshots of the same ask leave focus where the person put it.
+  // A new ask takes an idle keyboard so keys work without a click. Only on arrival: later snapshots leave focus where the person put it.
   const arrived = useRef<string | undefined>(undefined);
   useEffect(() => {
     const card = group.current;
@@ -457,8 +433,7 @@ function PendingQuestion({
       next = step.state;
     }
     flushSync(() => setStored(next));
-    // The keyboard goes to that question's rows, so its arrows and Return answer it (the card
-    // leaves both keys to a focused tab button).
+    // Focus that question's rows so arrows and Return answer it (the card leaves both keys to a focused tab button).
     group.current?.querySelector<HTMLElement>(`[data-row="${highlightedRow(next)}"]`)?.focus();
   };
 
@@ -487,27 +462,31 @@ function PendingQuestion({
             {inlineText(item.prompt)}
             {accept.detail && <span className="acpmux-question-scope">{inlineText(accept.detail)}</span>}
           </span>
-          {item.header && <span className="acpmux-question-chip">{item.header}</span>}
         </legend>
         {refused && (
           <p className="acpmux-question-error" role="alert">
+            {/* retry-prompt-ok: answering again re-sends the answer to the agent, the person chooses to */}
             {t("question.replyFailed")}
             {refused.reason && " "}
             {refused.reason && <span className="acpmux-question-error-reason">{refused.reason}</span>}
           </p>
         )}
         <div className="acpmux-question-actions">
-          <button
-            type="button"
-            className="acpmux-question-skip"
-            aria-keyshortcuts="Escape"
-            title={reject.detail}
-            disabled={sent}
-            onClick={skip}
-          >
-            {inlineText(reject.label)}
-            <Keycap>esc</Keycap>
-          </button>
+          <WithFacts facts={[{ value: reject.detail ?? "" }]}>
+            {(facts) => (
+              <button
+                {...facts}
+                type="button"
+                className="acpmux-question-skip"
+                aria-keyshortcuts="Escape"
+                disabled={sent}
+                onClick={skip}
+              >
+                {inlineText(reject.label)}
+                <KeyHint keys="esc" aria-hidden="true" />
+              </button>
+            )}
+          </WithFacts>
           <button
             type="button"
             className="acpmux-question-submit"
@@ -516,7 +495,7 @@ function PendingQuestion({
             onClick={() => dispatch({ type: "number", value: consent.accept + 1 })}
           >
             {inlineText(accept.label)}
-            <Keycap>↩</Keycap>
+            <KeyHint keys="↩" aria-hidden="true" />
           </button>
         </div>
       </fieldset>
@@ -531,8 +510,7 @@ function PendingQuestion({
   const multi = item.multiSelect;
   const draft = state.otherDrafts[item.id] ?? "";
   const ready = canSubmit(state) && !sent;
-  // The primary button says what it does: Next while another question is still open, else Submit.
-  // A Submit that cannot send yet names the questions it waits for, so it is never a silent pill.
+  // The primary button says Next while another question is open, else Submit. A Submit that cannot send yet names the questions it waits for, never a silent pill.
   const action = primaryAction(state);
   const waitingFor =
     action === "submit" && !ready && !sent && state.question.items.length > 1
@@ -542,10 +520,11 @@ function PendingQuestion({
         })
       : [];
   const agent = question.source.agentName ?? t("question.agent");
-  const answer = state.question.items.length > 1 ? cardAnswer(state) : undefined;
+  // A multi-question ask keeps one size while paging (#56534): the other questions sit in the shown one's grid cells, hidden and inert, so title and rows take the tallest question's room and the buttons stay put.
+  const many = state.question.items.length > 1;
+  const others = many ? state.question.items.filter((each) => each.id !== item.id) : [];
   const other = item.allowsOther && (
     <OtherRow
-      promptCard={promptCard}
       t={t}
       row={item.options.length}
       editing={state.editingOther}
@@ -561,24 +540,34 @@ function PendingQuestion({
   );
   return (
     <>
-      {promptCard && !hidden && (
+      {!hidden && (
         <div className="acpmux-question-bar" ref={bar}>
           <span>
-            <Icon name="agent.question" size={16} />
-            {t("waiting.kind.question")}
+            <NeedsYouLabel />
           </span>
           <div className="acpmux-question-bar-actions">
-            {state.question.items.length > 1 && (
+            {/* The questions Send still waits for: one line beside the pager that steps to them, so
+                it never adds a line under the rows when the last question shows (#56534). */}
+            {waitingFor.length > 0 && (
+              <span id={hintId} className="acpmux-question-hint">
+                {t("question.answerToSubmit", { questions: listFormat.format(waitingFor) })}
+              </span>
+            )}
+            {many && (
               <div className="acpmux-question-navigation">
+                {/* Both steps draw the one chevron (the previous one mirrored), and their tooltips
+                    open above the bar, never over the question under it (#56534). */}
                 <button
                   type="button"
                   className="acpmux-question-nav-button"
+                  data-step="previous"
                   aria-label={t("hat.questions.previous")}
                   title={t("hat.questions.previous")}
+                  data-tooltip-side="top"
                   disabled={sent || keyPendingFor === question.id || state.activeItem === 0}
                   onClick={() => goToItem(state.activeItem - 1)}
                 >
-                  <ChevronLeft size={12} />
+                  <ChevronRight size={12} />
                 </button>
                 <span
                   className="acpmux-question-position"
@@ -592,6 +581,7 @@ function PendingQuestion({
                   className="acpmux-question-nav-button"
                   aria-label={t("hat.questions.next")}
                   title={t("hat.questions.next")}
+                  data-tooltip-side="top"
                   disabled={
                     sent || keyPendingFor === question.id || state.activeItem === state.question.items.length - 1
                   }
@@ -601,7 +591,7 @@ function PendingQuestion({
                 </button>
               </div>
             )}
-            <DismissButton label={t("message.dismiss")} onDismiss={onDismiss} />
+            <CardDismiss label={t("message.dismiss")} onDismiss={onDismiss} />
           </div>
         </div>
       )}
@@ -610,7 +600,7 @@ function PendingQuestion({
         id={id}
         hidden={hidden}
         className="acpmux-question"
-        role={promptCard ? (multi ? "group" : "radiogroup") : undefined}
+        role={multi ? "group" : "radiogroup"}
         aria-labelledby={legendId}
         aria-busy={sent || keyPendingFor === question.id || undefined}
         data-cmux-question-session={question.source.session}
@@ -621,89 +611,94 @@ function PendingQuestion({
       >
         <legend id={legendId} className="acpmux-question-head">
           <span className="acpmux-hidden-label">{t("question.asking", { agent })}</span>
-          <span className="acpmux-question-prompt">{inlineText(item.prompt)}</span>
-          {!promptCard && item.header && <span className="acpmux-question-chip">{item.header}</span>}
-        </legend>
-        {!promptCard && state.question.items.length > 1 && (
-          <div className="acpmux-question-tabs">
-            {state.question.items.map((each, index) => (
-              <button
-                key={each.id}
-                type="button"
-                className="acpmux-question-tab"
-                aria-current={index === state.activeItem ? "step" : undefined}
-                data-answered={(answer && itemAnswerText(each, answer) !== "") || undefined}
-                aria-label={t("question.step", { n: index + 1, count: state.question.items.length })}
-                onClick={() => goToItem(index)}
-              >
-                {each.header ?? index + 1}
-              </button>
+          <span className="acpmux-question-pages">
+            <span className="acpmux-question-prompt">{inlineText(item.prompt)}</span>
+            {others.map((each) => (
+              <span key={each.id} className="acpmux-question-prompt-sizer" aria-hidden="true" inert>
+                {inlineText(each.prompt)}
+              </span>
             ))}
-          </div>
-        )}
-        <div className="acpmux-question-body">
+          </span>
+        </legend>
+        <div className="acpmux-question-pages">
           <div
-            className="acpmux-question-rows"
-            role={promptCard ? undefined : multi ? "group" : "radiogroup"}
-            aria-labelledby={legendId}
-            onMouseLeave={() => setHovered(undefined)}
+            className="acpmux-question-body"
+            data-preview={showPreview || undefined}
+            data-preview-layout={showPreview ? layout : undefined}
           >
-            {item.options.map((option, row) => {
-              const chosen = isChosen(state, option, item);
-              const key = row < 9 ? String(row + 1) : undefined;
-              return (
-                <React.Fragment key={option.id}>
-                  <button
-                    type="button"
-                    className="acpmux-question-row"
-                    data-focus-ring="row"
-                    role={multi ? "checkbox" : "radio"}
-                    aria-checked={chosen}
-                    aria-keyshortcuts={key}
-                    aria-disabled={sent || undefined}
-                    data-row={row}
-                    data-highlighted={row === highlighted || undefined}
-                    // ui-allow: the roving tab stop follows the reducer's highlighted row (radio and checkbox rows alike).
-                    tabIndex={row === highlighted ? 0 : -1}
-                    onClick={() => dispatch({ type: "click", row })}
-                    onDoubleClick={() => dispatch({ type: "doubleClick", row })}
-                    onMouseEnter={() => setHovered({ item: item.id, row })}
-                  >
-                    {promptCard ? (
-                      <span className="acpmux-question-number" data-chosen={chosen || undefined} aria-hidden="true">
-                        {multi && chosen ? <Check size={12} /> : row + 1}
+            <div className="acpmux-question-rows" onMouseLeave={() => setHovered(undefined)}>
+              {item.options.map((option, row) => {
+                const chosen = isChosen(state, option, item);
+                const key = row < 9 ? String(row + 1) : undefined;
+                return (
+                  <React.Fragment key={option.id}>
+                    <button
+                      type="button"
+                      className="acpmux-question-row"
+                      data-focus-ring="row"
+                      role={multi ? "checkbox" : "radio"}
+                      aria-checked={chosen}
+                      aria-keyshortcuts={key}
+                      aria-disabled={sent || undefined}
+                      data-row={row}
+                      data-highlighted={row === highlighted || undefined}
+                      // ui-allow: roving tab stop follows the reducer's highlighted row (radio and checkbox rows).
+                      tabIndex={row === highlighted ? 0 : -1}
+                      onClick={() => dispatch({ type: "click", row })}
+                      onDoubleClick={() => dispatch({ type: "doubleClick", row })}
+                      onMouseEnter={() => setHovered({ item: item.id, row })}
+                    >
+                      {multi ? (
+                        <ChoiceMark multi chosen={chosen} />
+                      ) : (
+                        <span className="acpmux-question-number" data-chosen={chosen || undefined} aria-hidden="true">
+                          {row + 1}
+                        </span>
+                      )}
+                      <span className="acpmux-question-text">
+                        <span className="acpmux-question-label">{inlineText(option.label)}</span>
+                        {option.detail && <span className="acpmux-question-detail">{inlineText(option.detail)}</span>}
                       </span>
-                    ) : (
-                      <ChoiceMark multi={multi} chosen={chosen} />
-                    )}
-                    <span className="acpmux-question-text">
-                      <span className="acpmux-question-label">{inlineText(option.label)}</span>
-                      {option.detail && <span className="acpmux-question-detail">{inlineText(option.detail)}</span>}
-                    </span>
-                  </button>
-                  {layout === "inline" && option === previewOption && preview}
-                </React.Fragment>
-              );
-            })}
-            {!promptCard && other}
+                    </button>
+                    {layout === "inline" && option === previewOption && preview}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+            {layout !== "inline" && preview}
           </div>
-          {layout !== "inline" && preview}
+          {others.map((each) => (
+            <RowsSizer key={each.id} item={each} t={t} layout={layout} />
+          ))}
         </div>
         {refused && (
           <p className="acpmux-question-error" role="alert">
+            {/* retry-prompt-ok: answering again re-sends the answer to the agent, the person chooses to */}
             {t("question.replyFailed")}
             {refused.reason && " "}
             {refused.reason && <span className="acpmux-question-error-reason">{refused.reason}</span>}
           </p>
         )}
-        <div className={promptCard ? "acpmux-question-footer" : undefined}>
-          {promptCard && other}
-          <div className="acpmux-question-actions">
-            {waitingFor.length > 0 && (
-              <span id={hintId} className="acpmux-question-hint">
-                {t("question.answerToSubmit", { questions: listFormat.format(waitingFor) })}
+        {/* Bare (no gap or hairline over it) only when no question of the ask has options, so a free-text
+            page of a longer ask keeps the footer where the others put it. */}
+        <div
+          className="acpmux-question-footer"
+          data-bare={state.question.items.every((each) => each.options.length === 0) || undefined}
+        >
+          {other ||
+            // A page with no typed answer keeps its room when another question of the ask has one, so
+            // a narrow card wraps Skip and Send under it on every page or on none. The room is the
+            // answer row's own words, unseen: an empty box shrank under the row's least width and kept
+            // Skip and Send beside it where the row wrapped them (28 px of shift at 340 px).
+            (others.some((each) => each.allowsOther) && (
+              <span className="acpmux-question-row acpmux-question-other-room" aria-hidden="true" inert>
+                <EditMark />
+                <span className="acpmux-question-text">
+                  <span className="acpmux-question-label">{t("question.otherPlaceholder")}</span>
+                </span>
               </span>
-            )}
+            ))}
+          <div className="acpmux-question-actions">
             <button
               type="button"
               className="acpmux-question-skip"
@@ -712,8 +707,10 @@ function PendingQuestion({
               onClick={skip}
             >
               {t("question.skip")}
-              <Keycap>esc</Keycap>
+              <KeyHint keys="esc" aria-hidden="true" />
             </button>
+            {/* In an ask of several questions the button is as wide as Next and Send both, so Skip
+                stays put when it turns from one to the other. */}
             {action === "next" ? (
               <button
                 type="button"
@@ -722,7 +719,7 @@ function PendingQuestion({
                 disabled={sent}
                 onClick={() => dispatch({ type: "next" })}
               >
-                {t("question.next")}
+                <SwapLabel shown={t("question.next")} other={many ? t("composer.send") : undefined} />
               </button>
             ) : (
               <button
@@ -733,10 +730,9 @@ function PendingQuestion({
                 disabled={!ready}
                 onClick={() => dispatch({ type: "submit" })}
               >
-                {t(promptCard ? "composer.send" : "question.submit")}
+                <SwapLabel shown={t("composer.send")} other={many ? t("question.next") : undefined} />
                 <span className="acpmux-question-keys">
-                  <Keycap>⌘</Keycap>
-                  <Keycap>↩</Keycap>
+                  <KeyHint keys="⌘↩" aria-hidden="true" />
                 </span>
               </button>
             )}
@@ -747,8 +743,61 @@ function PendingQuestion({
   );
 }
 
-/// The highlighted (or hovered) option's preview, labelled with its option. In the `inline` layout
-/// it opens under that option's row.
+/// A question not shown, drawn only for its room (#56534): its rows' marks, labels and details on the shown rows' metrics, plus its opening preview (first option's), in the shown rows' grid cell, hidden and inert.
+function RowsSizer({
+  item,
+  t,
+  layout,
+}: {
+  item: AgentQuestion["items"][number];
+  t: Translate;
+  layout: QuestionPreviewLayout;
+}) {
+  const sizerId = useId();
+  const previews = hasPreviews(item);
+  const previewOption = previews ? shownPreview(item.options, [0]) : undefined;
+  const preview = previewOption && (
+    <OptionPreview id={sizerId} t={t} option={previewOption} inline={layout === "inline"} />
+  );
+  return (
+    <div
+      className="acpmux-question-body acpmux-question-rows-sizer"
+      data-preview={previews || undefined}
+      data-preview-layout={previews ? layout : undefined}
+      aria-hidden="true"
+      inert
+    >
+      <div className="acpmux-question-rows">
+        {item.options.map((option) => (
+          <React.Fragment key={option.id}>
+            <div className="acpmux-question-row-sizer">
+              <span className="acpmux-question-number" />
+              <span className="acpmux-question-text">
+                <span className="acpmux-question-label">{inlineText(option.label)}</span>
+                {option.detail && <span className="acpmux-question-detail">{inlineText(option.detail)}</span>}
+              </span>
+            </div>
+            {layout === "inline" && option === previewOption && preview}
+          </React.Fragment>
+        ))}
+      </div>
+      {layout !== "inline" && preview}
+    </div>
+  );
+}
+
+/// A button label holding the room of another it turns into (Next and Send), so neighbors never move. The other is hidden from sight and assistive tech.
+function SwapLabel({ shown, other }: { shown: string; other: string | undefined }) {
+  if (other === undefined) return <>{shown}</>;
+  return (
+    <span className="acpmux-question-swap">
+      <span>{shown}</span>
+      <span aria-hidden="true">{other}</span>
+    </span>
+  );
+}
+
+/// The highlighted (or hovered) option's preview, labelled with its option. In `inline` layout it opens under that row.
 function OptionPreview({ id, t, option, inline }: { id: string; t: Translate; option: Option; inline: boolean }) {
   return (
     <section
@@ -769,9 +818,8 @@ function OptionPreview({ id, t, option, inline }: { id: string; t: Translate; op
   );
 }
 
-/// The "Other" row: a row like the options until chosen, then an inline text field.
+/// The "Other" row: like the options until chosen, then an inline text field.
 function OtherRow({
-  promptCard,
   t,
   row,
   editing,
@@ -784,7 +832,6 @@ function OtherRow({
   onHover,
   onText,
 }: {
-  promptCard: boolean;
   t: Translate;
   row: number;
   editing: boolean;
@@ -794,7 +841,7 @@ function OtherRow({
   chosen: boolean;
   disabled: boolean;
   onChoose(): void;
-  /// The pointer came onto the row: it has no preview, so the highlighted option's shows.
+  /// Pointer entered the row: it has no preview, so the highlighted option's shows.
   onHover(): void;
   onText(text: string): void;
 }) {
@@ -803,7 +850,7 @@ function OtherRow({
     const node = field.current;
     const view = node?.ownerDocument.defaultView;
     if (!node || view?.CSS?.supports?.("field-sizing", "content")) return;
-    // macOS 14 WebKit keeps rows=1 fixed; grow and shrink before painting each edit.
+    // macOS 14 WebKit keeps rows=1 fixed; resize before painting each edit.
     const resize = () => {
       node.style.height = "auto";
       node.style.height = `${node.scrollHeight}px`;
@@ -830,11 +877,7 @@ function OtherRow({
         data-highlighted
         onMouseEnter={onHover}
       >
-        {promptCard ? (
-          <Icon name="action.edit" size={16} />
-        ) : (
-          <ChoiceMark multi={multi} chosen={multi ? draft.trim() !== "" : true} />
-        )}
+        <EditMark />
         <textarea
           ref={field}
           rows={1}
@@ -857,22 +900,30 @@ function OtherRow({
       aria-disabled={disabled || undefined}
       data-row={row}
       data-highlighted={highlighted || undefined}
-      // ui-allow: the roving tab stop follows the reducer's highlighted row.
+      // ui-allow: roving tab stop follows the reducer's highlighted row.
       tabIndex={highlighted ? 0 : -1}
       onClick={onChoose}
       onMouseEnter={onHover}
     >
-      {promptCard ? <Icon name="action.edit" size={16} /> : <ChoiceMark multi={multi} chosen={chosen} />}
+      <EditMark />
       <span className="acpmux-question-text">
-        <span className="acpmux-question-label">{t(promptCard ? "question.otherPlaceholder" : "question.other")}</span>
+        <span className="acpmux-question-label">{t("question.otherPlaceholder")}</span>
         {chosen && <span className="acpmux-question-detail">{draft.trim()}</span>}
       </span>
     </button>
   );
 }
 
-/// A row's radio button, or its checkbox when the item takes several answers. Decoration: the row
-/// carries the role and aria-checked (the Other field, which has neither, still shows its mark).
+/// The custom answer's mark: a pencil in the number square, aligned with the rows above.
+function EditMark() {
+  return (
+    <span className="acpmux-question-number" data-edit="" aria-hidden="true">
+      <Icon name="action.edit" size={12} />
+    </span>
+  );
+}
+
+/// A row's radio, or checkbox when the item takes several answers. Decoration: the row carries role and aria-checked (Other has neither, yet shows its mark).
 function ChoiceMark({ multi, chosen }: { multi: boolean; chosen: boolean }) {
   return (
     <span
@@ -894,14 +945,12 @@ function respondentLine(t: Translate, answer: Answer): string | undefined {
   if (name && device) return t("question.answeredBy", { name, device });
   if (name) return t("question.answeredByName", { name });
   if (device) return t("question.answeredOn", { device });
-  // The person's app answered for another of their devices, which it names by an install id only.
+  // The person's app answered for another of their devices, named only by install id.
   if (answer.respondent?.isRemote) return t("question.answeredElsewhere");
   return undefined;
 }
 
-/// An answered ask collapses to a compact card in the transcript (Claude desktop's, Leo 2026-10-29):
-/// each question, the chosen answers (with any Other text) in grey under it, then who answered on
-/// which device.
+/// An answered ask collapses to a compact card in the transcript (Claude desktop's, Leo 2026-10-29): each question, chosen answers (with Other text) in grey, then who answered on which device.
 function AnsweredQuestion({ question, answer }: { question: AgentQuestion; answer: Answer }) {
   const t = useT();
   const by = respondentLine(t, answer);
@@ -927,9 +976,7 @@ function AnsweredQuestion({ question, answer }: { question: AgentQuestion; answe
   );
 }
 
-/// An ask that ended unanswered: the same card, its questions, and in the answer's place how it
-/// ended when the record says (Skipped, the turn stopped before an answer, or Answered in chat when
-/// the person replied in their own words instead), else Not answered.
+/// An ask that ended unanswered: the same card with how it ended in the answer's place when recorded (Skipped, turn stopped, or Answered in chat), else Not answered.
 function CancelledQuestion({ question }: { question: AgentQuestion }) {
   const t = useT();
   const reason = question.state.kind === "cancelled" ? question.state.reason : undefined;

@@ -19,7 +19,7 @@ import {
   ServiceUnavailable,
   Unauthorized,
 } from "./errors.ts";
-import { SnapshotId, VmId } from "./lib/ids.ts";
+import { MeshId, SnapshotId, VmId } from "./lib/ids.ts";
 import { VmCreationsGroupDefinition } from "./api/creations.ts";
 import { SnapshotsGroupDefinition } from "./api/snapshots.ts";
 import { TerminalsGroupDefinition } from "./api/terminals.ts";
@@ -96,6 +96,9 @@ export class Vm extends Schema.Class<Vm>("Vm")({
   autoDeleteSeconds: Schema.NullOr(Schema.Number).annotations({
     description: "Deletes the VM once it has gone this long without running; each start resets the clock. Null: never.",
   }),
+  ttlSeconds: Schema.NullOr(Schema.Number).annotations({
+    description: "Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never.",
+  }),
   createdAt: Schema.String,
   updatedAt: Schema.String,
   creation: Schema.optional(Schema.Literal("pending")).annotations({
@@ -125,12 +128,28 @@ const IdleTimeoutSeconds = Schema.Int.pipe(Schema.between(-1, 7 * 24 * 60 * 60))
   description: `${IDLE_DEFINITION} Dev/test tenants: 1 to 300, default 300. Other tenants: default -1 (the cmux app pauses product machines itself).`,
 });
 const DisplayName = Schema.String.pipe(Schema.minLength(1), Schema.maxLength(100));
+
+export class SetIdleTimeoutRequest extends Schema.Class<SetIdleTimeoutRequest>("SetIdleTimeoutRequest")({
+  idleTimeoutSeconds: IdleTimeoutSeconds,
+}, {
+  parseOptions: { onExcessProperty: "error" },
+}) {}
+
+/** The idle timeout the provider confirmed for this VM; -1 is never. */
+export class VmIdleTimeout extends Schema.Class<VmIdleTimeout>("VmIdleTimeout")({
+  id: VmId,
+  idleTimeoutSeconds: Schema.Int,
+}) {}
 const MaxRunSeconds = Schema.Int.pipe(Schema.between(-1, 30 * 24 * 60 * 60)).annotations({
   description: "Pause the VM once a single run has lasted this many seconds, however busy it is; each start gives a fresh budget. -1 or omitted: no cap.",
 });
 const AutoDeleteSeconds = Schema.Int.pipe(Schema.between(-1, 365 * 24 * 60 * 60)).annotations({
   description:
     "Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.",
+});
+const TtlSeconds = Schema.Int.pipe(Schema.between(-1, 365 * 24 * 60 * 60)).annotations({
+  description:
+    "Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.",
 });
 
 export const BASE_IMAGE_DESCRIPTION =
@@ -169,7 +188,9 @@ export class CreateVmRequest extends Schema.Class<CreateVmRequest>("CreateVmRequ
     idleTimeoutSeconds: Schema.optional(IdleTimeoutSeconds),
     maxRunSeconds: Schema.optional(MaxRunSeconds),
     autoDeleteSeconds: Schema.optional(AutoDeleteSeconds),
+    ttlSeconds: Schema.optional(TtlSeconds),
     labels: Schema.optional(Labels),
+    meshId: Schema.optional(MeshId.annotations({ description: "Create the VM on this mesh's private network, so it is on the network from its first boot. Needs the mesh:write scope and a mesh of the caller's team (404 otherwise). The VM is reachable only after PUT /v1/meshes/{meshId}/vms/{vmId}, which applies the mesh's access rules; that call is still required, and is faster for a VM created this way. Omit to create the VM on no network." })),
   },
   {
     description: BASE_IMAGE_DESCRIPTION,
@@ -182,6 +203,7 @@ export class ForkVmRequest extends Schema.Class<ForkVmRequest>("ForkVmRequest")(
   idleTimeoutSeconds: Schema.optional(IdleTimeoutSeconds),
   maxRunSeconds: Schema.optional(MaxRunSeconds),
   autoDeleteSeconds: Schema.optional(AutoDeleteSeconds),
+  ttlSeconds: Schema.optional(TtlSeconds),
   labels: Schema.optional(Labels.annotations({ description: "Labels for the new VM; the source's labels are not copied." })),
 }) {}
 
@@ -266,6 +288,38 @@ export class FileStat extends Schema.Class<FileStat>("FileStat")({
 
 export const FilePathParams = Schema.Struct({ path: GuestPath });
 
+export const SearchFilesParams = Schema.Struct({
+  path: GuestPath,
+  query: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(256)).annotations({ description: "A literal, case-sensitive substring, matched line by line." }),
+  limit: Schema.optional(Schema.NumberFromString.pipe(Schema.int(), Schema.between(1, 1000)).annotations({ description: "Most matches to answer, 1 to 1000; default 100." })),
+});
+
+export const SearchSource = Schema.Literal("replica", "disk").annotations({
+  description: "replica: answered from the copy of the text seeded while this VM has been paused, in one read. disk: read from the saved disk file by file (no replica, or the VM changed since it was seeded).",
+});
+
+export class SearchMatch extends Schema.Class<SearchMatch>("SearchMatch")({
+  path: Schema.String,
+  line: Schema.Int.pipe(Schema.positive()),
+  text: Schema.String.annotations({ description: "The matching line, at most 400 characters." }),
+}) {}
+
+export class FileSearch extends Schema.Class<FileSearch>("FileSearch")({
+  source: SearchSource,
+  complete: Schema.Boolean.annotations({ description: "False when a bound (5000 files, 2000 folders, 16 MiB) left files under the path unread, or the limit cut the matches." }),
+  scanned: Schema.Int.pipe(Schema.nonNegative()).annotations({ description: "Files under the path that were searched." }),
+  matches: Schema.Array(SearchMatch),
+}) {}
+
+export class FileReplica extends Schema.Class<FileReplica>("FileReplica")({
+  root: GuestPath,
+  complete: Schema.Boolean,
+  files: Schema.Int.pipe(Schema.nonNegative()),
+  bytes: Schema.Int.pipe(Schema.nonNegative()),
+  truncated: Schema.Int.pipe(Schema.nonNegative()).annotations({ description: "Files over 256 KiB: only their first 256 KiB are searched." }),
+  seedMs: Schema.Int.pipe(Schema.nonNegative()),
+}) {}
+
 export const WriteFileParams = Schema.Struct({
   path: GuestPath,
   mode: Schema.optional(Schema.NumberFromString.pipe(Schema.int(), Schema.between(0, 0o7777)).annotations({
@@ -277,6 +331,10 @@ export const WriteFileParams = Schema.Struct({
 const teamHeader = { "x-cmux-team-id": Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(128))) };
 
 export const TeamHeaders = Schema.Struct(teamHeader);
+const PowerHeaders = Schema.Struct({
+  ...teamHeader,
+  "x-cmux-create-priority": Schema.optional(Schema.Literal("background")),
+});
 
 export const ReadFileHeaders = Schema.Struct({
   ...teamHeader,
@@ -294,6 +352,21 @@ export const WriteFileHeaders = Schema.Struct({
 export const CreateHeaders = Schema.Struct({
   ...teamHeader,
   "idempotency-key": Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(255))),
+});
+
+/**
+ * A create's own priority: `background` is a VM made ahead of anyone asking (the platform's spares). It waits behind
+ * every other create for the environment's provider create slots and never takes the last one. It only ever lowers
+ * the caller's own priority, so any caller may send it.
+ */
+export const CreateVmHeaders = Schema.Struct({
+  ...CreateHeaders.fields,
+  "x-cmux-create-priority": Schema.optional(Schema.Literal("background")),
+  /**
+   * When the caller stops waiting for this create (epoch ms). Its wait for a provider create slot spans the time left,
+   * less what the create needs after (limits/create-admission.ts queueWaitFor), instead of a fixed 25 s per try.
+   */
+  "x-cmux-create-deadline": Schema.optional(Schema.String.pipe(Schema.maxLength(20))),
 });
 
 const VmPath = Schema.Struct({ vmId: Schema.String });
@@ -316,7 +389,7 @@ export class HealthGroup extends HttpApiGroup.make("health").add(
 const vmAction = <const Name extends string>(endpointName: Name, path: `/v1/vms/:vmId/${string}`, summary: string, details: string) =>
   HttpApiEndpoint.post(endpointName, path)
     .setPath(VmPath)
-    .setHeaders(TeamHeaders)
+    .setHeaders(PowerHeaders)
     .addSuccess(Vm)
     .addError(NotFound)
     .addError(Conflict)
@@ -337,6 +410,12 @@ export class VmsGroup extends HttpApiGroup.make("vms")
       .annotateContext(describe("Retire a VM permanently", "vm:write", "Confirms a zero lifetime run budget and a paused or stopped VM. Later starts, inbound wakes, exec and file writes are refused. File reads and deletion remain available, subject to existing deletion deadlines. Syncs an already running guest first, best effort and bounded; never starts a paused guest. There is no unretire operation. Retrying is safe; 503 can mean the fence applied but its final state is unconfirmed. No active VM plan is required to retire an existing VM.")),
   )
   .add(
+    HttpApiEndpoint.post("setVmIdleTimeout", "/v1/vms/:vmId/idle-timeout")
+      .setPath(VmPath).setHeaders(TeamHeaders).setPayload(SetIdleTimeoutRequest).addSuccess(VmIdleTimeout)
+      .addError(BadRequest).addError(NotFound).addError(QuotaExceeded).addError(ServiceUnavailable)
+      .annotateContext(describe("Set an existing VM's idle timeout", "vm:write", "Sets the provider idle timeout of a VM that already exists, under the same rules as a create's idleTimeoutSeconds (dev/test tenants 1 to 300; -1 is never). Never starts, wakes or pauses the VM: a running VM keeps running until it has had no network traffic for that long. Retrying is safe; 503 can mean the change applied but was not confirmed.")),
+  )
+  .add(
     HttpApiEndpoint.post("resizeVm", "/v1/vms/:vmId/resize")
       .setPath(VmPath).setHeaders(CreateHeaders).setPayload(ResizeVmRequest).addSuccess(Vm)
       .addError(BadRequest).addError(Forbidden).addError(NotFound).addError(Conflict).addError(PaymentRequired).addError(QuotaExceeded)
@@ -350,7 +429,7 @@ export class VmsGroup extends HttpApiGroup.make("vms")
   .add(
     HttpApiEndpoint.post("createVm", "/v1/vms")
       .setPayload(CreateVmRequest)
-      .setHeaders(CreateHeaders)
+      .setHeaders(CreateVmHeaders)
       .addSuccess(CreatedVm, { status: 201 })
       .addError(BadRequest)
       .addError(Forbidden)
@@ -362,7 +441,7 @@ export class VmsGroup extends HttpApiGroup.make("vms")
         describe(
           "Create a VM",
           "vm:write",
-          "Refused with 402 when the tenant's plan does not include VMs and 429 at the tenant's VM quota. Dev/test tenants may not ask for an idle timeout over 300 seconds and default to 300; other tenants default to -1 (never pause for idleness). When no Idempotency-Key is supplied, the API issues a public creationKey and journals the allocation. Save this handle and use it as Idempotency-Key for retries; a separate request without a key is a new intent. GET /v1/vm-creations can recover a lost server-issued handle. Unconfirmed allocations retain quota until reconciliation or verified cancellation. Server-issued handles never expire into permission to allocate again. A retry with the same Idempotency-Key returns the first VM instead of creating another; the same key with a different body is 409. Keys with a resource allowlist cannot create. initialNetwork additionally requires vm:network; proxy destinations must be enabled by the deployment. When initialNetwork is requested, its receipt confirms the accepted policy. A missing receipt means the API does not support that request; do not assume the policy was applied.",
+          "Refused with 402 when the tenant's plan does not include VMs and 429 at the tenant's VM quota. Dev/test tenants may not ask for an idle timeout over 300 seconds and default to 300; other tenants default to -1 (never pause for idleness). When no Idempotency-Key is supplied, the API issues a public creationKey and journals the allocation. Save this handle and use it as Idempotency-Key for retries; a separate request without a key is a new intent. GET /v1/vm-creations can recover a lost server-issued handle. Unconfirmed allocations retain quota until reconciliation or verified cancellation. Server-issued handles never expire into permission to allocate again. A retry with the same Idempotency-Key returns the first VM instead of creating another; the same key with a different body is 409. Keys with a resource allowlist cannot create. initialNetwork additionally requires vm:network; proxy destinations must be enabled by the deployment. When initialNetwork is requested, its receipt confirms the accepted policy. A missing receipt means the API does not support that request; do not assume the policy was applied. meshId additionally requires mesh:write and names a mesh of the caller's team; the VM joins that mesh's private network at creation and still needs PUT /v1/meshes/{meshId}/vms/{vmId} to become reachable.",
         ),
       ),
   )
@@ -548,6 +627,40 @@ export class FilesGroup extends HttpApiGroup.make("files")
       .addError(Conflict)
       .addError(QuotaExceeded)
       .annotateContext(describe("List a directory in a VM", "vm:files")),
+  )
+  .add(
+    HttpApiEndpoint.get("searchFiles", "/v1/vms/:vmId/files/search")
+      .setPath(VmPath)
+      .setUrlParams(SearchFilesParams)
+      .setHeaders(TeamHeaders)
+      .addSuccess(FileSearch)
+      .addError(BadRequest)
+      .addError(NotFound)
+      .addError(Conflict)
+      .addError(QuotaExceeded)
+      .addError(ServiceUnavailable)
+      .annotateContext(describe(
+        "Search the text of files under a folder in a VM",
+        "vm:files",
+        "One request instead of a listing and a read per file. On a paused VM it never wakes the guest: it answers from the replica seeded at pause (POST files/replica) while the VM is unchanged since, and otherwise reads the saved disk and keeps what it read as the replica. On a running VM it reads the disk. Folders named .git, node_modules, target, .cache, .venv, __pycache__, .next, dist and build are skipped; binary files are not matched.",
+      )),
+  )
+  .add(
+    HttpApiEndpoint.post("seedFileReplica", "/v1/vms/:vmId/files/replica")
+      .setPath(VmPath)
+      .setUrlParams(FilePathParams)
+      .setHeaders(TeamHeaders)
+      .addSuccess(FileReplica)
+      .addError(BadRequest)
+      .addError(NotFound)
+      .addError(Conflict)
+      .addError(QuotaExceeded)
+      .addError(ServiceUnavailable)
+      .annotateContext(describe(
+        "Seed a paused VM's read replica",
+        "vm:files",
+        "Reads the text under the path from the paused VM's saved disk once and keeps it off the VM, so later searches under it answer in one read with no wake. Call it right after a pause. Replaces the previous replica. A VM that is not paused is 409. The replica answers only while the VM is unchanged; a resume makes it stale.",
+      )),
   )
   .middleware(Authentication) {}
 

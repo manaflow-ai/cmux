@@ -4,14 +4,18 @@
 //   generated/scopes.json    op name -> scope (the host's scope check and the consent UI)
 //   generated/ops.json       op names
 //   generated/signals.json   signal sources for cmux.watch (from schema/v2/signals.json)
+//   schema/merged/            index, per-family op rows and type digests of the four op sources (drift check; no second copy)
+//   generated/REFERENCE.md   the docs reference: ops, event streams and signal sources in tables
 // Sources until the merged D7 catalog exists: cmux-tui resource ops, cloud ops,
 // app actions, and every first-party app's catalog fragment (app-catalogs.ts).
 // `--check` exits 1 when a generated file is stale.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { dirname, join } from "node:path"
 import { loadAppCatalogs, schemaType } from "./app-catalogs.ts"
 import { SchemaValidator } from "./json-schema.ts"
+import { referenceMarkdown } from "./gen-reference.ts"
 import { createCmux } from "../js/src/cmux.ts"
 
 const here = new URL(".", import.meta.url).pathname
@@ -23,6 +27,8 @@ type TypeIR = { kind: string; [k: string]: unknown }
 interface Field { required: boolean; type: TypeIR; description?: string }
 interface Op {
   class: string; risk?: string; params?: { selectors?: Record<string, string>; fields?: Record<string, Field> }; result?: TypeIR; docs?: string
+  /** A `stream_open` op's items and end. */
+  stream?: { item?: TypeIR; end?: TypeIR }
   source: "local" | "cloud" | "app"
   /** Backend ops: who may call it; an op without "install" is for a signed-in person only. */
   principals?: string[]
@@ -39,7 +45,8 @@ const EXECUTE = /(^terminal\.input\.(write|keys|mouse)$|\.run$|^terminal\.(attac
 // team.audit.list and team.members.remove (cx-3bi.4): the audit chain and member removal are a person's session only.
 // agent.message.list/mark/release/send/unsend (#16430): no app access to agent messages until the agent-inbox lane designs a scoped
 // grant. An app that sends to an agent is a prompt-injection path; an app that reads them sees the agent's context.
-// settings.set/reset/reset_all/edit (cx-9ce.10): the settings file is the person's; an app may read settings only.
+// settings.set/reset/reset_all/edit/undo/restore/reset_group (cx-9ce.10): the settings file is the person's; an app may
+// read settings (and settings.history, which lists changed keys, never values) only.
 // layout.bulk (cx-gzh.5) closes tabs, panes, screens and workspaces, like every .close op.
 // workspace.open_url (cx-ebm.59.3) navigates the person's browser tabs; Home and the person's tools only.
 // conductor_import.plan/record read Conductor's database and worktrees and keep the import ledger: the app's
@@ -48,26 +55,39 @@ const EXECUTE = /(^terminal\.input\.(write|keys|mouse)$|\.run$|^terminal\.(attac
 // move from classic cmux only.
 // browser_import.read reads another browser's bookmarks, history and tabs by path: the app's own browser
 // import only (the daemon also refuses any origin but the verified app).
+// language_packs.ensure downloads the app's languages into its own cache by path: the app itself only.
 // palette.rank ranks rows for a cmux page's own palette (the Channels page); apps have `cmux.palette`, the
 // app palette, so the op family would collide with it.
-const NEVER = /(^settings\.(set|reset|reset_all|edit)$|^layout\.bulk$|^keybindings\.(set|remove|reset)$|\.close$|\.shutdown$|^session\.(open|reload_config|creation\.resolve)$|\.renderer_grant\.|\.history\.clear$|^workspace\.agent_(folder|start)\.|^workspace\.open_url$|^conductor_import\.|^browser_import\.|^classic_import\.|^palette\.rank$|^team_vm\.retired\.export$|^team\.(audit\.list|members\.remove)$|^agent\.message\.(list|mark|release|send|unsend)$|^diff\.comments\.send$)/
+const NEVER = /(^settings\.(set|reset|reset_all|edit|undo|restore|reset_group)$|^layout\.bulk$|^keybindings\.(set|remove|reset)$|\.close$|\.shutdown$|^session\.(open|reload_config|creation\.resolve)$|\.renderer_grant\.|\.history\.clear$|^workspace\.agent_(folder|start)\.|^workspace\.open_url$|^conductor_import\.|^browser_import\.|^language_packs\.|^classic_import\.|^palette\.rank$|^team_vm\.retired\.export$|^team\.(audit\.list|members\.remove)$|^agent\.message\.(list|mark|release|send|unsend)$|^diff\.comments\.send$)/
 
 /** The daemon's Cloud API calls carry the person's own access token in their params; the app's own Cloud code only. */
 const CLOUD_API_CALLS = [
+  "cloud.artifacts.read",
   "cloud.machine.chat_access",
   "cloud.machine.io",
   "cloud.machine.share_chat",
+  "cloud.machine.chat_secrets",
+  "cloud.machine.chief_start",
+  "cloud.machine.chief_resize",
+  "cloud.machine.setup_desktop",
+  "cloud.machine.fork",
   "cloud.owner.acpmux_keyed_start",
   "cloud.owner.acpmux_person_holds",
   "cloud.owner.fork_run",
   "cloud.owner.github_app",
   "cloud.owner.github_connect",
+  "cloud.owner.github_complete",
+  "cloud.owner.github_list",
+  "cloud.owner.github_clone_token",
   "cloud.owner.github_repos",
   "cloud.owner.handoff_begin_turn",
   "cloud.owner.handoff_open",
   "cloud.owner.handoff_wait",
   "cloud.owner.handoffs",
   "cloud.owner.harness_login_copy",
+  "cloud.owner.slack",
+  "cloud.owner.slack_awake",
+  "cloud.owner.op",
   "cloud.owner.turn_checkpoint",
   "cloud.owner.turn_rewind",
   "cloud.owner.turns",
@@ -89,6 +109,7 @@ const CLOUD_API_CALLS = [
   "cloud.vm.publication_api_keys",
   "cloud.vm.publications",
   "cloud.vm.revoke_publication_api_key",
+  "cloud.vm.agent_key_create",
   "cloud.vm.scp_endpoint",
   "cloud.vm.tunnel_attach",
   "cloud.vm.tunnel_detach",
@@ -139,6 +160,35 @@ export function loadCatalog(): { ops: Record<string, Op>; types: Record<string, 
   return { ops, types: { ...cloud.types, ...local.types }, generics: { ...(cloud.generics ?? {}), ...(local.generics ?? {}) }, actions: actions.filter((a) => a.cli === "offered").map((a) => a.id).sort() }
 }
 
+/** The merged schema directory, relative to generated/. */
+export const MERGED_DIR = "../schema/merged"
+
+const digest = (v: unknown): string => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16)
+
+/**
+ * The merged schema directory: one small file per op family (ops/<family>.json: each op's source, owner,
+ * class, risk and a digest of its whole definition), types.json (a digest per type and generic) and
+ * index.json (version, families, offered actions). The definitions stay in their four sources, so no
+ * clone carries a second copy; a change to any of them changes a digest, and `--check` fails until the
+ * directory is regenerated.
+ */
+function mergedFiles(ops: Record<string, Op>, types: Record<string, TypeIR>, generics: Record<string, unknown>, actions: string[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  const json = (v: unknown) => JSON.stringify(v, null, 2) + "\n"
+  const byFamily: Record<string, Record<string, unknown>> = {}
+  for (const name of Object.keys(ops).sort()) {
+    const op = ops[name]!
+    const family = name.split(".")[0]!
+    ;(byFamily[family] ??= {})[name] = { source: op.source, ...(op.owner ? { owner: op.owner } : {}), class: op.class, ...(op.risk ? { risk: op.risk } : {}), digest: digest(op) }
+  }
+  const families = Object.keys(byFamily).sort()
+  for (const f of families) out[`${MERGED_DIR}/ops/${f}.json`] = json({ family: f, ops: byFamily[f] })
+  const digests = (o: Record<string, unknown>) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, digest(o[k])]))
+  out[`${MERGED_DIR}/types.json`] = json({ types: digests(types), generics: digests(generics) })
+  out[`${MERGED_DIR}/index.json`] = json({ apiVersion: API_VERSION, families, offeredActions: actions })
+  return out
+}
+
 const ident = (s: string) => (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(s) ? s : JSON.stringify(s))
 
 function tsType(t: TypeIR | undefined, depth = 0): string {
@@ -156,6 +206,13 @@ function tsType(t: TypeIR | undefined, depth = 0): string {
     case "map": return `Record<string, ${tsType(t.values as TypeIR, depth + 1)}>`
     case "nullable": return `${tsType((t.value as TypeIR) ?? (t.inner as TypeIR), depth + 1)} | null`
     case "enum": return (t.values as string[]).map((v) => JSON.stringify(v)).join(" | ") || "string"
+    case "union": {
+      // A union of wire strings (a decimal offset or "end") is that string union; any other
+      // union stays unknown here.
+      const variants = (t.variants as TypeIR[]) ?? []
+      const text = (v: TypeIR) => v.kind === "enum" || (v.kind === "primitive" && tsType(v, depth + 1) === "string")
+      return variants.length && variants.every(text) ? variants.map((v) => tsType(v, depth + 1)).join(" | ") : "unknown"
+    }
     case "object": return objectType(t.fields as Record<string, Field> | undefined, depth)
     case "apply": return `Cmux.${t.name as string}<${((t.arguments as TypeIR[]) ?? []).map((a) => tsType(a, depth + 1)).join(", ")}>`
     case "parameter": case "generic": case "param": return (t.name as string) ?? "unknown"
@@ -167,6 +224,21 @@ function objectType(fields: Record<string, Field> | undefined, depth: number): s
   const entries = Object.entries(fields ?? {})
   if (!entries.length) return "Record<string, never>"
   return `{ ${entries.map(([k, f]) => `${ident(k)}${f.required ? "" : "?"}: ${tsType(f.type, depth + 1)}`).join("; ")} }`
+}
+
+/** An app's stream op (`cmux.terminal.attach(params, onItem)`): the runtime mints `stream_id` when it is absent. */
+function streamParamsType(op: Op): string {
+  const fields = op.params?.fields ?? {}
+  const stream = fields.stream_id
+  return paramsType(stream ? { ...op, params: { ...op.params, fields: { ...fields, stream_id: { ...stream, required: false } } } } : op)
+}
+
+/** A stream's item type: a union of object types (`TerminalAttachItem`) as the union of its variants. */
+function streamItemType(t: TypeIR | undefined, types: Record<string, unknown>): string {
+  const named = t?.kind === "ref" ? (types[t.name as string] as TypeIR | undefined) : t
+  if (named?.kind !== "union") return tsType(t)
+  const variants = (named.variants as TypeIR[]) ?? []
+  return variants.length ? variants.map((v) => tsType(v)).join(" | ") : "unknown"
 }
 
 function paramsType(op: Op): string {
@@ -252,12 +324,22 @@ export function loadSignals(scopes: Record<string, { scope: string; class: strin
  * scope is the stream's scope.
  */
 export function loadEvents(scopes: Record<string, { scope: string; class: string }>): Record<string, { docs: string; reads: string; scope: string }> {
-  const file = JSON.parse(readFileSync(EVENTS, "utf8")) as { version: number; events: Record<string, { docs: string; reads: string; readsParams?: Record<string, unknown>; scope?: string }> }
+  const file = JSON.parse(readFileSync(EVENTS, "utf8")) as { version: number; events: Record<string, { docs: string; reads: string; readsParams?: Record<string, unknown>; scope?: string; body?: Record<string, string> }> }
   if (file.version !== 1) throw new Error(`schema/v2/events.json: version ${file.version}, expected 1`)
   const out: Record<string, { docs: string; reads: string; scope: string }> = {}
   for (const name of Object.keys(file.events).sort()) {
-    const { docs, reads, readsParams, scope } = file.events[name]!
-    const family = name.match(/^([a-z][a-z0-9_]*)\.changed$/)?.[1]
+    const { docs, reads, readsParams, scope, body } = file.events[name]!
+    // A family may be dotted (`app.storage.changed`, the app's own storage).
+    const family = name.match(/^([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*)\.changed$/)?.[1]
+    // A stream with a body (`terminal.input`) is not an invalidation: any dotted name, under its own scope.
+    if (body !== undefined) {
+      if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(name) || family) throw new Error(`events.json: ${name} has a body, so it is <family>.<word>, not <family>.changed`)
+      if (scope === undefined || !/^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_-]*$/.test(scope)) throw new Error(`events.json: ${name} has a body, so it names its own scope`)
+      const known = scopes[reads]
+      if (!known || known.class !== "read") throw new Error(`events.json: ${name} reads ${reads}, which is not a read apps can call`)
+      out[name] = { docs, reads, scope }
+      continue
+    }
     if (!family) throw new Error(`events.json: ${name} is not <family>.changed`)
     const known = scopes[reads]
     if (!known) throw new Error(`events.json: ${name} reads ${reads}, which apps cannot call`)
@@ -273,9 +355,10 @@ export function loadEvents(scopes: Record<string, { scope: string; class: string
 }
 
 export function generate(): Record<string, string> {
-  const { ops, types, generics } = loadCatalog()
+  const { ops, types, generics, actions } = loadCatalog()
   const names = Object.keys(ops).sort()
-  const scopes: Record<string, { scope: string; class: string }> = {}
+  // `alsoScopes`: other grants that allow the op too (`storage:synced` serves app.storage.* from the synced replica).
+  const scopes: Record<string, { scope: string; class: string; alsoScopes?: string[] }> = {}
   const never: string[] = []
   for (const name of names) {
     const s = scopeFor(name, ops[name]!)
@@ -283,18 +366,30 @@ export function generate(): Record<string, string> {
     else never.push(name)
   }
   // Host-provided ops that are not in the catalogs yet.
-  const hostOps: Record<string, { scope: string; class: string }> = {
+  const hostOps: Record<string, { scope: string; class: string; alsoScopes?: string[] }> = {
     "action.run": { scope: "actions:run", class: "mutation" },
     "action.list": { scope: "actions:run", class: "read" },
-    "app.storage.get": { scope: "storage:local", class: "read" },
-    "app.storage.set": { scope: "storage:local", class: "mutation" },
-    "app.storage.delete": { scope: "storage:local", class: "mutation" },
-    "app.storage.keys": { scope: "storage:local", class: "read" },
+    "app.storage.get": { scope: "storage:local", class: "read", alsoScopes: ["storage:synced"] },
+    "app.storage.set": { scope: "storage:local", class: "mutation", alsoScopes: ["storage:synced"] },
+    "app.storage.delete": { scope: "storage:local", class: "mutation", alsoScopes: ["storage:synced"] },
+    "app.storage.keys": { scope: "storage:local", class: "read", alsoScopes: ["storage:synced"] },
     "net.fetch": { scope: "net:<host>", class: "runtime" },
     "clipboard.write": { scope: "clipboard:write", class: "mutation" },
     // A notice in the app's own toast presenter, one slot per app (ToastAppOps in CmuxNextApps). Local and
     // non-network, so no grant: scope `none` is always held.
     "toast.show": { scope: "none", class: "mutation" },
+    // A pane's open arguments and result (cmux.pane/1, cmux-tui-core apps/pane_flow.rs): only the caller's own
+    // app's pane, so no grant. The tab itself opens through action.run app.open, which needs a gesture.
+    "app.pane.open": { scope: "none", class: "runtime" },
+    "app.pane.close": { scope: "none", class: "runtime" },
+    // A view's kept state (ctx.keep, cmux-tui-core apps/view_state.rs): only the caller's own mounts, in memory.
+    "app.view.state": { scope: "none", class: "runtime" },
+    // Extension signal sources (cmux.signal.source/1, cmux-tui-core apps/signal_sources.rs). Scope `none` here:
+    // the daemon decides each call per source (only the declaring app publishes; a reader needs the source's
+    // `<app namespace>:read` scope).
+    "signal.publish": { scope: "none", class: "mutation" },
+    "signal.read": { scope: "none", class: "read" },
+    "signal.sources.list": { scope: "none", class: "read" },
     "integration.request": { scope: "integration:<provider>", class: "runtime" },
     // Mac-side app ops (AppHostCapabilities in CmuxNextApp, served over the provider channel).
     "coderouter.status": { scope: "coderouter:read", class: "read" },
@@ -311,7 +406,21 @@ export function generate(): Record<string, string> {
     // and link hints drawn and followed by the built-in hints' own scripts. Hints and follow need a gesture.
     "page.read": { scope: "page:read", class: "read" },
     "page.hints": { scope: "page:write", class: "mutation" },
-    "page.follow": { scope: "page:write", class: "mutation" }
+    "page.follow": { scope: "page:write", class: "mutation" },
+    // What plays in cmux, from the Now Playing card's sources (cmux's player, a browser tab, another
+    // app while sidebar.nowPlaying.otherApps is on), answered by the Mac app (MediaAppOps). media.control
+    // runs only on a tap (PLAYBACK_OPS in cmux-app-manifest capabilities.rs).
+    "media.get": { scope: "media:read", class: "read" },
+    "media.control": { scope: "media:control", class: "mutation" },
+    // The person's system calendar on the Mac (CalendarAppOps in CmuxNextApps, EventKit), apart from the
+    // Cloud's Google `calendar.*` family: events
+    // never prompts; request_access shows the system prompt, so it needs a gesture.
+    "system_calendar.events": { scope: "system_calendar:read", class: "read" },
+    "system_calendar.request_access": { scope: "system_calendar:read", class: "mutation" },
+    // Short visual effects the Mac app plays (EffectAppOps in CmuxNextApps): sparks at a terminal's cursor and a
+    // nudge of the front window, rate-limited (sparks per app, the shake for every app together), none under Reduce Motion; nothing per frame is the extension's.
+    "effect.sparks": { scope: "effect:write", class: "mutation" },
+    "effect.shake": { scope: "effect:write", class: "mutation" }
   }
   Object.assign(scopes, hostOps)
   const signals = loadSignals(scopes, types)
@@ -331,7 +440,11 @@ export function generate(): Record<string, string> {
     const owner = op.source === "app" && op.owner ? `, owner \`${op.owner}\`` : ""
     const doc = `/** \`${name}\` (${op.class}, scope \`${scopes[name]!.scope}\`${owner})${op.docs ? `: ${op.docs}` : ""} */`
     const result = op.source === "app" ? (op.output ? schemaType(op.output) : "unknown") : tsType(op.result)
-    node.ops.push([parts.at(-1)!, `${doc}\n${ident(parts.at(-1)!)}: CmuxOp<${paramsType(op)}, ${result}>`])
+    // A stream op reads its items through a callback (js/ABI.md, Streams).
+    const signature = op.class === "stream_open" && op.source !== "app"
+      ? `CmuxStreamOp<${streamParamsType(op)}, ${streamItemType(op.stream?.item, types)}>`
+      : `CmuxOp<${paramsType(op)}, ${result}>`
+    node.ops.push([parts.at(-1)!, `${doc}\n${ident(parts.at(-1)!)}: ${signature}`])
   }
   // `cmux.<name>` answers the runtime's own member first (js/src/cmux.ts createCmux), so a catalog
   // family with a member's name (`theme.scheme.*`, `integrations.*`) is unreachable as
@@ -366,6 +479,12 @@ ${typeDecls.join("\n")}
 interface CmuxAbortSignal { readonly aborted: boolean; readonly reason: unknown; onabort: ((ev: { type: "abort" }) => void) | null; addEventListener(type: "abort", fn: () => void): void; removeEventListener(type: "abort", fn: () => void): void; throwIfAborted(): void }
 interface CmuxCallOptions { idempotencyKey?: string; expectedRevision?: string; gesture?: string; /** Rejects the call with \`aborted\` when the signal fires. */ signal?: CmuxAbortSignal }
 type CmuxOp<P, R> = ((params?: P, options?: CmuxCallOptions) => Promise<R>) & { readonly opName: string }
+/** How a stream ended (\`StreamEnd\`): \`canceled\` after \`close()\`; \`error\` carries the error. */
+interface CmuxStreamEnd { reason: "completed" | "canceled" | "closed" | "gap" | "error" | (string & {}); error?: { code: string; message: string; details?: unknown; retryable?: boolean } }
+/** An open stream: the open's answer, its end (settles once), and close (also when the mount or effect that opened it ends). */
+interface CmuxStream<T = { stream_id: string }> { readonly value: T; readonly ended: Promise<CmuxStreamEnd>; close(): void }
+/** A stream op (\`stream_open\`): resolves once open, then \`onItem\` gets each item in order, at the pace the app handles them (a render stream skips to its newest frame). */
+type CmuxStreamOp<P, I> = ((params: P, onItem: (item: I) => void, options?: CmuxCallOptions) => Promise<CmuxStream>) & { readonly opName: string }
 type CmuxSignal<T> = () => T
 interface CmuxLive<T> { (): T | undefined; error(): CmuxError | null; loading(): boolean; refresh(): void }
 declare class CmuxError extends Error { readonly code: string; readonly details?: unknown; readonly retryable: boolean }
@@ -373,7 +492,12 @@ interface CmuxFetchResponse { status: number; ok: boolean; headers: Record<strin
 // App action ids are not enumerated here: the registry changes daily. List them at runtime with cmux.actions.list().
 type CmuxActionId = string
 
-interface CmuxAppContext { readonly [key: string]: unknown }
+/** A view's mount context (a section, a pane, a widget). \`keep(name, initial)\` is a signal ([read, write]) whose value cmux keeps with the mount: a hot reload (\`cmux ext dev\`), a host restart or a Reload renders it again; closing the view forgets it. \`state\` is every kept value this mount got back (at most 64 KiB as JSON; values must be JSON). */
+interface CmuxAppContext { readonly [key: string]: unknown; readonly state: Readonly<Record<string, unknown>>; keep<T>(name: string, initial: T): [() => T, (next: T | ((prev: T) => T)) => void] }
+/** What \`cmux.app.openPane\` resolves with: the pane's \`ctx.close(result)\` value, or \`dismissed\` when the person closed the pane first or a newer open replaced this one. */
+interface CmuxPaneResult<T = unknown> { result: T | null; dismissed: boolean }
+/** A \`cmux.pane/1\` mount's context: \`args\` are the open's arguments (\`cmux.app.openPane\`), null when the person opened the pane themselves. \`close(result)\` answers the opener (the tab stays open: closing it is the person's); \`onOpen(fn)\` runs after the render with the arguments of an open; \`onClose(fn)\` runs when this mount ends (the tab closed, a newer open, a reload). */
+interface CmuxPaneContext extends CmuxAppContext { readonly args: Record<string, unknown> | null; close(result?: unknown): Promise<{ closed: boolean }>; onOpen(fn: (args: Record<string, unknown>) => void): void; onClose(fn: () => void): void }
 
 /** One block of a page's main text (\`page.read\`): a heading has \`level\` (1-6), an image \`src\` and its alt text. */
 interface CmuxPageBlock { kind: "heading" | "paragraph" | "list_item" | "quote" | "code" | "image"; text: string; level?: number; src?: string }
@@ -386,9 +510,20 @@ interface CmuxPageRead {
 /** A link-hint label \`page.hints\` drew: type it to \`page.follow\` it. \`href\` is null for a button, field or other non-link. */
 interface CmuxPageHint { label: string; text: string; href: string | null }
 
+/** Whether cmux may read the person's calendar: the system's answer, or \`unavailable\` where there is no system calendar (not macOS). */
+type CmuxCalendarAccess = "granted" | "denied" | "restricted" | "notDetermined" | "unavailable"
+/** One event of the person's calendar (\`system_calendar.events\`). Times are epoch ms; \`calendar\` is the calendar's title, \`color\` its color as \`#rrggbb\` when it has one. */
+interface CmuxCalendarEvent { id: string; title: string; start: number; end: number; allDay: boolean; calendar: string; location?: string; url?: string; color?: string }
+/** \`system_calendar.events\`' answer: the access status, and the events (empty unless \`access\` is \`granted\`). */
+interface CmuxCalendarEvents { access: CmuxCalendarAccess; events: CmuxCalendarEvent[] }
+/** An \`effect.*\` answer: whether it played, and why not (\`reduce_motion\`: Reduce Motion, calm mode or the animation settings off; \`rate_limited\`; \`not_visible\`: no window shows the terminal; \`inactive\`: cmux is not the active app). */
+interface CmuxEffectShown { shown: boolean; reason?: "reduce_motion" | "rate_limited" | "not_visible" | "inactive" }
+
 interface CmuxGlobal {
 ${render(root, "  ")}
   call<T = unknown>(name: string, params?: unknown, options?: CmuxCallOptions): Promise<T>
+  /** Opens a stream op by name: \`cmux.stream("terminal.attach", {terminal}, onItem)\` is \`cmux.terminal.attach({terminal}, onItem)\`. */
+  stream<I = unknown>(name: string, params: unknown, onItem: (item: I) => void, options?: CmuxCallOptions): Promise<CmuxStream>
   live<T = unknown>(op: string | { opName: string }, params?: unknown, options?: { events?: string[]; select?: (v: unknown) => T }): CmuxLive<T>
   /** A live, cached read of a signal source (schema/v2/signals.json): one upstream read per (name, params) however many sections watch it, pushed re-reads, polling only at the source's floor, stale-while-revalidate. See CmuxSignalMap for the sources. */
   watch: CmuxWatchFn
@@ -400,7 +535,9 @@ ${render(root, "  ")}
   timer: { after(ms: number, fn: () => void): number; every(ms: number, fn: () => void): number; clear(id: number): void }
   /** Time zones. The sandbox has no Intl and \`toLocaleString\` ignores \`timeZone\`: \`zone(name, at?)\` gives an IANA zone's offset (minutes east of UTC) and short name at \`at\` (epoch ms, default now). An unknown name throws CmuxError \`zone.unknown\`. Local time is \`new Date(utcMs + offsetMinutes * 60000)\` read with the getUTC* methods. */
   time: { zone(name: string, at?: number): { zone: string; offsetMinutes: number; abbreviation: string } }
-  app: { readonly id: string; readonly version: string; readonly apiVersion: string; readonly locale: string; settings: { (): Record<string, unknown>; set(values: Record<string, unknown>): Promise<unknown> }; context(): CmuxAppContext }
+  /** Scene state that survives a hot reload: a signal (same key, same signal) whose value cmux keeps while the app's host restarts for \`cmux ext dev\`, a local reload or a regrant, so scroll offsets, the focused field, expanded rows and small values come back. Starts at the kept value, else \`initial\`. Values must be JSON; at most 256 keys and 64 KiB in all (over that, a warn log and the last kept values stay). Memory only: a crash, an uninstall, an idle stop or a daemon restart drops it. Use \`cmux.storage\` for what must outlive those. */
+  state<T>(key: string, initial: T): [CmuxSignal<T>, (next: T | ((prev: T) => T)) => void]
+  app: { readonly id: string; readonly version: string; readonly apiVersion: string; readonly locale: string; settings: { (): Record<string, unknown>; set(values: Record<string, unknown>): Promise<unknown> }; context(): CmuxAppContext; openPane<T = unknown>(args?: Record<string, unknown>, options?: CmuxCallOptions): Promise<CmuxPaneResult<T>> }
   /** The current user-gesture token, else null. On a command's ctx.cmux: the invocation's token while the command runs. On the global: the event token, only inside a user event handler before its first await; pass it as options.gesture later. */
   gesture(): string | null
   /** The app's string for key in the user's locale, else fallback; {name} placeholders. */
@@ -417,6 +554,27 @@ ${render(root, "  ")}
     hints: CmuxOp<{ tab?: string; action: "show" | "clear" }, { tab: string; hints: CmuxPageHint[] }>
     /** \`page.follow\` (mutation, scope \`page:write\`, needs a gesture): clicks the element of a shown hint, or with \`new_split\` opens its link in a new browser split (the built-in \`F\`), then clears the hints. \`followed\` is false when the label is not shown (any more), or \`new_split\` names a hint with no link. */
     follow: CmuxOp<{ tab?: string; label: string; new_split?: boolean }, { tab: string; followed: boolean; href: string | null }>
+  }
+  /** What plays in cmux, answered by the cmux app: the track the Now Playing card shows. To follow it live, \`cmux.watch("media.now_playing")\`. */
+  media: {
+    /** \`media.get\` (read, scope \`media:read\`): what plays now, or \`{track: null}\` while nothing does. */
+    get: CmuxOp<Record<string, never>, CmuxSignalMap["media.now_playing"]["value"]>
+    /** \`media.control\` (mutation, scope \`media:control\`, needs a gesture): play or pause, skip, or seek to \`seconds\` in. Throws CmuxError \`media.nothing_playing\` while nothing plays. */
+    control: CmuxOp<{ command: "play_pause" | "previous" | "next" } | { command: "seek"; seconds: number }, null>
+  }
+  /** The person's system calendar, read by the cmux app on the Mac (EventKit). Not the Cloud's Google \`calendar.*\` ops. */
+  system_calendar: {
+    /** \`system_calendar.events\` (read, scope \`system_calendar:read\`): events from now (ones in progress too) through \`days\` (1-31, default 7), sorted by start, at most \`limit\` (1-50, default 20), from every calendar. Never prompts: without full access it answers the status and no events. */
+    events: CmuxOp<{ days?: number; limit?: number }, CmuxCalendarEvents>
+    /** \`system_calendar.request_access\` (mutation, scope \`system_calendar:read\`, needs a gesture): shows the system calendar prompt when the person has not answered it yet, and answers the access status. */
+    request_access: CmuxOp<{}, { access: CmuxCalendarAccess }>
+  }
+  /** Short visual effects the cmux app plays for the extension on the render server: nothing per frame is the extension's, nothing stays running once one ends, none under Reduce Motion. */
+  effect: {
+    /** \`effect.sparks\` (mutation, scope \`effect:write\`): a burst of sparks at the cursor of \`terminal\` (a \`term_…\` id, as \`terminal.input\` names it; without it, the focused terminal of the front window), \`intensity\` 0-1 (default 0.5), \`color\` \`#RRGGBB\`. At most 30 a second per app. */
+    sparks: CmuxOp<{ terminal?: string; intensity?: number; color?: string }, CmuxEffectShown>
+    /** \`effect.shake\` (mutation, scope \`effect:write\`): nudges the front window's content (sidebar and title bar too) a few points and back in about a quarter second, only while cmux is the active app; \`intensity\` 0-1 (default 0.5). One at a time, at most 4 a second for every app together. */
+    shake: CmuxOp<{ intensity?: number }, CmuxEffectShown>
   }
   palette: CmuxPalette
   act: typeof act
@@ -503,19 +661,94 @@ type CmuxGradient = { linear: { colors: string[]; angle?: number } } | { radial:
 type CmuxFill = string | CmuxGradient
 interface CmuxView {
   font(v: Bindable<string | number>): this; weight(v: Bindable<string>): this; bold(): this; italic(): this; monospaced(): this
+  /** The system font's design at the same type-scale size (heavy and rounded is the Lock Screen's time). */
+  fontDesign(v: Bindable<"default" | "rounded" | "serif" | "monospaced">): this
   color(v: Bindable<string | null>): this; secondary(): this; lineLimit(v: Bindable<number>): this; truncation(v: Bindable<"head" | "middle" | "tail">): this
   strikethrough(v?: Bindable<boolean>): this; marquee(delaySeconds?: number): this; fade(width: Bindable<number>): this
-  transition(v: "opacity" | "slide" | "scale" | "move"): this; contentTransition(v: "numericText" | "opacity"): this; animation(v?: "smooth" | "snappy" | "none"): this
+  contentTransition(v: "numericText" | "opacity"): this
   padding(v?: Bindable<number | Record<string, number>>): this; paddingHorizontal(v: Bindable<number>): this; paddingVertical(v: Bindable<number>): this
   frame(v: Bindable<Record<string, number | string>>): this; layoutPriority(v: Bindable<number>): this; fixedSize(axis?: "both" | "horizontal" | "vertical"): this
-  background(v: Bindable<CmuxFill | null>): this; hoverBackground(v: Bindable<string | null>): this; cornerRadius(v: Bindable<number>): this
+  background(v: Bindable<CmuxFill | null>): this; hoverBackground(v: Bindable<string | null>): this; glass(level?: Bindable<"chrome" | "popover" | "menu" | "chip" | null>): this; cornerRadius(v: Bindable<number>): this
   borderColor(v: Bindable<string | null>): this; borderWidth(v: Bindable<number>): this; opacity(v: Bindable<number>): this
   fill(v: Bindable<CmuxFill | null>): this; stroke(v: Bindable<string | null>): this; strokeWidth(v: Bindable<number>): this; size(v: Bindable<number>): this
-  rotation(degrees: Bindable<number>): this; cursor(v: "pointer" | "default"): this; help(v: Bindable<string>): this
-  fixed(): this; destructive(): this; disabled(v?: Bindable<boolean>): this; onTap(fn: () => unknown): this; contextMenu(items: CmuxView[] | (() => CmuxView[])): this
+  rotation(degrees: Bindable<number>): this
+  /** SwiftUI's name for \`rotation\`: clockwise degrees about the node's center; animates only under \`.animation(...)\`. */
+  rotationEffect(degrees: Bindable<number>): this
+  /** Moves the drawing by \`{x, y}\` points, not the layout; a rotation turns the moved drawing about the node's center (a clock hand). */
+  offset(v: Bindable<{ x?: number; y?: number }>): this
+  /** In a ZStack: the node's center at \`{x, y}\` points, or with \`unit: "fraction"\` 0...1 of the stack (SwiftUI's \`.position\`); a placed child does not size the stack. */
+  position(v: Bindable<{ x?: number; y?: number; unit?: "points" | "fraction" }>): this
+  cursor(v: "pointer" | "default"): this; help(v: Bindable<string>): this
+  fixed(): this; destructive(): this; disabled(v?: Bindable<boolean>): this; onTap(fn: () => unknown): this; opens(target: { chat: string } | { closed: string }): this; contextMenu(items: CmuxView[] | (() => CmuxView[])): this
+  /** Animate this node's own prop changes from the value on screen: \`smooth\` (the default), \`snappy\` and \`none\` (the motion scale's steps) its opacity, colors, rotation and strikethrough; a motion token, spring or timed curve every animatable prop (opacity, rotation, scale, offset, blur, trim, frame size, colors, glow, ProgressView value). */
+  animation(v?: Bindable<CmuxMotion | null>): this
+  /** Scale about the node's center (1 = identity). */
+  scale(v: Bindable<number>): this
+  /** Move the drawing by points without changing layout. */
+  offset(v: Bindable<CmuxOffset>): this
+  /** Gaussian blur radius in points. */
+  blur(v: Bindable<number>): this
+  /** A colored, zero-offset shadow around the node's shape; \`null\` removes it. */
+  glow(v: Bindable<CmuxGlow | null>): this
+  /** A linear gradient fill (shapes) or background (stacks, panels): angle 0 = left to right, 90 (default) = top to bottom. */
+  gradient(v: Bindable<CmuxLinearGradient | null>): this
+  /** Draw only this fraction of a stroked Circle, Capsule, Rectangle or RoundedRectangle outline (a circle starts at 12 o'clock, clockwise). */
+  trim(v: Bindable<CmuxTrim | null>): this
+  /** A host-run effect that repeats forever with no JS; \`null\` stops it. Stops under Reduce Motion. */
+  loop(v: Bindable<CmuxLoop | null>): this
+  /** How the node enters when a render adds it (not on the first scene) and leaves when one removes it (kept on screen until its exit ends): opacity, slide (up from below), scale (from 90 %), move (from the leading edge), pop (from 60 %, past full size); \`{kind, motion}\` times it with a motion token, spring or timed curve. */
+  transition(v: Bindable<CmuxTransition | CmuxTimedTransition | null>): this
+  /** Clip the node's content (children, a sliding transition, a glow) to its frame and corner radius. */
+  clipped(v?: Bindable<boolean>): this
   /** How an Icon's layers take color, as SF Symbols draw them: monochrome (the default), hierarchical, palette (1 to 3 colors, in layer order) or multicolor (the symbol's own colors, the tint where it has none). */
   symbolRendering(mode: "monochrome" | "hierarchical" | "palette" | "multicolor", colors?: readonly string[]): this
 }
+/** \`smooth\`, \`snappy\`, \`none\`: the motion scale's standard and micro steps, or none; \`move\`, \`appear\`, \`disappear\`, \`fade\`: the design-token springs and fade; \`bouncy\` = spring 0.45 s / 0.6. Times in seconds, clamped to [0.05, 10]; damping to [0.3, 1]. */
+type CmuxMotion =
+  | "smooth" | "snappy" | "none"
+  | "move" | "appear" | "disappear" | "fade" | "bouncy"
+  | { spring: { response: number; dampingFraction: number } }
+  | { duration: number; curve?: "easeOut" | "easeInOut" | "linear" }
+type CmuxOffset = { x?: number; y?: number }
+type CmuxGlow = { color: string; radius: number; opacity?: number }
+/** The \`gradient\` modifier: angle 0 = left to right, 90 (default) = top to bottom. */
+type CmuxLinearGradient = { colors: string[]; angle?: number }
+type CmuxTrim = { from?: number; to: number }
+type CmuxLoopEffect = "pulse" | "breathe" | "spin" | "float" | "wiggle" | "bounce" | "shimmer"
+/** \`period\` in seconds; \`amount\` scales the effect's default amplitude. */
+type CmuxLoop = { effect: CmuxLoopEffect; period?: number; amount?: number }
+type CmuxTransition = "opacity" | "slide" | "scale" | "move" | "pop"
+/** A transition on its own timing: \`motion\` times the move and the fade, in and out (the bare kind keeps the renderer's springs). */
+type CmuxTimedTransition = { kind: CmuxTransition; motion?: CmuxMotion | null }
+type CmuxParticlePreset = "confetti" | "sparkles" | "rain" | "snow" | "embers" | "stars"
+/** \`rate\` multiplies a continuous preset's emission (default 1); each increase of \`burst\` fires one burst. */
+/** A choreography curve: the Motion curves, a spring, or a cubic Bezier. A frame's \`ease\` shapes the segment that ends at it. */
+type CmuxChoreographyEase = "linear" | "easeIn" | "easeOut" | "easeInOut" | "smooth" | "snappy" | { spring: { response: number; dampingFraction?: number } } | { bezier: [number, number, number, number] }
+/** \`[x, y, scale]\`: points from the glyph's centre (+y down), scale 0 to 4 over \`particle.size\`. */
+type CmuxChoreographyDot = [number, number, number]
+type CmuxChoreographyFrame = { at: number; dots?: CmuxChoreographyDot[]; formation?: string; ease?: CmuxChoreographyEase }
+type CmuxChoreographyPhase = {
+  duration: number
+  ease?: CmuxChoreographyEase
+  frames?: CmuxChoreographyFrame[]
+  sites?: [number, number][]
+  spawn?: { every: number; order: number[]; life: number }
+  lifeFrames?: { at: number; pos: "centre" | "site" | "between"; offset?: [number, number]; s: number; ease?: CmuxChoreographyEase }[]
+}
+/** The acpmux tool kinds and session states a choreography's \`triggers\` may name (\`cycle\` plays for any other kind). */
+type CmuxChoreographyTrigger = "read" | "edit" | "delete" | "move" | "search" | "execute" | "think" | "fetch" | "switch_mode" | "other" | "sendMessage" | "turnStart" | "thinking" | "idle" | "cursor" | "cycle"
+/** A \`cmux.particles/1\` document (ABI.md "Particles choreography"). The host refuses unknown keys and anything past a limit (16 dots, 32 phases, 64 frames, 50 ms to 30 s, scale 0 to 4, 32 KiB). */
+type CmuxParticleChoreography = {
+  $schema: "cmux.particles/1"
+  particle: { shape?: "circle" | "square"; size: number; color?: string; max?: number }
+  phases: Record<string, CmuxChoreographyPhase>
+  formations?: Record<string, CmuxChoreographyDot[]>
+  triggers?: Partial<Record<CmuxChoreographyTrigger, string[] | { intro?: string[]; loop: string[] }>>
+}
+/** \`rate\` multiplies a continuous preset's emission (default 1); each increase of \`burst\` fires one burst. With \`choreography\` the node plays that glyph instead: \`trigger\` picks the phases by acpmux kind (read when a phase ends), \`phase\` loops one phase, \`size\` (points) and \`colors[0]\` override the document's particle. */
+type CmuxParticlesProps = { preset?: Bindable<CmuxParticlePreset>; colors?: Bindable<string[] | null>; rate?: Bindable<number>; burst?: Bindable<number>; choreography?: Bindable<CmuxParticleChoreography | null>; trigger?: Bindable<CmuxChoreographyTrigger | string | null>; phase?: Bindable<string | null>; size?: Bindable<number> }
+/** A particle field (confetti, sparkles, rain, snow, embers, stars) that fills its frame and takes no input, or a choreographed glyph of dots (\`choreography\`) centred in it; first in a ZStack, it draws behind its siblings. Host-run; stops off screen and under Reduce Motion. */
+declare function Particles(props: CmuxParticlesProps): CmuxView
 type CmuxChildren = Array<CmuxView | (() => unknown) | null | undefined | false>
 interface CmuxListSpec<T> { items: () => readonly T[] | null | undefined; key: (item: T, index: number) => string | number; onMove?: (id: string, index: number, extra: { side?: string; block?: boolean }) => unknown; onDragChange?: (state: unknown) => unknown; spacing?: number }
 declare function VStack(propsOrChildren?: Record<string, unknown> | CmuxChildren, children?: CmuxChildren): CmuxView
@@ -523,7 +756,12 @@ declare function HStack(propsOrChildren?: Record<string, unknown> | CmuxChildren
 declare function ZStack(propsOrChildren?: Record<string, unknown> | CmuxChildren, children?: CmuxChildren): CmuxView
 declare function LazyVStack(propsOrChildren?: Record<string, unknown> | CmuxChildren, children?: CmuxChildren): CmuxView
 declare function Group(propsOrChildren?: Record<string, unknown> | CmuxChildren, children?: CmuxChildren): CmuxView
-declare function Text(text: Bindable<string | number | null | undefined>): CmuxView
+type CmuxDateTextStyle = "time" | "timer" | "relative" | "date" | "offset"
+/** A Text the host formats and ticks itself, like SwiftUI's \`Text(date, style:)\` (no render or scene batch per tick).
+ * \`date\` is Unix ms; \`time\` "9:41 AM", \`date\` "November 16, 2026", \`timer\` "4:05", \`relative\` "2 hr, 23 min",
+ * \`offset\` "+2 hours". The page's locale and time zone; \`timeZone\` (IANA) overrides the zone. */
+interface CmuxDateText { date: Bindable<number>; style?: Bindable<CmuxDateTextStyle>; timeZone?: Bindable<string> }
+declare function Text(text: Bindable<string | number | null | undefined> | CmuxDateText): CmuxView
 declare function Icon(name: Bindable<string>): CmuxView
 declare function Image(source: Bindable<string> | { systemName: Bindable<string> }): CmuxView
 declare function Button(label: Bindable<string> | CmuxView, action?: () => unknown): CmuxView
@@ -534,6 +772,8 @@ declare function Circle(props?: Record<string, unknown>): CmuxView
 declare function Capsule(props?: Record<string, unknown>): CmuxView
 declare function Rectangle(props?: Record<string, unknown>): CmuxView
 declare function RoundedRectangle(props?: Record<string, unknown>): CmuxView
+/** A stroke along its width: \`strokeWidth\` thick (1 by default) in \`stroke\` (the separator ink by default). */
+declare function Line(props?: Record<string, unknown>): CmuxView
 declare function ProgressView(value?: Bindable<number | null>): CmuxView
 declare function TextField(value: Bindable<string>, options?: { placeholder?: string; autofocus?: boolean; onSubmit?: (t: string) => unknown; onEdit?: (t: string) => unknown; onCancel?: () => unknown }): CmuxView
 declare function Row(props: { title: Bindable<string>; subtitle?: Bindable<string | null>; symbol?: Bindable<string | null>; badge?: Bindable<string | number | null>; unread?: Bindable<boolean>; selected?: Bindable<boolean>; tint?: Bindable<string | null>; accessory?: Bindable<string | null> }): CmuxView
@@ -555,9 +795,18 @@ declare function radialGradient(colors: readonly string[]): CmuxGradient
   const scopesJson = JSON.stringify({ apiVersion: API_VERSION, ops: Object.fromEntries(Object.entries(scopes).sort(([a], [b]) => a.localeCompare(b))), never: never.sort() }, null, 2) + "\n"
   const opsJson = JSON.stringify({ apiVersion: API_VERSION, ops: Object.keys(scopes).sort() }, null, 2) + "\n"
   // Checked here, read where it is used: the SDKs read events.json with scopes.json (cmux-extension-sdk).
-  loadEvents(scopes)
+  const events = loadEvents(scopes)
+  const reference = referenceMarkdown({
+    apiVersion: API_VERSION,
+    ops: Object.fromEntries(Object.entries(scopes).map(([n, o]) => [n, { ...o, docs: ops[n]?.docs }])),
+    never,
+    events,
+    signals: JSON.parse(signals.json).signals
+  })
   return {
-    "cmux-app.d.ts": dts, "scopes.json": scopesJson, "ops.json": opsJson, "signals.json": signals.json
+    "cmux-app.d.ts": dts, "scopes.json": scopesJson, "ops.json": opsJson, "signals.json": signals.json, "REFERENCE.md": reference,
+    // The merged schema directory (schema/merged), so drift in any of the four op sources fails --check.
+    ...mergedFiles(ops, types, generics, actions)
   }
 }
 
@@ -572,7 +821,7 @@ if (import.meta.main) {
     if (check) {
       console.error(`generated/${name} is stale: run bun tools/gen-cmux-global.ts`)
       stale = true
-    } else writeFileSync(path, content)
+    } else { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, content) }
   }
   if (stale) process.exit(1)
   console.log(check ? "generated files up to date" : "generated files written")

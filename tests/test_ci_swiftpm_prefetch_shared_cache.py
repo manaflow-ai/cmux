@@ -17,9 +17,11 @@ import re
 import sys
 import tempfile
 import threading
-import time
 import unittest
+from unittest import mock
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/swiftpm_prefetch_binary_artifacts.py"
@@ -52,10 +54,21 @@ class SeedsTheSharedCache(unittest.TestCase):
             package.mkdir()
             (package / "Package.swift").write_text("// swift-tools-version:5.9\n")
             downloads = []
+            waiting = []
+            both_waiting = threading.Event()
+            real_say = PREFETCH.say
+
+            def say(message: str) -> None:
+                real_say(message)
+                if message.startswith("waiting for another job's seed"):
+                    waiting.append(message)
+                    if len(waiting) == 2:
+                        both_waiting.set()
 
             def download(url: str, destination: Path) -> None:
                 downloads.append(url)
-                time.sleep(0.3)  # long enough for the other job to arrive mid-download
+                # Held mid-download until the other two jobs wait on the seed lock.
+                self.assertTrue(both_waiting.wait(30), "the other jobs never waited on the seed lock")
                 destination.write_bytes(BODY)
 
             def collect(*_args, **_kwargs):
@@ -64,10 +77,12 @@ class SeedsTheSharedCache(unittest.TestCase):
             missed = []
             jobs = [threading.Thread(target=lambda: missed.append(
                 PREFETCH.seed([package], store, cache, download=download, collect=collect))) for _ in range(3)]
-            for job in jobs:
-                job.start()
-            for job in jobs:
-                job.join()
+            with mock.patch.object(PREFETCH, "say", side_effect=say):
+                for job in jobs:
+                    job.start()
+                for job in jobs:
+                    job.join()
+            self.assertTrue(both_waiting.is_set(), "the other jobs never waited on the seed lock")
             self.assertEqual(missed, [0, 0, 0])
             self.assertEqual(downloads, [URL], "each artifact downloads once for jobs seeding together")
             entry = cache / PREFETCH.swiftpm_cache_key(URL)
@@ -91,34 +106,121 @@ class SeedsTheSharedCache(unittest.TestCase):
             self.assertEqual(entry.read_bytes(), BODY)
 
     def test_a_held_lock_is_waited_for_then_passed(self) -> None:
+        # The wait runs on a fake clock: each 1 s retry sleep moves it, so the test counts the retries the
+        # 3 s wait allows instead of timing them on a busy runner.
+        class FakeTime:
+            def __init__(self) -> None:
+                self.now, self.sleeps = 0.0, []
+
+            def monotonic(self) -> float:
+                return self.now
+
+            def sleep(self, seconds: float) -> None:
+                self.sleeps.append(seconds)
+                self.now += seconds
+
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp)
             import fcntl
-            with open(store / PREFETCH.SEED_LOCK, "a") as held:
+            fake = FakeTime()
+            with open(store / PREFETCH.SEED_LOCK, "a") as held, mock.patch.object(PREFETCH, "time", fake):
                 fcntl.flock(held, fcntl.LOCK_EX)
-                started = time.monotonic()
-                with PREFETCH.seed_lock(store, wait=1.0):
-                    waited = time.monotonic() - started
-            self.assertGreaterEqual(waited, 1.0)
-            self.assertLess(waited, 5.0)
+                with PREFETCH.seed_lock(store, wait=3.0):
+                    passed_at = list(fake.sleeps)
+            self.assertEqual(passed_at, [1, 1, 1], "it retried each second for the whole wait, then went on without")
 
 
 class EveryOwnedMacKeepStepSeeds(unittest.TestCase):
     def test_keep_steps_seed_the_artifact_cache(self) -> None:
+        # Each step's run as the workflow resolves it: a step that reuses another's block through a YAML alias
+        # (`run: *owned-spm-scratch-prefetch`) is a keep step too.
         found = 0
         for name in SEEDING_WORKFLOWS:
-            lines = (ROOT / name).read_text().splitlines()
-            for i, line in enumerate(lines):
-                if not KEEP_STEP.search(line):
-                    continue
-                found += 1
-                step = "\n".join(lines[i:i + 3])
-                self.assertIn("swiftpm_prefetch_binary_artifacts.py", step,
-                              f"{name}:{i + 1}: an owned-Mac step that keeps SwiftPM builds must seed the shared "
-                              "artifact cache too (python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py "
-                              "--package-path Packages/macOS/CmuxNext), or two runner slots fail with "
-                              "\"already exists in file system\"")
-        self.assertGreaterEqual(found, 6)
+            jobs = yaml.safe_load((ROOT / name).read_text()).get("jobs") or {}
+            for job_name, job in jobs.items():
+                for step in job.get("steps") or []:
+                    run = step.get("run") or ""
+                    if not KEEP_STEP.search(run):
+                        continue
+                    found += 1
+                    self.assertIn("swiftpm_prefetch_binary_artifacts.py", run,
+                                  f"{name} {job_name} {step.get('name')!r}: an owned-Mac step that keeps SwiftPM "
+                                  "builds must seed the shared artifact cache too (python3 "
+                                  "scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext), "
+                                  "or two runner slots fail with \"already exists in file system\"")
+        # Five today, all in cmux-next.yml: #57689 deleted test-ios.yml's Mac mobile-core-package job (and its
+        # keep step) because those packages test on Linux only (tests/test_ios_mobile_core_linux_only.py).
+        # test-ios.yml stays in SEEDING_WORKFLOWS so a keep step added there must seed too.
+        self.assertGreaterEqual(found, 5)
+
+
+class DownloadsThroughTheControllerWhileGitHubRefuses(unittest.TestCase):
+    """GitHub answered every release download from the office Macs 403 (2026-11-26), so SwiftPM ended
+    "binary target 'CCmuxAppFFI' could not be mapped"; the worker then names the controller's release proxy."""
+
+    PROXY = {"CMUX_CI_GITHUB_RELEASE_PROXY": "http://ctl:18765/v1/github-release/"}
+
+    def test_a_release_url_maps_onto_the_proxy(self) -> None:
+        self.assertEqual(PREFETCH.release_proxy_url(URL, self.PROXY),
+                         "http://ctl:18765/v1/github-release/getsentry/sentry-cocoa/9.28.0/Sentry.xcframework.zip")
+        self.assertIsNone(PREFETCH.release_proxy_url(URL, {}))
+        self.assertIsNone(PREFETCH.release_proxy_url("https://example.com/a.zip", self.PROXY))
+
+    def test_the_proxy_goes_first_and_github_is_the_fallback(self) -> None:
+        seen = []
+
+        def run(args, **kwargs):
+            seen.append(args[-1])
+            raise PREFETCH.subprocess.CalledProcessError(22, args)
+
+        def github(url, destination, environ, run):
+            seen.append(url)
+
+        PREFETCH.curl_download(URL, Path("/nonexistent"), environ=self.PROXY, run=run, fetch=github)
+        self.assertEqual(seen, [PREFETCH.release_proxy_url(URL, self.PROXY), URL])
+        seen.clear()
+        PREFETCH.curl_download(URL, Path("/nonexistent"), environ={}, run=run, fetch=github)
+        self.assertEqual(seen, [URL])
+
+
+class ReloadSeedsBeforeXcodebuild(unittest.TestCase):
+    """reload.sh's xcodebuild reads the same shared cache: cloud-chat-proof run 45797490933 failed resolving
+    Sparkle and sentry-cocoa with "already exists in file system" on cmux10s-mac-mini-glaeda-13."""
+
+    def seeded(self, env: dict[str, str]) -> list[str]:
+        import subprocess
+        with tempfile.TemporaryDirectory() as scratch:
+            stub = Path(scratch) / "python3"
+            calls = Path(scratch) / "calls"
+            stub.write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\n')
+            stub.chmod(0o755)
+            # A repo root holding what the seed reads: the seed script and the app's package directory.
+            root = Path(scratch) / "repo"
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "scripts/ci/swiftpm_prefetch_binary_artifacts.py").write_text("")
+            (root / "Packages/macOS/CmuxNext").mkdir(parents=True)
+            clean = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS")}
+            subprocess.run(["bash", "-c", 'source "$1"; seed_swiftpm_binary_artifacts "$2"', "seed",
+                            str(ROOT / "scripts/lib/swiftpm-seed.sh"), str(root)], check=True, capture_output=True,
+                           env={**clean, "PATH": f"{scratch}:{os.environ['PATH']}", **env})
+            return calls.read_text().splitlines() if calls.exists() else []
+
+    def test_ci_seeds_the_app_package_graph(self) -> None:
+        for env in ({"GITHUB_ACTIONS": "true"}, {"CI": "true"}, {"CMUX_RELOAD_SEED_SWIFTPM_ARTIFACTS": "1"}):
+            with self.subTest(env=env):
+                [call] = self.seeded(env)
+                self.assertIn("swiftpm_prefetch_binary_artifacts.py --package-path", call)
+                self.assertTrue(call.endswith("Packages/macOS/CmuxNext"), call)
+
+    def test_a_local_build_or_an_opt_out_does_not(self) -> None:
+        self.assertEqual(self.seeded({}), [])
+        self.assertEqual(self.seeded({"GITHUB_ACTIONS": "true", "CMUX_RELOAD_SEED_SWIFTPM_ARTIFACTS": "0"}), [])
+
+    def test_reload_seeds_before_it_starts_xcodebuild(self) -> None:
+        text = (ROOT / "scripts/reload.sh").read_text()
+        self.assertIn('source "$SCRIPT_DIR/lib/swiftpm-seed.sh"', text)
+        seed = text.index('seed_swiftpm_binary_artifacts "$SCRIPT_DIR/.."')
+        self.assertLess(seed, text.index("XCODEBUILD_STARTED=1"))
 
 
 if __name__ == "__main__":

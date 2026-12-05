@@ -11,21 +11,30 @@ use crate::daemon::connect;
 use crate::rpc::method;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
+mod board;
 mod permission;
-pub(crate) use permission::{answer_permission, answer_question};
+pub(crate) use permission::{Answer, answer_permission, answer_question};
 pub(crate) use send_async::{list_lines as sent_list_lines, status_line as sent_status_line};
 
 mod extra;
 pub(crate) mod fanout;
+mod history_upkeep;
+mod host_drain;
 pub(crate) mod launch;
 pub(crate) mod ls;
+pub(crate) mod ls_archived;
 mod ls_leads;
 mod ls_pages;
 mod ls_tools;
+mod machine_unreachable;
 pub use ls::LsArgs;
+mod move_end;
 mod parent;
+mod rebalance;
+mod route_death;
 mod send_async;
-mod session_move;
+pub(crate) mod session_move;
+pub(crate) use session_move::move_auto;
 mod standard;
 pub(crate) mod transfer;
 
@@ -40,8 +49,15 @@ pub(crate) async fn run_client(cmd: Command, json_out: bool, suppress_reads: boo
 }
 
 pub(crate) async fn resolve_id(client: &Client, key: &str) -> Result<String> {
+    crate::cli::resolve::routed_id(&session_info(client, key, true).await?)
+}
+
+/// Resolve the name and read its record in one request. Identity-only callers can use the
+/// peer's current mirrored row. Detail callers need the owner's full record.
+pub(crate) async fn session_info(client: &Client, key: &str, row_will_do: bool) -> Result<Value> {
     let key = orchestrate::expand_session_key(key)?;
-    let v = client.request(method::MUX_INFO, json!({"sessionId": key})).await.map_err(|e| {
+    let params = json!({"sessionId": key, "row": row_will_do});
+    match client.request(method::MUX_INFO, params).await.map_err(|e| {
         if e.downcast_ref::<crate::client::DaemonError>()
             .is_some_and(|e| e.0.code == crate::rpc::RpcError::not_found("").code)
         {
@@ -49,26 +65,53 @@ pub(crate) async fn resolve_id(client: &Client, key: &str) -> Result<String> {
         } else {
             e
         }
-    });
-    let v = match v {
-        Ok(v) => v,
+    }) {
+        Ok(v) => Ok(v),
         // A row `ls` lists from the send relay (`send_relay.rs`) is no session here: the refusal
         // says what reaches it and carries its row.
         Err(e) if crate::cli::send_relay::no_such_session(&e) => {
-            return Err(match crate::cli::send_relay::listed_row(&key).await {
-                Some(row) => crate::cli::send_relay::listed_refusal(&key, row).into(),
-                None => e,
-            });
+            use crate::cli::send_relay::{Lookup, listed_refusal, listed_row, unknown_refusal};
+            Err(match listed_row(&key).await {
+                Lookup::Listed(row) => listed_refusal(&key, row).into(),
+                Lookup::NotListed => e,
+                Lookup::Unknown(why) => unknown_refusal(&key, e, &why),
+            })
         }
-        Err(e) => return Err(e),
-    };
-    crate::cli::resolve::routed_id(&v)
+        Err(e) => Err(e),
+    }
 }
 
-#[cfg(all(test, unix))]
+/// `session info KEY --fields F`: the record those fields are read from. A peer chat's mirrored
+/// row (`row: true`, `server/peer_forward.rs` `ROW_WILL_DO`) when it holds every field asked and is
+/// not a parked peer's last-known row; else the owner's full record, as without `--fields`.
+/// Scripts on a fleet machine ask `--fields status,name` of other machines' chats every few
+/// seconds, and each such read went to the peer for its whole detail (fs-agent-lane-28,
+/// 2026-11-29: `_acpmux/info` from peers at 8-18 a minute, 47-131 KB a reply, the daemon at
+/// 120-160% CPU) to print two members its row already held.
+pub(crate) async fn session_info_fields(
+    client: &Client,
+    key: &str,
+    fields: &[String],
+) -> Result<Value> {
+    let row = session_info(client, key, true).await?;
+    // `from_row` marks a mirrored row `row: true`; the owner's own detail carries no such member.
+    let mirrored = row.get("row") == Some(&Value::Bool(true));
+    let stale = row.get("stale") == Some(&Value::Bool(true));
+    let holds = |path: &String| crate::cli::select::field(&row, path).is_some();
+    if !mirrored || (!stale && fields.iter().all(holds)) {
+        return Ok(row);
+    }
+    session_info(client, key, false).await
+}
+
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod list_callers_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
+#[path = "run/info_fields_tests.rs"]
+mod info_fields_tests;
+
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod tests {
     use super::*;
     use crate::rpc::{Message, RpcError};

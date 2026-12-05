@@ -1,6 +1,12 @@
+#if canImport(Darwin)
 internal import Darwin
+#else
+internal import Glibc
+#endif
 internal import Observation
+#if canImport(os)
 internal import os
+#endif
 
 /// The values of a main-actor expression over time, with the call shape of
 /// the Observation module's `Observations` sequence (macOS 26), so that
@@ -296,11 +302,8 @@ public struct ObservationStream<Element: Sendable>: AsyncSequence, Sendable {
             guard let emit else { return nil }
             let state = state
             if started {
-                await withTaskCancellationHandler {
-                    await state.waitForChange()
-                } onCancel: {
-                    state.cancel()
-                }
+                await withTaskCancellationHandler { await state.waitForChange() } onCancel: { state.cancel() }
+                if !Task.isCancelled { await state.site.waitUntilMayEvaluate() }
             }
             started = true
             guard !Task.isCancelled else {

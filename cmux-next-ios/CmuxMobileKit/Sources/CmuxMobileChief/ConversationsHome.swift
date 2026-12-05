@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxChiefList
 import CmuxConversationCore
 import CmuxMobileAgentChat
 import CmuxMobileDesign
@@ -66,8 +67,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         self.leading = leading()
     }
 
-    /// The listed Macs (one per computer, whatever builds run on it: ``MacRoster``).
-    private var macs: [MacDevice] { macText.roster(store.activeTeam?.macs ?? []).visible }
+    /// The listed Macs (every cmux build as its own Mac: ``MacRoster``).
+    private var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
 
     private var labels: HomeMacLabels {
         HomeMacLabels(macs: macs, scope: macFilter.scope(in: store.activeTeam),
@@ -109,7 +110,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         case .macOffline: return .macOffline(mac, identity: homeMacID)
         case .unreachable: return ConnectionBannerState.connectionFailed.identified(homeMacID)
         case .failed: return .refreshFailed(identity: homeMacID)
-        case .connecting: return .connecting(to: mac, identity: homeMacID)
+        // A retry after the link came back (``HomeConnectionStatus/Kind/connecting``): a reconnect.
+        case .connecting: return .reconnecting(to: mac, identity: homeMacID)
         }
     }
 
@@ -122,6 +124,27 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// kept conversation, say) does not dial again; the Mac's link reconnects on its own.
     @State private var autoRetriedFor: String?
 
+    /// A pull to refresh runs: its wheel shows the read, so the bottom "Updating…" note waits.
+    @State private var pulling = false
+
+    /// The list note spun for ``HomeListNote/stallAfter`` with no list: Home says it couldn't load.
+    @State private var listNoteStalled = false
+    /// Retries from that state: each starts the wait over.
+    @State private var listNoteAttempt = 0
+
+    /// What the stall wait restarts on: the note starts or stops spinning, another Mac, a Retry.
+    private struct ListNoteWait: Hashable {
+        let spins: Bool
+        let macID: String?
+        let attempt: Int
+    }
+
+    /// Retry on the stalled note: spins again and waits again, as the list is read again.
+    private func retryStalledList() {
+        listNoteAttempt += 1
+        Task { await retryHome() }
+    }
+
     /// Retry (the empty state's, or arriving at Home while it is not live). The status stays
     /// "Updating…" until the retry answers: reconnecting clears the offline state first.
     private func retryHome() async {
@@ -129,6 +152,23 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         homeRetries += 1
         defer { homeRetries -= 1 }
         await HomeRetryAction(feed: feed, reconnect: reconnect).retry(macID: homeMacID, reconnectNeeded: homeIsOffline)
+    }
+
+    /// Pull to refresh (Workspaces' own, ``cmuxMobileListPullToRefresh``; the user, 2026-11-23:
+    /// "the Chiefs list should have swipe to refresh just like the Workspaces list does"): dials
+    /// the Mac again when its link is down, then reads the list again; the wheel turns until the
+    /// read answers.
+    private func pullToRefresh() async {
+        pulling = true
+        defer { pulling = false }
+        #if DEBUG
+        // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has.
+        if let seconds = ListStressSettings.shared.refreshSeconds {
+            try? await Task.sleep(for: .seconds(seconds))
+            return
+        }
+        #endif
+        await retryHome()
     }
 
     /// Under a Chief's name: where it runs ("Cloud", or the Mac's name), as the Mac's list tags each Chief.
@@ -188,11 +228,21 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         return homeInitials(row.title)
     }
 
-    /// The tag after a row's name, as the Mac's list draws it (`HomeChiefRoster.tag`): "Main" for
-    /// the main Chief (the Cloud Chief when there is one, else this Mac's), then where a Chief runs.
-    private func tag(_ row: MacHomeRow) -> String? {
+    /// Every Chief this Home lists, through the Mac's own rule (``HomeChiefs``, CmuxChiefList): the
+    /// Mac's Chief rows and every Cloud Chief, which one is Main and where each runs.
+    private var chiefs: HomeChiefs {
+        // Every row, as the Mac's roster reads its store's rows: hiding a row here never moves Main.
+        let names = sources.serverNames
+        return HomeChiefs(macRows: feed.rows, macChief: sources.mac.conversationID ?? feed.macChiefID,
+                          cloud: sources.isCloudReady ? sources.cloudChiefs : [], open: sources.cloudChief,
+                          serverName: { names[$0] })
+    }
+
+    /// The tag after a row's name, as the Mac's list draws it (`HomeChiefRoster.tag`, the same
+    /// ``ChiefList`` rule): "Main" for the main Chief, then where a Chief runs.
+    private func tag(_ row: MacHomeRow, chiefs: HomeChiefs) -> String? {
         guard row.kind == .chief else { return nil }
-        return chiefTag(main: !sources.isCloudReady && isMacChief(row), place: macTag)
+        return chiefs.tag(for: row.id, macName: macTag)
     }
 
     private func chiefTag(main: Bool, place: String?) -> String? {
@@ -200,17 +250,32 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
     }
 
-    /// One row of Home: a row of the Mac's list, the Cloud Chief, or the Mac Chief before the list arrives.
+    /// One row of Home: a row of the Mac's list, the open Cloud Chief, another Cloud Chief, or the
+    /// Mac Chief before the list arrives.
     enum Entry: Identifiable {
         case row(MacHomeRow)
         case cloud
+        case otherCloud(CloudChief)
         case macChief
         var id: String {
             switch self {
             case let .row(row): row.id
             case .cloud: "cloud-chief"
+            case let .otherCloud(chief): "cloud-chief.\(chief.id)"
             case .macChief: "mac-chief"
             }
+        }
+    }
+
+    /// The account's other Cloud Chiefs, each a row as the Mac lists every cloud Chief (before, the
+    /// phone listed only the open one): those with a conversation that match the search.
+    private var otherCloudChiefs: [CloudChief] {
+        guard sources.isCloudReady else { return [] }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let macRows = Set((feed.rows ?? []).map(\.id))
+        return sources.cloudChiefs.filter { chief in
+            chief.id != sources.cloudChief?.id && chief.mainConversation.map { !macRows.contains($0) } == true
+                && (needle.isEmpty || ChiefPickerItems.name(chief).localizedStandardContains(needle))
         }
     }
 
@@ -224,6 +289,12 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         }
         if let mac = fallbackMacChief { place(.macChief, at: mac.lastMessage?.sentAt ?? .distantPast) }
         if showsCloudChief { place(.cloud, at: sources.cloud.lastMessage?.sentAt ?? .distantPast) }
+        // The other Cloud Chiefs right after the open one: the phone reads no message time for them.
+        let others = otherCloudChiefs.map(Entry.otherCloud)
+        if !others.isEmpty {
+            let after = entries.firstIndex { if case .cloud = $0 { return true }; return false }.map { $0 + 1 }
+            entries.insert(contentsOf: others, at: after ?? entries.endIndex)
+        }
         return entries
     }
 
@@ -231,9 +302,10 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     public var body: some View {
         let stamp = MessagesStamp()
         let list = list
+        let chiefs = chiefs
         let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         List {
-            let tiles = pinnedTiles(list)
+            let tiles = pinnedTiles(list, chiefs: chiefs)
             if !tiles.isEmpty {
                 // Messages' three across every phone (359 pt on a 375 pt iPhone to 424 pt on a 440 pt
                 // one: a 112 pt minimum fits three, never four); a wider screen (an unfolded
@@ -262,31 +334,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("home.chief.creating")
                 .transition(.opacity)
-            } else if !searching, let card = sources.offCard {
-                // The Cloud Chief's brain is off: say so and offer Turn On (a Chief that
-                // never answers would otherwise sit silent on a phone with no Mac).
-                VStack(spacing: 8) {
-                    ChiefOffCardView(card, name: primaryName) {
-                        guard case let .turnOn(chief)? = sources.cloudAction else { return }
-                        Task { await sources.turnOn(chief) }
-                    }
-                    if sources.cloudChiefs.count > 1 {
-                        ChiefPickerMenu(sources: sources, newChief: newChiefAction) {
-                            Text("Other Chiefs")
-                        }
-                        .font(.footnote.weight(.semibold))
-                        .buttonStyle(.cmuxPressFillTinted)
-                        .disabled(sources.isChanging)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(theme.colors.bg.color)
-                .animation(theme.motion.smooth.animation.unlessReduceMotion, value: card)
-            } else if !searching, let status = sources.cloudStatus {
-                // The Cloud Chief could not take the pin: say why.
+            } else if !searching, let status = sources.homeNote {
+                // No Cloud Chief to pin, and something to do about it (``ChiefSources/homeNote``:
+                // never a brain that is off or a look that failed).
                 VStack(spacing: 6) {
                     Text(status)
                         .font(.footnote)
@@ -319,7 +369,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                 case let .row(row):
                     // Plain values: SwiftUI skips the rows that did not change.
                     // The list-row traits outside the Equatable view, where List sees them.
-                    let model = rowModel(row, stamp: stamp)
+                    let model = rowModel(row, stamp: stamp, chiefs: chiefs)
                     HomeListRow(model: model, open: open, feed: feed, delete: askToDelete)
                         .equatable()
                         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
@@ -332,10 +382,14 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                                                 id: model.id, feed: feed)
                         }
                 case .cloud:
-                    sessionRow(sources.cloud, name: primaryName, tag: chiefTag(main: true, place: String(localized: "Cloud")),
+                    sessionRow(sources.cloud, name: primaryName,
+                               tag: chiefs.tag(for: sources.cloudChief?.mainConversation, macName: macTag) ?? String(localized: "Cloud"),
                                stamp: stamp, identifier: "home.chief", place: .cloud) { cloudTileMenu }
+                case let .otherCloud(chief):
+                    otherCloudRow(chief, tag: chiefs.tag(for: chief.mainConversation, macName: macTag))
                 case .macChief:
-                    sessionRow(sources.mac, name: String(localized: "Chief"), tag: chiefTag(main: !sources.isCloudReady, place: macTag),
+                    sessionRow(sources.mac, name: String(localized: "Chief"),
+                               tag: chiefs.tag(for: sources.mac.conversationID ?? feed.macChiefID, macName: macTag) ?? macTag,
                                stamp: stamp, identifier: "home.chief.mac", place: .mac) { CallChiefItem(chief: sources.mac) }
                 }
             }
@@ -359,6 +413,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             } else if !showsHomeProblem {
                 // Rows that exist but are still loading never show as an empty list.
                 switch listNote(searching: searching) {
+                case let note where listNoteStalled && note.spins:
+                    // Spun for ``HomeListNote/stallAfter``: it couldn't load, and Retry (I37).
+                    stalledListNote(note)
                 case .connecting:
                     loadingNote(String(localized: "Connecting to \(macTag ?? String(localized: "your Mac"))…"),
                                 identifier: "home.note.connecting")
@@ -404,10 +461,13 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(theme.colors.bg.color.ignoresSafeArea())
+        // Swipe down to refresh, as the Workspaces list (the user, 2026-11-23).
+        .cmuxMobileListPullToRefresh { await pullToRefresh() }
         // Kept rows show while the Mac's list loads: say they are being updated, over the
         // list (no row moves when it goes).
         .overlay(alignment: .bottom) {
-            if listNote(searching: searching) == .updating {
+            // The wheel at the top says it while a pull refreshes: no second note at the bottom.
+            if listNote(searching: searching) == .updating, !pulling {
                 HStack(spacing: 6) {
                     CmuxSpinner().controlSize(.small)
                     Text("Updating…")
@@ -434,6 +494,15 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         }
         .onChange(of: connectionStatus == nil) { _, live in
             if live { autoRetriedFor = nil }
+        }
+        // A list note that spins for ``HomeListNote/stallAfter`` turns into the Couldn't-load
+        // empty state with Retry (I37); a list that comes, or a Retry, starts the wait over.
+        .task(id: ListNoteWait(spins: listNote(searching: false).spins, macID: homeMacID, attempt: listNoteAttempt)) {
+            listNoteStalled = false
+            guard listNote(searching: false).spins else { return }
+            try? await Task.sleep(for: HomeListNote.stallAfter)
+            guard !Task.isCancelled else { return }
+            listNoteStalled = true
         }
         // Kept rows while the Mac is not live: Workspaces' connection toast over them (the user,
         // 2026-11-13: "reuse the toast strategy"). It takes its own room and covers no row; a
@@ -535,8 +604,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .animation(theme.motion.smooth.animation.unlessReduceMotion, value: showsHomeProblem)
     }
 
-    private func rowModel(_ row: MacHomeRow, stamp: MessagesStamp) -> HomeListRow.Model {
-        HomeListRow.Model(id: row.id, title: row.title, subtitle: tag(row), preview: row.preview,
+    private func rowModel(_ row: MacHomeRow, stamp: MessagesStamp, chiefs: HomeChiefs) -> HomeListRow.Model {
+        HomeListRow.Model(id: row.id, title: row.title, subtitle: tag(row, chiefs: chiefs), preview: row.preview,
                           stamp: row.activityAt > .distantPast ? stamp.string(for: row.activityAt) : "",
                           isUnread: row.unreadCount > 0, isMuted: row.isMuted, isTyping: row.isWorking,
                           isPinned: row.isPinned, avatar: avatarText(row), isMacChief: isMacChief(row), route: route(row))
@@ -544,11 +613,11 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
 
     /// The grid's tiles: the Mac's pinned conversations in the owner's order.
     /// Each tile is its own button, so a tap opens that tile only.
-    private func pinnedTiles(_ list: MacHomeList) -> [HomeTile] {
+    private func pinnedTiles(_ list: MacHomeList, chiefs: HomeChiefs) -> [HomeTile] {
         var tiles: [HomeTile] = []
         for row in list.pinned {
             let macChief = isMacChief(row)
-            tiles.append(HomeTile(id: row.id, avatar: avatarText(row), name: row.title, detail: tag(row),
+            tiles.append(HomeTile(id: row.id, avatar: avatarText(row), name: row.title, detail: tag(row, chiefs: chiefs),
                                   unread: row.unreadCount > 0, working: row.isWorking,
                                   bubble: row.unreadCount > 0 && !row.preview.isEmpty ? row.preview : nil,
                                   muted: row.isMuted, identifier: macChief ? "home.chief.mac" : "home.pin.\(row.id)",
@@ -586,6 +655,25 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .accessibilityIdentifier(identifier)
     }
 
+    /// Another of the account's Cloud Chiefs: a tap opens that Chief's own conversation (New Message's
+    /// route to it), as the Mac's list opens any Chief row; the Chief this phone has open stays the same.
+    private func otherCloudRow(_ chief: CloudChief, tag: String?) -> some View {
+        let name = ChiefPickerItems.name(chief)
+        return Button {
+            guard let conversation = chief.mainConversation else { return }
+            open(.cloud(CloudConversationRoute(conversationID: conversation, title: name, chief: chief.id)))
+        } label: {
+            MessagesRow(title: name, subtitle: tag, preview: "", stamp: "", isUnread: false, isMuted: false,
+                        needsYou: false, isTyping: false) { size in
+                ChiefAvatar(text: homeInitials(name), size: size)
+            }
+        }
+        .buttonStyle(.cmuxPressFill)
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
+        .listRowBackground(theme.colors.bg.color)
+        .accessibilityIdentifier("home.chief.cloud.\(chief.id)")
+    }
+
     /// The Mac's row menu, the actions that are the person's list state:
     /// Pin or Unpin, Mark as Read or Mark as Unread; Chief's row also calls Chief.
     private func rowMenu(_ row: MacHomeRow) -> some View {
@@ -613,9 +701,30 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
 
     /// What Home says while the Mac's list is not in (``HomeListNote``).
     private func listNote(searching: Bool) -> HomeListNote {
+        // The App Review demo's Mac has no live link: no list is on its way, so Home never
+        // says "Loading conversations…" for it (it would spin forever; 2.1).
         HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: homeMacID,
-                          macsMayExist: store.activeTeam == nil || !macs.isEmpty,
+                          macsMayExist: !store.showsReviewDemo && (store.activeTeam == nil || !macs.isEmpty),
                           searching: searching, failing: feed.problem != nil || homeIsOffline)
+    }
+
+    /// The list note after ``HomeListNote/stallAfter``: the Couldn't-load empty state, with Retry.
+    @ViewBuilder private func stalledListNote(_ note: HomeListNote) -> some View {
+        if let empty = note.stalled(macName: macTag) {
+            // retry-prompt-ok: Aziz's I37 decision (2026-12-03): after the bound, the Couldn't-load state offers Retry;
+            // the link still redials on its own underneath it.
+            EmptyState(symbol: empty.symbol, title: "\(empty.title)", message: "\(empty.message)",
+                       primaryTitle: "Retry", isPrimaryLoading: homeRetries > 0,
+                       primary: { retryStalledList() })
+                // Close under the Chief rows, where the note spun: with the full list of Chiefs
+                // above, the problem state's 80 pt put Retry under the tab bar.
+                .padding(.top, 24)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(theme.colors.bg.color)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("home.note.stalled")
+        }
     }
 
     /// A note with progress: the list is loading.
@@ -688,8 +797,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     }
 
     /// Who New Message lists, as the Mac's list draws them: the Chiefs, main
-    /// first (the Cloud Chief when there is one, else this Mac's), each tagged
-    /// "Chief · Main · Cloud" or "Chief · <Mac>"; the agent chats of the
+    /// first (``HomeChiefs``: the Mac's rule), each tagged as Home tags it
+    /// ("Chief · Main · Cloud", "Chief · <Mac>"); the agent chats of the
     /// active workspaces for typed text. The team is read by New Message.
     private func newMessageSnapshot() -> HomeRecipientSnapshot {
         let chiefWord = String(localized: "Chief")
@@ -700,34 +809,37 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                                                             handles: [HomeNewMessageDirectory.cmuxHandle], detail: detail),
                                kind: kind, activity: activity)
         }
-        var chiefs: [HomeRecipientEntry] = []
-        var macChief: HomeRecipientEntry?
+        // The same list as Home's (``HomeChiefs``, the Mac's rule): every Chief, the main one first, each tagged alike.
+        let list = self.chiefs
+        var chiefs: [(conversation: String?, entry: HomeRecipientEntry)] = []
         if sources.isCloudReady {
-            chiefs.append(entry("chief:cloud", primaryName, sources.cloud.avatar, line(chiefTag(main: true, place: String(localized: "Cloud"))),
-                                .chief(.cloud), sources.cloud.lastMessage?.sentAt))
+            let open = sources.cloudChief?.mainConversation
+            chiefs.append((open, entry("chief:cloud", primaryName, sources.cloud.avatar,
+                                       line(list.tag(for: open, macName: macTag) ?? String(localized: "Cloud")),
+                                       .chief(.cloud), sources.cloud.lastMessage?.sentAt)))
             for other in sources.cloudChiefs where other.id != sources.cloudChief?.id {
                 guard let conversation = other.mainConversation else { continue }
                 let name = other.displayName.isEmpty ? chiefWord : other.displayName
-                chiefs.append(entry("chief:cloud:\(other.id)", name, homeInitials(name), line(chiefTag(main: false, place: String(localized: "Cloud"))),
-                                    .cloudChief(agentID: other.id, conversation: conversation), nil))
+                chiefs.append((conversation, entry("chief:cloud:\(other.id)", name, homeInitials(name),
+                                                   line(list.tag(for: conversation, macName: macTag)),
+                                                   .cloudChief(agentID: other.id, conversation: conversation), nil)))
             }
         }
+        var listsMacChief = false
         for row in hiddenRows.visible(feed.rows ?? []) where row.kind == .chief {
             if isMacChief(row) {
-                macChief = entry("chief:mac", row.title, sources.mac.avatar, line(tag(row)), .chief(.mac), row.activityAt)
+                listsMacChief = true
+                chiefs.append((row.id, entry("chief:mac", row.title, sources.mac.avatar, line(tag(row, chiefs: list)), .chief(.mac), row.activityAt)))
             } else {
-                chiefs.append(entry("chief:mac:\(row.id)", row.title, homeInitials(row.title), line(tag(row)),
-                                    .macChief(MacConversationRoute(conversationID: row.id, chief: row.chief, title: row.title)), row.activityAt))
+                chiefs.append((row.id, entry("chief:mac:\(row.id)", row.title, homeInitials(row.title), line(tag(row, chiefs: list)),
+                                             .macChief(MacConversationRoute(conversationID: row.id, chief: row.chief, title: row.title)), row.activityAt)))
             }
         }
-        if macChief == nil, feed.rows == nil, sources.mac.macName != nil || !sources.isCloudReady {
+        if !listsMacChief, feed.rows == nil, sources.mac.macName != nil || !sources.isCloudReady {
             // The Mac's list is not in yet: its Chief stays reachable, as on Home.
-            macChief = entry("chief:mac", chiefWord, sources.mac.avatar, line(chiefTag(main: !sources.isCloudReady, place: macTag)),
-                             .chief(.mac), sources.mac.lastMessage?.sentAt)
-        }
-        if let macChief {
-            // The main Chief leads (the Mac's `HomeChiefRoster.mainFirst`): this Mac's when there is no Cloud Chief.
-            if sources.isCloudReady { chiefs.insert(macChief, at: min(1, chiefs.count)) } else { chiefs.insert(macChief, at: 0) }
+            let id = sources.mac.conversationID ?? feed.macChiefID
+            chiefs.append((id, entry("chief:mac", chiefWord, sources.mac.avatar, line(list.tag(for: id, macName: macTag) ?? macTag),
+                                     .chief(.mac), sources.mac.lastMessage?.sentAt)))
         }
         var tabs: [HomeRecipientEntry] = []
         for workspace in store.activeWorkspaces {
@@ -741,9 +853,11 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         }
         let team = store.activeTeam
         return HomeRecipientSnapshot(
-            chiefs: HomeNewMessageDirectory.withLines(chiefs), team: [], agentTabs: tabs,
-            teamName: inviteToTeam == nil ? nil : team.flatMap { $0.id.hasPrefix("personal-") ? nil : $0.name },
-            canCreateChief: newChiefAction != nil, canInvite: true,
+            chiefs: HomeNewMessageDirectory.withLines(list.mainFirst(chiefs) { $0.conversation }.map(\.entry)), team: [], agentTabs: tabs,
+            // People (a teammate, an address, an invite) are messaged through the Cloud: none on the
+            // iPhone for now (CloudGate), so New Message addresses the Mac's Chiefs and agent chats only.
+            teamName: inviteToTeam == nil || !CloudGate.enabled ? nil : team.flatMap { $0.id.hasPrefix("personal-") ? nil : $0.name },
+            canCreateChief: newChiefAction != nil, canInvite: CloudGate.enabled,
             openCloudChiefAgent: sources.cloudChief?.id
         )
     }
@@ -765,19 +879,12 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         namingChief = true
     }
 
-    /// Under the Cloud status: make a chief, turn its brain on, or open another one.
+    /// Under the Cloud note: make a chief, or open another one.
     @ViewBuilder private var cloudActions: some View {
         HStack(spacing: 12) {
-            switch sources.cloudAction {
-            case .create:
+            if sources.cloudAction == .create {
                 Button("Create Cloud Chief", action: startNewChief)
                     .accessibilityIdentifier("home.chief.create")
-            case .retry:
-                Button("Try Again") { sources.refresh() }
-                    .accessibilityIdentifier("home.chief.retry")
-            case .turnOn, nil:
-                // Turn On is the off card's (``ChiefOffCardView``), above.
-                EmptyView()
             }
             if sources.cloudChiefs.count > 1 {
                 ChiefPickerMenu(sources: sources, newChief: newChiefAction) {
@@ -937,8 +1044,11 @@ struct CallChiefItem: View {
     let chief: ChiefSession
 
     var body: some View {
-        Button("Call Chief", systemImage: "phone") { ChiefCallLauncher.shared.call(chief) }
-            .accessibilityIdentifier("home.chief.call")
+        // No calls for v1 (UnfinishedFeature.chiefCalls): no menu item.
+        if UnfinishedFeature.chiefCalls.isEnabled() {
+            Button("Call Chief", systemImage: "phone") { ChiefCallLauncher.shared.call(chief) }
+                .accessibilityIdentifier("home.chief.call")
+        }
     }
 }
 
@@ -1067,12 +1177,11 @@ struct MacConversationScreen: View {
         Group {
             // One branch for the kept and the live session: the screen stays as it goes live.
             // A failed first open shows the conversation too (its title, what this phone kept and
-            // the composer), never a full-screen error; a normal reconnect says nothing over it, and
-            // only past the quiet bound is it marked not live (``MacConversationLoader``).
+            // the composer) under its bar's "Not connected" and Try Again, never a full-screen error.
             if let session = loader.session ?? shownKept {
                 ChiefConversationScreen(session: session)
             } else {
-                CmuxSpinner().accessibilityIdentifier("home.conversation.loading")
+                CmuxSpinner(role: .page).accessibilityIdentifier("home.conversation.loading")
             }
         }
         // Owned by the screen: a retry button disappearing cannot cancel the load it requested.
@@ -1271,14 +1380,25 @@ struct ChiefAvatar: View {
 /// The three-dot typing bubble Messages shows on a pinned avatar. The dots
 /// pulse with a Core Animation animation on the render server: no per-frame
 /// body while a Chief types (it was a `TimelineView(.animation)` per bubble).
+/// When the agent-thinking DEV switch (`ui.spinner.thinking`) picks another
+/// style than the dots, the bubble draws that spinner in their place.
 struct TypingBubble: View {
+    @AppStorage(CmuxSpinnerStyle.switchKey) private var everywhere = CmuxSpinnerStyle.automatic
+    @AppStorage(CmuxSpinnerRole.thinking.switchKey) private var thinking = ""
+
     var body: some View {
-        TypingDots()
-            .frame(width: TypingDotsView.width, height: TypingDotsView.dot)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(theme.colors.surfaceRaised.color, in: .capsule)
-            .accessibilityLabel("Typing")
+        Group {
+            if CmuxSpinnerStyle.resolve(role: .thinking, everywhere: everywhere, roleValue: thinking) == .dots {
+                TypingDots()
+            } else {
+                CmuxSpinner(size: 16, tint: theme.colors.label2.color, role: .thinking)
+            }
+        }
+        .frame(width: TypingDotsView.width, height: TypingDotsView.dot)
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(theme.colors.surfaceRaised.color, in: .capsule)
+        .accessibilityLabel("Typing")
     }
 }
 

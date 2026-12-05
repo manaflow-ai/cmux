@@ -84,7 +84,7 @@ enum NewAtPlacement {
             terminal.opensTerminal = true
             PaneHandlers.split(ctx, terminal, direction: direction(edge))
             return true
-        case ("terminal", .column(let left)): return registry.perform(left ? "newColumnLeft" : "newColumn", invocation: aimed)
+        case ("terminal", .column(let left)): var terminal = aimed; terminal.opensTerminal = true; return registry.perform(left ? "newColumnLeft" : "newColumn", invocation: terminal)
         case ("terminal", .row): return registry.perform("newRow", invocation: aimed)
         case ("terminal", .tab):
             // In this pane, as asked: newSurface would follow `newTerminal.opensWorkspace`.
@@ -95,7 +95,8 @@ enum NewAtPlacement {
         case ("browser", .tab): return registry.perform("openBrowser", invocation: aimed)
         case ("newTabPage", .split(let edge)):
             // Left and above split right or below, then swap back, as Split Left does.
-            return NewTabPage.split(pane, edge: edge == "left" || edge == "right" ? .right : .bottom, swapsBack: edge == "left" || edge == "top")
+            return NewTabPage.split(pane, edge: edge == "left" || edge == "right" ? .right : .bottom, swapsBack: edge == "left" || edge == "top",
+                                    startAs: NewTabPage.startAs(from: pane))
         case ("newTabPage", .tab):
             pane.newTabPage()
             return true
@@ -113,13 +114,11 @@ enum NewAtPlacement {
     /// sizing shown in this frame and committed with the daemon's answer, as a split's New Tab Page is.
     @MainActor private static func chatInSplit(_ pane: PaneController, direction: SplitDirection) -> Bool {
         let layout = pane.workspace?.layoutModel
-        let sizing = layout?.splitSizingChanges(splitting: pane.layoutPaneID, axis: direction == .right ? .horizontal : .vertical) ?? []
-        let shown = layout?.showSplitSizing(sizing)
-        let cancel = { if let shown { layout?.cancelSplitSizing(shown) } }
+        let shown = layout?.showSplitSizing(splitting: pane.layoutPaneID, axis: direction == .right ? .horizontal : .vertical)
         let started = pane.services.agentTabs.openTab(in: pane, seed: pane.agentSeedFromSelectedTab(), select: false, split: direction,
-                                                      then: { _ in if let shown { layout?.commitSplitSizing(shown) } }, failed: { cancel() })
+                                                      then: { _ in layout?.settleSplitSizing(shown, landed: true) }, failed: { layout?.settleSplitSizing(shown, landed: false) })
         guard started else {
-            cancel()
+            layout?.settleSplitSizing(shown, landed: false)
             return true // refused with its reason (AgentTabStore.openTab)
         }
         BenchSpans.measure("split.layout") { pane.workspace?.applyCurrent() }
@@ -158,10 +157,11 @@ enum NewAtPlacement {
             }
         case "newTabPage":
             // The page shows only after its move: it takes no held keys (focusesPage false); the move focuses it.
+            let inheritsChat = switch op { case .split, .column, .row: true; default: false }
             NewTabPage.split(pane, edge: .right, focusesPage: false, placed: { [weak pane] key in
                 guard let pane else { return }
                 place({ services.locateTab(key, onMachine: machineID) }, from: pane, op, ctx) { [weak pane] _ in pane?.dockFinished(key) }
-            })
+            }, startAs: inheritsChat ? NewTabPage.startAs(from: pane) : nil)
         default:
             break
         }

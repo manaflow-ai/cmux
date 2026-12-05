@@ -53,6 +53,12 @@ struct AgentPaneCloudPlanTests {
         #expect(await racing.read(account: them, now: start) { racing.forget(); return try await get() } == pro && reads == 5)
         #expect(await racing.read(account: them, now: start + .seconds(1), get) == pro && reads == 6)
 
+        // A cold start's kept list carries the kept active plan (no read), so Runs On shows; none kept: still unknown.
+        let shown = AgentPaneCloudMachines.Inventory(signedIn: true, loaded: true, machines: [])
+        #expect(racing.carrying(shown, account: them).plan == pro && reads == 6)
+        #expect(racing.carrying(shown, account: ["nobody", nil]).plan == .unknown)
+        #expect(AgentPaneCloudPlanReads().carrying(shown, account: them).plan == .unknown)
+
         let machines = AgentPaneCloudMachines()
         machines.list = { .init(signedIn: true, loaded: true, machines: [], plan: pro) }
         let value = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
@@ -81,7 +87,7 @@ struct AgentPaneCloudPlanTests {
 
     @Test func theRefusalsCarryWhatTheCardOffers() throws {
         let required = AgentPaneCloudMachines.Plan.requiredDetails(["teams": [[String: String]](), "canSwitch": false])
-        #expect(required["plans"] as? [String] == ["next_pro", "next_max"] && required["canSwitch"] as? Bool == false)
+        #expect(required["plans"] as? [String] == ["next_plus", "next_pro", "next_max"] && required["canSwitch"] as? Bool == false)
 
         let reply = CloudSizeLocked(upgradePlan: "max", upgradeNamed: true, needed: .xl, folderBytes: 123).reply(planMax: nil)
         let error = try #require(reply["error"] as? [String: Any])
@@ -95,7 +101,7 @@ struct AgentPaneCloudPlanTests {
 
     @Test func subscribeTakesProOrMaxOnAClick() async {
         // cmux NEXT's own plans, and the classic ones a server may still name.
-        for plan in ["next_pro", "next_max", "pro", "max"] {
+        for plan in ["next_plus", "next_pro", "next_max", "pro", "max"] {
             #expect(AgentPaneRequest(body: ["method": "cloud.plan.subscribe", "params": ["plan": plan]]) == .cloudPlanSubscribe(plan: plan))
         }
         for refused: [String: Any] in [["plan": "team"], ["plan": "Pro"], ["plan": 1], [:]] {
@@ -165,6 +171,34 @@ struct AgentPaneCloudPlanTests {
         start.planMax = .lg
         let repository = try start.sizedForRepository(sizes)
         #expect(repository.size == .lg && repository.grownDiskMb == 92 * 1_024)
+    }
+
+    /// A projected folder's footprint (its whole listing and reads, not the first pass that sizes its disk) raises the
+    /// size within the plan, `md` at most when the plan is not known; an ordinary folder keeps `sm` (the warm spare), and
+    /// a size the person picked (the Cloud options, or a `cloud.defaultMachineSize` other than Auto) is left as is.
+    @Test func aProjectedFoldersFootprintRaisesTheSizeWithinThePlan() throws {
+        var start = try #require(AgentPaneCloudStart(params: ["task": "t", "key": UUID().uuidString, "planMax": "lg"]))
+        let small = try start.sized(.passed(bytes: 1_000, size: .sm), local: "/tmp/p")
+        #expect(small.size == .sm && small.footprint == nil)
+        let big = try start.sized(.passed(bytes: 256 << 20, size: .sm, footprint: .lg), local: "/tmp/p")
+        #expect(big.size == .lg && big.footprint == .lg)
+        #expect(try start.sized(.passed(bytes: 256 << 20, size: .sm, footprint: .md), local: "/tmp/p").size == .md)
+        // The folder's own disk past the footprint keeps its size.
+        #expect(try start.sized(.passed(bytes: 60 << 30, size: .xl, footprint: .md), local: "/tmp/p").size == .lg)
+        // A plan whose largest is `md`, and no plan known: `md` at most.
+        start.planMax = .md
+        #expect(try start.sized(.passed(bytes: 256 << 20, size: .sm, footprint: .lg), local: "/tmp/p").size == .md)
+        start.planMax = nil
+        #expect(try start.sized(.passed(bytes: 256 << 20, size: .sm, footprint: .lg), local: "/tmp/p").size == .md)
+        start.planMax = .sm
+        #expect(try start.sized(.passed(bytes: 256 << 20, size: .sm, footprint: .lg), local: "/tmp/p").footprint == nil)
+        // The person's own size wins: a `cloud.defaultMachineSize`, or the Cloud options' pick.
+        start.planMax = .lg
+        let defaulted = try start.sized(.passed(bytes: 256 << 20, size: .sm, footprint: .lg), local: "/tmp/p", footprintAllowed: false)
+        #expect(defaulted.size == .sm && defaulted.footprint == nil)
+        start.requestedSize = .md
+        let picked = try start.sized(.passed(bytes: 256 << 20, size: .sm, footprint: .lg), local: "/tmp/p")
+        #expect(picked.size == .md && picked.footprint == nil)
     }
 
     @Test func aRepositoryStartIsSizedFromTheReposList() throws {

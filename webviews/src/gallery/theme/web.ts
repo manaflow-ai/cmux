@@ -12,7 +12,7 @@
 import type { DiffViewerAppearance, DiffViewerTheme } from "../../appearance";
 import type { GhosttyTheme } from "./ghostty";
 import { appThemeVariables, type AppAccent, type AppTheme } from "../../theme/appTheme";
-import { cardMaterial, OPAQUE_OVERLAY_LIFT, scrim, tooltipSurface } from "./overlays";
+import { cardMaterial, glassSecondaryInkCss, menuClear, OPAQUE_OVERLAY_LIFT, scrim, tooltipSurface } from "./overlays";
 import type { TitleAreaToneName } from "../env";
 import {
   BLACK,
@@ -25,6 +25,7 @@ import {
   MINIMUM_TEXT_CONTRAST,
   parseHex,
   readable,
+  toolRowInkFloor,
   wallpaperTintOpacity,
   withAlpha,
   type ThemeInput,
@@ -109,6 +110,10 @@ export function webThemePayload(
       "--cmux-tooltip-ink": css(tooltip.ink),
       "--cmux-card-tint": css(card.tint),
       "--cmux-card-rim": lines ? css(card.rim) : "transparent",
+      // A menu's veil as the share a web menu's own glass lets through (WebTheme.menuClear, overlays.ts menuClear).
+      "--cmux-menu-clear": menuClear(tokens).toFixed(3),
+      // The glass secondary ink's share of the text, fitted to 4.5:1 (WebTheme.glassInkSecondary, overlays.ts glassSecondaryInk).
+      "--cmux-glass-ink-secondary": glassSecondaryInkCss(tokens),
       "--cmux-scrim": css(scrim(tokens)),
       "--cmux-text": css(tokens.textPrimary),
       "--cmux-text-secondary": css(tokens.textSecondary),
@@ -129,6 +134,8 @@ export function webThemePayload(
       // no sidebar color.
       "--cmux-sidebar-surface": shade > 0 ? css(withAlpha(BLACK, shade)) : "transparent",
       "--cmux-hover": css(tokens.hoverFill),
+      // A pressed row's fill, as WebTheme.swift sends it (Palette.pressedFill).
+      "--cmux-pressed": css(tokens.pressedFill),
       "--cmux-selection": css(tokens.selectionFill),
       // The gallery has no Ghostty cursor color: the text color. Selected text is the app's one
       // highlight (WebTheme.swift), the same token native text fields use.
@@ -154,6 +161,9 @@ export function webThemePayload(
     statusIndicators: options.reducedMotion ? "static" : "animated",
     workingLook: "spinner",
     motion: options.reducedMotion ? "reduced" : "full",
+    // The gallery keeps glass by default, though the app sends "off" until Settings > Appearance >
+    // Liquid Glass is on: its states show each glass surface, and the off look has its own states
+    // (agent-pane.composer-look/composer-material-liquid-glass-off).
     glass: options.glass ?? "plain",
   };
 }
@@ -225,6 +235,7 @@ export function agentPaneTheme(
     text: css(tokens.textPrimary),
     mutedText: css(tokens.textSecondary),
     softText: css(tokens.textTertiary),
+    toolRowInkFloor: `${Math.ceil(toolRowInkFloor(tokens) * 100)}%`,
     accent: css(tokens.accent),
     onAccent: css(tokens.onAccent),
     accentSoft: css(tokens.selectionFill),

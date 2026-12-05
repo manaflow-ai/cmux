@@ -1,6 +1,5 @@
 /* The live preview card of computer use (ComputerUsePreviewCard.tsx): at the chat's top right, under
-   the header, beside the column: while it shows, the column's end keeps its room (--cv-inset-end
-   below), so no message runs under it. The card is the app's window alone (the Codex app's preview):
+   the header, floating over the chat: it never moves or narrows the column. The card is the app's window alone (the Codex app's preview):
    no glass, no edge, no inset. The frame keeps its own rounded corners (a window capture with
    transparent corners) and floats on a soft shadow that follows them. No app name shows (the card's
    label has it). A small dark round close button sits on the window's top left corner; done, the
@@ -10,15 +9,10 @@
    in just after it, neither past its size (Lawrence: no bounce in any motion); it leaves with a short
    fade and scale down (cardMotion.ts unmounts it when that ends). Motion off or reduced, each state
    shows at once. */
-/* The column's end while the card shows beside it (App.tsx sets data-cu-preview on .acpmux-main, only
-   in a pane wide enough and with Session Info closed): the card's 180px, 12px from the edge and a 12px
-   gap, or the column's own inset when that is wider. The transcript's rows, the composer and the dock's
-   bands read it; model.ts transcriptColumn mirrors it (COMPUTER_USE_PREVIEW_RESERVE). */
-.acpmux-main[data-cu-preview] {
-  --cv-inset-end: max(var(--cv-inset), 204px);
-}
-.acpmux-main[data-cu-preview] .acpmux-composer {
-  padding-right: var(--cv-inset-end);
+/* The small card's width follows the pane: 28% of it, at least 180px and at most 320px
+   (computerUsePreview.ts COMPUTER_USE_PREVIEW_WIDTH; one chat a page, so vw is the pane's width). */
+:root {
+  --cu-preview-small: clamp(180px, 28vw, 320px);
 }
 .acpmux-cu-preview {
   /* The window's shadow: the shared elevation steps, as drop shadows so they follow the frame's own
@@ -33,13 +27,15 @@
   --cu-preview-close-fill: color-mix(in srgb, black 52%, transparent);
   --cu-preview-close-hover: color-mix(in srgb, color-mix(in srgb, black 76%, white) 66%, transparent);
   --cu-preview-close-press: color-mix(in srgb, black 64%, transparent);
+  --cu-max-w: var(--cu-preview-small);
+  --cu-max-h: min(var(--cu-preview-small), 40vh);
   position: absolute;
   top: calc(var(--acpmux-header-height, 44px) + 8px);
   right: var(--ds-space-3, 12px);
   z-index: var(--layer-sticky);
-  /* As wide as the frame, at most 180px (the column's reserve): a tall window gets a narrow card. */
-  width: fit-content;
-  max-width: 180px;
+  /* max-content (never fit-content) so dragging `left` toward the right edge never shrinks the card's available width. */
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--ds-space-3, 12px));
   color: var(--agent-text);
   transform-origin: top right;
 }
@@ -59,25 +55,48 @@
 }
 /* With Session Info open (either place), directly under its card: the layout's 8px gap, right-aligned
    with it (the Codex app's preview under its summary panel). Session Info publishes the place on the
-   shell (session-info/underSessionInfo.ts, once per resize of the panel). Floating, the column keeps its
-   room (data-cu-preview stays), so opening or closing the panel never reflows the chat; Push always's
-   column keeps the chat clear of both instead. Closed, the card is back at the top right. */
+   shell (session-info/underSessionInfo.ts, once per resize of the panel). Closed, the card is back at
+   the top right. */
 .acpmux-shell[data-session-info-chat-placement] .acpmux-cu-preview {
   top: var(--acpmux-session-info-under-top, calc(var(--acpmux-header-height, 44px) + 8px));
   right: var(--acpmux-session-info-under-right, 12px);
 }
 
+/* Placed (the person dragged it, or it is larger than small): anywhere inside the pane, under the
+   header, 12px from the sides and bottom. --cu-x and --cu-y are fractions of the room the pane leaves
+   around the card (computerUsePreview.ts): `left` moves by the pane's share and `translate` back by
+   the card's own share, so the card's edge stays inside at any pane or card size, with no measuring. */
+.acpmux-shell .acpmux-cu-preview[data-placed] {
+  --cu-top: calc(var(--acpmux-header-height, 44px) + 8px);
+  top: calc(var(--cu-top) + var(--cu-y, 0) * (100% - var(--cu-top) - var(--ds-space-3, 12px)));
+  left: calc(var(--ds-space-3, 12px) + var(--cu-x, 1) * (100% - 2 * var(--ds-space-3, 12px)));
+  right: auto;
+  translate: calc(var(--cu-x, 1) * -100%) calc(var(--cu-y, 0) * -100%);
+  transform-origin: center;
+}
+/* A drag or resize: no text selection, grab/grabbing cursor on move. */
+.acpmux-cu-preview[data-dragging],
+.acpmux-cu-preview[data-resizing] {
+  user-select: none;
+}
+.acpmux-cu-preview[data-movable] .acpmux-cu-preview__open {
+  cursor: grab;
+}
+.acpmux-cu-preview[data-dragging] .acpmux-cu-preview__open {
+  cursor: grabbing;
+}
 .acpmux-cu-preview__open {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
+  display: block;
+  width: fit-content;
   padding: 0;
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
   text-align: start;
-  cursor: default;
+  cursor: zoom-in;
+  /* A press can be a drag: no browser pan or text drag takes it. */
+  touch-action: none;
 }
 .acpmux-cu-preview__open:focus-visible {
   outline: 1.5px solid var(--agent-text);
@@ -85,27 +104,121 @@
   border-radius: var(--grid-cards-radius, 12px);
 }
 
+/* Always wraps the image 1:1 with no letterboxing so cursor fractions land on the exact pixel. */
 .acpmux-cu-preview__frame {
   position: relative;
-  display: grid;
-  place-items: center;
+  display: block;
+  width: fit-content;
+  height: fit-content;
 }
 .acpmux-cu-preview__frame > img {
   display: block;
   width: auto;
-  max-width: 100%;
-  max-height: 180px;
-  filter: var(--cu-preview-shadow);
+  height: auto;
+  max-width: var(--cu-max-w);
+  max-height: var(--cu-max-h);
+  /* The same functions as the done dim below, so the dim eases (filter lists interpolate only when
+     they match). */
+  filter: brightness(1) saturate(1) var(--cu-preview-shadow);
 }
+/* Done dims the window by darkening it, never by fading it: a faded frame let the chat show through
+   the card, worst when enlarged. Its own rounded corners stay clear. */
 .acpmux-cu-preview[data-done] .acpmux-cu-preview__frame > img {
-  opacity: 0.4;
+  filter: brightness(0.45) saturate(0.7) var(--cu-preview-shadow);
+}
+/* Enlarged (the expand button, or a click when controls are off): a larger floating card (up to 60%
+   of the pane), tightly hugging the window, still draggable and resizable — never taking over the
+   whole pane. */
+.acpmux-cu-preview[data-expanded] {
+  --cu-max-w: min(60vw, calc(100vw - 2 * var(--ds-space-3, 12px)));
+  --cu-max-h: min(60vh, calc(100vh - var(--acpmux-header-height, 44px) - 20px));
+}
+.acpmux-cu-preview[data-expanded]:not([data-movable]) .acpmux-cu-preview__open {
+  cursor: zoom-out;
+}
+/* Manually resized by dragging an edge or corner: explicit width with automatic aspect-preserving
+   height, clamped so it never overflows the pane horizontally or vertically. */
+.acpmux-cu-preview[data-resized] .acpmux-cu-preview__frame > img {
+  width: min(
+    var(--cu-width),
+    calc(100vw - 2 * var(--ds-space-3, 12px)),
+    calc((100vh - var(--acpmux-header-height, 44px) - 20px) / var(--cu-aspect, 0.625))
+  );
+  height: auto;
+  max-width: none;
+  max-height: none;
+}
+
+/* Edge and corner resize handles around the card perimeter; buttons sit above them (z-index: 2). */
+.acpmux-cu-preview__resize {
+  position: absolute;
+  z-index: 1;
+  touch-action: none;
+  --cu-resize-edge: var(--ds-space-2, 8px);
+  --cu-resize-corner: var(--ds-space-3, 12px);
+  --cu-resize-outset: calc(-1 * var(--ds-space-1, 4px));
+}
+.acpmux-cu-preview__resize[data-resize="n"] {
+  top: var(--cu-resize-outset);
+  left: var(--cu-resize-corner);
+  right: var(--cu-resize-corner);
+  height: var(--cu-resize-edge);
+  cursor: ns-resize;
+}
+.acpmux-cu-preview__resize[data-resize="s"] {
+  bottom: var(--cu-resize-outset);
+  left: var(--cu-resize-corner);
+  right: var(--cu-resize-corner);
+  height: var(--cu-resize-edge);
+  cursor: ns-resize;
+}
+.acpmux-cu-preview__resize[data-resize="e"] {
+  top: var(--cu-resize-corner);
+  right: var(--cu-resize-outset);
+  bottom: var(--cu-resize-corner);
+  width: var(--cu-resize-edge);
+  cursor: ew-resize;
+}
+.acpmux-cu-preview__resize[data-resize="w"] {
+  top: var(--cu-resize-corner);
+  left: var(--cu-resize-outset);
+  bottom: var(--cu-resize-corner);
+  width: var(--cu-resize-edge);
+  cursor: ew-resize;
+}
+.acpmux-cu-preview__resize[data-resize="nw"] {
+  top: var(--cu-resize-outset);
+  left: var(--cu-resize-outset);
+  width: var(--cu-resize-corner);
+  height: var(--cu-resize-corner);
+  cursor: nwse-resize;
+}
+.acpmux-cu-preview__resize[data-resize="ne"] {
+  top: var(--cu-resize-outset);
+  right: var(--cu-resize-outset);
+  width: var(--cu-resize-corner);
+  height: var(--cu-resize-corner);
+  cursor: nesw-resize;
+}
+.acpmux-cu-preview__resize[data-resize="sw"] {
+  bottom: var(--cu-resize-outset);
+  left: var(--cu-resize-outset);
+  width: var(--cu-resize-corner);
+  height: var(--cu-resize-corner);
+  cursor: nesw-resize;
+}
+.acpmux-cu-preview__resize[data-resize="se"] {
+  bottom: var(--cu-resize-outset);
+  right: var(--cu-resize-outset);
+  width: var(--cu-resize-corner);
+  height: var(--cu-resize-corner);
+  cursor: nwse-resize;
 }
 
 /* The agent's cursor where the helper draws it (the frame's fractions: the frame box is the image's
-   box), the helper's own dart (cursorArt.tsx) at the window's scale: --cu-pointer-width is a share of
-   the frame's width. The tip is the point: the viewBox puts it 1 point in, 1/19 of the width. A soft
-   shadow lifts it off the window. Each new click plays one soft ripple (keyed by the click), a light
-   wash of the cursor's blue with a thin ring. */
+   box), the helper's own kite (cursorArt.tsx) at the window's scale: --cu-pointer-width is a share of
+   the frame's width. The tip is the point: the viewBox puts it 1 point in, 1/19 of the width. Clean
+   cmux NEXT kite with no white rim, matching macOS overlay.rs and AgentCursorOverlay.swift. */
 .acpmux-cu-preview__arrow {
   position: absolute;
   left: calc(var(--cu-pointer-x) * 100%);
@@ -116,12 +229,6 @@
   transform: translate(-5.263%, -5.263%);
   filter: drop-shadow(var(--elevation-1, 0 1px 2px color-mix(in srgb, black 7%, transparent)));
   pointer-events: none;
-}
-.acpmux-cu-preview__arrow > path {
-  stroke: white;
-  stroke-width: 1.7px;
-  stroke-linejoin: round;
-  paint-order: stroke;
 }
 .acpmux-cu-preview__ripple {
   position: absolute;
@@ -174,7 +281,7 @@
   paint-order: stroke;
 }
 .acpmux-cu-preview__person-label {
-  margin-top: 8px;
+  margin-top: var(--ds-space-fixed-2);
   padding: 0 var(--ds-space-2, 8px);
   /* Small-radius rects, not capsules (agent-pane-no-capsules.test.ts). */
   border-radius: var(--ds-radius-control);
@@ -231,6 +338,7 @@
   position: absolute;
   top: var(--ds-space-2, 8px);
   left: var(--ds-space-2, 8px);
+  z-index: 2;
   display: grid;
   place-items: center;
   width: 20px;
@@ -250,7 +358,36 @@
 }
 /* A light ring on a dark one: it shows over a light or a dark window. */
 .acpmux-cu-preview__close:focus-visible {
-  outline: 1.5px solid white;
+  outline: var(--cmux-focus-ring-width, 1.5px) solid white;
+  outline-offset: 0;
+  box-shadow: 0 0 0 3px var(--cu-preview-close-press);
+}
+
+/* Expand/shrink: the close button's twin on the window's top right corner. */
+.acpmux-cu-preview__full {
+  position: absolute;
+  top: var(--ds-space-2, 8px);
+  right: var(--ds-space-2, 8px);
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--cu-preview-close-fill);
+  color: white;
+  cursor: default;
+}
+.acpmux-cu-preview__full:hover {
+  background: var(--cu-preview-close-hover);
+}
+.acpmux-cu-preview__full:active {
+  background: var(--cu-preview-close-press);
+}
+.acpmux-cu-preview__full:focus-visible {
+  outline: var(--cmux-focus-ring-width, 1.5px) solid white;
   outline-offset: 0;
   box-shadow: 0 0 0 3px var(--cu-preview-close-press);
 }
@@ -270,7 +407,7 @@
   }
   /* A new live frame swaps in with no transition (about 6 a second); only the done dim eases. */
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .acpmux-cu-preview__frame > img {
-    transition: opacity var(--agent-motion-move, 180ms) var(--agent-ease-out, ease-out);
+    transition: filter var(--agent-motion-move, 180ms) var(--agent-ease-out, ease-out);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .acpmux-cu-preview__mark {
     transition:

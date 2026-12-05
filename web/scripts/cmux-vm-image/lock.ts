@@ -20,7 +20,6 @@ export const LOCK_SCHEMA = 1;
 export const KNOWN_PROGRAMS = [
   "cmux-tui",
   "cmux-tui-hook",
-  "coderouter",
   "claude",
   "codex",
   "opencode",
@@ -30,15 +29,25 @@ export const KNOWN_PROGRAMS = [
   "cursor-agent",
   "gemini",
   "grok",
+  // The Antigravity CLI (Leo 2026-11-25: "we'll want to set up antigravity/antigravity cli and opencode
+  // capable"); acpmux runs it as `agy acp` (acpmux config/discover.rs). Its updater stays off on the image
+  // (AGY_CLI_DISABLE_AUTO_UPDATE, bake.ts agyProfileScript): the lock pins the version.
+  "agy",
   "workerd",
   "gh",
   "juicefs",
+  // The compiler cache shared across one person's machines (RFD 0068 item 6). The image only installs it: a
+  // machine's RUSTC_WRAPPER and cache settings come from the platform, and only when the cache is configured.
+  "sccache",
+  // Executor (executor.sh, MIT) for the Cloud Chief (RFD 0111 step 4): cmux-executor.service serves it to the
+  // Chief's MCP store with a key it makes on each machine's first start; nothing secret is baked.
+  "executor",
 ] as const;
 /**
  * Programs the lock may carry but does not require yet: their release does not
  * exist, so they are pinned only once it does (cloud-automation.md section 2.2).
  */
-export const OPTIONAL_PROGRAMS = ["cmux-cua", "chrome-for-testing", "cmux-browser-host", "agent-desktop", "cmux-rd"] as const;
+export const OPTIONAL_PROGRAMS = ["cmux-cua", "chrome-for-testing", "cmux-browser-host", "agent-desktop", "cmux-rd", "optchat-chief"] as const;
 export type ProgramName = (typeof KNOWN_PROGRAMS)[number] | (typeof OPTIONAL_PROGRAMS)[number];
 
 /** Role names a program or a lock role may use (vm-image.md 4.3, cloud-automation.md 2.1). */
@@ -97,12 +106,30 @@ export type LockedProgram = Artifact & {
   readonly checksumsName?: string;
   readonly source?: string;
   readonly roles?: readonly RoleName[];
+  /** cmux-rd only: the crate version whose release is not published yet (the pin may trail the crate by that one release); cleared by the PR that pins it. */
+  readonly pendingRelease?: string;
   /** Installed into the store the first time one of its (first-use) roles starts; never baked. */
   readonly firstUse?: boolean;
   /** License and notice files (relative to the store entry) the install must find. */
   readonly notices?: readonly string[];
+  /**
+   * Helper executables (relative to the store entry) a command runs from beside itself; the install
+   * fails without each one. A program in REQUIRED_COMPANIONS must list them.
+   */
+  readonly companions?: readonly string[];
   /** The same release for the other architectures (the image itself is x86_64). */
   readonly otherArches?: Readonly<Partial<Record<OtherArch, ArchArtifact>>>;
+};
+
+/**
+ * Helpers a program's command spawns from its own folder, so the lock must carry them beside it. Codex runs
+ * every tool call through `codex-code-mode-host` next to its binary; the GitHub release tarball has only
+ * `codex`, so every Cloud Codex tool call failed with "failed to spawn code-mode host
+ * /opt/cmux/store/<sha>/codex-code-mode-host: No such file or directory" (2026-11-25). npm's
+ * `@openai/codex@<v>-linux-x64` package carries both.
+ */
+export const REQUIRED_COMPANIONS: Readonly<Partial<Record<ProgramName, readonly string[]>>> = {
+  codex: ["codex-code-mode-host"],
 };
 
 export const OTHER_ARCHES = ["aarch64"] as const;
@@ -144,7 +171,13 @@ export type InputsLock = {
       readonly signedBy: string;
       /** Role -> exact closure installed on first use (relative to the baked set); never baked. */
       readonly firstUse: Readonly<Record<string, Readonly<Record<string, string>>>>;
-      /** `name=version` -> its .deb, for every pin in packages, firstUse and devTree.apt (apt-debs.ts writes it). */
+      /**
+       * The exact closure of graduated.json's apt names (graduate.ts), relative to the set baked before them
+       * (packages, the agent tools' first-use roles, the base): installed by content in the agents layer, so the
+       * graduated step reads no apt index (image roll 46259851140: its live apt update and install hit 542 s).
+       */
+      readonly graduated?: Readonly<Record<string, string>>;
+      /** `name=version` -> its .deb, for every pin in packages, firstUse, graduated and devTree.apt (apt-debs.ts writes it). */
       readonly debs: Readonly<Record<string, AptDeb>>;
     };
     readonly pgdg: AptRepo & { readonly suite: string; readonly keyUrl: string; readonly keySha256: string; readonly keyFingerprint: string };
@@ -165,6 +198,14 @@ export type DevTreeLock = {
   readonly repo: string;
   readonly branch: string;
   readonly dir: string;
+  /**
+   * The edge's blobless bundle lists, tried in order (RFD 0056 part 3; manaflow-ai/cmux
+   * git-mirror-bundle.yml): the rolling creationToken list leo-workspace's tools/edge_bundle.py hands
+   * lane mirrors, which also lets the guest's later fetches take newer bundles first, then the
+   * one-entry list that serves a first clone. The clone takes the repository's objects from the first
+   * list that answers and tops up from the code host; none answering, or absent, is the plain clone.
+   */
+  readonly bundleLists?: readonly string[];
   readonly submodules: readonly string[];
   /** The packages the build names (bindgen's libclang); `apt` is their exact closure on the baked set. */
   readonly aptRoots: readonly string[];
@@ -269,6 +310,7 @@ function checkProgram(index: number, raw: unknown, seen: Set<string>, problems: 
   checkProgramRoles(where, raw.roles, problems);
   if (raw.firstUse !== undefined && typeof raw.firstUse !== "boolean") problems.push(`${where}.firstUse: must be a boolean`);
   checkNotices(where, raw.notices, problems);
+  checkCompanions(where, name, raw.bin, raw.companions, problems);
   checkOtherArches(where, raw.otherArches, problems);
   if (name === "chrome-for-testing" && typeof raw.version === "string") {
     const expected = chromeForTestingShape(raw.version).url;
@@ -281,6 +323,10 @@ function checkProgram(index: number, raw: unknown, seen: Set<string>, problems: 
     if (!Array.isArray(raw.roles) || !raw.roles.includes("desktop")) problems.push(`${where}.roles: cmux-rd is in the desktop role`);
     if (raw.firstUse === true) problems.push(`${where}.firstUse: cmux-rd is baked (its socket unit starts it on the first desktop connection)`);
   }
+  if (raw.pendingRelease !== undefined) {
+    if (name !== "cmux-rd") problems.push(`${where}.pendingRelease: only cmux-rd has a pending release`);
+    else if (typeof raw.pendingRelease !== "string" || !/^\d+\.\d+\.\d+$/.test(raw.pendingRelease)) problems.push(`${where}.pendingRelease: must be a version X.Y.Z`);
+  }
 }
 
 function checkNotices(where: string, raw: unknown, problems: string[]): void {
@@ -290,6 +336,23 @@ function checkNotices(where: string, raw: unknown, problems: string[]): void {
     return;
   }
   for (const notice of raw) if (typeof notice !== "string" || !RELATIVE_PATH.test(notice)) problems.push(`${where}.notices: ${JSON.stringify(notice)} must be a relative path inside the store entry`);
+}
+
+function checkCompanions(where: string, name: string | null | undefined, bin: unknown, raw: unknown, problems: string[]): void {
+  if (raw !== undefined && (!Array.isArray(raw) || raw.length === 0 || raw.some((c) => typeof c !== "string" || !RELATIVE_PATH.test(c)))) {
+    problems.push(`${where}.companions: must be a non-empty array of relative paths inside the store entry`);
+    return;
+  }
+  const required = name ? REQUIRED_COMPANIONS[name as ProgramName] : undefined;
+  if (!required || !isRec(bin)) return;
+  const listed = (raw as string[] | undefined) ?? [];
+  for (const target of Object.values(bin)) {
+    if (typeof target !== "string") continue;
+    const dir = target.includes("/") ? target.slice(0, target.lastIndexOf("/") + 1) : "";
+    for (const helper of required) {
+      if (!listed.includes(`${dir}${helper}`)) problems.push(`${where}.companions: ${name} spawns ${helper} from beside ${target}; list ${dir}${helper} (an archive without it breaks every tool call)`);
+    }
+  }
 }
 
 function checkOtherArches(where: string, raw: unknown, problems: string[]): void {
@@ -422,6 +485,11 @@ function checkApt(raw: unknown, problems: string[]): void {
   if (!Array.isArray(ubuntu.suites) || ubuntu.suites.length === 0) problems.push("apt.ubuntu.suites: missing");
   checkDebianPackages("apt.ubuntu.packages", ubuntu.packages, problems);
   checkFirstUse(ubuntu.firstUse, isRec(ubuntu.packages) ? ubuntu.packages : {}, problems);
+  if (ubuntu.graduated !== undefined) {
+    checkDebianPackages("apt.ubuntu.graduated", ubuntu.graduated, problems);
+    const baked = isRec(ubuntu.packages) ? ubuntu.packages : {};
+    if (isRec(ubuntu.graduated)) for (const name of Object.keys(ubuntu.graduated)) if (name in baked) problems.push(`apt.ubuntu.graduated: ${name} is also baked in apt.ubuntu.packages`);
+  }
   const pgdg = raw.pgdg;
   if (!str(pgdg.uri)?.startsWith("https://")) problems.push("apt.pgdg.uri: must be https");
   if (typeof pgdg.keySha256 !== "string" || !SHA256.test(pgdg.keySha256)) problems.push("apt.pgdg.keySha256: missing or not 64 lowercase hex");
@@ -489,6 +557,7 @@ function checkDevTree(raw: unknown, apt: unknown, problems: string[]): void {
   if (!repo || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\.git$/.test(repo)) problems.push("devTree.repo: must be a public https://github.com/<owner>/<repo>.git URL");
   if (!str(raw.branch) || !/^[\w./-]+$/.test(String(raw.branch))) problems.push("devTree.branch: missing or not a branch name");
   if (!str(raw.dir) || !/^\/home\/cmux\/[\w.-]+$/.test(String(raw.dir))) problems.push("devTree.dir: must be a directory directly under /home/cmux");
+  if (raw.bundleLists !== undefined && !(Array.isArray(raw.bundleLists) && raw.bundleLists.every((url) => typeof url === "string" && /^https:\/\/[\w.-]+\/[\w./-]+\.list$/.test(url)))) problems.push("devTree.bundleLists: must be a list of https URLs of .list files");
   for (const key of ["submodules", "aptRoots"] as const) {
     const list = raw[key];
     if (!Array.isArray(list) || !list.every((item) => typeof item === "string" && RELATIVE_PATH.test(item))) problems.push(`devTree.${key}: needs a list of names`);
@@ -501,10 +570,10 @@ function checkDevTree(raw: unknown, apt: unknown, problems: string[]): void {
   checkArtifact("devTree.rustupInit", raw.rustupInit, problems);
 }
 
-/** Every Ubuntu pin the bake or a first-use install fetches: `name=version` from packages, the first-use closures and devTree.apt. */
+/** Every Ubuntu pin the bake or a first-use install fetches: `name=version` from packages, the first-use closures, the graduated closure and devTree.apt. */
 export function ubuntuPins(apt: unknown, devTree: unknown): string[] {
   const ubuntu = isRec(apt) && isRec(apt.ubuntu) ? apt.ubuntu : {};
-  const sets = [ubuntu.packages, ...(isRec(ubuntu.firstUse) ? Object.values(ubuntu.firstUse) : []), isRec(devTree) ? devTree.apt : undefined];
+  const sets = [ubuntu.packages, ...(isRec(ubuntu.firstUse) ? Object.values(ubuntu.firstUse) : []), ubuntu.graduated, isRec(devTree) ? devTree.apt : undefined];
   const pins = new Set<string>();
   for (const set of sets) if (isRec(set)) for (const [name, version] of Object.entries(set)) pins.add(`${name}=${String(version)}`);
   return [...pins].sort();
@@ -581,7 +650,7 @@ export function readInputsLock(file = DEFAULT_LOCK_PATH): InputsLock {
 export const ROLES_MANIFEST_PATH = "/etc/cmux/roles.json";
 
 /** A first-use program as roles.json lists it: what the installer downloads, checks and unpacks into the store. */
-export type RoleProgram = Pick<LockedProgram, "name" | "version" | "url" | "sha256" | "size" | "format" | "bin" | "fileName" | "checksumsUrl" | "checksumsName" | "notices" | "otherArches"> & { readonly storeEntry: string };
+export type RoleProgram = Pick<LockedProgram, "name" | "version" | "url" | "sha256" | "size" | "format" | "bin" | "fileName" | "checksumsUrl" | "checksumsName" | "notices" | "companions" | "otherArches"> & { readonly storeEntry: string };
 
 export type RoleManifestEntry = {
   readonly default: "on" | "off";
@@ -626,6 +695,7 @@ export function rolesManifest(lock: InputsLock): RolesManifest {
         ...(p.fileName ? { fileName: p.fileName } : {}),
         ...(p.checksumsUrl ? { checksumsUrl: p.checksumsUrl, checksumsName: p.checksumsName } : {}),
         ...(p.notices ? { notices: p.notices } : {}),
+        ...(p.companions ? { companions: p.companions } : {}),
         ...(p.otherArches ? { otherArches: p.otherArches } : {}),
         storeEntry: storeEntry(p.sha256),
       }));
@@ -711,15 +781,55 @@ export function sq(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+// RFD 0056 part 3: every pinned release file is copied to the edge bucket under its sha256
+// (scripts/ci/pinned_files_mirror.py, .github/workflows/pinned-files-mirror.yml). GitHub release downloads ran at about
+// 100 KB/s into the builder on 2026-11-23 (rolls 45109809346, 45113664312, 45126299464). A fetch tries the edge copy first
+// and falls back to the origin URL; the caller's sha256 check is unchanged, so a wrong or missing edge copy never lands.
+// CMUX_PINNED_MIRROR="" on the guest turns the edge off.
+export const PINNED_MIRROR = "https://ci-cache-next.cmux.com/v1/any/pinned";
+
+/** Download a pinned file to `dest`: whole file kept, partial one continued, edge copy by sha256 first, origin after. */
+export function pinnedFetchCommand(dest: string, sha256: string, size: number, url: string): string {
+  const edge = `{ test -n "\${CMUX_PINNED_MIRROR-x}" && curl -fsL --connect-timeout 5 --retry 2 -C - -o ${dest} "\${CMUX_PINNED_MIRROR:-${PINNED_MIRROR}}/${sha256}"; }`;
+  return `{ test "$(stat -c %s ${dest} 2>/dev/null)" = ${size} || ${edge} || curl -fsSL --retry 3 -C - -o ${dest} ${sq(url)}; }`;
+}
+
 export function storeEntry(sha256: string): string {
   if (!SHA256.test(sha256)) throw new Error(`store key ${sha256} is not a sha256`);
   return `${STORE_DIR}/${sha256}`;
 }
 
 /** What an install needs from a lock program or a roles.json first-use program. */
-export type InstallableProgram = Pick<LockedProgram, "name" | "version" | "url" | "sha256" | "size" | "format" | "bin" | "fileName" | "checksumsUrl" | "checksumsName" | "notices">;
+export type InstallableProgram = Pick<LockedProgram, "name" | "version" | "url" | "sha256" | "size" | "format" | "bin" | "fileName" | "checksumsUrl" | "checksumsName" | "notices" | "companions">;
 
-/** Download, verify (sha256 and size) and unpack one program into its immutable store entry. */
+/**
+ * Download, verify (sha256 and size) and unpack one program into its immutable store entry. The download resumes:
+ * a run the guest's 5-minute exec cap stopped (status 124) leaves its partial file in /tmp/cmux-dl, and the next run
+ * continues it (`curl -C -`) or skips it once it is whole; a whole file whose sha256 is wrong is removed, so the next
+ * run starts over. installStoreProgram runs the command again.
+ */
+/**
+ * Executables a program spawns from the folder of its own binary, by command. The install refuses
+ * a store entry without them, so an asset that ships the binary alone fails the bake instead of
+ * every chat. Codex 0.160 runs every tool through codex-code-mode-host next to codex (codex-rs
+ * install-context code_mode_host_program); its plain release tarball carries only codex, so the
+ * lock pins the codex-package tarball that has both.
+ */
+export const SPAWNED_SIBLINGS: Readonly<Partial<Record<ProgramName, Readonly<Record<string, readonly string[]>>>>> = {
+  codex: { codex: ["codex-code-mode-host"] },
+};
+
+/** The spawned siblings of a program, as paths inside its store entry. */
+export function siblingPaths(program: Pick<LockedProgram, "name" | "bin">): string[] {
+  const byCommand = SPAWNED_SIBLINGS[program.name] ?? {};
+  return Object.entries(byCommand).flatMap(([command, siblings]) => {
+    const target = program.bin[command];
+    if (target === undefined) throw new Error(`${program.name}: no bin.${command} to find ${siblings.join(", ")} next to`);
+    const dir = path.posix.dirname(target);
+    return siblings.map((sibling) => (dir === "." ? sibling : `${dir}/${sibling}`));
+  });
+}
+
 export function programInstallCommand(program: InstallableProgram): string {
   const entry = storeEntry(program.sha256);
   const dl = `/tmp/cmux-dl/${program.sha256}`;
@@ -736,13 +846,15 @@ export function programInstallCommand(program: InstallableProgram): string {
   return [
     `mkdir -p /tmp/cmux-dl ${STORE_DIR}`,
     `rm -rf ${stage} && mkdir -p ${stage}`,
-    `curl -fsSL --retry 3 -o ${dl} ${sq(program.url)}`,
-    `${checksums}printf '%s  %s\\n' ${program.sha256} ${dl} | sha256sum -c --quiet -`,
+    pinnedFetchCommand(dl, program.sha256, program.size, program.url),
+    `${checksums}{ printf '%s  %s\\n' ${program.sha256} ${dl} | sha256sum -c --quiet - || { rm -f ${dl}; false; }; }`,
     `test "$(stat -c %s ${dl})" = ${program.size}`,
     program.format === "npm" ? `mv ${dl} ${dl}.tgz` : "true",
     unpack,
     ...Object.values(program.bin).map((target) => `test -x ${stage}/${target}`),
+    ...siblingPaths(program).map((sibling) => `test -x ${stage}/${sibling}`),
     ...(program.notices ?? []).map((notice) => `test -s ${stage}/${notice}`),
+    ...(program.companions ?? []).map((helper) => `test -x ${stage}/${helper}`),
     `chmod -R a-w ${stage}`,
     `rm -rf ${entry} && mv ${stage} ${entry}`,
     `rm -f ${dl} ${dl}.tgz ${dl}.sums`,
@@ -794,29 +906,79 @@ function lockedDeb(debs: Readonly<Record<string, AptDeb>>, pin: string): AptDeb 
   return deb;
 }
 
+/** How a .deb fetch bounds a mirror and its step (aptDebFetchCommand); tests shrink these. */
+export interface AptDebFetchBounds {
+  /** Seconds curl waits for a mirror's TCP connect. */
+  connectSec: number;
+  /** Seconds a transfer may run under 4 KB/s (no bytes counts) before curl gives up on that mirror (exit 28). */
+  stallSec: number;
+  /** Seconds the whole step may spend before it stops itself, under the guest's 300 s exec cap. */
+  budgetSec: number;
+}
+
+export const APT_DEB_FETCH_BOUNDS: AptDebFetchBounds = { connectSec: 10, stallSec: 15, budgetSec: 240 };
+
 /**
- * Fetch locked .debs into `dir` by content: each from the public archive, else from the dated snapshot (`snapshotUri`,
- * which serves every version of its date), kept only when its size and sha256 are the lock's. Which mirror answers
- * changes nothing in the image; a version the archive dropped only costs the slower mirror. Safe to re-run: a file
- * already in `dir` with the locked sha256 is kept. POSIX sh: the browser role's phases run under dash.
+ * Fetch locked .debs into `dir` by content: each from the public archive or the dated snapshot (`snapshotUri`, which
+ * serves every version of its date), kept only when its size and sha256 are the lock's. Which mirror answers changes
+ * nothing in the image; a version the archive dropped only costs the slower mirror. Safe to re-run: a file already in
+ * `dir` with the locked sha256 is kept. POSIX sh: the browser role's phases run under dash.
+ *
+ * A stalled mirror costs one bounded try, once per image build, not the step (image rolls 46240902473, 46242423982,
+ * 2026-11-29: apt-ubuntu-download-1-of-5, 13 debs and 2.2 MB, ran into the 300 s exec cap three times with no output):
+ * - curl gets `connectSec` to connect and gives up after `stallSec` under 4 KB/s, with no curl `--retry`
+ *   (`--retry 2 --speed-time 60` cost about 180 s per URL on a mirror that connects and then stalls).
+ * - A mirror that fails on the network (curl 6, 7, 18, 28, 35, 52, 55, 56; a 404 is 22 and stays per file) leaves
+ *   a marker in `dir/partial/` (clean.py empties it before the snapshot). Every later .deb, batch and try then asks
+ *   the other mirror first, and the stalled one only when that fails too.
+ * - Two rounds over the mirrors, so a blip on both is retried in the step.
+ * - The step stops itself at `budgetSec` and prints its per-URL log (status, remote IP, connect and total time, rate),
+ *   so the bake's run again starts from the verified .debs and a red names the host instead of printing nothing.
+ *
+ * Every .deb is asked of our own edge bucket first, by its sha256 (`PINNED_MIRROR/<sha256>`, the copy
+ * scripts/ci/pinned_files_mirror.py keeps for every lock entry, these .debs included), so a bake does not depend on
+ * Ubuntu's mirrors answering at all. A missing edge copy (404) falls through per file to the archive and the snapshot;
+ * an edge that fails on the network is marked like a mirror and asked last. CMUX_PINNED_MIRROR="" on the guest turns
+ * the edge off, CMUX_PINNED_MIRROR=URL points it elsewhere (pinnedFetchCommand reads the same variable).
  */
-export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins: readonly string[], snapshotUri: string, dir: string): string {
+export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins: readonly string[], snapshotUri: string, dir: string, bounds: AptDebFetchBounds = APT_DEB_FETCH_BOUNDS): string {
   const log = "/tmp/apt-deb-fetch.log";
+  const mark = `${dir}/partial/mirror-stalled-`;
+  const { connectSec, stallSec, budgetSec } = bounds;
   const fetchDeb = [
     'fetch_deb() { f="$1"; sha="$2"; size="$3"; shift 3;',
     `if printf '%s  %s\\n' "$sha" "$f" | sha256sum -c --quiet - >/dev/null 2>&1; then kept=$((kept+1)); return 0; fi;`,
-    'for u in "$@"; do rm -f "$f.part";',
-    `if curl -fsSL --retry 2 --connect-timeout 20 --speed-limit 4096 --speed-time 60 -o "$f.part" "$u" 2>>${log} && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
-    `mv -f "$f.part" "$f"; case "$u" in ${UBUNTU_ARCHIVE}*) archive=$((archive+1));; *) snapshot=$((snapshot+1));; esac; return 0; fi;`,
-    `echo "apt-deb: $u did not serve the locked file" >>${log}; done; rm -f "$f.part"; return 1; }`,
+    // $1 is the archive URL, $2 the snapshot's: a stalled archive (and a snapshot that answers) puts the snapshot first.
+    `if [ -e ${sq(`${mark}archive`)} ] && [ ! -e ${sq(`${mark}snapshot`)} ]; then set -- "$2" "$1"; fi;`,
+    // Our edge copy by sha256 goes first, or last once it has failed on the network in this build.
+    `e=; if [ -n "\${CMUX_PINNED_MIRROR-x}" ]; then e="\${CMUX_PINNED_MIRROR:-${PINNED_MIRROR}}/$sha"; if [ -e ${sq(`${mark}edge`)} ]; then set -- "$@" "$e"; else set -- "$e" "$@"; fi; fi;`,
+    'for round in 1 2; do for u in "$@"; do',
+    `case "$u" in "$e") m=edge;; ${UBUNTU_ARCHIVE}*) m=archive;; *) m=snapshot;; esac;`,
+    `left=$((t0 + ${budgetSec} - $(date +%s))); if [ "$left" -le 2 ]; then return 2; fi;`,
+    `mt=$((${connectSec + stallSec} + size / 32768)); if [ "$mt" -gt "$left" ]; then mt=$left; fi;`,
+    'rm -f "$f.part"; rc=0;',
+    `curl -fsSL --connect-timeout ${connectSec} --speed-limit 4096 --speed-time ${stallSec} --max-time "$mt" -o "$f.part" -w 'apt-deb: %{http_code} %{remote_ip} connect %{time_connect}s total %{time_total}s %{speed_download} B/s %{url_effective}\\n' "$u" >>${log} 2>&1 || rc=$?;`,
+    `if [ "$rc" = 0 ] && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
+    'mv -f "$f.part" "$f"; eval "$m=\\$((\\$$m+1))"; return 0; fi;',
+    'case "$rc" in 6|7|18|28|35|52|55|56) if [ ! -e "$mark$m" ]; then : >"$mark$m"; echo "apt-deb: the $m stalled or did not answer (curl $rc); later .debs ask the other mirror first" >>' + log + '; fi;; esac;',
+    `echo "apt-deb: $u did not serve the locked file (curl $rc)" >>${log}; done; done; rm -f "$f.part"; return 1; }`,
   ].join(" ");
   const snapshot = snapshotUri.endsWith("/") ? snapshotUri : `${snapshotUri}/`;
   const calls = pins.map((pin) => {
     const deb = lockedDeb(debs, pin);
     const urls = [`${UBUNTU_ARCHIVE}${deb.path}`, `${snapshot}${deb.path}`].map(sq).join(" ");
-    return `fetch_deb ${sq(aptDebFile(dir, deb))} ${deb.sha256} ${deb.size} ${urls} || { tail -20 ${log}; echo ${sq(`no mirror served ${pin} with its locked sha256`)}; exit 1; }`;
+    const stopped = sq(`stopped at the ${budgetSec} s budget before ${pin}; a run again keeps the verified .debs`);
+    return `fetch_deb ${sq(aptDebFile(dir, deb))} ${deb.sha256} ${deb.size} ${urls} || { rc=$?; tail -20 ${log}; if [ "$rc" = 2 ]; then echo ${stopped}; else echo ${sq(`no mirror served ${pin} with its locked sha256`)}; fi; exit 1; }`;
   });
-  return [`mkdir -p ${sq(dir)}`, "kept=0; archive=0; snapshot=0", fetchDeb, ...calls, `echo "debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot"`].join("; ");
+  const stalled = `stalled=; for m in edge archive snapshot; do if [ -e "$mark$m" ]; then stalled="$stalled $m"; fi; done`;
+  return [
+    `mkdir -p ${sq(`${dir}/partial`)}`,
+    `kept=0; edge=0; archive=0; snapshot=0; t0=$(date +%s); mark=${sq(mark)}`,
+    fetchDeb,
+    ...calls,
+    stalled,
+    `echo "debs ${pins.length}: kept $kept, edge $edge, archive $archive, snapshot $snapshot\${stalled:+, stalled mirror:$stalled}"`,
+  ].join("; ");
 }
 
 /**

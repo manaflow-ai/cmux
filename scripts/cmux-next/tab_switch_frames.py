@@ -26,12 +26,20 @@ With --scenarios all, also (Leo, 2026-11-16: "opening closing tabs and workspace
 states before but like / testing it under actual extreme load is the point and seeing what oddities arise is
 meaningful"):
   webkit-return      a WebKit page shown, switch to the terminal and back
+  chat-chat-return   two chats in the pane: the long chat shown, switch to a second (shorter) chat, and back; each
+                     switch judged against the last frame of the chat it lands on (Leo, 2026-11-29: "when i click to
+                     and from agent chat tabs, they load fine but there's a brief flicker each time")
   new-workspace      `workspace new` from the measured workspace: the settled frame, the sidebar's insert and end
   switch-workspace   back to the measured workspace (against its last frame), then to the new one again
   close-workspace    close the new workspace: against the measured workspace's last frame when it is the one shown
   rapid-open-5       five new tabs as fast as the socket takes them (animations retarget mid-flight)
   rapid-close-3      three of them closed as fast
   open-while-close   a close, then a new tab while the close still animates
+  browser-split      splitBrowserRight from the terminal (ask-08552f8ea0, #56574): blank frames in the new pane's half of the
+                     content (the right 40%) fail, and so does a tab drawn in the measured pane's own strip on its
+                     way to the new pane (main_strip_changed_frames, oddity ghost-tab; Leo, 2026-11-30: "it shouldn't
+                     play the top new tab thing appearing there then appearing where it should be"); the layout's own
+                     motion, the first page time and the shift are reported
 Loads (--loads; parse_load, LOAD_PRESETS): idle and cpu and agents as before, and the instant-at-any-load modes:
   L0 idle; L1 the focused chat streams 60 chunks/s and a 2,000 lines/s tool output; L2 10 other chats streaming at
   30 chunks/s (3 as tabs of a pane split beside the measured one, the rest in background workspaces); L3 the focused
@@ -76,6 +84,7 @@ import tab_switch_foreign as foreign  # noqa: E402
 import tab_switch_judge as judge  # noqa: E402
 import tab_switch_matrix as matrix  # noqa: E402
 import tab_switch_settle as settle  # noqa: E402
+from state_wait import wait_until  # noqa: E402
 
 
 def mac_helpers():
@@ -97,6 +106,9 @@ WINDOW_FRAME = "40,40,1400,900"
 
 def say(*parts):
     print("tab-switch:", *parts, flush=True)
+
+
+UNKNOWN = object()  # selected_tab: this build's snapshot marks no selected tab
 
 
 class Unmeasurable(Exception):
@@ -357,6 +369,74 @@ def session_id(stdout):
     return found.group(0) if found else None
 
 
+def acpmux_socket_for(home, uid=None):
+    """The socket a daemon whose ACPMUX_HOME is `home` listens on (AcpmuxEnvironment.defaultSocketPath):
+    `<home>/acpmux.sock` under 96 bytes, else `/tmp/acpmux-<uid>/<fnv1a64(home)>.sock`."""
+    preferred = os.path.join(home, "acpmux.sock")
+    if len(preferred.encode()) < 96:
+        return preferred
+    return f"/tmp/acpmux-{os.getuid() if uid is None else uid}/{fnv1a64(home):016x}.sock"
+
+
+def fnv1a64(text):
+    """cmux-agent-pane-policy `environment::fnv1a64` over the text's UTF-8 bytes."""
+    digest = 0xcbf29ce484222325
+    for byte in text.encode():
+        digest = ((digest ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return digest
+
+
+def daemon_home_for(socket_path, user_home, uid=None):
+    """The acpmux home of the app's daemon that listens on `socket_path`, among the homes a build under `user_home` picks
+    (NIGHTLY `~/.acpmux`, any other build `~/.acpmux/builds/<key>`), each as given and resolved (/tmp is /private/tmp);
+    None when none matches."""
+    if not socket_path:
+        return None
+    roots = []
+    for base in (user_home, os.path.realpath(user_home)):
+        root = os.path.join(base, ".acpmux")
+        if root in roots:
+            continue
+        roots.append(root)
+    for root in roots:
+        candidates = [root]
+        try:
+            candidates += [os.path.join(root, "builds", name) for name in sorted(os.listdir(os.path.join(root, "builds")))]
+        except OSError:
+            pass
+        for home in candidates:
+            if acpmux_socket_for(home, uid) == socket_path:
+                return home
+    return None
+
+
+def daemon_home_from_lock(socket_path, rows, open_files=None):
+    """The home of the acpmux daemon listening on `socket_path`, from the files it holds open: a daemon keeps its
+    `<home>/daemon.lock` open (and flocked) for its whole life (acpmux daemon/lock.rs), whatever its environment shows.
+    None when no daemon process has both. `rows` is bench_memory.process_table(); `open_files(pid) -> [path]` stands
+    in for lsof in tests."""
+    if not socket_path:
+        return None
+    want = {socket_path, os.path.realpath(socket_path)}
+    if open_files is None:
+        def open_files(pid):
+            listed = subprocess.run(["lsof", "-p", str(pid), "-Fn"], capture_output=True, text=True, timeout=30).stdout
+            return [line[1:] for line in listed.splitlines() if line.startswith("n/")]
+    for pid, _ppid, cmd in rows:
+        if " daemon run" not in cmd:
+            continue
+        try:
+            names = open_files(pid)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if not any(name in want or os.path.realpath(name) in want for name in names):
+            continue
+        for name in names:
+            if os.path.basename(name) == "daemon.lock":
+                return os.path.dirname(name)
+    return None
+
+
 class Agents:
     """Chats on the app's own acpmux (the test agents registered as harnesses of the app)."""
 
@@ -372,7 +452,25 @@ class Agents:
                 if "timeout" not in json.dumps(added):
                     break
                 time.sleep(5)  # test script: the app is still starting; the add goes on, try again
-        self.env = dict(os.environ, ACPMUX_SOCKET=bm.FakeChats.acpmux_socket(bundle))
+        socket_path = bm.FakeChats.acpmux_socket(bundle)
+        self.env = dict(os.environ, ACPMUX_SOCKET=socket_path)
+        # ACPMUX_SOCKET counts only beside the ACPMUX_HOME it belongs to (acpmux config.rs autostart_refusal): with the
+        # step's own home inherited, `acpmux new` refused the app's socket ("acpmux starts a daemon only where its lock
+        # and socket share one home") and the chat rows were unmeasurable on cmux9s and cmux19, 2026-11-28.
+        # The daemon's own environment first (bench_memory.acpmux_daemon_home), then the daemon.lock it holds open, then
+        # the homes a build picks. Step 74766dab (cmux10, 2026-11-29) had the first and last both None, so acpmux refused
+        # with a bare home mismatch; a refusal now names the socket and each lookup (self.home_lookup, in new()).
+        read_home = getattr(bm, "acpmux_daemon_home", None)
+        tried = {"daemon env": read_home(socket_path) if read_home else None}
+        home = tried["daemon env"]
+        if not home and hasattr(bm, "process_table"):
+            tried["daemon.lock"] = home = daemon_home_from_lock(socket_path, bm.process_table())
+        if not home and getattr(app, "root", None):
+            tried["build homes"] = home = daemon_home_for(socket_path, os.path.join(app.root, "h"))
+        self.home_lookup = f"socket {socket_path}, home {home} ({', '.join(f'{k}: {v}' for k, v in tried.items())})"
+        say(f"acpmux {self.home_lookup}")
+        if home:
+            self.env["ACPMUX_HOME"] = home
         self.streaming = []
         self.new_argvs = new_session_argvs(self.help_text())
 
@@ -394,7 +492,8 @@ class Agents:
             if made.returncode == 0 and session:
                 return session
             tried.append(f"`acpmux {' '.join(argv)}`: {(made.stdout + made.stderr).strip()[-300:]}")
-        raise Unmeasurable(f"new session on {agent_id}: " + " | ".join(tried))
+        raise Unmeasurable(f"new session on {agent_id} ({getattr(self, 'home_lookup', 'no home lookup')}): "
+                           + " | ".join(tried))
 
     def long_chat(self, turns):
         started = time.monotonic()
@@ -520,6 +619,47 @@ class Harness:
                         return pane.get("tabs") or [], pane
         return [], None
 
+    def selected_tab(self):
+        """The id of the measured pane's selected tab, or UNKNOWN when this build's snapshot says no selection."""
+        tabs, pane = self.pane_tabs()
+        if not any("selected" in t for t in tabs) and not (pane and "selected_tab" in pane):
+            return UNKNOWN
+        return next((t.get("id") for t in tabs if t.get("selected") or (pane and t.get("id") == pane.get("selected_tab"))), None)
+
+    def wait_selected(self, name, timeout=15.0):
+        """Until the snapshot shows the tab `name` selected in the measured pane (the select took)."""
+        tab = self.ids.get(name)
+        if tab:
+            wait_until(lambda: (lambda sel: sel is UNKNOWN or sel == tab)(self.selected_tab()),
+                       f"the {name} tab selected in the measured pane", timeout=timeout)
+
+    def wait_workspace(self, workspace, what, timeout=15.0):
+        """Until `workspace` is the focused one; logged when it never is (the round goes on, as it always did)."""
+        if not workspace:
+            return
+        if not wait_until(lambda: (lambda f: f is None or f == workspace)(self.focused_workspace()), what,
+                          timeout=timeout, raise_on_timeout=False):
+            say(f"  note: {what}: not seen in {timeout:g} s")
+
+    def wait_tabs_gone(self, tabs, what, timeout=15.0):
+        """Until none of `tabs` is in any pane; logged when some stay."""
+        gone = set(t for t in tabs if t)
+        if gone and not wait_until(lambda: not gone & self.all_tab_ids(), what, timeout=timeout, raise_on_timeout=False):
+            say(f"  note: {what}: still there after {timeout:g} s")
+
+    def all_tab_ids(self):
+        return {t.get("id") for w in self.c.topology().get("workspaces") or [] for s in w.get("screens") or []
+                for p in s.get("panes") or [] for t in p.get("tabs") or []}
+
+    def pages_loaded(self, names):
+        """True once each page tab in `names` answers document.readyState complete."""
+        for name in names:
+            answer = self.c.call("browser.page.eval", {"tab": self.ids.get(name), "script": "document.readyState"},
+                                 timeout=5)
+            if not isinstance(answer, dict) or answer.get("error") or answer.get("value") != "complete":
+                return False
+        return True
+
     def workspace_ids(self):
         return [w.get("id") for w in self.c.topology().get("workspaces") or [] if w.get("id")]
 
@@ -535,13 +675,15 @@ class Harness:
                     return workspace.get("id")
         return None
 
-    def build(self, chat_session):
+    def build(self, chat_session, second_session=None):
         before = set(self.workspace_ids())
         reply = self.c.action("workspace new")
         if reply.get("error"):
             raise Unmeasurable(f"workspace new: {reply['error']}")
-        self.wait_tabs(1)
-        time.sleep(1.5)  # test script: the terminal attaches
+        # The terminal attached: its tab names a terminal.
+        if not wait_until(lambda: any(t.get("terminal") for t in self.c.focused_tabs()[0]), "the terminal attached",
+                          timeout=15, raise_on_timeout=False):
+            say("  note: the first tab named no terminal in 15 s")
         made = [w for w in self.workspace_ids() if w not in before]
         self.workspace_id = made[0] if made else self.focused_workspace()
         _tabs, pane = self.c.focused_tabs()
@@ -556,6 +698,14 @@ class Harness:
                 self.wait_tabs(2)
                 order.append("chat")
                 time.sleep(4)  # test script: the long transcript loads
+                if second_session:
+                    reply = self.c.action("agent.openSessionTab", session=second_session)
+                    if reply.get("error"):
+                        self.chat2_note = f"agent.openSessionTab (second chat): {reply['error']}"
+                    else:
+                        self.wait_tabs(len(order) + 1)
+                        order.append("chat2")
+                        time.sleep(3)  # test script: the second transcript loads
         page = os.path.join(self.root, "page.html")
         with open(page, "w") as handle:
             handle.write(page_html())
@@ -577,7 +727,9 @@ class Harness:
             raise Unmeasurable(f"the workspace's pane has {len(tabs)} tabs, want {len(order)} ({', '.join(order)}): {json.dumps(tabs)[:600]}")
         self.index = {name: i + 1 for i, name in enumerate(order)}
         self.ids = {name: tabs[i].get("id") for i, name in enumerate(order)}
-        time.sleep(2)  # test script: the page loads
+        pages = [n for n in ("chromium", "webkit") if n in self.ids]
+        if not wait_until(lambda: self.pages_loaded(pages), "the pages loaded", timeout=30, raise_on_timeout=False):
+            say(f"  note: {'+'.join(pages)} not readyState complete in 30 s")
         self.calibrate()
 
     def calibrate(self):
@@ -588,7 +740,7 @@ class Harness:
             self.select(name)
             time.sleep(1.5)  # test script: the tab settles
             self.rec.flip(f"ref-{name}")
-        time.sleep(0.3)
+        time.sleep(0.3)  # sleep-ok: recorded span after the last ref flip, so its tab's frame is in the video
         frames, flips = self.rec.end()
         shown = {name: self.at(frames, flips[f"ref-{name}"]) for name in self.index}
         terminal, page_frame = shown["terminal"], shown["chromium"]
@@ -610,6 +762,13 @@ class Harness:
                 self.chat_note = "the chat tab shows the same pixels as the terminal (its page not in the capture?)"
             else:
                 self.refs["chat"] = chat
+        if "chat2" in self.index and "chat" in self.refs:
+            second = shown["chat2"]
+            cfirst, csecond = (judge.crop(f, self.rec.w, self.content) for f in (self.refs["chat"], second))
+            if judge.diff_share(cfirst, csecond) <= self.args.tolerance:
+                self.chat2_note = "the two chat tabs show the same pixels (the second chat's page not in the capture?)"
+            else:
+                self.refs["chat2"] = second
 
     def chrome_rect(self):
         chrome = self.c.call("debug.pane_chrome", timeout=10)
@@ -617,14 +776,14 @@ class Harness:
             return None
         for window in chrome.get("windows") or []:
             for pane in window.get("panes") or []:
-                if self.pane_id and pane.get("id") not in (None, self.pane_id):
+                if self.pane_id and pane.get("pane") != self.pane_id:
                     continue
                 border = pane.get("border")
-                if isinstance(border, dict) and border.get("width"):
-                    s = self.rec.scale
-                    x0, y0 = int(border["x"] * s), int(border["y"] * s)
-                    return (x0, y0, min(self.rec.w, int((border["x"] + border["width"]) * s)),
-                            min(self.rec.h, int((border["y"] + border["height"]) * s)))
+                try:
+                    x0, y0, x1, y1 = matrix.cold.pixel_rect(border, self.rec.scale)
+                    return (x0, y0, min(self.rec.w, x1), min(self.rec.h, y1))
+                except ValueError:
+                    continue
         return None
 
     # -- loads -------------------------------------------------------------------------------------------------
@@ -641,7 +800,7 @@ class Harness:
             except Exception as error:  # noqa: BLE001 - the load runs with what was built
                 notes.append(f"stress: {type(error).__name__}: {error}"[:300])
             self.c.action("goToWorkspace", workspace=self.workspace_id)
-            time.sleep(2)  # test script: the measured workspace shows again
+            self.wait_workspace(self.workspace_id, "the measured workspace shown again")
         if spec.get("chat100k"):
             try:
                 session = agents.hundred_k_chat(self.opt("chat_rows", 100000))
@@ -662,7 +821,7 @@ class Harness:
                 time.sleep(6)  # test script: the 100k-row transcript opens
                 self.rec.begin()
                 self.rec.flip("ref-chat100k")
-                time.sleep(0.3)
+                time.sleep(0.3)  # sleep-ok: recorded span after the ref flip, so the chat's frame is in the video
                 frames, flips = self.rec.end()
                 self.refs["chat"] = self.at(frames, flips["ref-chat100k"])
             except Exception as error:  # noqa: BLE001
@@ -693,6 +852,8 @@ class Harness:
         if spec.get("cpu"):
             cpu.start()
         self.select("terminal")
+        self.wait_selected("terminal")
+        # sleep-ok: --load-settle, the load runs this long before the first round (a running load has no done signal)
         time.sleep(self.opt("load_settle", 5.0))
         return notes
 
@@ -701,6 +862,7 @@ class Harness:
             cpu.stop()
         if agents is not None:
             agents.stop()
+        closed = list(self.load_tabs)
         for tab in reversed(self.load_tabs):
             self.c.action("closeTab", focus=False, target=f"tab:{tab}")
         self.load_tabs = []
@@ -717,13 +879,16 @@ class Harness:
             self.saved_chat = None
             self.chat_session = None
         if self.split_pane:
+            split_pane = self.split_pane
             for tab in getattr(self, "split_tabs", []):
                 self.c.action("closeTab", focus=False, target=f"tab:{tab}")
             self.split_pane, self.split_tabs = None, []
-            time.sleep(1)  # test script: the pane closes
+            if not wait_until(lambda: split_pane not in self.all_panes(), "the split pane closed", timeout=15,
+                              raise_on_timeout=False):
+                say("  note: the split pane was still there after 15 s")
             self.select("terminal")
             self.calibrate()
-        time.sleep(1)  # test script: the load's tabs close
+        self.wait_tabs_gone(closed, "the load's tabs closed")
 
     def open_split_chats(self, agents, count):
         """`count` streaming chats as tabs of a new pane right of the measured one (one shown, the rest hidden tabs);
@@ -743,7 +908,13 @@ class Harness:
         self.split_pane, self.split_tabs, self.split_sessions = made, [], sessions
         for session in sessions:
             self.c.action("agent.openSessionTab", focus=False, session=session, target=f"pane:{made}")
-        time.sleep(2)  # test script: the chats open
+
+        def opened():
+            tabs = next((p.get("tabs") or [] for w in self.c.topology().get("workspaces") or []
+                         for s in w.get("screens") or [] for p in s.get("panes") or [] if p.get("id") == made), [])
+            return len(tabs) >= len(sessions) and not any(str(t.get("id", "")).startswith("pending_tab_") for t in tabs)
+        if not wait_until(opened, "the split pane's chats opened", timeout=30, raise_on_timeout=False):
+            say(f"  note: the split pane had fewer than {len(sessions)} chat tabs after 30 s")
         for workspace in self.c.topology().get("workspaces") or []:
             for screen in workspace.get("screens") or []:
                 for pane in screen.get("panes") or []:
@@ -751,6 +922,22 @@ class Harness:
                         self.split_tabs = [t.get("id") for t in pane.get("tabs") or [] if t.get("id")]
         self.select("terminal")
         self.calibrate()
+
+    def pane_of_tab(self, tab_id):
+        """The id of the pane holding tab `tab_id`, or None."""
+        for workspace in self.c.topology().get("workspaces") or []:
+            for screen in workspace.get("screens") or []:
+                for pane in screen.get("panes") or []:
+                    if tab_id and any(t.get("id") == tab_id for t in pane.get("tabs") or []):
+                        return pane.get("id")
+        return None
+
+    def pane_layout(self):
+        """Every pane by workspace and screen with its tabs' ids and kinds: the log line a missed split prints."""
+        return [{"ws": w.get("id"), "screen": s.get("id"), "pane": p.get("id"),
+                 "tabs": [[t.get("id"), t.get("kind")] for t in p.get("tabs") or []]}
+                for w in self.c.topology().get("workspaces") or [] for s in w.get("screens") or []
+                for p in s.get("panes") or []]
 
     def all_panes(self):
         return [p.get("id") for w in self.c.topology().get("workspaces") or [] for s in w.get("screens") or []
@@ -787,8 +974,8 @@ class Harness:
             handle.write(png)
         return os.path.relpath(path, self.args.out)
 
-    def keep_sheet(self, switch, frames, mark, label, reference=None):
-        if not judge.budget_fails(switch, label):
+    def keep_sheet(self, switch, frames, mark, label, reference=None, force=False):
+        if not force and not judge.budget_fails(switch, label):
             return
         png, tiles = judge.contact_sheet(frames, mark, self.rec.w, self.rec.h, reference=reference)
         if png:
@@ -815,32 +1002,37 @@ class Harness:
 
     def returning(self, shown, via, label):
         self.select(shown)
-        time.sleep(self.args.settle)
+        self.wait_selected(shown)
+        time.sleep(self.args.settle)  # sleep-ok: --settle, the recorded span before the leave flip (its last AMBIENT_S are the ambient baseline)
         self.rec.flip(f"{label}:leave")
         self.select(via)
-        time.sleep(self.args.away)
+        self.wait_selected(via)
+        time.sleep(self.args.away)  # sleep-ok: --away, the time spent on the other tab is the scenario
         self.rec.flip(f"{label}:mark")
         self.select(shown)
-        time.sleep(self.args.record)
+        time.sleep(self.args.record)  # sleep-ok: --record, the recording window after the action
         self.rec.flip(f"{label}:end")
         return {"label": label, "kind": "return", "shown": shown}
 
     def new_and_close(self, label_new, label_close):
         self.select("terminal")
-        time.sleep(self.args.settle)
+        self.wait_selected("terminal")
+        time.sleep(self.args.settle)  # sleep-ok: --settle, the recorded span before the leave flip (its last AMBIENT_S are the ambient baseline)
         tabs0 = {t.get("id") for t in self.pane_tabs()[0]}
         self.flip3(label_new)
         reply = self.c.action("newSurface")
-        time.sleep(self.args.record + 0.3)
+        time.sleep(self.args.record + 0.3)  # sleep-ok: --record, the recording window after the action
         self.rec.flip(f"{label_new}:end")
         new = {"label": label_new, "kind": "new", "error": f"newSurface: {reply['error']}" if reply.get("error") else None}
         if new["error"]:
             return new, None
         made = self.new_tabs(tabs0, 1)
-        time.sleep(0.5)
+        if made:
+            wait_until(lambda: (lambda sel: sel is UNKNOWN or sel == made[0])(self.selected_tab()),
+                       "the new tab selected", timeout=15, raise_on_timeout=False)
         self.flip3(label_close)
         reply = self.c.action("closeTab", target=f"tab:{made[0]}") if made else self.c.action("closeTab")
-        time.sleep(self.args.record + 0.3)
+        time.sleep(self.args.record + 0.3)  # sleep-ok: --record, the recording window after the action
         self.rec.flip(f"{label_close}:end")
         close = {"label": label_close, "kind": "close", "error": f"closeTab: {reply['error']}" if reply.get("error") else None}
         tabs, pane = self.pane_tabs()
@@ -850,17 +1042,50 @@ class Harness:
             close["error"] = f"the pane has {len(tabs)} tabs after the close, want {len(tabs0)}"
         return new, close
 
+    def browser_split_round(self, load, r):
+        """browser-split: Split Browser Right of the measured pane, judged on its new half; the new pane closes after."""
+        label = f"browser-split/{load} round {r}"
+        self.select("terminal")
+        self.wait_selected("terminal")
+        time.sleep(self.args.settle)  # sleep-ok: --settle, the recorded span before the leave flip (its last AMBIENT_S are the ambient baseline)
+        # The measured pane by its terminal tab: a split may leave the pane under a new id (round 1 of 2d321396 on
+        # NIGHTLY 4624602551001 split, then rounds 2-5 got "No pane matches" for the old id).
+        self.pane_id = self.pane_of_tab(self.ids.get("terminal")) or self.pane_id
+        before = set(self.all_panes())
+        layout0 = self.pane_layout()
+        self.flip3(label)
+        reply = self.c.action("splitBrowserRight", target=f"pane:{self.pane_id}")
+        time.sleep(self.args.record + 0.3)  # sleep-ok: --record, the recording window after the action
+        self.rec.flip(f"{label}:end")
+        made = [p for p in self.all_panes() if p not in before]
+        if not made and not reply.get("error"):
+            # A split the daemon echoes late still closes after (it is not judged: its frames fell past the window).
+            wait_until(lambda: [p for p in self.all_panes() if p not in before], "the split's pane", timeout=5,
+                       raise_on_timeout=False)
+            late = [p for p in self.all_panes() if p not in before]
+            say(f"  {label}: no new pane in the record window; late={late} reply={json.dumps(reply)[:400]}")
+            say(f"    panes before {json.dumps(layout0)[:900]}")
+            say(f"    panes after  {json.dumps(self.pane_layout())[:900]}")
+            for pane in late:
+                self.c.action("closePane", target=f"pane:{pane}")
+        error = f"splitBrowserRight: {reply['error']}" if reply.get("error") else (None if made else "no new pane after splitBrowserRight")
+        for pane in made:
+            self.c.action("closePane", target=f"pane:{pane}")
+        wait_until(lambda: not [p for p in made if p in self.all_panes()], "the new pane closed", timeout=15, raise_on_timeout=False)
+        return [("browser-split", {"label": label, "kind": "settled", "region": "right", "error": error})]
+
     def workspace_round(self, load, r):
         """new-workspace, switch-workspace (back, then to it again) and close-workspace; the items to judge, by name."""
         out = []
         self.select("terminal")
-        time.sleep(self.args.settle)
+        self.wait_selected("terminal")
+        time.sleep(self.args.settle)  # sleep-ok: --settle, the recorded span before the leave flip (its last AMBIENT_S are the ambient baseline)
         before = set(self.workspace_ids())
         ws0 = self.workspace_id
         label = f"new-workspace/{load} round {r}"
         self.flip3(label)
         reply = self.c.action("workspace new")
-        time.sleep(self.args.record + 0.3)
+        time.sleep(self.args.record + 0.3)  # sleep-ok: --record, the recording window after the action
         self.rec.flip(f"{label}:end")
         new_ws = next((w for w in self.workspace_ids() if w not in before), None)
         error = f"workspace new: {reply['error']}" if reply.get("error") else (None if new_ws else "no new workspace")
@@ -869,27 +1094,27 @@ class Harness:
             self.c.action("goToWorkspace", workspace=ws0)
             return out
         new_label = label
-        time.sleep(0.3)
+        self.wait_workspace(new_ws, "the new workspace shown")
         back = f"switch-workspace/{load} round {r} back"
         self.flip3(back)
         reply = self.c.action("goToWorkspace", workspace=ws0)
-        time.sleep(self.args.record)
+        time.sleep(self.args.record)  # sleep-ok: --record, the recording window after the action
         self.rec.flip(f"{back}:end")
         out.append(("switch-workspace", {"label": back, "kind": "at", "ref_flip": f"{new_label}:leave", "strip": "sidebar",
                                          "error": f"goToWorkspace: {reply['error']}" if reply.get("error") else None}))
-        time.sleep(0.3)
+        self.wait_workspace(ws0, "the measured workspace shown again")
         there = f"switch-workspace/{load} round {r} there"
         self.flip3(there)
         reply = self.c.action("goToWorkspace", workspace=new_ws)
-        time.sleep(self.args.record)
+        time.sleep(self.args.record)  # sleep-ok: --record, the recording window after the action
         self.rec.flip(f"{there}:end")
         out.append(("switch-workspace", {"label": there, "kind": "at", "ref_flip": f"{back}:leave", "strip": "sidebar",
                                          "error": f"goToWorkspace: {reply['error']}" if reply.get("error") else None}))
-        time.sleep(0.3)
+        self.wait_workspace(new_ws, "the new workspace shown again")
         close = f"close-workspace/{load} round {r}"
         self.flip3(close)
         reply = self.c.action("closeWorkspace", confirm=True, target=f"workspace:{new_ws}")
-        time.sleep(self.args.record + 0.3)
+        time.sleep(self.args.record + 0.3)  # sleep-ok: --record, the recording window after the action
         self.rec.flip(f"{close}:end")
         shown = self.focused_workspace()
         item = {"label": close, "kind": "at" if shown == ws0 else "settled", "ref_flip": f"{there}:leave",
@@ -900,58 +1125,62 @@ class Harness:
         out.append(("close-workspace", item))
         if shown != ws0:
             self.c.action("goToWorkspace", workspace=ws0)
-            time.sleep(0.5)
+            self.wait_workspace(ws0, "the measured workspace shown after the close")
         return out
 
     def rapid_round(self, load, r):
         """rapid-open-5, rapid-close-3 and open-while-close in the measured pane; restores its tabs after."""
         out = []
         self.select("terminal")
-        time.sleep(self.args.settle)
+        self.wait_selected("terminal")
+        time.sleep(self.args.settle)  # sleep-ok: --settle, the recorded span before the leave flip (its last AMBIENT_S are the ambient baseline)
         tabs0 = [t.get("id") for t in self.pane_tabs()[0]]
         label = f"rapid-open-5/{load} round {r}"
         self.flip3(label)
         errors = [self.c.action("newSurface").get("error") for _ in range(5)]
-        time.sleep(self.args.record + 0.5)
+        time.sleep(self.args.record + 0.5)  # sleep-ok: --record, the recording window after the action
         self.rec.flip(f"{label}:end")
         made = self.new_tabs(tabs0, 5)
         error = next((f"newSurface: {e}" for e in errors if e), None) or (
             None if len(made) == 5 else f"{len(made)} new tabs, want 5")
         out.append(("rapid-open-5", {"label": label, "kind": "settled", "strip": "tab", "error": error}))
         if len(made) >= 4:
-            time.sleep(0.3)
+            wait_until(lambda: (lambda sel: sel is UNKNOWN or sel in made)(self.selected_tab()),
+                       "a new tab selected after the rapid opens", timeout=15, raise_on_timeout=False)
             label = f"rapid-close-3/{load} round {r}"
             self.flip3(label)
             closing = made[-3:][::-1]
             errors = [self.c.action("closeTab", target=f"tab:{tab}").get("error") for tab in closing]
-            time.sleep(self.args.record + 0.5)
+            time.sleep(self.args.record + 0.5)  # sleep-ok: --record, the recording window after the action
             self.rec.flip(f"{label}:end")
             out.append(("rapid-close-3", {"label": label, "kind": "settled", "strip": "tab",
                                           "error": next((f"closeTab: {e}" for e in errors if e), None)}))
             left = [t for t in made if t not in closing]
-            time.sleep(0.3)
+            self.wait_tabs_gone(closing, "the three closed tabs gone")
             label = f"open-while-close/{load} round {r}"
             self.flip3(label)
             e1 = self.c.action("closeTab", target=f"tab:{left[-1]}").get("error")
             e2 = self.c.action("newSurface").get("error")
-            time.sleep(self.args.record + 0.5)
+            time.sleep(self.args.record + 0.5)  # sleep-ok: --record, the recording window after the action
             self.rec.flip(f"{label}:end")
             out.append(("open-while-close", {"label": label, "kind": "settled", "strip": "tab",
                                              "error": (f"closeTab: {e1}" if e1 else None) or (f"newSurface: {e2}" if e2 else None)}))
-        for tab in [t.get("id") for t in self.pane_tabs()[0] if t.get("id") not in tabs0]:
+        extra = [t.get("id") for t in self.pane_tabs()[0] if t.get("id") not in tabs0]
+        for tab in extra:
             self.c.action("closeTab", focus=False, target=f"tab:{tab}")
-        time.sleep(0.8)  # test script: the extra tabs close
+        self.wait_tabs_gone(extra, "the round's extra tabs closed")
         return out
 
     def foreign_over(self, label):
-        """The foreign windows that were over the content or sidebar rect at any time from the ambient span before the
-        round's leave flip to just after its end flip ([] when no watch runs or the round has no wall times)."""
+        """Every foreign window seen over the round, from the ambient span before its leave flip to just after its end
+        flip, each with its verdict ("above", "overlay", "visible", "intersects", "covers"; [] when no watch runs or the
+        round has no wall times). The round is excluded when any of them "covers" the content or sidebar rect."""
         walls = getattr(self.rec, "walls", None) or {}
         if getattr(self, "watch", None) is None or f"{label}:leave" not in walls or f"{label}:end" not in walls:
             return []
         t0 = walls[f"{label}:leave"] - settle.AMBIENT_S - 0.05
         t1 = walls[f"{label}:end"] + 0.2
-        return self.watch.log.between(t0, t1, [self.content, self.sidebar])
+        return self.watch.log.seen(t0, t1, [self.content, self.sidebar])
 
     def settle_block(self, pending, frames, flips):
         """Each pending switch of a block, judged on the block's frames: the window from its leave flip to its end flip,
@@ -965,15 +1194,17 @@ class Harness:
                 judged.append((item, {"error": item["error"]}))
                 continue
             leave, mark, end = (flips[f"{label}:{k}"] for k in ("leave", "mark", "end"))
-            covered = self.foreign_over(label)
+            seen = self.foreign_over(label)
+            covered = [w for w in seen if w.get("covers")]
             if covered and item.get("foreign_ok"):
                 # A relaunch leaves the desktop in view by design between the quit and the new window.
                 item["behind"] = "+".join(foreign.owners(covered))
                 covered = []
             if covered:
-                # Another process's window was over the content or sidebar: these pixels measure it, not the app.
+                # Another process's window was over the content or sidebar: these pixels measure it, not the app. The
+                # record keeps every window seen in the round with its verdict, so an exclusion can be read later.
                 judged.append((item, {"label": label, "foreign_window": "+".join(foreign.owners(covered)),
-                                      "windows": covered}))
+                                      "windows": seen}))
                 say(f"  {label}: excluded, a window of {'+'.join(foreign.owners(covered))} covers the app")
                 continue
             window = self.between(frames, leave, end)
@@ -988,7 +1219,27 @@ class Harness:
                 reference = self.at(frames, flips[item["ref_flip"]]) if item.get("ref_flip") in flips else None
             else:
                 reference = self.refs.get(item.get("neighbor"))
-            switch = self.judge(window, mark, reference=reference, strip=strip)
+            if item.get("cold_evidence"):
+                try:
+                    reference = matrix.cold.recorded_reference(frames, flips, item, self.rec.w, self.args.tolerance)
+                    switch = judge.judge_switch(window, mark, self.rec.w, item["source_content"],
+                                                self.rec.frame_ms, reference=reference, tolerance=self.args.tolerance)
+                    switch["cold_evidence"] = matrix.cold.analyze(window, mark, self.rec.w, item, self.args.tolerance, reference)
+                except ValueError as error:
+                    switch = {"error": f"cold capture unmeasurable: {error}"}
+                switch["cold_setup"] = item["cold_setup"]
+                switch["cold_tab"] = item["cold_tab"]
+            elif item.get("region") == "right":
+                x0, y0, x1, y1 = self.content
+                switch = judge.judge_switch(window, mark, self.rec.w, (x0 + int((x1 - x0) * 0.6), y0, x1, y1), self.rec.frame_ms,
+                                            reference=reference, strip=None, px_per_point=self.rec.scale, tolerance=self.args.tolerance)
+                switch["gate"] = "blank-only"
+                # The measured pane's own strip, as wide as before the split: the new tab must not show there first.
+                if self.strip:
+                    switch.update(judge.ghost_strip(window, mark, self.rec.w, self.strip, self.args.tolerance,
+                                                    min_px=max(4, int(4 * self.rec.scale))))
+            else:
+                switch = self.judge(window, mark, reference=reference, strip=strip)
             if kind == "close":
                 switch["neighbor"] = item.get("neighbor")
             if item.get("strip") == "sidebar" and getattr(self, "sidebar", None):
@@ -996,7 +1247,7 @@ class Harness:
                                          self.args.tolerance, tab_points=40, axis="y")
                 switch.update({"sidebar_" + k: v for k, v in side.items()})
             self.add_settle(switch, frames, window, leave, mark, end, reference, label)
-            self.keep_sheet(switch, window, mark, label, reference)
+            self.keep_sheet(switch, window, mark, label, reference, force=bool(item.get("cold_evidence")))
             judged.append((item, switch))
         return judged
 
@@ -1031,6 +1282,11 @@ class Harness:
             scenarios = [s for s in scenarios if s != "chat-long-return"]
             for load in loads:
                 notes[("chat-long-return", load)] = self.chat_note or "no chat"
+        if "chat-chat-return" in scenarios and not ("chat" in self.refs and "chat2" in self.refs):
+            scenarios = [s for s in scenarios if s != "chat-chat-return"]
+            for load in loads:
+                notes[("chat-chat-return", load)] = (getattr(self, "chat2_note", None) or self.chat_note
+                                                     or "no second chat")
         if "webkit-return" in scenarios and "webkit" not in self.refs:
             scenarios = [s for s in scenarios if s != "webkit-return"]
             for load in loads:
@@ -1049,7 +1305,7 @@ class Harness:
             blocks = []  # (that block's pending, frames, flips)
             # The matrix records a block per round: CuaDriver ends a session with no tool call for a while, and one
             # block of five rounds at Leo's scale (about 20 minutes) lost every row on a CI mini (2026-11-18).
-            per_round = any(s in scenarios for s in matrix.MATRIX_SCENARIOS)
+            per_round = any(s in scenarios for s in matrix.AVAILABLE_SCENARIOS)
             setup = []
             try:
                 setup = self.enter_load(spec, agents, cpu)
@@ -1063,16 +1319,23 @@ class Harness:
                                                ("webkit-return", ("webkit", "terminal"))):
                         if name in scenarios:
                             pending.append((name, self.returning(shown, via, f"{name}/{load} round {r}")))
+                    if "chat-chat-return" in scenarios:
+                        # Both directions: to the second chat from the long one, and back.
+                        for shown, via, way in (("chat2", "chat", "to"), ("chat", "chat2", "from")):
+                            pending.append(("chat-chat-return",
+                                            self.returning(shown, via, f"chat-chat-return/{load} round {r} {way}")))
                     if "new-tab" in scenarios or "close-tab" in scenarios:
                         new, close = self.new_and_close(f"new-tab/{load} round {r}", f"close-tab/{load} round {r}")
                         pending.append(("new-tab", new))
                         if close is not None:
                             pending.append(("close-tab", close))
+                    if "browser-split" in scenarios:
+                        pending += self.browser_split_round(load, r)
                     if any(s in scenarios for s in ("new-workspace", "switch-workspace", "close-workspace")):
                         pending += self.workspace_round(load, r)
                     if any(s in scenarios for s in ("rapid-open-5", "rapid-close-3", "open-while-close")):
                         pending += self.rapid_round(load, r)
-                    if any(s in scenarios for s in matrix.MATRIX_SCENARIOS if s not in ("new-workspace", "launch-restore")):
+                    if any(s in scenarios for s in matrix.AVAILABLE_SCENARIOS if s not in ("new-workspace", "launch-restore")):
                         pending += matrix.matrix_round(self, load, r, scenarios, agents)
                     say(f"  round {r} driven")
                     if per_round:
@@ -1173,6 +1436,7 @@ def main(argv=None):
                         help="seconds recorded after each action: the settled time's cap is this less 300 ms")
     parser.add_argument("--load-settle", type=float, default=5.0)
     parser.add_argument("--out", default=os.path.join(os.getcwd(), ".build/tab-switch"))
+    parser.add_argument("--retain-captures", action="store_true", help="keep every raw MP4, decoded frame stream and marker receipt")
     parser.add_argument("--no-gate", action="store_true", help="exit 0 when the report is written, budgets or not")
     parser.add_argument("--scale", default="none",
                         help="the settle matrix's scale (tab_switch_matrix.py): leo (10,789 sessions, 206 workspaces), "
@@ -1186,7 +1450,7 @@ def main(argv=None):
     # Decoded h264 frames of one picture differ in the low bits: 16 gray levels, not 32, so noise is not a change.
     judge.QUANT = bytes(v >> 4 for v in range(256))
     loads = [x for x in args.loads.split(",") if x]
-    known = judge.ALL_SCENARIOS + tuple(s for s in matrix.MATRIX_SCENARIOS if s not in judge.ALL_SCENARIOS)
+    known = judge.ALL_SCENARIOS + tuple(s for s in matrix.AVAILABLE_SCENARIOS if s not in judge.ALL_SCENARIOS)
     scenarios = (list(judge.ALL_SCENARIOS) if args.scenarios == "all" else list(matrix.MATRIX_SCENARIOS)
                  if args.scenarios == "matrix" else [x for x in args.scenarios.split(",") if x])
     bad = [x for x in scenarios if x not in known]
@@ -1233,12 +1497,16 @@ def main(argv=None):
         app.launch()
         # The chat and the chat loads are optional: a setup fault in either leaves the terminal and page scenarios
         # measured, and names the fault on the rows it cost.
-        agents, session, sessions, setup = None, None, [], {}
+        agents, session, second, sessions, setup = None, None, None, [], {}
         try:
             agents = Agents(app, bundle)
             session, seed_s = agents.long_chat(args.chat_turns)
             say(f"long chat {session}: {args.chat_turns} turns in {seed_s} s")
             extra["seed_s"] = seed_s
+            if "chat-chat-return" in scenarios:
+                second_turns = max(2, min(40, args.chat_turns // 5))
+                second, second_s = agents.long_chat(second_turns)
+                say(f"second chat {second}: {second_turns} turns in {second_s} s")
         except Exception as error:  # noqa: BLE001 - reported on the chat's rows
             setup["chat"] = f"chat setup: {type(error).__name__}: {error}"[:600]
             say(setup["chat"])
@@ -1248,19 +1516,22 @@ def main(argv=None):
             if agents is None and (spec.get("bg_chats") or spec.get("chat100k") or spec.get("live")):
                 load_notes[load] = "agents setup: no agent harness" + (f" ({setup['chat']})" if setup.get("chat") else "")
         extra["setup_errors"] = {**setup, **load_notes}
-        recorder = capture.Capture(args.tools, app.process.pid, args.width, os.path.join(root, "capture"))
+        retain = args.retain_captures or any(s in matrix.cold.SCENARIOS for s in scenarios)
+        capture_root = os.path.join(args.out if retain else root, "capture")
+        recorder = capture.Capture(args.tools, app.process.pid, args.width, capture_root, retain=retain)
         hz = recorder.hz
         extra["capture"] = {"window": recorder.window, "display": recorder.display, "display_hz": recorder.hz,
                             "permissions": recorder.permissions, "recorder": "CuaDriver"}
         say(f"capture {json.dumps(extra['capture'])}")
         harness = Harness(args, app, recorder, root)
-        watch = foreign.Watch(args.tools, {app.process.pid, recorder.marker.process.pid}, recorder.window, recorder.scale)
+        watch = foreign.Watch(args.tools, {app.process.pid, recorder.marker.process.pid}, recorder.window, recorder.scale,
+                              display=recorder.display)
         if not watch.ready():
             raise Unmeasurable("the window list (tab-switch-tools windows) gave no sample: foreign windows cannot be ruled out")
         harness.watch = watch
         harness.chat_note = setup.get("chat")
         harness.long_session = session
-        harness.build(session)
+        harness.build(session, second)
         if scale:
             made = matrix.open_scale_workspaces(harness, scale_ids, scale[1], say)
             extra["scale"]["workspaces_shown"] = len(harness.workspace_ids())
@@ -1288,6 +1559,7 @@ def main(argv=None):
             watch.close()
         if recorder is not None:
             recorder.close()
+            extra.setdefault("capture", {})["retained"] = recorder.retained
         if app is not None:
             app.end()
         dialog.__exit__(None, None, None)
@@ -1328,9 +1600,9 @@ def main(argv=None):
     for line in lines:
         print("TSW-TABLE", json.dumps(line), flush=True)
     print(settle.table_markdown(lines), flush=True)
-    if any(s in matrix.MATRIX_SCENARIOS for s in scenarios):
+    if any(s in matrix.AVAILABLE_SCENARIOS for s in scenarios):
         # The settle matrix: trigger to truly settled over the window, the page side and the sidebar (SETTLE lines).
-        settled = matrix.table([r for r in rows if r["name"] in matrix.MATRIX_SCENARIOS])
+        settled = matrix.table([r for r in rows if r["name"] in matrix.AVAILABLE_SCENARIOS])
         out["matrix"] = settled
         with open(os.path.join(args.out, "report.json"), "w") as handle:
             json.dump(out, handle, indent=1)

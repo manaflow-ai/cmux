@@ -28,7 +28,7 @@ struct ResourceWaitWorkerGuard {
 
 impl ResourceWaitWorkerGuard {
     fn claim_completion(&self) -> bool {
-        self.mux.control_clients.begin_resource_wait_completion(
+        self.mux.control_clients().begin_resource_wait_completion(
             self.client,
             &self.request_id,
             &self.canceled,
@@ -37,7 +37,7 @@ impl ResourceWaitWorkerGuard {
 
     fn finish_response_attempt(&self) {
         self.canceled.mark_response_attempted();
-        let _ = self.mux.control_clients.finish_resource_wait(
+        let _ = self.mux.control_clients().finish_resource_wait(
             self.client,
             &self.request_id,
             &self.canceled,
@@ -47,7 +47,7 @@ impl ResourceWaitWorkerGuard {
 
 impl Drop for ResourceWaitWorkerGuard {
     fn drop(&mut self) {
-        let _ = self.mux.control_clients.finish_resource_wait(
+        let _ = self.mux.control_clients().finish_resource_wait(
             self.client,
             &self.request_id,
             &self.canceled,
@@ -245,7 +245,7 @@ pub(super) fn start_resource_wait(
         let error = super::message_writer::long_connection::long_connections_full_error(name, full);
         return send_resource_response(&writer, id, operation, Err(error));
     }
-    let (canceled, worker_permit) = match mux.control_clients.install_resource_wait(client, &id) {
+    let (canceled, worker_permit) = match mux.control_clients().install_resource_wait(client, &id) {
         Ok(installed) => installed,
         Err(error) => {
             return send_resource_response(
@@ -260,8 +260,10 @@ pub(super) fn start_resource_wait(
     let worker_mux = mux.clone();
     let worker_canceled = canceled.clone();
     let worker_id = id.clone();
-    let spawn =
-        std::thread::Builder::new().name("mux-resource-terminal-wait".into()).spawn(move || {
+    let spawn = std::thread::Builder::new()
+        .name("mux-resource-terminal-wait".into())
+        .stack_size(super::RESOURCE_WORKER_STACK_BYTES)
+        .spawn(move || {
             let _registration = ResourceWaitWorkerGuard {
                 mux: worker_mux.clone(),
                 client,
@@ -280,7 +282,7 @@ pub(super) fn start_resource_wait(
     match spawn {
         Ok(_) => true,
         Err(error) => {
-            mux.control_clients.finish_resource_wait(client, &id, &canceled);
+            mux.control_clients().finish_resource_wait(client, &id, &canceled);
             send_resource_response(
                 &writer,
                 id,

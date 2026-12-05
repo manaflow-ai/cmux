@@ -28,7 +28,7 @@ extension SidebarModel {
     }
 
     /// Whether `new` (the patched `old`) changes which rows the list draws: the base rules (`movesRows(from:to:groupsByFolder:)`:
-    /// a folder, the Done fold, the row limit), and with Group by Status a row whose status
+    /// a folder, the Done fold with ``foldsDone``, the row limit), and with Group by Status a row whose status
     /// section changes. The active row keeps its section while it stays active (`SidebarGrouping.held`): a patch, not a move.
     func movesRows(from old: SidebarWorkspace, to new: SidebarWorkspace) -> Bool {
         if groupsByStatus {
@@ -44,6 +44,6 @@ extension SidebarModel {
             // Projects past the first five fold behind Show more: needing you keeps a row out of it, as the row limit does.
             if (old.agentChip == .needsYou) != (new.agentChip == .needsYou) { return true }
         }
-        return Self.movesRows(from: old, to: new, groupsByFolder: groupsByFolder)
+        return Self.movesRows(from: old, to: new, groupsByFolder: groupsByFolder, settles: settlesFinished, foldsDone: foldsDone)
     }
 }

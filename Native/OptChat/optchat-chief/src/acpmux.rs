@@ -14,6 +14,9 @@ use serde_json::{Value, json};
 
 use crate::rpc::{Notification, RpcClient, RpcError};
 
+/// Longest wait for one steer withdraw (`withdraw_steer`).
+const WITHDRAW_WAIT: Duration = Duration::from_secs(5);
+
 /// A new acpmux session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionSpec {
@@ -167,13 +170,37 @@ pub fn query_harnesses(socket: &std::path::Path, log: &dyn Fn(&str)) -> Result<V
             json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
         )
         .map_err(|e| format!("initialize: {e}"))
-        .and_then(|_| {
-            client
+        .and_then(|init| {
+            let mut answer = client
                 .request("_acpmux/harnesses", json!({}))
-                .map_err(|e| format!("harnesses: {e}"))
+                .map_err(|e| format!("harnesses: {e}"))?;
+            // What the daemon can do, for the brains (brain_home.rs `prepare`).
+            if let Some(map) = answer.as_object_mut() {
+                map.insert(
+                    DAEMON_FEATURES.to_owned(),
+                    json!({
+                        "builtinPresets": builtin_presets(&init),
+                        "brainPresets": has_feature(&init, BRAIN_PRESETS_FEATURE),
+                    }),
+                );
+            }
+            Ok(answer)
         });
     client.close();
     result
+}
+
+/// The key `query_harnesses` adds to its answer: `{builtinPresets, brainPresets}`.
+pub const DAEMON_FEATURES: &str = "optchatDaemonFeatures";
+
+/// acpmux's `initialize` feature for the brain turn presets (acpmux
+/// `chief_builtins::BRAIN_PRESETS_FEATURE`).
+pub const BRAIN_PRESETS_FEATURE: &str = "chiefBrainPresets";
+
+fn has_feature(init: &Value, feature: &str) -> bool {
+    init.pointer("/_meta/acpmux/features")
+        .and_then(Value::as_array)
+        .is_some_and(|f| f.iter().any(|v| v == feature))
 }
 
 /// Whether the daemon's `initialize` says it defines the Chief's presets
@@ -218,6 +245,13 @@ pub enum AgentEvent {
         permission_id: String,
         request: Value,
     },
+    /// A turn Claude Code ran on its own (acpmux `background_turn`: a
+    /// background task ended, a wakeup, a hook) in a session no turn of this
+    /// host runs now: `state` is `started` or `ended`.
+    BackgroundTurn {
+        session_id: String,
+        state: String,
+    },
 }
 
 /// The wait for a steer's answer (`AgentPort::start_steer`).
@@ -253,10 +287,38 @@ pub trait AgentPort: Send + Sync {
     ) -> Result<(), String>;
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
+    /// The daemon this port talks to (its socket), recorded with each
+    /// subagent: one Chief home can meet two daemons (the app's `~/.acpmux`
+    /// and the home's own), and a session missing from this one may run on
+    /// the other. None: the port cannot say (fakes, peers).
+    fn daemon(&self) -> Option<String> {
+        None
+    }
+    /// Session `id` on the acpmux daemon at socket `daemon`, another daemon
+    /// than this port's, on a connection of its own; it never starts that
+    /// daemon. `Ok(None)`: that daemon does not answer or holds no such
+    /// session (gone with it). `Err`: it could not be read now.
+    fn session_on(&self, daemon: &str, _id: &str) -> Result<Option<SessionSummary>, String> {
+        Err(format!("cannot read sessions on acpmux {daemon}"))
+    }
+    /// [`Self::events`] read from `daemon`, another daemon than this port's,
+    /// on a connection of its own; it never starts that daemon.
+    fn events_on(
+        &self,
+        daemon: &str,
+        _session: &str,
+        _after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        Err(format!("cannot read sessions on acpmux {daemon}"))
+    }
     /// Stops routing the session's signals and removes the session.
     fn end_session(&self, session: &str) -> Result<(), String>;
     /// A session's id by name.
     fn find(&self, name: &str) -> Result<Option<String>, String>;
+    /// The names of every session this daemon holds (`_acpmux/sessions`).
+    fn session_names(&self) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
     /// A session's summary by id (None: no such session).
     fn session(&self, _id: &str) -> Result<Option<SessionSummary>, String> {
         Ok(None)
@@ -277,6 +339,20 @@ pub trait AgentPort: Send + Sync {
     /// longer waits (it ran or was removed).
     fn remove_queued(&self, _session: &str, _prompt_id: &str) -> Result<bool, String> {
         Err("removing queued prompts is not supported".into())
+    }
+    /// Moves the session's running foreground work to the background
+    /// (`_acpmux/process/background`, Claude Code's Ctrl-B): the call runs
+    /// on, its result comes when it ends, and the agent reads a waiting
+    /// message now. True when something moved.
+    fn background_work(&self, _session: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// Takes back a steer the harness has not read yet (`_acpmux/queue_edit
+    /// op=withdraw`, Claude Code's `cancel_async_message`): true when it was
+    /// dropped unread, false when the harness read it or cannot take one back.
+    /// Blocks until the harness answers.
+    fn withdraw_steer(&self, _session: &str, _prompt_id: &str) -> Result<bool, String> {
+        Ok(false)
     }
     /// Sets `session`'s harness mode (`session/set_mode`).
     fn set_mode(&self, _session: &str, _mode: &str) -> Result<(), String> {
@@ -657,6 +733,11 @@ impl Acpmux {
         // No timeout: acpmux answers when the harness took the message,
         // however long the running tool (or the codex turn) takes.
         Ok(Box::new(move || match answer.recv() {
+            // Taken back unread (the person's X in the pane, or the Chief's
+            // own withdraw): not delivered.
+            Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) == Some("withdrawn") => {
+                Err("steer: withdrawn before the agent read it".into())
+            }
             // Claude Code: `steered` at its echo; codex-acp: its own answer.
             Ok(Ok(_)) => Ok(()),
             Ok(Err(e)) => Err(format!("steer: {e}")),
@@ -907,6 +988,20 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
             let mut turns = turns
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if kind == "background_turn" && !turns.contains_key(session) {
+                let state = n
+                    .params
+                    .pointer("/msg/state")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                drop(turns);
+                sink(AgentEvent::BackgroundTurn {
+                    session_id: session.to_owned(),
+                    state,
+                });
+                return;
+            }
             if let Some(turn) = turns.get_mut(session) {
                 // Chunks are noise but for the first one, which says the
                 // response started (the compactor's single-flight waits for it).
@@ -1055,6 +1150,17 @@ const NOT_FOUND: i64 = -32002;
 /// acpmux's code for bad params (`RpcError::invalid_params`), a key that names
 /// several sessions among them.
 const INVALID_PARAMS: i64 = -32602;
+/// One daemon's key: its socket path with links resolved, so two spellings
+/// of one socket (`$HOME/.acpmux/acpmux.sock`, a resolved home, a link) are
+/// one daemon. A socket that is not there keeps its spelling.
+pub fn same_daemon_key(socket: &str) -> String {
+    std::fs::canonicalize(socket)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| socket.to_owned())
+}
+
+/// acpmux's `data.errorKind` for a request its stop cut (`recovery::kind`).
+pub const DAEMON_RESTARTING: &str = "daemon.restarting";
 
 /// What `_acpmux/info` resolves a key to.
 enum Resolved {
@@ -1089,6 +1195,7 @@ fn info(client: &RpcClient, key: &str) -> Result<Resolved, InfoError> {
         Err(RpcError::Remote {
             code: Some(INVALID_PARAMS),
             message,
+            ..
         }) if message.contains(" sessions; use the id") => Ok(Resolved::Several),
         Err(e @ RpcError::Remote { .. }) => Err(InfoError::Refused(format!("info: {e}"))),
         Err(e) => Err(InfoError::Unanswered(format!("info: {e}"))),
@@ -1287,6 +1394,14 @@ pub fn new_session_watching(
     keep_waiting: &mut dyn FnMut(Duration) -> bool,
 ) -> Result<String, String> {
     let mut meta = session_meta(spec, preset);
+    // A Cloud machine's Chief: its own Claude sessions sign in with the host's credential, as a
+    // Cloud chat's launch does (turn_credential.rs). Only here, at the send: `session_meta` has
+    // other readers.
+    if let Some(credentials) =
+        crate::turn_credential::meta_for(spec, crate::turn_credential::current())
+    {
+        meta["credentials"] = credentials;
+    }
     let deadline = if waits_on_harness(spec) {
         START_WAIT_CEILING
     } else {
@@ -1391,6 +1506,15 @@ impl Acpmux {
             .spawn(move || {
                 let done = match answer.recv() {
                     Ok(Ok(value)) => TurnSignal::Done(Ok(value)),
+                    // The daemon's stop answers a prompt still running as
+                    // restarting (acpmux `shutdown_drain.rs`, #50947): the
+                    // turn is the session's and the next daemon continues
+                    // it, so this is the link's end, never the turn's answer.
+                    // As a failure it ended subagents acpmux went on running
+                    // (a1381-a1383, 2026-12-01 18:30).
+                    Ok(Err(RpcError::Remote {
+                        kind: Some(kind), ..
+                    })) if kind == DAEMON_RESTARTING => TurnSignal::Lost,
                     Ok(Err(RpcError::Remote { message, .. })) => TurnSignal::Done(Err(message)),
                     Ok(Err(RpcError::Closed | RpcError::Timeout(_) | RpcError::Stopped))
                     | Err(_) => TurnSignal::Lost,
@@ -1454,6 +1578,56 @@ impl AgentPort for Acpmux {
         events(&*self.client()?, session, after)
     }
 
+    fn daemon(&self) -> Option<String> {
+        Some(same_daemon_key(&self.socket.display().to_string()))
+    }
+
+    fn session_on(&self, daemon: &str, id: &str) -> Result<Option<SessionSummary>, String> {
+        let socket = std::path::Path::new(daemon);
+        if !crate::acpmux_daemon::reachable(socket) {
+            return Ok(None);
+        }
+        let client = crate::acpmux_peer::connect(socket, |_| {})
+            .map_err(|e| format!("connect {daemon}: {e}"))?;
+        let read = client
+            .request(
+                "initialize",
+                json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
+            )
+            .map_err(|e| format!("initialize: {e}"))
+            .and_then(|_| match info(&client, id) {
+                Ok(Resolved::One(s)) => Ok(Some(*s)),
+                Ok(Resolved::None) => Ok(None),
+                Ok(Resolved::Several) => Err(format!("info: several sessions match {id}")),
+                Err(InfoError::Refused(e) | InfoError::Unanswered(e)) => Err(e),
+            });
+        client.close();
+        read
+    }
+
+    fn events_on(
+        &self,
+        daemon: &str,
+        session: &str,
+        after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        let socket = std::path::Path::new(daemon);
+        if !crate::acpmux_daemon::reachable(socket) {
+            return Err(format!("acpmux {daemon} does not answer"));
+        }
+        let client = crate::acpmux_peer::connect(socket, |_| {})
+            .map_err(|e| format!("connect {daemon}: {e}"))?;
+        let read = client
+            .request(
+                "initialize",
+                json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
+            )
+            .map_err(|e| format!("initialize: {e}"))
+            .and_then(|_| events(&client, session, after));
+        client.close();
+        read
+    }
+
     fn end_session(&self, session: &str) -> Result<(), String> {
         self.turns
             .lock()
@@ -1469,6 +1643,13 @@ impl AgentPort for Acpmux {
         find_named(&*self.client()?, name)
     }
 
+    fn session_names(&self) -> Result<Vec<String>, String> {
+        Ok(sessions(&*self.client()?)?
+            .into_iter()
+            .map(|s| s.name)
+            .collect())
+    }
+
     fn session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
         session_info(&*self.client()?, id)
     }
@@ -1478,6 +1659,30 @@ impl AgentPort for Acpmux {
             .request("session/cancel", json!({"sessionId": session}))
             .map(|_| ())
             .map_err(|e| format!("cancel: {e}"))
+    }
+
+    fn background_work(&self, session: &str) -> Result<bool, String> {
+        self.client()?
+            .request_within(
+                "_acpmux/process/background",
+                json!({"sessionId": session}),
+                WITHDRAW_WAIT,
+            )
+            .map(|v| v.get("backgrounded").and_then(Value::as_bool) == Some(true))
+            .map_err(|e| format!("background work: {e}"))
+    }
+
+    fn withdraw_steer(&self, session: &str, prompt_id: &str) -> Result<bool, String> {
+        // Bounded: the person's message is back in the Chief's queue already,
+        // and a drop that answers later is safe (the session is then not kept).
+        self.client()?
+            .request_within(
+                "_acpmux/queue_edit",
+                json!({"sessionId": session, "promptId": prompt_id, "op": "withdraw"}),
+                WITHDRAW_WAIT,
+            )
+            .map(|v| v.get("ok").and_then(Value::as_bool) == Some(true))
+            .map_err(|e| format!("withdraw steer: {e}"))
     }
 
     fn kill_processes(&self, session: &str) -> Result<usize, String> {

@@ -28,8 +28,8 @@ while IFS=$'\t' read -r run_id head; do
     echo "::notice title=Recovery refused::run $run_id: $verdict"
     echo "- refused run $run_id: $verdict" >> "$GITHUB_STEP_SUMMARY"
   fi
-done < <(python3 -I -c 'import json, sys; [print("%s\t%s" % (c["run_id"], c["head_sha"])) for c in json.load(sys.stdin)]' <<<"$candidates")
-candidates="$(KEEP="$keep" python3 -I -c 'import json, os, sys; keep = set(os.environ.get("KEEP", "").split()); print(json.dumps([c for c in json.load(sys.stdin) if str(c["run_id"]) in keep]))' <<<"$candidates")"
+done < <(python3 -I -c 'import json, sys; [print("%s\t%s" % (c["run_id"], c["head_sha"])) for c in json.load(sys.stdin)]' < <(printf '%s\n' "$candidates"))
+candidates="$(KEEP="$keep" python3 -I -c 'import json, os, sys; keep = set(os.environ.get("KEEP", "").split()); print(json.dumps([c for c in json.load(sys.stdin) if str(c["run_id"]) in keep]))' < <(printf '%s\n' "$candidates"))"
 echo "candidates=$candidates" >> "$GITHUB_OUTPUT"
 if [ "$candidates" = "[]" ]; then
   echo "found=false" >> "$GITHUB_OUTPUT"

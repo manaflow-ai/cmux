@@ -1,5 +1,5 @@
 import type { Env } from "./env.ts"
-import type { UserState } from "./domains/user.ts"
+import { krlNoticeStale, krlNoticeTeams, type UserState } from "./domains/user.ts"
 
 /** Backoff after a failed KRL notice (in memory: a restart retries at once). */
 export interface KrlRetry {
@@ -11,7 +11,7 @@ const KRL_FANOUT = 32
 
 /** When the KRL notices are next due: now while any is pending, after the backoff. */
 export const krlDueAt = (state: UserState | undefined, retry: KrlRetry, now: number): number | null =>
-  Object.keys(state?.ssh_revoke_pending ?? {}).length > 0 ? Math.max(now, retry.at ?? 0) : null
+  Object.entries(state?.ssh_revoke_pending ?? {}).some(([install, n]) => !krlNoticeStale(state!, install, n, now)) ? Math.max(now, retry.at ?? 0) : null
 
 /**
  * Delivers pending KRL notices for revoked installs to each team's TeamDO, in parallel, and records
@@ -21,7 +21,12 @@ export const krlDueAt = (state: UserState | undefined, retry: KrlRetry, now: num
  * holds back the others.
  */
 export const deliverKrlNotices = async (env: Env, state: UserState | undefined, retry: KrlRetry, now: number, done: (install: string, at: number, teams: ReadonlyArray<string>) => void): Promise<void> => {
-  const pending = Object.entries(state?.ssh_revoke_pending ?? {})
+  // A notice past its TTL can revoke nothing (KRL_NOTICE_TTL_MS): no team is asked, the next commit drops it.
+  // A server notice past its TTL asks only its host's team (krlNoticeTeams).
+  const pending = Object.entries(state?.ssh_revoke_pending ?? {}).flatMap(([install, n]) => {
+    const teams = krlNoticeTeams(state!, install, n, now)
+    return teams.length === 0 ? [] : [[install, teams === n.teams ? n : { ...n, teams }] as const]
+  })
   if (pending.length === 0 || (retry.at !== null && now < retry.at)) return
   let failed = false
   for (const [install, n] of pending) {

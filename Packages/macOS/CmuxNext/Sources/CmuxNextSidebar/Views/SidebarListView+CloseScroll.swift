@@ -47,12 +47,19 @@ extension SidebarListViewComponents {
         let anchored = change.anchored(offset: offset)
         let delta = anchored - offset
         // Where the reveal ends, decided before anything moves (`settle` reads the layouts and this offset only).
-        let target = change.settle(offset: offset, anchored: anchored, focused: previousActive, newFocus: active,
+        var target = change.settle(offset: offset, anchored: anchored, focused: previousActive, newFocus: active,
                                    padding: SidebarLayout.revealPadding, userMoved: userMoved,
                                    extent: selectionReveal(in: layout, height: height))
         // A workspace new to the model (Cmd-N). A known one the selection lists again (a collapsed group's member, a
         // Done row out of its fold, Cmd-1…9) is a move like any other: it opens in its gap while the list scrolls.
         let toNewRow = active.map { displayed.row(for: $0) == nil && layout.row(for: $0) != nil && isNewToModel($0) } ?? false
+        // A user action (e.g. unpinning a workspace to the top of the unpinned list) while the list is already at its
+        // top: keep offset at 0 so the newly entered top workspace shows at the top instead of being anchored above the
+        // fold.
+        let enteredTop = offset <= 0.25 && model.followsUserIntent
+            && layout.rows.first(where: { if case .workspace = $0.key { true } else { false } })
+                .map { displayed.row(for: $0.key) == nil } == true
+        if enteredTop, abs(target - anchored) <= 0.25 { target = offset }
         // Cmd-N (Lawrence 2026-10-28, sidebar-burst-motion.md): a new row the reveal shows where the list already is
         // (the list at its top, the row inserted there) needs no scroll at all. The anchor shift would move the rows
         // and the offset down together and the reveal would jump back in one frame, so the rows below would stand in
@@ -60,7 +67,7 @@ extension SidebarListViewComponents {
         // at the offset instead, the rows below make room by the new row motion while the row opens above them. A
         // reveal that does scroll to a new row (the list scrolled away) jumps there, and the row is in its slot,
         // whole, in that frame (``apply(_:animated:newRowsInPlace:)``).
-        let keepsOffset = toNewRow && abs(target - offset) <= 0.25
+        let keepsOffset = (toNewRow || enteredTop) && abs(target - offset) <= 0.25
         if abs(delta) > 0.25, !keepsOffset {
             RowMotion.shift(self, by: delta) // closing rows too; nothing draws until the offset moves with them
             Motion.withoutAnimation {
@@ -101,8 +108,9 @@ extension SidebarListViewComponents {
     /// row only when the workspace is new; any other row as before.
     private func isNewToModel(_ key: SidebarRowKey) -> Bool {
         guard case let .workspace(id) = key else { return true }
-        // A spliced row is the one row its set added to the model, which listed its workspace nowhere (`spliceInsertion`).
-        if key == splicedRow { return true }
+        // A spliced row is a row its set added to the model, which listed its workspace nowhere (`spliceInsertion`,
+        // `spliceEdits`).
+        if splice?.inserted.contains(key) == true { return true }
         return !appliedSections.contains { $0.workspaces.contains { $0.id == id } }
     }
 

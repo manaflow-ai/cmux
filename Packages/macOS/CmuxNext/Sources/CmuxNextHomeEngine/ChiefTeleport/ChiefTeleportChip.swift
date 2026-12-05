@@ -2,8 +2,9 @@ public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
 
-/// Where the Chief runs, as a small chip (the Home header beside the Chief's name, the Chief card's
-/// Runs On row): This Mac, cmux Cloud or the host's name, or the running move's step. A click
+/// Where the Chief runs, as a small chip (the Chief Teleport playground; the Chief card has no Runs On row since
+/// 2026-11-23, and moves run from the command palette's `chief.moveTo` and `chief.moveRollback`): This
+/// Mac, cmux Cloud or the host's name, or the running move's step. A click
 /// opens the Teleport menu (``ChiefTeleportMenuBuilder``), whose picks run the app's `chief.moveTo`
 /// and `chief.moveRollback` through ``ChiefTeleportModel``.
 ///
@@ -13,10 +14,7 @@ import CmuxNextDesign
 @MainActor
 public final class ChiefTeleportChip: NSView {
     /// How it draws (``ChiefTeleportChipStyle/plain`` ships).
-    public var style: ChiefTeleportChipStyle { didSet { if style != oldValue { show() } } }
-    /// A Chief on another host reads "Chief is on <host>" (Home's header on this Mac's conversation,
-    /// which cannot open the Chief there); off, the host's name alone (the Chief card).
-    public var saysAway = false { didSet { if saysAway != oldValue { show() } } }
+    public var style: ChiefTeleportChipStyle { didSet { if style != oldValue { applyShape(); show() } } }
     private let model: ChiefTeleportModel
     private let glyph = ThemedImageView()
     private let label = ThemedLabel(labelWithString: "")
@@ -24,14 +22,18 @@ public final class ChiefTeleportChip: NSView {
     private let dot = NSView()
     private lazy var menuBuilder = ChiefTeleportMenuBuilder(model: model)
     private var watch: Task<Void, Never>?
-    /// What the chip shows now, decided in ``show()``.
-    private var tone = Tone.here
-
-    private enum Tone { case here, away, running, failed }
+    /// What the chip shows now: cmux-home-rules `dock.teleport_chip`, read in ``show()``.
+    private var chip = ChiefTeleportChipLook.idle
 
     static let height: CGFloat = 20
     private static let dotSize: CGFloat = 6
     private static let gap: CGFloat = 4
+    /// The label's own side padding (its frame is wider than its ink by this on each side).
+    static let labelInset: CGFloat = 2
+    /// docs/cmux-next/ui-guidelines.md: a chevron starts at least this far (LayoutGrid.gap) from the last ink of the text it follows.
+    static let textToChevron: CGFloat = LayoutGrid.gap
+    /// The gap placed after the label's frame so the ink-to-chevron distance is `textToChevron`.
+    static var afterLabel: CGFloat { max(gap, textToChevron - labelInset) }
 
     /// - Parameters:
     ///   - model: The app's teleport state (or a playground's).
@@ -41,18 +43,15 @@ public final class ChiefTeleportChip: NSView {
         self.style = style
         super.init(frame: NSRect(x: 0, y: 0, width: 80, height: Self.height))
         wantsLayer = true
-        layer?.cornerRadius = Self.height / 2
-        label.font = Typography.caption
+        applyShape()
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         dot.wantsLayer = true
         dot.layer?.cornerRadius = Self.dotSize / 2
-        chevron.image = Self.symbol("chevron.down", scale: .small)
         for view in [glyph, label, chevron, dot] { addSubview(view) }
         setAccessibilityElement(true)
         setAccessibilityRole(.popUpButton)
         setAccessibilityIdentifier("cmux.home.chief.teleport")
-        setAccessibilityHelp(ChiefTeleportStrings.help)
         show()
         startWatching()
     }
@@ -78,7 +77,8 @@ public final class ChiefTeleportChip: NSView {
         // task-owner: this view (cancelled when it leaves its window; it ends at the first change after
         // the view is released); event-driven (Observation).
         watch = Task { [weak self, model] in
-            for await _ in ObservationStream({ ChiefTeleportChipShown(location: model.location, phase: model.shownPhase, fork: model.marks.fork?.name) }) {
+            for await _ in ObservationStream({ ChiefTeleportChipShown(location: model.location, phase: model.shownPhase, fork: model.marks.fork?.name,
+                                                                      language: DesignSettings.shared.appLanguage, thisMac: ChiefTeleportStrings.thisMac) }) {
                 self?.show()
             }
         }
@@ -86,66 +86,55 @@ public final class ChiefTeleportChip: NSView {
 
     // MARK: Drawing
 
-    /// Reads the model and draws the chip for it.
+    /// Reads the model and draws the chip for it: the rules decide the tone, words, glyph and parts.
     func show() {
         let phase = model.shownPhase
-        let place = Self.placeTitle(model.location, current: model.menu().currentTitle)
-        let text: String
-        let symbol: String
-        switch phase {
-        case .checking, .moving, .verifying, .rollingBack:
-            tone = .running
-            text = ChiefTeleportMenuBuilder.statusLine(phase) ?? place
-            symbol = phase == .rollingBack ? "arrow.uturn.backward" : "arrow.triangle.2.circlepath"
-        case .failed:
-            tone = .failed
-            text = ChiefTeleportMenuBuilder.statusLine(phase) ?? place
-            symbol = "exclamationmark.triangle"
-        case .idle, .done, .rolledBack:
-            tone = model.location == .thisMac ? .here : .away
-            if saysAway, case .host = model.location {
-                text = ChiefTeleportStrings.awayOn(place)
-            } else if model.location == .thisMac, model.marks.fork != nil {
-                text = ChiefTeleportStrings.withFork(place)
-            } else {
-                text = place
-            }
-            symbol = Self.placeSymbol(model.location)
+        let current = model.menu().currentTitle
+        let status = ChiefTeleportMenuBuilder.statusLine(phase)
+        chip = Self.look(phase: phase, location: model.location, style: style, current: current != nil, status: status != nil, fork: model.marks.fork != nil) ?? chip
+        let place = Self.placeTitle(model.location, current: current)
+        let text = switch chip.text {
+        case .status: status ?? place
+        case .place: place
+        case .withFork: ChiefTeleportStrings.withFork(place)
         }
         label.stringValue = text
-        label.ink = switch tone {
-        case .failed: .danger
-        case .here: .secondary
-        case .away: style == .plain ? .secondary : .primary
-        case .running: .primary
-        }
-        glyph.image = Self.symbol(symbol, scale: .medium)
-        glyph.ink = label.ink
-        chevron.ink = .tertiary
-        glyph.isHidden = !style.showsGlyph
-        label.isHidden = !style.showsText
-        chevron.isHidden = !style.showsChevron
-        dot.isHidden = style != .dot
+        label.ink = chip.labelInk.theme
+        glyph.image = Self.symbol(chip.symbol, scale: .medium)
+        glyph.ink = chip.glyphInk.theme
+        chevron.ink = chip.chevronInk.theme  // a field's arrows read like the pop-ups beside it
+        glyph.isHidden = !chip.showsGlyph
+        label.isHidden = !chip.showsText
+        chevron.isHidden = !chip.showsChevron
+        dot.isHidden = !chip.showsDot
         setAccessibilityLabel(ChiefTeleportStrings.label(text))
-        themedToolTip = style.showsText ? ChiefTeleportStrings.help : text
+        // With its words shown it needs no tooltip (a1315's cut 2); a glyph alone is named by it.
+        themedToolTip = chip.tooltip ? text : nil
+        setAccessibilityHelp(ChiefTeleportStrings.help)
         invalidateIntrinsicContentSize()
         needsLayout = true
         needsDisplay = true
         superview?.needsLayout = true
     }
 
+    /// cmux-home-rules `dock.teleport_chip` for this state (nil when the rules fail: the chip keeps what it drew).
+    static func look(phase: ChiefTeleportPhase, location: ChiefLocation, style: ChiefTeleportChipStyle,
+                     current: Bool, status: Bool, fork: Bool) -> ChiefTeleportChipLook? {
+        struct Request: Encodable {
+            let phase: String, location: String, style: String
+            let hasCurrentTitle: Bool, hasStatusLine: Bool, hasFork: Bool
+        }
+        let request = Request(phase: phase.wire, location: location.wire, style: style.wire,
+                              hasCurrentTitle: current, hasStatusLine: status, hasFork: fork)
+        return dockRule("dock.teleport_chip", request, fallback: ChiefTeleportChipLook?.none)
+    }
+
     override public func updateLayer() {
         performWithTheme {
-            let filled = style == .capsule || (style == .awayBadge && tone != .here)
-            layer?.backgroundColor = filled ? (style == .awayBadge ? Palette.selectionFill : Palette.hoverFill).cgColor : nil
-            layer?.borderWidth = style == .outline ? 1 : 0
+            layer?.backgroundColor = chip.fill.map { $0 == .selection ? Palette.selectionFill : Palette.hoverFill }?.cgColor
+            layer?.borderWidth = CGFloat(chip.borderWidth)
             layer?.borderColor = Palette.separator.cgColor
-            let dotColor: NSColor = switch tone {
-            case .here: Palette.textTertiary
-            case .away, .running: Palette.textPrimary
-            case .failed: Palette.danger
-            }
-            dot.layer?.backgroundColor = dotColor.cgColor
+            dot.layer?.backgroundColor = chip.dotInk.color.cgColor
         }
     }
 
@@ -154,17 +143,27 @@ public final class ChiefTeleportChip: NSView {
         needsDisplay = true
     }
 
-    private var padding: CGFloat { style == .plain || style == .iconOnly || style == .dot ? 2 : 8 }
+    private var padding: CGFloat { CGFloat(chip.padding) }
+    private var chipHeight: CGFloat { chip.fieldShape ? Metrics.controlHeight : Self.height }
+
+    /// Height, corners, text and chevron for the style: a field is as tall as the pickers beside it.
+    private func applyShape() {
+        let field = style == .field
+        layer?.cornerRadius = field ? Metrics.controlCornerRadius : Self.height / 2
+        label.font = field ? Typography.body : Typography.caption
+        chevron.image = field ? Self.symbol("chevron.up.chevron.down", scale: .medium) : Self.symbol("chevron.down", scale: .small)
+    }
 
     override public var intrinsicContentSize: NSSize {
         var width = padding * 2
         var parts: [CGFloat] = []
-        if style == .dot { parts.append(Self.dotSize) }
-        if style.showsGlyph { parts.append(glyph.image?.size.width ?? 0) }
-        if style.showsText { parts.append(ceil(label.naturalSize.width)) }
-        if style.showsChevron { parts.append(chevron.image?.size.width ?? 0) }
+        if chip.showsDot { parts.append(Self.dotSize) }
+        if chip.showsGlyph { parts.append(glyph.image?.size.width ?? 0) }
+        if chip.showsText { parts.append(ceil(label.naturalSize.width)) }
+        if chip.showsChevron { parts.append(chevron.image?.size.width ?? 0) }
         width += parts.reduce(0, +) + Self.gap * CGFloat(max(parts.count - 1, 0))
-        return NSSize(width: ceil(width), height: Self.height)
+        if chip.showsText, chip.showsChevron { width += Self.afterLabel - Self.gap }
+        return NSSize(width: ceil(width), height: chipHeight)
     }
 
     override public func layout() {
@@ -173,16 +172,19 @@ public final class ChiefTeleportChip: NSView {
         let midY = bounds.midY
         func place(_ view: NSView, width: CGFloat, height: CGFloat) {
             view.frame = NSRect(x: x, y: (midY - height / 2).rounded(), width: width, height: height)
-            x += width + Self.gap
+            x += width + (view === label && chip.showsChevron ? Self.afterLabel : Self.gap)
         }
-        if style == .dot { place(dot, width: Self.dotSize, height: Self.dotSize) }
-        if style.showsGlyph, let size = glyph.image?.size { place(glyph, width: size.width, height: size.height) }
-        if style.showsText {
+        if chip.showsDot { place(dot, width: Self.dotSize, height: Self.dotSize) }
+        if chip.showsGlyph, let size = glyph.image?.size { place(glyph, width: size.width, height: size.height) }
+        if chip.showsText {
             let size = label.naturalSize  // the frame the text needs, its 2 pt side padding included
-            let chevronWidth = style.showsChevron ? (chevron.image?.size.width ?? 0) + Self.gap : 0
+            let chevronWidth = chip.showsChevron ? (chevron.image?.size.width ?? 0) + Self.afterLabel : 0
             place(label, width: max(0, min(ceil(size.width), bounds.width - x - padding - chevronWidth)), height: ceil(size.height))
         }
-        if style.showsChevron, let size = chevron.image?.size { place(chevron, width: size.width, height: size.height) }
+        if chip.showsChevron, let size = chevron.image?.size {
+            if chip.fieldShape { x = bounds.width - padding - size.width }
+            place(chevron, width: size.width, height: size.height)
+        }
     }
 
     // MARK: Menu
@@ -219,14 +221,6 @@ public final class ChiefTeleportChip: NSView {
         }
     }
 
-    static func placeSymbol(_ location: ChiefLocation) -> String {
-        switch location {
-        case .thisMac: "laptopcomputer"
-        case .cloud: "cloud"
-        case .host: "macmini"
-        }
-    }
-
     private static func symbol(_ name: String, scale: NSImage.SymbolScale) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: TypeScale.caption, weight: TypeScale.regular, scale: scale))
@@ -238,4 +232,96 @@ private nonisolated struct ChiefTeleportChipShown: Equatable {
     var location: ChiefLocation
     var phase: ChiefTeleportPhase
     var fork: String?
+    /// `app.language` and the chip's words in it: the chip draws again in a new language, live (the
+    /// words register the strings bundle's language with Observation; the setting, a change before
+    /// the launch warm-up adopted the bundle).
+    var language: String?
+    var thisMac: String
+}
+
+/// cmux-home-rules `dock.teleport_chip`'s answer: what the chip shows for a state (the words stay in the String Catalogs).
+nonisolated struct ChiefTeleportChipLook: Decodable, Equatable {
+    enum Text: String, Decodable { case status, place, withFork }
+    enum Ink: String, Decodable {
+        case primary, secondary, tertiary, danger
+        var theme: ThemeInk {
+            switch self {
+            case .primary: .primary
+            case .secondary: .secondary
+            case .tertiary: .tertiary
+            case .danger: .danger
+            }
+        }
+        /// theme-scoped, for a layer fill (ThemeInk's own colour is internal to CmuxNextDesign)
+        @MainActor var color: NSColor {
+            switch self {
+            case .primary: Palette.textPrimary
+            case .secondary: Palette.textSecondary
+            case .tertiary: Palette.textTertiary
+            case .danger: Palette.danger
+            }
+        }
+    }
+    enum Fill: String, Decodable { case selection, hover }
+
+    var text: Text
+    var symbol: String
+    var labelInk: Ink
+    var glyphInk: Ink
+    var chevronInk: Ink
+    var showsGlyph: Bool
+    var showsText: Bool
+    var showsChevron: Bool
+    var showsDot: Bool
+    var tooltip: Bool
+    var fill: Fill?
+    var borderWidth: Int
+    var dotInk: Ink
+    var padding: Int
+    var fieldShape: Bool
+
+    /// Before the first answer: nothing drawn yet (``ChiefTeleportChip/show()`` reads the rules in init).
+    static let idle = ChiefTeleportChipLook(text: .place, symbol: "laptopcomputer", labelInk: .secondary, glyphInk: .secondary,
+                                            chevronInk: .tertiary, showsGlyph: true, showsText: true, showsChevron: true,
+                                            showsDot: false, tooltip: false, fill: nil, borderWidth: 0, dotInk: .tertiary,
+                                            padding: 2, fieldShape: false)
+}
+
+private extension ChiefTeleportPhase {
+    var wire: String {
+        switch self {
+        case .idle: "idle"
+        case .checking: "checking"
+        case .moving: "moving"
+        case .verifying: "verifying"
+        case .done: "done"
+        case .failed: "failed"
+        case .rollingBack: "rollingBack"
+        case .rolledBack: "rolledBack"
+        }
+    }
+}
+
+private extension ChiefLocation {
+    var wire: String {
+        switch self {
+        case .thisMac: "thisMac"
+        case .cloud: "cloud"
+        case .host: "host"
+        }
+    }
+}
+
+private extension ChiefTeleportChipStyle {
+    var wire: String {
+        switch self {
+        case .plain: "plain"
+        case .capsule: "capsule"
+        case .outline: "outline"
+        case .dot: "dot"
+        case .iconOnly: "iconOnly"
+        case .awayBadge: "awayBadge"
+        case .field: "field"
+        }
+    }
 }

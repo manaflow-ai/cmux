@@ -1,3 +1,4 @@
+import CmuxMobileModel
 import Testing
 @testable import CmuxMobileChief
 
@@ -28,13 +29,23 @@ import Testing
         #expect(!empty.canRetry)
     }
 
+    /// I37: Home's offline Mac says what Workspaces says (one ``MacOfflineCopy``).
+    @Test func anOfflineMacSaysWhatWorkspacesSays() throws {
+        let empty = try #require(HomeConnectionStatus.make(linkDown: true, macOnline: false, failed: false, retrying: false, macName: "Studio")?.empty)
+        let copy = MacOfflineCopy(macName: "Studio", shows: .conversations)
+        #expect(empty.title == copy.title)
+        #expect(empty.message == copy.message)
+        #expect(empty.symbol == MacOfflineCopy.symbol)
+        #expect(!empty.canRetry)
+    }
+
     @Test func aFailedReadSaysItInWorkspacesWords() throws {
         let status = try #require(HomeConnectionStatus.make(linkDown: false, macOnline: true, failed: true, retrying: false, macName: "Studio"))
         #expect(status.kind == .failed)
         #expect(status.detail == "Couldn't refresh · last known")
         let empty = try #require(status.empty)
         #expect(empty.title == "Couldn't load conversations")
-        #expect(empty.message == "Studio didn't answer. It tries again on its own.")
+        #expect(empty.message == "Can't reach Studio right now. It reconnects on its own.")
     }
 
     @Test func anUnnamedMacStartsASentenceCapitalized() throws {

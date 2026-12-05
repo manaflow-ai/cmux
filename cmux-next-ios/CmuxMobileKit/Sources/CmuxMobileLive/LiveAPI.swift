@@ -1,3 +1,5 @@
+import CMUXAuthCore
+import CmuxEgress
 import Foundation
 import struct CmuxMobileModel.ServiceFailureMessage
 import struct CmuxMobileModel.TeamAppearance
@@ -9,10 +11,16 @@ public struct LiveAPI: Sendable {
     /// A Stack access token; `true` forces a refresh after a 401.
     let accessToken: @Sendable (_ forceRefresh: Bool) async throws -> String
     let session: URLSession
+    /// A dev build's cloud data space (`X-Cmux-Build-Space`), on every request and the signaling
+    /// upgrade; `.nightly` (nightly, TestFlight, App Store, Demo) sends no header, and a misconfigured
+    /// dev build's requests throw ``CMUXBuildSpaceError``.
+    public let buildSpace: CMUXBuildSpaceState
 
-    public init(baseURL: URL, session: URLSession = .shared, accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String) {
+    public init(baseURL: URL, session: URLSession = CmuxEgress.shared(site: "CmuxMobileLive.LiveAPI"), buildSpace: CMUXBuildSpaceState = .nightly,
+                accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String) {
         self.baseURL = baseURL
         self.session = session
+        self.buildSpace = buildSpace
         self.accessToken = accessToken
     }
 
@@ -27,7 +35,7 @@ public struct LiveAPI: Sendable {
         public var teamId: String?
         /// A `presence` frame for a Mac its owner deleted (0.7.0): drop it.
         public var removed: Bool?
-        /// The computer the Mac runs on (added 2026-10-21): one per computer, shared by its cmux builds.
+        /// The computer the Mac runs on (added 2026-10-21): shared by its cmux builds of one account; lists do not group by it.
         public var machineId: String?
 
         public init(deviceId: String, name: String, online: Bool, lastSeenAt: String? = nil, ownerUserId: String? = nil, teamId: String? = nil, removed: Bool? = nil,
@@ -252,7 +260,7 @@ public struct LiveAPI: Sendable {
     func pinningToken() async throws -> LiveAPI {
         let token = try await accessToken(false)
         let provider = accessToken
-        return LiveAPI(baseURL: baseURL, session: session, accessToken: { forceRefresh in
+        return LiveAPI(baseURL: baseURL, session: session, buildSpace: buildSpace, accessToken: { forceRefresh in
             if forceRefresh { return try await provider(true) }
             return token
         })
@@ -302,10 +310,12 @@ public struct LiveAPI: Sendable {
         var request = URLRequest(url: components.url!)
         request.setValue("Bearer \(try await accessToken(false))", forHTTPHeaderField: "Authorization")
         request.setValue("cmux-mobile.v1", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        try buildSpace.apply(to: &request)
         return request
     }
 
-    func call(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> Data {
+    /// The request ``call(_:_:body:)`` sends, before its bearer.
+    func makeRequest(_ method: String, _ path: String, body: [String: Any]? = nil) throws -> URLRequest {
         var request = URLRequest(url: baseURL.appending(path: path))
         request.httpMethod = method
         request.timeoutInterval = 15
@@ -313,6 +323,12 @@ public struct LiveAPI: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
+        try buildSpace.apply(to: &request)
+        return request
+    }
+
+    func call(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> Data {
+        var request = try makeRequest(method, path, body: body)
         // A rejected token (expired while the app slept) is refreshed once.
         for forceRefresh in [false, true] {
             request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")
@@ -398,11 +414,11 @@ extension LiveAPI {
             case (429, _):
                 text = "Too many requests. Wait a moment and try again."
             case (500..., _), (0, _):
-                text = "The Cloud service couldn't remove it. Try again in a moment."
+                text = "The cmux service couldn't remove it. Try again in a moment."
             default:
                 text = UserFacingError.isProse(failure.message)
-                    ? "The Cloud service refused: \(failure.message)"
-                    : "The Cloud service couldn't remove it. Try again in a moment."
+                    ? "The cmux service refused: \(failure.message)"
+                    : "The cmux service couldn't remove it. Try again in a moment."
             }
             return ServiceFailureMessage(text: text, requestID: failure.requestID)
         }
@@ -411,9 +427,9 @@ extension LiveAPI {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
                 return ServiceFailureMessage(text: "You're offline. Connect to the internet and try again.")
             case .timedOut:
-                return ServiceFailureMessage(text: "The Cloud service didn't answer in time. Try again.")
+                return ServiceFailureMessage(text: "Can't reach the cmux service right now. Try again in a moment.")
             default:
-                return ServiceFailureMessage(text: "Couldn't reach the Cloud service. Try again in a moment.")
+                return ServiceFailureMessage(text: "Couldn't reach the cmux service. Try again in a moment.")
             }
         }
         return ServiceFailureMessage(text: UserFacingError.message(error, fallback: "Couldn't remove it. Try again."))
@@ -427,14 +443,14 @@ extension LiveAPI.Failure: LocalizedError {
         switch status {
         case 401: return "Your session expired. Sign in again."
         case 429: return "Too many requests. Wait a moment and try again."
-        case 500...: return "The Cloud service isn't available right now. Try again in a moment."
+        case 500...: return "The cmux service isn't available right now. Try again in a moment."
         default: break
         }
         if UserFacingError.isProse(message) { return message.trimmingCharacters(in: .whitespacesAndNewlines) }
         switch status {
         case 403: return "You don't have access to that."
         case 404: return "That isn't available anymore."
-        default: return "The Cloud service couldn't do that. Try again in a moment."
+        default: return "The cmux service couldn't do that. Try again in a moment."
         }
     }
 }

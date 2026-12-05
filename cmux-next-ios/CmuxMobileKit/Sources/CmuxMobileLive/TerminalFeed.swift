@@ -1,4 +1,5 @@
 import CmuxAgentQuestion
+import CmuxMobileAgentChat
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -46,6 +47,14 @@ public final class TerminalFeed {
         /// The push that names this question (`q-` and a hash of what it asks,
         /// cmux-mobile-host `question_event_id`): a notification answers only its own question.
         public var questionEventID: String?
+        /// What the row's agent said (its answer, error, approval command or plan; the
+        /// question's text), while the Mac's daemon keeps it in memory: a Feed that reads the
+        /// ledger after the live event (the phone connected later) still shows it.
+        public var texts: Texts?
+        /// The approval a terminal agent still waits on (a Claude Code permission prompt; the
+        /// daemon's `approval`, memory only, while the agent is blocked on it): the card answers
+        /// it with Allow once / Deny, typed on its approval screen (`TerminalApprovalKeys`).
+        public var approval: TerminalApproval?
 
         public init?(json: [String: Any]) {
             guard let id = json["id"] as? String, !id.isEmpty else { return nil }
@@ -63,6 +72,11 @@ public final class TerminalFeed {
                 surface.flatMap { AgentQuestion(terminalQuestion: question, ledgerID: id, surface: $0) }
             }
             questionEventID = raw.flatMap(Self.eventID(question:))
+            func text(_ key: String) -> String? { (json[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+            let message = text("message") ?? text("detail")
+            let prompt = text("prompt")
+            texts = message == nil && prompt == nil ? nil : Texts(prompt: prompt, message: message)
+            approval = (json["approval"] as? [String: Any]).flatMap(TerminalApproval.init(json:))
         }
 
         /// cmux-mobile-host `question_event_id`: `q-` and the 64-bit FNV-1a, in hex, of the
@@ -220,14 +234,18 @@ public final class TerminalFeed {
         }
         let changed = changedWorkspaceIDs == nil && tree.notificationMarkers != markers
         markers = tree.notificationMarkers
-        apply(changedWorkspaceIDs: changedWorkspaceIDs)
-        // Back at work or no longer waiting: the asks shown on that terminal were answered there.
-        // An ask that arrives later waits again.
-        for entry in entries {
-            guard let surface = entry.surface, resumed.contains(surface) else { continue }
-            let id = Self.itemID(macID: macID, entry: entry.id)
-            if let item = store.item(id: id), item.waitsInTerminal {
-                store.resolveElsewhere(id, text: "Answered in the terminal")
+        // One Feed change for the whole tree, not one per item it touches.
+        store.batch {
+            apply(changedWorkspaceIDs: changedWorkspaceIDs)
+            // Back at work or no longer waiting: the asks shown on that terminal were answered there.
+            // An ask that arrives later waits again.
+            guard !resumed.isEmpty else { return }
+            for entry in entries {
+                guard let surface = entry.surface, resumed.contains(surface) else { continue }
+                let id = Self.itemID(macID: macID, entry: entry.id)
+                if let item = store.item(id: id), item.waitsInTerminal {
+                    store.resolveElsewhere(id, text: "Answered in the terminal")
+                }
             }
         }
         if !hydrated || changed { Task { await refresh() } }
@@ -268,9 +286,11 @@ public final class TerminalFeed {
             guard let request, let connection = self.connection else { return }
             do {
                 let reply = try await request("list-notifications", ["limit": Self.limit], connection)
+                // Parsed off the main thread: up to `limit` rows of JSON on every notification.
+                let ledger = try await Task.detached(priority: .userInitiated) { try Self.entries(ledger: reply) }.value
                 // A newer connection queued its own read (`dirty`): go round again.
                 guard generation == self.generation else { continue }
-                apply(ledger: try WorkspaceSync.check(reply))
+                apply(entries: ledger)
             } catch let error as DaemonReplyError {
                 // An older Mac without the ledger (`notification-ack-v1`): no terminal events.
                 if generation == self.generation { unsupported = true }
@@ -286,19 +306,35 @@ public final class TerminalFeed {
     /// The Mac cleared its notifications (Clear All Notifications): their
     /// terminal events leave the Feed, then the ledger is read again.
     public func cleared() {
-        for entry in entries {
-            let id = Self.itemID(macID: macID, entry: entry.id)
-            if store.item(id: id) != nil { store.remove(id) }
+        store.batch {
+            for entry in entries {
+                let id = Self.itemID(macID: macID, entry: entry.id)
+                if store.item(id: id) != nil { store.remove(id) }
+            }
         }
         entries = []
         Task { await refresh() }
     }
 
     func apply(ledger reply: [String: Any]) {
+        apply(entries: Self.entries(ledger: reply))
+    }
+
+    /// A `list-notifications` reply's rows, oldest first (any thread).
+    nonisolated static func entries(ledger reply: Data) throws -> [Entry] {
+        entries(ledger: try WorkspaceSync.check(reply))
+    }
+
+    nonisolated static func entries(ledger reply: [String: Any]) -> [Entry] {
         let rows = ((reply["data"] as? [String: Any])?["notifications"] as? [[String: Any]]) ?? []
-        entries = rows.compactMap(Entry.init(json:)).sorted { $0.createdAt < $1.createdAt }
+        return rows.compactMap(Entry.init(json:)).sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// Maps a ledger read onto the Feed in one Feed change.
+    func apply(entries ledger: [Entry]) {
+        entries = ledger
         if !hydrated { historyIDs = Set(entries.map(\.id)) }
-        apply()
+        store.batch { apply() }
         // An older Mac's texts are for this ledger read's new rows only, never a later row's
         // (a tree change between the event and this read must not drop them).
         if hydrated { unclaimed = [:] }
@@ -406,9 +442,11 @@ public final class TerminalFeed {
                 unclaimed[surface]?.removeFirst()
                 if texts.updateValue(kept, forKey: entry.id) == nil { textOrder.append(entry.id) }
             }
+            // The live event's texts, else what the ledger read still carries.
+            let rowTexts = texts[entry.id] ?? entry.texts
             var item = Self.item(entry, id: id, harness: harness, workspace: place.workspace, tab: place.tab,
-                                 texts: texts[entry.id])
-            if texts[entry.id] == nil, let known, Self.isRicher(known, than: item) {
+                                 texts: rowTexts)
+            if rowTexts == nil, let known, Self.isRicher(known, than: item) {
                 // Shown with its texts before (this launch, or the archive): a later read of the
                 // thin ledger row keeps them.
                 item.kind = known.kind
@@ -423,6 +461,15 @@ public final class TerminalFeed {
                     if case .question = known.kind, item.kind == .needsInput {
                         store.resolveElsewhere(id, text: "Answered in the terminal")
                         continue
+                    }
+                    // An approval answered here keeps what the person did; one the agent left
+                    // (its card would lose its buttons) was answered in the terminal.
+                    if case .permission = known.kind {
+                        if known.resolution != nil || known.pending != nil { continue }
+                        if case .permission = item.kind {} else {
+                            store.resolveElsewhere(id, text: "Answered in the terminal")
+                            continue
+                        }
                     }
                     item.createdAt = known.createdAt
                     // Unchanged: no merge (each one rewrites and saves the Feed).
@@ -514,14 +561,33 @@ public final class TerminalFeed {
     static func item(_ entry: Entry, id: String, harness: String, workspace: Workspace, tab: WorkspaceTab,
                      texts: Texts? = nil) -> FeedItem {
         let agentName = harness == "terminal" ? "Terminal" : DaemonTree.agentName(harness)
-        var kind: FeedItem.Kind = entry.question.map { .question($0) } ?? kind(entry)
-        var markdown = entry.question?.items.first?.prompt ?? text(entry, agentName: agentName, kind: kind)
-        if entry.question == nil, let message = texts?.message {
+        var kind: FeedItem.Kind = entry.question.map { .question($0) }
+            ?? entry.approval.flatMap { approval in
+                // Only an approval its dialog can be told by gets buttons (`TerminalApprovalKeys.subject`).
+                TerminalApprovalKeys.subject(approval) == nil ? nil
+                    : entry.surface.map { .permission(approval.request(ledgerID: entry.id, surface: $0)) }
+            }
+            ?? kind(entry)
+        var markdown = entry.question?.items.first?.prompt
+            ?? (kind.isPermission ? entry.approval?.markdown : nil)
+            ?? text(entry, agentName: agentName, kind: kind)
+        if entry.question == nil, !kind.isPermission, let message = texts?.message {
             switch kind {
             // The answer itself, as a GUI chat's finished turn shows it.
             case .finished: kind = .response; markdown = message
             // What went wrong, under what failed ("Reported an error: Bash").
             case .failed: markdown += "\n\n" + fenced(message)
+            // What it waits on: an approval's command, a plan to review, or the question it
+            // asked (once answered, the question card is gone), under the headline.
+            // The detail's first paragraph is the tool the headline already names ("Bash"):
+            // it shows once.
+            case .needsInput where !markdown.contains(message):
+                let head = message.components(separatedBy: "\n\n").first ?? ""
+                let detail = !head.isEmpty && markdown.hasSuffix(head)
+                    ? String(message.dropFirst(head.count).drop(while: \.isNewline)) : message
+                if !detail.isEmpty {
+                    markdown = (markdown.hasPrefix("**") ? markdown : "**\(markdown)**") + "\n\n" + detail
+                }
             default: break
             }
         }
@@ -713,12 +779,13 @@ public final class TerminalFeed {
 
 extension FeedItem {
     /// A terminal agent's ask still open on the phone: a needs-input card, or a
-    /// question card nobody answered yet.
+    /// question or approval card nobody answered yet.
     var waitsInTerminal: Bool {
         guard resolution == nil else { return false }
         switch kind {
         case .needsInput: return true
         case .question(let question): return opensTerminal && question.isPending
+        case .permission: return opensTerminal && pending == nil
         default: return false
         }
     }
@@ -757,6 +824,35 @@ extension TerminalFeed {
         try await typeOnQuestionScreen(item, question: question, answer: answer, keys: keys)
     }
 
+    /// Answers a terminal agent's approval (Allow once or Deny) by typing it on its approval
+    /// screen (`TerminalApprovalKeys`), only while that terminal shows this approval.
+    public func respond(_ item: FeedItem, request permission: ACPPermissionRequest, option: ACPPermissionOption) async throws {
+        guard let request, let type, let connection else { throw QuestionRefused(message: FeedStore.notConnectedMessage) }
+        // The Mac's ledger now, read for this answer alone (never this phone's last read, nor a
+        // coalesced read that may not run): the row must still carry this very approval (its
+        // agent still blocked on it), or a newer one may be on screen. A failed read types nothing.
+        let ledger: [String: Any]
+        do {
+            ledger = try WorkspaceSync.check(try await request("list-notifications", ["limit": Self.limit], connection))
+        } catch {
+            log.error("terminal approval \(item.id, privacy: .public): ledger read failed; nothing typed")
+            throw QuestionRefused(message: String(localized: "Couldn't check the approval on the Mac. Nothing was typed."))
+        }
+        let rows = ((ledger["data"] as? [String: Any])?["notifications"] as? [[String: Any]]) ?? []
+        guard let entry = rows.lazy.compactMap(Entry.init(json:)).first(where: { Self.itemID(macID: macID, entry: $0.id) == item.id }),
+              let approval = entry.approval, let surface = entry.surface, permission.id == entry.id,
+              approval.request(ledgerID: entry.id, surface: surface).toolCall.rawInput == permission.toolCall.rawInput else {
+            throw QuestionRefused(message: String(localized: "The agent isn't waiting on this anymore. Nothing was typed."))
+        }
+        let reply = try WorkspaceSync.check(try await request("read-screen", ["surface": surface], connection))
+        let screen = (reply["data"] as? [String: Any])?["text"] as? String ?? ""
+        guard TerminalApprovalKeys.screenShows(screen, approval: approval) else {
+            log.info("terminal approval \(item.id, privacy: .public): the terminal no longer shows it; nothing typed")
+            throw QuestionRefused(message: String(localized: "The terminal isn't showing this approval anymore. Nothing was typed."))
+        }
+        for key in TerminalApprovalKeys.keys(option) { try await type(surface, key, connection) }
+    }
+
     /// Declines it: Escape, on the question's screen only.
     public func decline(_ item: FeedItem, question: AgentQuestion) async throws {
         try await typeOnQuestionScreen(item, question: question, answer: AgentQuestionAnswer(selections: [:]),
@@ -778,5 +874,12 @@ extension TerminalFeed {
             if index > 0 { try await clock.sleep(for: keyPause) }
             try await type(surface, key, connection)
         }
+    }
+}
+
+private extension FeedItem.Kind {
+    var isPermission: Bool {
+        if case .permission = self { return true }
+        return false
     }
 }

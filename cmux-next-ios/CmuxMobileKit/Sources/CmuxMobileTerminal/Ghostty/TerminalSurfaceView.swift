@@ -41,6 +41,10 @@ final class TerminalSurfaceView: UIView {
     /// write delivered while that is clear goes as a reply, never as keys
     /// that were "not sent".
     var isPerformingInput = false
+    /// Input went out that the keyboard did not type itself (the key bar, a paste, the
+    /// composer, a hardware key command): the keyboard's context no longer matches the
+    /// prompt, so its next insert re-announces the document (`insertText`).
+    var keyboardContextStale = true
     /// The person typed, pressed a key or pasted (before the bytes go out).
     var onUserInput: (() -> Void)?
     var onEvent: ((TerminalSurfaceEvent) -> Void)?
@@ -882,12 +886,12 @@ final class TerminalSurfaceView: UIView {
         perform([.paste(text)])
     }
 
-    // MARK: Paste control (Codex QA F14)
+    // MARK: Paste configuration
 
-    /// What the key bar's system paste control may hand this view: text.
-    /// A tap on a `UIPasteControl` is the person's explicit paste, so iOS
-    /// asks nothing ("Allow Paste" appeared for every new clipboard when the
-    /// key read the pasteboard itself).
+    /// What may be pasted or dropped onto this view: text. With a paste
+    /// configuration UIKit hands this view text dropped on it, and text from
+    /// a system paste control, through `paste(itemProviders:)`. The key row's
+    /// Paste key reads the pasteboard itself (`paste(_:)`).
     func configurePasteControlTarget() {
         pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.plainText.identifier, UTType.utf8PlainText.identifier])
     }

@@ -1,4 +1,4 @@
-import { prepare } from "@chenglou/pretext";
+import { clearCache as clearTextCaches, prepare } from "@chenglou/pretext";
 
 /// The canvas the text layout library measures words on, made fresh every MEASURES_PER_CANVAS
 /// measures and whenever the library's caches start over.
@@ -20,8 +20,12 @@ import { prepare } from "@chenglou/pretext";
 
 type MeasureContext = Pick<OffscreenCanvasRenderingContext2D, "font" | "measureText">;
 
-/// About 2.4 MB of Blink's measured texts at most (1.2 KB each in the god chat's snapshot).
-export const MEASURES_PER_CANVAS = 2_000;
+/// About 0.3 MB of Blink's measured texts at most (1.2 KB each in the god chat's snapshot). Every
+/// open chat is a page with its own canvas, so this is paid once per chat: at 2,000 it was 2.5 MB of
+/// FrameShapeCache and 1.8 MB of PlainTextNode a grown chat's page (chat-100k-flat grown_x5's heap
+/// retainers), the most a grown page held over an empty one of any one place. Blink's copy saves no
+/// work: the library measures each word once and keeps its widths, so a new canvas costs only itself.
+export const MEASURES_PER_CANVAS = 250;
 
 let real: MeasureContext | undefined;
 let adopted = false;
@@ -72,7 +76,17 @@ function adopt(): void {
   adopted = asked;
   if (!adopted) real = undefined;
 }
-adopt();
+
+let tried = false;
+
+/// Gives the library `delegate` as its canvas before its first measure. Every `prepare` and
+/// `prepareWithSegments` in the chat calls this first, so the swap waits for the first text the
+/// chat lays out instead of running while the pane's modules evaluate, ahead of the handshake.
+export function ensureMeasureContext(): void {
+  if (tried) return;
+  tried = true;
+  adopt();
+}
 
 /// Puts the library's measures on a new canvas, so Blink lets go of every text the last one held.
 /// The font carries over: the library sets it once per font, not before each measure. False when the
@@ -85,5 +99,30 @@ export function freshMeasureContext(): boolean {
   next.font = font;
   real = next;
   measures = 0;
+  return true;
+}
+
+/// The text layout library keeps every segment it measured for the page's life (per-font segment
+/// cache with grapheme advances). Every new word (id, count, path) is an entry, so it grew with
+/// the chat (~30 MB of a 100k-row chat's heap, under prepare's `getSegmentBreakableFitAdvances`).
+/// Like Blink's ShapeCache (clears whole past a cap), after PREPARED_TEXT_CHARS characters
+/// prepared since the last clear the library's caches restart. Prepared text keeps its widths;
+/// the next prepare re-measures words. Blink's copy of each word goes with the measuring canvas.
+/// Every prepare in the chat counts here (model.ts rows and permissions/cardHeight.ts cards): at
+/// 1,000,000 and rows only, the segment caches held 4.2 MB a grown chat's page (chat-100k-flat
+/// grown x5 HEAP_RETAINERS, `segmentMetricCaches`), the most of any place after shed prompts.
+export const PREPARED_TEXT_CHARS = 250_000;
+let preparedTextChars = 0;
+const clearMeasureCaches = () => {
+  clearTextCaches();
+  freshMeasureContext();
+};
+
+/// Counts `length` characters prepared; past PREPARED_TEXT_CHARS calls `clear`. True when it cleared.
+export function notePreparedText(length: number, clear: () => void = clearMeasureCaches): boolean {
+  preparedTextChars += length;
+  if (preparedTextChars <= PREPARED_TEXT_CHARS) return false;
+  preparedTextChars = 0;
+  clear();
   return true;
 }

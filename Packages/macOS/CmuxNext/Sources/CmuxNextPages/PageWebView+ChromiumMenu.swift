@@ -8,16 +8,16 @@ import Foundation
 // page's calls as the person's gesture, as in the WebKit view (``PageWKWebView``).
 extension PageWebView {
     /// A real key or mouse event reached the Chromium page at `uptime` (`systemUptime`).
-    func chromiumUserInput(at uptime: TimeInterval) {
+    func chromiumUserInput(at uptime: TimeInterval, press: Bool = false) {
         chromiumUserEventUptime = uptime
-        noteTouch()
+        noteTouch(press: press)
     }
 
     /// The uptime of the person's key or mouse event within `seconds`, in whichever engine shows
     /// the page, else nil: what backs `PageCallContext.userGesture`.
     func recentUserGestureEvent(within seconds: TimeInterval = 1,
                                 now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval? {
-        guard chromiumSession != nil else { return webView.recentUserGestureEvent(within: seconds, now: now) }
+        guard chromiumSession != nil else { return webViewIfLoaded?.recentUserGestureEvent(within: seconds, now: now) }
         guard let last = chromiumUserEventUptime, now - last <= seconds else { return nil }
         return last
     }
@@ -89,6 +89,7 @@ extension PageWebView {
     public func selectedText() async -> String {
         let script = "String(getSelection())"
         guard let page = chromiumSession?.page else {
+            guard let webView = webViewIfLoaded else { return "" }
             return (try? await webView.evaluateJavaScript(script)) as? String ?? ""
         }
         guard let json = try? await page.devTools("Runtime.evaluate", params: ["expression": script, "returnByValue": true]) else { return "" }
@@ -99,7 +100,7 @@ extension PageWebView {
     /// responder action, in whichever engine shows it: the page never reads the pasteboard.
     public func performEdit(_ action: Selector) {
         guard chromiumSession != nil else {
-            NSApp.sendAction(action, to: webView, from: nil)
+            if let webView = webViewIfLoaded { NSApp.sendAction(action, to: webView, from: nil) }
             return
         }
         // The Chromium page has the keys in its own window: its view is the first responder there.

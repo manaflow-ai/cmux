@@ -9,6 +9,7 @@ extension BrowserChromeView {
     /// Accessibility identifiers of the toolbar (UI automation, e2e suites).
     public static let backIdentifier = "browser.toolbar.back"
     public static let forwardIdentifier = "browser.toolbar.forward"
+    // retry-prompt-ok: the toolbar's Reload command, not a retry prompt
     public static let reloadIdentifier = "browser.toolbar.reload"
     public static let omnibarIdentifier = "browser.toolbar.omnibar"
     public static let pageGoneIdentifier = "browser.page.gone"
@@ -23,6 +24,10 @@ extension BrowserChromeView {
         get { extensionToolbar.menuHandler }
         set { extensionToolbar.menuHandler = newValue }
     }
+
+    /// Reads the bound tab's extension host again (``BrowserExtensionActionHosting/showsExtensionToolbar``): a tab whose
+    /// extensions came after it was bound (the New Tab page's bar, made before Chromium ran) shows its Extensions button.
+    public func refreshExtensionHost() { extensionToolbar.bind(tab) }
 
     /// Opens the Extensions (puzzle) bubble of a Chromium tab; an open bubble stays open.
     public func showExtensionsMenu() { extensionToolbar.openMenu() }
@@ -174,10 +179,12 @@ extension BrowserChromeView {
     }
 
     /// Collapses the toolbar for the pane's width (BrowserToolbarLayout).
+    /// The sizes are read once for the whole pass: every browser pane lays out on each step of a live resize.
     func applyToolbarLayout() {
+        let metrics = toolbarMetrics
         let resolved = BrowserToolbarLayout.resolve(
-            width: widthLeftByToolbarButtons(), pinned: extensionToolbar.pinnedCount,
-            showsExtensions: extensionToolbar.isShowingExtensions, metrics: Self.toolbarMetrics
+            width: widthLeftByToolbarButtons(metrics: metrics), pinned: extensionToolbar.pinnedCount,
+            showsExtensions: extensionToolbar.isShowingExtensions, metrics: metrics
         )
         guard resolved != toolbarLayout else { return }
         toolbarLayout = resolved
@@ -185,11 +192,13 @@ extension BrowserChromeView {
         extensionToolbar.visibleLimit = resolved.visiblePinned
     }
 
-    static var toolbarMetrics: BrowserToolbarLayout.Metrics {
-        BrowserToolbarLayout.Metrics(
-            button: OmnibarStyle.buttonSize, navigationSpacing: OmnibarStyle.buttonSpacing,
-            extensionSpacing: OmnibarStyle.buttonSpacing, inset: OmnibarStyle.toolbarInset,
-            margin: OmnibarStyle.barMargin, preferredAddress: Metrics.tabMaxWidth,
+    /// The toolbar's sizes on this window's pixels (``OmnibarStyle/onPixels(_:scale:)``), as its views draw them.
+    var toolbarMetrics: BrowserToolbarLayout.Metrics {
+        let scale = OmnibarStyle.scale(of: self)
+        return BrowserToolbarLayout.Metrics(
+            button: OmnibarStyle.buttonSize(scale: scale), navigationSpacing: OmnibarStyle.buttonSpacing(scale: scale),
+            extensionSpacing: OmnibarStyle.buttonSpacing(scale: scale), inset: OmnibarStyle.toolbarInset,
+            margin: OmnibarStyle.barMargin(scale: scale), preferredAddress: Metrics.tabMaxWidth,
             minimumAddress: BrowserMetrics.minimumAddressWidth
         )
     }

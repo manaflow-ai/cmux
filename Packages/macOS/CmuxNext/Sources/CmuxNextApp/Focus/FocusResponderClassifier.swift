@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextBrowser
 import CmuxNextFocus
 
 /// Maps an AppKit first responder of a cmux window to what the focus state
@@ -12,6 +13,11 @@ enum FocusResponderClassifier {
         }
         if let content = controller.content {
             for pane in content.panes.values where view.isDescendant(of: pane.view) {
+                // In tree a docked DevTools' view is in the pane's own view tree: its first responder is the tools'.
+                if case .browser(let entry)? = pane.currentContent, let devTools = entry.tab as? any BrowserDevToolsHosting,
+                   devTools.devToolsContains(view: view) {
+                    return .devTools(pane: pane.paneKey)
+                }
                 if case .browser(let entry)? = pane.currentContent, let region = entry.chrome?.region(of: view) {
                     switch region {
                     case .addressBar: return .addressBar(pane: pane.paneKey)
@@ -19,6 +25,11 @@ enum FocusResponderClassifier {
                     case .page: return .content(pane: pane.paneKey)
                     case .chrome: return isText(view) ? .textField : .content(pane: pane.paneKey)
                     }
+                }
+                // The New Tab page's omnibar row (NewTabOmnibarRow): its field is a text input over the page, so typing
+                // there stays there (not the page's primary input).
+                if case .agent(let page)? = pane.currentContent, isText(view), let bar = page.topBar.view, view.isDescendant(of: bar) {
+                    return .textField
                 }
                 // The terminal's find bar field: a text input over the terminal.
                 if case .terminal(let entry)? = pane.currentContent, isText(view), view.isDescendant(of: entry.session.view) {

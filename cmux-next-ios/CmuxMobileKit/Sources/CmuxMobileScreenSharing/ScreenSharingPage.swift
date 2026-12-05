@@ -1,6 +1,7 @@
 #if os(iOS)
 public import CmuxDeviceHub
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxScreenKit
 import CmuxScreenKitUI
 public import SwiftUI
@@ -39,7 +40,7 @@ public struct ScreenSharingPage: View {
         // tint, and a switch takes its on track from the tint (white under a white knob in Dark
         // Mode, user 2026-11-05). Pickers follow `label`, switches stay green.
         .cmuxMobileNeutralControlTint()
-        .refreshable { await service.refresh() }
+        .cmuxRefreshable { await service.refresh() }
         .onAppear {
             service.start()
             // An already read list is kept for the next showing too, not only one that changes.
@@ -198,7 +199,7 @@ struct ScreenSharingMacRow: View {
                 }
                 Spacer(minLength: 8)
                 if connecting {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .connecting)
                 } else if available {
                     Image(systemName: "chevron.right").font(theme.type.meta).foregroundStyle(theme.colors.label2)
                 }
@@ -300,7 +301,7 @@ struct ScreenSharingViewerScreen: View {
                        secondaryTitle: "Close", secondary: close)
         case let .refused(refusal, _):
             EmptyState(symbol: "exclamationmark.triangle", title: refusal.title(viewer.hostName), message: refusal.message,
-                       primaryTitle: refusal == .other || refusal == .hostOffline ? "Try Again" : nil, primary: retry,
+                       primaryTitle: refusal.isOther || refusal == .hostOffline ? "Try Again" : nil, primary: retry,
                        secondaryTitle: "Close", secondary: close)
         case let .ended(reason):
             EmptyState(symbol: "rectangle.on.rectangle.slash", title: "Sharing ended",
@@ -329,6 +330,7 @@ extension ScreenSharingRefusal {
         case .hostOffline: "Open cmux on the Mac and make sure it's online."
         case .notShared: "Turn on Share This Mac in the Mac's Settings › Devices."
         case .notFound: nil
+        case let .other(reason?): "The device hub could not start the session: \(reason)"
         case .other: "Check your connection and try again."
         }
     }

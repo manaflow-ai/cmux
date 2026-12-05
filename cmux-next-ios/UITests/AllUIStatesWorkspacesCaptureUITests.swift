@@ -60,6 +60,28 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "new-workspace-menu", args: Self.list) { app in
                 C.longPress(C.any(app, "workspaces.new"), "New Workspace button")
             },
+            // Its submenus (2026-11-18 reorganize): each folder list once, behind one row.
+            Scene(group: g, id: "new-workspace-menu-live-mac", args: Self.list + ["-cmux-mobile-agent-chats"]) { app in
+                C.longPress(C.any(app, "workspaces.new"), "New Workspace button")
+            },
+            Scene(group: g, id: "new-workspace-menu-agent-chat", args: Self.list + ["-cmux-mobile-agent-chats"]) { app in
+                C.steps([
+                    { C.longPress(C.any(app, "workspaces.new"), "New Workspace button") },
+                    { C.tap(C.any(app, "workspaces.newAgentChatOn"), "New Agent Chat") },
+                ])
+            },
+            Scene(group: g, id: "new-workspace-menu-open-recent", args: Self.list) { app in
+                C.steps([
+                    { C.longPress(C.any(app, "workspaces.new"), "New Workspace button") },
+                    { C.tap(C.any(app, "workspaces.openRecent"), "Open Recent") },
+                ])
+            },
+            Scene(group: g, id: "new-workspace-menu-agent-workspace", args: Self.list) { app in
+                C.steps([
+                    { C.longPress(C.any(app, "workspaces.new"), "New Workspace button") },
+                    { C.tap(C.any(app, "workspaces.newAgentWorkspace"), "New Agent Workspace") },
+                ])
+            },
             Scene(group: g, id: "new-workspace-creating", args: Self.list + ["-cmux-mobile-mock-create-delay", "60"]) { app in
                 C.tap(C.any(app, "workspaces.new"), "New Workspace button")
             },
@@ -154,10 +176,10 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "agent-chooser-sheet", args: Self.list) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(C.label(app, contains: "New Agent Chat With"), "New Agent Chat With…") }])
             },
-            Scene(group: g, id: "screen-sharing-sheet", args: Self.list) { app in
+            Scene(group: g, id: "screen-sharing-sheet", args: Self.list + ["-devswitch.features.screenSharing", "on"]) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(app.buttons["Screen Sharing"].firstMatch, "Screen Sharing") }])
             },
-            Scene(group: g, id: "refused-tab-toast", args: Self.list + ["-cmux-mobile-toast-demo"]) { app in Self.openCmux(app) },
+            Scene(group: g, id: "tab-toast", args: Self.list + ["-cmux-mobile-toast-demo"]) { app in Self.openCmux(app) },
             Scene(group: g, id: "page-menu", args: Self.list) { app in
                 C.steps([{ Self.openCmux(app) }, { C.pause(1.5); return C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu") }])
             },
