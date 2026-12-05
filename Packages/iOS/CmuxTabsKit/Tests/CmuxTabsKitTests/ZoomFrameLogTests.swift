@@ -17,6 +17,9 @@ struct ZoomFrameLogTests {
         #expect(s.toOverview && s.frames == 21)
         #expect(abs(s.firstFrameMs - 30) < 0.01 && abs(s.worstMs - 30) < 0.01)
         #expect(s.over8ms == 2 && s.over16ms == 1)
+        // The leading intervals, for a zoom that starts at half rate.
+        #expect(s.firstMs.count == ZoomFrameLog.leading)
+        #expect(s.firstMs.first == 30 && s.firstMs[1] == 8.3)
         let again = log.end(maxFPS: 120)
         #expect(!log.isRunning && again == nil)
     }

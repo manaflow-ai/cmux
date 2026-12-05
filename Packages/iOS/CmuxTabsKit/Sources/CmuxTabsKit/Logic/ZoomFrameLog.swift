@@ -16,7 +16,13 @@ struct ZoomFrameLog: Equatable, Sendable {
         var over8ms: Int
         var over16ms: Int
         var maxFPS: Int
+        /// The first frames' intervals (ms, 0.1 ms steps): a zoom that starts at half rate shows
+        /// here as 33 ms steps before the curve's frames run at the display's rate.
+        var firstMs: [Double] = []
     }
+
+    /// How many leading intervals `Summary.firstMs` keeps.
+    static let leading = 8
 
     static let jitter = 0.0005
 
@@ -47,6 +53,6 @@ struct ZoomFrameLog: Equatable, Sendable {
                        worstMs: ms.max() ?? 0,
                        over8ms: intervals.filter { $0 > 1.0 / 120 + Self.jitter }.count,
                        over16ms: intervals.filter { $0 > 1.0 / 60 + Self.jitter }.count,
-                       maxFPS: maxFPS)
+                       maxFPS: maxFPS, firstMs: ms.prefix(Self.leading).map { ($0 * 10).rounded() / 10 })
     }
 }

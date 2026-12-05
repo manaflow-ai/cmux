@@ -108,6 +108,7 @@ final class TabGridEdgesUITests: XCTestCase {
         XCUIDevice.shared.appearance = appearance == "dark" ? .dark : .light
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_TABS"] = "\(Self.tabs)"
         if frameLog { app.launchEnvironment["CMUX_TABS_FRAME_LOG"] = "1" }
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
@@ -116,11 +117,7 @@ final class TabGridEdgesUITests: XCTestCase {
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]
-        XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
-        for _ in 0 ..< 8 where !(row.exists && row.isHittable) {
-            app.swipeUp(velocity: .slow)
-            pause(0.4)
-        }
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 20), "Tabs\n\(app.debugDescription)")
