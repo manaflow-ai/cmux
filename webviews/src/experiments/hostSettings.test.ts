@@ -5,6 +5,7 @@ import { setExperimentSwitches } from "./switches";
 import { menuStyleV2 } from "../ui/menuStyleV2.experiment";
 import { menuRowStates } from "../ui/menuRowStates.experiment";
 import { trayFoldHeadLook } from "../agent-session/acpmux/subagents/trayFoldHead.experiment";
+import { jumpUpButton } from "../agent-session/acpmux/jumpUp.experiment";
 
 afterEach(() => setExperimentSwitches({}));
 
@@ -77,6 +78,19 @@ describe("Settings switches pick experiment arms", () => {
       if (saved) Object.defineProperty(globalThis, "localStorage", saved);
       else delete (globalThis as { localStorage?: unknown }).localStorage;
     }
+  });
+
+  test("Settings > Advanced > Experiments > Jump Up Button turns on the jump-up arm, off by default", () => {
+    expect(experimentArm(jumpUpButton, { overrides: {}, stored: {} })).toBe("off");
+    setExperimentSwitches({ jumpUp: true });
+    expect(settingArms()).toEqual({ "jump-up": "on" });
+    expect(experimentArm(jumpUpButton, { overrides: {}, stored: {} })).toBe("on");
+    // The gallery's override still wins over the switch.
+    expect(experimentArm(jumpUpButton, { overrides: { "jump-up": "off" }, stored: {} })).toBe("off");
+    setExperimentSwitches({ jumpUp: false });
+    expect(settingArms()).toEqual({});
+    expect(experimentArm(jumpUpButton, { overrides: {}, stored: {} })).toBe("off");
+    expect(switchFor("jump-up")).toBe("jumpUp");
   });
 
   test("each menu experiment has one switch", () => {
