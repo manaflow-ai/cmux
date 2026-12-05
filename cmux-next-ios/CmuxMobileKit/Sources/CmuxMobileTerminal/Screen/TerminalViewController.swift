@@ -3367,13 +3367,53 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         copyMode.exit()
         selection.clear()
         tuiSelection.clear()
-        surface.refusesFocus = false
-        finder.present(terminalHadFocus: surface.isFirstResponder)
+        if !finder.isActive {
+            findRestore = (composerPresented: model.composerPresented, terminalHadFocus: surface.isFirstResponder)
+            finder.begin()
+            model.findActive = true
+            // The bar stands where the composer stands: a hidden toolbar or a closed composer opens.
+            model.setChromeHidden(false)
+            model.composerPresented = true
+            dockChanged()
+            // The last query, as the Mac's bar keeps it.
+            if !model.findQuery.isEmpty { finder.search(model.findQuery) }
+        }
+        model.findFocusRequest += 1
+    }
+
+    /// What Find took over, to give back when it ends.
+    private var findRestore: (composerPresented: Bool, terminalHadFocus: Bool)?
+
+    /// Hide Find Bar (the bar's close button, Escape): the composer is back in its place, and a
+    /// keyboard the bar's field held goes back to what had it.
+    func dismissFind() {
+        guard finder.isActive else { return }
+        let restore = findRestore
+        findRestore = nil
+        let fieldHadKeyboard = model.findFocused
+        let toTerminal = restore?.terminalHadFocus == true || restore?.composerPresented == false
+        // The terminal takes the keyboard before the field goes: it never dips.
+        if fieldHadKeyboard, toTerminal { focusTerminal() }
+        finder.end()
+        model.findActive = false
+        model.findFocused = false
+        if restore?.composerPresented == false { model.composerPresented = false }
+        dockChanged()
+        if fieldHadKeyboard, !toTerminal { model.focusComposer() }
+    }
+
+    /// Find Next / Find Previous: opens the bar first when it is closed.
+    func findStep(forward: Bool) {
+        guard finder.isActive else { return presentFind() }
+        finder.step(forward: forward)
+    }
+
+    func findQueryChanged(_ query: String) {
+        guard finder.isActive else { return }
+        finder.search(query)
     }
 
     private func installFind() {
-        // On the surface: the find bar's interaction needs a view that can take the keyboard.
-        finder.install(in: surface)
         finder.readRows = { [weak self] in
             guard let self, cell.height > 0 else { return nil }
             let columns = max(1, surface.grid.columns)
@@ -3400,18 +3440,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return model.isTUI ? tuiHost : scrollView
         }
         finder.reveal = { [weak self] match in self?.revealFindMatch(match) }
-        finder.ended = { [weak self] restoreFocus in
-            if restoreFocus { self?.focusTerminal() }
-        }
-        finder.willLower = { [weak self] in self?.surface.refusesFocus = true }
-        finder.keyboardLowered = { [weak self] in
-            // After this turn of the run loop: the system's hand-back of the keyboard is over.
-            Task { @MainActor in
-                guard let self else { return }
-                self.surface.refusesFocus = false
-                // Another field of the page took it (the composer): down, as the person asked.
-                self.view.endEditing(true)
-            }
+        finder.changed = { [weak self] in
+            guard let self else { return }
+            model.findCount = finder.results.matches.count
+            model.findSelected = finder.results.matches.isEmpty ? nil : finder.results.selected
         }
     }
 
@@ -3479,7 +3511,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// Select Text… (the page menu): Copy Mode with the cursor's row selected.
     func presentCopyMode() {
-        finder.dismiss()
+        dismissFind()
         tuiSelection.clear()
         copyMode.enter(selectLine: true, terminalHadFocus: surface.isFirstResponder)
     }
@@ -3487,7 +3519,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The Mac's Toggle Copy Mode (Shift-Cmd-M).
     @objc func toggleCopyMode() {
         guard !copyMode.isActive else { return copyMode.exit() }
-        finder.dismiss()
+        dismissFind()
         tuiSelection.clear()
         copyMode.enter(selectLine: false, terminalHadFocus: surface.isFirstResponder)
     }
@@ -3545,8 +3577,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     // standard responder actions, so the system's own key commands reach the terminal
     // from the surface or the composer.
     override func find(_ sender: Any?) { presentFind() }
-    override func findNext(_ sender: Any?) { finder.step(forward: true, terminalHadFocus: surface.isFirstResponder) }
-    override func findPrevious(_ sender: Any?) { finder.step(forward: false, terminalHadFocus: surface.isFirstResponder) }
+    override func findNext(_ sender: Any?) { findStep(forward: true) }
+    override func findPrevious(_ sender: Any?) { findStep(forward: false) }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(find(_:)) || action == #selector(findNext(_:)) || action == #selector(findPrevious(_:)) {
@@ -3763,8 +3795,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // shown (live neighbours) sees every keyboard: one an agent chat raised made it hide "its"
         // keyboard from inside a SwiftUI update, which ended the chat's editing and hung the app
         // (I36, 2026-12-04).
-        // Under the find bar the keyboard is the bar's: the bar goes with it, in one motion.
-        if finder.lower() { return }
         view.endEditing(true)
     }
 
@@ -3777,7 +3807,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let frame = keyboardDock.keyboardFrame(notified: notified, showing: true)
         let screen = view.window?.screen.bounds ?? UIScreen.main.bounds
         dock.keyboardWillShow(visibleHeight: max(0, screen.intersection(frame).height))
-        finder.keyboardMoves(visibleHeight: max(0, screen.intersection(frame).height))
         setKeyBar(visible: dock.softKeyboard == .shown, note: note)
         measured("keyboard-will") { keyboardWillMove(note) }
     }
@@ -3787,7 +3816,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willHide t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
         dock.keyboardWillHide()
-        finder.keyboardMoves(visibleHeight: 0)
         setKeyBar(visible: false, note: note)
         measured("keyboard-will") { keyboardWillMove(note) }
     }

@@ -118,7 +118,7 @@ public final class TerminalModel {
     /// The terminal surface is first responder (keys go straight to the PTY).
     var surfaceFocused = false
     /// The terminal or its composer has focus.
-    var inputFocused: Bool { surfaceFocused || composerFocused }
+    var inputFocused: Bool { surfaceFocused || composerFocused || findFocused }
     /// The composer is shown (classic cmux iOS: open by default, closed with
     /// the compose key for this page's life).
     public internal(set) var composerPresented = true
@@ -446,6 +446,9 @@ public final class TerminalModel {
     public func toggleKeyboard() {
         if keyboardVisible {
             controller?.hideKeyboard()
+        } else if findActive {
+            // Find is on: the keyboard comes back to its field.
+            findFocusRequest += 1
         } else if isTUI || directTyping {
             controller?.focusTerminal()
         } else {
@@ -530,9 +533,31 @@ public final class TerminalModel {
         }
     }
 
-    /// Find… (the page menu, Cmd-F): the find bar over the terminal's rows.
+    /// Find… (the page menu, Cmd-F): the find bar, in the composer's place until it is closed.
     public func showFind() {
         controller?.presentFind()
+    }
+
+    /// Hide Find Bar (the bar's close button, Escape).
+    public func hideFind() {
+        controller?.dismissFind()
+    }
+
+    /// Find is on: `TerminalFindRow` stands in the composer's place.
+    public internal(set) var findActive = false
+    /// The bar's query; kept after Find ends, for the next one.
+    var findQuery = ""
+    /// The matches, and the selected one's place among them (nil: none).
+    var findCount = 0
+    var findSelected: Int?
+    /// The bar's field holds the keyboard.
+    var findFocused = false
+    /// Bumped to give the bar's field the keyboard.
+    var findFocusRequest = 0
+
+    /// The bar's arrows and Return.
+    func findStep(forward: Bool) {
+        controller?.findStep(forward: forward)
     }
 
     /// Copy Mode is on (Select Text…, Shift-Cmd-M).
