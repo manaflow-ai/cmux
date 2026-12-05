@@ -55,7 +55,7 @@ concurrency:
   # A newer dispatch on the same branch replaces its older ladder. A post-merge call (inputs.sha set) is keyed by its
   # commit, job and caller run, so a batch run and its bisect probes never cancel one another.
   group: chat-size-ladder-${{ github.ref }}${{ inputs.sha && format('-{0}-{1}-call-{2}', inputs.sha, inputs.only, github.run_id) || '' }}
-  cancel-in-progress: ${{ inputs.sha == '' }}
+  cancel-in-progress: ${{ github.event_name != 'push' && (inputs.sha == '') }}
 
 permissions:
   contents: read
