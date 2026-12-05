@@ -54,18 +54,6 @@ function linkedGithubText(
           {reference.text}
         </ResolvedIdChip>,
       );
-    else if (reference.kind === "commit" && reference.quiet)
-      out.push(
-        reference.href ? (
-          <a key={`${key}-${index}`} className="cv-sha" href={reference.href} rel="noreferrer">
-            {reference.text}
-          </a>
-        ) : (
-          <span key={`${key}-${index}`} className="cv-sha">
-            {reference.text}
-          </span>
-        ),
-      );
     else if (reference.kind === "reference" && reference.bare)
       // A bare `#N` names the repository the transcript's evidence says, not only `repository`.
       out.push(
