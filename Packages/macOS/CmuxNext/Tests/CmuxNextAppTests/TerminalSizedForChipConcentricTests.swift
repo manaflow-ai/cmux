@@ -5,19 +5,13 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// The "Sized for" chip is concentric with the corner it sits in, and Take over with the chip
+/// The "Sized for" chip is a pill (Lawrence, Dec 4: like classic's size chip), and concentric with the corner it sits in, and Take over with the chip
 /// (user, Nov 9: "the chip looks ugly like we need it to be concentric", "take over button needs to
 /// be concentric"). The chip sits ``Metrics/panelInset`` inside the terminal pane's bottom-trailing
 /// corner, so its radius is the pane's corner (the main pane's, concentric with the window, or a
 /// floating pane's card) less that inset; Take over sits the same gap from the chip's top, bottom
 /// and trailing edges, and its radius is the chip's less that gap.
 @MainActor @Suite(.serialized, .closesItsWindows) struct TerminalSizedForChipConcentricTests {
-    /// The pane corner the chip nests in, by a1050's rule (ce0d819, 960894e).
-    private static var paneCorner: CGFloat {
-        Metrics.floatingPanes ? Metrics.floatingPaneCornerRadius
-            : Metrics.mainPaneCornerRadius(windowCornerRadius: Metrics.standardWindowCornerRadius)
-    }
-
     private static func mountedChip() throws -> (NSWindow, TerminalSizedForChip, NSButton) {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 460, height: 120), styleMask: [.borderless],
@@ -36,12 +30,12 @@ import Testing
         return (window, chip, button)
     }
 
-    @Test func theChipIsConcentricWithThePaneCorner() throws {
+    /// A pill, as classic's size chip (Lawrence, Dec 4).
+    @Test func theChipIsAPill() throws {
         let (window, chip, _) = try Self.mountedChip()
         defer { window.close() }
-        let expected = min(max(0, Self.paneCorner - Metrics.panelInset), chip.bounds.height / 2)
-        #expect(chip.layer?.cornerRadius == expected,
-                "chip radius \(chip.layer?.cornerRadius ?? -1), pane corner \(Self.paneCorner) less inset \(Metrics.panelInset)")
+        #expect(chip.layer?.cornerRadius == chip.bounds.height / 2,
+                "chip radius \(chip.layer?.cornerRadius ?? -1), height \(chip.bounds.height)")
     }
 
     @Test func takeOverIsConcentricWithTheChip() throws {
@@ -57,15 +51,14 @@ import Testing
                 "Take over radius \(button.layer?.cornerRadius ?? -1), chip \(chipRadius) less gap \(trailing)")
     }
 
-    /// The rule in numbers: each radius is the one around it less the gap, never below 0 or past half the chip.
+    /// The rule in numbers: the chip is half its height, Take over the chip less the gap.
     @Test(arguments: [
-        (pane: CGFloat(10), inset: CGFloat(6), height: CGFloat(24), gap: CGFloat(3), chip: CGFloat(4), button: CGFloat(1)),
-        (pane: 12, inset: 6, height: 24, gap: 3, chip: 6, button: 3),
-        (pane: 4, inset: 6, height: 24, gap: 3, chip: 0, button: 0),
-        (pane: 40, inset: 6, height: 24, gap: 3, chip: 12, button: 9),
+        (height: CGFloat(24), gap: CGFloat(3), chip: CGFloat(12), button: CGFloat(9)),
+        (height: 20, gap: 3, chip: 10, button: 7),
+        (height: 4, gap: 3, chip: 2, button: 0),
     ])
-    func radiiNestByTheGap(_ c: (pane: CGFloat, inset: CGFloat, height: CGFloat, gap: CGFloat, chip: CGFloat, button: CGFloat)) {
-        let radii = TerminalSizedForChip.cornerRadii(paneCornerRadius: c.pane, chipInset: c.inset, chipHeight: c.height, buttonGap: c.gap)
+    func radiiNestByTheGap(_ c: (height: CGFloat, gap: CGFloat, chip: CGFloat, button: CGFloat)) {
+        let radii = TerminalSizedForChip.cornerRadii(chipHeight: c.height, buttonGap: c.gap)
         #expect(radii.chip == c.chip)
         #expect(radii.button == c.button)
     }
