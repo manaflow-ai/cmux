@@ -69,7 +69,9 @@ if args[0]=='restore':
     state.parent.mkdir(parents=True,exist_ok=True); state.write_text('ticket')
     if os.environ['CACHE_RESULT']=='error': sys.exit(9)
     if os.environ['CACHE_RESULT']=='miss': sys.exit(3)
-    output=pathlib.Path(option('--output-dir')); output.mkdir(parents=True,exist_ok=True)
+    output=pathlib.Path(option('--output-dir'))
+    if option('--recipe')=='web-bundles' and output.exists(): sys.exit(15)
+    output.mkdir(parents=True,exist_ok=True)
     if option('--recipe')=='web-bundles':
         (output/option('--required-output')).mkdir(parents=True,exist_ok=True)
         if os.environ['CACHE_RESULT']!='invalid': (output/'valid').write_text('yes')
@@ -104,6 +106,10 @@ else:
                 self.assertTrue(any(c[0] == verifier for c in calls), calls)
                 self.assertFalse(any(c[0] == producer and "--from" not in c for c in calls), calls)
                 self.assertFalse(any(c[:2] == ["cache", "publish"] for c in calls), calls)
+                if script == WEB:
+                    restore = next(c for c in calls if c[:2] == ["cache", "restore"])
+                    output = Path(restore[restore.index("--output-dir") + 1])
+                    self.assertFalse(output.parent.exists(), "owned web output must be cleaned")
 
     def test_miss_error_and_invalid_restore_build_and_publish(self):
         for script, producer in ((WEB, "web"), (REMOTE, "remote")):
