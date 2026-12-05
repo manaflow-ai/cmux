@@ -6,8 +6,8 @@
 // host answers with a real MP4. The reader scrolls from the latest message to the top and back, 48 px a
 // frame, three times; each frame's interval is recorded after it painted (support/paintedFrames.ts).
 // Printed per engine: p50, p95 and max frame interval, long frames (over 50 ms), the most <video>
-// elements mounted at once, and `media.load` asks. The budget is loose (perf never blocks a merge);
-// the numbers are the report: the PR compares them with the same bench on its base.
+// elements mounted at once and at the end. Only the lazy mount is asserted (perf never blocks
+// a merge); the numbers are the report: the PR compares them with the same bench on its base.
 //
 // Real Chromium and WebKit from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
@@ -119,8 +119,7 @@ await requireBrowserLane("reply-video-scroll-browser.test.ts", async () => {
       expect(report.frames).toBeGreaterThan(100);
       // Lazy: the players mounted at once are the few near the view, never all ten.
       expect(report.mostPlayers).toBeLessThan(VIDEOS);
-      // Loose: a frame in twenty may take up to four 60 Hz frames on a shared VM.
-      expect(report.p95).toBeLessThan(67);
+      // The frame times are the report, never a gate: perf never blocks a push or a merge (AGENTS.md).
       await page.close();
     });
 });
