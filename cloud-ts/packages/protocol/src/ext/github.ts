@@ -264,6 +264,28 @@ export const GITHUB_ENV = {
 
 export const GITHUB_TOKEN_USER = "x-access-token";
 
+/**
+ * A GitHub remote behind a git proxy of the computer itself (`http://127.0.0.1:<port>/github.com/<owner>/<name>.git`,
+ * a git cache or gate in front of GitHub) as GitHub's own URL: no other computer reaches that proxy. Any other URL
+ * is returned as it is.
+ */
+export function portableGitRemote(url: string): string {
+  const m = /^https?:\/\/(?:127(?:\.\d{1,3}){3}|localhost|\[::1\])(?::\d+)?\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(url.trim());
+  return m ? `https://github.com/${m[1]}/${m[2]}.git` : url;
+}
+
+/** Whether a network git URL names this computer or a private network (loopback, link-local, RFC 1918, unique local): a machine elsewhere cannot clone it. */
+export function isLocalNetGitUrl(url: string): boolean {
+  const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)(?:[^/@\s]*@)?(\[[0-9a-f:.]+\]|[^/:\s]+)/i.exec(url.trim()) ?? /^(?:[^/@\s]+@)(\[[0-9a-f:.]+\]|[^/:\s]+):/i.exec(url.trim());
+  if (!m || /^file:/i.test(url.trim())) return false;
+  const h = m[1]!.toLowerCase().replace(/^\[|\]$/g, "");
+  if (h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "::" || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe[89ab][0-9a-f]:/.test(h)) return true;
+  const q = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h);
+  if (!q) return false;
+  const [a, b] = [Number(q[1]), Number(q[2])];
+  return a === 127 || a === 10 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
 /** "owner/name" from "owner/name", "owner/name.git" or a longer path; null when it is neither. */
 export function parseRepoPath(path: string | undefined | null): string | null {
   if (!path) return null;

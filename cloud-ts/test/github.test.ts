@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { API, ENV, MIN, PKCS1_PEM, WEB, fakeGitHost, fakeGithub, keys } from "./fake-github.ts";
 import { git, makeRepo } from "./repo-fixture.ts";
 import { machinesLifecycleFeature } from "../server/control/src/features/machines-lifecycle.ts";
-import { repos } from "../server/control/src/features/repos.ts";
+import { repos, resolveRepo } from "../server/control/src/features/repos.ts";
 import type { CreateThreadRequest, MachineInfo, ThreadInfo, ToMachine } from "@cloud-ts/protocol";
-import { applyGitIdentity, githubPaths, installGithubWiring } from "../apps/machine/src/ext/github.ts";
+import { applyGitIdentity, findGitProxies, githubPaths, installGithubWiring, wireGitProxies } from "../apps/machine/src/ext/github.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 import {
   GITHUB_NS,
@@ -20,7 +20,9 @@ import {
   type GithubThreadOptions,
   type GithubThreadStatus,
   cleanGitIdentity,
+  isLocalNetGitUrl,
   parseRepoPath,
+  portableGitRemote,
 } from "@cloud-ts/protocol/ext/github";
 import { type GithubTokenSource, GithubError, githubFeature, pkcs8FromPem } from "../server/control/src/features/github.ts";
 import type { FeatureCtx, RouteHandler, RouteRequest } from "../server/control/src/features/types.ts";
@@ -434,6 +436,22 @@ describe("github feature", () => {
     expect(cleanGitIdentity({ name: "  Ada  ", email: 7 })).toEqual({ name: "Ada" });
   });
 
+  test("a clone URL only the person's computer reaches: a proxy in front of GitHub becomes GitHub's, anything else is refused", () => {
+    expect(portableGitRemote("http://127.0.0.1:47380/github.com/acme/app.git")).toBe("https://github.com/acme/app.git");
+    expect(portableGitRemote("http://localhost:8080/github.com/acme/app/")).toBe("https://github.com/acme/app.git");
+    expect(portableGitRemote("http://127.0.0.1:47380/gitlab.com/acme/app.git")).toBe("http://127.0.0.1:47380/gitlab.com/acme/app.git");
+    expect(portableGitRemote("https://github.com/acme/app.git")).toBe("https://github.com/acme/app.git");
+    for (const u of ["http://127.0.0.1:47380/x/y.git", "https://localhost/x/y", "http://[::1]:9/x/y", "http://10.1.2.3/x/y.git", "ssh://git@192.168.1.4/x/y", "git@172.20.0.1:x/y.git", "http://169.254.169.254/x/y", "http://[fd00::1]/x/y"])
+      expect([u, isLocalNetGitUrl(u)]).toEqual([u, true]);
+    for (const u of ["https://github.com/x/y.git", "git@github.com:x/y.git", "file:///tmp/x", "https://172.32.0.1/x/y", "https://gitlab.example.test/x/y"]) expect([u, isLocalNetGitUrl(u)]).toEqual([u, false]);
+    expect(resolveRepo({ url: "http://127.0.0.1:47380/github.com/acme/app.git" }, {})).toEqual({ url: "https://github.com/acme/app.git", owner: "acme", name: "app", ref: undefined });
+    expect(() => resolveRepo({ url: "http://127.0.0.1:47380/acme/app.git" }, {})).toThrow("only your computer reaches");
+    expect(() => resolveRepo({ url: "http://10.0.0.8/acme/app.git" }, {})).toThrow("only your computer reaches");
+    // The deployment's own git host may be in its network.
+    expect(resolveRepo({ url: "http://127.0.0.1:47380/acme/app.git" }, { CLOUD_TS_REPO_URL_TEMPLATE: "http://127.0.0.1:47380/{owner}/{name}.git" }).url).toBe("http://127.0.0.1:47380/acme/app.git");
+    expect(resolveRepo({ owner: "acme", name: "app" }, {}).url).toBe("https://github.com/acme/app.git");
+  });
+
   test("parseRepoPath", () => {
     expect(parseRepoPath("acme/app.git")).toBe("acme/app");
     expect(parseRepoPath("/acme/app.git/info/lfs")).toBe("acme/app");
@@ -457,7 +475,9 @@ describe("github on the machine", () => {
       PATH: `${p.binDir}:/usr/bin:/bin`,
       CLOUD_TS_GITHUB_SOCK: p.sock,
       GH_CONFIG_DIR: `${home}/.config/gh`,
-      GIT_CONFIG_COUNT: "4",
+      GIT_CONFIG_COUNT: "5",
+      GIT_CONFIG_KEY_4: "include.path",
+      GIT_CONFIG_VALUE_4: p.gitConfig,
       GIT_CONFIG_KEY_0: "a.b",
       GIT_CONFIG_VALUE_0: "c",
       GIT_CONFIG_KEY_1: "credential.https://github.com.helper",
@@ -468,6 +488,41 @@ describe("github on the machine", () => {
       GIT_CONFIG_VALUE_3: `${p.helper} --hosts`,
     });
     expect(githubPaths(`/tmp/${"x".repeat(120)}`).sock.length).toBeLessThan(100);
+  });
+
+  test("a loopback git proxy in front of GitHub (the machine image's git cache): its credential question goes to the helper first, then to the machine's own", () => {
+    const home = tempDir("gh-proxy");
+    try {
+      const cfg = join(home, "machine.gitconfig");
+      const anon = "!f() { echo username=anon; }; f";
+      const base = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: cfg };
+      const set = (...a: string[]) => expect(Bun.spawnSync(["git", "config", "-f", cfg, ...a]).exitCode).toBe(0);
+      set("url.http://127.0.0.1:47380/github.com/.insteadOf", "https://github.com/");
+      set("--add", "url.http://127.0.0.1:47380/github.com/.insteadOf", "git@github.com:");
+      set("url.https://github.com/.pushInsteadOf", "https://github.com/");
+      set("url.http://10.0.0.5:80/github.com/.insteadOf", "https://github.com/"); // not this machine: left alone
+      set("url.http://127.0.0.1:1/other/.insteadOf", "https://example.test/"); // not GitHub
+      set("--add", "credential.http://127.0.0.1:47380.helper", "");
+      set("--add", "credential.http://127.0.0.1:47380.helper", anon);
+      const env: Record<string, string | undefined> = { ...base };
+      const p = installGithubWiring(home, env);
+      expect(findGitProxies(home, env)).toEqual([{ origin: "http://127.0.0.1:47380", protocol: "http", host: "127.0.0.1:47380", prefix: "github.com/", helpers: [anon] }]);
+      // What git itself reads, with the environment a harness, terminal or exec gets.
+      const got = Bun.spawnSync(["git", "config", "--get-all", "credential.http://127.0.0.1:47380.helper"], { env: env as Record<string, string> });
+      // git lists the machine's own two lines, then the reset and the two that count.
+      expect(got.stdout.toString()).toBe(`\n${anon}\n\n${p.helper}\n${anon}\n`);
+      const path = Bun.spawnSync(["git", "config", "--get", "credential.http://127.0.0.1:47380.useHttpPath"], { env: env as Record<string, string> });
+      expect(path.stdout.toString().trim()).toBe("true");
+      // The proxy went away: nothing is left for it, and a second run changes nothing.
+      const before = readFileSync(p.gitConfig, "utf8");
+      expect(wireGitProxies(home, env)).toHaveLength(1);
+      expect(readFileSync(p.gitConfig, "utf8")).toBe(before);
+      set("--unset-all", "url.http://127.0.0.1:47380/github.com/.insteadOf");
+      expect(wireGitProxies(home, env)).toEqual([]);
+      expect(readFileSync(p.gitConfig, "utf8")).toBe("");
+    } finally {
+      removeDir(home);
+    }
   });
 
   const gh = fakeGithub(Date.now);
@@ -584,6 +639,30 @@ describe("github on the machine", () => {
     expect(r.stderr).toContain(
       "cmux github credential: elsewhere/secret: policy.denied: the GitHub App is not installed on elsewhere/secret. Next: Connect GitHub with `cmux accounts github-connect`, then run this again. [policy.denied owner_not_connected]",
     );
+  });
+
+  test("through the machine's own git proxy in front of GitHub, git gets the same credential; a repo nobody covers is left to the proxy's own helper", async () => {
+    const home = (await sh('echo "$CLOUD_TS_HOME"')).out;
+    expect(home.startsWith(dataDir)).toBe(true);
+    const proxy = "http://127.0.0.1:9";
+    const cfg = `git config -f "${home}/.gitconfig"`;
+    const made = await sh(
+      `${cfg} url.${proxy}/gh/.insteadOf ${new URL(WEB).origin}/ && ${cfg} --add credential.${proxy}.helper "" && ${cfg} --add credential.${proxy}.helper '!f() { test "$1" = get && echo username=anon && echo password=anon; }; f'`,
+    );
+    expect(made.code).toBe(0);
+    // The agent looks again on its own within seconds; a status request makes it look now.
+    await app.control.ctx.requestMachine<GithubMachineStatus>(thread.machineId!, GITHUB_NS, "status");
+    const via = (repo: string, pre = "") => sh(`${pre} printf 'protocol=http\\nhost=127.0.0.1:9\\npath=gh/${repo}.git\\n\\n' | git credential fill`);
+    const mine = await via("acme/app", `export CLOUD_TS_GITHUB_SESSION=${thread.sessionId};`);
+    expect(mine.stdout).toContain("username=x-access-token");
+    expect(password(mine.stdout)).toBe("ghp_person");
+    expect(password((await via("acme/lib")).stdout)).toStartWith("ghs_101_lib_");
+    const none = await via("elsewhere/secret");
+    expect(none.stdout).toContain("username=anon");
+    expect(password(none.stdout)).toBe("anon");
+    expect(none.stderr).not.toContain("cmux github credential");
+    // Another path on the proxy is not GitHub's.
+    expect(password((await sh(`printf 'protocol=http\\nhost=127.0.0.1:9\\npath=other/acme/app.git\\n\\n' | git credential fill`)).stdout)).toBe("anon");
   });
 
   test("gh runs with a fresh token for the repo, for that process only", async () => {
@@ -748,6 +827,68 @@ describe("gh accounts and git through the helper, on the machine", () => {
 });
 
 // ---------- the bridge reads every gh account of this computer ----------
+
+describe("a host that orders the clone before GitHub's own start work", () => {
+  const dataDir = tempDir("gh-order");
+  const hostRoot = tempDir("gh-order-host");
+  const gh = fakeGithub(Date.now);
+  // No App is connected: only the person's own login clones the private repo.
+  const host = fakeGitHost(hostRoot, (repo, password) => repo === "acme/app" && password === "ghp_person");
+  let app: Awaited<ReturnType<typeof start>>;
+
+  beforeAll(async () => {
+    const src = makeRepo(join(hostRoot, "src"), "acme", "app");
+    git(hostRoot, "clone", "-q", "--bare", src.dir, join(hostRoot, "acme", "app.git"));
+    app = await start({
+      port: 0,
+      dataDir,
+      pool: {},
+      warmAgents: "",
+      idlePauseMs: 0,
+      development: false,
+      features: [repos, machinesLifecycleFeature, githubFeature({ fetch: gh.fetch })],
+      env: { ...process.env, ...ENV, CLOUD_TS_GITHUB_WEB_URL: host.url, CLOUD_TS_REPO_URL_TEMPLATE: `${host.url}/{owner}/{name}.git` },
+    });
+  }, 60_000);
+  afterAll(() => {
+    app?.stop();
+    host.stop();
+    removeDir(dataDir, hostRoot);
+  }, 60_000);
+
+  test("the private repo is still cloned with the login the start request carries", async () => {
+    const body: CreateThreadRequest & GithubThreadOptions = {
+      agent: "echo",
+      prompt: "Reply with exactly: ok",
+      repo: { owner: "acme", name: "app" },
+      github: { token: "ghp_person", identity: { name: "Ada Lovelace", email: "ada@example.test" } },
+    };
+    const r = (await fetch(`${app.url}/v1/threads`, { method: "POST", body: JSON.stringify(body) }).then((x) => x.json())) as { thread: ThreadInfo };
+    const end = Date.now() + 30_000;
+    for (;;) {
+      const t = app.control.getThread(r.thread.id)!;
+      if (t.marks.turn_end !== undefined) break;
+      if (t.status === "error" || Date.now() > end) throw new Error(`the thread did not start: ${t.status}`);
+      await Bun.sleep(5);
+    }
+    expect(host.seen.find((x) => x.repo === "acme/app")?.password).toBe("ghp_person");
+    expect(app.control.getThread(r.thread.id)!.repo).toMatchObject({ owner: "acme", name: "app" });
+    expect(JSON.stringify(app.sql.all("SELECT * FROM events"))).not.toContain("ghp_person");
+  }, 60_000);
+
+  test("a clone that fails ends the start with the start card's code, git's words and a retry", async () => {
+    const body: CreateThreadRequest & GithubThreadOptions = { agent: "echo", prompt: "Reply with exactly: ok", repo: { owner: "acme", name: "gone" }, github: { token: "ghp_person" } };
+    const r = (await fetch(`${app.url}/v1/threads`, { method: "POST", body: JSON.stringify(body) }).then((x) => x.json())) as { thread: ThreadInfo };
+    const end = Date.now() + 30_000;
+    while (app.control.getThread(r.thread.id)!.status !== "error") {
+      if (Date.now() > end) throw new Error("the start did not end");
+      await Bun.sleep(5);
+    }
+    const err = app.control.events(r.thread.id).map((e) => e.ev).find((e) => e.t === "error");
+    expect(err).toMatchObject({ code: "cloud_start_failed", details: { retryable: true, reason: "repo_clone_failed", repo: "acme/gone" } });
+    expect((err as { message: string }).message).toStartWith("acme/gone: clone failed:");
+  }, 60_000);
+});
 
 describe("the bridge's gh accounts", () => {
   test("every host and user gh lists, with the active one; an older gh gives the active github.com token", async () => {

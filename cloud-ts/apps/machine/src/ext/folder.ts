@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Ext } from "@cloud-ts/protocol";
 import type { FolderManifest, MachineFolderProjectRequest, MachineFolderRestoreRequest, MachineFolderRestoreResponse } from "@cloud-ts/protocol/ext/folder";
 import { FOLDER_NS } from "@cloud-ts/protocol/ext/folder";
+import { portableGitRemote } from "@cloud-ts/protocol/ext/github";
 import type { BlobRef } from "@cloud-ts/protocol/ext/move";
 import { type BlobIO, git, sha256 } from "../../../../packages/client/src/move-git.ts";
 
@@ -75,8 +76,10 @@ export async function restoreFolder(m: FolderManifest, dest: string, io: BlobIO)
   const dotGit = join(dest, ".git");
   // The parents of these commits did not travel.
   if (g.shallow.length) writeFileSync(join(dotGit, "shallow"), `${g.shallow.join("\n")}\n`);
-  if (g.remote && !/[\n"\\]/.test(g.remote))
-    appendFileSync(join(dotGit, "config"), `[remote "origin"]\n\turl = ${g.remote}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`);
+  // An older client may still name a proxy of the person's computer in front of GitHub: GitHub's own URL is written.
+  const remote = g.remote ? portableGitRemote(g.remote) : undefined;
+  if (remote && !/[\n"\\]/.test(remote))
+    appendFileSync(join(dotGit, "config"), `[remote "origin"]\n\turl = ${remote}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`);
   // The same branch (or detached commit), staged index and files on disk as on the person's
   // computer; the refs a later Bring Back builds on (move-git.ts `markSynced`).
   const refs = [g.branch ? `update refs/heads/${g.branch} ${g.head}` : null, `update ${MOVE_REF}/head ${g.head}`, `update ${MOVE_REF}/index ${g.index}`, `update ${MOVE_REF}/worktree ${g.worktree}`];
