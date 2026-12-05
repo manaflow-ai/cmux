@@ -1,4 +1,5 @@
 import { acpmuxPerf } from "./perf";
+import { useSameRows, useStableProps } from "./stableProps";
 import { authChipText, authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import { installedFirst } from "./railOrder";
 import {
@@ -323,6 +324,8 @@ function sectionsFor(
   if (!entry) return { latest: [], older: [] };
   const cached = choiceCache.get(entry);
   if (cached?.lang === lang) return cached.sections;
+  // Counted for tests: a parent render with the same catalog rebuilds no harness's sections.
+  acpmuxPerf.render("modelPicker:sections");
   const seen = new Set<string>();
   const choices = entry.models.flatMap((model): ModelChoice[] => {
     const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
@@ -792,7 +795,18 @@ const sameView = (a: RowsView, b: RowsView) =>
 /// The composer model picker: one harness-and-model button opens a stable two-column picker. The
 /// search field focuses immediately, and the selected harness's fixed model order keeps keyboard
 /// muscle memory.
-export function ModelPicker(props: ModelPickerProps) {
+export function ModelPicker(given: ModelPickerProps) {
+  // ComposerPickers builds `catalog`, `fork`, `signedOut` and its handlers again on every render (a
+  // typed key in the prompt is one). New arrays and functions with the same content made every memo
+  // below run again: a new catalog made new HarnessChoice objects, so `sectionsFor`'s cache missed and
+  // the search index, Starred and the compact menu's rows were all rebuilt for every key once the
+  // picker had opened (`hasOpened`), about 45 ms a key (CMUX-2092). Same content is now the same
+  // value, and each handler calls the newest one (stableProps.ts). Every function prop but
+  // `measureRoom` is an event handler; `measureRoom` is read at layout time, through the newest one.
+  // The catalog is compared row by row without reading its rows' getters (`models` is lazy).
+  const sameCatalog = useSameRows(given.catalog);
+  const { catalog: _given, ...rest } = given;
+  const props: ModelPickerProps = { ...useStableProps(rest), catalog: sameCatalog as ModelPickerProps["catalog"] };
   const {
     catalog,
     harness,
@@ -1091,20 +1105,17 @@ export function ModelPicker(props: ModelPickerProps) {
   const runsHere = selected?.ids.includes(harness ?? "") ? props.model : undefined;
   // The search's keys, made once per catalog (and pane language) while open: a key filters with
   // them, typing on filters the last matches (modelSearch.ts).
-  const searchIndex = useMemo(
-    () =>
-      modelsNeeded
-        ? new ModelSearchIndex(
-            // A harness that isn't installed lists no models, in search too (Lucas 2026-11-25).
-            harnesses.filter(
-              (entry) => entry.pickable && !blockedProfile(entry) && !missingHere(entry) && offered(entry),
-            ),
-            (entry) => choicesFor(entry, lang),
-            (entry) => entry.name,
-          )
-        : undefined,
-    [modelsNeeded, harnesses, missingHere, offered, lang],
-  );
+  const searchIndex = useMemo(() => {
+    if (!modelsNeeded) return undefined;
+    // Counted for tests: a parent render with the same catalog builds no new index.
+    acpmuxPerf.render("modelPicker:index");
+    return new ModelSearchIndex(
+      // A harness that isn't installed lists no models, in search too (Lucas 2026-11-25).
+      harnesses.filter((entry) => entry.pickable && !blockedProfile(entry) && !missingHere(entry) && offered(entry)),
+      (entry) => choicesFor(entry, lang),
+      (entry) => entry.name,
+    );
+  }, [modelsNeeded, harnesses, missingHere, offered, lang]);
   const owners = useMemo(() => {
     const owner = new Map<ModelChoice, HarnessChoice>();
     if (!modelsNeeded) return owner;
@@ -1476,17 +1487,19 @@ export function ModelPicker(props: ModelPickerProps) {
   // last matches, a deleted letter reads the result again (modelSearch.ts). Lawrence 2026-12-03:
   // each key made every model's keys again and filtered the whole catalog ("our search is super
   // slow here").
-  const quickIndex = useMemo(
-    () =>
-      modelsNeeded
-        ? new ModelSearchIndex(
-            quickSearchable,
-            (entry) => choicesFor(entry, lang),
-            (entry) => entry.name,
-          )
-        : undefined,
-    [modelsNeeded, quickSearchable, lang],
-  );
+  // Only for the compact menu: the full picker searches `searchIndex` (CMUX-2092: the menu counted its
+  // rows with `find("")` on every render).
+  const hasQuickMenu = quick !== undefined;
+  const quickIndex = useMemo(() => {
+    if (!modelsNeeded || !hasQuickMenu) return undefined;
+    // Counted for tests, as `modelPicker:index`.
+    acpmuxPerf.render("modelPicker:quickIndex");
+    return new ModelSearchIndex(
+      quickSearchable,
+      (entry) => choicesFor(entry, lang),
+      (entry) => entry.name,
+    );
+  }, [modelsNeeded, hasQuickMenu, quickSearchable, lang]);
   /// The compact menu's search: the full picker's search over the menu's harnesses. Rows name their
   /// harness when the menu has a rail, and carry the typed effort and fast mode ("gpt high fast") into the pick.
   // What a search row reads besides the match: a new search (and a new set of kept rows) when one changes.
@@ -1508,8 +1521,12 @@ export function ModelPicker(props: ModelPickerProps) {
     () => ({ harness, model: props.model, harnessFixed, fastText, signInNoteFor, needsSetup, classes: quickClasses }),
     [harness, props.model, harnessFixed, fastText, signInNoteFor, needsSetup, quickClasses],
   );
-  const quickSearch = useCallback(
-    (text: string, typed = parseQuery(text, vocabulary)): QuickModel[] => {
+  // One answer per typed text while what it reads stays the same: the menu asks again on each of its
+  // renders (its row count reads `find("")`), and the same text is the same rows (CMUX-2092). A query
+  // handed in already parsed (a typed /model command) is searched as given.
+  const quickSearch = useMemo(() => {
+    const kept = new Map<string, QuickModel[]>();
+    const search = (typed: ParsedQuery): QuickModel[] => {
       // A command typed before the menu first opened has no index yet: it makes one for itself.
       const index =
         quickIndex ??
@@ -1520,9 +1537,20 @@ export function ModelPicker(props: ModelPickerProps) {
         );
       // In catalog order: the rows are grouped by provider, then ordered once (quickSearchRows).
       return quickSearchRows(index.matches(typed), typed, quickRowReads);
-    },
-    [quickIndex, quickSearchable, vocabulary, lang, quickRowReads],
-  );
+    };
+    return (text: string, typed?: ParsedQuery): QuickModel[] => {
+      if (typed) return search(typed);
+      let rows = kept.get(text);
+      if (!rows) {
+        // Counted for tests: one search per typed text, not one per menu render.
+        acpmuxPerf.render("modelPicker:quickSearch");
+        rows = search(parseQuery(text, vocabulary));
+        if (kept.size >= 64) kept.delete(kept.keys().next().value!);
+        kept.set(text, rows);
+      }
+      return rows;
+    };
+  }, [quickIndex, quickSearchable, vocabulary, lang, quickRowReads]);
   // The compact menu's rail (Leo 2026-10-18): Starred if any model is starred, then each startable
   // harness with numbered top models and the rest under More models.
   const pickerStyle = useModelPickerStyle();
