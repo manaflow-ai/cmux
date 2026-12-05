@@ -343,7 +343,7 @@ extension SidebarListViewComponents {
     /// Flies the lifted view to its row's current frame (or `slot`, the
     /// band slot of a pin drop), then swaps it out and runs `then`.
     func land(_ drag: Drag, at slot: NSRect? = nil, then: (@MainActor () -> Void)? = nil, alongside: (@MainActor () -> Void)? = nil) {
-        let tile = drag.tileSource.flatMap { source in drag.tileRegion?.itemView(source.item).map { convert($0.bounds, from: $0).clippedX(to: bounds) } } // as `dragTile` cut it
+        let tile = drag.tileSource.flatMap { source in drag.tileRegion?.itemView(source.item).map { convert($0.fillFrame, from: $0).clippedX(to: bounds) } } // as `dragTile` cut it
         // The dragged rows where the layout just applied puts them (their views' model frames), not the
         // `displayed` geometry: on the document path that can lag the views a held drag moved (ptr5: 36 pt pops).
         // A group's card also covers its members' line, as it did when it lifted (SidebarListLift.blockFrame).
@@ -517,7 +517,7 @@ extension SidebarListViewComponents {
     /// The frame `views` cover in the list once their springs end: their model frames (additive springs leave
     /// the model at the final value; the presentation may still move), unioned. Nil without a view in the list.
     func settledFrame(_ views: [NSView]) -> NSRect? {
-        let frames = views.filter { $0.isDescendant(of: self) }.map { convert($0.bounds, from: $0) }
+        let frames = views.filter { $0.isDescendant(of: self) }.map { convert(($0 as? SidebarItemRowView)?.fillFrame ?? $0.bounds, from: $0) } // a band row: its fill, as it lifted
         guard let first = frames.first else { return nil }
         return frames.dropFirst().reduce(first) { $0.union($1) }.clippedX(to: bounds) // a band row runs past the edge by its trim
     }

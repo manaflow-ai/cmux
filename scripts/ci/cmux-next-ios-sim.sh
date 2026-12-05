@@ -259,6 +259,10 @@
 #                          ws-heavy-live feed-live ws-2000 (the first two: a
 #                          busy Mac on the real live path, ListStressSettings
 #                          CMUX_MOBILE_LIST_FLOOD)
+#                          ws-heavy-live-ls ws-500-live8-ls (those cases with the
+#                          Workspaces list's live structure on, DEV
+#                          workspaces.liveStructure: no reorder held while
+#                          scrolling, every structure change animated)
 #                          coord-sim (a heavy coordinator chat from coord-sim
 #                          streaming at 10x while it scrolls; its attach ms and
 #                          memory lines are in listperf/<run>.jsonl)
@@ -673,6 +677,8 @@ listperf_table=(
   "events-burst       inspector   LIST_COUNT=500 LIST_STREAM=1"
   "events-filter      inspector   LIST_COUNT=500 LIST_LIVE_HZ=20 LIST_FILTER=tool_call"
   "ws-heavy-live   workspaces  LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 LIST_FLOOD_BURST=500 LIST_PASSES=3 LIST_SPEED=2400"
+  "ws-heavy-live-ls  workspaces  LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 LIST_FLOOD_BURST=500 LIST_PASSES=3 LIST_SPEED=2400 LIST_LIVE_STRUCTURE=1"
+  "ws-500-live8-ls   workspaces  LIST_COUNT=500 LIST_LIVE_HZ=8 LIST_LIVE_STRUCTURE=1"
   "feed-live       feed        LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 FEED_STRESS=320 LIST_PASSES=2 LIST_SPEED=2400"
   "ws-2000         workspaces  LIST_COUNT=2000 LIST_PASSES=1"
   "ws-10000        workspaces  LIST_COUNT=10000 LIST_PASSES=1 LIST_SPEED=8000"
@@ -912,8 +918,8 @@ cleanup() {
     fi
     rm -rf "$work/pair-rig" || true
     if [[ -n "${mac_tag:-}" ]] && grep -qF -- "$mac_tag" /tmp/cmux-last-debug-log-path 2>/dev/null; then
-      if [[ -n "${prev_last_log:-}" ]]; then printf '%s\n' "$prev_last_log" > /tmp/cmux-last-debug-log-path || true
-      else rm -f /tmp/cmux-last-debug-log-path || true; fi
+      if [[ -n "${prev_last_log:-}" ]]; then { printf '%s\n' "$prev_last_log" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
+      else rm -f /tmp/cmux-last-debug-log-path 2>/dev/null || true; fi
     fi
     rm -rf "$mac_dd" || true
   fi

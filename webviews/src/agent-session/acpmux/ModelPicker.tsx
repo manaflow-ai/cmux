@@ -759,7 +759,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const newTab = useContext(OnNewTab);
   /// The chat's agent CLI has an update (hq#2569 #12): a row in the menu and the picker and a line
   /// in the chip's tooltip, never a banner over the chat. Never a dot on the chip: drawn between the
-  /// model and its effort it read "Opus 5.5 • Medium" (Leo 2026-10-21: "WE FUCKING HATE THE DOT").
+  /// model and its effort it read "Opus 5.5 • Medium" (Leo 2026-10-21: "We hate the dot").
   const update = useUpdateOffer();
   /// Every agent CLI with an update (Leo 2026-11-12, ask-3fdf0982ec): drawn where `update` was.
   const updates = useHarnessUpdates();

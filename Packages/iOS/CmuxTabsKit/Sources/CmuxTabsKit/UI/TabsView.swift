@@ -34,6 +34,9 @@ public struct TabsView<Source: TabsDataSource>: View {
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
                                safeBottom: outer.safeAreaInsets.bottom,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
+                        // The window controls' corner on iPad (an iPhone app in a window): the top
+                        // row starts past it, as a navigation bar's leading items do.
+                        .environment(\.tabsKitLeadingCorner, full.containerCornerInsets.topLeading)
                 }
                 .ignoresSafeArea()
             }
@@ -72,9 +75,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.tabsKitLeadingCorner) private var leadingCorner
     /// The strip rests on the New Tab chip: the active tab stays on screen as it was, under the
     /// chip's menu (Aziz, 2026-12-02: "I prefer it to preserve the current tab").
     @State private var parkedOnNewTab = false
+    /// The tab on screen when the strip parked on the New Tab chip. The strip shows the chip only
+    /// while that tab is still active: the tab a pick makes takes the strip in the same update as
+    /// its chip is inserted, so the row never jumps to the chip's new place and back (I24).
+    @State private var parkedOver: TabsKitTab.ID?
     /// The New Tab chip's menu is open.
     @State private var newTabMenuOpen = false
     /// A kind was picked in the menu while this tab was on screen: the tab it makes slides in
@@ -184,7 +192,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var toolbarLayout: ToolbarLayout {
         ToolbarLayout.make(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                            editing: chrome.editing, splitBack: activeTab?.navigation.canGoForward == true, labelWidth: 69,
-                           noBack: activeTab?.features.contains(.history) != true)
+                           noBack: activeTab?.features.contains(.history) != true, leadingCorner: leadingCorner)
     }
 
     var body: some View {
@@ -233,6 +241,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         source.accessory(for: tab, context: contentContext(for: tab.id))
+                            // On the row's own views, not on the full-screen frame below: there,
+                            // `accessibilityHidden(false)` made the frame an unlabeled full-screen
+                            // element whenever the row is empty (a terminal tab, whose key row and
+                            // composer are its page's), drawn over the page, and it answered every
+                            // accessibility hit test: VoiceOver could not reach the terminal's dock.
+                            .accessibilityHidden(!isActive)
                     }
                     // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
                     .padding(.bottom, keyboard > 0 ? keyboard
@@ -240,7 +254,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .frame(width: size.width, height: size.height)
                     .offset(x: livePageX(tab.id) + (livePagesOn && chrome.swiping ? chrome.swipeOffset : 0))
                     .allowsHitTesting(isActive && !(livePagesOn && chrome.swiping))
-                    .accessibilityHidden(!isActive)
                 }
             }
 
@@ -363,6 +376,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // closed) is offered as a static card too, so it rides the reflow
         // with the other cards instead of appearing as the live page.
         .onChange(of: activeID) { old, new in
+            // A tab the New Tab menu just made (its own field may already hold the keyboard).
+            let madeByNewTab = old != nil && old == newTabPickedFrom
             if let new {
                 let viewID = tabs.first { $0.id == new }?.viewID ?? new
                 StripProbe.note { log, now in
@@ -380,7 +395,18 @@ struct TabsScreen<Source: TabsDataSource>: View {
             }
             if parkedOnNewTab { leaveNewTabPage() }
             // A new browser tab opens with its address field up, as Safari's does.
-            if let new, zoomState.phase == .page, source.takeAddressEditingRequest(for: new) { beginEditing() }
+            let opensAddress = new.map { zoomState.phase == .page && source.takeAddressEditingRequest(for: $0) } ?? false
+            // Another tab is the page now: the keyboard of the one that left goes with it, by
+            // every route (a swipe, a chip, the quick slide, a link or notification that opens a
+            // tab), as Safari's does (`TabSwitchKeyboard`). A tab the New Tab menu made keeps the
+            // keyboard its own field raises (I24); the page left then lets its own go (a streamed
+            // page that is no longer the active one).
+            if TabSwitchKeyboard.leavingPageLetsGo(hadActive: old != nil, onPage: zoomState.phase == .page,
+                                                   editingAddress: chrome.editing, opensAddress: opensAddress,
+                                                   madeByNewTab: madeByNewTab) {
+                endPageEditing()
+            }
+            if opensAddress { beginEditing() }
             if zoomState.phase == .overview { activeChangedOnGrid = true }
             guard zoomState.phase == .overview, let new, new != staticCardID else { return }
             if let old, old == staticCardID { source.resumeLiveContent(old) }
@@ -438,6 +464,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
         .onChange(of: zoomState.headingToOverview) { _, heading in
             if let binding = isShowingOverview, binding.wrappedValue != heading { binding.wrappedValue = heading }
+            // The page zooms into its card: its keyboard goes with it, as Safari's does. The page
+            // stays mounted through the zoom and on the grid, so a keyboard its own view holds (a
+            // streamed browser, a web page's field) stayed up over the grid until this (Aziz,
+            // 2026-12-04). Only once the zoom heads to the grid (Tabs, a pinch or bar drag let go
+            // toward it): a pinch let go short of it leaves the keyboard where it was.
+            if heading, keyboard > 0 { endPageEditing() }
         }
         .onChange(of: tabs.isEmpty, initial: true) { _, empty in
             // Closing the last tab opens a fresh one, as Safari does.
@@ -494,7 +526,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// A live page's context: the active tab's, or for a page beside it the same, not interactive.
     private func contentContext(for id: TabsKitTab.ID) -> TabsKitContentContext {
         var context = contentContext
-        if id != activeID { context.isInteractive = false }
+        if id != activeID {
+            context.isInteractive = false
+            context.isActivePage = false
+        }
         return context
     }
 
@@ -514,6 +549,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             })
         context.showsTabStrip = strip
         context.isPageMenuOpen = chrome.menuOpen
+        context.isQuickSliding = quickSlide.phase != .idle && quickSlide.phase != .railing
         context.onBeginAddressEditing = { self.beginEditing() }
         context.onOpenPageMenu = { anchor in self.openPageMenu(from: anchor) }
         return context
@@ -736,8 +772,15 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private func endEditing() {
         guard chrome.editing else { return }
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        endPageEditing()
         withAnimation(theme.motion.resolve(theme.motion.editEnd)) { chrome.editing = false }
+    }
+
+    /// Takes the keyboard from whatever holds it on this screen: the address field, or a view
+    /// inside the page (a composer, a web view's field, a streamed page's key input). Each page
+    /// follows its own view's resign (a streamed page's Keyboard button comes back).
+    private func endPageEditing() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private func go(_ text: String) {
@@ -1144,6 +1187,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 stripTapTarget = nil
                 chrome.swipeOffset = 0
                 chrome.swiping = false
+                parkedOver = activeID
                 parkedOnNewTab = true
                 newTabMenuOpen = true
             }
@@ -1157,7 +1201,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     /// The entry the strip rests on: the New Tab chip while it is picked, else the active tab.
-    private var stripShownID: String? { parkedOnNewTab ? PagedTabStrip.newTabID : activeID }
+    private var stripShownID: String? { parkedOnNewTab && parkedOver == activeID ? PagedTabStrip.newTabID : activeID }
 
     /// A swipe past the last tab rolls onto the New Tab chip, which opens its menu
     /// (`TabsKitDevSwitch.newTabMenuKey`).
@@ -1249,6 +1293,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// tab became active, the grid is opening, or the menu was dismissed).
     private func leaveNewTabPage() {
         parkedOnNewTab = false
+        parkedOver = nil
         newTabMenuOpen = false
         StripProbe.shared?.keptID = nil
     }
@@ -1301,6 +1346,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 // is built for the landing (the menu's rows are the source's options).
                 StripProbe.shared?.keptID = activeTab?.viewID ?? activeID
                 endStripSwipe()
+                parkedOver = activeID
                 parkedOnNewTab = true
                 newTabMenuOpen = true
             case .newTab:

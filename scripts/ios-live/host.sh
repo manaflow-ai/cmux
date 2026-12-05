@@ -81,7 +81,17 @@ set -euo pipefail
 # run, test; through shims on the run's PATH). Each holds one flock of IOS_LIVE_ROOT/logs/build.N.lock while it runs;
 # test-without-building and the simulator runs take none. A build that finds every slot held says so in one line and
 # waits; a test run counts that wait in its wait_s. aws-m4pro-1 (14 cores, 6 slots), 2026-12-04: six cold builds at once
-# held its load average at 600-1000.
+# held its load average at 600-1000. A host's own count can live in host.own.conf (`build_slots=N`, written by whoever runs
+# the host, never by a take): it decides when the caller sends none, the launchd supervisor's warm builds included.
+#
+# App cache (IOS_LIVE_ROOT/app-cache, supervisor_version 8): one app build per commit per host. An `up` with no patch
+# (a take's first `up`, the `up` at the tip a release does, the warm keeper's) built the same app in every slot that ran
+# it, each in its own DerivedData. Now the first one stores its app under the commit and the Xcode build that made it
+# (a copy-on-write clone), and every other slot's `up` at that commit installs it from there: no checkout, no FFI, no
+# xcodebuild. A second `up` of a commit another slot is building waits for that build (app-cache/SHA.lock) and installs
+# its app. The supervisor brings every free slot of the host up at the tip from the cache (fill_tick), so each slot's
+# iPhone runs the tip whether or not anyone took it. A swap still builds in the slot's own DerivedData; the warm keeper
+# keeps the first slots' DerivedData at the tip (state.json dd_base), and a take prefers such a slot.
 base_root="${IOS_LIVE_ROOT:-$HOME/ios-live}"
 slot="${IOS_LIVE_SLOT:-}"
 person="${IOS_LIVE_PERSON:-}"
@@ -89,6 +99,9 @@ pair="${IOS_LIVE_PAIR:-}"
 # host.conf: what the last slot-take said about this host (its slot count, how many slots the warm keeper keeps
 # at the tip and how often), so the launchd supervisor, which has no client env, keeps the same numbers.
 host_conf() { sed -n "s/^$1=\([0-9]*\)\$/\1/p" "$base_root/host.conf" 2>/dev/null | tail -n 1 || true; }
+# host.own.conf: what whoever runs the host sets for it (build_slots, cold_slot_gib, fill), never written by a take (a
+# take rewrites host.conf with the client's counts, and an older client's take drops any line it does not know).
+host_own() { sed -n "s/^$1=\([0-9]*\)\$/\1/p" "$base_root/host.own.conf" 2>/dev/null | tail -n 1 || true; }
 slot_count="${IOS_LIVE_SLOTS_PER_HOST:-$(host_conf slots)}"; slot_count="${slot_count:-3}"
 root="$base_root"
 repo_url="https://github.com/manaflow-ai/cmux.git"
@@ -127,7 +140,8 @@ min_free=$((10#$min_free))
 # The disk cap (above disk_py): what a cold slot takes on the Data volume, the most slots the warm keeper keeps at the
 # tip, and its shortest interval. The two warm limits are fixed here, not read from the client or host.conf, so a client
 # older than #74522 (which sends 6 and 600 with every take) cannot raise them.
-cold_gib="${IOS_LIVE_COLD_SLOT_GIB:-35}"
+# host.own.conf cold_slot_gib: the host's own measure of a slot, when the env names none.
+cold_gib="${IOS_LIVE_COLD_SLOT_GIB:-$(host_own cold_slot_gib)}"; cold_gib="${cold_gib:-35}"
 [[ "$cold_gib" =~ ^[0-9]{1,4}$ ]] || { echo "ios-live: bad IOS_LIVE_COLD_SLOT_GIB $cold_gib" >&2; exit 1; }
 cold_gib=$((10#$cold_gib))
 warm_cap_slots=2
@@ -231,7 +245,7 @@ own_home() {
 tui_client_env() {
   [[ -x scripts/cmux-next/pin-cmux-tui.sh && -x scripts/cmux-next/build-cmux-tui-client.sh ]] || return 0
   scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready (' && return 0
-  [[ -e ghostty-next/.git ]] || git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true
+  git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true  # at its gitlink, as _pair-mac-build
   local z=/Users/Shared/cmux-build-fleet/tools/bin/zig client
   # Cargo runs only on a build host: a fleet Mac (its build-fleet tools) says so with the fleet build tag.
   [[ -d /Users/Shared/cmux-build-fleet/tools ]] || return 0
@@ -340,12 +354,18 @@ if not owner: sys.exit("ios-live: slot take needs an owner")
 def built(i):
     try: return bool(json.load(open(os.path.join(base, "slots", str(i), "state.json"))).get("base"))
     except Exception: return False
-# Your own slot first, so a second take renews it rather than holding two; then a free slot that is already
-# built (the warm keeper keeps one per host at the tip), so a swap is ~16 s, not a cold build; then any free slot.
+# Your own slot first, so a second take renews it rather than holding two; then a free slot whose own DerivedData is
+# built at its base (the warm keeper keeps one or two per host at the tip), so a swap is ~16 s; then a free slot that is
+# up (the app cache brings every free slot up at the tip; its first swap builds its DerivedData); then any free slot.
 tested = lambda i: os.path.isdir(os.path.join(base, "slots", str(i), "test-dd"))
+def warm(i):  # built, and its own DerivedData was built at that base (dd_base): a swap there is incremental
+    try: st = json.load(open(os.path.join(base, "slots", str(i), "state.json")))
+    except Exception: return False
+    return bool(st.get("base")) and st.get("dd_base") == st.get("base")
 passed = False
-for pick in {"own": ("own",), "built": ("own", "built"), "nocold": ("own", "built", "tested")}.get(mode, ("own", "built", "free")):
+for pick in {"own": ("own",), "built": ("own", "warm", "built"), "nocold": ("own", "warm", "built", "tested")}.get(mode, ("own", "warm", "built", "free")):
     for i in range(1, n + 1):
+        if pick == "warm" and not warm(i): continue
         if pick == "built" and not built(i): continue
         if pick == "tested" and (built(i) or not tested(i)):
             if not built(i) and not passed:
@@ -462,7 +482,7 @@ ffi_cache_env() {
 }
 
 build_slot_count() {
-  local n="${IOS_LIVE_BUILD_SLOTS:-}"
+  local n="${IOS_LIVE_BUILD_SLOTS:-$(host_own build_slots)}"
   if [[ -z "$n" ]]; then
     n="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
     n=$(( n / 4 )); (( n >= 1 )) || n=1
@@ -727,7 +747,13 @@ gen_project() {
   echo "$stamp" >"$root/project.stamp"; gen_how=generated
 }
 
-has_live_code() { [[ -x "$src/scripts/live-code/ios-sim.sh" || -f "$src/scripts/live-code/ios-sim.sh" ]]; }
+# Live code needs both the script and an app that starts its watcher (CmuxLiveCode's LiveCodeRedraw). cmux#73277 put
+# the iPhone app back to 2026-11-22 and left the script: every `up` built live code, the app launched and never watched
+# (ios-sim.sh run: "did not start watching ... in 10 s"), so no slot came up. Without the watcher the slot builds plain.
+has_live_code() {
+  [[ -f "$src/scripts/live-code/ios-sim.sh" ]] || return 1
+  grep -rqs --include='*.swift' -e 'LiveCodeRedraw' "$src/cmux-next-ios/App" "$src/cmux-next-ios/CmuxMobileKit/Sources"
+}
 
 # A slot keeps its DerivedData across bases, and Xcode keys an explicit .pcm by its compile arguments without checking
 # its input headers: when a binary target's pin moves (same header path, same arguments) the old .pcm is reused and
@@ -786,6 +812,93 @@ build_app() {
   fi
   ln -sf "$log" "$root/logs/build-latest.log"
   bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+}
+
+# --- the app cache: one app build per commit per host (the top of this file) ----------------------------------------
+# IOS_LIVE_APP_CACHE: 1 (default) an `up` with no patch installs the cached app of its commit, else builds and stores it;
+# publish: builds in the slot's own DerivedData anyway (the warm keeper, which keeps that DerivedData at the tip) and
+# stores it; only: installs from the cache or fails, never builds (the supervisor's fill); 0: off. Only a plain build
+# is stored (a live code build's swift patches need the slot's own build) and never a pair's (its app carries its tag).
+app_cache="$base_root/app-cache"
+app_cache_mode="${IOS_LIVE_APP_CACHE:-1}"
+app_cache_keep="${IOS_LIVE_APP_CACHE_KEEP:-6}"
+[[ "$app_cache_mode" =~ ^(0|1|publish|only)$ ]] || { echo "ios-live: bad IOS_LIVE_APP_CACHE $app_cache_mode (0, 1, publish, only)" >&2; exit 1; }
+[[ "$app_cache_keep" =~ ^[1-9][0-9]?$ ]] || { echo "ios-live: bad IOS_LIVE_APP_CACHE_KEEP $app_cache_keep" >&2; exit 1; }
+# app_cache_xcode: the Xcode build that makes the app (its ProductBuildVersion), part of the cache key.
+app_cache_xcode() {
+  local plist v=""
+  plist="${DEVELOPER_DIR:-$(xcode-select -p)}/../version.plist"
+  [[ -f "$plist" ]] && v="$(/usr/libexec/PlistBuddy -c 'Print :ProductBuildVersion' "$plist" 2>/dev/null || true)"
+  [[ "$v" =~ ^[A-Za-z0-9.]+$ ]] || v="unknown"
+  echo "$v"
+}
+# app_cache_sha REF: the commit an `up` at REF builds, with no checkout: a full sha as it is, the tip of $branch from
+# GitHub (as checkout reads it). Nothing for any other ref, or when GitHub does not answer: that `up` builds as before.
+app_cache_sha() {
+  local s=""
+  if [[ "$1" =~ ^[0-9a-f]{40}$ ]]; then echo "$1"; return 0; fi
+  [[ "$1" == "origin/$branch" ]] || return 0
+  s="$(set -o pipefail; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1)" || s=""
+  [[ "$s" =~ ^[0-9a-f]{40}$ ]] && echo "$s"
+  return 0
+}
+# app_cache_entry SHA: the cache's folder for SHA built by this Xcode, when it holds an app.
+app_cache_entry() {
+  local d; d="$app_cache/$1.$(app_cache_xcode)"
+  [[ -f "$d/meta.json" ]] || return 1
+  ls "$d"/*.app/Info.plist >/dev/null 2>&1 || return 1
+  echo "$d"
+}
+# app_cache_lock SHA: hold app-cache/SHA.lock on fd 7 (bash keeps it open; python takes the flock on that open file),
+# so a second `up` of SHA waits for the slot that is building it, then installs its app. fd 7 is closed for the builds
+# and the launch (7>&-), so nothing they leave running keeps it. app_cache_unlock lets go.
+app_cache_lock() {
+  mkdir -p "$app_cache"
+  exec 7>>"$app_cache/$1.lock"
+  if ! python3 -I -c 'import fcntl; fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null; then
+    echo "ios-live: another slot is building ${1:0:12}; waiting for it, to install its app" >&2
+    python3 -I -c 'import fcntl; fcntl.flock(7, fcntl.LOCK_EX)'
+  fi
+}
+app_cache_unlock() { exec 7>&-; }
+# app_cache_store SHA: the slot's just-built app ($app) into the cache under SHA (a copy-on-write clone on APFS), then
+# only the newest IOS_LIVE_APP_CACHE_KEEP (6) commits kept. A failure only says so: the slot's own build stands.
+app_cache_store() {
+  local sha="$1" xc d tmp old
+  xc="$(app_cache_xcode)"; d="$app_cache/$sha.$xc"
+  [[ -d "$d" ]] && return 0
+  tmp="$app_cache/.tmp-$sha-$$"
+  rm -rf "$tmp"; mkdir -p "$tmp"
+  if { cp -c -R "$app" "$tmp/" 2>/dev/null || cp -R "$app" "$tmp/"; } \
+    && printf '{"sha": "%s", "xcode": "%s", "built_in": "%s", "at": "%s"}\n' "$sha" "$xc" "$root" "$(date -u +%FT%TZ)" >"$tmp/meta.json" \
+    && mv "$tmp" "$d" 2>/dev/null; then
+    echo "ios-live: app of ${sha:0:12} stored in the host's app cache ($d)" >&2
+  else
+    rm -rf "$tmp"; echo "ios-live: storing the app of ${sha:0:12} in the app cache failed; built anyway" >&2
+  fi
+  # Oldest first past the newest $app_cache_keep. A slot that installed one has its own clone (slot/app), so removing
+  # an entry never takes an app away from a slot.
+  for old in $(ls -1dt "$app_cache"/*.*/ 2>/dev/null | tail -n "+$((app_cache_keep + 1))"); do
+    old="${old%/}"; rm -rf "$old" "${old%.*}.lock"
+  done
+}
+# app_cache_install OWNER KIND SHA DIR T0: the slot's app is DIR's (cloned into slot/app), installed and launched; no
+# checkout, FFI or build. state.json says so (app_cache hit, build_ms 0); dd_base stays the slot's own DerivedData's.
+app_cache_install() {
+  local owner="$1" kind="$2" sha="$3" d="$4" t0="$5" t4 t5 a
+  a="$(ls -d "$d"/*.app | head -n 1)"
+  rm -rf "$root/app.tmp"; mkdir -p "$root/app.tmp"
+  cp -c -R "$a" "$root/app.tmp/" 2>/dev/null || cp -R "$a" "$root/app.tmp/" || die "could not copy the cached app $a"
+  rm -rf "$root/app"; mv "$root/app.tmp" "$root/app"
+  app="$root/app/$(basename "$a")"; build_kind=plain
+  bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+  t4=$(now_ms)
+  ensure_device 7>&-; install_and_launch 7>&-; t5=$(now_ms)
+  rm -f "$root/current.patch"; rm -rf "$root/live-patches"
+  state_set base="$sha" patch=none owner="$owner" udid="$udid" bundle_id="$bundle_id" app="$app" \
+    build_kind=plain last_kind="$kind" ffi_how="app cache" gen_how="app cache" app_cache="hit $(basename "$d")" \
+    ffi_ms=0 gen_ms=0 build_ms=0 build_wait_ms=0 install_launch_ms=$((t5-t4)) total_ms=$((t5-t0))
+  cat "$root/state.json"
 }
 
 ensure_device() {
@@ -878,18 +991,41 @@ install_and_launch() {
 
 # rebuild OWNER KIND BASE [PATCH]: checkout, FFI, project, build, install, launch, timings.
 rebuild() {
-  local owner="$1" kind="$2" ref="$3" patch="${4:-}" t0 t1 t2 t3 t4 t5 base digest=none
+  local owner="$1" kind="$2" ref="$3" patch="${4:-}" t0 t1 t2 t3 t4 t5 base digest=none cache_sha="" cached="" cache_how=off
   t0=$(now_ms)
+  # The app cache: an `up` with no patch (not a pair's) at a commit this host built already installs that app.
+  if [[ "$kind" == up && -z "$patch" && -z "$pair" && "$app_cache_mode" != 0 ]]; then
+    cache_sha="$(app_cache_sha "$ref")"
+    if [[ -n "$cache_sha" ]]; then
+      pick_xcode
+      if [[ "$app_cache_mode" != publish ]] && cached="$(app_cache_entry "$cache_sha")"; then
+        app_cache_install "$owner" "$kind" "$cache_sha" "$cached" "$t0"; return 0
+      fi
+      [[ "$app_cache_mode" != only ]] || die "the app cache has no app of ${cache_sha:0:12} (IOS_LIVE_APP_CACHE=only builds nothing)"
+      app_cache_lock "$cache_sha"  # a slot building it now: wait for it, then take its app
+      if [[ "$app_cache_mode" != publish ]] && cached="$(app_cache_entry "$cache_sha")"; then
+        app_cache_unlock; app_cache_install "$owner" "$kind" "$cache_sha" "$cached" "$t0"; return 0
+      fi
+      ref="$cache_sha"; cache_how=miss
+    fi
+  fi
+  [[ "$app_cache_mode" != only ]] || die "IOS_LIVE_APP_CACHE=only installs only a cached app; nothing to install for ${ref:0:40}"
   base="$(checkout "$ref" "$patch")"
   [[ -n "$patch" && -s "$patch" ]] && digest="$(shasum -a 256 "$patch" | cut -c1-12)"
   pick_xcode; ensure_xcodegen
   : >"$build_wait_file"  # this rebuild's waits for a build slot (build_slot_run), in ffi_ms and build_ms
-  t1=$(now_ms); build_ffi; t2=$(now_ms); gen_project; t3=$(now_ms); build_app; t4=$(now_ms)
-  ensure_device; install_and_launch; t5=$(now_ms)
+  t1=$(now_ms); build_ffi 7>&-; t2=$(now_ms); gen_project 7>&-; t3=$(now_ms); build_app 7>&-; t4=$(now_ms)
+  if [[ "$kind" == up && -z "$patch" && -z "$pair" && "$app_cache_mode" != 0 && "$build_kind" == plain ]]; then
+    app_cache_store "$base"; cache_how=stored
+  fi
+  [[ -z "$cache_sha" ]] || app_cache_unlock
+  rm -rf "$root/app"  # a cached app this slot ran before: it runs its own build now
+  ensure_device 7>&-; install_and_launch 7>&-; t5=$(now_ms)
   [[ -n "$patch" && -s "$patch" ]] && cp "$patch" "$root/current.patch" || rm -f "$root/current.patch"
   rm -rf "$root/live-patches"  # the new build has none of the live patches in it
+  # dd_base: the commit the slot's own DerivedData was last built at (a take prefers a slot whose dd_base is its base).
   state_set base="$base" patch="$digest" owner="$owner" udid="$udid" bundle_id="$bundle_id" app="$app" \
-    build_kind="$build_kind" last_kind="$kind" ffi_how="$ffi_how" gen_how="$gen_how" \
+    build_kind="$build_kind" last_kind="$kind" ffi_how="$ffi_how" gen_how="$gen_how" app_cache="$cache_how" dd_base="$base" \
     ffi_ms=$((t2-t1)) gen_ms=$((t3-t2)) build_ms=$((t4-t3)) build_wait_ms="$(build_wait_ms "$build_wait_file")" \
     install_launch_ms=$((t5-t4)) total_ms=$((t5-t0))
   cat "$root/state.json"
@@ -1070,6 +1206,7 @@ sys.exit(0 if o.get("until", 0) > time.time() and o.get("owner") != sys.argv[2] 
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
   warm_tick
+  fill_tick
 }
 
 # --- the disk cap (supervisor_version 6) -----------------------------------------------------------------------------
@@ -1338,8 +1475,10 @@ sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < float(sys.argv[2]) e
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 0
   for ((n = 1; n <= want && n <= slot_count; n++)); do
     d="$base_root/slots/$n"
+    # Its own DerivedData at the tip (dd_base), not only its app: a slot the app cache brought up at the tip still swaps
+    # from a cold DerivedData. A state.json older than dd_base reads its base.
     base="$(python3 -I -c 'import json,sys
-try: print(json.load(open(sys.argv[1])).get("base",""))
+try: s = json.load(open(sys.argv[1])); print(s.get("dd_base", s.get("base", "")))
 except Exception: print("")' "$d/state.json")"
     [[ "$base" == "$tip" ]] && continue
     IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease take ios-live-warm 120 >/dev/null 2>&1 || continue
@@ -1355,6 +1494,50 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
   done
 }
 
+# fill_tick (supervisor_version 8): every free slot's iPhone runs the tip, from the app cache. Once the cache holds the
+# tip (a slot's `up` or the warm keeper built it), a slot that is free, or that the disk cap holds, and whose base is not
+# the tip is brought up at the tip in the background (_fill-one, IOS_LIVE_APP_CACHE=only: no checkout and no build, a
+# clone of the app, the device made and booted when it has none, the app installed and launched), one slot at a time
+# (logs/fill.lock, log logs/fill.log). A free slot is leased to ios-live-warm meanwhile; a slot the disk cap holds is
+# brought up under the cap's own hold (up, it is warm to the cap, which then lets it go). Only over the floor plus
+# IOS_LIVE_FILL_GIB (default 3: a device and its installed app). The tip is read at most once a minute (GitHub, else the
+# fleet mirror). A slot whose fill failed waits 10 min for the next try. IOS_LIVE_FILL=0 (or fill=0 in host.own.conf): off.
+fill_tick() {
+  [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" && "$app_cache_mode" != 0 && "$(uname -s)" == Darwin ]] || return 0
+  [[ "${IOS_LIVE_FILL:-$(host_own fill)}" != 0 ]] || return 0
+  lock_busy "$base_root/logs/fill.lock" && return 0
+  local fill_gib="${IOS_LIVE_FILL_GIB:-3}" tipf="$base_root/logs/fill.tip" tip="" n d base who
+  [[ "$fill_gib" =~ ^[0-9]{1,4}$ ]] || fill_gib=3
+  below_floor && return 0
+  if [[ "$data_free" =~ ^[0-9]+$ ]] && (( data_free < min_free + 10#$fill_gib )); then return 0; fi
+  if python3 -I -c 'import os, sys, time
+sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < 60 else 1)' "$tipf" 2>/dev/null; then
+    tip="$(cat "$tipf" 2>/dev/null)"
+  else
+    tip="$(app_cache_sha "origin/$branch")"
+    [[ -n "$tip" ]] || tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null)" || tip=""
+    echo "$tip" >"$tipf"
+  fi
+  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 0
+  app_cache_entry "$tip" >/dev/null || return 0
+  for ((n = 1; n <= slot_count; n++)); do
+    d="$base_root/slots/$n"
+    base="$(python3 -I -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("base",""))
+except Exception: print("")' "$d/state.json")"
+    [[ "$base" == "$tip" ]] && continue
+    python3 -I -c 'import os, sys, time
+sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < 600 else 1)' "$d/logs/fill.failed" 2>/dev/null && continue
+    who="$(python3 -I -c 'import json, sys, time
+try: o = json.load(open(sys.argv[1]))
+except Exception: o = {}
+print(o.get("owner", "") if o.get("until", 0) > time.time() else "")' "$d/lease/owner.json" 2>/dev/null)"
+    [[ -z "$who" || "$who" == "$cap_owner" ]] || continue
+    detach "$base_root/logs/fill.log" bash "$self" _fill-one "$n" "$tip" "${who:-ios-live-warm}"
+    return 0
+  done
+}
+
 # The launchd agent runs a copy of this script that only supervise-install replaces, so an older
 # checkout's host.sh (any call copies its own to bin/host.sh) never takes supervision away.
 plist_label=com.cmux.ios-live.supervise
@@ -1363,8 +1546,10 @@ plist_label=com.cmux.ios-live.supervise
 # 5: warm builds take build slots and the FFI cache, 6: the disk cap: warm counts clamped to 2 and 1800 s whatever
 # host.conf says, a warm build only with room for a cold slot over the floor, free slots held while there is none,
 # finished runs and free slots' build products trimmed under the floor plus one cold slot, 7: cap holds last 2 h and
-# are renewed before each slot's supervise-one, the trim says why it keeps a finished run).
-supervisor_version=7
+# are renewed before each slot's supervise-one, the trim says why it keeps a finished run, 8: the app cache: fill_tick
+# brings free slots up at the tip from it, the warm keeper keeps its slots' own DerivedData at the tip, host.own.conf
+# build_slots and cold_slot_gib).
+supervisor_version=8
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -1505,7 +1690,8 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$base_root/logs/warm.lock" ]]; then with_lock try "$base_root/logs/warm.lock" bash "$self" _warm-one "$@"; fi
     echo "$(date -u +%FT%TZ) warm slot $n at ${tip:0:12}: start"
     t0=$(now_ms); rc=0
-    IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" nice -n 10 bash "$self" up ios-live-warm "$tip" >/dev/null 2>&1 || rc=$?
+    # publish: built in the slot's own DerivedData (that is what keeps a swap there warm), and stored in the app cache.
+    IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" IOS_LIVE_APP_CACHE=publish nice -n 10 bash "$self" up ios-live-warm "$tip" >/dev/null 2>&1 || rc=$?
     echo "$(date -u +%FT%TZ) warm slot $n: up exit $rc in $(( ($(now_ms) - t0) / 1000 )) s"
     if [[ "$rc" == 0 ]]; then
       t1=$(now_ms); rc2=0
@@ -1520,6 +1706,21 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
       echo "$(date -u +%FT%TZ) warm slot $n: test tree build: $st (in $(( ($(now_ms) - t1) / 1000 )) s)"
     fi
     IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease release ios-live-warm >/dev/null 2>&1 || true ;;
+  _fill-one)  # _fill-one N TIP OWNER: slot N up at TIP from the app cache, as OWNER: ios-live-warm (leased here) or the
+    # disk cap's hold (fill_tick). One at a time per host (logs/fill.lock).
+    n="${1:?}"; tip="${2:?}"; who="${3:?}"
+    if [[ "${IOS_LIVE_LOCKED:-}" != "$base_root/logs/fill.lock" ]]; then with_lock try "$base_root/logs/fill.lock" bash "$self" _fill-one "$@"; fi
+    if [[ "$who" == ios-live-warm ]]; then
+      IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease take ios-live-warm 30 >/dev/null 2>&1 || exit 0
+    fi
+    echo "$(date -u +%FT%TZ) fill slot $n at ${tip:0:12} from the app cache (as $who): start"
+    t0=$(now_ms); rc=0
+    mkdir -p "$base_root/slots/$n/logs"
+    IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" IOS_LIVE_APP_CACHE=only bash "$self" up "$who" "$tip" \
+      >"$base_root/slots/$n/logs/fill.log" 2>&1 || rc=$?
+    if [[ "$rc" == 0 ]]; then rm -f "$base_root/slots/$n/logs/fill.failed"; else touch "$base_root/slots/$n/logs/fill.failed"; fi
+    echo "$(date -u +%FT%TZ) fill slot $n: up exit $rc in $(( ($(now_ms) - t0) / 1000 )) s$([[ "$rc" == 0 ]] || echo " (log $base_root/slots/$n/logs/fill.log)")"
+    [[ "$who" != ios-live-warm ]] || IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease release ios-live-warm >/dev/null 2>&1 || true ;;
   slots)  # one line per slot: N, base, holder
     slots_py list "" 20 ;;
   erase)  # erase OWNER: a slot's device back to new (slimmed again), then booted. Only on purpose: nothing calls it for a person.
@@ -1868,7 +2069,10 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
           IOS_LIVE_PAIR_UP_AGAIN=1 exec bash "$self" pair-up "$@"
         fi
       fi
-      (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") >/dev/null 2>&1 || true
+      # The clear's refusal or failure goes to the log: hidden, a refused mac-dd left the same stale module for
+      # the second build (cmux10s-mac-mini pair 1, 2026-12-05).
+      (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") \
+        >>"$root/logs/mac-build.first.log" 2>&1 || echo "ios-live: clearing $root/mac-dd failed (logs/mac-build.first.log)" >&2
       build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
         die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
@@ -1879,8 +2083,13 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
   _pair-mac-build)  # _pair-mac-build TAG: the tagged DEBUG Mac app into mac-dd/ (incremental after the first)
     tag="${1:?}"; cd "$src"
     {
+      # Every build, not only when a submodule is missing: `checkout` moves the tree with `git checkout`, which
+      # leaves a submodule where it was. cmux10s-mac-mini pair 1 kept ghostty-next at dc2b974 while the tip's
+      # gitlink moved to eec9bac (2026-12-04 22:3xZ): cmux-tui failed on GHOSTTY_TERMINAL_SCREEN_DIGEST_VERSION
+      # and reload.sh refused the dirty "M ghostty-next", so the pair stayed at 665b4149 and missed #73957.
+      # At the gitlink already, this fetches nothing.
       for sub in ghostty ghostty-next; do
-        [[ -e "$sub/.git" ]] || git submodule update --init --depth 1 "$sub" || exit 1
+        git submodule update --init --depth 1 "$sub" || exit 1
       done
       [[ -f GhosttyKit.xcframework/Info.plist ]] || ./scripts/download-prebuilt-ghosttykit.sh || exit 1
       ./scripts/ensure-metal-toolchain.sh || exit 1

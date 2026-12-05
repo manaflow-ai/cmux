@@ -289,19 +289,17 @@ final class TabContentCache {
             return nil
         }
         if let adopted = pageRequests.takeAdoption(for: tab) { return tracked(install(adopted, for: key), tab) }
-        // A stand-in's page and chrome come once its first frame (the tab selected on its themed pane) committed.
-        if ProvisionalTab.isProvisional(surface: tab.surface), framedStandIns.insert(key).inserted, pendingBrowsers.insert(key).inserted {
+        let url = MachineBrowserPages(cache: self).recordURL(tab) ?? recordURL(tab), isStandIn = ProvisionalTab.isProvisional(surface: tab.surface)
+        if let url, MacScreenRecord.matches(url) { pageRequests.services?.macScreenTabs.replaceBrowserTab(key, url: url); return nil }
+        if let page = appPage(for: tab, url: url) { return page }
+        // Ready Chromium stand-in: pure-Swift CEFTab (`createAfterCommit` defers `createWindow`/`tab_add`), atomic chrome bind in Turn 0.
+        if isStandIn, tab.browserEngine == BrowserEngineTag.cef.rawValue, browserTabs.cefUnavailable() == nil,
+           !pendingBrowsers.contains(key), let page = ChromiumNewTabNow(cache: self).page(tab, url: url) { return tracked(install(page, for: key), tab) }
+        // Cold Chromium or WebKit stand-ins defer page creation until after the key's frame commits.
+        if isStandIn, framedStandIns.insert(key).inserted, pendingBrowsers.insert(key).inserted {
             afterFrame { [weak self] in if self?.pendingBrowsers.remove(key) != nil { self?.onBrowserReady?(key) } }
             return nil
         }
-        let url = MachineBrowserPages(cache: self).recordURL(tab) ?? recordURL(tab)
-        // A browser tab on a Mac Screen address (dev builds before Mac Screen had its own tab
-        // kind, or restored from then): the Mac Screen tab replaces it, waiting for Connect.
-        if let url, MacScreenRecord.matches(url) {
-            pageRequests.services?.macScreenTabs.replaceBrowserTab(key, url: url)
-            return nil
-        }
-        if let page = appPage(for: tab, url: url) { return page }
         if !browserTabs.wasOpenedHere(tab) {
             if crashedPages.contains(key), !startedDeferred.contains(key) { return deferred(tab, url: url) }
             onRestoredPageStart?(key)
@@ -364,13 +362,6 @@ final class TabContentCache {
     /// failed proxy start leaves the page blank, never on this Mac's localhost.
     func chromiumConfiguration(for tab: TabModel?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration {
         await browserRouting.configuration(for: tab, base: base, configure: configureBrowser)
-    }
-
-    /// The surface the phones know tab `key` by (``PhoneTabPictures``): a tab of this Mac's daemon showing a page that is not incognito, or with no page yet (restored, not shown) and a last picture on disk.
-    func phoneSurface(_ key: String) -> UInt64? {
-        guard browsers[key] != nil || (pageFrames?.keys.contains(key) == true && !browserTabs.isIncognitoTab(key)), !cef.stores.offTheRecord.isOffTheRecord(browsers[key]?.tab.profileID ?? browserProfile?(key) ?? .default),
-              let tab = tabModel(key), browserTabs.daemon(for: tab).isLocal else { return nil }
-        return tab.surface.rawValue
     }
 
     /// The tab with durable id `key` on any machine.

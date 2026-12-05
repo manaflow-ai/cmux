@@ -748,8 +748,8 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
   // A working turn grows the transcript at its end: declare that layout move here so every
   // transcript (chat, pane, galleries), not only App.tsx, gets it.
   useStreamAppendDeclaration(props.working === true);
-  // The anchored list (list/AnchoredList.tsx, clean slate step 4) draws a live chat's transcript behind its flag.
-  if (props.streams && anchoredListEnabled())
+  // The anchored list (list/AnchoredList.tsx, clean slate step 4) draws every transcript; its flag turns it off.
+  if (anchoredListEnabled())
     return <AnchoredListMemo {...(stable as VirtualTranscriptProps)} references={references} />;
   return <TranscriptViewMemo {...(stable as VirtualTranscriptProps)} references={references} />;
 }
@@ -2777,7 +2777,7 @@ function TranscriptView({
   /// live line's, held while the reader has the view, pinnedLiveLine.ts); every MOUNTED row (O(mounted),
   /// never O(chat)) is read at its current height and open state, and placed before paint when any
   /// changed. Reading only folded rows left a row whose height changed under the motion at its old height:
-  /// a hole between activity rows (Leo, 2026-11-17: "why is there this big gap when i have shit expanded").
+  /// a hole between activity rows (Leo, 2026-11-17: "why is there this big gap when i have stuff expanded").
   /// Call outside a commit (task, frame, animation event, microtask): it may render.
   const settleMotion = useCallback(() => {
     endRowFlip(rowFlip.current);
