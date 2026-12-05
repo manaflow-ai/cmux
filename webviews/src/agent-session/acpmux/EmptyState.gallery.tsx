@@ -89,7 +89,7 @@ export default componentEntry<Props>({
       props: { entrance: "rise", inPane: true },
     },
     "entrance-bloom": {
-      note: "Bloom: the composer rises a little later, on the same spring.",
+      note: "Bloom: the composer rises a shorter way, on the same spring.",
       props: { entrance: "bloom", inPane: true },
     },
     "entrance-focus": {

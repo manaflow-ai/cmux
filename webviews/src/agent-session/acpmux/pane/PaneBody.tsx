@@ -47,7 +47,6 @@ import { screenTemplate, shownTemplate, pageStyle, pickNewTabStyle } from "../ne
 import { newTabPageSubmit } from "../newtab/pageSubmit";
 import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
 import { EmptyState } from "../EmptyState";
-import { projectName } from "../emptyStateModel";
 import { ChatUnavailableState } from "../ChatUnavailableState";
 import { PastChat } from "../PastChat";
 import { ComputerUsePreviewCard } from "../computerUse/ComputerUsePreviewCard";

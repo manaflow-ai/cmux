@@ -68,7 +68,7 @@ export function newChatEntranceParts(hero: Element, style: Exclude<NewChatEntran
     add(home, step * 2, { opacity: 0, transform: "translateY(10px)" });
     add(composer, step * 2, composerFrom);
   } else if (style === "bloom") {
-    // The rest follows on the same spring, a little later.
+    // A smaller rise than `rise`, on the same spring.
     add(sub, step * 2, { opacity: 0, transform: "translateY(6px)" });
     add(home, step * 2, { opacity: 0, transform: "translateY(6px)" });
     add(composer, step * 2, composerFrom);
