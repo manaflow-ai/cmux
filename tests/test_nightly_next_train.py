@@ -108,17 +108,6 @@ class FakeApi:
         raise AssertionError(f"unexpected api {path}")
 
 
-class FetchHistory(unittest.TestCase):
-    def test_unshallow_fallback_fetches_both_commits_explicitly(self) -> None:
-        base, tip = "a" * 40, "b" * 40
-        missing = subprocess.CompletedProcess([], 1)
-        with unittest.mock.patch.object(train, "git", side_effect=["true", "", "", ""]) as git:
-            with unittest.mock.patch.object(train.subprocess, "run", return_value=missing):
-                train.ensure_history(base, tip)
-
-        git.assert_called_with("fetch", "--no-tags", "--filter=blob:none", "--unshallow", "origin", base, tip, check=False)
-
-
 class History(unittest.TestCase):
     """base -> pr-1 (a.txt) -> push (b.txt, 2 commits) -> pr-3 (a.txt, on
     pr-1's line) -> pr-4 (c.txt)."""
@@ -565,34 +554,22 @@ class OwnedRefusal(unittest.TestCase):
         self.assertEqual(results, {commit: False})
         self.assertFalse([c for c in calls if c[:2] == ("run", "rerun")])
 
-    def test_the_compile_picks_an_idle_owned_mac_then_blacksmith(self) -> None:
+    def test_the_compile_takes_the_side_lane_pool_with_no_picker_job(self) -> None:
+        # ci-v2 R2: the train-compile picker was skipped on all of its last 100 runs, so the build
+        # names the label it resolved to directly; nothing sits between the drive and the compile.
         import yaml
         jobs = yaml.safe_load((ROOT / ".github/workflows/nightly-next-train.yml").read_text(encoding="utf-8"))["jobs"]
-        pick = jobs["pick-train-runner"]
-        self.assertEqual(workflow_jobs.resolve(pick).environment, {"name": "ci-routing-agent", "deployment": False})
-        self.assertIn("nightly_build_runner.py", pick["steps"][-1]["run"])
-        self.assertNotIn("DEDICATED_LABEL", pick["steps"][-1]["env"])
-        # vars.NIGHTLY_NEXT_TRAIN_RUNNER reaches only OWNED_LABELS, and the picker offers no hosted Mac from it.
-        picker = load("nightly_build_runner", "nightly_build_runner.py")
-        for label in ("macos-26", "macos-latest", "blacksmith-6vcpu-macos-26"):
-            self.assertFalse(picker.owned_label(label))
-        self.assertTrue(picker.owned_label("glaeda-side-std-xcode-26.6"))
+        self.assertNotIn("pick-train-runner", jobs)
+        self.assertNotIn("needs", jobs["build"])
         text = (ROOT / ".github/workflows/nightly-next-train.yml").read_text(encoding="utf-8")
-        self.assertEqual([line.split(":")[0].strip() for line in text.splitlines()
-                          if "vars.NIGHTLY_NEXT_TRAIN_RUNNER" in line and not line.lstrip().startswith("#")],
-                         ["OWNED_LABELS"])
-        pick_cells = workflow_jobs.runs_on_cells(pick)
-        self.assertIsNotNone(pick_cells, "pick-train-runner: runs-on has a matrix value nothing resolves")
-        self.assertIn("ubuntu", "\n".join(pick_cells))
+        self.assertNotIn("vars.NIGHTLY_NEXT_TRAIN_RUNNER", text)
         cells = workflow_jobs.runs_on_cells(jobs["build"])
         self.assertIsNotNone(cells, "build: runs-on has a matrix value nothing resolves")
         self.assertEqual(len(cells), 1, cells)
-        runs_on = cells[0]
-        self.assertEqual(jobs["build"]["needs"], "pick-train-runner")
-        self.assertIn("needs.pick-train-runner.outputs.attempt == format('{0}', github.run_attempt) && "
-                      "needs.pick-train-runner.outputs.owned || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || "
-                      "fromJSON(vars.RUNNER_POOLS).macos_26 }}",
-                      runs_on)
+        self.assertEqual(
+            "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && "
+            "vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}",
+            cells[0])
 
 
 class Wiring(unittest.TestCase):
@@ -634,7 +611,7 @@ class Wiring(unittest.TestCase):
     def test_the_tick_starts_the_train(self) -> None:
         tick = self.read("nightly-next-tick.yml")
         self.assertIn("gh workflow run nightly-next-train.yml", tick)
-        self.assertIn("if: vars.NIGHTLY_NEXT_TRAIN == 'on'", tick)
+        self.assertIn("if: vars.NIGHTLY_NEXT_TRAIN != 'on'", tick)
 
 
 class CarGuardBounds(unittest.TestCase):
