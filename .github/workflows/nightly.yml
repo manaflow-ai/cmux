@@ -2606,7 +2606,32 @@ jobs:
       - *github-token-for-git
       - *nightly-source-download
       - *nightly-source-unpack
-      - *checkout-build-ref
+      # Why: nightly 47451759537 (2026-12-05): this job's checkout died on a loaded runner ("unable to write new index file", unpack timeout); one clean retry is cheap.
+      - name: Checkout build ref
+        id: shelf-checkout
+        if: steps.nightly-source.outputs.ok != 'true'
+        continue-on-error: true
+        uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          submodules: false
+      - name: Clear the half-made checkout before the retry
+        if: steps.shelf-checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "::warning::checkout failed (slow or full work disk); cleaning the workspace and retrying once"
+          df -h "$GITHUB_WORKSPACE" || true
+          sleep 20
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} + || true
+      - name: Checkout build ref (retry)
+        if: steps.shelf-checkout.outcome == 'failure'
+        uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          submodules: false
+          clean: false
       - name: Install Linux build dependencies
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
