@@ -59,8 +59,9 @@ final class ComposerSendTransitionUITests: XCTestCase {
         }
     }
 
-    /// Typed and sent at once: the arrow takes the tap while it is still growing in (SwiftUI hit
-    /// tests the button's final frame), and the message goes.
+    /// Typed and sent at once: one letter, then a tap where the arrow will be, sent without waiting
+    /// for the arrow to settle (a coordinate tap, not an element tap that waits until it is
+    /// hittable), so it lands while the arrow is still growing in. The message goes.
     @MainActor func testAgentChatFastTypeAndSendSends() {
         for look in ["light", "dark"] {
             let app = launch(look, demo: "kbd-chat-empty")
@@ -70,12 +71,21 @@ final class ComposerSendTransitionUITests: XCTestCase {
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(look): the keyboard comes up")
             pause(1.2)
 
+            // Where the arrow sits: shown once, then taken away again.
+            let send = app.buttons["Send"].firstMatch
+            field.typeText("h")
+            XCTAssertTrue(send.waitForExistence(timeout: 2), "\(look): the arrow comes\n\(app.debugDescription)")
+            pause(0.8)
+            let center = CGPoint(x: send.frame.midX, y: send.frame.midY)
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            XCTAssertTrue(send.waitForNonExistence(timeout: 2), "\(look): the arrow goes")
+            pause(1.0)
+
             mark("\(look) chat: fast type and send")
-            let prompt = "Fix the build \(look)"
-            field.typeText(prompt)
-            app.buttons["Send"].firstMatch.tap()
-            XCTAssertTrue(app.staticTexts[prompt].waitForExistence(timeout: 10), "\(look): the message was sent\n\(app.debugDescription)")
-            XCTAssertNotEqual(field.value as? String, prompt, "\(look): the composer emptied")
+            field.typeText("k")
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: center.x, dy: center.y)).tap()
+            XCTAssertTrue(app.staticTexts["k"].waitForExistence(timeout: 10),
+                          "\(look): the tap on the arrow as it grew in sent the message\n\(app.debugDescription)")
             pause(2)
             attach(app, "\(look)-chat-sent")
             app.terminate()

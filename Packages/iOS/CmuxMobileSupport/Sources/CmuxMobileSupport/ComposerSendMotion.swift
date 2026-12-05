@@ -12,8 +12,8 @@ public import Foundation
 /// Apple HIG, Motion: "Aim for brevity and precision in feedback animations", "generally avoid
 /// adding motion to UI interactions that occur frequently" (a first letter is typed often, so the
 /// move is small: 70% to full size) and "Let people cancel motion... don't make people wait for an
-/// animation to complete": a quarter-second spring with no bounce, and the button takes a tap from
-/// its first frame (hit testing reads the final frame, not the drawn one). HIG Accessibility,
+/// animation to complete": a quarter-second spring with no bounce, and a tap on the button while it
+/// is still growing in sends (UIKit's takes touches while it animates). HIG Accessibility,
 /// Reduce Motion: "reducing automatic and repetitive animations, including zooming, scaling" and
 /// "Replacing transitions in x-, y-, and z-axes with fades": with Reduce Motion on, a fade alone.
 public struct ComposerSendMotion: Sendable, Equatable {
@@ -116,7 +116,7 @@ extension ComposerSendMotion {
             // motion: allow crossfade (Reduce Motion's form: opacity only, the transform stays identity).
             UIView.animate(withDuration: duration, delay: 0, options: options.union(.curveEaseInOut), animations: changes)
         } else {
-            UIView.animate(springDuration: duration, bounce: bounce, options: options, animations: changes)
+            UIView.animate(springDuration: duration, bounce: CGFloat(bounce), options: options, animations: changes)
         }
     }
 }
