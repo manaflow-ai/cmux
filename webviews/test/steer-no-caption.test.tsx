@@ -1,5 +1,5 @@
 // A steered message looks like any other sent message: no "Steering · The agent reads it when its
-// current step ends" sentence under it while it waits (Leo, 2026-10-20: "wtf have we removed this
+// current step ends" sentence under it while it waits (Leo, 2026-10-20: "have we removed this
 // yet"), and no "Steered · the agent read it" once read (Leo, 2026-10-21: "I THOUGHT WE REMOVED
 // THAT"). While the agent has not read it, only plain Send now shows (PendingSteer.tsx);
 // once read, only the read check every prompt has (MessageActions.tsx ReadReceipt). The words

@@ -422,8 +422,10 @@ function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSessi
     sessionError(sessionId, "this machine no longer has the session, and nothing to load it from");
     return Promise.resolve(null);
   }
-  const opts: StartOpts = { sessionId, model: resume.model, effort: resume.effort, mode: resume.mode, config: resume.config, cwd: resume.cwd, resume };
-  return openSession(sessionId, `resume ${JSON.stringify(resume)}`, () => ({ host, opts }));
+  // The environment comes from the control plane's hint only (it is never in the index on disk).
+  const { env, ...kept } = resume;
+  const opts: StartOpts = { sessionId, model: resume.model, effort: resume.effort, mode: resume.mode, config: resume.config, cwd: resume.cwd, env: hint?.env ?? env, resume: kept };
+  return openSession(sessionId, `resume ${JSON.stringify(kept)}`, () => ({ host, opts }));
 }
 
 async function handle(m: ToMachine) {

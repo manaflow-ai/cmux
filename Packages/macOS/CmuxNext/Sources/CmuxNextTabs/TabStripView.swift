@@ -484,7 +484,7 @@ public final class TabStripView: NSView {
         guard shown != isShownInWindow else { return }
         isShownInWindow = shown
         hoverCards.unregister(hoverCard)
-        windowMain.observe(shown ? window : nil) { [weak self] isMain in self?.cells.values.forEach { $0.isWindowMain = isMain } }
+        windowMain.observe(shown ? window : nil) { [weak self] isMain in self?.cells.values.forEach { $0.isWindowMain = isMain }; PaneTabRowFieldRow.relay(from: self) }
         windowVisibility.observe(shown ? window : nil) { [weak self] visible in self?.cells.values.forEach { $0.isWindowVisible = visible } }
         for cell in cells.values { cell.isStripShown = shown }
         guard shown else {
@@ -600,7 +600,7 @@ public final class TabStripView: NSView {
         let padding = metrics.endGap(scale: window?.backingScaleFactor ?? 2)
         let leading = padding
         windowControlsInset = computeWindowControlsInset()
-        appliedTabTop = computeTabTop()
+        let top = computeTabTop(); if top != appliedTabTop { appliedTabTop = top; PaneTabRowFieldRow.relay(from: self) } // a field in the tab row sits on the tabs' top
         let viewport = max(0, bounds.width - leading - padding - titlebarTrailingRoom - windowControlsInset - (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0))
         tabsClip.frame = CGRect(x: leading + windowControlsInset, y: 0, width: viewport, height: bounds.height)
         if viewport != lastViewportWidth {
@@ -640,5 +640,5 @@ public final class TabStripView: NSView {
     var viewportWidth: CGFloat { tabsClip.bounds.width }
 
     /// The tabs' top as the last layout applied it (``computeTabTop()``), so every frame drawn between layouts agrees.
-    var tabTop: CGFloat { appliedTabTop ?? computeTabTop() }
+    public var tabTop: CGFloat { appliedTabTop ?? computeTabTop() }
 }

@@ -1,0 +1,38 @@
+{
+  "id": "workspaces-mac-starting",
+  "title": "A Mac whose cmux is still starting or restoring (a login launch with no window, the first launch after a reboot) is waited for: the Mac's host holds the list's channel and says so, and Workspaces says \"Starting cmux on <Mac>…\" or \"Restoring workspaces on <Mac>…\" instead of offline or \"the Mac didn't send its workspaces\"",
+  "source": [
+    "regression:workspaces-mac-starting"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/MacStartingTests",
+    "CmuxMobileLiveTests/WorkspacesChannelLostTests"
+  ],
+  "ui": [
+    "MacStartingUITests"
+  ],
+  "swift": [
+    {
+      "package": "Packages/macOS/CmuxNext",
+      "filter": "IPhoneHostColdStartTests"
+    },
+    {
+      "package": "Packages/macOS/CmuxNext",
+      "filter": "MobileHostControlPipeTests"
+    }
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacStarting.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList+MacStarting.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+MacStarting.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/daemon_ready.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/services.rs",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostService+ColdStart.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostDaemonReadiness.swift",
+    "cmux-next-ios/UITests/MacStartingUITests.swift"
+  ]
+}

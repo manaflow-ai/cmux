@@ -115,7 +115,7 @@ public nonisolated struct CloudMachineStageInput: Hashable, Sendable {
     /// failed behind a live link, is a failure. `machineFailed`: the words of a machine whose record
     /// says failed with no change failure (the App's `CloudStrings.machineFailed`, its `stage`), read only for such a
     /// machine: a localized lookup per machine per sidebar pass was 41 of 422 main-thread samples on Leo's 729-machine
-    /// NIGHTLY (2026-11-29: "man what the fuck is happening with cmux everything is lagging to absolute fucking bits").
+    /// NIGHTLY (2026-11-29: "man what is happening with cmux everything is lagging to absolute bits").
     public func stage(machineFailed: @autoclosure () -> String) -> CloudMachineStage {
         switch creation {
         case .requesting: return .requesting
