@@ -15,7 +15,7 @@ selector must still route:
 Expectations come from the tree, not from the selectors: a test target that names a file in its sources, a crate
 that depends on another by path, a step whose `run` reads a file. A selector that skips a downstream check here is
 a stale result a pull request would ship green. A case a selector misses today is `expectedFailure` with the gap
-spelled out (GAPS below), so fixing the selector turns it into an unexpected success to promote.
+spelled out (listed in the PR), so fixing the selector turns it into an unexpected success to promote.
 """
 
 from __future__ import annotations
@@ -94,18 +94,21 @@ def swift_tests_reaching(target: str) -> set[str]:
 
 
 def path_dependents(crate: str) -> set[str]:
-    """The cmux-tui crates that depend on CRATE by path (one hop)."""
+    """The cmux-tui crates that depend on CRATE by path, directly or through `[workspace.dependencies]` (one hop;
+    optional dependencies left out: a feature the CI jobs do not build, like cmux-rd-host's vp9 on cmux-codecs)."""
+    workspace = tomllib.loads((ROOT / "cmux-tui/Cargo.toml").read_text()).get("workspace", {}).get("dependencies", {})
     out = set()
     for manifest in (ROOT / "cmux-tui/crates").glob("*/Cargo.toml"):
         data = tomllib.loads(manifest.read_text())
         deps = {**data.get("dependencies", {}), **data.get("dev-dependencies", {}), **data.get("build-dependencies", {})}
-        if any(isinstance(v, dict) and Path(v.get("path", "")).name == crate for v in deps.values()):
-            out.add(manifest.parent.name)
+        for name, spec in deps.items():
+            if not isinstance(spec, dict) or spec.get("optional"):
+                continue
+            if spec.get("workspace"):
+                spec = workspace.get(name, {})
+            if isinstance(spec, dict) and Path(spec.get("path", "")).name == crate:
+                out.add(manifest.parent.name)
     return out
-
-
-# Each GAP names the file, the check that must run and what the selector routed instead (measured on this tree).
-GAPS: dict[str, str] = {}
 
 
 class GeneratedSchemas(unittest.TestCase):
@@ -156,12 +159,16 @@ class RustCrates(unittest.TestCase):
 
     def test_a_dependency_routes_at_least_its_dependents_jobs(self):
         # Every affected_jobs job a dependent's edit runs, the dependency's edit runs too.
-        for dep, user in (("cmux-config", "acpmux"), ("cmux-codecs", "cmux-rd-host")):
+        for dep, user in (("cmux-config", "acpmux"), ("cmux-deadline", sorted(path_dependents("cmux-deadline"))[0])):
             with self.subTest(dep=dep, user=user):
                 self.assertIn(user, path_dependents(dep))
                 self.assertLessEqual(jobs(f"cmux-tui/crates/{user}/src/lib.rs"), jobs(f"cmux-tui/crates/{dep}/src/lib.rs"))
-                self.assertLessEqual(plan_units(f"cmux-tui/crates/{user}/src/lib.rs") - {"python"},
-                                     plan_units(f"cmux-tui/crates/{dep}/src/lib.rs"))
+                # The Rust units only: a rule that maps the dependent's own source text to web/ tests (web-app)
+                # reads that text, not what it builds.
+                def rust(units: set[str]) -> set[str]:
+                    return {u for u in units if u == "rust" or u.startswith(("workspace-", "native-"))}
+                self.assertLessEqual(rust(plan_units(f"cmux-tui/crates/{user}/src/lib.rs")),
+                                     rust(plan_units(f"cmux-tui/crates/{dep}/src/lib.rs")))
 
     def test_build_rs_routes_like_the_crates_source(self):
         # A build script is crate input: cmux-codecs/build.rs (the vp9 libvpx build) feeds what src/lib.rs feeds.
