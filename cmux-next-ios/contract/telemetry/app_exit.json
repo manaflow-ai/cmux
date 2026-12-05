@@ -1,0 +1,43 @@
+{
+  "kind": "app_exit",
+  "version": 1,
+  "description": "Why the previous run of the app ended.",
+  "fields": {
+    "reason": {
+      "type": "code",
+      "values": [
+        "clean",
+        "crash",
+        "watchdog",
+        "memory_limit",
+        "jetsam",
+        "background_timeout",
+        "bad_access",
+        "illegal_instruction",
+        "abnormal",
+        "unknown_unclean",
+        "os_update",
+        "app_update"
+      ]
+    },
+    "source": {
+      "type": "code",
+      "values": [
+        "sentinel",
+        "metrickit"
+      ]
+    },
+    "was_foreground": {
+      "type": "flag"
+    },
+    "runtime_s": {
+      "type": "number"
+    },
+    "prev_build": {
+      "type": "code"
+    },
+    "prev_version": {
+      "type": "code"
+    }
+  }
+}

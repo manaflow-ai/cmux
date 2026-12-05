@@ -1,0 +1,112 @@
+{
+  "kind": "latency_window",
+  "version": 1,
+  "description": "One latency or throughput histogram for one surface over a window. latency_ms is the duration histogram; the stream fields apply to surface stream_*.",
+  "fields": {
+    "surface": {
+      "type": "code",
+      "values": [
+        "link_rtt",
+        "dial",
+        "ttu",
+        "rpc",
+        "terminal_echo",
+        "terminal_visible",
+        "terminal_render",
+        "stream_start",
+        "stream_frame_age",
+        "upload",
+        "download",
+        "push_open"
+      ]
+    },
+    "op": {
+      "type": "code"
+    },
+    "stream_kind": {
+      "type": "code",
+      "values": [
+        "browser",
+        "gui",
+        "simulator"
+      ]
+    },
+    "latency_ms": {
+      "type": "histogram"
+    },
+    "count": {
+      "type": "number"
+    },
+    "ok_count": {
+      "type": "number"
+    },
+    "fail_count": {
+      "type": "number"
+    },
+    "timeout_count": {
+      "type": "number"
+    },
+    "bytes": {
+      "type": "number"
+    },
+    "freeze_count": {
+      "type": "number"
+    },
+    "freeze_ms": {
+      "type": "number"
+    },
+    "dropped_frames": {
+      "type": "number"
+    },
+    "decoded_fps_p50": {
+      "type": "number",
+      "max": 240
+    },
+    "bitrate_kbps_p50": {
+      "type": "number"
+    },
+    "population": {
+      "type": "code",
+      "values": [
+        "cold",
+        "warm",
+        "foreground",
+        "reconnect"
+      ]
+    },
+    "app_foreground": {
+      "type": "flag"
+    },
+    "transport": {
+      "type": "code",
+      "values": [
+        "wireguard",
+        "webrtc",
+        "tailscale",
+        "websocket",
+        "unknown"
+      ]
+    },
+    "path": {
+      "type": "code",
+      "values": [
+        "direct",
+        "lan",
+        "tailnet",
+        "turn",
+        "turn_tls",
+        "relay",
+        "unknown"
+      ]
+    },
+    "network": {
+      "type": "code",
+      "values": [
+        "wifi",
+        "cellular",
+        "other",
+        "none"
+      ]
+    }
+  }
+}
