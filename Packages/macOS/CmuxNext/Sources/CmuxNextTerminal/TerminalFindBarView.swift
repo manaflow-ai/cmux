@@ -143,7 +143,8 @@ final class TerminalFindBarView: NSView {
         FindPillLabels(placeholder: placeholder, previous: previousLabel, next: nextLabel, close: closeLabel,
                        matchCase: String(localized: "terminal.find.matchCase", defaultValue: "Match Case", bundle: .localizedModule),
                        wholeWord: String(localized: "terminal.find.wholeWord", defaultValue: "Match Whole Word", bundle: .localizedModule),
-                       regex: String(localized: "terminal.find.regex", defaultValue: "Use Regular Expression", bundle: .localizedModule))
+                       regex: String(localized: "terminal.find.regex", defaultValue: "Use Regular Expression", bundle: .localizedModule),
+                       previousAction: "findPrevious", nextAction: "findNext")
     }
 
     // MARK: Strings

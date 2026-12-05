@@ -16,6 +16,10 @@ public struct FindPillLabels: Sendable {
     public var wholeWord: String?
     /// The regular-expression toggle's tooltip, or nil where the search has none.
     public var regex: String?
+    /// The actions the previous- and next-match buttons run where they are registry actions (`findPrevious`,
+    /// `findNext`): each button's tooltip ends in that action's key as bound now. Nil: the button shows no key.
+    public var previousAction: String?
+    public var nextAction: String?
 
     /// - Parameters:
     ///   - placeholder: The field's placeholder.
@@ -25,8 +29,10 @@ public struct FindPillLabels: Sendable {
     ///   - matchCase: The match-case toggle's label; nil leaves the toggle out.
     ///   - wholeWord: The whole-word toggle's label; nil leaves the toggle out.
     ///   - regex: The regular-expression toggle's label; nil leaves the toggle out.
+    ///   - previousAction: The action the previous-match button runs, for its tooltip's key.
+    ///   - nextAction: The action the next-match button runs, for its tooltip's key.
     public init(placeholder: String, previous: String, next: String, close: String, matchCase: String? = nil,
-                wholeWord: String? = nil, regex: String? = nil) {
+                wholeWord: String? = nil, regex: String? = nil, previousAction: String? = nil, nextAction: String? = nil) {
         self.placeholder = placeholder
         self.previous = previous
         self.next = next
@@ -34,5 +40,7 @@ public struct FindPillLabels: Sendable {
         self.matchCase = matchCase
         self.wholeWord = wholeWord
         self.regex = regex
+        self.previousAction = previousAction
+        self.nextAction = nextAction
     }
 }

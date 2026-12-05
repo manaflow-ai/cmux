@@ -12,17 +12,17 @@ public struct HomeHeaderPanelItem: Equatable, Sendable {
     public var onSymbol: String
     /// The localized name: the button's VoiceOver label and its tooltip.
     public var label: String
-    /// The toggle's keyboard shortcut for the tooltip ("⌥⌘B"); nil for none.
-    public var shortcut: String?
+    /// The action the toggle runs: the tooltip ends in its key as bound now (`themedToolTipAction`); nil shows none.
+    public var action: String?
     /// The panel is open: the button shows on.
     public var isOn: Bool
 
-    public init(id: String, symbol: String, onSymbol: String? = nil, label: String, shortcut: String? = nil, isOn: Bool) {
+    public init(id: String, symbol: String, onSymbol: String? = nil, label: String, action: String? = nil, isOn: Bool) {
         self.id = id
         self.symbol = symbol
         self.onSymbol = onSymbol ?? symbol
         self.label = label
-        self.shortcut = shortcut
+        self.action = action
         self.isOn = isOn
     }
 }
@@ -72,7 +72,7 @@ final class HomeHeaderPanelBar: NSView {
         for (button, item) in zip(buttons, items) {
             button.setAccessibilityLabel(item.label)
             button.themedToolTip = item.label
-            button.themedToolTipShortcut = item.shortcut
+            button.themedToolTipAction = item.action
             button.isOn = item.isOn
         }
         needsLayout = true
