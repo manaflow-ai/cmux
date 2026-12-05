@@ -7,6 +7,7 @@ import SwiftUI
 import UIKit
 import WebKit
 import CmuxMobileBrowserStream
+import CmuxMobileDesign
 import CmuxTabsKit
 
 /// One browser tab's `WKWebView` and the state the tab toolbar shows. The
@@ -546,6 +547,16 @@ struct BrowserPage: UIViewRepresentable {
         edge.scrollView = web.scrollView
         edge.edge = .top
         context.coordinator.shelf.addInteraction(edge)
+        #if DEBUG
+        // `-cmux-edge-probe`: the page's own back swipe through its history, as
+        // WorkspaceEdgeBackSwipeUITests reads it (`webSwipe*`), and each time the page is put in
+        // a new container (`webAttach`: a move out of the window cancels its gestures).
+        EdgeSwipeProbe.count("webAttach")
+        EdgeSwipeProbe.observeTouches(on: web)
+        for recognizer in web.gestureRecognizers ?? [] where recognizer is UIScreenEdgePanGestureRecognizer {
+            EdgeSwipeProbe.watchStates(recognizer, as: "webSwipe")
+        }
+        #endif
         return container
     }
 

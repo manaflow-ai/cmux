@@ -302,7 +302,7 @@ export function handleCmuxCommand(
     if (!target) return t("composer.cmuxContinueUnknown");
     setContinuing(false);
     // Forks in place where the chat can (`chat.switchModel`, Leo 2026-11-11: "stop asking so much
-    // bullshit"); Continue In…'s review only where it cannot.
+    // nonsense"); Continue In…'s review only where it cannot.
     ignoreFailure(
       callNative(switchForks(snapshot) ? "chat.switchModel" : "chat.handoff.prepare", { harness: target.id }),
     );

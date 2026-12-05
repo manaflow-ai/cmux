@@ -46,6 +46,11 @@ public final class AgentSessionDirectory {
 
     @ObservationIgnored public var newChatDraft: NewChatDraft?
 
+    /// The composer's picker for a chat this phone opens before its Mac made it, with the Mac's
+    /// choices for `harness` (nil: the Mac's default agent) on Mac `macID`; nil when the app can't
+    /// read them (live data sets it).
+    @ObservationIgnored public var newChatPicker: (@MainActor (_ macID: String, _ harness: String?) -> NewChatPicker?)?
+
     /// The draft for the chat of workspace `id` (`resolve` maps a placeholder's id to the Mac's),
     /// taken once; nil when there is none for it, or it is too old.
     public func takeNewChatDraft(for id: String, now: Date = Date(), resolve: (String) -> String) -> String? {
