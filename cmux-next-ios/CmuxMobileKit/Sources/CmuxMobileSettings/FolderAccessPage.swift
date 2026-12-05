@@ -22,7 +22,7 @@ struct FolderAccessPage: View {
         List {
             Section {
                 Toggle(isOn: Binding(get: { access.allowsAllMacs }, set: { access.setAllowsAllMacs($0) })) {
-                    SettingsLabel("Allow All Macs", symbol: "folder.badge.checkmark")
+                    SettingsLabel("Allow All Macs", symbol: "folder.circle")
                 }
                 .accessibilityIdentifier("settings.folders.allMacs")
             } footer: {
