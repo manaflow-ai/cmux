@@ -67,7 +67,12 @@ import Testing
         // Asked whether the folder changed since the copy began.
         #expect(fake.asked.map(\.0) == ["/Users/me/app"])
         #expect(fake.asked.map(\.1) == [42])
-        // A taken prep leaves the ledger: the chat owns it now.
+        // A taken prep leaves the ledger, and a retry of the same Send gets the same keys without asking again.
+        #expect(await ledger.adopt("k1", uploadRoot: "/Users/me/app", chat: "/Users/me/app", machine: "vm1") == adopted)
+        #expect(fake.asked.count == 1)
+        // Another folder or machine on the same compose gets none; a release forgets it.
+        #expect(await ledger.adopt("k1", uploadRoot: "/Users/me/web", chat: "/Users/me/web", machine: "vm1") == nil)
+        ledger.release("k1")
         #expect(await ledger.adopt("k1", uploadRoot: "/Users/me/app", chat: "/Users/me/app", machine: "vm1") == nil)
     }
 

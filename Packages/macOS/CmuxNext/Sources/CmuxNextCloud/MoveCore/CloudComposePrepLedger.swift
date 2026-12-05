@@ -100,6 +100,8 @@ public final class CloudComposePrepLedger<Agent: Equatable & Sendable> {
     /// The latest intent per compose, kept until its machine is known.
     private var intents: [String: Intent] = [:]
     private var preps: [String: Prep] = [:]
+    /// What each compose's Send took (``adopt``), so a retry of that Send gets the same copy and chat tab, never a second.
+    private var taken: [String: (adopted: Adopted, machine: String, uploadRoot: String, chat: String, owner: String)] = [:]
     private let newKey: () -> String
 
     public init(_ steps: Steps, newKey: @escaping () -> String = { UUID().uuidString.lowercased() }) {
@@ -131,6 +133,7 @@ public final class CloudComposePrepLedger<Agent: Equatable & Sendable> {
     /// The compose let its machine go (the page's release): its prep ends; what it copied stays with the machine,
     /// which the platform takes back.
     public func release(_ composeKey: String) {
+        taken[composeKey] = nil
         machines[composeKey] = nil
         intents[composeKey] = nil
         end(composeKey)
@@ -143,8 +146,11 @@ public final class CloudComposePrepLedger<Agent: Equatable & Sendable> {
     /// nil when there is none for them, for this account, or when its copy failed. The Send awaits a copy still under way
     /// here, so it never starts a second copy beside it. A copy of a folder that changed after the copy began is not
     /// taken: the Send copies the folder as it is now (the prep's copy under its key would never be copied again). A taken
-    /// prep leaves the ledger: the chat owns its copy and warm agent now.
+    /// prep leaves the ledger: the chat owns its copy and warm agent now; a retry of the same Send gets the same keys.
     public func adopt(_ composeKey: String, uploadRoot: String, chat: String, machine: String) async -> Adopted? {
+        if let was = taken[composeKey], was.machine == machine, was.uploadRoot == uploadRoot, was.chat == chat, was.owner == steps.owner() {
+            return was.adopted
+        }
         guard let prep = preps[composeKey], prep.job.machine == machine, prep.job.intent.uploadRoot == uploadRoot,
               prep.job.intent.folder == chat, prep.job.owner == steps.owner() else { return nil }
         if let work = prep.work { await work.value }
@@ -158,7 +164,9 @@ public final class CloudComposePrepLedger<Agent: Equatable & Sendable> {
         guard preps[composeKey]?.job.copyKey == prep.job.copyKey else { return nil }
         steps.log("the Send takes the prep's copy\(done.warmed ? " and warm agent" : "")")
         (preps[composeKey], machines[composeKey], intents[composeKey]) = (nil, nil, nil)
-        return .init(copyKey: prep.job.copyKey, tabKey: Self.tabKey(copyKey: prep.job.copyKey))
+        let adopted = Adopted(copyKey: prep.job.copyKey, tabKey: Self.tabKey(copyKey: prep.job.copyKey))
+        taken[composeKey] = (adopted, machine, uploadRoot, chat, prep.job.owner)
+        return adopted
     }
 
     private func end(_ composeKey: String) {

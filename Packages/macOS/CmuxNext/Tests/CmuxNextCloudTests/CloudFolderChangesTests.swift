@@ -25,6 +25,11 @@ import Testing
         #expect(await !CloudFolderChanges.changed(root, since: since, grace: .milliseconds(300), limit: .seconds(5)))
     }
 
+    @Test func aTemporaryFolderOnTheStartupVolumeKeepsHistory() throws {
+        #expect(CloudFolderChanges.historyKept(try folder()))
+        #expect(!CloudFolderChanges.historyKept("/no/such/folder-\(UUID().uuidString)"))
+    }
+
     @Test func gitAndFinderFilesDoNotCount() {
         #expect(!CloudFolderChanges.counts("/r/app/.git/index", folder: "/r/app"))
         #expect(!CloudFolderChanges.counts("/r/app/src/.DS_Store", folder: "/r/app/"))

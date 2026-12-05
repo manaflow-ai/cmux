@@ -5,7 +5,8 @@ import Foundation
 /// compose's prep copies the folder while the person types, and the Send takes that copy only when nothing under the
 /// folder changed since the copy began (``CloudComposePrepLedger``); otherwise the Send copies the folder as it is now.
 /// Changes inside `.git` and Finder's `.DS_Store` do not count: the copy is of the working files. Anything the history
-/// cannot answer (a volume without it, dropped events, no answer in time) counts as a change. After the history ends,
+/// cannot answer (a folder off a local APFS or HFS+ volume, which may keep no history, dropped events, the folder itself
+/// moved or replaced, no answer in time) counts as a change. After the history ends,
 /// the query listens `grace` longer: a change made just before the ask may reach the stream live rather than in the history.
 public enum CloudFolderChanges {
     /// The FSEvents clock now, read before a copy starts: a change during the copy counts as after it.
@@ -13,10 +14,20 @@ public enum CloudFolderChanges {
 
     /// Whether anything under `folder` changed after `since` (``now()``); true when the history does not say within `limit`.
     public static func changed(_ folder: String, since: UInt64, grace: Duration = .milliseconds(150), limit: Duration = .seconds(1)) async -> Bool {
-        let query = CloudFolderChangesQuery(folder: real(folder))
+        let root = real(folder)
+        guard historyKept(root) else { return true }
+        let query = CloudFolderChangesQuery(folder: root)
         return await withCheckedContinuation { continuation in
             query.run(since: since, grace: grace, limit: limit) { continuation.resume(returning: $0) }
         }
+    }
+
+    /// Whether `path` is on a local APFS or HFS+ volume, whose FSEvents history a query can replay.
+    static func historyKept(_ path: String) -> Bool {
+        var info = statfs()
+        guard statfs(path, &info) == 0, info.f_flags & UInt32(MNT_LOCAL) != 0 else { return false }
+        let type = withUnsafeBytes(of: info.f_fstypename) { raw in String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self) }
+        return type == "apfs" || type == "hfs"
     }
 
     /// `path` with its symlinks resolved (FSEvents reports real paths: `/private/var`, not `/var`).
@@ -55,7 +66,9 @@ final class CloudFolderChangesQuery: @unchecked Sendable { // crash-allow: `stre
             self.grace = Self.seconds(grace)
             var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                                retain: nil, release: nil, copyDescription: nil)
-            let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagUseCFTypes)
+            // WatchRoot: the folder itself moved or replaced comes as RootChanged (a change).
+            let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagUseCFTypes
+                | kFSEventStreamCreateFlagWatchRoot)
             guard let created = FSEventStreamCreate(nil, cloudFolderChangesCallback, &context, [folder] as CFArray,
                                                     FSEventStreamEventId(since), 0, flags) else { return finish(true) }
             stream = created
