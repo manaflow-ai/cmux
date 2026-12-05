@@ -162,6 +162,7 @@ pub(crate) mod drill;
 pub(crate) mod drill_dial;
 pub(crate) mod fault;
 mod first_byte;
+mod git_login;
 mod github_login_carry;
 mod github_login_sync;
 mod held;

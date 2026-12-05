@@ -452,6 +452,62 @@ manaflow-ai/cmux#13742 (comment 6534420678).
 | Mutates or destroys objects the session does not own? | Only what the server on that port does with a request, as the same request through `browser` would. |
 | Reads local state the remote should not see? | What the loopback server serves, which `browser` already shows the phone. |
 
+## `site-data`: a Mac's sign-in for a page on the iPhone (consent per Mac, 2026-12-04)
+
+A Mac's browser page that opens in the phone's own browser (Open New Pages: On
+iPhone, the default since 2026-12-04, or Open on iPhone) can bring the Mac
+browser tab's cookies and local storage for that page's site, so it loads
+signed in as it is on the Mac (`site_data.rs`, PROTOCOL.md `site-data`; hq RFD
+0089). This hands the phone the person's own session cookies for one site, so
+it is gated twice: on the Mac and by the person on the phone.
+
+- **The Mac's gate.** Settings > Mobile > Share Cookies and Site Data on iPhone
+  (`mobile.siteDataHandoff`), off by default. While it is off hostd refuses
+  every ask (`off`) and lists only `site-data-switch-v1`, so the phone never
+  asks the person and says once, in one line, that the switch is off on that
+  Mac. Whether to turn the Mac's default on is Leo's decision (the TBD list);
+  this change does not flip it.
+- **The person's consent on the phone, per Mac.** Before a page's first load
+  the phone asks "Use your sign-in from <Mac>?" naming the Mac and the site:
+  Allow (this page), Always Allow (every page from this Mac), Don't Allow
+  (Never Allow for this Mac). Settings > Browser > Sign-ins from Macs lists
+  each Mac with its own Ask, Always Allow or Never Allow, keyed by the Mac's
+  device id (Aziz, 2026-12-04: per machine, not per site). Nothing is asked
+  of the Mac before that consent (`MacSignInConsentTests`). A page whose
+  consent was refused, whose Mac refused, or whose site ignores the cookies
+  loads signed out on the phone and stays there: no fall back to the stream.
+  No Face ID gate and no Mac-side notice (Aziz, 2026-12-04).
+- **What comes, what hostd refuses.** Only the tab's registrable domain:
+  cookies whose Domain is that site or below it and storage of its origins;
+  expiry capped at 24 hours from the hand-off, session cookies stay session
+  cookies, HttpOnly, Secure and SameSite kept; at most 300 cookies, 1,000
+  storage items and 2 MiB. hostd refuses a trigger other than the person's
+  two (`open_on_iphone`, `allowed_on_iphone`), a tab it does not list now (as
+  a remote client, so incognito workspaces are hidden), an incognito store,
+  the Agents profile, and every machine peer (a Mac or Cloud VM:
+  `not_offered`, whatever it was granted). It travels only over the paired
+  end-to-end link, like every other channel.
+- **On the phone.** The phone checks the same bounds again
+  (`SiteDataHandOff.bounded`) and sets what is left in that Mac's own data
+  store (`WKWebsiteDataStore(forIdentifier:)`, an id derived from the Mac's
+  device id): one Mac's sign-ins are never seen by another Mac's pages or by
+  pages the person opened on the phone alone. Values are never logged: the
+  logs say counts and refusal codes, the Mac id hashed, and the frame's
+  descriptions and mirror carry counts only (`SiteDataHandOffTests`).
+- **Taken away.** Never Allow for a Mac (the alert's Don't Allow, or
+  Settings) empties that Mac's store; Remove Sign-ins (per Mac) and Remove All
+  Sign-ins from Macs too. The Mac removed from the account, this iPhone
+  removed from every Mac (unpair) and signing out also delete the stores and
+  forget the choices (`MacSignIns.forget`, `forgetAll`).
+- **Nothing flows back.** The phone never sends cookies or storage to the
+  Mac; v1 is one frame from the Mac, then `eof`.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | No. hostd reads one browser tab's cookies and storage through the app, for that tab's own site, only after the person's consent on the phone and with the Mac's switch on. |
+| Mutates or destroys objects the session does not own? | No. The Mac's store is read, never written; the phone writes only its own per-Mac data store. |
+| Reads local state the remote should not see? | Only the person's own sign-in for the site of a page they chose to open on their own paired phone, never incognito or the Agents profile, never for a machine peer, capped at 24 hours on the phone. |
+
 ## `surface`: streamed simulator tabs (2026-10-22)
 
 A phone streams a Mac phone tab's iOS simulator (PROTOCOL.md `surface`,
@@ -980,6 +1036,35 @@ same set of folders as `file`'s tab-folder rule (`feat-cnx-ios-fileroots`).
   home folder (or above) gets "Agent chats start in a project folder" instead of
   acpmux's refusal (`LiveWorkspaceCreationBackend.isHomeOrAbove`).
 
+### A workspace with no folder: its own private folder (I17, 2026-12-03)
+
+A workspace with no terminal tab (or only one in the home folder) gave the phone no folder, and
+the phone told the person to open a terminal tab first. The Mac's own New Agent Chat starts such
+a chat in the workspace's private agent-home folder, `<data folder>/cmux-next/agent-home/<workspace
+key>`, which it makes (owner-only, marked made by cmux). The phone now does what the Mac does:
+
+- It asks the Mac's daemon where the chat starts: `workspace.agent_start.get {workspace}`, the
+  one rule the Mac reads (`state/agent_start.rs`: the chosen folder, a terminal's project folder,
+  else the agent-home folder; never home). Both phone lanes allow it as a read with only a
+  workspace id (cmux-mobile-host `policy.rs`, `DaemonLanePolicy`). Never a `cwd` seed: the daemon
+  checks a seed on disk, so a phone's would tell it which folders exist on the Mac.
+- acpmux's remote guard admits a Web `session/new` whose `cwd` is exactly such a folder (a direct
+  child of the agent-home base named by a workspace key, `[A-Za-z0-9_-]`, 1 to 128) and makes it
+  as the app does: every folder at or under the base a real folder, never a symlink; the missing
+  ones made 0700; the folder this user's; the made-by-cmux marker written
+  (`server/remote_guard/agent_home_folder.rs`). It is admitted outside the Web roots.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | An agent starts in an empty private folder cmux made for that workspace's chats, under every Web rule above (asking policy, no MCP servers, an asking mode, each tool approval answered by the person). |
+| Mutates or destroys objects the session does not own? | It can make an empty owner-only folder under the agent-home base, named by a workspace key. It replaces or follows nothing (a symlink anywhere refuses it). |
+| Reads local state the remote should not see? | The folder holds only what that workspace's chats wrote there. The answer names a folder the phone's own tree already shows, or the agent-home path. The base, a folder deeper in it and every other folder outside the roots stay refused. |
+| Whose objects? | The person's own workspaces. A phone that names another workspace key gets that workspace's folder, which the same phone could already chat in. |
+
+- **Tests:** acpmux `tests/remote_guard_agent_home.rs` and `agent_home_folder.rs`'s unit tests;
+  cmux-mobile-host `a_phone_reads_where_a_workspaces_new_chat_starts_and_names_no_folder`;
+  `DaemonLanePolicyResourceTests`; CmuxMobileLive `NoFolderAgentStartTests`.
+
 ## Parity with the Mac app's tab and workspace actions (`feat-cnx-ios-parity`)
 
 `verify/parity-mac.md` lists every Mac action and the phone's state. The
@@ -1074,7 +1159,7 @@ params):
 | New entry | What the phone sends | Why |
 | --- | --- | --- |
 | `workspace_group.create` | `params {machine: current, session: current, name, color, room}`, an idempotency key. `name`: 1-256 characters, not blank, no control characters. `color`: one of the Mac's nine group colors. `room`: 1-64 of `[A-Za-z0-9_.:-]` | Move Workspace to New Group (the Mac's `workspace.moveToNewGroup`), in the room of the Mac window that shows the workspace. |
-| `workspace_group.update` | `params {…, workspace_group, name?, color?, collapsed?}` (at least one), and hostd forwards it only when the Mac's own `list-personal` has that group and every row in it is a workspace of this session (`registry_id` from `list-workspaces`) | Rename Group…, Set Workspace Group Color…, Collapse / Expand Workspace Group. |
+| `workspace_group.update` | `params {…, workspace_group, name?, color?, collapsed?}` (at least one), and hostd forwards it only when the Mac's own `list-personal` has that group and every row in it is a workspace of this session (`registry_id` from `list-workspaces`) | Rename Group…, Set Workspace Group Color…, and `collapsed: true` for Close Workspaces in Group on a pinned group (the Mac's `closeGroup` keeps it, folded and empty). Collapse / Expand Workspace Group on the phone is the phone's own view since 2026-12-04 and sends nothing. |
 | `workspace_group.delete` | `params {…, workspace_group}`, same ownership check | Ungroup Workspaces and Delete Group (both keep the workspaces open; the Mac records the group in its closed history, so Reopen Closed brings it back). |
 | `workspace.place` | `params {…, workspace: "ws_…", group: "<id>" or null}`, and hostd forwards it only when `list-workspaces` lists that `resource_id`, and, for a group, that group passes the same check | Move Workspace to Group… and Remove Workspace from Group (and the second step of Move Workspace to New Group). |
 

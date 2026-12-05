@@ -217,8 +217,6 @@
 }
 
 :root[data-settings-look="refined"] .settings .group { margin-bottom: var(--ds-control-row); }
-/* A search group without a match takes no space (layout.css), also against the margin above. */
-:root[data-settings-look="refined"] .settings .group.collapse:not([data-open]) { margin-bottom: 0; }
 :root[data-settings-look="refined"] .settings .group-title {
   margin: 0 0 var(--ds-space-3) var(--settings-header-inset);
   color: var(--polish-ink);

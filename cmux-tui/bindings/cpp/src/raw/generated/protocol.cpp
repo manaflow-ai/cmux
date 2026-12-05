@@ -39888,6 +39888,11 @@ Result<UpdateBrowserProfileRequest> Codec<UpdateBrowserProfileRequest>::decode(c
 Result<Json> Codec<UpdateFrontendBrowserTabRequest>::encode(const UpdateFrontendBrowserTabRequest& value) {
     (void)value;
     Json::Object object;
+    if (!value.engine.is_absent()) {
+        auto encoded = encode_value(value.engine);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("engine", std::move(encoded).value());
+    }
     if (!value.favicon_url.is_absent()) {
         auto encoded = encode_value(value.favicon_url);
         if (!encoded) return std::move(encoded).error();
@@ -39923,6 +39928,16 @@ Result<UpdateFrontendBrowserTabRequest> Codec<UpdateFrontendBrowserTabRequest>::
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     UpdateFrontendBrowserTabRequest result{};
+    const Json* field_engine = value.find("engine");
+    if (field_engine) {
+        if (field_engine->is_null()) {
+            result.engine = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_engine);
+            if (!decoded) return std::move(decoded).error();
+            result.engine = Field<std::string>(std::move(decoded).value());
+        }
+    }
     const Json* field_favicon_url = value.find("favicon_url");
     if (field_favicon_url) {
         if (field_favicon_url->is_null()) {
@@ -45794,6 +45809,11 @@ Result<Json> Codec<ScreenChangedEvent>::encode(const ScreenChangedEvent& value) 
     auto encoded_screen = encode_value(value.screen);
     if (!encoded_screen) return std::move(encoded_screen).error();
     object.emplace("screen", std::move(encoded_screen).value());
+    if (!value.transaction.is_absent()) {
+        auto encoded = encode_value(value.transaction);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("transaction", std::move(encoded).value());
+    }
     auto encoded_workspace = encode_value(value.workspace);
     if (!encoded_workspace) return std::move(encoded_workspace).error();
     object.emplace("workspace", std::move(encoded_workspace).value());
@@ -45831,6 +45851,16 @@ Result<ScreenChangedEvent> Codec<ScreenChangedEvent>::decode(const Json& value) 
         auto decoded = decode_value<Id>(*field_screen);
         if (!decoded) return std::move(decoded).error();
         result.screen = std::move(decoded).value();
+    }
+    const Json* field_transaction = value.find("transaction");
+    if (field_transaction) {
+        if (field_transaction->is_null()) {
+            result.transaction = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_transaction);
+            if (!decoded) return std::move(decoded).error();
+            result.transaction = Field<std::string>(std::move(decoded).value());
+        }
     }
     const Json* field_workspace = value.find("workspace");
     if (!field_workspace) {

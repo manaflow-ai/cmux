@@ -78,7 +78,7 @@ import Testing
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
-        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m")
+        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
         let workspace = try #require(sync.tree?.workspaces.first { $0.id == "wk1" })
         return (LiveWorkspaceCreationBackend(sync: sync, link: controller), workspace)
     }

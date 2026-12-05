@@ -57,7 +57,7 @@ shipped). You need no other checkout to use them.
    even look at sceenshots for those". A screen that changes more than the diff threshold fails the proof
    unless the body has `Visual-change: <screen>: <why>`.
 3. **Every iOS regression fix adds a flow, in the same PR.** Add a test that fails on the broken build
-   (a UI test that saves a frame of the bad state), a `flows.json` entry whose `source` is
+   (a UI test that saves a frame of the bad state), a `FlowSuite/flows/<id>.json` file whose `source` is
    `regression:N`, and a row in the FlowSuite table. `select_flows.py --check` (in `test_select_flows.py`)
    fails a row that has no flow, or a flow that names a suite that no longer exists. Each later PR that touches
    those paths then runs the flow with no extra step.
@@ -83,6 +83,19 @@ runs it, then downloads, signs and installs. In cmux Dev, Settings > Developer >
 open iPhone PRs (`try.sh list`) with their build state and installs one through the Mac's hostd (`try-pr`,
 PROTOCOL.md). That Mac needs the script linked once: `ln -s <checkout>/cmux-next-ios/scripts/try.sh ~/.config/cmux/try.sh`
 (or `CMUX_MOBILE_TRY_SH`), with gh signed in and the cmux-ci client installed.
+
+## Developer switches: two variants in one build
+
+Where two lanes build the same thing differently, one DEBUG/Demo build carries both and a switch picks
+one at runtime. A switch is a String in `UserDefaults.standard` under `devswitch.<name>` (dotted, e.g.
+`tabs.history`); feature code reads it with `@AppStorage("devswitch.<name>")` and treats a missing or
+unknown value as its default. Adding one is its own file,
+`CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches/DevSwitch+<Name>.swift`, and one `.name,` line at the end of
+`DevSwitches/DevSwitchCatalog.swift` (that list merges with the repo's insertions driver, so two lanes that each append a line both keep theirs). Flip it from Settings > Developer > Switches,
+the link `cmux-dev://switch?name=NAME&value=VALUE` (`&reset=1`, or `?reset=1` for all), or the Mac:
+`scripts/switch.sh [--tag TAG] [--sim UDID | --device UDID] list | get NAME | set NAME VALUE | reset [NAME]`.
+It applies live, without navigating. Builds without the Developer page ignore the link and remove every
+stored switch at launch.
 
 ## Hand-off command
 

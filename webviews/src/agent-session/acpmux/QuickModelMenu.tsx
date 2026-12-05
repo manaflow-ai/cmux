@@ -117,8 +117,8 @@ export function QuickModelMenu({
   const [query, setQuery] = useState("");
   // On New Tab, More models is a row showing the tab's other models in place (as T3 Code's menu does), not a submenu: the rail tab it opened on.
   const [moreFor, setMoreFor] = useState<string | undefined>();
-  // Fast mode for a tab other than the chat's (Leo 2026-10-31: "WHY THE FUCK IS THERE NO FUCKING
-  // FAST MODE FOR FUCKIGN CODEX"): nothing runs there yet, so the row holds the choice for models picked from that family tab. Off on each open; the chat's own tab keeps the session's option.
+  // Fast mode for a tab other than the chat's (Leo 2026-10-31: "Why is there no
+  // fast mode for codex"): nothing runs there yet, so the row holds the choice for models picked from that family tab. Off on each open; the chat's own tab keeps the session's option.
   const [heldFast, setHeldFast] = useState<string | undefined>();
   const moreListId = useId();
   // Reset on open, in render: the composer re-renders while open (streaming), and an effect on families would discard the tab and filter.
@@ -1033,8 +1033,8 @@ export function QuickModelMenu({
             {chatAccounts}
           </MenuGroup>
         ) : (
-          // The composer's account switcher (Leo, 2026-10-29: "Why the fuck did you remove the
-          // fucking account switcher?"; 2026-10-31: "WHERE IS THE FUCKING ACCOUNTS"); #27151 renamed it Provider. Lists the family's routes (transports, logins, launch setups), then the running route's accounts.
+          // The composer's account switcher (Leo, 2026-10-29: "Why did you remove the
+          // account switcher?"; 2026-10-31: "Where is the accounts"); #27151 renamed it Provider. Lists the family's routes (transports, logins, launch setups), then the running route's accounts.
           <Submenu
             className="acpmux-quick-item acpmux-quick-sub acpmux-quick-account"
             popupClassName="acpmux-quick-menu acpmux-quick-submenu"
@@ -1196,7 +1196,7 @@ export function QuickModelMenu({
                         </span>
                       ) : null}
                       {/* The symbols row is marks only, never text on a tab (Leo 2026-10-31: "NOBODY
-                      FUCKING ASKED FOR THE HARNESSES TO HAVE FUCKING LABELED FUCKING TEXT ON THEM
+                      asked for the harnesses to have labeled text on them
                       THAT'S THE POINT"): the name is the tab's accessible name and its tooltip. */}
                       <span className={`acpmux-quick-harness-name${placement === "symbols" ? " sr-only" : ""}`}>
                         {name}

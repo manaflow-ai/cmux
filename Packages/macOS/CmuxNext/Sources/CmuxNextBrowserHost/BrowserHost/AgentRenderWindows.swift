@@ -240,7 +240,9 @@ package final class AgentRenderPanel: NSPanel {
     }
 
     /// The parked page's input window sits with this panel, off every screen: out of Mission Control (cmux#48535).
-    package override func addChildWindow(_ childWin: NSWindow, ordered place: NSWindow.OrderingMode) {
+    /// The child is optional: macOS 14.0's AppKit sends nil (ShellWindow.addChildWindow), and AppKit ignores it.
+    package override func addChildWindow(_ childWin: NSWindow?, ordered place: NSWindow.OrderingMode) {
+        guard let childWin else { return }
         ChromiumPageWindowMissionControl.keepOut(childWin)
         super.addChildWindow(childWin, ordered: place)
     }

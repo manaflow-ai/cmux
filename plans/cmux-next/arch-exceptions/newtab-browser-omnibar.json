@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-02",
+  "row": "app_lines",
+  "allow": 55,
+  "why": "The New Tab page shows the browser's own omnibar row. The row, its stand-in tab, the no-extension fallback and the morph live in CmuxNextBrowser (NewTabOmnibarRow, OmnibarRowMorph). The App keeps only what needs App types: an AgentPaneView extension that builds the row's actions from AppServices (the page's browser pick through agentTabs, the extension store, the suggestion engine, history, toolbar pins, the profile badge), the call in PaneController.showSelected (net zero lines), and the row's field as a text field in FocusResponderClassifier.",
+  "author": "claude session for lucasr1b (newtab browser omnibar)",
+  "owner": "lucasr1b (moves the AgentPaneView extension out when NewTab leaves CmuxNextApp, Destination map)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at bee1c77e3b43dbb752df445983bd695d33065c5a",
+  "expiry": "2027-03-02"
+}

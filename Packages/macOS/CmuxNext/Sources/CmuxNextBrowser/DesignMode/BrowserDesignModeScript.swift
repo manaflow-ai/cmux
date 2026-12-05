@@ -30,7 +30,9 @@ public nonisolated struct BrowserDesignModeScript: Sendable {
     public func enableScript(chromium: Bool, words: BrowserDesignModeStrings = BrowserDesignModeStrings()) throws -> String {
         let table = ["placeholder": words.commentPlaceholder, "add": words.commentAdd, "save": words.commentSave,
                      "send": words.commentSend, "sending": words.threadSending, "sent": words.threadSent,
-                     "answered": words.threadAnswered, "failed": words.threadFailed, "resolve": words.threadResolve]
+                     "answered": words.threadAnswered, "failed": words.threadFailed, "resolve": words.threadResolve,
+                     "addButton": words.commentAddButton, "delete": words.commentDelete, "cancel": words.commentCancel,
+                     "saveButton": words.commentSaveButton]
         let configure = (try? JSONSerialization.data(withJSONObject: table, options: [.sortedKeys]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         return (chromium ? Self.chromiumPrelude : "") + "\n" + (try runtime())

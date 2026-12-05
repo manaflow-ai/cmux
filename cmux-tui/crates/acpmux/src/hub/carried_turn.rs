@@ -1,7 +1,7 @@
 //! Part of `Hub`; see `hub/mod.rs`. A turn ends when its agent ends it (Leo, 2026-10-29: "why
-//! the fuck are you still depicted as thinking for 11 hours? This feels like we're not reading
-//! the data correctly. Because you're, like, you clearly just ended some fucking turns, and it
-//! still fucking shows this.").
+//! are you still depicted as thinking for 11 hours? This feels like we're not reading
+//! the data correctly. Because you're, like, you clearly just ended some turns, and it
+//! still shows this.").
 //!
 //! Claude Code runs a steer it had not read when its turn ended as a turn of its own. Its
 //! adapter now answers the turn's prompt at that end, marked `_meta.claude.carried: {seq,

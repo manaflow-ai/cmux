@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 896,
+  "count": 902,
   "sections": [
     {
       "id": "general",
@@ -678,6 +678,14 @@
           "help": "A model id such as gpt-6.2-sol. Empty starts on the last model you picked.",
           "kind": "text",
           "default": "",
+          "group": "Agent Chat"
+        },
+        {
+          "key": "agents.desktopSessions.enabled",
+          "title": "Show Desktop App Chats",
+          "help": "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name.",
+          "kind": "toggle",
+          "default": true,
           "group": "Agent Chat"
         },
         {
@@ -1964,9 +1972,25 @@
           "group": "Screenshots"
         },
         {
+          "key": "sessions.agentResumeNeverAsk",
+          "title": "Never Offer Resume For",
+          "help": "Agents cmux never asks about turning on resume, such as [\"antigravity\"].",
+          "kind": "json",
+          "default": [],
+          "group": "Agent Sessions"
+        },
+        {
           "key": "sessions.allowFullAccess",
           "title": "Allow Full-Access Modes",
           "help": "Off, cmux won't switch an agent into a mode that skips approvals.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Agent Sessions"
+        },
+        {
+          "key": "sessions.askAgentResume",
+          "title": "Offer Resume for Other Agents",
+          "help": "When an agent without resume support starts in a terminal, cmux asks once to turn it on.",
           "kind": "toggle",
           "default": true,
           "group": "Agent Sessions"
@@ -2741,6 +2765,14 @@
           "help": "A font family or a comma list of them. When set, it replaces the Chat Interface Font.",
           "kind": "font_family",
           "default": null,
+          "group": "Agent Chat"
+        },
+        {
+          "key": "agentPane.display.framesPreview",
+          "title": "Floating Turn Preview",
+          "help": "A floating window over the chat with a live picture of what the agent's turn changes.",
+          "kind": "toggle",
+          "default": false,
           "group": "Agent Chat"
         },
         {
@@ -7262,6 +7294,14 @@
           }
         },
         {
+          "key": "browser.learnedWebKitSites",
+          "title": "Sites Moved to WebKit",
+          "help": "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again.",
+          "kind": "host_list",
+          "default": [],
+          "group": "Engine"
+        },
+        {
           "key": "browser.links.cmdClick",
           "title": "Command-Click",
           "help": "In Chromium tabs, Download keeps Chrome's default.",
@@ -8820,7 +8860,7 @@
         {
           "key": "cloud.useMyGitHubLogin",
           "title": "Use My GitHub Login on Cloud Machines",
-          "help": "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+          "help": "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
           "kind": "toggle",
           "default": true,
           "group": "Cloud Workspaces"
@@ -9339,6 +9379,14 @@
           "key": "labs.appStore",
           "title": "Show App Store",
           "help": "Browse, install and update apps for cmux. Still being shaped.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Labs"
+        },
+        {
+          "key": "labs.autoCloud",
+          "title": "AutoCloud",
+          "help": "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud.",
           "kind": "toggle",
           "default": false,
           "group": "Labs"

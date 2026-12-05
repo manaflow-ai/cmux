@@ -9,6 +9,14 @@ self-hosted-runner:
     # plain Mac with Xcode 26.6 reads vars.CI_OVERFLOW_MAC || 'cmux-mac'; the 60
     # shared Mac runners carry it.
     - cmux-mac
+    # The macOS VM pool (.github/macos-vm-pool.json): nightly.yml macos-matrix-vm and macos-matrix-vm-fallback (Tart
+    # VMs of each supported macOS) only. They reach it through matrix values, listed here for the label registries.
+    - cmux-lawrence-2
+    - cmux-macos-vm-1
+    - cmux-macos-vm-2
+    - cmux-macos-vm-3
+    - cmux-macos-vm-4
+    - cmux-macos-vm-5
     - blacksmith-6vcpu-macos-15
     - blacksmith-6vcpu-macos-26
     - blacksmith-6vcpu-macos-latest

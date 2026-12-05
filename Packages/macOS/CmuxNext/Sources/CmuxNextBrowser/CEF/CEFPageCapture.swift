@@ -23,15 +23,17 @@ import os
     private var found: Task<BrowserCaptureHelper?, Never>?
     /// The helper pages' screen shares run in, once found.
     private(set) var helper: BrowserCaptureHelper?
-    /// Where the shim's worker lines come in.
-    private let lines = CEFPageCaptureLines()
+    /// Line sinks handed to the shim so far, one per `prepare`; the last one the shim took is ``currentSink``.
+    private var sinks = 0
+    /// The sink of the shim's current worker: lines of a sink a later `prepare` replaced are dropped
+    /// (``workerSaid(_:sink:)``), as the shim drops them for its own generation.
+    private var currentSink = 0
     let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "page-capture")
 
     /// - Parameter helper: The App's lookup of its Screen Sharing helper (`MacScreenHelper.pageCaptureHelper`);
     ///   nil, as in memory-only stores, keeps pages' screen shares in cmux's process.
     package init(helper lookup: BrowserCaptureHelper.Lookup?) {
         self.lookup = lookup
-        lines.capture = self
     }
 
     /// The loaded shim's page capture functions.
@@ -126,13 +128,16 @@ import os
         worker = .starting([])
         workerGeneration += 1
         let generation = workerGeneration
-        // The shim replaces (and ends) the last worker's channel here; its lines come to `lines`.
-        let sink = lines.retained()
+        // The shim replaces (and ends) the last worker's channel here; its lines come to a new sink, so a line of the
+        // old one still on its way to the main actor is dropped.
+        sinks += 1
+        let sink = CEFPageCaptureLines(capture: self, sink: sinks).retained()
         let channel = prepare(sink.callback, sink.context)
         guard channel >= 0 else {
             sink.release()
             return workerEnded()
         }
+        currentSink = sinks
         let pid = await helper.start(channel)
         // Dropped while it started: a later start owns the shim's channel now (this process sees it closed and exits).
         guard generation == workerGeneration else { return false }
@@ -189,61 +194,45 @@ import os
         return await withCheckedContinuation { sourceWaiters[id] = $0 }
     }
 
-    /// One line of the worker, or `{"gone":{}}` once its channel closed (``CEFPageCaptureLines``).
-    func workerSaid(_ json: String) {
-        guard let line = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], line.count == 1,
-              let first = line.first, let body = first.value as? [String: Any] else { return }
-        switch first.key {
-        case "ready":
+    /// One line of the worker, read off the main actor, or ``CEFPageCaptureWorkerLine/gone`` once its channel
+    /// closed (``CEFPageCaptureLines``). `sink` is the `prepare` the line came through: one a later `prepare` replaced
+    /// is dropped.
+    func workerSaid(_ line: CEFPageCaptureWorkerLine, sink: Int) {
+        guard sink == currentSink else { return }
+        switch line {
+        case .ready:
             guard case .starting(let waiters) = worker else { return }
             worker = .ready
             waiters.forEach { $0.resume(returning: true) }
-        case "gone":
+        case .gone:
             // Held requests stay held: the next probe starts a new worker.
             _ = workerEnded()
-        case "permissions":
-            guard let granted = body["screen_recording"] as? Bool else { return }
+        case .permissions(let granted):
+            guard let granted else { return }
             workerSawGrantOff = !granted
             if !grantWaiters.isEmpty { grantWaiters.removeFirst().resume(returning: granted) }
-        case "sources":
-            guard let id = (body["id"] as? NSNumber)?.int32Value, let waiter = sourceWaiters.removeValue(forKey: id) else { return }
-            waiter.resume(returning: .listed(Self.sources(body)))
-        case "error":
-            let code = body["code"] as? String
+        case .sources(let id, let sources):
+            guard let id, let waiter = sourceWaiters.removeValue(forKey: id) else { return }
+            waiter.resume(returning: .listed(sources))
+        case .error(let code, let of, let id, let namesRequest):
             // Only an error that answers a `sources` (`of`): a capture's start with the same number answers its own.
-            if body["of"] as? String == "sources", let id = (body["id"] as? NSNumber)?.int32Value,
-               let waiter = sourceWaiters.removeValue(forKey: id) {
+            if of == "sources", let id, let waiter = sourceWaiters.removeValue(forKey: id) {
                 if code == "needs_grant" { workerSawGrantOff = true }
                 waiter.resume(returning: code == "needs_grant" ? .needsGrant : .failed)
-            } else if body["id"] == nil, code == "capture_failed", !grantWaiters.isEmpty {
+            } else if !namesRequest, code == "capture_failed", !grantWaiters.isEmpty {
                 // The grant could not be read.
                 grantWaiters.removeFirst().resume(returning: nil)
             }
-        case "location":
+        case .location(let status, let services):
             // The helper's Location Services status, on a session's open and on every change (the shim tells Chromium).
-            locationStatus(status: (body["status"] as? NSNumber)?.intValue ?? 0, services: body["services"] as? Bool ?? true)
-        case "location_refused":
+            locationStatus(status: status, services: services)
+        case .locationRefused(let namesRequest, let browser):
             // Only a refused session open carries the line's id (and its tab); a watch with no session is the page's
             // own denial.
-            if body["id"] != nil { locationRefused(browser: (body["browser"] as? NSNumber)?.int32Value) }
-        default:
+            if namesRequest { locationRefused(browser: browser) }
+        case .other:
             // started, stopped, ended, position, location_error: the shim ends Chromium's devices and hands it fixes itself.
             break
         }
-    }
-
-    /// The displays (main first) and windows of a `sources` answer.
-    static func sources(_ body: [String: Any]) -> [BrowserCaptureSource] {
-        func number(_ item: [String: Any], _ key: String) -> Int { (item[key] as? NSNumber)?.intValue ?? 0 }
-        let displays = (body["displays"] as? [[String: Any]] ?? []).compactMap { item -> BrowserCaptureSource? in
-            guard let id = item["id"] as? String else { return nil }
-            return BrowserCaptureSource(id: id, kind: .display, title: "", width: number(item, "width"), height: number(item, "height"),
-                                        isMain: item["main"] as? Bool ?? false)
-        }
-        let windows = (body["windows"] as? [[String: Any]] ?? []).compactMap { item -> BrowserCaptureSource? in
-            guard let id = item["id"] as? String, let title = item["title"] as? String, !title.isEmpty else { return nil }
-            return BrowserCaptureSource(id: id, kind: .window, title: title, width: number(item, "width"), height: number(item, "height"))
-        }
-        return displays.filter(\.isMain) + displays.filter { !$0.isMain } + windows
     }
 }

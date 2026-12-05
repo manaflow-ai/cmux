@@ -51,7 +51,7 @@ import Testing
         #expect(feed.rows?.count == 4)
     }
 
-    /// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
+    /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
     /// faster/percievably load faster". A relaunch draws the kept rows in the first frame: they
     /// are on the feed in the same turn as `showKeptRows`, with no await. Before, they came from a
     /// disk read off the main thread, so Home's first frame said "Connecting to <Mac>…".
@@ -215,8 +215,7 @@ import Testing
         let shown = try #require(feed.keptSession(for: route))
         // In the same turn: no spinner, no empty conversation.
         #expect(shown.lastMessage?.id == "m3")
-        // No bar while its channel opens (Leo, 2026-11-16: a reconnect says nothing).
-        #expect(shown.barItem == nil)
+        #expect(shown.unavailableTitle == MacHomeFeed.keptTitle)
         #expect(feed.keptSession(for: route) === shown)
 
         let live = try await feed.session(for: route)

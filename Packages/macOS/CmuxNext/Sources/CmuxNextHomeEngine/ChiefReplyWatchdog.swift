@@ -7,7 +7,7 @@ public import Foundation
 /// every user message in the Chief DM get a reply, guaranteed"). A running brain
 /// retries a turn that left a message unanswered and posts its own failure note,
 /// with the reason, after its retries (optchat-chief brain/reply_ledger.rs), so a
-/// slow reply from a running brain shows nothing (Leo, 2026-11-03: "don't fucking show
+/// slow reply from a running brain shows nothing (Leo, 2026-11-03: "don't show
 /// no response from model"); this rule covers a brain that died or never started.
 ///
 /// The rule (who waits, the limit, when to look again) is `chief_brain.reply_watchdog` in

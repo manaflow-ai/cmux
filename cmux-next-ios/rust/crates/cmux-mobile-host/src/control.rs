@@ -321,6 +321,20 @@ pub enum Inbound {
         desktops: bool,
         links: Vec<CloudLink>,
     },
+    /// The person's "hand sign-ins to iPhone" switch (`site_data.rs`); off until this line.
+    SiteDataHandoff {
+        enabled: bool,
+    },
+    /// What the app read from a tab's store for `need_site_data` `request`. Never logged.
+    SiteData {
+        request: u64,
+        data: Box<crate::site_data::FromApp>,
+    },
+    /// The app could not read the tab's store for `request`.
+    SiteDataFailed {
+        request: u64,
+        reason: String,
+    },
 }
 
 impl Inbound {
@@ -354,6 +368,10 @@ pub enum Event {
     /// 4002 `removed`). hostd exits after this line and must not be restarted until
     /// the person allows iPhone connections again (a new device id then).
     Removed,
+    /// The service refused this Mac's device id: another account registered it
+    /// (`POST /v1/devices` answered `403 not_owner`). hostd exits (status 79); the app
+    /// makes a new id for the signed-in account and starts hostd again.
+    DeviceNotOwned,
     /// A phone's link is up.
     PhoneUp {
         session_id: String,
@@ -387,10 +405,6 @@ pub enum Event {
         approval_key: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         registered_at_ms: Option<i64>,
-        /// The pre-approval from the Mac's pairing code the phone presented with its
-        /// signature (the app checks and burns it; hostd only forwards it). Absent without one.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pair_token: Option<String>,
         /// The phone app's bundle id as the phone states it at `auth` (`bundleId`), e.g.
         /// `dev.cmux.mobile.<tag>` for a tagged dev build; the app's DEBUG-only dev auto-approve
         /// pairs a same-tag phone with it (cmux-next-ios/SECURITY.md "Dev auto-approve"). A claim,
@@ -430,6 +444,14 @@ pub enum Event {
     },
     NeedCloudLinks {
         request: u64,
+    },
+    /// Read the cookies and local storage of browser tab `surface` for `site` only
+    /// (`site_data.rs`); answer `site_data` or `site_data_failed` for `request`.
+    NeedSiteData {
+        request: u64,
+        surface: u64,
+        site: String,
+        url: String,
     },
     SessionExposureState {
         available: bool,
@@ -586,6 +608,11 @@ pub fn spawn_stdin_reader() -> Supplied {
                 }
                 Some(Inbound::SurfaceFailed { request, reason }) => surfaces.answer(request, Err(reason)),
                 Some(Inbound::SurfaceGone { tab }) => surfaces.gone(&tab),
+                Some(Inbound::SiteDataHandoff { enabled }) => crate::site_data::set_enabled(enabled),
+                Some(Inbound::SiteData { request, data }) => crate::site_data::answer(request, Ok(*data)),
+                Some(Inbound::SiteDataFailed { request, reason }) => {
+                    crate::site_data::answer(request, Err(reason));
+                }
                 None => tracing::warn!("ignoring an unknown control line"),
             }
         }
@@ -601,6 +628,7 @@ pub fn transport_name(kind: cmux_mobile_link::TransportKind) -> &'static str {
     match kind {
         cmux_mobile_link::TransportKind::WebRtc => "webrtc",
         cmux_mobile_link::TransportKind::WireGuard => "wireguard",
+        cmux_mobile_link::TransportKind::Tailnet => "tailnet",
     }
 }
 
@@ -610,6 +638,7 @@ pub fn path_name(path: cmux_mobile_link::dial::LinkPath) -> &'static str {
         cmux_mobile_link::dial::LinkPath::Direct => "direct",
         cmux_mobile_link::dial::LinkPath::Turn => "turn",
         cmux_mobile_link::dial::LinkPath::TurnTls => "turn-tls",
+        cmux_mobile_link::dial::LinkPath::HttpsRelay => "https-relay",
         cmux_mobile_link::dial::LinkPath::NoPath => "none",
     }
 }
@@ -842,35 +871,27 @@ mod tests {
             r#"{"type":"phone_up","session_id":"s","phone_device_id":"p","transport":"wireguard","path":"turn-tls"}"#
         );
         assert_eq!(serde_json::to_string(&Event::NeedToken).unwrap(), r#"{"type":"need_token"}"#);
-        let request_with = |registered_at_ms, pair_token| Event::PairRequest {
+        let request = |registered_at_ms| Event::PairRequest {
             phone_device_id: "p".into(),
             name: "n".into(),
             identity_key: "04".into(),
             approval_key: "04".into(),
             registered_at_ms,
-            pair_token,
             bundle_id: None,
             kind: crate::peer::PeerKind::Phone,
         };
-        let request = |registered_at_ms| request_with(registered_at_ms, None);
         assert_eq!(
             serde_json::to_string(&request(Some(1_791_961_929_681))).unwrap(),
             r#"{"type":"pair_request","phone_device_id":"p","name":"n","identity_key":"04","approval_key":"04","registered_at_ms":1791961929681}"#
         );
         assert!(!serde_json::to_string(&request(None)).unwrap().contains("registered_at_ms"));
         assert!(!serde_json::to_string(&request(None)).unwrap().contains("pair_token"));
-        let scanned = request_with(None, Some("AbC-dEf_0123456789".into()));
-        assert_eq!(
-            serde_json::to_string(&scanned).unwrap(),
-            r#"{"type":"pair_request","phone_device_id":"p","name":"n","identity_key":"04","approval_key":"04","pair_token":"AbC-dEf_0123456789"}"#
-        );
         let tagged = Event::PairRequest {
             phone_device_id: "p".into(),
             name: "n".into(),
             identity_key: "04".into(),
             approval_key: "04".into(),
             registered_at_ms: None,
-            pair_token: None,
             bundle_id: Some("dev.cmux.mobile.my-tag".into()),
             kind: crate::peer::PeerKind::Phone,
         };
@@ -880,6 +901,7 @@ mod tests {
         );
         assert!(!serde_json::to_string(&request(None)).unwrap().contains("bundle_id"));
         assert_eq!(serde_json::to_string(&Event::Removed).unwrap(), r#"{"type":"removed"}"#);
+        assert_eq!(serde_json::to_string(&Event::DeviceNotOwned).unwrap(), r#"{"type":"device_not_owned"}"#);
         assert_eq!(
             serde_json::to_string(&Event::NeedBrowser {
                 request: 1,

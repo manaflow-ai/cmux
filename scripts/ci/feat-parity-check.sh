@@ -103,7 +103,7 @@ finish() {
   echo "=== feat-parity-check summary (mode $mode${workspace:+, root $workspace})"
   printf '%-36s %-16s %s\n' step result seconds
   for row in ${step_rows[@]+"${step_rows[@]}"}; do
-    IFS=$'\t' read -r a b c <<<"$row"
+    IFS=$'\t' read -r a b c < <(printf '%s\n' "$row")
     printf '%-36s %-16s %s\n' "$a" "$b" "$c"
   done
   if [[ "$first_rc" -ne 0 ]]; then
@@ -165,7 +165,7 @@ if j is None:
     raise SystemExit(1)
 print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
 ' "$plan" "$workspace")" || { echo "error: $workspace is not a run = true root of .github/rust-workspaces.toml" >&2; exit 2; }
-  IFS=$'\t' read -r uses_ghostty apt <<<"$needs"
+  IFS=$'\t' read -r uses_ghostty apt < <(printf '%s\n' "$needs")
   # Its own target dir per root, inside the checkout: a warm slot keeps .build between steps.
   CARGO_TARGET_DIR="$root/.build/rust-workspace-target/${workspace//\//__}"
   export CARGO_TARGET_DIR
@@ -298,8 +298,8 @@ PY
 fi
 
 # The two checks feat-cmux-next's ruleset requires, as fleet steps on our own Linux pool (Leo,
-# 2026-11-19: "200 minutes to queue for fucking what? Nobody fucking normal waits 200 fucking
-# minutes median." and "Stop making stupid fucking labels"). Each takes BASE, the commit the
+# 2026-11-19: "200 minutes to queue for what? Nobody normal waits 200
+# minutes median." and "Stop making stupid labels"). Each takes BASE, the commit the
 # change is compared with (the pull request's base tip; its merge base with HEAD when the
 # checkout can reach it), and runs its workflow job's own commands.
 required_base() { # BASE: fetch it when the checkout lacks it, then print the merge base (or BASE)
@@ -434,7 +434,7 @@ if [[ "$mode" == clippy-changed ]]; then
   host_identity() {
     local changed log rc=0
     if changed="$(git diff --no-renames --name-only "$base" HEAD)" \
-        && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host <<<"$changed"; then
+        && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host < <(printf '%s\n' "$changed"); then
       echo "No Cloud host test input changed; skipping identity tests."
       return 0
     fi

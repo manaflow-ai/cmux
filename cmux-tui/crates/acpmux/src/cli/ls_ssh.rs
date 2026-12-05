@@ -135,6 +135,35 @@ fn cache_path(socket: &Path, destination: &str) -> PathBuf {
     crate::config::home().join("ssh-ls-cache").join(format!("{:x}", key.finalize()))
 }
 
+/// How long a successful listing is reused.
+const OK_FOR_MS: u64 = 10_000;
+/// How long the first failed listing is reused; each failure in a row doubles it, up to
+/// [`FAILED_FOR_MAX_MS`]. A flat second re-dialed every down peer on every `ls`: with the fleet
+/// paused, ~50 down peers and callers listing twice a second, that was ~50 ssh logins a second,
+/// each a wrapper shell, a Python admission client and an ssh (~2,000 new processes a minute on a
+/// laptop). The link that went down keeps redialing on its own, so a peer that comes back is
+/// listed through it again without waiting for this to expire.
+const FAILED_FOR_MS: u64 = 1_000;
+const FAILED_FOR_MAX_MS: u64 = 120_000;
+
+/// How long a listing read at `failures` failures in a row (0: it answered) stays fresh.
+pub(crate) fn fresh_for_ms(failures: u32) -> u64 {
+    match failures {
+        0 => OK_FOR_MS,
+        n => FAILED_FOR_MS.saturating_mul(1 << (n - 1).min(16)).min(FAILED_FOR_MAX_MS),
+    }
+}
+
+/// A cache file: when it was read, the listing, and how many reads in a row failed. A file
+/// written before the count was kept reads as one failure when its listing failed.
+fn parse_cache(bytes: &[u8]) -> Option<(u64, Listing, u32)> {
+    serde_json::from_slice::<(u64, Listing, u32)>(bytes).ok().or_else(|| {
+        let (at, listing) = serde_json::from_slice::<(u64, Listing)>(bytes).ok()?;
+        let failures = u32::from(listing.is_err());
+        Some((at, listing, failures))
+    })
+}
+
 // Each cache file is also its destination's lock. A killed reader releases it. A partial
 // write is a cache miss. This disposable snapshot needs no fsync and has no lock-file expiry.
 fn cached_read(path: &Path, deadline: Instant, read: impl FnOnce() -> Listing) -> Listing {
@@ -161,10 +190,14 @@ fn cached_read(path: &Path, deadline: Instant, read: impl FnOnce() -> Listing) -
         }
     }
     let mut bytes = Vec::new();
-    if file.read_to_end(&mut bytes).is_ok()
-        && let Ok((at, mut listing)) = serde_json::from_slice::<(u64, Listing)>(&bytes)
+    let cached = file.read_to_end(&mut bytes).ok().and_then(|_| parse_cache(&bytes));
+    let failed_before = match &cached {
+        Some((_, Err(_), failures)) => (*failures).max(1),
+        _ => 0,
+    };
+    if let Some((at, mut listing, failures)) = cached
         && let Some(age) = crate::store::now_ms().checked_sub(at)
-        && age <= if listing.is_ok() { 10_000 } else { 1_000 }
+        && age <= fresh_for_ms(failures)
     {
         if let Ok(rows) = &mut listing {
             for row in rows {
@@ -177,10 +210,11 @@ fn cached_read(path: &Path, deadline: Instant, read: impl FnOnce() -> Listing) -
     }
 
     let listing = read();
+    let failures = if listing.is_ok() { 0 } else { failed_before.saturating_add(1) };
     if file.rewind().is_ok() && file.set_len(0).is_ok() {
         let _ = serde_json::to_writer(
             std::io::BufWriter::new(&mut file),
-            &(crate::store::now_ms(), &listing),
+            &(crate::store::now_ms(), &listing, failures),
         );
     }
     listing

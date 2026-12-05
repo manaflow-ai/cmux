@@ -101,7 +101,7 @@ binary_archs() {
   if out="$(lipo -archs "$1" 2>/dev/null)" && [[ -n "$out" ]]; then printf '%s\n' "$out"; return 0; fi
   out="$(file -b "$1" 2>/dev/null || true)"
   [[ "$out" == *Mach-O* ]] || return 0
-  printf '%s\n' "$(grep -oE 'arm64|x86_64' <<<"$out" | sort -u | tr '\n' ' ' | sed 's/ $//')"
+  printf '%s\n' "$(grep -oE 'arm64|x86_64' < <(printf '%s\n' "$out") | sort -u | tr '\n' ' ' | sed 's/ $//')"
 }
 
 # An nx-remote --app-from-fleet job (NX_APP set, for example
