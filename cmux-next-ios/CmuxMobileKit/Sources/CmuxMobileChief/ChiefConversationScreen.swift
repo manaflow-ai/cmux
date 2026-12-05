@@ -2,6 +2,7 @@
 import CmuxConversationCore
 import CmuxMobileArtifacts
 import CmuxConversationUI
+import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileSupport
 import CmuxTelemetryUplink
@@ -88,7 +89,7 @@ public struct ChiefConversationScreen: View {
             // showed leaves none for the next visit (its text stays).
             .onDisappear { session.dropCarriedComposerFocus() }
             .ignoresSafeArea()
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarOwned(.hidden)
             .navigationBarBackButtonHidden()
             .navigationDestination(isPresented: $showsInfo) {
                 // Message: back to the conversation with the keyboard up.

@@ -570,6 +570,8 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         }
         // Publish the waiting phase synchronously: link observation otherwise
         // runs after this MainActor test yields, which would test the fallback.
+        // The link has been down past the reconnect toast's grace (`LinkNoticeGrace`), so it shows.
+        first.linkDownSince = ContinuousClock.now - .seconds(10)
         live.phaseChanged(first)
         try #require(live.banner?.identity == "m1")
         // The displayed banner still belongs to m1 when focus moves to m2.

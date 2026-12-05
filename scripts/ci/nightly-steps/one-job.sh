@@ -91,6 +91,8 @@ case "${1:-}" in
         fi
         python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" "$name"
         echo "::notice title=nightly-next $name::the prebuild did not finish beside the checks; the deltas after the feed build it"
+        # Where the window went (run 47451759537 stopped it with no line of its log shown).
+        echo "::group::$name so far"; tail -n 60 "$state/$name.log" 2>/dev/null | sed 's/^::/: :/' || true; echo "::endgroup::"
         continue
       fi
       if [ "$name" = size-budget ]; then

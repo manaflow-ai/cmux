@@ -336,7 +336,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .terminalSizing: TerminalSizingMacsPage(store: store)
         case .terminalSizingMac(let macID): TerminalSizingMacPage(macID: macID, store: store, service: sizing)
         case .composer: ComposerPage(settings: settings)
-        case .browser: BrowserSettingsPage(settings: settings)
+        case .browser: BrowserSettingsPage(settings: settings, store: store)
+        case .browserSignInsMac(let macID): BrowserSignInsMacPage(macID: macID, store: store)
         case .accentColor: AccentColorPage(accents: accentTheme)
         case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs,
                                                        permission: notificationPermission)
@@ -370,6 +371,8 @@ public enum SettingsRoute: Hashable, Sendable {
     case help
     /// Browser → Open New Pages: on this iPhone, streamed from the Mac, or Automatic.
     case browser
+    /// Browser → Sign-ins from Macs → one Mac's page (Ask, Always Allow, Never Allow).
+    case browserSignInsMac(String)
     /// Chief Calls: the OpenAI API key, model and voice for live calls with Chief.
     case chiefCalls
     /// Terminal → Terminal Size When Shared, and one Mac's page under it.

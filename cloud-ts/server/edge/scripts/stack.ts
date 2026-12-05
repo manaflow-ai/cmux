@@ -21,7 +21,9 @@ export type EdgeStackOpts = {
   webBuilt?: boolean; // skip the web build (already done by the caller)
 };
 
-export type EdgeStack = { url: string; port: number; driver: MachineDriver; stop(): Promise<void> };
+/** What the driver host was asked for: how a test sees a machine's boot (its link token, its env) and who owns it. */
+export type DriverCall = { method: string; args: unknown[] };
+export type EdgeStack = { url: string; port: number; driver: MachineDriver; calls: DriverCall[]; stop(): Promise<void> };
 
 async function freePort(): Promise<number> {
   const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
@@ -44,11 +46,16 @@ export async function startEdge(o: EdgeStackOpts): Promise<EdgeStack> {
         resume: (id: string, boot: Parameters<LocalDriver["resume"]>[1]) => local.resume(id, { ...boot, env: { ...o.machineEnv, ...boot.env } }),
       });
   const handle = driverHandler(driver);
+  const calls: DriverCall[] = [];
   const driverHost = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     idleTimeout: 120,
-    fetch: async (req) => (await handle(req)) ?? new Response("not found", { status: 404 }),
+    fetch: async (req) => {
+      const args = await req.clone().json().catch(() => null);
+      if (Array.isArray(args) && calls.length < 10_000) calls.push({ method: new URL(req.url).pathname.split("/").pop()!, args });
+      return (await handle(req)) ?? new Response("not found", { status: 404 });
+    },
   });
 
   const port = o.port ?? (await freePort());
@@ -97,5 +104,5 @@ export async function startEdge(o: EdgeStackOpts): Promise<EdgeStack> {
     }
     await Bun.sleep(50);
   }
-  return { url, port, driver, stop };
+  return { url, port, driver, calls, stop };
 }

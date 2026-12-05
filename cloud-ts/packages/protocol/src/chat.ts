@@ -95,6 +95,12 @@ export type SessionResume = {
   effort?: string;
   mode?: string;
   config?: Record<string, string>;
+  /**
+   * What the control plane gives the session's environment again (a model route's address and token, an
+   * environment's variables): a machine that lost the session lost these with it. Never written to the
+   * machine's disk.
+   */
+  env?: Record<string, string>;
 };
 
 /** The composer's canonical permission modes; a harness maps them to its own ids. */

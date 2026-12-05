@@ -129,6 +129,8 @@ struct CmuxMobileApp: App {
                 TabHistoryDemoRoot()
             } else if BrowserPlacementDemoRoot.isRequested {
                 BrowserPlacementDemoRoot()
+            } else if BrowserSignInDemoRoot.isRequested {
+                BrowserSignInDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
             } else if AgentChatGalleryRoot.isRequested {

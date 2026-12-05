@@ -7,6 +7,10 @@ import Glibc
 /// Request/response and event client for the cmux-tui daemon protocol (v12,
 /// JSON lines) carried on a link's `daemon` channel.
 public actor DaemonClient {
+    /// The close code of a channel given up to attach again (hostd's
+    /// `size_release::REATTACH_CLOSE`): not a leave, so the Mac keeps the grid.
+    public static let reattachCloseCode = "reattach"
+
     private let channel: any LinkChannel
     private var nextID = 1
     private var pending: [String: CheckedContinuation<ReceivedLine, any Error>] = [:]
@@ -142,12 +146,15 @@ public actor DaemonClient {
     }
 
     /// Closes the channel (the Mac drops its daemon connection) and fails
-    /// every request still waiting.
-    public func close() async {
+    /// every request still waiting. `code` tells the Mac why: `eof` (the default) is a
+    /// leave, and the Mac gives back the terminal sizes this channel claimed;
+    /// ``reattachCloseCode`` is a channel given up to attach again at once, and
+    /// the Mac keeps its hold on the grid for the next attach.
+    public func close(code: String = "eof", reason: String = "") async {
         // Closed here: requests still waiting are abandoned, not failures of the link.
         rpcLedger = RPCLedger()
         readTask?.cancel()
-        await channel.close(code: "eof", reason: "")
+        await channel.close(code: code, reason: reason)
         await finish(LinkError(code: "closed", message: "daemon channel closed"))
     }
 

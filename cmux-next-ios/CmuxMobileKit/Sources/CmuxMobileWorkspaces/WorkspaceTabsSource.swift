@@ -118,6 +118,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored var lastNeighbourWebView: ContinuousClock.Instant?
     /// The chrome insets the pages were last laid out with, for cards.
     @ObservationIgnored private var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
+    /// The page's top inset (the status bar and the page's top bar): the page notice sits under it.
+    private(set) var pageTopInset: CGFloat = 62
     /// The page size (`rememberPageSize`): observed, so the cards follow a rotation.
     var pageHeight: CGFloat = 874
     var pageWidth: CGFloat = 402
@@ -191,6 +193,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // `init` already opened on the requested tab: the next open starts where this screen is left.
         store.takeRequestedTab(workspaceID)
         _ = store.takeFocusOnOpen(workspaceID)
+        if !watchingLinkedTabs {
+            watchingLinkedTabs = true
+            watchLinkedTabs()
+        }
         #if DEBUG
         runNewTabProbe()
         #endif
@@ -323,8 +329,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if openingTabID != opening { openingTabID = opening }
         // A request that arrives while the screen is up is taken here only when the tab on screen
         // is gone (a new workspace's placeholder tab became the Mac's real one). Otherwise it is
-        // for the next screen of this workspace (a notification or Feed item rebuilds the page),
-        // which opens on it and takes it in `opened()`.
+        // for the next screen of this workspace, which opens on it and takes it in `opened()`. A
+        // link or notification to this workspace while this screen is up never builds that next
+        // screen: it comes as `AppStore.showInPlace` (`showLinkedTab`).
         if hasAppeared, let published, let opening, store.requestedTabByWorkspace[published.id] == opening,
            !published.tabs.contains(where: { $0.id == selectedTabID }) {
             selectedTabID = opening
@@ -517,6 +524,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The agent chooser is up (New Agent Chat With…): the screen shows it as a sheet.
     public var choosingAgent = false
 
+    /// The Mac's agents as this workspace read them last (``agentChoices()``), when, the read in
+    /// flight, and the chats reading them.
+    @ObservationIgnored private var knownAgents: [AgentHarnessChoice] = []
+    @ObservationIgnored private var agentsAskedAt: Date?
+    @ObservationIgnored private var agentsReader: NewChatPicker?
+    @ObservationIgnored private var agentListeners: [UUID: AsyncStream<[AgentHarnessChoice]>.Continuation] = [:]
+
     /// The Mac's agents for the chooser.
     public func agentCatalog() async throws -> AgentCatalog {
         guard let workspace, let creator else { throw WorkspaceCreationError("Connect to \(macName) first.") }
@@ -630,6 +644,60 @@ public final class WorkspaceTabsSource: TabsDataSource {
         store.noteOpened(tabID: id, in: workspaceID)
         if heldTranscriptTab != nil { holdActiveTranscript(true) }
         CmuxMobileTheme.standard.haptics.selection()
+    }
+
+    /// Watches for a link or a tapped notification to a tab of this workspace while this screen
+    /// is up (`AppStore.showInPlace`), from its first appearance until it goes.
+    @ObservationIgnored private var watchingLinkedTabs = false
+
+    private func watchLinkedTabs() {
+        let linked = withObservationTracking { store.shownTab(in: workspaceID) } onChange: { [weak self] in
+            // Outside the change, and outside any view update: showing the tab writes state the screen reads.
+            Task { @MainActor [weak self] in self?.watchLinkedTabs() }
+        }
+        if let linked { showLinkedTab(linked) }
+    }
+
+    /// A link or a tapped notification to a tab of this workspace while this screen is up: the
+    /// tab shows here, in place, as the palette's Go to Tab shows one, with nothing of the
+    /// workspace's own over it (the grid, a pushed page, a sheet). The shell never builds a second
+    /// screen of this workspace for it (`WorkspacePageStep`): that screen would share this one's
+    /// terminal hosts and size claims, and this one's teardown would end them.
+    func showLinkedTab(_ id: String) {
+        store.takeShownTab(workspaceID)
+        // Shown here: the next screen of this workspace opens where this one is left.
+        store.takeRequestedTab(workspaceID)
+        if workspaceTab(id) == nil { refreshTabs() }
+        guard workspaceTab(id) != nil else { return }
+        closeCovers()
+        if selectedTabID != id {
+            ConnectTimeline.shared.event("tab_activate", detail: id)
+            selectedTabID = id
+            if heldTranscriptTab != nil { holdActiveTranscript(true) }
+        }
+        store.noteOpened(tabID: id, in: workspaceID)
+        // The screen leaves the grid for it (`WorkspaceScreen`).
+        openedTab = id
+    }
+
+    /// Closes what of this workspace is over its page, as leaving the page would: a pushed page
+    /// (Screens, Panes, a group's page, the Chats list) with its own questions, and every sheet,
+    /// alert and dialog `sheetCoversPage` counts. Each is cancelled, never confirmed.
+    private func closeCovers() {
+        if route != nil { route = nil }
+        if renamingScreen != nil { renamingScreen = nil }
+        if pendingLayoutUndo != nil { pendingLayoutUndo = nil }
+        if showsAgentChats { showsAgentChats = false }
+        if palette != nil { palette = nil }
+        if choosingAgent { choosingAgent = false }
+        if showingScreenSharing { showingScreenSharing = false }
+        if movingTab != nil { movingTab = nil }
+        if addingToGroupTab != nil { addingToGroupTab = nil }
+        if savedGroupsChooser != nil { savedGroupsChooser = nil }
+        if renamingTab != nil { renamingTab = nil }
+        // The close's question waits on the person's answer: answered "no", the tab stays.
+        resolvePendingClose(false)
+        if forkingTab != nil { forkingTab = nil }
     }
 
     /// Closes the tab on the Mac, then here. TabsKit keeps the card hidden
@@ -1123,7 +1191,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
             openSession: { [weak self] sessionID, harness, title in
                 let chat = AgentChatListing(id: sessionID, title: title, harness: harness, cwd: "", status: "idle", updatedAt: nil, archived: false)
                 if let refusal = await self?.openAgentChat(chat) { self?.show(refusal) }
-            }
+            },
+            // The composer's Fork Conversation…: the tab menu's question of where the copy opens.
+            forkTo: { [weak self] in self?.askForkDestination(id) },
+            // A started chat's pick of another agent's model: a new chat on it, as New Agent Chat
+            // With… starts one (the Mac's `chat.new {harness}`).
+            newChat: { [weak self] start in self?.startAgentChat(start) },
+            agents: { [weak self] in self?.agentChoices() ?? AsyncStream { $0.finish() } }
         )
         surfaces[id] = surface
         return surface
@@ -1285,6 +1359,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     func remember(_ insets: EdgeInsets, pageSize: CGSize) {
         if insets != lastInsets { lastInsets = insets }
+        if insets.top != pageTopInset { pageTopInset = insets.top }
         rememberPageSize(pageSize)
     }
 
@@ -1836,7 +1911,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The Mac's wording (`terminal.restart.button`, `action.tab.restart`).
     public static let restartShellTitle = "Restart Shell Here"
 
-    /// Whether the page shows `tab` as a shell that ended ("Process exited" by the composer, with
+    /// Whether the page shows `tab` as a shell that ended ("Process exited" in the top toast, with
     /// Restart Shell Here, as on the Mac): its Mac's live list says so. Last-known rows (a cold
     /// launch, a link still coming up) may name a shell the Mac has started again since: until
     /// the Mac answers, the page shows the terminal opening (its last frame).
@@ -2088,6 +2163,67 @@ public final class WorkspaceTabsSource: TabsDataSource {
             },
             TabsKitMenuItem(title: "Archive", systemImage: "archivebox") { [weak self] in Task { await self?.archive(tab.id) } },
         ]
+    }
+
+    /// Fork Conversation… from inside the chat (its composer's picker): the tab menu's question of
+    /// where the copy opens; a tab this phone may not change says why instead.
+    func askForkDestination(_ id: TabsKitTab.ID) {
+        guard let tab = workspaceTab(id), tab.kind == .agent else { return }
+        guard canEditTabs else {
+            show("\(macName) doesn't let this phone change its tabs.")
+            return
+        }
+        forkingTab = tab
+    }
+
+    /// The Mac's agents with their models, for a started chat's picker: what this workspace read
+    /// last at once, then the Mac's answer. One read serves every chat of the workspace, at most
+    /// every five minutes (``refreshAgents()``); the stream ends when the chat stops reading.
+    func agentChoices() -> AsyncStream<[AgentHarnessChoice]> {
+        let (stream, continuation) = AsyncStream<[AgentHarnessChoice]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        if !knownAgents.isEmpty { continuation.yield(knownAgents) }
+        let key = UUID()
+        agentListeners[key] = continuation
+        continuation.onTermination = { [weak self] _ in Task { @MainActor in self?.agentListeners[key] = nil } }
+        refreshAgents()
+        return stream
+    }
+
+    /// Reads the Mac's agents unless this workspace did in the last five minutes: as an empty tab's
+    /// picker reads them (``AgentSessionDirectory/newChatPicker``: the copy this phone kept for the
+    /// Mac, then the Mac's `_acpmux/harnesses` and `_acpmux/models`), else (mock data) the
+    /// backend's catalog. A read that got nothing is tried again by the next chat that shows.
+    private func refreshAgents() {
+        if let asked = agentsAskedAt, Date().timeIntervalSince(asked) < 300 { return }
+        guard let macID = store.workspace(id: workspaceID)?.macID else { return }
+        agentsAskedAt = Date()
+        if let picker = AgentSessionDirectory.shared.newChatPicker?(macID, nil) {
+            agentsReader = picker
+            picker.onChange = { [weak self, weak picker] _ in
+                guard let self, let picker else { return }
+                if let list = picker.choices?.harnesses, !list.isEmpty {
+                    self.publishAgents(list)
+                } else if !picker.loading {
+                    self.agentsAskedAt = nil
+                }
+            }
+            picker.start()
+            if let list = picker.choices?.harnesses, !list.isEmpty { publishAgents(list) }
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let catalog = try? await self.agentCatalog(), !catalog.harnesses.isEmpty else {
+                self.agentsAskedAt = nil
+                return
+            }
+            self.publishAgents(catalog.harnesses)
+        }
+    }
+
+    private func publishAgents(_ list: [AgentHarnessChoice]) {
+        knownAgents = list
+        for continuation in agentListeners.values { continuation.yield(list) }
     }
 
     /// Fork: a copy of the chat opens in a new tab and comes to the front, as on the Mac.

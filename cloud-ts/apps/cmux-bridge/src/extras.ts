@@ -5,7 +5,9 @@ import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef,
 import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
 import { setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
+import { type CatalogAnswer, catalogAsk, readCatalog, references, resolveRefs } from "./catalog.ts";
 import { type GithubPicker, GithubLogin, githubPicker } from "./github.ts";
+import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
 import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
 import type { SessionRecord, SessionStore } from "./state.ts";
@@ -23,6 +25,11 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 //                                                 gh accounts and their repositories (`githubPicker`, once)
 //   cloud_environment <id or name>, cloud_snapshot <id>, cloud_repo <owner/name[@ref]>,
 //   cloud_env        <JSON object of variables>                               picks of the start
+//   cloud_env_refs   <JSON object of names to `folder:<file>#<NAME>`>         variables read here at the start
+//   cloud_catalog    list                         the account's snapshots (catalog.ts). Environments are cmux's own
+//                                                 store (`cloud.environment.*`); a start only names the picked one
+//   cloud_machine    <machine id>[:/folder on it]       a pick of the start: one of the person's machines
+//   cloud_machines   list | resume:<id> | pause:<id> | delete:<id>            the machine list and its menu
 //
 // A move takes longer than a page waits for an option, so `cloud_move_from` and `cloud_move`
 // answer at once and the work goes on; every answer carries where things stand in
@@ -38,6 +45,10 @@ export const CLOUD = {
   repo: "cloud_repo",
   env: "cloud_env",
   folder: "cloud_folder",
+  envRefs: "cloud_env_refs",
+  catalog: "cloud_catalog",
+  machine: "cloud_machine",
+  machines: "cloud_machines",
 } as const;
 const IDS = new Set<string>(Object.values(CLOUD));
 
@@ -67,6 +78,10 @@ export class Extras {
   private readonly jobs = new Map<string, Job>();
   /** A picker answer (`cloud_github picker`), carried by the `meta` of that ask's answer (a few seconds, then dropped). */
   private readonly pickers = new Map<string, { at: number; picker: GithubPicker }>();
+  /** A `cloud_catalog` answer, carried the same way. */
+  private readonly catalogs = new Map<string, { at: number; catalog: CatalogAnswer }>();
+  /** The machine list of a `cloud_machines` ask or of a chat told it unasked, carried the same way. */
+  private readonly lists = new Map<string, { at: number; list: MachineList }>();
   private readonly auto: AutoCloud;
   private readonly deps: MoveDeps;
   private local: LocalChats | null = null;
@@ -125,15 +140,26 @@ export class Extras {
         return this.policy(s, value);
       case CLOUD.github:
         return this.githubAsk(s, value);
+      case CLOUD.catalog:
+        this.catalogs.set(s.id, { at: Date.now(), catalog: await catalogAsk(this.host.client, value) });
+        return;
+      case CLOUD.machines:
+        this.lists.set(s.id, { at: Date.now(), list: await machinesAsk(this.host.client, value) });
+        return;
     }
     if (s.threadId) throw new Error("this pick is made before the chat starts");
     if (id === CLOUD.environment) s.start = { ...s.start, environmentId: value || undefined };
     else if (id === CLOUD.snapshot) s.start = { ...s.start, snapshot: value || undefined };
     else if (id === CLOUD.repo) s.repo = value ? repoRef(value) : undefined;
     else if (id === CLOUD.env) s.start = { ...s.start, env: value ? variables(value) : undefined };
+    else if (id === CLOUD.envRefs) s.start = { ...s.start, envRefs: value ? references(value) : undefined };
     // `none`: the person picked no folder. cmux still opens the chat in some folder of this computer (its own
     // default), which is then not the chat's to bring.
     else if (id === CLOUD.folder) s.start = { ...s.start, noFolder: value === "none" || undefined };
+    else if (id === CLOUD.machine) {
+      const pick = machinePick(value);
+      s.start = { ...s.start, machineId: pick?.machineId, machineCwd: pick?.machineCwd };
+    }
     this.host.persist(s);
   }
 
@@ -214,11 +240,35 @@ export class Extras {
       // Said once: the chat's later updates do not carry the list again.
       this.pickers.delete(s.id);
     };
+    // The account's snapshots, for the Cloud options menu (catalog.ts), said once the same way.
+    void readCatalog(this.host.client).then(
+      (catalog) => {
+        this.catalogs.set(s.id, { at: Date.now(), catalog });
+        tell();
+        this.catalogs.delete(s.id);
+      },
+      (e) => this.host.log(`catalog: ${(e as Error).message}`),
+    );
     void (async () => {
       const kept = await githubPicker(this.env, null, path, true);
       if (kept.repos.length || !kept.pending) say(kept);
       if (kept.pending) say(await githubPicker(this.env, null, path));
     })().catch((e) => this.host.log(`github picker: ${(e as Error).message}`));
+  }
+
+  /**
+   * The person's machines for a chat nobody asked in, as `announcePicker` says the repositories: the composer's
+   * machine list opens with no press to spend on an ask. Only a chat in no folder is told.
+   */
+  announceMachines(s: ExtSession, cwd: string | undefined, tell: () => void): void {
+    if (!cwd || !existsSync(join(cwd, ".cmux-agent-home"))) return;
+    void machineList(this.host.client)
+      .then((list) => {
+        this.lists.set(s.id, { at: Date.now(), list });
+        tell();
+        this.lists.delete(s.id);
+      })
+      .catch((e) => this.host.log(`machines: ${(e as Error).message}`));
   }
 
   private async githubAsk(s: ExtSession, value: string) {
@@ -253,8 +303,17 @@ export class Extras {
   async startFields(s: ExtSession): Promise<Partial<CreateThreadRequest> & GithubThreadOptions> {
     const out: Partial<CreateThreadRequest> & GithubThreadOptions = { ...this.github.startFields() };
     if (s.start?.environmentId) out.environmentId = s.start.environmentId;
-    if (s.start?.env && Object.keys(s.start.env).length) out.env = s.start.env;
-    if (s.start?.snapshot && !s.start.environmentId) {
+    // Variables by reference are read on this computer now; a value given outright wins. Names only are logged.
+    const read = s.start?.envRefs ? resolveRefs(s.start.noFolder ? undefined : s.cwd, s.start.envRefs) : undefined;
+    for (const skip of read?.skipped ?? []) this.host.log(`variable ${skip.name} not sent: ${skip.why}`);
+    const env = { ...read?.values, ...s.start?.env };
+    if (Object.keys(env).length) out.env = env;
+    if (s.start?.machineId) {
+      // One of the person's machines, picked in the composer: woken if it sleeps, and the folder on it if one was picked.
+      await wakeForStart(this.host.client, s.start.machineId, this.host.log);
+      out.machineId = s.start.machineId;
+      if (s.start.machineCwd) out.cwd = s.start.machineCwd;
+    } else if (s.start?.snapshot && !s.start.environmentId) {
       // A snapshot pick is a machine booted from it, which the thread then runs on.
       const r = await this.host.client.call<{ machine: MachineInfo }>("POST", `/v1/snapshots/${encodeURIComponent(s.start.snapshot)}/machines`, { size: s.size });
       out.machineId = r.machine.id;
@@ -290,8 +349,16 @@ export class Extras {
     const held = this.pickers.get(s.id);
     const picker = held && Date.now() - held.at < 5000 ? held.picker : undefined;
     if (held && !picker) this.pickers.delete(s.id);
+    const cataloged = this.catalogs.get(s.id);
+    const catalog = cataloged && Date.now() - cataloged.at < 5000 ? cataloged.catalog : undefined;
+    if (cataloged && !catalog) this.catalogs.delete(s.id);
+    const listed = this.lists.get(s.id);
+    const machines = listed && Date.now() - listed.at < 5000 ? listed.list : undefined;
+    if (listed && !machines) this.lists.delete(s.id);
     return {
+      ...(machines ? { machines } : {}),
       ...(picker ? { githubPicker: picker } : {}),
+      ...(catalog ? { catalog } : {}),
       ...(entry ? { moved: { chatId: entry.chatId, local: entry.local ?? null, place: entry.place, policy: entry.policy } } : {}),
       ...(job ? { move: { state: job.state, to: job.to, ...(job.error ?? {}), ...(job.backupRef ? { backupRef: job.backupRef } : {}), ...(job.skipped?.length ? { skipped: job.skipped } : {}) } } : {}),
       ...(github ? { github } : {}),

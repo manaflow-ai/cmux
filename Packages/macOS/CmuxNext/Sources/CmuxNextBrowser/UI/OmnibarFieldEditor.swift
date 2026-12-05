@@ -276,8 +276,8 @@ final class AddressFieldCell: EditorAlignedTextFieldCell {
     let editor = OmnibarFieldEditor()
 
     /// A long address fades out before the star and the toolbar buttons, as a tab's title fades before its edge
-    /// (`MarqueeLabel.fadeWidth`).
-    override var overflowFadeWidth: CGFloat { Metrics.space6 }
+    /// (`MarqueeLabel.fadeWidth`); in the tab row over a tab title's own length, beside the tabs.
+    override var overflowFadeWidth: CGFloat { controlView.map(BrowserTabRowField.isInTabRow) == true ? PaneTabRowFieldRow.titleFadeWidth : Metrics.space6 }
 
     /// No expansion tool tip: AppKit's hover window redrew a truncated address's whole text on top of the star and
     /// the toolbar buttons, off the field's own line, until a click (Lawrence 2026-11-20). The address fades instead.

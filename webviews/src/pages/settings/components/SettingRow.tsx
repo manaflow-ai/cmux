@@ -1,6 +1,7 @@
 import { memo, useId, useRef, type ComponentProps, type ReactNode, type Ref, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { useRowState, useStore, type RowState } from "../context";
+import { cloudV1Only } from "../cloudBackendGates";
 import { labsGateOf } from "../labsGates";
 import { Editor, editorFace } from "../editors/Editor";
 import { MenuFace, SwitchFace, useFaceWake, type WakeHandlers } from "../editors/EditorFace";
@@ -166,6 +167,8 @@ export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof 
   const gate = labsGateOf(props.row.key);
   const flag = useRowState(gate ?? props.row.key);
   if (gate && flag.value !== true) return null;
+  // A row only the first Cloud read is not drawn (cloudBackendGates.ts).
+  if (cloudV1Only(props.row.key)) return null;
   return <SettingRowBody {...props} />;
 });
 

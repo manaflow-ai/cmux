@@ -27,6 +27,7 @@ import {
 } from "@cloud-ts/protocol/ext/github";
 import { visibleTo } from "../control.ts";
 import { snapshotHooks } from "./snapshot-hooks.ts";
+import { sealed, type Sealed } from "../seal.ts";
 import { perControl } from "./per-control.ts";
 import { type GitCredentialProvider, gitCredentialProviders } from "./repos.ts";
 import type { Feature, FeatureCtx, Routes } from "./types.ts";
@@ -55,7 +56,19 @@ export type GithubFeatureOpts = {
   /** Every GitHub HTTP call goes through this. Tests pass a fake GitHub. */
   fetch?: (input: string, init?: RequestInit) => Promise<Response>;
   now?: () => number;
+  /**
+   * Where a repo's token comes from, instead of this control plane's own GitHub App: a host that already has the
+   * team's GitHub connection (a platform's account service) mints it. Asked for every token the App would mint
+   * (a clone at thread start, a session's env, a machine's `gh`/git ask); the person's own login still wins where
+   * it can push. A miss is answered with its code (`not_connected`, `no_access`, ...), as the App path answers one.
+   */
+  tokenSource?: GithubTokenSource;
 };
+
+export type GithubTokenAsk = { teamId: string | null | undefined; repo: string; sessionId?: string; machineId?: string | null };
+export type GithubTokenSource = (
+  ask: GithubTokenAsk,
+) => Promise<{ token: string; expiresAt: number | null } | { code: GithubErrorCode; detail?: GithubAccessDetail; message?: string }>;
 
 export type GithubCredential = GithubTokenResult;
 
@@ -74,7 +87,7 @@ export interface GithubFeature extends Feature {
    * A credential for one repo ("owner/name"), for other control-plane features (e.g. the
    * repos feature's clone). Throws a GithubError when nothing serves the repo.
    */
-  credentialFor(a: { teamId: string | null | undefined; repo: string; sessionId?: string }): Promise<GithubCredential>;
+  credentialFor(a: GithubTokenAsk): Promise<GithubCredential>;
   /** Carry the person's own GitHub token (and every gh account of their computer) for one session (memory only). */
   setLogin(sessionId: string, token: string | undefined, accounts?: GithubAccount[]): Promise<{ user: string | null; rejected: boolean }>;
   forgetLogin(sessionId: string, machineId?: string | null): void;
@@ -158,7 +171,24 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   const logins = new Map<string, Login>(); // sessionId -> the person's own token (memory only)
   const loginNotes = new Map<string, { state: "none" | "not_carried"; rejected?: boolean }>();
   const devices = new Map<string, Device>(); // pollId -> a device sign-in in progress (memory only)
-  const syncedMachines = new Set<string>(); // machines that were sent gh accounts since their last seal
+  // Where the deployment sets a sealing key, the two maps above are also kept encrypted (seal.ts): a runtime
+  // that drops memory when idle (edge) would otherwise lose a login seconds after it was sent.
+  let loginStore: Sealed<Omit<Login, "reach">> | null = null;
+  let deviceStore: Sealed<Device> | null = null;
+  const keepLogin = (sessionId: string, l: Login) => {
+    logins.set(sessionId, l);
+    loginStore?.put(sessionId, { token: l.token, user: l.user, accounts: l.accounts, synced: l.synced });
+  };
+  const dropLogin = (sessionId: string) => {
+    logins.delete(sessionId);
+    loginStore?.del(sessionId);
+  };
+  /** Machines that were sent gh accounts since their last seal. Written down: a snapshot must not forget it. */
+  const syncedMachines = {
+    add: (id: string) => ctx.sql.run("INSERT OR IGNORE INTO github_synced_machines (machine_id) VALUES (?)", id),
+    delete: (id: string) => ctx.sql.run("DELETE FROM github_synced_machines WHERE machine_id = ?", id),
+    has: (id: string) => !!ctx.sql.get("SELECT 1 AS x FROM github_synced_machines WHERE machine_id = ?", id),
+  };
 
   // ---------- GitHub HTTP ----------
 
@@ -301,6 +331,18 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     return installed ? { code: "no_access", detail: "repo_not_granted", installationId: installed } : { code: "no_access", detail: "owner_not_installed" };
   }
 
+  /** A token from the host's source (`tokenSource`), kept until shortly before it ends, per machine and repo. */
+  async function sourced(a: GithubTokenAsk): Promise<Minted | (AppMiss & { message?: string })> {
+    const key = `src|${a.machineId ?? ""}|${a.teamId ?? ""}|${a.repo.toLowerCase()}`;
+    const have = minted.get(key);
+    if (have && have.expiresAt - now() > 5 * 60_000) return have;
+    const r = await o.tokenSource!(a);
+    if (!("token" in r)) return r;
+    const m = { token: r.token, expiresAt: r.expiresAt ?? now() + 30 * 60_000 };
+    minted.set(key, m);
+    return m;
+  }
+
   // ---------- the person's own login ----------
 
   async function loginReach(l: Login, repo: string): Promise<"push" | "pull" | "none"> {
@@ -315,15 +357,15 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
 
   const loginCredential = (l: Login, repo: string | null): GithubCredential => ({ token: l.token!, expiresAt: null, source: "login", user: l.user, repo });
 
-  async function credentialFor(a: { teamId: string | null | undefined; repo: string; sessionId?: string }): Promise<GithubCredential> {
+  async function credentialFor(a: GithubTokenAsk): Promise<GithubCredential> {
     const repo = parseRepoPath(a.repo);
     if (!repo) throw new GithubError("no_repo", `not a GitHub repo: ${a.repo}`);
     const login = a.sessionId ? logins.get(a.sessionId) : undefined;
     const reach = login ? await loginReach(login, repo) : "none";
     if (login && reach === "push") return loginCredential(login, repo);
-    let app: Minted | AppMiss;
+    let app: Minted | (AppMiss & { message?: string });
     try {
-      app = await appToken(a.teamId, repo);
+      app = o.tokenSource ? await sourced({ ...a, repo }) : await appToken(a.teamId, repo);
     } catch (e) {
       if (login && reach === "pull") return loginCredential(login, repo);
       throw e;
@@ -338,7 +380,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
           ? `the GitHub App is not installed on ${repo} (it is on ${repo.split("/")[0]}, without this repo)`
           : `the GitHub App is not installed on ${repo}`,
     };
-    throw new GithubError(app.code, `${why[app.code] ?? app.code}${login?.token ? `, and the GitHub login ${login.user ?? ""} has no access to it` : ""}`, app.detail);
+    throw new GithubError(app.code, `${app.message ?? why[app.code] ?? app.code}${login?.token ? `, and the GitHub login ${login.user ?? ""} has no access to it` : ""}`, app.detail);
   }
 
   /** Well-formed accounts only: a host and user gh would write, a token. */
@@ -361,7 +403,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     if (token) {
       const r = await gh<{ login?: string }>("GET", "/user", token).catch(() => null);
       if (r && r.status === 401) {
-        logins.delete(sessionId);
+        dropLogin(sessionId);
         loginNotes.set(sessionId, { state: "not_carried", rejected: true });
         return { user: null, rejected: true };
       }
@@ -371,7 +413,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     if (token && !accounts.some((a) => a.token === token)) accounts = [{ host: "github.com", user: user ?? "", token, active: true }, ...accounts.map((a) => (a.host === "github.com" ? { ...a, active: false } : a))];
     // gh needs a user name per account: the active one's comes from GitHub when the client had none.
     accounts = accounts.map((a) => (a.token === token && !a.user && user ? { ...a, user } : a)).filter((a) => a.user);
-    logins.set(sessionId, { token, user, reach: new Map(), accounts, synced: !!accountsIn?.length });
+    keepLogin(sessionId, { token, user, reach: new Map(), accounts, synced: !!accountsIn?.length });
     loginNotes.delete(sessionId);
     return { user, rejected: false };
   }
@@ -385,7 +427,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   }
 
   function forgetLogin(sessionId: string, machineId?: string | null) {
-    logins.delete(sessionId);
+    dropLogin(sessionId);
     loginNotes.set(sessionId, { state: "not_carried" });
     if (machineId) ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId } });
   }
@@ -400,7 +442,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     let needs: GithubErrorCode | null = null;
     if (repo) {
       try {
-        source = (await credentialFor({ teamId: t.teamId, repo, sessionId: t.sessionId })).source;
+        source = (await credentialFor({ teamId: t.teamId, repo, sessionId: t.sessionId, machineId: t.machineId })).source;
       } catch (e) {
         needs = e instanceof GithubError ? e.code : "github_error";
       }
@@ -429,7 +471,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       if (login?.token) return loginCredential(login, null);
       throw new GithubError("no_repo", "no GitHub repo to get a token for (run this inside a clone, or name the repo)");
     }
-    return credentialFor({ teamId: thread?.teamId ?? machine.teamId, repo, sessionId: thread?.sessionId });
+    return credentialFor({ teamId: thread?.teamId ?? machine.teamId, repo, sessionId: thread?.sessionId, machineId });
   }
 
   // ---------- clones at thread start (the repos feature asks; see gitCredentialProviders) ----------
@@ -452,7 +494,8 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     const repo = repoOfUrl(a.url);
     if (!repo) return null;
     try {
-      const cred = await credentialFor({ teamId: a.teamId, repo, sessionId: a.sessionId });
+      const machineId = a.sessionId ? ctx.control.listThreads().find((t) => t.sessionId === a.sessionId)?.machineId : undefined;
+      const cred = await credentialFor({ teamId: a.teamId, repo, sessionId: a.sessionId, machineId });
       return { token: cred.token, username: GITHUB_TOKEN_USER };
     } catch {
       return null; // nothing serves the repo: the clone runs with what the machine has (a public repo still works)
@@ -632,8 +675,9 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       }
       const installations = rowsFor(teamId).map(toInstallation);
       const status: GithubStatus = {
-        configured: !!cfg,
-        connected: !!cfg && installations.some((i) => !i.suspended),
+        // With a host's token source the App is the host's: whether a repo is covered is said per repo.
+        configured: !!cfg || !!o.tokenSource,
+        connected: !!o.tokenSource || (!!cfg && installations.some((i) => !i.suspended)),
         appSlug: slug,
         installations,
         pendingApproval: pendingFor(teamId),
@@ -645,7 +689,8 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       const returnTo = typeof b.returnTo === "string" && /^\/(?![/\\])/.test(b.returnTo) ? b.returnTo : null;
       try {
         const s = await appSlug();
-        const state = newId("ghs");
+        // GitHub's redirect back names no team: the state says which control plane issued it (routing only).
+        const state = `${newId("ghs")}${ctx.routeTag()}`;
         ctx.sql.run("DELETE FROM github_connect_states WHERE created_at < ?", now() - STATE_TTL_MS);
         ctx.sql.run(
           "INSERT INTO github_connect_states (state, team_id, user_id, return_to, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -736,15 +781,24 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       if (!r?.device_code || !r.user_code) return json({ error: `GitHub refused a device code${r?.error ? `: ${r.error}` : ""}`, code: "github_error" }, 502);
       const pollId = newId("ghd");
       const interval = Math.max(5, r.interval ?? 5);
-      for (const [k, d] of devices) if (d.expiresAt < now()) devices.delete(k);
-      devices.set(pollId, { deviceCode: r.device_code, interval, expiresAt: now() + (r.expires_in ?? 900) * 1000, nextAt: 0, teamId: rc.principal!.teamId, threadId: t?.id ?? null, state: "pending" });
+      for (const [k, d] of devices)
+        if (d.expiresAt < now()) {
+          devices.delete(k);
+          deviceStore?.del(k);
+        }
+      const device: Device = { deviceCode: r.device_code, interval, expiresAt: now() + (r.expires_in ?? 900) * 1000, nextAt: 0, teamId: rc.principal!.teamId, threadId: t?.id ?? null, state: "pending" };
+      devices.set(pollId, device);
+      deviceStore?.put(pollId, device);
       const res: GithubDeviceStart = { userCode: r.user_code, verificationUri: r.verification_uri ?? `${cfg.web}/login/device`, expiresIn: r.expires_in ?? 900, interval, pollId };
       return json(res);
     },
     "GET /v1/github/device/:pollId": async (req, rc) => {
       const d = devices.get(req.params.pollId!);
       if (!d || d.teamId !== rc.principal!.teamId) return json({ error: "not found" }, 404);
-      return json(await pollDevice(d));
+      const was = `${d.state} ${d.interval}`;
+      const res = await pollDevice(d);
+      if (was !== `${d.state} ${d.interval}`) deviceStore?.put(req.params.pollId!, d);
+      return json(res);
     },
     "GET /v1/github/threads/:id": async (req, rc) => {
       const t = threadFor(req.params.id!, rc.principal);
@@ -775,10 +829,9 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   return {
     name: "github",
     // Bun only: installation -> team is global data, and the callback and webhook arrive without a team.
-    runtimes: ["bun"],
-
     init(c) {
       ctx = c;
+      c.sql.exec("CREATE TABLE IF NOT EXISTS github_synced_machines (machine_id TEXT PRIMARY KEY) WITHOUT ROWID");
       c.sql.exec(`
         CREATE TABLE IF NOT EXISTS github_installations (
           installation_id INTEGER NOT NULL, team_id TEXT NOT NULL, user_id TEXT, account_login TEXT NOT NULL,
@@ -807,6 +860,14 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
           : null;
       if (!gitCredentialProviders.includes(provider)) gitCredentialProviders.push(provider);
       if (!snapshotHooks.includes(sealForSnapshot)) snapshotHooks.push(sealForSnapshot);
+      const ls = (loginStore = sealed(c, "github.logins"));
+      const ds = (deviceStore = sealed(c, "github.devices"));
+      // Nothing to wait for without a sealing key: init stays synchronous then.
+      if (!ls.on) return;
+      return (async () => {
+        for (const [k, l] of await ls.load()) if (!logins.has(k)) logins.set(k, { ...l, reach: new Map() });
+        for (const [k, d] of await ds.load()) if (!devices.has(k)) devices.set(k, d);
+      })();
     },
 
     shutdown() {
@@ -838,7 +899,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       const repo = repoOf(thread);
       if (!repo) return; // no env: a session without one keeps its warm harness
       try {
-        const c = await credentialFor({ teamId: thread.teamId, repo, sessionId: thread.sessionId });
+        const c = await credentialFor({ teamId: thread.teamId, repo, sessionId: thread.sessionId, machineId: thread.machineId });
         return {
           env: {
             [GITHUB_ENV.token]: c.token,
