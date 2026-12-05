@@ -75,6 +75,8 @@ struct LinkShiftDragTests {
         let board = NSPasteboard(name: NSPasteboard.Name("cmux.link-shift-drag-test.\(UUID().uuidString)"))
         var buttons = 1
         var flags: NSEvent.ModifierFlags = []
+        /// The stand-in drag pasteboard's change count (``drag(_:)``).
+        var changes = 0
         var asked: [(URL, DropTarget, Bool)] = []
 
         init() {
@@ -82,11 +84,8 @@ struct LinkShiftDragTests {
             window.contentView = root
             window.orderFrontRegardless()
             root.layoutSubtreeIfNeeded()
-            // The named pasteboard exists on the pasteboard server only once written: its change count before that is
-            // not a baseline a later write moves past. Write it once before the watch reads its baseline.
-            board.clearContents()
-            board.setString("", forType: .string)
-            root.linkWatch = LinkDragWatch(board: board, buttons: { [unowned self] in buttons }, flags: { [unowned self] in flags })
+            root.linkWatch = LinkDragWatch(board: board, buttons: { [unowned self] in buttons }, flags: { [unowned self] in flags },
+                                           count: { [unowned self] in changes })
             root.linkDropHandler = { [unowned self] url, target, perform in
                 asked.append((url, target, perform))
                 return true
@@ -98,20 +97,13 @@ struct LinkShiftDragTests {
             window.closeAfterTest()
         }
 
-        /// A new drag that carries `items` (a new drag pasteboard, as a page's drag start writes).
+        /// A new drag that carries `items`: a new drag pasteboard, as a page's drag start writes. A named
+        /// pasteboard's change count reached the test process late or not at all (2026-12-05 runs: "no_drag": 1 for
+        /// 2 s), so the watch reads the stand-in's own count.
         func drag(_ write: (NSPasteboard) -> Void) {
-            // The press that starts a drag comes before its source writes the pasteboard: the baseline is read then.
-            root.linkWatch.pressed()
-            let baseline = board.changeCount
             board.clearContents()
             write(board)
-            // A named pasteboard's change count reaches this process after the write, not with it (2026-12-05 runs:
-            // the first read after the write still saw the baseline, "no_drag": 1). A real drag's source writes long
-            // before the first hit test; the stand-in waits for the count, bounded.
-            let deadline = Date().addingTimeInterval(2)
-            while board.changeCount == baseline, Date() < deadline {
-                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
-            }
+            changes += 1
         }
 
         func dragLink(_ raw: String = "https://example.com/a") {
