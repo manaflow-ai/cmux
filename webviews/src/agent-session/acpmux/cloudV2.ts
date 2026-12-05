@@ -8,7 +8,8 @@
 import type { ComposerAttachment } from "./attachments";
 import type { CloudMachine } from "./cloudMachines";
 import type { CloudStart, CloudStartAnswer } from "./cloudRun";
-import { cloudV2StartOptions } from "./cloudV2Moves";
+import { cloudV2MachineOption, cloudV2MachinePick, setCloudV2MachinePick } from "./cloudV2Machines";
+import { cloudV2StartOptions, CLOUD_V2_OPTION } from "./cloudV2Moves";
 import { isCloneFolder } from "./githubRepos";
 import { cloudStartMode } from "./harnessModes";
 import type { StringKey } from "./i18n";
@@ -44,6 +45,9 @@ export type CloudV2Port = {
   on(): boolean;
   /// The harness family of a catalog entry (`claude-sr` is `claude`), if known.
   family(harness: string): string | undefined;
+  /// Whether Cloud let the opened chat's start in (App.tsx reads the chat's `_meta["cmux.cloud"]`): the bridge's
+  /// refusal (no sign-in, no plan, a size or a limit of the plan), or undefined once it is let in. Absent: never asked.
+  admitted?(sessionId: string): Promise<CloudV2Refusal | undefined>;
   /// Starts a new chat on `harness`, shows it and sends `prompt` there (HarnessSwitch `switchTo`, `pickMode`, then
   /// `send`: the switch holds the prompt and sends it to the chat it opened, after the picks). The chat's session
   /// once open, else why not, in the switch's words.
@@ -77,6 +81,10 @@ export function cloudV2Start(start: StartCloud, port: CloudV2Port): StartCloud {
 
 async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<CloudStartAnswer> {
   const options: Record<string, string> = cloudV2StartOptions(request);
+  // One of the person's own machines picked in the machine list (cloudV2Machines.ts): the chat starts there, in
+  // the folder on it if one was picked, and nothing of this computer is brought.
+  const machine = cloudV2MachinePick();
+  if (machine) options[CLOUD_V2_OPTION.machine] = cloudV2MachineOption(machine);
   if (request.effort) options[CLOUD_V2_EFFORT_OPTION] = request.effort;
   if (request.size) options[CLOUD_V2_SIZE_OPTION] = request.size;
   const model = cloudV2Model(
@@ -89,7 +97,7 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
   // ask). The current Cloud's machine starts a chat with no pick in that same mode; the bridge has no such default,
   // and this computer's acpmux put a chat with none in its highest mode (Bypass permissions).
   const mode = request.mode ?? cloudV2StartMode(model, request.cwd);
-  const folder = request.cwd && !isCloneFolder(request.cwd) ? request.cwd : null;
+  const folder = request.cwd && !isCloneFolder(request.cwd) && !machine?.folder && !machine?.home ? request.cwd : null;
   // No folder picked (`null`): the port opens the chat in no project (the host's agent-home folder), which the
   // bridge never brings. No option says so: the app asks the person to confirm every option but model and effort.
   try {
@@ -110,11 +118,56 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
         ...(opened.error ? { message: opened.error } : {}),
         retryable: true,
       };
+    // The pick was this start's: the next new chat starts on a fresh machine unless one is picked again.
+    setCloudV2MachinePick(undefined);
+    // The bridge asks Cloud's plan gates before anything else: a refusal is this start's answer, in the code the
+    // current Cloud answers with, so the card draws the same sign-in, plans or size state and keeps the prompt.
+    const refusal = await port.admitted?.(opened.sessionId).catch(() => undefined);
+    if (refusal) return cloudV2RefusalAnswer(refusal);
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
     return { ok: false, code: "cloud_start_failed", ...(message ? { message } : {}), retryable: true };
   }
+}
+
+/// A start Cloud v2 refused by a rule (cloud-ts/packages/protocol/src/ext/plan.ts `Refusal`), as the bridge says it
+/// on the chat: `not_signed_in`, `cloud_plan_required`, `cloud_size_locked`, `cloud_machine_limit`,
+/// `cloud_saved_limit`, `cloud_hours_exhausted`, `cloud_plan_unavailable`.
+export type CloudV2Refusal = { code: string; message?: string; details?: Record<string, unknown> };
+
+/// Refusals a later try can pass with nothing bought: a machine paused or deleted, or the plan read again.
+const RETRYABLE_REFUSALS: ReadonlySet<string> = new Set([
+  "cloud_machine_limit",
+  "cloud_saved_limit",
+  "cloud_plan_unavailable",
+  "cloud_size_locked",
+]);
+
+/// A Cloud machine clones through its own loopback proxy (`http://127.0.0.1:<port>/<owner>/<name>`), and git's
+/// failure names that remote. The person asked for the GitHub repository: the words name it.
+export function cloudV2RepositoryWords(words: string): string {
+  return words.replace(
+    /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?(?=$|[^\w./-])/g,
+    "github.com/$1",
+  );
+}
+
+/// The refusal as `cloud.startChat` would answer it (cloudRun.ts CloudStartAnswer): the page's card reads the code
+/// and details exactly as it does the current Cloud's (cloudStartProgress.ts `cloudStartEnded`).
+export function cloudV2RefusalAnswer(refusal: CloudV2Refusal): CloudStartAnswer {
+  return {
+    ok: false,
+    code: refusal.code,
+    ...(refusal.message ? { message: cloudV2RepositoryWords(refusal.message) } : {}),
+    // Cloud v2 refuses a size the person picked, never one a folder needs: the card says so (cloudPlans.ts).
+    ...(refusal.code === "cloud_size_locked"
+      ? { details: { ...refusal.details, picked: true } }
+      : refusal.details
+        ? { details: refusal.details }
+        : {}),
+    ...(RETRYABLE_REFUSALS.has(refusal.code) ? { retryable: true } : {}),
+  };
 }
 
 /// The mode a v2 start that picked none goes in: Cloud's start mode for the agent `model` names (harnessModes.ts
@@ -147,6 +200,13 @@ export type CloudV2Meta = {
   /// The Cloud browser's route: the proxy on this computer that reaches the machine's localhost
   /// (cloud-ts/apps/cmux-bridge/src/browser.ts), once the thread has a machine.
   browser?: CloudV2Browser;
+  /// A chat that has a face on this computer (it moved to Cloud or came back): where it runs now and its
+  /// AutoCloud policy (cloudV2Place.ts draws Session Info's machine row from it).
+  moved?: { place: "local" | "cloud"; policy: "here" | "auto" | "cloud" };
+  /// Why Cloud refused the chat's last prompt (no sign-in, a plan gate), until its next one.
+  refusal?: CloudV2Refusal;
+  /// The start passed Cloud's plan gates: what follows is the machine's.
+  admitted?: true;
 };
 
 /// A v2 machine's size as the bridge says it (`size` of its meta): its name (`sm`, `md`, ...) and what that is.
@@ -234,6 +294,27 @@ function browserRoute(value: unknown): CloudV2Browser | undefined {
   return { machine, host: "127.0.0.1", port, username, password };
 }
 
+function refusalOf(value: unknown): CloudV2Refusal | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { code, message, details } = value as Record<string, unknown>;
+  if (typeof code !== "string" || !code) return undefined;
+  return {
+    code,
+    ...(typeof message === "string" && message ? { message } : {}),
+    ...(details && typeof details === "object" && !Array.isArray(details)
+      ? { details: details as Record<string, unknown> }
+      : {}),
+  };
+}
+
+/// What a v2 chat's start came to at Cloud's plan gates, from what the bridge said of it so far: its refusal, `true`
+/// once it is let in (said so, or it has a thread or a start stage already), undefined while neither is known.
+export function cloudV2Admission(meta: CloudV2Meta | undefined): CloudV2Refusal | true | undefined {
+  if (!meta) return undefined;
+  if (meta.refusal) return meta.refusal;
+  return meta.admitted || meta.threadId || meta.stage ? true : undefined;
+}
+
 /// `_meta["cmux.cloud"]` of a v2 chat's update, or undefined for any other update.
 export function cloudV2Meta(meta: unknown): CloudV2Meta | undefined {
   const cloud = (meta as Record<string, unknown> | null | undefined)?.["cmux.cloud"];
@@ -248,6 +329,15 @@ export function cloudV2Meta(meta: unknown): CloudV2Meta | undefined {
   if (browser) out.browser = browser;
   const size = machineSize(from.size);
   if (size) out.size = size;
+  const moved = from.moved as { place?: unknown; policy?: unknown } | null | undefined;
+  if (moved && typeof moved === "object" && (moved.place === "local" || moved.place === "cloud"))
+    out.moved = {
+      place: moved.place,
+      policy: moved.policy === "auto" || moved.policy === "cloud" ? moved.policy : "here",
+    };
+  const refusal = refusalOf(from.refusal);
+  if (refusal) out.refusal = refusal;
+  if (from.admitted === true) out.admitted = true;
   return out;
 }
 
@@ -431,6 +521,25 @@ export function cloudV2Terminal(summary: { harness?: string; cloudV2?: CloudV2Me
   return isCloudV2Chat(summary) ? summary?.cloudV2?.terminal : undefined;
 }
 
+/// A v2 chat's machine shell, as `tab.open`'s params: a terminal on the chat's right that runs the bridge's command
+/// (`cloudV2Terminal`) and names its machine, so the tab wears the cloud as a Cloud machine's terminal does
+/// (AgentPaneOpenTab `cloudTerminal`). The local shell clears its login lines and becomes the command (`exec`): the
+/// screen shows only the machine's prompt, and leaving the machine's shell ends the tab. Undefined for any other chat
+/// and for a v2 chat whose machine has no shell to open yet.
+export function cloudV2TerminalOpen(
+  summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
+  machineName: string,
+): { kind: "terminal"; text: string; run: true; machine: { id: string; name: string } } | undefined {
+  const command = cloudV2Terminal(summary);
+  if (!command) return undefined;
+  return {
+    kind: "terminal",
+    text: `clear; exec ${command}`,
+    run: true,
+    machine: { id: summary?.cloudV2?.machineId || "cloud", name: machineName },
+  };
+}
+
 /// A v2 chat's Cloud browser, as `tab.open`'s params: a browser tab beside the chat whose localhost is the chat's
 /// machine (a dev server the agent started there opens at `localhost:PORT`), every other page loading from this
 /// computer. `"starting"` for a v2 chat whose machine has no route yet (the header says so and opens nothing: a
@@ -486,4 +595,14 @@ export function cloudV2StartPush(
         ? { key, step: "opening", initialized: true }
         : undefined;
   }
+}
+
+/// Whether a `cloudMachine.list` answered from the bridge may say the person is signed in. The bridge signs in as
+/// the cmux account, so the app's own word stands: an app that says signed out is signed out whatever the bridge
+/// listed, and a list the bridge could not read (`error`: no account, a refused team) says nothing of sign-in.
+/// Only then does a bridge that answered count, for an app reply that names no state (an older app).
+export function cloudV2ListSignedIn(own: unknown, listError?: string): boolean {
+  const said = (own as { signedIn?: unknown } | null | undefined)?.signedIn;
+  if (said === false || listError) return false;
+  return true;
 }

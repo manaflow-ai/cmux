@@ -417,6 +417,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         cmux_context_delivered: false,
         cmux_rules_in_transcript: false,
         cmux_rules_seq: None,
+        cmux_rules_session: None,
         usage_limits: None,
         available_commands: None,
         goal: None,

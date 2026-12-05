@@ -16,6 +16,8 @@ import {
   type RepoThreadRequest,
 } from "@cloud-ts/protocol/ext/repo";
 import { visibleTo } from "../control.ts";
+import { isLocalNetGitUrl, portableGitRemote } from "@cloud-ts/protocol/ext/github";
+import { Refused } from "../refusal.ts";
 import type { Feature, FeatureCtx } from "./types.ts";
 
 // Repos: start a chat in a repository (clone on the machine before the session starts, or reuse
@@ -32,6 +34,16 @@ const NAME_OK = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export type ResolvedRepo = { url: string; owner: string; name: string; ref?: string };
 
+const hostOf = (url: string | undefined): string | null => {
+  try {
+    return url ? new URL(url.replace("{owner}", "o").replace("{name}", "n")).host.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+};
+const ownHosts = (env: Record<string, string | undefined>) => [hostOf(env.CLOUD_TS_REPO_URL_TEMPLATE), hostOf(env.CLOUD_TS_GITHUB_WEB_URL)].filter((h): h is string => !!h);
+const sameHost = (url: string, host: string) => hostOf(url) === host;
+
 /** Turn a request's repo into a clone URL plus the owner/name shown to people. Throws on a bad spec. */
 export function resolveRepo(spec: RepoSpec | null | undefined, env: Record<string, string | undefined>): ResolvedRepo {
   if (!spec || typeof spec !== "object") throw new Error("repo must be { url } or { owner, name }");
@@ -39,24 +51,47 @@ export function resolveRepo(spec: RepoSpec | null | undefined, env: Record<strin
   if (ref !== undefined && typeof ref !== "string") throw new Error("repo.ref must be a string");
   if (spec.url) {
     if (typeof spec.url !== "string") throw new Error("repo.url must be a string");
-    const segs = spec.url
+    // A proxy of the person's computer in front of GitHub is GitHub. Where the machines are not on that computer
+    // (CLOUD_TS_REPO_REFUSE_LOCAL=1, a hosted deployment), any other address only it reaches (loopback, a private
+    // network) is refused here, before a machine is asked to clone it. The deployment's own host (its template's,
+    // a GitHub Enterprise in its network) is the exception.
+    const url = portableGitRemote(spec.url);
+    if (env.CLOUD_TS_REPO_REFUSE_LOCAL === "1" && isLocalNetGitUrl(url) && !ownHosts(env).some((h) => sameHost(url, h)))
+      throw new Error("repo.url is an address only your computer reaches (loopback or a private network); name the repository's own URL");
+    spec = { ...spec, url };
+    const segs = spec.url!
       .replace(/[?#].*$/, "")
       .replace(/\/+$/, "")
       .replace(/\.git$/, "")
       .split(/[/:]+/)
       .filter(Boolean);
-    return { url: spec.url, owner: spec.owner ?? (segs.length > 2 ? segs.at(-2)! : ""), name: spec.name ?? segs.at(-1) ?? "repo", ref };
+    return { url: spec.url!, owner: spec.owner ?? (segs.length > 2 ? segs.at(-2)! : ""), name: spec.name ?? segs.at(-1) ?? "repo", ref };
   }
   if (!spec.owner || !spec.name || !NAME_OK.test(spec.owner) || !NAME_OK.test(spec.name)) throw new Error("repo must be { url } or { owner, name }");
   const template = env.CLOUD_TS_REPO_URL_TEMPLATE ?? DEFAULT_URL_TEMPLATE;
   return { url: template.replace("{owner}", spec.owner).replace("{name}", spec.name), owner: spec.owner, name: spec.name, ref };
 }
 
+/**
+ * Where a repository is checked out under the machine's home, when the deployment says (`CLOUD_TS_REPO_DIR`, with
+ * `{owner}` and `{name}`): a host whose machines may already hold the checkout (an image or a snapshot made with
+ * it at `work/{name}`) names that folder, so a thread uses the one that is there instead of cloning a second.
+ * Unset, or a repository without the part the template names: the agent's default (`repos/<owner>/<name>`).
+ */
+export function repoDir(repo: ResolvedRepo, env: Record<string, string | undefined>): string | undefined {
+  const template = env.CLOUD_TS_REPO_DIR;
+  if (!template) return undefined;
+  if ((template.includes("{owner}") && !NAME_OK.test(repo.owner)) || !NAME_OK.test(repo.name)) return undefined;
+  const dir = template.replace("{owner}", repo.owner).replace("{name}", repo.name);
+  return /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(dir) && !dir.split("/").some((p) => p === "." || p === "..") ? dir : undefined;
+}
+
 // ---- credentials (the contract is in packages/protocol/src/ext/repo.ts) ----
 
 export type GitCredential = { token: string; username?: string };
 /** `sessionId`: the thread's session, when a thread asks (a carried login is per session). */
-export type GitCredentialAsk = { url: string; teamId: string | null; userId: string | null; sessionId?: string };
+/** `req`: the start request, when a thread's start asks: a provider may take what the request carries for the session (a login) before it answers. */
+export type GitCredentialAsk = { url: string; teamId: string | null; userId: string | null; sessionId?: string; req?: unknown; machineId?: string };
 export type GitCredentialProvider = (
   a: GitCredentialAsk,
   ctx: FeatureCtx,
@@ -88,6 +123,8 @@ export function ensureOnMachine(
   o: { cred?: GitCredential | null; update?: boolean; mode?: RepoCloneMode } = {},
 ): Promise<RepoEnsureResult> {
   const body: RepoEnsureRequest = { url: repo.url, ref: repo.ref, token: o.cred?.token, username: o.cred?.username, update: o.update, mode: o.mode };
+  const dir = repoDir(repo, ctx.env);
+  if (dir) body.dir = dir;
   return ctx.requestMachine<RepoEnsureResult>(machineId, REPO_NS, "ensure", body, CLONE_TIMEOUT_MS);
 }
 
@@ -121,6 +158,18 @@ export function threadRepo(repo: ResolvedRepo, res: RepoEnsureResult): RepoRef {
   return r;
 }
 
+/**
+ * git's words as the person may read them. A machine reaches GitHub through its own cache on a loopback port
+ * (`http://127.0.0.1:47380/github.com/acme/app.git`): that address is no place of the person's, so it is said as
+ * the repository's own. A login in a URL and a token in the text are left out.
+ */
+export function publicGitText(text: string): string {
+  return text
+    .replace(/\bhttps?:\/\/(?:[^\s/@'"]+@)?(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/(?:github\.com\/)?/g, "https://github.com/")
+    .replace(/\b(https?:\/\/)[^\s/@'"]+@/g, "$1")
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "(token)");
+}
+
 /** Extra session env for a thread that moves to another folder (environments add theirs here). */
 export const sessionEnvHooks: ((thread: ThreadInfo, ctx: FeatureCtx) => Record<string, string> | undefined)[] = [];
 
@@ -137,7 +186,7 @@ export const repos: Feature = {
     const r = req as RepoThreadRequest;
     if (!r.repo || r.environmentId) return; // an environment thread is the environments feature's
     const repo = resolveRepo(r.repo, ctx.env);
-    const cred = await gitCredential(ctx, { url: repo.url, teamId: thread.teamId ?? null, userId: thread.createdBy ?? null, sessionId: thread.sessionId }, r.gitToken);
+    const cred = await gitCredential(ctx, { url: repo.url, teamId: thread.teamId ?? null, userId: thread.createdBy ?? null, sessionId: thread.sessionId, req, machineId: machine.id }, r.gitToken);
     const label = `${repo.owner ? `${repo.owner}/` : ""}${repo.name}${repo.ref ? ` @ ${repo.ref}` : ""}`;
     const noteId = `repo-${thread.id}`;
     note(ctx, thread.id, noteId, `Clone ${label}`, "running");
@@ -145,8 +194,11 @@ export const repos: Feature = {
     try {
       res = await ensureOnMachine(ctx, machine.id, repo, { cred });
     } catch (e) {
-      note(ctx, thread.id, noteId, `Clone ${label}`, "failed", (e as Error).message);
-      throw e;
+      const why = publicGitText((e as Error).message);
+      note(ctx, thread.id, noteId, `Clone ${label}`, "failed", why);
+      // The start ends here, in the code the start card has a state for (its words, Retry): git's own last lines say why.
+      if (e instanceof Refused) throw e;
+      throw new Refused("cloud_start_failed", `${label}: ${why}`, { retryable: true, reason: "repo_clone_failed", repo: label }, 502);
     }
     note(ctx, thread.id, noteId, `${res.reused ? "Use" : "Clone"} ${label}`, "done", `${res.dir} at ${res.head.slice(0, 12)}`);
     ctx.control.updateThread(thread.id, { repo: threadRepo(repo, res) });

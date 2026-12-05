@@ -88,7 +88,7 @@ Such a change is resolved with `cargo metadata --locked` (no build, seconds) bef
 (lock_reached_by_path), and a stale lock is red with the same error.
 
 Lints never fail the check (Leo, 2026-11-20, after two base clippy lints turned this required check red on
-every feat-cmux-next pull request: "WHY IS LINT EVEN STOPPING SHIT INSTEAD OF JUST BEING OOPS"). Clippy runs
+every feat-cmux-next pull request: "Why is lint even stopping stuff instead of just being oops"). Clippy runs
 with `--cap-lints warn`, so every lint, even one a crate denies with `#![deny]` or a Cargo `[lints]` table,
 is a warning; each one is printed as a `::warning file=...` annotation and listed in the step summary, and
 the lint is fixed forward. The check fails only when the code does not build: a rustc error (an `E` code or
@@ -98,7 +98,7 @@ a new panic site: it guards against crashes in production code, not style.
 --lints-on-changed-lines (cmux-next fast gates' compile job) holds the change's own lines to `-D warnings`: a lint
 whose primary span is on a line BASE..HEAD adds or edits fails the step as an `::error file=` annotation; every other
 lint stays a warning. Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from
-going in, like this is lint level shit you would've seen block scompiles and thereforeshouldnt merge". The clippy
+going in, like this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". The clippy
 command and its arguments are unchanged (the lints are judged from the JSON it already prints, and cargo replays a
 fresh unit's lints from the warm target), so the warm target stays warm and the step costs no extra build. The base's
 own lints never block a pull request: only lines the pull request writes are judged.
@@ -121,7 +121,7 @@ pr-autofix-apply.sh --changed lets the push carry) and lints again. Green then: 
 commit, whose own run lints strictly. A head that is already an autofix commit (an Autofix-Run trailer),
 or a red the fix leaves, fails as before. 11-13..19: clippy was one of the mechanical-only reds on 793
 PR heads (cmuxterm-hq docs/ci/bottleneck-and-skip-candidates-2026-11-21.md, section 3). Leo: "WHY IS
-LINT EVEN STOPPING SHIT INSTEAD OF JUST BEING OOPS".
+lint even stopping stuff instead of just being oops".
 """
 
 from __future__ import annotations
@@ -841,7 +841,7 @@ def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> 
     """Fail-level report of LINTS on lines the change adds or edits; return how many.
 
     Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this
-    is lint level shit you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
+    is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
     and the clippy job skipped on feat-cmux-next pull requests (Tier B), eight pull requests on 11-28..30 merged lints
     in their own new lines (#65983, #66818, #68807, #68452, #68993, #68105, #68642, #68475) and `lint (linux)` went
     red on the base. A lint on a line the change does not touch is the base's (the base still carries hundreds), so
