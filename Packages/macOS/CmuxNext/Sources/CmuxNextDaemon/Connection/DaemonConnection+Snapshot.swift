@@ -50,17 +50,26 @@ extension DaemonConnection {
         if savedGroups { lines.append(PipelinedLine(ListSavedTabGroupsRequest())) }
         if personal { lines.append(PipelinedLine(ListPersonalRequest())) }
         var replies = await ready.transport.pipeline(lines, timeout: configuration.snapshotTimeout)[...]
-        let response = try replies.removeFirst().get()
+        guard let firstReply = replies.popFirst() else {
+            throw DaemonError.malformedResponse("snapshot pipeline missing list-workspaces reply")
+        }
+        let response = try firstReply.get()
         var tree = try WireCoding.decodeResponse(DaemonTree.self, from: response.line)
         if savedGroups {
-            let saved = try WireCoding.decodeResponse(ListSavedTabGroupsRequest.Response.self, from: replies.removeFirst().get().line)
+            guard let savedReply = replies.popFirst() else {
+                throw DaemonError.malformedResponse("snapshot pipeline missing saved tab groups reply")
+            }
+            let saved = try WireCoding.decodeResponse(ListSavedTabGroupsRequest.Response.self, from: savedReply.get().line)
             if tree.savedTabGroups.isEmpty {
                 tree.savedTabGroups = saved.savedGroups
                 tree.linkSavedTabGroups()
             }
         }
         if personal {
-            tree.personal = try WireCoding.decodeResponse(ListPersonalRequest.Response.self, from: replies.removeFirst().get().line)
+            guard let personalReply = replies.popFirst() else {
+                throw DaemonError.malformedResponse("snapshot pipeline missing personal reply")
+            }
+            tree.personal = try WireCoding.decodeResponse(ListPersonalRequest.Response.self, from: personalReply.get().line)
         }
         return (tree, DaemonEventEnvelope.sequence(serial: ready.serial, index: response.eventBarrier))
     }

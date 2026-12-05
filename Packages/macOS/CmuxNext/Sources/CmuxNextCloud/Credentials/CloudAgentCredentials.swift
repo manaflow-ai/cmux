@@ -280,7 +280,11 @@ public final class CloudAgentCredentials {
             if keyDeliveries[chat]?.id == delivery.id { keyReadPending = true }
         } catch let failure as Failure {
             if keyDeliveries[chat]?.id == delivery.id { delivery.onRefusal(failure) }
-        } catch {}
+        } catch is CancellationError {
+            return false
+        } catch {
+            Self.logger.warning("credential delivery failed unexpectedly: \(String(describing: type(of: error)), privacy: .public)")
+        }
         return false
     }
 

@@ -51,11 +51,8 @@ public nonisolated struct ShareHostDevice {
     /// Bounded by the channel's timeout, so a daemon that accepts and never answers falls through.
     /// With it, the hub user the daemon signed in as (`user_id`), nil while it is not signed in.
     static func identity(_ devices: CmuxRemoteDevices, socketPath path: String) async -> (identity: DeviceIdentity, userID: String?)? {
-        // task-owner: one bounded identity read off the main actor; the caller awaits it.
         // No daemon: the connect fails at once (no socket at `path`), and so does the read.
-        await Task.detached(priority: .userInitiated) { () -> (identity: DeviceIdentity, userID: String?)? in
-            try? devices.blockingIdentityAndUser()
-        }.value
+        try? await devices.identityAndUser()
     }
 
     /// The hub `make` builds with the daemon's device, when its channel answers and the daemon is

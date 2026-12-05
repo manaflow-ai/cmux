@@ -13,10 +13,11 @@ public final class UpdateSimulation {
     /// What a sample stage shows by default, and the pretend version of a simulation whose notes
     /// are not a newer build.
     public nonisolated static let sampleVersion = "1.99.0"
+    private nonisolated static let maxSampleChanges = 10_000
 
     private weak var updater: UpdaterService?
-    private var observation: Task<Void, Never>?
-    private var reading: Task<Void, Never>?
+    private var observation: OwnedTask?
+    private var reading: OwnedTask?
 
     public init(updater: UpdaterService) {
         self.updater = updater
@@ -27,28 +28,30 @@ public final class UpdateSimulation {
     @discardableResult
     public static func stageSample(_ updater: UpdaterService, version: String?, changes: Double?) -> (version: String, changes: Int) {
         let version = version ?? sampleVersion
-        let count = max(0, Int(changes ?? 12))
+        let raw = changes ?? 12
+        let count = raw.isFinite ? Int(min(max(0, raw), Double(maxSampleChanges))) : 12
         updater.debugStage(version: version, notes: .debugFake(version: version, changes: count))
         return (version, count)
     }
 
-    /// Follows the Debug Settings switch `isOn` while the updater lives: on stages the pretend
-    /// update, off follows the real updater again. An observation, not a poll; it keeps this
-    /// simulation alive. A build without Debug Settings never turns it on.
+    /// Follows the Debug Settings switch `isOn` while this simulation and the updater live: on stages
+    /// the pretend update, off follows the real updater again. Owned by ``UpdaterService/simulation``;
+    /// releasing this instance cancels the observation via ``OwnedTask``.
     public func follow(_ isOn: @escaping @MainActor @Sendable () -> Bool) {
         observation?.cancel()
-        observation = Task {
+        // task-owner: stored in `observation` (`OwnedTask`); cancelled on `stop()` or release
+        observation = Task { [weak self] in
             var last = false
             for await on in ObservationStream(isOn) where on != last {
                 last = on
-                guard self.updater != nil else { return }
+                guard let self, self.updater != nil else { return }
                 if on {
                     self.simulate()
                 } else {
                     self.end()
                 }
             }
-        }
+        }.owned()
     }
 
     /// Stages the pretend update once its notes are read. Returns whether published notes can be
@@ -59,13 +62,21 @@ public final class UpdateSimulation {
         guard let updater else { return false }
         let store = updater.changelogNotes ?? updater.releaseNotes
         let running = updater.identity.build
-        // Held strongly until the notes are read: a one-shot simulation has no other owner.
-        reading = Task {
+        // task-owner: stored in `reading` (`OwnedTask`); cancelled on `end()`, `stop()` or release
+        reading = Task { [weak self] in
             let notes = await Self.notes(store: store, runningBuild: running)
-            guard !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled else { return }
             self.stage(with: notes)
-        }
+            self.reading = nil
+        }.owned()
         return store != nil
+    }
+
+    /// Stops following the Debug Settings switch and ends any active simulation.
+    public func stop() {
+        observation?.cancel()
+        observation = nil
+        end()
     }
 
     /// Ends the simulation (and one still reading its notes): the real updater shows again.

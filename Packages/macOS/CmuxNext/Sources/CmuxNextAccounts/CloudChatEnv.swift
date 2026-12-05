@@ -1,10 +1,11 @@
 public import CmuxNextAgentPane
 public import CmuxNextCloud
 import CmuxNextCompat
+import Darwin
 public import Foundation
 import os
 
-private let chatEnvLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.chatEnv")
+nonisolated private let chatEnvLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.chatEnv")
 
 /// A Cloud chat's picked variables (the composer's Cloud options, ``AgentPaneCloudEnvVar``) on its machine, in two
 /// ways (``plan(_:cwd:)``):
@@ -243,10 +244,34 @@ public struct CloudChatEnv {
                 }
             }
             all[machine] = entry
-            guard let data = try? JSONEncoder().encode(all) else { return }
-            try? FileManager.checked.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.blockingWrite(to: url, options: .atomic)
-            try? FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            let data: Data
+            do {
+                data = try JSONEncoder().encode(all)
+            } catch {
+                chatEnvLogger.error("record(\(machine, privacy: .public)): failed to encode ledger (\(String(describing: type(of: error)), privacy: .public))")
+                return
+            }
+            let dir = url.deletingLastPathComponent()
+            let staged = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+            do {
+                try FileManager.checked.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try? FileManager.checked.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+                try data.blockingWrite(to: staged, options: .withoutOverwriting)
+            } catch {
+                let nsError = error as NSError
+                chatEnvLogger.error("record(\(machine, privacy: .public)): failed to stage ledger (\(nsError.domain, privacy: .public):\(nsError.code, privacy: .public))")
+                return
+            }
+            do {
+                try FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staged.path)
+                if Darwin.rename(staged.path, url.path) != 0 {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+            } catch {
+                let nsError = error as NSError
+                chatEnvLogger.warning("record(\(machine, privacy: .public)): failed to secure or install staged ledger, removing temp file (\(nsError.domain, privacy: .public):\(nsError.code, privacy: .public))")
+                try? FileManager.checked.removeItem(at: staged)
+            }
         }
 
         /// Machine `machine`'s chat variables now: dependency values, then the folder's current plain values (the

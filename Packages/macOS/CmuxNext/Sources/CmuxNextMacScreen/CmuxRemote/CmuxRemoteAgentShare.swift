@@ -87,42 +87,42 @@ enum CmuxRemoteAgentShare {
 /// The strings of the agents' permission (`CmuxRemote` table).
 nonisolated enum CmuxRemoteAgentStrings {
     static func shared(_ device: String) -> String {
-        String(format: String(localized: "remote.agents.notice.shared", defaultValue: "%@ is now shared", table: "CmuxRemote", bundle: .module), device)
+        String(format: String(localized: "remote.agents.notice.shared", defaultValue: "%@ is now shared", table: "CmuxRemote", bundle: .localizedModule), device)
     }
     static func unshared(_ device: String) -> String {
-        String(format: String(localized: "remote.agents.notice.unshared", defaultValue: "%@ is no longer shared", table: "CmuxRemote", bundle: .module), device)
+        String(format: String(localized: "remote.agents.notice.unshared", defaultValue: "%@ is no longer shared", table: "CmuxRemote", bundle: .localizedModule), device)
     }
     static func byAgent(_ agent: String) -> String {
-        String(format: String(localized: "remote.agents.notice.byAgent", defaultValue: "Your agent %@ did this.", table: "CmuxRemote", bundle: .module), agent)
+        String(format: String(localized: "remote.agents.notice.byAgent", defaultValue: "Your agent %@ did this.", table: "CmuxRemote", bundle: .localizedModule), agent)
     }
     static var turnOff: String {
-        String(localized: "remote.agents.notice.turnOff", defaultValue: "Turn Off", table: "CmuxRemote", bundle: .module)
+        String(localized: "remote.agents.notice.turnOff", defaultValue: "Turn Off", table: "CmuxRemote", bundle: .localizedModule)
     }
     /// The menu bar item's line while an agent's share is on with no viewer.
     static func indicator(_ agent: String) -> String {
-        String(format: String(localized: "remote.agents.indicator", defaultValue: "Shared by your agent %@; turns off with no viewer", table: "CmuxRemote", bundle: .module), agent)
+        String(format: String(localized: "remote.agents.indicator", defaultValue: "Shared by your agent %@; turns off with no viewer", table: "CmuxRemote", bundle: .localizedModule), agent)
     }
     static var allowTitle: String {
-        String(localized: "remote.agents.allow.title", defaultValue: "Let your agents share your machines?", table: "CmuxRemote", bundle: .module)
+        String(localized: "remote.agents.allow.title", defaultValue: "Let your agents share your machines?", table: "CmuxRemote", bundle: .localizedModule)
     }
     static var allowBody: String {
         String(localized: "remote.agents.allow.body",
                defaultValue: "Agents on your own devices can turn screen sharing and control of your Macs on or off without asking. Each change shows a notice.",
-               table: "CmuxRemote", bundle: .module)
+               table: "CmuxRemote", bundle: .localizedModule)
     }
     static var allowed: String {
-        String(localized: "remote.agents.allowed", defaultValue: "Your agents can now share your machines", table: "CmuxRemote", bundle: .module)
+        String(localized: "remote.agents.allowed", defaultValue: "Your agents can now share your machines", table: "CmuxRemote", bundle: .localizedModule)
     }
     static var disallowed: String {
-        String(localized: "remote.agents.disallowed", defaultValue: "Your agents now ask before sharing your machines", table: "CmuxRemote", bundle: .module)
+        String(localized: "remote.agents.disallowed", defaultValue: "Your agents now ask before sharing your machines", table: "CmuxRemote", bundle: .localizedModule)
     }
     /// Settings > Devices: the account's permission.
     static var settingsToggle: String {
-        String(localized: "remote.agents.settings.toggle", defaultValue: "My agents can turn screen sharing and control on my machines", table: "CmuxRemote", bundle: .module)
+        String(localized: "remote.agents.settings.toggle", defaultValue: "My agents can turn screen sharing and control on my machines", table: "CmuxRemote", bundle: .localizedModule)
     }
     static var settingsDetail: String {
         String(localized: "remote.agents.settings.detail",
                defaultValue: "Your agents share without asking, with a notice each time.",
-               table: "CmuxRemote", bundle: .module)
+               table: "CmuxRemote", bundle: .localizedModule)
     }
 }

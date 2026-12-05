@@ -131,7 +131,7 @@ public final class ChromiumHostSession {
     public func hostInputStats() async -> [String: Int]? {
         let reply = await withCheckedContinuation { continuation in
             statsWaiters.append(continuation)
-            if !send(ChromiumHostFrame(.stats)) { statsWaiters.removeLast().resume(returning: nil) }
+            if !send(ChromiumHostFrame(.stats)) { statsWaiters.popLast()?.resume(returning: nil) }
         }
         guard let reply else { return nil }
         return ["events": Int(reply.v[0]), "p50_us": Int(reply.v[1]), "p95_us": Int(reply.v[2]),

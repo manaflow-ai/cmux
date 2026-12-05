@@ -138,7 +138,7 @@ public final class ShareCmuxView: NSView {
         header.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
 
         messageView.isRichText = false
-        messageView.allowsUndo = true
+        messageView.allowsUndo = true // undo-safe: ShareCmuxMessageTextView.replaceText
         messageView.font = Typography.body
         messageView.drawsBackground = false
         messageView.textContainerInset = NSSize(width: Metrics.space2, height: Metrics.space2)

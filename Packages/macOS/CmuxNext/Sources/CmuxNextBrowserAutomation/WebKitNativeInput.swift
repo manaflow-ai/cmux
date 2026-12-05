@@ -1,6 +1,11 @@
 public import AppKit
 public import WebKit
 
+@objc private protocol WebKitEditActions {
+    func undo(_ sender: Any?)
+    func redo(_ sender: Any?)
+}
+
 /// Native input for a WebKit page: AppKit events handed to its web view, so the page sees trusted
 /// events (`isTrusted === true`) and WebKit runs their default actions (Tab moves focus, a held
 /// button drags, a wheel scrolls). Nothing is posted to the system event stream; the person's
@@ -96,11 +101,13 @@ public struct WebKitNativeInput: Sendable {
         case .flagsChanged: webView.flagsChanged(with: event)
         case .keyDown:
             webView.keyDown(with: event)
-            if nativeCommand, let command = stroke.editingCommand, webView.responds(to: NSSelectorFromString(command)) {
+            if nativeCommand, let raw = stroke.editingCommand,
+               let selector = EditingCommand(rawValue: raw)?.selector,
+               webView.responds(to: selector) {
                 // Command keys are menu equivalents in AppKit; the editing
                 // command goes to the web view only, never up the responder
                 // chain to the person's window (its undo manager).
-                webView.perform(NSSelectorFromString(command), with: nil)
+                webView.perform(selector, with: nil)
             }
         default: webView.keyUp(with: event)
         }
@@ -123,6 +130,28 @@ public struct WebKitNativeInput: Sendable {
         let view = MouseEventPlan.viewPoint(css: css, scale: webView.pageZoom * webView.magnification,
                                             viewHeight: webView.bounds.height, flipped: webView.isFlipped)
         return webView.convert(view, to: nil)
+    }
+
+    /// The exact Cocoa editing selectors emitted by `cmux-browser-rules` (`input.rs`).
+    @MainActor
+    private enum EditingCommand: String {
+        case selectAll = "selectAll:"
+        case copy = "copy:"
+        case cut = "cut:"
+        case paste = "paste:"
+        case undo = "undo:"
+        case redo = "redo:"
+
+        var selector: Selector {
+            switch self {
+            case .selectAll: #selector(NSText.selectAll(_:))
+            case .copy: #selector(NSText.copy(_:))
+            case .cut: #selector(NSText.cut(_:))
+            case .paste: #selector(NSText.paste(_:))
+            case .undo: #selector(WebKitEditActions.undo(_:))
+            case .redo: #selector(WebKitEditActions.redo(_:))
+            }
+        }
     }
 
     @MainActor

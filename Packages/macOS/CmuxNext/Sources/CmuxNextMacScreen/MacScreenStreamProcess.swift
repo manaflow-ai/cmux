@@ -146,10 +146,15 @@ nonisolated final class MacScreenStreamProcess: Sendable {
                                  excludeWindows: excluded.sorted()))
         afterSetup()
         // task-owner: the viewer's signals to the child; cancelled when the child's session ends
+        let inboundLogger = logger
         let inbound = Task { [weak self] in
             do {
                 for try await signal in signaling.messages() { self?.send(MacScreenStreamLine(signal: .init(signal))) }
-            } catch {}
+            } catch {
+                if !(error is CancellationError) {
+                    inboundLogger.debug("screen signaling stream ended: \(String(describing: error), privacy: .public)")
+                }
+            }
             // The session's signaling ended: so does the child's session.
             self?.stop()
         }

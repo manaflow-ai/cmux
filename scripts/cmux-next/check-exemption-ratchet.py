@@ -49,10 +49,16 @@ MARKERS = {
 RAISE = re.compile(r"^\s*exemption-raise:\s*(?P<marker>[a-z-]+)\s+(?P<reason>\S.*)$", re.M)
 
 
+def _marker_pattern(marker: str) -> str:
+    # POSIX ERE classes & metacharacter-only escaping: macOS BSD `git grep -E` treats `\s`/`\S` as literal,
+    # and `re.escape` escapes `-` (`\-`), which is undefined in POSIX.1-2008 ERE and warned on by GNU grep 3.8+.
+    escaped = re.sub(r"([.^$*+?()\[{\\|])", r"\\\1", marker)
+    return rf"(//|#|/\*|\*)[[:space:]]*{escaped}:[[:space:]]*[^[:space:]]"
+
+
 def counts(root: str, marker: str) -> dict[str, int]:
     """{file: number of `// MARKER: <reason>` comments} over tracked source."""
-    pattern = rf"(//|#|/\*|\*)\s*{re.escape(marker)}:\s*\S"
-    out = subprocess.run(["git", "-C", root, "grep", "-cE", pattern, "--", *SOURCE, *EXCLUDE],
+    out = subprocess.run(["git", "-C", root, "grep", "-cE", _marker_pattern(marker), "--", *SOURCE, *EXCLUDE],
                          capture_output=True, text=True)
     if out.returncode not in (0, 1):
         raise SystemExit(f"check-exemption-ratchet: git grep failed: {out.stderr.strip()}")
@@ -64,8 +70,7 @@ def counts(root: str, marker: str) -> dict[str, int]:
 
 
 def listing(root: str, marker: str) -> list[str]:
-    pattern = rf"(//|#|/\*|\*)\s*{re.escape(marker)}:\s*\S"
-    out = subprocess.run(["git", "-C", root, "grep", "-nE", pattern, "--", *SOURCE, *EXCLUDE],
+    out = subprocess.run(["git", "-C", root, "grep", "-nE", _marker_pattern(marker), "--", *SOURCE, *EXCLUDE],
                          capture_output=True, text=True)
     return out.stdout.splitlines()
 

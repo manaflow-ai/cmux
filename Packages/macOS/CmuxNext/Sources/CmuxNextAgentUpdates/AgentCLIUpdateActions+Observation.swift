@@ -1,6 +1,9 @@
 import CmuxNextCompat
 import CmuxNextDaemon
 import Foundation
+import os
+
+nonisolated private let agentUpdateObservationLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-updates")
 
 extension AgentCLIUpdateActions {
     /// Events invalidate a projection; only a bounded read of the retained receipt supplies an outcome.
@@ -58,6 +61,9 @@ extension AgentCLIUpdateActions {
                 if intent.inputs.allSatisfy({ settled.contains($0.key) }) { intent.following?.cancel() }
             } catch {
                 // Keep the original receipt; a failed observation establishes no completion.
+                if !(error is CancellationError) {
+                    agentUpdateObservationLogger.debug("agent CLI update observation failed: \(String(describing: error), privacy: .public)")
+                }
             }
         }
     }

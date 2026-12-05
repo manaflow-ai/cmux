@@ -32,7 +32,7 @@
    "cmux-tui-core": 24
   },
   "unwrap": {
-   "acpmux": 104,
+   "acpmux": 98,
    "chatmux-relay": 7,
    "cmux-remote": 4,
    "cmux-terminal-client": 30,
@@ -45,18 +45,11 @@
   }
  },
  "swift": {
-  "async_closure_default_arg": {
-   "CmuxAuthRuntime": 6,
-   "CmuxNextApp": 2,
-   "CmuxNextBrowserHost": 1,
-   "CmuxNextDaemon": 1,
-   "CmuxNextPalette": 1
-  },
   "dynamic_dispatch": {
    "CmuxNextApp": 1,
    "CmuxNextBrowser": 4,
-   "CmuxNextBrowserAutomation": 7,
-   "CmuxNextDesign": 13,
+   "CmuxNextBrowserAutomation": 5,
+   "CmuxNextDesign": 7,
    "CmuxNextPages": 2,
    "CmuxNextSidebar": 3,
    "MessagesLabHome": 20
@@ -70,20 +63,17 @@
    "CmuxHomeCore": 1,
    "CmuxHomeRender": 5,
    "CmuxNextAgentPane": 2,
-   "CmuxNextApp": 3,
+   "CmuxNextApp": 2,
    "CmuxNextBridge": 1,
    "CmuxNextBrowser": 4,
    "CmuxNextBrowserAutomation": 1,
    "CmuxNextBrowserImport": 1,
    "CmuxNextControl": 3,
    "CmuxNextDaemon": 3,
-   "CmuxNextDesign": 1,
-   "CmuxNextDictation": 6,
-   "CmuxNextHomeEngine": 1,
+   "CmuxNextDictation": 3,
    "CmuxNextRemoteView": 5,
-   "CmuxNextServerHelper": 5,
    "CmuxNextSettings": 1,
-   "CmuxNextTabs": 5,
+   "CmuxNextTabs": 1,
    "CmuxNextTerminal": 6,
    "MessagesLabHome": 14,
    "MessagesLabSidebar": 2
@@ -162,7 +152,6 @@
     "CmuxNextRemoteViewSessions": 1,
     "CmuxNextSidebar": 2,
     "CmuxNextSignposts": 1,
-    "CmuxNextTabs": 1,
     "CmuxNextVSCodeServer": 2,
     "CmuxVNC": 3,
     "CmuxVNCDemoServer": 3,

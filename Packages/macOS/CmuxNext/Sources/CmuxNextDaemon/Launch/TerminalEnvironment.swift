@@ -106,7 +106,7 @@ public struct TerminalEnvironment: Sendable {
         base: [String: String] = ProcessInfo.processInfo.environment,
         overrides: [String: String] = [:],
         login: (@Sendable () async -> [String: String]?)? = nil,
-        integration: @escaping @Sendable () async -> GhosttyShellIntegration? = { nil },
+        integration: (@Sendable () async -> GhosttyShellIntegration?)? = nil,
         cli: BundledCLIEnvironment? = nil,
         prefersGhosttyTerm: @escaping @MainActor @Sendable () -> Bool = { false }
     ) -> @Sendable () async -> [String: String] {
@@ -115,7 +115,7 @@ public struct TerminalEnvironment: Sendable {
             let prefers = await prefersGhosttyTerm()
             var request: [String: Any] = ["base": base, "overrides": overrides, "prefersGhosttyTerm": prefers, "home": NSHomeDirectory()]
             if let captured { request["login"] = captured }
-            if let integration = await integration() { request["integration"] = integration.json }
+            if let integration, let resolved = await integration() { request["integration"] = resolved.json }
             if let cli { request["cli"] = cli.json }
             return DaemonLaunchRules.call("terminal_spawn_environment", request) as? [String: String]
                 ?? overrides

@@ -1,7 +1,7 @@
 import AVFoundation
+import CmuxNextCompat
 import CoreMedia
 import Foundation
-import os
 
 // The handoff from the analyzer engine's real-time audio tap to its
 // conversion worker (SpeechAnalyzerDictationTranscriber).
@@ -27,25 +27,17 @@ struct AnalyzerRawInput: @unchecked Sendable {
 /// callback. It only snapshots the continuation and enqueues the tap's
 /// output copy; format conversion and AnalyzerInput allocation happen on
 /// the actor's worker task.
-final class AnalyzerInputBox: @unchecked Sendable {
-    private let lock = OSAllocatedUnfairLock()
-    // The continuation is guarded by lock.
-    private var continuation:
-        AsyncThrowingStream<AnalyzerRawInput, any Error>.Continuation?
+final class AnalyzerInputBox: Sendable {
+    private let continuation = Mutex<AsyncThrowingStream<AnalyzerRawInput, any Error>.Continuation?>(nil)
 
     func configure(
         continuation: AsyncThrowingStream<AnalyzerRawInput, any Error>.Continuation
     ) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.continuation = continuation
+        self.continuation.withLock { $0 = continuation }
     }
 
     func ingest(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
-        lock.lock()
-        let continuation = self.continuation
-        lock.unlock()
-        guard let continuation else { return }
+        guard let continuation = self.continuation.withLock({ $0 }) else { return }
         let result = continuation.yield(
             AnalyzerRawInput(
                 buffer: buffer,
@@ -63,10 +55,11 @@ final class AnalyzerInputBox: @unchecked Sendable {
     }
 
     func finish() {
-        lock.lock()
-        defer { lock.unlock() }
-        continuation?.finish()
-        continuation = nil
+        let active = continuation.withLock { current in
+            defer { current = nil }
+            return current
+        }
+        active?.finish()
     }
 }
 

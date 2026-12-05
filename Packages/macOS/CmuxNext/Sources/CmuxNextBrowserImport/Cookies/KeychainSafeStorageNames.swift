@@ -20,6 +20,7 @@ public struct KeychainSafeStorageNames: Sendable {
             kSecReturnAttributes as String: true,
         ]
         var items: CFTypeRef?
+        // keychain-prompt: consent
         guard SecItemCopyMatching(query as CFDictionary, &items) == errSecSuccess,
               let rows = items as? [[String: Any]] else { return [] }
         return rows.compactMap { row in

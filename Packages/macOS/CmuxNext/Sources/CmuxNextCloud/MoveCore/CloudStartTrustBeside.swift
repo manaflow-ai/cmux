@@ -1,5 +1,8 @@
 public import CmuxNextDaemon
 import Foundation
+import os
+
+private let cloudTrustBesideLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.start")
 
 /// A composer Cloud start's copied folder, trusted on its machine by the agent's prewarm itself
 /// (``AgentSessionAttachClient/prewarmTrustCapability``): one owned call where the start made two, the trust (awaited before
@@ -169,6 +172,7 @@ public struct CloudStartTrustBeside {
                     guard sameAccount() else { throw CancellationError() }
                 } catch {
                     // Early read failed (e.g., before tab key moved); fall through to a fresh read.
+                    cloudTrustBesideLogger.debug("early credential read failed; falling back to fresh read: \(String(describing: type(of: error)), privacy: .public)")
                 }
             }
             guard sameAccount() else { throw CancellationError() }

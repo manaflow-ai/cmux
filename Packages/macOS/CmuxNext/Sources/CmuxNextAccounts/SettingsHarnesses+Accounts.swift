@@ -2,6 +2,9 @@ public import CmuxNextAgentPane
 import CmuxNextPages
 import CmuxNextSettings
 public import Foundation
+import os
+
+nonisolated private let accountsLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "settings.accounts")
 
 /// One provider account routing may use, from acpmux's `_acpmux/accounts`: the CLI's own login
 /// (`builtin`, home nil) or an account the person added in a shadow home of its own.
@@ -119,7 +122,11 @@ extension SettingsHarnesses {
         } catch let error as AcpmuxRPCError where error.isMethodMissing {
             guard mine == generation else { return }
             accounts = nil
-        } catch {}
+        } catch is CancellationError {
+            return
+        } catch {
+            accountsLogger.debug("accounts read failed: \((error as? AcpmuxRPCError)?.name ?? String(describing: type(of: error)), privacy: .public)")
+        }
     }
 
     /// The first id `<family>-<n>` (n from 2) no account has, and its name ("ChatGPT 2", "Claude 2").

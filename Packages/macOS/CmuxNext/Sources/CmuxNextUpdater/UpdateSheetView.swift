@@ -1,5 +1,5 @@
-import Combine
 import CmuxNextDesign
+import Foundation
 import SwiftUI
 
 /// The compact update sheet body. Hosted in a glass panel by
@@ -108,6 +108,10 @@ private struct IndeterminateSymbolEffect: ViewModifier {
                 content.symbolEffect(.pulse, isActive: runs)
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Motion.reduceMotionDidChange)) { _ in overrideChanges += 1 }
+        .task {
+            for await _ in NotificationCenter.default.notifications(named: Motion.reduceMotionDidChange) {
+                overrideChanges += 1
+            }
+        }
     }
 }

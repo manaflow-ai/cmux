@@ -125,7 +125,7 @@ nonisolated enum PaletteStrings {
     }
     /// The line under Search's field: how to search one kind of row.
     static var searchFiltersHint: String {
-        String(localized: "palette.hint.searchFilters", defaultValue: "Narrow with in:tabs, in:history, in:settings, or leave a kind out with -in:chats", bundle: .module)
+        String(localized: "palette.hint.searchFilters", defaultValue: "Narrow with in:tabs, in:history, in:settings, or leave a kind out with -in:chats", bundle: .localizedModule)
     }
     static var goToAnythingPlaceholder: String {
         String(localized: "palette.placeholder.goToAnything", defaultValue: "Search workspaces, groups, panes and tabs…", bundle: .localizedModule)

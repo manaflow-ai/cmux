@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import os
 
@@ -8,14 +9,36 @@ import os
 /// AppKit calls accessibility on the main thread, but `NSAccessibilityElement`
 /// is not main-actor isolated, so the callbacks check the thread and then
 /// enter the main actor with `assumeIsolated`.
-nonisolated final class TabAccessibilityElement: NSAccessibilityElement, @unchecked Sendable {
-    nonisolated(unsafe) var onPress: (@MainActor () -> Void)?
-    nonisolated(unsafe) var onClose: (@MainActor () -> Void)?
+nonisolated final class TabAccessibilityElement: NSAccessibilityElement {
+    private struct BadgeAction: Sendable {
+        let name: String
+        let run: @MainActor @Sendable () -> Void
+    }
+
+    private let onPressLock = Mutex<(@MainActor @Sendable () -> Void)?>(nil)
+    private let onCloseLock = Mutex<(@MainActor @Sendable () -> Void)?>(nil)
+    private let badgeActionsLock = Mutex<[BadgeAction]>([])
+    private let onFocusLock = Mutex<(@MainActor @Sendable (Bool) -> Void)?>(nil)
+
+    var onPress: (@MainActor @Sendable () -> Void)? {
+        get { onPressLock.load() }
+        set { onPressLock.store(newValue) }
+    }
+    var onClose: (@MainActor @Sendable () -> Void)? {
+        get { onCloseLock.load() }
+        set { onCloseLock.store(newValue) }
+    }
     /// The tab's badge actions and their handlers (`updateAccessibility`): "Mute tab" or "Unmute tab"
     /// while it shows a speaker, "Exit Zoom" while it shows a zoomed pane's indicator.
-    nonisolated(unsafe) var badgeActions: [(name: String, run: @MainActor () -> Void)] = [] // crash-allow: set in updateAccessibility and read in accessibilityCustomActions, both on the main thread only (onMain guard), as onClose
+    var badgeActions: [(name: String, run: @MainActor () -> Void)] {
+        get { badgeActionsLock.load().map { (name: $0.name, run: $0.run) } }
+        set { badgeActionsLock.store(newValue.map { BadgeAction(name: $0.name, run: $0.run) }) }
+    }
     /// VoiceOver moved its focus onto (true) or off (false) this element.
-    nonisolated(unsafe) var onFocus: (@MainActor (Bool) -> Void)?
+    var onFocus: (@MainActor @Sendable (Bool) -> Void)? {
+        get { onFocusLock.load() }
+        set { onFocusLock.store(newValue) }
+    }
     /// The tab's x as a pressable child: its press runs ``onClose``. It is a child while the tab
     /// can close and has room for it (the cell's layout gives it a nonzero frame). The x draws
     /// only on hover, but it is exposed while hidden too: an agent presses it with AXPress, and a
@@ -59,8 +82,8 @@ nonisolated final class TabAccessibilityElement: NSAccessibilityElement, @unchec
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         guard Self.onMain("custom actions") else { return nil }
-        var named = badgeActions
-        if let onClose { named.append((MainActor.assumeIsolated { Strings.axClose }, onClose)) } // main-proof: guarded by Self.onMain (Thread.isMainThread) above
+        var named = badgeActionsLock.load()
+        if let onClose { named.append(BadgeAction(name: MainActor.assumeIsolated { Strings.axClose }, run: onClose)) } // main-proof: guarded by Self.onMain (Thread.isMainThread) above
         guard !named.isEmpty else { return nil }
         return named.map { action in
             NSAccessibilityCustomAction(name: action.name) {

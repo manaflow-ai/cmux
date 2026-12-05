@@ -5,6 +5,7 @@ import CmuxNextCompat
 import CmuxNextTabs
 import CmuxNextDaemon
 import Foundation
+import os
 
 /// New agent chats in a workspace of another machine (SSH, owner Cloud VM; cx-k21v): the tab's
 /// host is that store (`registry:<id>`); the chat starts in that machine's acpmux
@@ -85,7 +86,7 @@ extension AgentTabStore {
             let lister = AgentSessionAttachClient(surface: surface, reconnect: reconnect, endpoint: endpoint)
             do { if ownerLink != nil { supportsNoCwd = try await lister.supportsNoCwd() }; if !supportsNoCwd { fallback = try await lister.folders().work } } catch where ownerLink != nil {
                 await lister.close(); throw (error as? AgentSessionAttachError).map { AgentRemoteStartRefusal(code: $0.code, machine: machineName ?? machine, detail: $0.message) } ?? error
-            } catch {}
+            } catch is CancellationError { await lister.close(); throw CancellationError() } catch { Logger(subsystem: "com.cmuxterm.app.next", category: "agent-tabs.remote-start").debug("remote folder lookup failed: \(String(describing: type(of: error)), privacy: .public)") }
             await lister.close()
         }
         if fallback == nil && !supportsNoCwd {

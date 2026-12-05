@@ -2,6 +2,9 @@ import CmuxNextCompat
 public import Foundation
 import ObjectiveC
 public import WebKit
+import os
+
+nonisolated private let webKitFeaturesLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "webkit-features")
 
 /// WebKit's runtime features (the Feature Flags list in Safari's Develop
 /// menu), through the `_features` and `_setEnabled:forFeature:` SPI. Every
@@ -68,7 +71,7 @@ public struct WebKitRenderRate {
         if preferences.setWebKitFeature(near60FPSFeature, enabled: !fullRate) { return true }
         if !reportedMissingFeature {
             reportedMissingFeature = true
-            NSLog("cmux: WebKit has no %@ feature; pages keep WebKit's default render rate", near60FPSFeature)
+            webKitFeaturesLogger.warning("WebKit has no \(near60FPSFeature, privacy: .public) feature; pages keep WebKit's default render rate")
         }
         return false
     }

@@ -91,7 +91,7 @@ import CmuxNextDaemon
             guard let count = holders[folder] else { continue }
             holders[folder] = count > 1 ? count - 1 : nil
             guard count == 1, let place = places.removeValue(forKey: folder) else { continue }
-            let last = roots.removeLast()
+            guard let last = roots.popLast() else { continue }
             if place < roots.count {
                 roots[place] = last
                 places[last] = place

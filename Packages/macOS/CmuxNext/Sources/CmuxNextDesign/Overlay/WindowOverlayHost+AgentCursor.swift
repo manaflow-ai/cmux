@@ -1,5 +1,10 @@
 public import AppKit
 public import CmuxNextDesignTokens
+#if DEBUG
+import os
+
+nonisolated private let agentCursorOrderLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "overlay")
+#endif
 
 /// The view that carries a window's agent cursor layer. It takes the mouse
 /// only on a name tag, which is a link to its agent's workspace (user,
@@ -162,7 +167,7 @@ extension WindowOverlayHost {
         guard let carrier = agentCursorCarrier, !isPanelAttached, !isAppHost,
               let content = window?.contentView, carrier.superview === content, content.subviews.last !== carrier else { return false }
         #if DEBUG
-        NSLog("cmux: the agent cursor was covered by a reorder of the window's content view; raised again")
+        agentCursorOrderLogger.warning("the agent cursor was covered by a reorder of the window's content view; raised again")
         #endif
         placeAgentCursor()
         return true

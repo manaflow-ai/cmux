@@ -82,6 +82,7 @@ enum HandPresenceKey {
         guard SecureEnclave.isAvailable else { throw HandPresenceError.unavailable }
         let context = prompt.context
         do {
+            // keychain-prompt: consent
             _ = try await context.evaluateAccessControl(try accessControl(), operation: .useKeySign, localizedReason: reason)
         } catch let error as LAError where [.userCancel, .appCancel, .systemCancel, .userFallback].contains(error.code) {
             throw HandPresenceError.cancelled

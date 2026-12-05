@@ -7,6 +7,9 @@ import CmuxNextWakeups
 #if canImport(Network)
 import Network
 #endif
+import os
+
+private let cloudMachineWireLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.machine.wire")
 
 /// The Cloud machine event socket. `/v1/wire/cloud` carries ephemeral VM events; the bundled `cmux` mints its
 /// one-use ticket and opens it (`cmux cloud wire-watch`, cmux-tui `cli/cloud_wire_watch.rs`), the access token on its
@@ -160,7 +163,9 @@ public final class CloudMachineWire {
                 try await session { cmux_retry_pacer_reset(&retry) }
             } catch is CancellationError {
                 return
-            } catch {}
+            } catch {
+                cloudMachineWireLogger.debug("cloud machine wire session ended: \(String(describing: type(of: error)), privacy: .public)")
+            }
             guard !Task.isCancelled, keepGoing() else { return }
             // Rust's spacing in nanoseconds; -1 (a spent budget, never under keeps-trying) waits for a network change only.
             let spacing = cmux_retry_pacer_failed(&retry, random())

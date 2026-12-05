@@ -11,7 +11,9 @@ extension DaemonService {
     public func installRecovery() {
         // A cmux-tui that stays alive but never answers restarts by itself (`UnresponsiveOwnerWatch`).
         recovery.restartsUnresponsiveOwner = { DaemonTunables.restartUnresponsiveCmuxTUI.value }
-        DaemonRecoveryNotice(daemon: self).start()
+        let notice = DaemonRecoveryNotice(daemon: self)
+        recoveryNotice = notice
+        notice.start()
     }
 }
 
@@ -43,14 +45,14 @@ final class DaemonRecoveryNotice {
         case offer(message: String, detail: String?)
     }
 
-    private let daemon: DaemonService
+    private weak var daemon: DaemonService?
     private let toasts: CmuxToastCenter
     private let window: @MainActor () -> NSWindow?
     private var handle: CmuxToastHandle?
     /// The person closed the notice since the daemon last connected.
     private var closedByPerson = false
     private var current = Shown.connected
-    private var observation: Task<Void, Never>?
+    private var observation: OwnedTask?
 
     /// Follows `daemon` (the app's local one). `window` picks where the notice shows
     /// (``workspaceWindow()``); `toasts` and `window` are for tests.
@@ -68,16 +70,17 @@ final class DaemonRecoveryNotice {
         return candidates.first { $0.windowKind == .main && $0.isVisible }
     }
 
-    /// Starts following the daemon; the observation keeps this notice until `stop()` (the app's local
-    /// daemon lives as long as the app).
+    /// Starts following the daemon; owned by ``DaemonService/recoveryNotice`` (or the caller in tests)
+    /// and cancelled on ``stop()`` or release via ``OwnedTask``.
     func start() {
         guard observation == nil else { return }
-        // task-owner: ends at `stop()`; one main-actor step per change of what the notice shows.
-        observation = Task { [daemon] in
-            for await shown in ObservationStream({ Self.shown(daemon) }) {
+        // task-owner: ends at `stop()` or release via OwnedTask; one main-actor step per change of what the notice shows.
+        observation = Task { [weak self] in
+            for await shown in ObservationStream({ [weak self] in self?.daemon.map(Self.shown) }) {
+                guard let self, let shown else { return }
                 self.apply(shown)
             }
-        }
+        }.owned()
     }
 
     /// Ends the notice and stops following the daemon.
@@ -127,10 +130,11 @@ final class DaemonRecoveryNotice {
         if let handle, !handle.isDismissed { end() }
         let shown = toasts.show(toast, in: window)
         handle = shown
-        let recovery = daemon.recovery
-        shown.onAction = { [weak recovery] in
-            guard let recovery else { return }
-            DaemonRestart.restart(recovery)
+        if let recovery = daemon?.recovery {
+            shown.onAction = { [weak recovery] in
+                guard let recovery else { return }
+                DaemonRestart.restart(recovery)
+            }
         }
         shown.onDismiss = { [weak self, weak shown] reason in
             guard let self, let shown, handle === shown else { return }

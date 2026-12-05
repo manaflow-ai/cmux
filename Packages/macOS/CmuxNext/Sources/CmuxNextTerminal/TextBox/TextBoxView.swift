@@ -30,7 +30,7 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
 
         textView.isRichText = false
         textView.importsGraphics = false
-        textView.allowsUndo = true
+        textView.allowsUndo = true // undo-safe: TextBoxTextView.replaceText
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false

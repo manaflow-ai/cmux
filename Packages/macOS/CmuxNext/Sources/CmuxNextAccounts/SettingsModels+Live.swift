@@ -3,6 +3,9 @@ import CmuxNextPages
 public import CmuxNextSettings
 import CmuxNextWakeups
 public import Foundation
+import os
+
+nonisolated private let modelKeyStoreLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "settings.models.keychain")
 
 /// Where a pasted model API key goes on this Mac: the Keychain, before acpmux hears of it. acpmux gets
 /// only the returned reference (`keychain:SERVICE/ACCOUNT`) and resolves it itself at each request.
@@ -60,7 +63,11 @@ public struct KeychainModelKeyStore: ModelKeyStoring {
                 return
             } catch let error as AcpmuxRPCError where !error.isMethodMissing && !error.isUnreachable {
                 return
-            } catch {}
+            } catch is CancellationError {
+                return
+            } catch {
+                modelKeyStoreLogger.debug("acpmux secret delete failed; falling back to security tool: \((error as? AcpmuxRPCError)?.name ?? String(describing: type(of: error)), privacy: .public)")
+            }
         }
         _ = try? await AsyncProcess().run(ProcessRequest(URL(fileURLWithPath: "/usr/bin/security"),
                                                          ["delete-generic-password", "-s", Self.service, "-a", account],

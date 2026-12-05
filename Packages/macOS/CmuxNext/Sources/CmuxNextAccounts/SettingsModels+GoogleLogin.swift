@@ -4,6 +4,9 @@ import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextWakeups
 public import Foundation
+import os
+
+nonisolated private let googleLoginLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "settings.models.googleLogin")
 
 extension SettingsModels {
     func googleLoginState(_ agent: String) -> ClaudeLoginState {
@@ -41,7 +44,11 @@ extension SettingsModels {
             let apiKey = reply["apiKey"]?.boolValue == true
             setGoogleLogin(agent, machine, signedIn ? "connected" : "idle", apiKey: apiKey, signedIn: signedIn)
             if signedIn { onCloudClaudeSignIn?(machine.id) }
-        } catch {}
+        } catch is CancellationError {
+            return
+        } catch {
+            googleLoginLogger.debug("google login status check failed for \(agent, privacy: .public): \(Self.daemonRefusal(error) ?? String(describing: type(of: error)), privacy: .public)")
+        }
     }
 
     func beginGoogleLogin(agent: String, machine requestedMachine: String?, environment: String? = nil, name: String? = nil) throws {

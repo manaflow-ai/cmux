@@ -2,6 +2,9 @@
 import CmuxNextRemoteBrowser
 import CmuxNextRemoteView
 public import Foundation
+import os
+
+nonisolated private let debugRdHostLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-view.debug-host")
 
 /// Development builds only (cx-wb5.75): a real `cmux.rd/1` desktop host on
 /// this Mac's loopback, such as an SSH tunnel to a Linux `cmux-rd host`.
@@ -43,7 +46,9 @@ public struct RemoteViewDebugRdHost {
         do {
             token = try tokenFile.read()
         } catch {
-            NSLog("remote view: CMUX_NEXT_RD_DEBUG_TOKEN_FILE %@ unusable: %@", tokenFile.path, String(describing: error))
+            let path = tokenFile.path
+            let description = String(describing: error)
+            debugRdHostLogger.error("CMUX_NEXT_RD_DEBUG_TOKEN_FILE \(path, privacy: .private) unusable: \(description, privacy: .private)")
             return nil
         }
         let hello = RemoteRdHello(

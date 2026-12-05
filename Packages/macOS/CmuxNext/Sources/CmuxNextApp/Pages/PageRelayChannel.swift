@@ -145,7 +145,7 @@ final class PageRelayChannel {
                         continue
                     }
                 }
-            } catch {}
+            } catch { if !(error is CancellationError) { Self.logger.debug("page relay event stream ended: \(String(describing: error), privacy: .public)") } }
         }
     }
 

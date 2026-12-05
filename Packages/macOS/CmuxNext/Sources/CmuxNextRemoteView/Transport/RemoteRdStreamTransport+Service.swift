@@ -32,17 +32,16 @@ extension RemoteRdStreamTransport {
     /// its rd input sequence number, which the service's answers name (rb's
     /// `rb.key_unhandled {input_seq}`). Nil before the welcome, after the
     /// end, when the host's welcome does not list `input.service`, or for
-    /// bytes the core refuses. Waits for the transport queue, so call it
-    /// from outside that queue (the main actor).
+    /// bytes the core refuses. Enqueues under the input lock and schedules
+    /// `pump()` asynchronously on the transport queue without waiting on it.
     public func sendServiceInput(_ bytes: Data, mustDeliver: Bool) -> UInt32? {
-        dispatchPrecondition(condition: .notOnQueue(queue))
-        return queue.sync { [self] in
-            guard !engine.handshake.isEnded,
-                  engine.handshake.welcome?.caps?.contains(Self.inputServiceCap) == true,
-                  let seq = try? engine.input.sendService(bytes, mustDeliver: mustDeliver) else { return nil }
-            pump()
-            return seq
+        let seq = input.withLock { state -> UInt32? in
+            guard state.acceptsService else { return nil }
+            return try? state.channel.sendService(bytes, mustDeliver: mustDeliver)
         }
+        guard let seq else { return nil }
+        queue.async { [self] in pump() }
+        return seq
     }
 
     /// The access units of popup surface stream `stream` (rb/1

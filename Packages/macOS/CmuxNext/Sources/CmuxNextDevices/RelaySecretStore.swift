@@ -1,6 +1,9 @@
 public import Foundation
 public import CmuxNextCompat
 import Security
+import os
+
+private let relaySecretLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "devices.relay-secret")
 
 /// Where this device keeps the relay secrets it opened.
 public protocol RelaySecretStore: Sendable {
@@ -55,7 +58,9 @@ public struct KeychainRelaySecretStore: RelaySecretStore {
             try? legacy?.delete(account)
         } catch let failure as DeviceIdentity.Failure where Self.missingEntitlement(failure) {
             try? legacy?.write(data, account: account)
-        } catch {}
+        } catch {
+            relaySecretLogger.warning("relay secret keychain write failed for \(relayID, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
     }
 
     public func remove(relayID: String) {

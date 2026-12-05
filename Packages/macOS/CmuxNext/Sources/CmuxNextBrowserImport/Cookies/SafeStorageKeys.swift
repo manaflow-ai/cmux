@@ -44,6 +44,7 @@ public struct KeychainSafeStorage: SafeStorageKeyProviding {
         // One service can hold two items (an Electron app's "<App>" and "<App> Key").
         if let account { query[kSecAttrAccount as String] = account }
         var item: CFTypeRef?
+        // keychain-prompt: consent
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         switch status {
         case errSecSuccess:

@@ -1,6 +1,9 @@
 public import CmuxNextAgentPane
 public import CmuxNextDaemon
 public import Foundation
+import os
+
+nonisolated private let gitLinkLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.git-link")
 
 /// The agent pane's changes view reads git through the session host:
 /// `git.diff`, `git.status`, `git.files.search` and `git.checkpoint.diff` with the chat session's
@@ -228,7 +231,11 @@ public final class AgentPaneGitLink {
             drain = Task {
                 do {
                     for try await _ in connection.events {}
-                } catch {}
+                } catch is CancellationError {
+                    return
+                } catch {
+                    gitLinkLogger.debug("git link event drain ended: \(String(describing: error), privacy: .public)")
+                }
             }
             return connection
         }

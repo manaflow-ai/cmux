@@ -43,7 +43,7 @@ enum DebugUpdater {
         case "stage":
             let staged = UpdateSimulation.stageSample(services.updater, version: params["version"]?.stringValue, changes: params["changes"]?.doubleValue)
             return .object(["staged": .string(staged.version), "changes": JSONValue(staged.changes)])
-        case "simulate": return .object(["simulating": .bool(true), "publishedNotes": .bool(UpdateSimulation(updater: services.updater).simulate())])
+        case "simulate": return .object(["simulating": .bool(true), "publishedNotes": .bool(services.updater.simulation.simulate())])
         case "push": return .object(["pushed": .bool(services.updater.debugReleasePush(params["build"]?.stringValue ?? params["build"]?.doubleValue.map { String(Int64($0)) }))])
         case "available":
             services.updater.debugShowFound(version: params["version"]?.stringValue ?? "1.99.0", asked: params["asked"]?.boolValue == true)

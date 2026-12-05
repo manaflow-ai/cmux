@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextWakeups
 import GhosttyNextKit
 
 /// Carries a C pointer across an actor hop. Only sound where Ghostty
@@ -18,10 +19,7 @@ nonisolated func ghosttyWakeup(_ userdata: UnsafeMutableRawPointer?) {
     guard context.pending.compareExchange(expected: false, desired: true, ordering: .acquiringAndReleasing).exchanged else {
         return
     }
-    DispatchQueue.main.async {
-        // main-proof: DispatchQueue.main runs its blocks on the main thread
-        MainActor.assumeIsolated { context.runtime?.tick() }
-    }
+    MainDelivery().later { context.runtime?.tick() }
 }
 
 nonisolated func ghosttyAction(_ app: ghostty_app_t, _ target: ghostty_target_s, _ action: ghostty_action_s) -> Bool {
@@ -40,11 +38,8 @@ nonisolated func ghosttyAction(_ app: ghostty_app_t, _ target: ghostty_target_s,
             GhosttyActionDispatcher.dispatch(decoded, bridge: bridge, runtime: context?.runtime)
         }
     }
-    DispatchQueue.main.async {
-        // main-proof: DispatchQueue.main runs its blocks on the main thread
-        MainActor.assumeIsolated {
-            _ = GhosttyActionDispatcher.dispatch(decoded, bridge: bridge, runtime: context?.runtime)
-        }
+    MainDelivery().later {
+        _ = GhosttyActionDispatcher.dispatch(decoded, bridge: bridge, runtime: context?.runtime)
     }
     return true
 }
@@ -115,13 +110,7 @@ nonisolated func ghosttyConfirmReadClipboard(
     let run: @MainActor @Sendable () -> Void = {
         bridge.view?.clipboardRequests.confirm(contents: contents, contentBytes: contentBytes, kind: kind, state: pointer)
     }
-    if Thread.isMainThread {
-        // main-proof: guarded by Thread.isMainThread above
-        MainActor.assumeIsolated(run)
-    } else {
-        // main-proof: DispatchQueue.main runs its blocks on the main thread
-        DispatchQueue.main.async { MainActor.assumeIsolated(run) }
-    }
+    MainDelivery().run(run)
 }
 
 nonisolated func ghosttyWriteClipboard(
@@ -144,19 +133,10 @@ nonisolated func ghosttyWriteClipboard(
     let run: @MainActor @Sendable () -> Void = {
         bridge?.view?.clipboardRequests.write(items: items, location: location, requiresConfirmation: confirm)
     }
-    if Thread.isMainThread {
-        // main-proof: guarded by Thread.isMainThread above
-        MainActor.assumeIsolated(run)
-    } else {
-        // main-proof: DispatchQueue.main runs its blocks on the main thread
-        DispatchQueue.main.async { MainActor.assumeIsolated(run) }
-    }
+    MainDelivery().run(run)
 }
 
 nonisolated func ghosttyCloseSurface(_ userdata: UnsafeMutableRawPointer?, _ processAlive: Bool) {
     guard let bridge = SurfaceBridge.from(userdata) else { return }
-    DispatchQueue.main.async {
-        // main-proof: DispatchQueue.main runs its blocks on the main thread
-        MainActor.assumeIsolated { bridge.view?.surfaceRequestedClose() }
-    }
+    MainDelivery().later { bridge.view?.surfaceRequestedClose() }
 }

@@ -1,4 +1,5 @@
 public import CmuxNextDesign
+import CmuxNextWakeups
 import Foundation
 import GhosttyNextKit
 
@@ -36,7 +37,7 @@ extension GhosttyRuntime {
         // Not inside the theme pass that asked: the reload repaints the hosts again. One reload
         // per turn, and none when the set flipped back (a host moving between superviews).
         seeThroughReloadPending = true
-        DispatchQueue.main.async {
+        MainDelivery().later {
             seeThroughReloadPending = false
             if seeThroughShown != seeThroughLoaded { shared.reloadConfig() }
         }

@@ -35,7 +35,7 @@ extension Strings {
     static func rollUp(_ rollUp: SidebarTreeRollUp) -> String {
         var parts: [String] = []
         if rollUp.total > 0 {
-            parts.append(String(localized: "sidebar.a11y.rollUp.total", defaultValue: "\(rollUp.total) sessions", bundle: .module))
+            parts.append(String(localized: "sidebar.a11y.rollUp.total", defaultValue: "\(rollUp.total) sessions", bundle: .localizedModule))
         }
         if rollUp.blocked > 0 {
             parts.append(String(localized: "sidebar.a11y.rollUp.blocked", defaultValue: "\(rollUp.blocked) waiting on you", bundle: .localizedModule))

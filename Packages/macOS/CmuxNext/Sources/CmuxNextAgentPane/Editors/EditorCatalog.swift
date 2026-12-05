@@ -202,13 +202,13 @@ public nonisolated struct EditorRefusal: Error, Equatable {
 public struct EditorStrings {
     public init() {}
     public static var noEditor: String {
-        String(localized: "editor.refusal.noEditor", defaultValue: "No code editor is installed on this Mac.", bundle: .module)
+        String(localized: "editor.refusal.noEditor", defaultValue: "No code editor is installed on this Mac.", bundle: .localizedModule)
     }
 
     public static func notInstalled(_ id: String) -> String {
-        String(format: String(localized: "editor.refusal.notInstalled", defaultValue: "The editor %@ is not installed on this Mac.", bundle: .module), id)
+        String(format: String(localized: "editor.refusal.notInstalled", defaultValue: "The editor %@ is not installed on this Mac.", bundle: .localizedModule), id)
     }
 
-    public static var finder: String { String(localized: "editor.openIn.finder", defaultValue: "Finder", bundle: .module) }
-    public static var terminal: String { String(localized: "editor.openIn.terminal", defaultValue: "Terminal", bundle: .module) }
+    public static var finder: String { String(localized: "editor.openIn.finder", defaultValue: "Finder", bundle: .localizedModule) }
+    public static var terminal: String { String(localized: "editor.openIn.terminal", defaultValue: "Terminal", bundle: .localizedModule) }
 }

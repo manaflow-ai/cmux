@@ -5,7 +5,7 @@ import Security
 /// carries the helper, signed by the helper's own team. The team comes from
 /// the helper's own signature, so no team id is hard-coded and an unsigned or
 /// ad hoc helper accepts nobody.
-public final nonisolated class ServerHelperListener: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
+public final nonisolated class ServerHelperListener: NSObject, NSXPCListenerDelegate {
     private let listener: NSXPCListener
     private let service: ServerHelperService
     private let requirement: String?

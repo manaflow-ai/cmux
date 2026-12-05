@@ -93,18 +93,19 @@ public final class HostBrowserSignInFlow {
         makeSignInURL: @escaping @MainActor (_ callbackState: String) -> URL,
         callbackScheme: @escaping @MainActor () -> String,
         openExternalURL: @escaping @MainActor (URL) -> Bool,
-        approveUnsolicitedCallback: @escaping @MainActor (UnsolicitedAuthCallbackApprovalRequest) async -> Bool = { _ in false },
+        // nil, resolved below to avoid cross-module async default-arg thunks (cx-bsue).
+        approveUnsolicitedCallback: (@MainActor (UnsolicitedAuthCallbackApprovalRequest) async -> Bool)? = nil,
         clock: any Clock<Duration> = ContinuousClock(),
         browserAttemptTimeout: TimeInterval = 10 * 60,
         browserHandoffTimeout: TimeInterval = 5 * 60,
         slowSignInThreshold: TimeInterval = 30,
         instantCancelWindow: TimeInterval = 1.5,
         beginSignOut: @escaping @MainActor @Sendable () -> Void = {},
-        localSignOut: @escaping @MainActor @Sendable () async -> Void = {},
-        onSignedOut: @escaping @Sendable (
+        localSignOut: (@MainActor @Sendable () async -> Void)? = nil,
+        onSignedOut: (@Sendable (
             _ accessToken: String?,
             _ refreshToken: String?
-        ) async -> Void = { _, _ in }
+        ) async -> Void)? = nil
     ) {
         self.coordinator = coordinator
         self.tokenStore = tokenStore
@@ -113,7 +114,7 @@ public final class HostBrowserSignInFlow {
         self.makeSignInURL = makeSignInURL
         self.callbackScheme = callbackScheme
         self.openExternalURL = openExternalURL
-        self.approveUnsolicitedCallback = approveUnsolicitedCallback
+        self.approveUnsolicitedCallback = approveUnsolicitedCallback ?? { _ in false }
         self.clock = clock
         self.browserAttemptTimeout = browserAttemptTimeout
         self.browserHandoffTimeout = browserHandoffTimeout
@@ -122,7 +123,7 @@ public final class HostBrowserSignInFlow {
         deadline = HostBrowserDeadline(clock: clock)
         signOutCoordinator = HostBrowserSignOutCoordinator(
             beginSignOut: beginSignOut,
-            localSignOut: localSignOut,
+            localSignOut: localSignOut ?? {},
             signOut: { await coordinator.signOut(onSignedOut: onSignedOut) }
         )
     }

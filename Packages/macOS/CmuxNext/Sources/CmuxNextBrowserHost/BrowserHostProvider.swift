@@ -110,7 +110,8 @@ public final class BrowserHostProvider {
                 clock: any Clock<Duration> = ContinuousClock(),
                 backoff: Backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(30)),
                 prepareDeadline: Duration = .seconds(8),
-                dial: @escaping @Sendable (ProviderCredentials) async throws -> ProviderConnection = { try await ProviderConnection.dial(path: $0.socketPath) }) {
+                // nil, resolved below to avoid cross-module async default-arg thunks (cx-bsue).
+                dial: (@Sendable (ProviderCredentials) async throws -> ProviderConnection)? = nil) {
         self.identity = identity
         self.credentials = credentials
         self.tabSource = tabs
@@ -123,7 +124,7 @@ public final class BrowserHostProvider {
         self.backoff = backoff
         retryTimer = DemandTimer(owner: "browser-host.provider-retry", clock: clock)
         self.prepareDeadline = prepareDeadline
-        self.dial = dial
+        self.dial = dial ?? { try await ProviderConnection.dial(path: $0.socketPath) }
     }
 
     // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
