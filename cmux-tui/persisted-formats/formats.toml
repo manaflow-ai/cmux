@@ -267,6 +267,14 @@ downgrade = "reads"
 downgrade_note = "an older TUI reads the docks it knows; a dock, orientation or field it lacks is kept in WindowFrameRecord.unread and saved back as written, so its next dock action never erases a newer client's docks"
 
 [[format]]
+file = "crates/cmux-tui/src/link/sync_cli/project_cache.rs"
+const = "CACHE_VERSION"
+name = "cmux-tui/project_cache#CACHE_VERSION"
+about = "on-disk projected folder snapshot, flat catalog, and staged Bring Back base cache"
+policy = "rebuild"
+why = "ephemeral local cache of a folder's projection manifest and disk catalog; a version mismatch misses the cache and rebuilds cleanly from the live folder"
+
+[[format]]
 file = "crates/cmux-tui/src/machine_agent/identity.rs"
 const = "STATE_VERSION"
 name = "cmux-tui/identity#STATE_VERSION"
