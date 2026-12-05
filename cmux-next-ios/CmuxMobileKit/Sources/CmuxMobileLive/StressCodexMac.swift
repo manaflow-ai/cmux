@@ -54,7 +54,33 @@ public actor StressCodexMac {
         var lastTurn: JSONValue = .null
         var lastPrompt: String?
         var updatedAt = Date().timeIntervalSince1970 * 1000
+        /// Each record's size as JSON, beside `records`: a page's `maxBytes` counts them.
+        var sizes: [Int] = []
+        /// Turns this chat ran live (a fixed-seed run names them by this count).
+        var liveTurns = 0
     }
+
+    /// Whether opened chats run turns by themselves (`CMUX_MOBILE_STRESS_STREAM`).
+    public enum Stream: Sendable {
+        /// As the stress fleet runs: a turn every 4 to 12 s in the last few chats opened.
+        case normal
+        /// No turn starts by itself (`0`).
+        case off
+        /// One turn after another, none that asks for an approval (`1`).
+        case continuous
+
+        public init(environment value: String?) {
+            switch value {
+            case "0", "off": self = .off
+            case "1", "on": self = .continuous
+            default: self = .normal
+            }
+        }
+    }
+
+    /// Posted (DEBUG) to start or stop the streaming of opened chats while the app runs:
+    /// `userInfo["on"]` true is ``Stream/continuous``, false ``Stream/off`` (the chat scroll bench).
+    public static let streamNotification = Notification.Name("cmux.stress.stream")
 
     struct Ask {
         var permissionID: String
@@ -68,6 +94,13 @@ public actor StressCodexMac {
     /// The folder the recorded turns worked in: each chat's own folder takes its place.
     let recordedCwd: String
     private let speed: Double
+    /// Earlier turns a chat has when it first opens (`CMUX_MOBILE_STRESS_HISTORY`; nil: two).
+    private let history: Int?
+    private var stream: Stream
+    /// A set history is a fixed-seed run: the same ids, times and pauses each launch.
+    private var fixed: Bool { history != nil }
+    /// Where a fixed-seed run's history starts (2026-11-30T00:00:00Z, in ms).
+    static let fixedEpoch: Double = 1_796_000_000_000
     private let report: @Sendable (String, Activity) async -> Void
     private var sessions: [String: Session] = [:]
     private var order: [String] = []
@@ -80,18 +113,33 @@ public actor StressCodexMac {
     private var running: [String] = []
     static let autoChats = 4
 
-    init(turns: [Turn], recordedCwd: String, speed: Double = 1,
+    init(turns: [Turn], recordedCwd: String, speed: Double = 1, history: Int? = nil, stream: Stream = .normal,
          report: @escaping @Sendable (String, Activity) async -> Void = { _, _ in }) {
         self.turns = turns
         self.recordedCwd = recordedCwd
         self.speed = max(speed, 0.05)
+        self.history = history.map { min(max($0, 0), 5000) }
+        self.stream = stream
         self.report = report
     }
 
     /// The Mac with the recorded turns (``StressCodexTurns``).
-    public static func recorded(speed: Double = 1, report: @escaping @Sendable (String, Activity) async -> Void = { _, _ in }) -> StressCodexMac {
+    public static func recorded(speed: Double = 1, history: Int? = nil, stream: Stream = .normal,
+                                report: @escaping @Sendable (String, Activity) async -> Void = { _, _ in }) -> StressCodexMac {
         let doc = StressCodexTurns.document
-        return StressCodexMac(turns: Self.turns(doc), recordedCwd: doc["cwd"]?.stringValue ?? "", speed: speed, report: report)
+        return StressCodexMac(turns: Self.turns(doc), recordedCwd: doc["cwd"]?.stringValue ?? "", speed: speed,
+                              history: history, stream: stream, report: report)
+    }
+
+    /// Starts or stops the opened chats' own turns (``streamNotification``). A running turn ends by itself.
+    public func setStream(_ stream: Stream) {
+        guard stream != self.stream else { return }
+        self.stream = stream
+        for id in running {
+            sessions[id]?.auto?.cancel()
+            sessions[id]?.auto = nil
+            startAuto(id)
+        }
     }
 
     static func turns(_ doc: JSONValue) -> [Turn] {
@@ -161,13 +209,14 @@ public actor StressCodexMac {
             let session = sessions[sessionID]!
             reply(id, .object([
                 "session": .object(["sessionId": .string(sessionID), "status": .string(session.status), "pending": .array([])]),
-                "hasMore": .bool(false),
+                "hasMore": .bool(page.hasMore),
                 "lastSeq": .number(Double(session.seq)),
-                "events": .array(page),
+                "events": .array(page.events),
             ]))
             await opened(sessionID)
         case "_acpmux/events":
-            reply(id, .object(["events": .array(page(sessionID, params)), "hasMore": .bool(false)]))
+            let page = self.page(sessionID, params)
+            reply(id, .object(["events": .array(page.events), "hasMore": .bool(page.hasMore)]))
         case "session/prompt":
             guard sessions[sessionID] != nil else { return fail(id, "no session \(sessionID)") }
             let text = (params["prompt"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
@@ -191,19 +240,47 @@ public actor StressCodexMac {
         }
     }
 
-    /// The records a page asks for: after `afterSeq`, before `beforeSeq`, of `kinds`.
-    private func page(_ sessionID: String, _ params: JSONValue) -> [JSONValue] {
+    /// The page's JSON size when the caller names no `maxBytes`, and the most it may name
+    /// (acpmux `hub/paging.rs` `DEFAULT_PAGE_BYTES`, `MAX_PAGE_BYTES`).
+    static let defaultPageBytes = 1 << 20
+    static let maxPageBytes = 4 << 20
+
+    /// The page a read asks for, as acpmux answers it (`Hub::events_page`, `server/requests.rs`):
+    /// the records of `kinds` with `afterSeq < seq < beforeSeq`, at most `limit` of them and about
+    /// `maxBytes` of JSON (always one record at least). With no `afterSeq`, or with a `beforeSeq`,
+    /// they are the newest ones in the range, and `hasMore` says older ones are left; else the
+    /// oldest, and `hasMore` says newer ones are.
+    private func page(_ sessionID: String, _ params: JSONValue) -> (events: [JSONValue], hasMore: Bool) {
+        guard let session = sessions[sessionID] else { return ([], false) }
         let after = Int(params["afterSeq"]?.numberValue ?? 0)
-        let before = params["beforeSeq"]?.numberValue.map { Int($0) } ?? .max
+        let before = params["beforeSeq"]?.numberValue.map { $0 >= Double(Int.max) ? Int.max : Int($0) } ?? .max
+        let newest = params["afterSeq"]?.numberValue == nil || params["beforeSeq"]?.numberValue != nil
+        let asked = params["limit"]?.numberValue.map { Int($0) } ?? 0
+        let limit = asked > 0 ? asked : Int.max
+        let maxBytes = min(params["maxBytes"]?.numberValue.map { Int($0) } ?? Self.defaultPageBytes, Self.maxPageBytes)
         let kinds = params["kinds"]?.arrayValue.map { Set($0.compactMap(\.stringValue)) }
-        return (sessions[sessionID]?.records ?? []).filter { record in
-            let seq = Int(record["seq"]?.numberValue ?? 0)
-            guard seq > after, seq < before else { return false }
-            // A group (acpmux `hub/paging.rs` `EventFilter`) holds every record this Mac writes:
-            // all of them are a chat transcript's.
-            guard let kinds, !kinds.isEmpty, kinds.isDisjoint(with: ["transcript", "all", "mux", "wire"]) else { return true }
-            return kinds.contains(record["kind"]?.stringValue ?? "")
+        // A group (acpmux `hub/paging.rs` `EventFilter`) holds every record this Mac writes:
+        // all of them are a chat transcript's.
+        let all = kinds.map { $0.isEmpty || !$0.isDisjoint(with: ["transcript", "all", "mux", "wire"]) } ?? true
+        // A record's seq is its place in the journal, from 1.
+        let low = max(after, 0), high = min(before - 1, session.records.count)
+        guard low < high else { return ([], false) }
+        var picked: [Int] = []
+        var bytes = 0
+        var more = false
+        let order = newest ? Array(stride(from: high - 1, through: low, by: -1)) : Array(low..<high)
+        for index in order {
+            if !all, let kinds, !kinds.contains(session.records[index]["kind"]?.stringValue ?? "") { continue }
+            let size = index < session.sizes.count ? session.sizes[index] : 0
+            if picked.count == limit || (!picked.isEmpty && bytes + size > maxBytes) {
+                more = true
+                break
+            }
+            bytes += size
+            picked.append(index)
         }
+        if newest { picked.reverse() }
+        return (picked.map { session.records[$0] }, more)
     }
 
     /// A chat opened: it runs turns by itself (the newest few do), and one waiting on an
@@ -222,15 +299,22 @@ public actor StressCodexMac {
         // the rest of the turn (a turn that fails after its approval still comes by itself).
         let ask = turns.first { $0.asks && $0.afterAllow?.result["status"]?.stringValue == "completed" }
             ?? turns.first(where: \.asks)
-        if session.asksFirst, session.turn == nil, let turn = ask {
+        // A run that sets the stream (the scroll bench) opens on no approval: nothing answers it.
+        if stream == .normal, session.asksFirst, session.turn == nil, let turn = ask {
             sessions[sessionID]?.asksFirst = false
             start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
         }
-        guard sessions[sessionID]?.auto == nil else { return }
+        startAuto(sessionID)
+    }
+
+    /// The chat's own turns, as ``stream`` says: none, one every 4 to 12 s, or one after another.
+    private func startAuto(_ sessionID: String) {
+        guard sessions[sessionID] != nil, sessions[sessionID]?.auto == nil, stream != .off else { return }
         let speed = self.speed
+        let continuous = stream == .continuous
         sessions[sessionID]?.auto = Task { [weak self] in
             while !Task.isCancelled {
-                let wait = Double.random(in: 4...12) / speed
+                let wait = continuous ? 0.6 : Double.random(in: 4...12) / speed
                 do { try await Task.sleep(for: .seconds(wait)) } catch { return }
                 await self?.autoTurn(sessionID)
             }
@@ -240,7 +324,10 @@ public actor StressCodexMac {
     private func autoTurn(_ sessionID: String) {
         guard let session = sessions[sessionID], session.turn == nil, session.queue.isEmpty, session.ask == nil,
               !turns.isEmpty else { return }
-        let turn = turns[rng.below(turns.count)]
+        // One after another: only turns that end by themselves (an approval would wait for a person).
+        let pool = stream == .continuous ? turns.filter { !$0.asks } : turns
+        guard !pool.isEmpty else { return }
+        let turn = pool[rng.below(pool.count)]
         start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
     }
 
@@ -255,8 +342,16 @@ public actor StressCodexMac {
 
     private func start(_ turn: Turn, text: String, promptID: String?, reply: JSONValue?, in sessionID: String) {
         turnCount += 1
-        let turnID = UUID().uuidString.lowercased()
-        let tag = "t\(turnCount)"
+        let turnID: String, tag: String
+        if fixed, let live = sessions[sessionID]?.liveTurns {
+            // A fixed-seed run: the chat's nth live turn has the same ids each launch.
+            sessions[sessionID]?.liveTurns = live + 1
+            turnID = Self.fixedTurnID(chat: order.firstIndex(of: sessionID) ?? 0, group: 0x9000, index: live)
+            tag = "l\(live)"
+        } else {
+            turnID = UUID().uuidString.lowercased()
+            tag = "t\(turnCount)"
+        }
         sessions[sessionID]?.turn = Task { [weak self] in
             await self?.run(turn, turnID: turnID, tag: tag, text: text, promptID: promptID ?? turnID, reply: reply, in: sessionID)
         }
@@ -352,7 +447,13 @@ public actor StressCodexMac {
         case "permission_request", "permission_decision": 0...0
         default: 60...150
         }
-        return .milliseconds(Int(Double.random(in: ms) / speed))
+        let unit = fixed ? Double(rng.below(10_000)) / 10_000 : Double.random(in: 0...1)
+        return .milliseconds(Int((ms.lowerBound + (ms.upperBound - ms.lowerBound) * unit) / speed))
+    }
+
+    /// A turn id that is the same each launch (uuid-shaped, as acpmux's are).
+    static func fixedTurnID(chat: Int, group: Int, index: Int) -> String {
+        String(format: "0199c0de-b0b0-7000-%04x-%04x%08x", group & 0xffff, chat & 0xffff, index)
     }
 
     /// `record` as this chat's: its folder, its session, and ids of its own turn (a tool call's,
@@ -361,7 +462,9 @@ public actor StressCodexMac {
         switch value {
         case .string(let text):
             switch key {
-            case "toolCallId", "permissionId": return .string("\(tag)-\(text)")
+            // A message id too: the same recorded turn is replayed many times, and two turns of a chat
+            // never share a message (rows are named by it).
+            case "toolCallId", "permissionId", "messageId": return .string("\(tag)-\(text)")
             case "sessionId": return .string(sessionID)
             default: return recordedCwd.isEmpty ? value : .string(text.replacingOccurrences(of: recordedCwd, with: cwd))
             }
@@ -376,22 +479,28 @@ public actor StressCodexMac {
         }
     }
 
-    /// A first open: the chat has two earlier turns (finished, never asking).
+    /// A first open: the chat has two earlier turns (finished, never asking), or
+    /// `CMUX_MOBILE_STRESS_HISTORY` of them: every finished recorded turn in a fixed shuffle
+    /// (text answers, tool runs, long outputs), with the same ids and times each launch.
     private func writeHistory(_ sessionID: String) {
         guard let session = sessions[sessionID] else { return }
         let finished = turns.filter { !$0.asks && $0.result["status"]?.stringValue == "completed" }
         guard !finished.isEmpty else { return }
-        var at = Date().addingTimeInterval(-3600).timeIntervalSince1970 * 1000
-        for index in 0..<2 {
+        let chat = order.firstIndex(of: sessionID) ?? 0
+        let count = history ?? 2
+        var pick = StressRandom(seed: 0xC0DE &+ UInt64(chat))
+        var at = fixed ? Self.fixedEpoch : Date().addingTimeInterval(-3600).timeIntervalSince1970 * 1000
+        for index in 0..<count {
             turnCount += 1
-            let turn = finished[rng.below(finished.count)]
-            let turnID = UUID().uuidString.lowercased()
+            let turn = fixed ? finished[pick.below(finished.count)] : finished[rng.below(finished.count)]
+            let turnID = fixed ? Self.fixedTurnID(chat: chat, group: 0x8000, index: index) : UUID().uuidString.lowercased()
+            let tag = fixed ? "h\(index)" : "t\(turnCount)"
             let text = index == 0 && !session.title.isEmpty ? session.title : turn.prompt
             append(sessionID, "mux", "user_message", .object(["turnId": .string(turnID), "text": .string(text), "promptId": .string(turnID)]), at: at, notify: false)
             append(sessionID, "mux", "turn_started", .object(["turnId": .string(turnID)]), at: at, notify: false)
             for record in turn.records {
                 at += 400
-                append(sessionID, localize(record, tag: "t\(turnCount)", cwd: session.cwd, sessionID: sessionID), at: at, notify: false)
+                append(sessionID, localize(record, tag: tag, cwd: session.cwd, sessionID: sessionID), at: at, notify: false)
             }
             append(sessionID, "mux", "turn_result", .object(["turnId": .string(turnID), "status": .string("completed")]), at: at, notify: false)
             at += 600_000
@@ -413,6 +522,8 @@ public actor StressCodexMac {
         fields["at"] = .number(at ?? Date().timeIntervalSince1970 * 1000)
         let stamped = JSONValue.object(fields)
         session.records.append(stamped)
+        // As acpmux sizes a record in a page (`record_bytes`: its JSON and the reply's share).
+        session.sizes.append(((try? JSONEncoder().encode(stamped))?.count ?? 0) + 120)
         session.updatedAt = at ?? Date().timeIntervalSince1970 * 1000
         sessions[sessionID] = session
         guard notify else { return }
@@ -516,11 +627,22 @@ public enum StressCodexLink {
     private static var mac: StressCodexMac?
     private static var hub: AcpmuxHub?
 
+    /// The seeded chats open on the stress Mac now (a launch that opens one by itself waits for this).
+    public static var isReady: Bool { hub != nil }
+
     /// Once at launch, before any seed (DEBUG and Demo builds).
     public static func install(fleet: StressMockFleet = .shared, environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard mac == nil else { return }
         let speed = environment["CMUX_MOBILE_STRESS_MOCK_SPEED"].flatMap(Double.init) ?? 1
-        mac = StressCodexMac.recorded(speed: speed) { tabID, activity in
+        // `CMUX_MOBILE_STRESS_HISTORY=N`: a chat opens on N earlier turns, read a page at a time.
+        // `CMUX_MOBILE_STRESS_STREAM=0|1`: opened chats run no turn, or one after another.
+        let history = environment["CMUX_MOBILE_STRESS_HISTORY"].flatMap(Int.init)
+        let stream = StressCodexMac.Stream(environment: environment["CMUX_MOBILE_STRESS_STREAM"])
+        _ = NotificationCenter.default.addObserver(forName: StressCodexMac.streamNotification, object: nil, queue: .main) { note in
+            let on = note.userInfo?["on"] as? Bool ?? false
+            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? .continuous : .off) }
+        }
+        mac = StressCodexMac.recorded(speed: speed, history: history, stream: stream) { tabID, activity in
             await MainActor.run {
                 switch activity {
                 case .opened: fleet.chatDriven.insert(tabID)

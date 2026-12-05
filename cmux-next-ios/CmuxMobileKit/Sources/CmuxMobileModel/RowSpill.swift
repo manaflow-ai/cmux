@@ -92,6 +92,52 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
         }
     }
 
+    // MARK: The other end
+    //
+    // A list that holds a window in the middle of its rows keeps the rows after the window in a
+    // spill too, and takes them back oldest first: from the bottom of the stack.
+
+    /// Keeps `rows` (newest first, all older than every row held) at the bottom.
+    public func pushBottom(_ rows: [Row]) {
+        guard !rows.isEmpty else { return }
+        queue.async { writeBottom(rows) }
+    }
+
+    /// Takes the oldest page off disk (newest first), or nothing when the spill is empty.
+    public func popBottom() async -> [Row] {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: readBottom()) }
+        }
+    }
+
+    /// Moves every row of `other`, all newer than this spill's, on top of it, a page at a time
+    /// (never more than a page in memory). Its cost is `other`'s size. Runs after every push and
+    /// pop already queued on both; `other` is empty and deleted after.
+    public func absorbAbove(_ other: RowSpill) {
+        queue.async {
+            other.queue.sync {
+                while !other.tail.rows.isEmpty || !other.pages().isEmpty {
+                    let page = other.readBottom()
+                    if !page.isEmpty { write(page) }
+                }
+                try? FileManager.default.removeItem(at: other.directory)
+            }
+        }
+    }
+
+    /// Moves every row of `other`, all older than this spill's, under it, a page at a time.
+    public func absorbBelow(_ other: RowSpill) {
+        queue.async {
+            other.queue.sync {
+                while !other.tail.rows.isEmpty || !other.pages().isEmpty {
+                    let page = other.read()
+                    if !page.isEmpty { writeBottom(page) }
+                }
+                try? FileManager.default.removeItem(at: other.directory)
+            }
+        }
+    }
+
     /// Reads up to `count` rows below the newest `skipping`, newest first, and leaves them on disk
     /// (a filtered list looks further back for matches without taking the rows off the stack).
     public func peek(skipping: Int, count: Int) async -> [Row] {
@@ -160,7 +206,7 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
         guard whole > 0 else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var existing = pages()
-        var next = (existing.last.map(sequence) ?? 0) + 1
+        var next = (existing.last.map(sequence) ?? Self.firstSequence) + 1
         // The oldest rows fill the lower pages.
         var end = pending.count
         while end > pending.count - whole {
@@ -175,6 +221,37 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
         if existing.count > maxPages {
             for url in existing.prefix(existing.count - maxPages) { try? FileManager.default.removeItem(at: url) }
         }
+    }
+
+    /// Where page numbers start: pages put under the stack count down from it.
+    private static var firstSequence: Int { 500_000_000_000 }
+
+    /// `rows` (newest first) are older than every row held: they go under the lowest page, in
+    /// pages of their own (the last may be short; nothing here assumes a whole page).
+    private func writeBottom(_ rows: [Row]) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var next = (pages().first.map(sequence) ?? Self.firstSequence + 1) - 1
+        var start = 0
+        // The newest of them sit nearest the pages above.
+        while start < rows.count, next > 0 {
+            let end = min(rows.count, start + pageSize)
+            store(Array(rows[start..<end]), at: pageURL(next))
+            next -= 1
+            start = end
+        }
+    }
+
+    private func readBottom() -> [Row] {
+        if let bottom = pages().first {
+            let rows = load(bottom) ?? []
+            try? FileManager.default.removeItem(at: bottom)
+            return rows
+        }
+        // No page: the oldest of the rows waiting in memory.
+        let count = min(pageSize, tail.rows.count)
+        let rows = Array(tail.rows.suffix(count))
+        tail.rows.removeLast(count)
+        return rows
     }
 
     private func peekRows(skipping: Int, count: Int) -> [Row] {

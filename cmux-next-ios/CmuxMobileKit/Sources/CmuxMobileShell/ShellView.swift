@@ -237,6 +237,8 @@ struct ShellView: View {
             StressCodexLink.install()
             // `CMUX_MOBILE_STRESS_MOCK=N`: N workspaces of Codex chats, kept busy (Settings > Developer > Stress).
             StressMockFleet.shared.seedFromEnvironment(into: shell.store)
+            // `CMUX_MOBILE_CHAT_BENCH=1`: the first stress chat opens by itself (the chat scroll bench runs in it).
+            ChatBenchLaunch.openIfRequested(shell)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
