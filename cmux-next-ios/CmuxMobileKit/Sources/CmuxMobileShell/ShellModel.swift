@@ -93,6 +93,8 @@ final class ShellModel {
     }
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
+    /// The moves code makes (links, notifications, the launch restore), one step at a time (`navigate`).
+    @ObservationIgnored let navigator = ShellNavigator()
 
     var toast: CmuxMobileToast?
     var editingTeam: Team? { didSet { updateTerminalsCovered() } }
@@ -405,12 +407,10 @@ final class ShellModel {
     }
 
     /// Shows `workspace` in place of the one on screen (the Chats list's Open in New Workspace).
-    /// The destination keeps its screen state at the same place in the path, so the path is
-    /// emptied first and the workspace pushed on the next turn, as `openTerminal` does.
+    /// The destination keeps its screen state at the same place in the path, so the page on screen
+    /// goes first and the workspace is pushed once that pop has ended (`route(toWorkspace:)`).
     func show(workspace: Workspace) {
-        tab = .workspaces
-        workspacesPath = []
-        Task { @MainActor [weak self] in self?.workspacesPath = [workspace] }
+        route(toWorkspace: workspace)
     }
 
     /// New Agent Chat from Shortcuts, Siri or Spotlight (``AgentChatLauncher``): as the
@@ -460,14 +460,8 @@ final class ShellModel {
         }
         store.requestOpen(tabID: item.tabID, in: workspace.id)
         store.markSeen(workspace.id)
-        tab = .workspaces
-        if workspacesPath.last?.id == workspace.id {
-            // Its page is already up, on the tab it had: build it again on this tab.
-            workspacesPath = []
-            Task { @MainActor [weak self] in self?.workspacesPath = [workspace] }
-        } else {
-            workspacesPath = [workspace]
-        }
+        // A page already up (this one on the tab it had, or another) goes first, then this one.
+        route(toWorkspace: workspace)
         if let live, store.teams.flatMap(\.macs).contains(where: { $0.id == workspace.macID && $0.isOnline }) {
             live.select(macID: workspace.macID)
         }
@@ -767,8 +761,7 @@ final class ShellModel {
             // The saved tab, never the Needs-you jump to a waiting agent
             // (that is for a user's tap, `WorkspacesList.openWorkspace`).
             if let tabID { store.requestOpen(tabID: tabID, in: workspaceID) }
-            tab = .workspaces
-            workspacesPath = [workspace]
+            route(toWorkspace: workspace)
             // Its tabs come from its Mac: link it, as a tap on the row does.
             if let live, store.teams.flatMap(\.macs).contains(where: { $0.id == workspace.macID && $0.isOnline }) {
                 live.select(macID: workspace.macID)
@@ -974,13 +967,11 @@ final class ShellModel {
     /// opens, ``ChiefSession/carryComposerText(_:focused:)``) with the keyboard up.
     private func openChiefComposer(with text: String) {
         ChiefSources.shared.mac.carryComposerText(text, focused: true)
-        tab = .home
-        homePath = NavigationPath(chiefConversation: nil)
+        navigate([.tab(.home), .home(NavigationPath(chiefConversation: nil))])
     }
 
     func openChiefCallSettings() {
-        tab = .settings
-        settingsPath = [.chiefCalls]
+        navigate([.tab(.settings), .settings([.chiefCalls])])
     }
 
     func invite(to team: Team) {
