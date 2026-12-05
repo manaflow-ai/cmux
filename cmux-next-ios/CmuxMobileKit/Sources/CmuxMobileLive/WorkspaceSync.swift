@@ -189,16 +189,15 @@ public final class WorkspaceSync {
     /// A whole tree waits for its interval (`flushPublication`); when the last one went out; and
     /// how many waited (tests, the bench).
     @ObservationIgnored private var topologyHeld = false
+    /// True while `onRows` hands on rows of a tree whose order the store does not hold yet (the
+    /// whole tree waits, or the line is going): the rows keep the places the store has for them
+    /// (`AppStore.updateWorkspaces(macID:rows:keepingPlaces:)`).
+    @ObservationIgnored public private(set) var rowsAheadOfTree = false
     @ObservationIgnored private var lastTopologyAt: TimeInterval = -.infinity
     @ObservationIgnored private(set) var heldTopologies = 0
     /// The clock and the timer a held tree waits by (tests hold both).
     @ObservationIgnored var clock: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    @ObservationIgnored var after: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { seconds, work in
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(seconds))
-            work()
-        }
-    }
+    @ObservationIgnored var after: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = HeldTreeTimer.schedule
     /// Runs as the daemon line goes (`stopUpdates`): the session hands over what it gathered for
     /// its own next frame (the chats' asks, `MacSession`), for the line to hand on.
     @ObservationIgnored var onLineGoing: (@MainActor () -> Void)?
@@ -555,7 +554,9 @@ public final class WorkspaceSync {
             tree = pending.tree
             if let onRows {
                 publications += 1
+                rowsAheadOfTree = pending.topology || topologyHeld
                 onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
+                rowsAheadOfTree = false
             }
         }
         // The line is gone: its frames, and anything that names it, no longer own the rows.
@@ -814,7 +815,9 @@ public final class WorkspaceSync {
         let wait = lastTopologyAt + Self.topologyInterval(rows: pending.tree.workspaces.count) - clock()
         if wait > 0, let onRows {
             if !pending.changedWorkspaceIDs.isEmpty || pending.agentChanged {
+                rowsAheadOfTree = true
                 onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
+                rowsAheadOfTree = false
             }
             guard !topologyHeld else { return }
             topologyHeld = true
@@ -1130,5 +1133,39 @@ public final class WorkspaceSync {
             throw DaemonReplyError(message: object["error"] as? String ?? "request failed", code: object["error_code"] as? String)
         }
         return object
+    }
+}
+
+/// The wait of a long list's held tree (`WorkspaceSync.flushPublication`).
+///
+/// The timer runs in the run loop's default mode: it does not fire while a finger scrolls a list
+/// (the tracking mode), so the pass over every row a whole tree costs waits for the scroll to
+/// rest, as UIKit's own timers do. A second timer, in every mode, bounds the wait: a list
+/// scrolled without a rest still gets the Mac's new, closed and moved workspaces within
+/// `scrollingFactor` waits.
+@MainActor
+enum HeldTreeTimer {
+    static let scrollingFactor = 4.0
+
+    @MainActor private final class Once {
+        var work: (@MainActor () -> Void)?
+        var timers: [Timer] = []
+        func run() {
+            guard let work else { return }
+            self.work = nil
+            for timer in timers { timer.invalidate() }
+            timers = []
+            work()
+        }
+    }
+
+    static func schedule(_ seconds: TimeInterval, _ work: @escaping @MainActor () -> Void) {
+        let once = Once()
+        once.work = work
+        let atRest = Timer(timeInterval: seconds, repeats: false) { _ in MainActor.assumeIsolated { once.run() } }
+        let bound = Timer(timeInterval: seconds * scrollingFactor, repeats: false) { _ in MainActor.assumeIsolated { once.run() } }
+        once.timers = [atRest, bound]
+        RunLoop.main.add(atRest, forMode: .default)
+        RunLoop.main.add(bound, forMode: .common)
     }
 }

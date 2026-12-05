@@ -20,6 +20,9 @@ public final class ListApplyProbe {
     /// A list reached the end of the rows it holds while more are left out after them (or the
     /// start, with rows before them): the scroll stopped at a page that had not come yet.
     public var onPageWall: (@MainActor (_ list: String, _ detail: String) -> Void)?
+    /// A tap on the status bar brought a list's first page back and the list went to its top:
+    /// scrolling there (`animated`), or at once.
+    public var onTopJump: (@MainActor (_ list: String, _ animated: Bool) -> Void)?
     /// The places of the workspaces each list's pages show now (nil: every row it has).
     public var pageWindow: [String: Range<Int>?] = [:]
 

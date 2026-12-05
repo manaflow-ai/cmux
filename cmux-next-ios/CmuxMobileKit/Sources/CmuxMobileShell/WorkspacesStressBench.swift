@@ -400,6 +400,10 @@ final class PerfAutoScroller: NSObject {
     private var travelUntil: CFTimeInterval = 0
     private var leg = 0
     private var legEnds: CFTimeInterval = 0
+    private var round = 0
+    /// Every this many rounds of the hard scroll, the list is sent to its top as a tap on the
+    /// status bar sends it (from wherever the rounds have taken it, pages down).
+    static let topEvery = 3
     /// Since when the hard scroll has stood at an end of the rows (nothing more came: the list's own end).
     private var stoodSince: CFTimeInterval?
 
@@ -473,7 +477,22 @@ final class PerfAutoScroller: NSObject {
         guard now >= legEnds else { return }
         leg = (leg + 1) % Self.hardLegs.count
         parkedUntil = now + current.rest
+        if leg == 0 {
+            round += 1
+            if round % Self.topEvery == 0 {
+                toTop(list)
+                direction = 1
+                parkedUntil = now + 3
+            }
+        }
         legEnds = parkedUntil + Self.hardLegs[leg].seconds
+    }
+
+    /// As a tap on the status bar: UIKit asks the list's delegate, and scrolls to the top itself
+    /// unless the list says it goes there its own way (a window of pages further down).
+    private func toTop(_ list: UIScrollView) {
+        guard list.delegate?.scrollViewShouldScrollToTop?(list) ?? true else { return }
+        list.setContentOffset(CGPoint(x: list.contentOffset.x, y: -list.adjustedContentInset.top), animated: true)
     }
 }
 #endif

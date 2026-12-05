@@ -769,6 +769,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         let lead = UIAccessibility.isReduceMotionEnabled ? 0 : min(max(0, range), collectionView.bounds.height * Self.topLead)
         collectionView.contentOffset.y = top + lead
         topJumpCount += 1
+        #if DEBUG
+        ListApplyProbe.shared.onTopJump?("workspaces", lead > 0)
+        #endif
         guard lead > 0 else { return }
         collectionView.layoutIfNeeded()
         animatedTopJumpCount += 1

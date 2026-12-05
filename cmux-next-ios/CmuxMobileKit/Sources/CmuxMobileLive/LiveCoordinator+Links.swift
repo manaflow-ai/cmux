@@ -129,7 +129,7 @@ extension LiveCoordinator {
             guard let self, let session, self.sessions[session.macID] === session else { return }
             session.tree = tree
             let rows = tree.workspaces.filter { ids.contains($0.id) }
-            self.store.updateWorkspaces(macID: session.macID, rows: rows)
+            self.store.updateWorkspaces(macID: session.macID, rows: rows, keepingPlaces: session.workspaces.rowsAheadOfTree)
             // A tab closed inside a workspace: its Feed rows go. Only the changed rows' tabs are
             // read (a busy Mac changes rows many times a second; the whole tree's tabs were built
             // and compared each time). A changed row that is not among the listed ones (a home

@@ -294,15 +294,30 @@ public final class AppStore {
     /// count moved by the changed rows alone. A busy Mac publishes once a display frame
     /// (`WorkspaceSync`), and each row written on its own copied, compared and recounted the
     /// whole list per row.
-    public func updateWorkspaces(macID: String, rows: [Workspace]) {
+    ///
+    /// `keepingPlaces`: the rows come from a tree whose order the store does not hold yet (a long
+    /// list's whole tree waits its turn, `WorkspaceSync.flushPublication`). Each keeps the place
+    /// the store has for it (its position in the Mac's order, its pin, its group) and takes the
+    /// rest: a row's position there is its index among every row, so one workspace added at the
+    /// top renumbers them all, and a row written with its new number among rows still at their
+    /// old ones read as a move.
+    public func updateWorkspaces(macID: String, rows: [Workspace], keepingPlaces: Bool = false) {
         guard !rows.isEmpty else { return }
         var rows = rows
         groupEdits.apply(to: &rows, now: now())
         groupFolds.apply(to: &rows)
         var changes: [(index: Int, row: Workspace)] = []
-        for row in rows {
-            guard !pendingWorkspaceIDs.contains(row.id), let index = index(ofWorkspace: row.id, macID: macID),
-                  workspaceStorage[index] != row else { continue }
+        for var row in rows {
+            guard !pendingWorkspaceIDs.contains(row.id), let index = index(ofWorkspace: row.id, macID: macID) else { continue }
+            if keepingPlaces {
+                let held = workspaceStorage[index]
+                row.isPinned = held.isPinned
+                row.pinIndex = held.pinIndex
+                row.pinItemID = held.pinItemID
+                row.sidebarIndex = held.sidebarIndex
+                row.group = held.group
+            }
+            guard workspaceStorage[index] != row else { continue }
             changes.append((index, row))
         }
         guard !changes.isEmpty else { return }

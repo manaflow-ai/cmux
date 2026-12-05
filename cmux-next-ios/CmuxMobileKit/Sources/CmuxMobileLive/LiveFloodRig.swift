@@ -137,7 +137,8 @@ public final class LiveFloodRig {
             guard let self else { return }
             rowPublications += 1
             let revision = self.store.workspacesRevision
-            self.store.updateWorkspaces(macID: self.macID, rows: tree.workspaces.filter { ids.contains($0.id) })
+            self.store.updateWorkspaces(macID: self.macID, rows: tree.workspaces.filter { ids.contains($0.id) },
+                                        keepingPlaces: self.sync.rowsAheadOfTree)
             if self.list == "workspaces", self.store.workspacesRevision != revision { self.noteWrite() }
             if agentChanged {
                 terminalFeed.treeChanged(tree, macID: self.macID, connection: self.sync.connectionSerial, changedWorkspaceIDs: ids)

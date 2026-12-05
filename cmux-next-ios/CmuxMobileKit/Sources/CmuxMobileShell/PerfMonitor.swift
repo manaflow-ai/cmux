@@ -129,6 +129,12 @@ final class PerfMonitor: NSObject {
             event("wall", detail: "the scroll reached the " + detail.replacingOccurrences(of: "|", with: " of the rows held before the page beyond came: "))
         }
 
+        ListApplyProbe.shared.onTopJump = { [weak self] list, animated in
+            guard list == "workspaces" else { return }
+            self?.event("top", detail: animated ? "status bar tap from another page: the first page came back and the list scrolled to its top"
+                : "status bar tap from another page: the first page came back at its top, with no scroll (Reduce Motion, or a list shorter than its screen)")
+        }
+
         // What the main thread was running each time it was held (`PerfStallSampler`).
         PerfStallSampler.shared.start { [weak self] ms, stack in self?.event("stack", value: ms, detail: stack) }
 
@@ -162,6 +168,7 @@ final class PerfMonitor: NSObject {
         ListApplyProbe.shared.onPage = nil
         ListApplyProbe.shared.onPageShift = nil
         ListApplyProbe.shared.onPageWall = nil
+        ListApplyProbe.shared.onTopJump = nil
         lastMemMB = nil
         watch?.stop()
         watch = nil

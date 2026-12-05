@@ -69,6 +69,14 @@ final class WorkspacesStressUITests: XCTestCase {
     @MainActor func testBenchWorst() {
         bench("worst", agents: 500, rows: 10_000, titleHz: 3, addSeconds: 0.5, closeSeconds: 1, moveSeconds: 1, burst: 300)
     }
+    /// The same with live structure on (rows slide to their new places under a moving list), as
+    /// his phone runs it.
+    @MainActor func testBenchAzizLive() {
+        bench("aziz-live", agents: 40, rows: 545, titleHz: 2, addSeconds: 1, closeSeconds: 3, moveSeconds: 4, burst: 0, live: true)
+    }
+    @MainActor func testBenchWorstLive() {
+        bench("worst-live", agents: 500, rows: 10_000, titleHz: 3, addSeconds: 0.5, closeSeconds: 1, moveSeconds: 1, burst: 300, live: true)
+    }
 
     enum Speed: String {
         case slow, medium, fast
@@ -277,9 +285,9 @@ final class WorkspacesStressUITests: XCTestCase {
     /// list a page off for the rest of a coast, pushed to its last rows, and a cut to the top.
     @MainActor
     private func bench(_ load: String, agents: Int, rows: Int, titleHz: Int, addSeconds: Double, closeSeconds: Double,
-                       moveSeconds: Double, burst: Int) {
+                       moveSeconds: Double, burst: Int, live: Bool = false) {
         let (app, list, watch) = launch(agents: agents, rows: rows, titleHz: titleHz, addSeconds: addSeconds,
-                                        closeSeconds: closeSeconds, moveSeconds: moveSeconds, burst: burst)
+                                        closeSeconds: closeSeconds, moveSeconds: moveSeconds, burst: burst, live: live)
         defer { app.terminate() }
         let name = "WSBENCH-\(load)"
         Thread.sleep(forTimeInterval: 4)
@@ -316,6 +324,10 @@ final class WorkspacesStressUITests: XCTestCase {
             edgeShot(app, "\(name)-\(what)")
         }
         phase("down", Array(repeating: down, count: 5))
+        // Slowly back up across the starts of the pages just passed: where his recording of
+        // 2026-12-04 went blank and came to rest at the list's last rows.
+        let crawl = AzizFlings.Burst(deeper: false, every: 0.45, speeds: [500, 700, 900, 700, 500, 900], pause: 0.6)
+        phase("crawl-up", Array(repeating: crawl, count: 6))
         phase("up", Array(repeating: up, count: 4))
         phase("session", AzizFlings.session)
         phase("down-again", Array(repeating: down, count: 3))
@@ -333,6 +345,7 @@ final class WorkspacesStressUITests: XCTestCase {
         let line = "{\"case\":\"bench-\(load)\",\"samples\":\(reading.samples),\"shifted\":\(reading.shifted),\"maxShift\":\(reading.maxShift),"
             + "\"pages\":\(count("pages")),\"pageShifts\":\(count("pageShifts")),\"pageShiftMax\":\(count("pageShiftMax")),"
             + "\"pageLost\":\(count("pageLost")),\"topJumps\":\(jumps),\"topAnimated\":\(count("topAnimated")),"
+            + "\"pageAsks\":\(count("pageAsks")),\"pageRecovers\":\(count("pageRecovers")),\"pageWalls\":\(count("pageWalls")),"
             + "\"phases\":\"\(phases.joined(separator: " "))\",\"raw\":\"\(reading.raw)\",\"list\":\"\(listCounts)\"}"
         edgeNote(line, name)
         print("WORKSPACES \(name) \(line)")
@@ -341,6 +354,7 @@ final class WorkspacesStressUITests: XCTestCase {
         XCTAssertEqual(count("pageLost"), 0, "\(name): a change of pages left the list showing other rows (\(listCounts))")
         XCTAssertEqual(count("pageShifts"), 0,
                        "\(name): a change of pages moved the rows on screen, up to \(count("pageShiftMax")) pt (\(listCounts))")
+        XCTAssertEqual(count("pageRecovers"), 0, "\(name): the list was found past its last row with none on screen (\(listCounts))")
         XCTAssertGreaterThan(jumps, 0, "\(name): the tap on the status bar did not bring the first page back (\(listCounts))")
         XCTAssertEqual(count("topAnimated"), count("topJumps"), "\(name): a tap on the status bar cut to the top (\(listCounts))")
     }

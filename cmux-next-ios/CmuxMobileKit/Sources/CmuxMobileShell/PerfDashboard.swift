@@ -119,7 +119,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <h2>Bench runs</h2>
 <div class="scroll" id="runs"></div>
 
-<h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, what the main thread was running when held over 60 ms (stack, innermost first), layout shifts, the list's pages (wall: the scroll reached the end of the rows held before the next page came), memory jumps and warnings, bench starts and stops; newest first</span></h2>
+<h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, what the main thread was running when held over 60 ms (stack, innermost first), layout shifts, the list's pages (wall: the scroll reached the end of the rows held before the next page came; top: a status bar tap from another page), memory jumps and warnings, bench starts and stops; newest first</span></h2>
 <div class="scroll" id="events"></div>
 </main>
 
