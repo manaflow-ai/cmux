@@ -173,12 +173,53 @@ impl Stopped {
 /// Run until the process is stopped, reconnecting with backoff. Returns only when
 /// retrying cannot help ([`Stopped`]).
 pub async fn run(config: HostConfig) -> Result<Stopped> {
-    run_with_changes(config, crate::netwatch::changes()).await
+    run_with_changes(config, crate::netwatch::changes(), control::going_offline_requests()).await
+}
+
+/// How long hostd waits for the service to keep a `going_offline` before it answers the app
+/// anyway: under the app's own wait (a quit has a deadline), and far over a healthy round trip.
+pub const OFFLINE_WAIT: Duration = Duration::from_millis(250);
+
+/// Says each `going_offline` the app sends on the signaling socket that is open then, and answers
+/// the app `went_offline` (PROTOCOL.md "Why a Mac is offline"). With no socket open there is
+/// nothing to say it on: answered at once, not kept.
+async fn say_offline(
+    signaling: tokio::sync::watch::Receiver<Option<SignalingClient>>,
+    mut requests: tokio::sync::broadcast::Receiver<control::OfflineReason>,
+) {
+    loop {
+        let reason = match requests.recv().await {
+            Ok(reason) => reason,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+        };
+        let current = signaling.borrow().clone();
+        let noted = said_offline(current, reason).await;
+        control::emit(&Event::WentOffline { reason, noted });
+    }
+}
+
+/// Says `reason` on `signaling` and waits up to [`OFFLINE_WAIT`] for the service to keep it.
+async fn said_offline(signaling: Option<SignalingClient>, reason: control::OfflineReason) -> bool {
+    let Some(signaling) = signaling else {
+        tracing::info!(reason = reason.as_str(), "going offline with no signaling socket; nothing to tell");
+        return false;
+    };
+    let started = std::time::Instant::now();
+    let note = signaling.going_offline(reason.as_str(), OFFLINE_WAIT).await;
+    tracing::info!(
+        reason = reason.as_str(),
+        ?note,
+        waited_ms = started.elapsed().as_millis() as u64,
+        "said going offline"
+    );
+    matches!(note, cmux_mobile_link::signaling::OfflineNote::Noted(_))
 }
 
 async fn run_with_changes(
     config: HostConfig,
     mut changes: tokio::sync::watch::Receiver<u64>,
+    offline: tokio::sync::broadcast::Receiver<control::OfflineReason>,
 ) -> Result<Stopped> {
     let tokens = Arc::new(Tokens::new(config.tokens.clone()));
     let mut services = config.services.clone();
@@ -220,6 +261,8 @@ async fn run_with_changes(
     // This Mac reaching the person's other machines through the same warm
     // socket (`link_socket.rs`); only with the app, which holds the identity key.
     let (signaling_now, signaling_watch) = tokio::sync::watch::channel(None::<SignalingClient>);
+    // The app's word before it lets hostd go, said on the socket open then.
+    let _offline = AbortTask(tokio::spawn(say_offline(signaling_watch.clone(), offline)));
     let _machine_link = services.pairing.as_ref().map(|pairing| {
         let dialer = Arc::new(crate::link_socket::Dialer {
             device_id: config.device_id.clone(),

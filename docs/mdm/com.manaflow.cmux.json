@@ -8307,7 +8307,7 @@
     },
     "tabs.verticalTabs" : {
       "default" : false,
-      "description" : "Tabs in a list beside the panes. A tab bar's menu changes one workspace.",
+      "description" : "Tabs in a list beside the panes, in every workspace.",
       "title" : "Use Vertical Tabs for All Workspaces",
       "type" : "boolean"
     },

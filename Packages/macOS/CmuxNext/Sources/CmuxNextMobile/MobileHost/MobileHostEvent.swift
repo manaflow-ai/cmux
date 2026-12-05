@@ -54,6 +54,10 @@ public enum MobileHostEvent: Sendable, Equatable {
     /// The service answered `not_owner` for this Mac's device id (another account registered it);
     /// hostd exits (status 79) so the app can start it again with a new id for this account.
     case deviceIDTaken
+    /// hostd said why this Mac goes offline on its signaling socket (the app's `going_offline`);
+    /// `noted`: the service kept it. False: no socket open, an older service, or no answer within
+    /// hostd's wait (`host.rs` `OFFLINE_WAIT`).
+    case wentOffline(reason: MobileHostOfflineReason, noted: Bool)
 
     /// Parses one stdout line; nil for anything that is not a known event.
     public init?(line: some StringProtocol) {
@@ -129,6 +133,9 @@ public enum MobileHostEvent: Sendable, Equatable {
         case "standby_state":
             guard let state = wire.state.flatMap(MobileHostStandby.State.init(rawValue:)) else { return nil }
             self = .standbyState(MobileHostStandby(state: state, reason: wire.reason, lastWake: wire.lastWake))
+        case "went_offline":
+            guard let reason = wire.reason.flatMap(MobileHostOfflineReason.init(rawValue:)) else { return nil }
+            self = .wentOffline(reason: reason, noted: wire.noted ?? false)
         default:
             return nil
         }
@@ -164,5 +171,20 @@ public enum MobileHostEvent: Sendable, Equatable {
         var url: String?
         var state: String?
         var lastWake: MobileHostStandby.Wake?
+        var noted: Bool?
     }
+}
+
+/// Why the app lets hostd go: hostd says it on its signaling socket, so phones say why this Mac is
+/// offline instead of only that it is (cmux-next-ios/PROTOCOL.md "Why a Mac is offline"; `control.rs`
+/// `going_offline`). The same four words as the service's `OFFLINE_REASONS`.
+public enum MobileHostOfflineReason: String, Sendable, CaseIterable {
+    /// cmux quits.
+    case quit
+    /// The Mac goes to sleep; its signaling socket stays half open while it sleeps.
+    case sleep
+    /// The person turned Settings > Mobile > Allow iPhone Connections off.
+    case connectionsOff = "connections_off"
+    /// The person signed out of cmux on this Mac (or another account signed in).
+    case signedOut = "signed_out"
 }
