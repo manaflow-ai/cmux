@@ -7,9 +7,12 @@ import {
   cloudV2PendingChip,
   CLOUD_V2_HARNESS,
   cloudV2BrowserOpen,
+  cloudV2TerminalOpen,
   cloudV2Meta,
   cloudV2Model,
   cloudV2On,
+  cloudV2RefusalAnswer,
+  cloudV2RepositoryWords,
   cloudV2Start,
   cloudV2StartMode,
   type CloudV2Browser,
@@ -292,4 +295,47 @@ test("a v2 chat's machine reads as a machine record: its size by name and number
   expect(
     cloudV2Machine({ harness: "cloud-v2", cloudV2: { size: { id: "4xl", vcpu: 64 } } }, t as never, "Cloud"),
   ).toEqual({ id: "", name: "4xl", stage: "", size: { cpu: 64 } });
+});
+
+test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named, cleared, and the shell itself", () => {
+  const summary = {
+    harness: "cloud-v2",
+    cloudV2: { machineId: "m_9b6049a826fee2fce0e3", terminal: "'/Users/me/.cmux/cloud-v2/term' --thread th_1" },
+  };
+  expect(cloudV2TerminalOpen(summary, "Cloud")).toEqual({
+    kind: "terminal",
+    text: "clear; exec '/Users/me/.cmux/cloud-v2/term' --thread th_1",
+    run: true,
+    machine: { id: "m_9b6049a826fee2fce0e3", name: "Cloud" },
+  });
+  // No machine id yet: the mark still names a machine, so the tab is never a plain terminal of this Mac.
+  expect(
+    cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: { terminal: "term --thread th_1" } }, "Cloud")?.machine,
+  ).toEqual({
+    id: "cloud",
+    name: "Cloud",
+  });
+  // No shell to open yet, or not a v2 chat: nothing.
+  expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBeUndefined();
+  expect(cloudV2TerminalOpen({ harness: "claude", cloudV2: { terminal: "term" } }, "Cloud")).toBeUndefined();
+});
+
+test("a clone failure names the GitHub repository, never the machine's loopback proxy remote", () => {
+  // v15: "repository 'http://127.0.0.1:47380/acme/does-not-exist-15/' not found" on the start card.
+  expect(cloudV2RepositoryWords("fatal: repository 'http://127.0.0.1:47380/acme/does-not-exist-15/' not found")).toBe(
+    "fatal: repository 'github.com/acme/does-not-exist-15' not found",
+  );
+  expect(cloudV2RepositoryWords("could not clone http://127.0.0.1:47380/acme/app.git: exit 128")).toBe(
+    "could not clone github.com/acme/app: exit 128",
+  );
+  expect(cloudV2RepositoryWords("no route to https://github.com/acme/app")).toBe(
+    "no route to https://github.com/acme/app",
+  );
+  expect(
+    cloudV2RefusalAnswer({
+      code: "cloud_start_failed",
+      message: "clone of http://127.0.0.1:47380/acme/app failed",
+      details: { reason: "repo_clone_failed" },
+    }),
+  ).toMatchObject({ message: "clone of github.com/acme/app failed" });
 });

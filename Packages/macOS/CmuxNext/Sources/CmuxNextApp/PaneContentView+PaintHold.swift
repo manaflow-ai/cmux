@@ -51,7 +51,7 @@ extension PaneContentView {
             holdKeepsStrip = false
             refreshContentFrame()
             refreshNativeToolOwner()
-            guard keptStrip else { return }
+            guard keptStrip || OmnibarPlacement.current != .separate else { return } // a field in the tab row stayed the kept view's until now (`OmnibarPlacement`): the incoming view's takes it
             needsLayout = true
             layoutSubtreeIfNeeded()
         })

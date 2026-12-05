@@ -576,7 +576,7 @@ test("the pane builds its Cloud start from grantedCloudStart and uses the existi
   const source = readFileSync(join(import.meta.dir, "App.tsx"), "utf8");
   expect(source).toMatch(/const \[cloudFolderGrant\] = useState\(\(\) => cloudFolderGrants\(\)\);/);
   expect(source).toMatch(
-    /const \[startCloud\] = useState\(\(\) =>\s*grantedCloudStart\(\s*pickedChatCloudCall\(reservedCloudCall\(callNative, cloudReservation\), \(ms\) => harnessSwitch\.pickSession\(ms\)\),\s*cloudFolderGrant,?\s*\),?\s*\);/,
+    /const \[startCloud\] = useState\(\(\) =>\s*grantedCloudStart\(\s*readyGatedCloudCall\(\s*pickedChatCloudCall\(reservedCloudCall\(callNative, cloudReservation\), \(ms\) => harnessSwitch\.pickSession\(ms\)\),[\s\S]*?\),\s*cloudFolderGrant,?\s*\),?\s*\);/,
   );
   // The New Tab page's pick is drawn in the pane body (pane/PaneBody.tsx).
   const body = readFileSync(join(import.meta.dir, "pane", "PaneBody.tsx"), "utf8");

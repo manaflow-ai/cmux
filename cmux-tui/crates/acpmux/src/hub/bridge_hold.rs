@@ -1,6 +1,6 @@
 //! A bridged desktop chat (`bridge.rs`) whose app's turn failed on the account's rate limit
 //! holds what is sent to it until the limit resets, then gives the app one message (Leo,
-//! 2026-11-19: "I hope we aren't getting the fucking 429s anymore in our fucking app ... the GUI
+//! 2026-11-19: "I hope we aren't getting the 429s anymore in our app ... the GUI
 //! ones kept like getting busted").
 //!
 //! A chat acpmux runs itself holds its turns at a 429 and continues the cut one (`auto_resume.rs`).

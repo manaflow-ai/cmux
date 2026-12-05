@@ -137,6 +137,10 @@ public struct AgentPaneHeaderHooks {
     /// Whether the chat is half of a terminal and chat pair, so its "..." offers Switch to Terminal
     /// (`pane.tabState {terminalSwitch: true}`'s `terminalSwitch`, read as the menu opens). None by default.
     public var switchesToTerminal: @MainActor () -> Bool
+    /// Whether a terminal of this app runs the chat's conversation now (`pane.tabState {terminalSwitch: true}`'s
+    /// `terminalRuns`): the chat that follows it takes over through the app, which ends that terminal's agent
+    /// (webviews direct.ts `takeOver`). None by default.
+    public var runsInTerminal: @MainActor () -> Bool = { false }
 
     public init(run: @escaping @MainActor (String, String?) -> Void,
                 toggle: (@MainActor (String, String?) -> Void)? = nil,
@@ -347,7 +351,7 @@ extension AgentPaneModel {
             state["moves"] = moves.ids
             state["moveReasons"] = moves.reasons
             state["moveTargets"] = header.moveTargets().map(\.reply)
-            if terminalSwitch { state["terminalSwitch"] = header.switchesToTerminal() }
+            if terminalSwitch { (state["terminalSwitch"], state["terminalRuns"]) = (header.switchesToTerminal(), header.runsInTerminal()) }
             return AgentPaneReply.success(state)
         case .sideChat(let fork, let splitRight):
             return await AgentPaneSideChat.open(fork, splitRight: splitRight, in: self)
