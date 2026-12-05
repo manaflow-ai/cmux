@@ -632,6 +632,7 @@ export function paneSnapshotEffect({
       setRegistry(currentRegistry());
     },
   };
+  let onboardingPinned = false;
   window.cmuxAcpmuxBridge = {
     toggleInspector,
     perfCapture: (options) =>
@@ -780,6 +781,7 @@ export function paneSnapshotEffect({
         setContinuing(true);
     },
     receive(given) {
+      if (onboardingPinned) return;
       if (given.protocolVersion !== 1) return;
       const next = chrome.keep(snapshotRef.current ?? firstShown.current, given);
       harnessSwitch.reconcile(next);
@@ -927,6 +929,9 @@ export function paneSnapshotEffect({
   if (pageHost) void startHostEvents(pageHost, paneView).catch(() => undefined);
   window.cmuxAcpmuxDebug = createAcpmuxDebug({
     replaceRows(rows, fields) {
+      if (rows.some((r) => r.id.startsWith("onb-")) || document.documentElement.dataset.onboardingDemo === "true") {
+        onboardingPinned = true;
+      }
       rowsRef.current = rows;
       setSnapshot((current) => ({
         ...current,
@@ -937,10 +942,9 @@ export function paneSnapshotEffect({
         // Live steers name rows the seed replaced: only the fixture's own stand.
         waitingSteers: fields?.waitingSteers,
         newestOwnSteer: fields?.newestOwnSteer,
-        ...(fields &&
-          current.summary && {
-            summary: { ...current.summary, ...fields.summary },
-          }),
+        sinceKey: fields?.sinceKey,
+        sinceLands: fields?.sinceLands,
+        ...(fields && current.summary && { summary: { ...current.summary, ...fields.summary } }),
       }));
     },
     rowCount: () => rowsRef.current.length,
@@ -975,6 +979,9 @@ export function paneSnapshotEffect({
   let drawnReceived: AcpmuxSnapshot | undefined;
   const keptMembers = new KeptMembers();
   const redrawPane = (next: AcpmuxSnapshot, urgent: boolean) => {
+    // Keep this pane's scripted onboarding replay immune to late daemon/auth snapshots
+    // (e.g. fresh Macs with no Claude/Codex subscription or CLI configured).
+    if (onboardingPinned) return;
     drawnReceived = receivedSnapshot.current;
     streamingRow.clear();
     liveSummary.clear();
@@ -1399,8 +1406,9 @@ export function paneSnapshotEffect({
       // Submits made on the New Tab page before acpmux answered go now, in order.
       for (const run of pendingSubmits.current.splice(0)) run();
       if (
-        (host.newSession && !host.sessionId) ||
-        (host.sessionId && snapshotRef.current?.sessionId && host.sessionId !== snapshotRef.current.sessionId)
+        !onboardingPinned &&
+        ((host.newSession && !host.sessionId) ||
+          (host.sessionId && snapshotRef.current?.sessionId && host.sessionId !== snapshotRef.current.sessionId))
       )
         // Chats list and peers stay (New Tab hero projects and Recents draw from them); the client's first frame replaces them.
         setSnapshot((previous) => ({
@@ -3293,7 +3301,7 @@ export function paneSnapshotEffect({
           ...(options ? { options } : {}),
         });
     } catch (error) {
-      if (!cancelled) {
+      if (!cancelled && !onboardingPinned) {
         acpWire.lifecycle("handshake failed", { message: String(error) });
         const refusal = chatOpenRefusal(error);
         // A browser with no device signs in (BrowserSignIn.tsx) instead of reading a refusal.

@@ -61,6 +61,9 @@ public final class IPhoneHostService {
         var accessToken: @Sendable (_ forceRefresh: Bool) async throws -> String
         /// The app's own cmux-tui daemon socket.
         var daemonSocket: @MainActor () async throws -> String
+        /// The daemon before its first connection (a cold launch): the socket hostd starts on at once, and what
+        /// phones hear meanwhile (``IPhoneHostDaemonColdStart``). Read in Observation: it follows the daemon.
+        var daemonColdStart: @MainActor () -> IPhoneHostDaemonColdStart = { IPhoneHostDaemonColdStart() }
         /// The app's acpmux WebSocket, starting acpmux when needed.
         var acpmux: @Sendable () async -> (url: URL, token: String)?
         /// Folders the phone may preview files from (the chat roots).
@@ -201,7 +204,7 @@ public final class IPhoneHostService {
     /// Follows the person's site-data hand-off setting; cancelled when the app stops.
     @ObservationIgnored var followingSiteDataHandoff: Task<Void, Never>?
     /// The user and team hostd runs for now (the toggle on); a name or email change does not restart it.
-    @ObservationIgnored private var running: String?
+    @ObservationIgnored var running: String?
     /// Counts the starts ``reconcile()`` makes: a start lets the Mac sleep only while no newer one has
     /// begun since. The account key alone cannot tell (off and on again, or A to B to A, gives the
     /// same key back), so an older start that finishes late would end the hold a newer one set
@@ -212,6 +215,13 @@ public final class IPhoneHostService {
     /// The last start stopped without serving (blocked socket, build space, Keychain wait): no hold until the next start.
     @ObservationIgnored var hostIdle = false
     @ObservationIgnored var followingAutoApprove: Task<Void, Never>?
+    /// Follows the daemon's cold start for hostd (``followDaemonColdStart()``); cancelled when the app stops.
+    @ObservationIgnored var followingDaemon: Task<Void, Never>?
+    /// The socket hostd started on before the daemon answered (``IPhoneHostDaemonColdStart/socket``), checked
+    /// once it does; nil when hostd started on the connected daemon's own.
+    @ObservationIgnored var hostSocket: String?
+    /// Counts the reads of the daemon's state sent to hostd (``sendDaemonReadiness()``).
+    @ObservationIgnored var daemonReadinessSerial: UInt64 = 0
     /// The next try at this Mac's identity key after the Keychain refused the read, and how many
     /// were refused in a row (``MobileHostMacIdentityStore/loadOrCreate(fileStoreOnRefusal:)``).
     @ObservationIgnored private var identityRetry: Task<Void, Never>?
@@ -242,7 +252,7 @@ public final class IPhoneHostService {
     #else
     static let mayUseFileStoreOnRefusal = false
     #endif
-    @ObservationIgnored private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.iphone")
+    @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.iphone")
 
     /// A host that runs nothing until it is wired and an account with the setting on arrives.
     /// `appearance`: the scope whose theme and wallpaper the phones get (the app's; ask-87d30da8e5).
@@ -587,6 +597,7 @@ public final class IPhoneHostService {
         followingBrowserWorkspaceSource?.cancel()
         followingAppearance?.cancel()
         followingAutoApprove?.cancel()
+        followingDaemon?.cancel()
         approverSync?.stop()
         quietAttention()
         let supervisor = supervisor
@@ -644,7 +655,7 @@ public final class IPhoneHostService {
         }
     }
 
-    private func reconcile() {
+    func reconcile() {
         updateKeepAwake()
         let want = allowed ? account : nil
         let key = want.map { "\($0.userID)\u{0}\($0.teamID)" }
@@ -684,9 +695,13 @@ public final class IPhoneHostService {
                 await supervisor.stop(phase: .removed)
                 return
             }
-            let socket: String
+            var socket: String
+            // A cold launch (T16): the daemon still starts or restores. hostd starts now on the socket the last
+            // launch used, and phones wait in it for the daemon (``IPhoneHostDaemonColdStart``), rather than
+            // this Mac staying offline to them until the daemon answers.
+            let early = dependencies.daemonColdStart().socket
             do {
-                socket = try await dependencies.daemonSocket()
+                if let early { socket = early } else { socket = try await dependencies.daemonSocket() }
                 self?.daemonBackoff.reset()
             } catch let blocked as DaemonSocketBlocked {
                 // The organization turned cmux-tui's endpoint off: that does not pass by itself, so no
@@ -740,7 +755,13 @@ public final class IPhoneHostService {
                 self?.identityBackoff.reset()
                 let name = await dependencies.computerName()
                 let chief = await dependencies.chief?()
+                // What the daemon is now, before hostd's first line: a phone's first channel already waits for it.
+                // Connected meanwhile: hostd starts on the socket the daemon answered on.
+                let cold = dependencies.daemonColdStart()
+                if early != nil, cold.socket == nil, let connected = try? await dependencies.daemonSocket() { socket = connected }
                 guard !Task.isCancelled, self?.running == key else { return }
+                self?.hostSocket = cold.socket
+                await self?.sendDaemonReadiness()
                 let launch = MobileHostLaunch.iPhoneHost(dependencies, executable: executable, account: want, deviceID: deviceID,
                                                          deviceName: name, daemonSocket: socket, chief: chief)
                 await supervisor.start(.init(
