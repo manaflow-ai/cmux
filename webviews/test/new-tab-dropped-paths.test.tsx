@@ -81,7 +81,7 @@ function folder(name: string): File {
 test("a folder and a zip dropped on the New Tab page go with the prompt as links to where they are", async () => {
   const { createRoot } = await import("react-dom/client");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
-  // The inline view places a drop in the field (the default view is the strip since #55723).
+  // The inline view (the default) places a drop in the field.
   const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
   setComposerSettings({ attachmentView: "inline" });
   const asked: unknown[][] = [];
@@ -159,5 +159,5 @@ test("a folder and a zip dropped on the New Tab page go with the prompt as links
     ["link", "/Users/you/src/app/assets"],
     ["link", "/Users/you/Downloads/build.zip"],
   ]);
-  setComposerSettings({ attachmentView: "strip" });
+  setComposerSettings({ attachmentView: "inline" });
 });

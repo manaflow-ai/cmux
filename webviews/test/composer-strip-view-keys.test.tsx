@@ -1,5 +1,5 @@
 // Lucas 2026-11-25: "when writing a prompt in a chat that is working and using an image, the image
-// seems to disappear randomly." Settings' strip view (the default) draws the attachments in the strip
+// seems to disappear randomly." Settings' strip view draws the attachments in the strip
 // alone; each still has its place in the text as a hidden node. The caret sits right after that node
 // once the paste lands, so the next Backspace (a typo fixed) took the picture out of the strip and left
 // the letter it was pressed for. Backspace and Delete now pass over hidden nodes; the inline view,
@@ -81,7 +81,7 @@ beforeAll(() => {
 
 afterEach(async () => {
   const settings = await import("../src/agent-session/acpmux/composerSettings");
-  act(() => settings.setComposerSettings({ attachmentView: "strip" }));
+  act(() => settings.setComposerSettings(settings.DEFAULT_COMPOSER));
   localStorage.clear();
   act(() => root?.unmount());
   root = undefined;
