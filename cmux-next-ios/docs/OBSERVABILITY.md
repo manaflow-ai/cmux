@@ -88,7 +88,7 @@ availability = `up_ms / expected_up_ms`. The excused rules are the incident dete
 Crashes, app hangs, watchdog and out-of-memory terminations, release health. Off: screenshots, view hierarchy, replay,
 UI and network auto-tracing, request breadcrumbs, `sendDefaultPii`, user context, free text. The terminal and chat are
 end-to-end encrypted, so nothing that can capture the screen or the wire is on. Breadcrumbs are the connectivity records
-(`ConnectivityTelemetry` sink, `ConnectivityBreadcrumb`): fixed vocabulary for everyone; the team's carry the detail the
+(`ConnectivityTelemetry` sink, `ConnectivityRecord.breadcrumb`): fixed vocabulary for everyone; the team's carry the detail the
 record has. Scrubbing: `CmuxSentryScrubbing` first (the Mac's scrubber), then `MobileSentryEventGate`, which keeps only an
 allowlist and drops the rest (message, `extra`, user, request, other contexts and tags, free-text exception values, source
 lines and variables, any breadcrumb that is not the app's). Same audience gate and Share switch as the uplink.

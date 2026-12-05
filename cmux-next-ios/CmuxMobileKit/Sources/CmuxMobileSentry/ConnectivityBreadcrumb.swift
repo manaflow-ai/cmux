@@ -2,45 +2,44 @@ public import CmuxConnectivityTelemetry
 public import CmuxSentryReporting
 import Foundation
 
-/// Turns a kept connectivity record into the breadcrumb a crash shows ("the link dropped, then it
-/// crashed"), in fixed vocabulary only.
-///
-/// Everyone's breadcrumb holds the record's `area.name`, its outcome, its codes, numbers and flags
-/// (the record's field keys and codes are re-checked here, so a record that was not built through
-/// ``ConnectivityEvent/Value/safeCode(_:)`` still cannot carry a sentence). The cmux team's records
-/// carry their free-text fields and detail, as the record does (they are scrubbed and cut to
-/// ``MobileSentryEventGate/maxDetailLength``); everyone's never have any.
-public enum ConnectivityBreadcrumb {
+extension ConnectivityRecord {
     /// The most fields one breadcrumb carries.
-    public static let maxFields = 24
+    public static let maxBreadcrumbFields = 24
 
-    /// The breadcrumb for `record`, or nil when its `area.name` is not a fixed word (the record is dropped).
-    public static func make(from record: ConnectivityRecord) -> MobileBreadcrumb? {
-        guard ConnectivityEvent.Value.isSafeKey(record.name) else { return nil }
+    /// The breadcrumb a crash shows for this record ("the link dropped, then it crashed"), in fixed vocabulary
+    /// only, or nil when its name is not a fixed word (the record is dropped).
+    ///
+    /// Everyone's breadcrumb holds the record's `area.name`, its outcome, its codes, numbers and flags
+    /// (the record's field keys and codes are re-checked here, so a record that was not built through
+    /// ``ConnectivityEvent/Value/safeCode(_:)`` still cannot carry a sentence). The cmux team's records
+    /// carry their free-text fields and detail, as the record does (they are scrubbed and cut to
+    /// ``MobileSentryEventGate/maxDetailLength``); everyone's never have any.
+    public var breadcrumb: MobileBreadcrumb? {
+        guard ConnectivityEvent.Value.isSafeKey(name) else { return nil }
         var data: [String: String] = [:]
-        for (key, value) in record.fields.sorted(by: { $0.key < $1.key }) {
-            guard data.count < maxFields, ConnectivityEvent.Value.isSafeKey(key) else { continue }
+        for (key, value) in fields.sorted(by: { $0.key < $1.key }) {
+            guard data.count < Self.maxBreadcrumbFields, ConnectivityEvent.Value.isSafeKey(key) else { continue }
             switch value {
             case .code(let code):
-                data[key] = checkedCode(code)
+                data[key] = Self.checkedCode(code)
             case .number(let number):
-                data[key] = format(number)
+                data[key] = Self.format(number)
             case .flag(let flag):
                 data[key] = flag ? "true" : "false"
             case .text(let text):
-                if record.audience == .team { data[key] = clipped(text) }
+                if audience == .team { data[key] = Self.clipped(text) }
             }
         }
-        if record.audience == .team, let detail = record.detail, !detail.isEmpty {
-            data["detail"] = clipped(detail)
+        if audience == .team, let detail = detail, !detail.isEmpty {
+            data["detail"] = Self.clipped(detail)
         }
-        if record.sampleRate > 1 { data["sample_rate"] = String(record.sampleRate) }
-        if record.droppedBefore > 0 { data["dropped_before"] = String(record.droppedBefore) }
+        if sampleRate > 1 { data["sample_rate"] = String(sampleRate) }
+        if droppedBefore > 0 { data["dropped_before"] = String(droppedBefore) }
         return MobileBreadcrumb(
-            level: record.outcome == .failure ? .error : .info,
-            message: "\(record.area.rawValue).\(record.name) \(record.outcome.rawValue)",
+            level: outcome == .failure ? .error : .info,
+            message: "\(area.rawValue).\(name) \(outcome.rawValue)",
             data: data,
-            timestamp: record.date
+            timestamp: date
         )
     }
 

@@ -15,7 +15,7 @@ import Foundation
 /// A stop closes the SDK for this launch. A crash report an earlier launch left on disk is not deleted by it:
 /// it is sent when Sentry next starts (a person who turns sharing off, then on again, sends it then).
 ///
-/// Breadcrumbs: every record `ConnectivityTelemetry` keeps becomes one (``ConnectivityBreadcrumb``), so a crash
+/// Breadcrumbs: every record `ConnectivityTelemetry` keeps becomes one (``ConnectivityRecord/breadcrumb``), so a crash
 /// shows the last link events.
 @MainActor
 public final class IOSSentry {
@@ -105,7 +105,7 @@ public final class IOSSentry {
         sinkInstalled = true
         // Runs on the recorder's drain task: the runtime is thread-safe and does nothing while stopped.
         connectivity.addSink { [runtime] record in
-            guard runtime.isRunning, let breadcrumb = ConnectivityBreadcrumb.make(from: record) else { return }
+            guard runtime.isRunning, let breadcrumb = record.breadcrumb else { return }
             runtime.addBreadcrumb(breadcrumb)
         }
     }
