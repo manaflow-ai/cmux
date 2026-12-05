@@ -1176,10 +1176,13 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     /// Tabs Restart Shell Here was sent for, in order (tests).
     public private(set) var restartedShells: [String] = []
+    /// Mock mode: the Mac started a tab's shell again (a demo sends its tree with the shell running).
+    public var onRestartShell: (@MainActor (WorkspaceTab, Workspace) -> Void)?
 
     public func restartShell(_ tab: WorkspaceTab, in workspace: Workspace) async throws {
         try await settle()
         restartedShells.append(tab.id)
+        onRestartShell?(tab, workspace)
     }
 
     /// Every edit the mock received, in order (tests).

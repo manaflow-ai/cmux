@@ -1,4 +1,7 @@
 import CmuxConversationUI
+#if DEBUG
+import CmuxMobileAgentChat
+#endif
 import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileLive
@@ -27,6 +30,9 @@ struct CmuxMobileApp: App {
         ClassicLeftovers.cleanUpIfDue()
         // Settings and account saved under the pre-rename (cnx) names move first.
         LegacyStorage.migrate()
+        // Predictive echo became off by default (2026-12-04): a stored "on" from before goes once,
+        // before the settings or a terminal read it.
+        CmuxMobilePreferences.migratePredictiveEchoDefault()
         #if !CMUX_MOBILE_PRODUCTION
         // Messages' own + menu and tapback art (ConversationSystemArt). Every shipping
         // build (Production, TestFlight/cmux INTERNAL, AppStore) carries no
@@ -47,6 +53,9 @@ struct CmuxMobileApp: App {
         // value is stored so a later Settings pick or `cmux-dev://switch` link is not hidden behind it.
         DevSwitches.prepareAtLaunch()
         #endif
+        // No audio messages while voice is hidden (UnfinishedFeature.voice, off in Release): Chief's
+        // composers draw no record button. Read after the switches above, before any composer exists.
+        ConversationAudioRecording.isOffered = UnfinishedFeature.voice.isEnabled()
         // The build's dev tag (Info.plist CmuxMobileDevTag, Debug configuration only): its cloud
         // requests carry `X-Cmux-Build-Space: dev:<slug>` so dev builds never share cloud data. A
         // Debug build (not Demo, which pairs with nightly Macs) without a usable tag refuses every
@@ -91,10 +100,14 @@ struct CmuxMobileApp: App {
                 BrowserPlacementDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
+            } else if AgentChatGalleryRoot.isRequested {
+                AgentChatGalleryRoot(records: { AcpmuxGalleryRecords.events($0) })
             } else if PagedScreensGalleryRoot.isRequested {
                 PagedScreensGalleryRoot()
             } else if PagedListLabRoot.isRequested {
                 PagedListLabRoot()
+            } else if SpinnerLabRoot.isRequested {
+                SpinnerLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
             } else if ShellScreenSharingLink.isRequested {
@@ -108,11 +121,11 @@ struct CmuxMobileApp: App {
             } else if TerminalDemoRoot.isRequested || DeveloperOptions.launchDemo == "terminal" {
                 TerminalDemoRoot()
             } else {
-                RootView(auth: auth, store: .mock())
+                RootView(auth: auth, store: .mock(groupFolds: .standard))
             }
             #else
             // Release and Production: no sample data; live data fills it once signed in.
-            RootView(auth: auth, store: AppStore(teams: [], activeTeamID: "", workspaces: [], feed: []))
+            RootView(auth: auth, store: AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], groupFolds: .standard))
             #endif
             }
             #if DEBUG
