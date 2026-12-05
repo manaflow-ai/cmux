@@ -3,7 +3,7 @@
 /// logic needs no settings dependency. The rules that read it are Rust's (`auto_archive_plan`).
 public nonisolated struct AutoArchivePolicy: Equatable, Sendable {
     /// How idle workspaces leave the way (the setting's `style` values).
-    public nonisolated enum Style: String, CaseIterable, Sendable {
+    public nonisolated enum Style: String, CaseIterable, Codable, Sendable {
         /// A sidebar card lists them; Archive archives, Always Archive switches to ``quiet``, the x waits a day.
         case suggest
         /// They archive on their own; a toast offers Undo.
