@@ -1874,7 +1874,10 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
           IOS_LIVE_PAIR_UP_AGAIN=1 exec bash "$self" pair-up "$@"
         fi
       fi
-      (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") >/dev/null 2>&1 || true
+      # The clear's refusal or failure goes to the log: hidden, a refused mac-dd left the same stale module for
+      # the second build (cmux10s-mac-mini pair 1, 2026-12-05).
+      (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") \
+        >>"$root/logs/mac-build.first.log" 2>&1 || echo "ios-live: clearing $root/mac-dd failed (logs/mac-build.first.log)" >&2
       build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
         die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
