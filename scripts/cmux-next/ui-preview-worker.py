@@ -142,6 +142,7 @@ SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "u
 # it stays needs_build until a playground of its own moves out to a domain package.
 HEAVY_SCENES = {
     "chief-teleport": "cmux-ui-home",  # CmuxNextHomeEngine: ChiefTeleportPlayground
+    "chief-profile": "cmux-ui-home",  # CmuxNextHomeEngine: HomeChiefProfilePlayground
     "agentpane-native": "cmux-ui-agentpane",  # CmuxNextAgentPane: AgentPaneUiScene
     "mac-screen-home": "cmux-ui-screen",  # CmuxNextMacScreen: MacScreenUiScene
     "browser-chrome": "cmux-ui-browser",  # CmuxNextBrowser: BrowserUiScene
@@ -155,7 +156,7 @@ HEAVY_SCENES = {
     "accounts-section": "cmux-ui-accounts",  # CmuxNextAccounts: AccountsUiScene
 }
 HEAVY_HOST_SOURCES = {
-    "UiHomeHost": ("chief-teleport",),
+    "UiHomeHost": ("chief-teleport", "chief-profile"),
     "UiAgentPaneHost": ("agentpane-native",),
     "UiScreenHost": ("mac-screen-home",),
     "UiBrowserHost": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
@@ -172,7 +173,7 @@ SWIFT_SCENES = {
     "CmuxNextDesign": SHELL_SCENES,
     "CmuxNextDesignTokens": SHELL_SCENES,
     "CmuxNextIcons": SHELL_SCENES,
-    "CmuxNextHomeEngine": ("chief-teleport",),
+    "CmuxNextHomeEngine": ("chief-teleport", "chief-profile"),
     "CmuxNextAgentPane": ("agentpane-native",),
     "CmuxNextMacScreen": ("mac-screen-home",),
     "CmuxNextBrowser": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),

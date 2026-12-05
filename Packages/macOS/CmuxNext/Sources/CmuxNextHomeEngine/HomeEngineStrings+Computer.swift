@@ -13,6 +13,10 @@ extension HomeEngineStrings {
         String(localized: "home.engine.tab.computer", defaultValue: "Computer", table: "Home", bundle: .localizedModule)
     }
     public static var computerPageTitle: String { tabComputer }
+    /// The Computer tab while Chief computers are off (cmux issue 74459): the glyph and this line only.
+    static var computerComingSoon: String {
+        String(localized: "home.engine.computer.comingSoon", defaultValue: "Coming Soon", table: "Home", bundle: .localizedModule)
+    }
     static func computerPaywall(_ chief: String) -> String {
         String(localized: "home.engine.computer.paywall", defaultValue: "\(chief) gets its own computer with cmux Cloud", table: "Home", bundle: .localizedModule)
     }

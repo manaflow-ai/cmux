@@ -153,6 +153,8 @@ public struct ChiefComputerWiring {
 
     /// What the expanded page and the settings popover's profile share: the computer, the plan, the Chief, Upgrade and Move to Cloud.
     public static func wire(_ view: HomeChiefProfileView, host: any ChiefComputerHost, conversation: String) {
+        // Chief computers are off for now (cmux issue 74459): the Computer tab says Coming Soon and reads nothing.
+        view.computerComingSoon = true
         view.computer.source = source(host: host, conversation: conversation)
         view.paid = { [weak host] in HomeChiefComputer.planAllows(planId: host?.cloudPlanID) }
         view.planError = { [weak host] in host?.cloudPlanError }

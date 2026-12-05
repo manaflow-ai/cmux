@@ -7,7 +7,7 @@ import CmuxNextHome
 extension HomeChiefProfileView {
     func buildColumn() {
         avatar.isEnabled = settings != nil  // the popover's avatar is the card's: a click changes the picture
-        nameLabel.font = Typography.system(size: TypeScale.title, weight: TypeScale.regular)
+        nameLabel.font = HomeChiefInfoPane.nameFont
         nameLabel.alignment = .center
         nameLabel.lineBreakMode = .byTruncatingTail
         placeLabel.font = Typography.body
@@ -25,13 +25,17 @@ extension HomeChiefProfileView {
         // The screen, its caption, then the control bar the screen's width (the popover and the page alike).
         computerPane.spacing = Metrics.space4
         for view in [computer, gateBox, controlBar] as [NSView] { computerPane.addArrangedSubview(view) }
+        buildActions()
         column.orientation = .vertical
         column.alignment = .centerX
         column.spacing = 0
-        for view in [avatar, nameLabel, tabs, details, computerPane] as [NSView] { column.addArrangedSubview(view) }
+        // In the popover the tabs start at the groups' leading edge, as Messages' do; the page centers them under the name.
+        let tabsRow = settings == nil ? tabs : leadingRow(tabs)
+        for view in [avatar, nameLabel, actions, tabsRow, details, computerPane] as [NSView] { column.addArrangedSubview(view) }
         column.setCustomSpacing(Self.nameGap, after: avatar)
-        column.setCustomSpacing(Self.tabsGap, after: nameLabel)
-        column.setCustomSpacing(Self.tabsGap, after: tabs)
+        column.setCustomSpacing(settings == nil ? Self.tabsGap : Self.actionsGap, after: nameLabel)
+        column.setCustomSpacing(Self.tabsGap, after: actions)
+        column.setCustomSpacing(Self.tabsGap, after: tabsRow)
         column.translatesAutoresizingMaskIntoConstraints = false
         if let settings {
             column.setCustomSpacing(HomeChiefSettingsView.sectionGap, after: computerPane)
@@ -51,9 +55,10 @@ extension HomeChiefProfileView {
         closeButton.isHidden = settings != nil
         // The card's rows keep its own inset; the computer lines up with them.
         let inset: CGFloat = settings == nil ? 0 : HomeChiefSettingsView.inset
-        for view in [nameLabel, details, computerPane] as [NSView] {
+        for view in [nameLabel, details, computerPane, tabsRow] as [NSView] where view !== tabs {
             view.translatesAutoresizingMaskIntoConstraints = false
-            view.widthAnchor.constraint(equalTo: column.widthAnchor, constant: view === computerPane ? -2 * inset : 0).isActive = true
+            let inside = view === computerPane || view === tabsRow
+            view.widthAnchor.constraint(equalTo: column.widthAnchor, constant: inside ? -2 * inset : 0).isActive = true
         }
         for view in [computer, gateBox, controlBar] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -102,6 +107,40 @@ extension HomeChiefProfileView {
         }
     }
 
+    /// The popover's round actions under the name (Messages' call, video and mail): Change Picture opens the avatar's
+    /// menu, Show Memory the Chief's Memory Inspector, All Chief Settings the Settings page. Hidden on the expanded page.
+    private func buildActions() {
+        actions.orientation = .horizontal
+        actions.alignment = .centerY
+        actions.spacing = HomeChiefInfoPane.actionGap
+        actions.setAccessibilityIdentifier("cmux.home.chief.actions")
+        actions.isHidden = settings == nil
+        guard settings != nil else { return }
+        let circles: [(String, String, String, Selector)] = [
+            (HomeEngineStrings.changePicture, "camera", "cmux.home.chief.changePicture", #selector(changePicture)),
+            (HomeEngineStrings.showMemory, "brain", "cmux.home.chief.showMemory", #selector(showMemory)),
+            (HomeEngineStrings.allChiefSettings, "gearshape", "cmux.home.chief.allSettings", #selector(openAllSettings)),
+        ]
+        for (label, symbol, identifier, action) in circles {
+            actions.addArrangedSubview(HomeChiefActionCircle(label: label, symbol: symbol, identifier: identifier, target: self, action: action))
+        }
+    }
+
+    /// `view` at the leading edge of a row the column's width less the card's inset.
+    private func leadingRow(_ view: NSView) -> NSStackView {
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        let row = NSStackView(views: [view, spacer])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 0
+        return row
+    }
+
+    @objc private func changePicture() { settings?.showPictureMenu() }
+    @objc private func showMemory() { settings?.showMemory() }
+    @objc private func openAllSettings() { settings?.openAllSettings() }
+
     private func buildGateBox() {
         gateBox.wantsLayer = true
         gateBox.layer?.cornerRadius = HomeChiefComputerSection.screenCorner
@@ -142,10 +181,11 @@ extension HomeChiefProfileView {
         gateLabel.preferredMaxLayoutWidth = (settings == nil ? Self.expandedNoteWidth : Self.columnWidth) - 32
     }
 
-    /// The page's note stands in for the screen on the screen's fill; the popover's has none.
+    /// The page's note stands in for the screen on the screen's fill; the popover's has none but Coming Soon's.
     func applyGateFill() {
         performWithTheme {
-            gateBox.layer?.backgroundColor = settings == nil ? Palette.hoverFill.cgColor : nil
+            // Coming Soon in the popover sits on a group's fill, as the other tabs' rows do.
+            gateBox.layer?.backgroundColor = settings == nil ? Palette.hoverFill.cgColor : computerComingSoon ? Palette.groupFill.cgColor : nil
             gateGlyph.contentTintColor = Palette.textSecondary
         }
     }
