@@ -3,14 +3,8 @@
 // that opened the file (the host's `cmux.markdown.annotate`), and the chat's draft comes back as the
 // `annotations` page command, so this page's markers are always the chat's: sent or removed there,
 // they leave here. The shared overlay (annotations/AnnotationOverlay.tsx) draws it all.
-import { useEffect, useState, useSyncExternalStore } from "react";
-import {
-  AnnotationOverlay,
-  type AnnotationLabels,
-  type AnnotationOverlayStore,
-  type AnnotationSurface,
-  type OverlayEditing,
-} from "../../annotations/AnnotationOverlay";
+import { useState } from "react";
+import { AnnotationOverlay, type AnnotationLabels, type AnnotationSurface } from "../../annotations/AnnotationOverlay";
 import {
   annotationElementOf,
   annotationOffset,
@@ -20,14 +14,8 @@ import {
   visibleRects,
 } from "../../annotations/annotationAnchor";
 import type { Strings } from "../shared/i18n";
-import {
-  changeFileAnnotation,
-  fileAnnotationsNow,
-  sameAnnotation,
-  settleFileAnnotation,
-  subscribeFileAnnotations,
-  type FileAnnotation,
-} from "./fileAnnotationStore";
+import { newViewerAnnotationId, useViewerOverlayStore } from "../../annotations/viewerAnnotationStore";
+import { type FileAnnotation, fileAnnotations } from "./fileAnnotationStore";
 import { L } from "./strings";
 import "../../annotations/viewerAnnotations.css";
 
@@ -54,14 +42,6 @@ export type MarkdownAnnotationHost = {
 
 /** Text inside the document that is the viewer's chrome, never counted. */
 const SKIP = '[contenteditable="false"], button, .cmux-comment-marker';
-
-function useFileAnnotations(): readonly FileAnnotation[] {
-  return useSyncExternalStore(subscribeFileAnnotations, fileAnnotationsNow, fileAnnotationsNow);
-}
-
-let made = 0;
-const newId = () =>
-  globalThis.crypto?.randomUUID?.() ?? `file-annotation-${Date.now().toString(36)}-${(made++).toString(36)}`;
 
 /** The annotation's words now: at its offsets when they still read the same, else the same words
  *  nearest those offsets (an edit above moved them), else nothing. */
@@ -119,29 +99,17 @@ function markdownSurface(host: MarkdownAnnotationHost): AnnotationSurface<FileAn
 }
 
 export function MarkdownAnnotations({ host, strings }: { host: MarkdownAnnotationHost; strings: Strings }) {
-  const annotations = useFileAnnotations();
-  const [editing, setEditing] = useState<OverlayEditing>();
-  const [focusTick, setFocusTick] = useState(0);
-  // An annotation that left (sent or removed in the chat) closes its editor.
-  useEffect(() => {
-    if (editing && !annotations.some((item) => item.id === editing.id)) setEditing(undefined);
-  }, [annotations, editing]);
-
   // One surface for the page's life: the overlay places markers again when it changes.
   const [surface] = useState(() => markdownSurface(host));
-
-  const put = (annotation: FileAnnotation) => {
-    changeFileAnnotation(annotation.id, annotation);
-    host.annotate({ op: "put", annotation });
-  };
-  const store: AnnotationOverlayStore<FileAnnotation, Candidate> = {
-    draft: { annotations, editing, focusTick },
-    add: (candidate) => {
+  const store = useViewerOverlayStore<FileAnnotation, Candidate, string>(
+    fileAnnotations,
+    host.annotate,
+    (candidate) => {
       const path = host.path();
-      if (!path) return;
+      if (!path) return undefined;
       const lines = host.lines();
-      const annotation: FileAnnotation = {
-        id: newId(),
+      return {
+        id: newViewerAnnotationId(),
         text: candidate.text,
         source: { messageId: `file:${path}`, startOffset: candidate.startOffset, endOffset: candidate.endOffset },
         where: {
@@ -151,31 +119,8 @@ export function MarkdownAnnotations({ host, strings }: { host: MarkdownAnnotatio
           ...(lines?.endLine ? { endLine: lines.endLine } : {}),
         },
       };
-      put(annotation);
-      setEditing({ id: annotation.id, mode: "create" });
     },
-    setComment: (id, comment) => {
-      const item = annotations.find((one) => one.id === id);
-      if (!item) return;
-      const { annotation: _, ...rest } = item;
-      const trimmed = comment.trim();
-      const next = trimmed ? { ...rest, annotation: trimmed } : rest;
-      if (!sameAnnotation(next, item)) put(next);
-    },
-    remove: (id) => {
-      changeFileAnnotation(id, null);
-      host.annotate({ op: "remove", id });
-      if (editing?.id === id) setEditing(undefined);
-    },
-    open: setEditing,
-    focus: () => setFocusTick((tick) => tick + 1),
-    send: (annotation, comment) => {
-      const { annotation: _, number: __, ...rest } = annotation;
-      // The chat's echo decides now: it drops the annotation once sent, and keeps it if refused.
-      settleFileAnnotation(annotation.id);
-      host.annotate({ op: "send", annotation: comment ? { ...rest, annotation: comment } : rest });
-    },
-  };
+  );
 
   const labels: AnnotationLabels = {
     addToChat: strings.t(L.annotationAddToChat),

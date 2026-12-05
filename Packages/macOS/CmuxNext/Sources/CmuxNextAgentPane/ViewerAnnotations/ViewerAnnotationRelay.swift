@@ -2,12 +2,18 @@ public import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
 
-/// What a viewer shows, as its annotations name it (`where`): one file (the markdown page).
+/// What a viewer shows, as its annotations name it (`where`): one file (the markdown page), or one
+/// repository's changes (the diff page).
 public enum ViewerAnnotationScope: Hashable, Sendable {
     /// A file, by its ``ChatQuoteOpeners/key(_:)``.
     case file(String)
+    /// A repository root's diff, by the same key of the root.
+    case diff(String)
+    /// A browser tab's design mode picks, by the tab's key.
+    case browser(tab: String)
 
     public static func file(path: String) -> Self { .file(ChatQuoteOpeners.key(path)) }
+    public static func diff(root: String) -> Self { .diff(ChatQuoteOpeners.key(root)) }
 
     /// The scope an annotation's `where` names; nil for a reply's annotation or a malformed one.
     init?(of annotation: JSONValue) {
@@ -16,6 +22,14 @@ public enum ViewerAnnotationScope: Hashable, Sendable {
         case "file":
             guard let path = place?["path"]?.stringValue, !path.isEmpty else { return nil }
             self = .file(path: path)
+        case "diff":
+            // The file must lie in the root: the chat opens it by its path.
+            guard let root = place?["root"]?.stringValue, let path = place?["path"]?.stringValue,
+                  !root.isEmpty, !path.split(separator: "/").contains(".."), path.hasPrefix(root.hasSuffix("/") ? root : root + "/") else { return nil }
+            self = .diff(root: root)
+        case "browser":
+            guard let tab = place?["tab"]?.stringValue, !tab.isEmpty else { return nil }
+            self = .browser(tab: tab)
         default:
             return nil
         }
@@ -29,6 +43,8 @@ public enum ViewerAnnotationOwner: Sendable {
     /// chat opened with `cmux open` records no opener (Lucas, 2026-12-05: "none of these seem to be getting sent
     /// to my chat").
     case opener(path: String, viewer: String? = nil)
+    /// The chat of this acpmux session (a diff tab's chat).
+    case session(String)
 }
 
 /// Annotations made in a viewer belong to an agent chat's draft, one store for every surface
@@ -85,7 +101,7 @@ public final class ViewerAnnotationRelay {
 
     /// Hands a viewer's change (`{op, annotation | id}`) in `scope` to its chat; false when the change
     /// is not valid there or no live chat can take it.
-    func annotate(_ change: JSONValue, scope: ViewerAnnotationScope, owner: ViewerAnnotationOwner?) -> Bool {
+    public func annotate(_ change: JSONValue, scope: ViewerAnnotationScope, owner: ViewerAnnotationOwner?) -> Bool {
         guard let id = Self.checkedId(of: change, scope: scope) else { return false }
         let op = change["op"]?.stringValue
         // An annotation a chat holds goes to that chat's session.
@@ -135,7 +151,7 @@ public final class ViewerAnnotationRelay {
 
     /// A viewer that gets its scope's list (`{annotations}`) now and after each change, until the
     /// returned stop runs.
-    func listen(scope: @escaping @MainActor () -> ViewerAnnotationScope?, deliver: @escaping @MainActor (JSONValue) -> Void) -> () -> Void {
+    public func listen(scope: @escaping @MainActor () -> ViewerAnnotationScope?, deliver: @escaping @MainActor (JSONValue) -> Void) -> () -> Void {
         let id = UUID()
         viewers[id] = Viewer(scope: scope, deliver: deliver)
         if let shown = scope() { deliver(value(for: shown)) }
