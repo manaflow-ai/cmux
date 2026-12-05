@@ -1,9 +1,7 @@
 name: cmux-next iPhone INTERNAL builder trigger
 
 # Decides, on every feat-cmux-next push, whether the head ships to cmux INTERNAL
-# and dispatches ios-internal-nightly.yml on rc/cnx-ios-builder with the SHA, and
-# beside it ios-cmux-testflight.yml, the same head for the plain cmux record
-# (com.cmux.app, AppStore configuration, internal TestFlight testers only).
+# and dispatches ios-internal-nightly.yml on rc/cnx-ios-builder with the SHA.
 # A dispatch from GITHUB_TOKEN starts a run (GitHub's documented exception), so
 # no extra credential is needed. Rules: scripts/ci/ios_internal_builder.py plan
 # (a change to what ships in the app since the last upload, never time alone; skip a head
@@ -134,24 +132,6 @@ jobs:
           extra=()
           [ "$SUBMITTABLE" != true ] || extra=(--submittable)
           python3 scripts/ci/ios_internal_builder.py dispatch --sha "$HEAD_SHA" --base "$BASE_SHA" ${extra[@]+"${extra[@]}"}
-
-      # The same head for the plain cmux record (com.cmux.app): ios-cmux-testflight.yml on rc/cnx-ios-builder
-      # builds it with the AppStore configuration for that record's internal TestFlight group (Aziz,
-      # 2026-12-05). Never the App Review build (`submittable`), and never a YOLO stack. A failed dispatch
-      # warns only: the cmux lane never turns cmux INTERNAL's trigger red. Repository variable
-      # IOS_CMUX_TESTFLIGHT=0 turns it off.
-      - name: Dispatch the cmux (com.cmux.app) TestFlight build
-        if: steps.plan.outputs.build == 'true' && inputs.submittable != true && format('{0}', vars.IOS_CMUX_TESTFLIGHT) != '0'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_FALLBACK_TOKEN: ${{ steps.app-token.outputs.token }}
-          HEAD_SHA: ${{ steps.plan.outputs.head }}
-          BASE_SHA: ${{ steps.plan.outputs.base }}
-        run: |
-          set -euo pipefail
-          python3 scripts/ci/ios_internal_builder.py dispatch --sha "$HEAD_SHA" --base "$BASE_SHA" \
-            --workflow .github/workflows/ios-cmux-testflight.yml
 
       # The builder has failed STALL_STREAK nightly builds in a row (scripts/ci/ios_internal_builder.py
       # stall_alarm): fail this run, after any dispatch, so feat-cmux-next shows that cmux INTERNAL stopped

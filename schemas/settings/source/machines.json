@@ -1155,6 +1155,37 @@
           ]
         },
         {
+          "key": "mobile.startFromPhone",
+          "note": "Starting cmux from a phone (mac-standby-v1, cmux-next-ios/PROTOCOL.md and SECURITY.md \"Starting cmux from a phone\"; decided by Aziz, iOS owner, 2026-12-04). On, with Allow iPhone Connections and a signed-in account: the app registers its login item (MobileStandbyAgent, Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist, which runs the bundled cmux-mobile-host standby) and hostd makes a standby key and standby.json. The helper keeps this Mac listed for paired phones after the app quits and after login, holds no account credential, and starts the app hidden (open -g -j) for a paired phone's signed request. Off: the login item is removed and both files deleted. It cannot wake a sleeping Mac.",
+          "title": {
+            "key": "settings.mobile.startFromPhone",
+            "text": "Let Your Phone Start cmux"
+          },
+          "help": {
+            "key": "settings.mobile.startFromPhone.help",
+            "text": "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep."
+          },
+          "summary": {
+            "key": "settings.mobile.startFromPhone.summary",
+            "text": "Paired phones can start cmux when it isn't open"
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "start",
+            "launch",
+            "open",
+            "quit",
+            "login",
+            "restart",
+            "background",
+            "standby"
+          ]
+        },
+        {
           "key": "mobile.terminalSizing",
           "note": "How a terminal shown on several devices is sized. The raw values are the daemon's.",
           "title": {

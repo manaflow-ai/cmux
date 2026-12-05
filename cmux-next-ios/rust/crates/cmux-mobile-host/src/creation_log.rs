@@ -83,7 +83,7 @@ fn error_of(answer: &Value) -> (String, String) {
 
 fn bounded(reason: String) -> String {
     let mut line: String =
-        reason.chars().take(MAX_REASON).map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+        reason.chars().take(MAX_REASON).map(|c| if c.is_control() { ' ' } else { c }).collect();
     if reason.chars().nth(MAX_REASON).is_some() {
         line.push('…');
     }
