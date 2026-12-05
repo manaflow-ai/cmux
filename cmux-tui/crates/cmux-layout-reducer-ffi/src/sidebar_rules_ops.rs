@@ -35,7 +35,9 @@ fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
 pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
     let answer = match operation {
         b"auto_archive_ledger" => auto_archive_ledger::respond(read(request)?),
-        b"sidebar_item_order" => sidebar_item_order::respond(read(request)?),
+        b"sidebar_item_order" => {
+            return sidebar_item_order::respond_json(read(request)?).map_err(|_| ERR_INVALID);
+        }
         b"sidebar_doc_listing" => sidebar_doc_listing::respond(read(request)?),
         b"sidebar_row_index" => sidebar_row_index::respond(read(request)?),
         b"sidebar_group_drag" => sidebar_group_drag::respond(read(request)?),

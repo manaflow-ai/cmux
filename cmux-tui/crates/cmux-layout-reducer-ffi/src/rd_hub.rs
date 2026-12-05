@@ -19,8 +19,12 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
     } else {
         serde_json::from_slice(request).map_err(|_| ERR_INVALID)?
     };
-    let mut rules = RULES.lock().unwrap_or_else(PoisonError::into_inner);
-    let reply =
-        rules.get_or_insert_with(RdHub::new).call(operation, request).map_err(|_| ERR_INVALID)?;
+    // The guard ends with this statement: the reply is written to JSON after the lock is free.
+    let reply = RULES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(RdHub::new)
+        .call(operation, request)
+        .map_err(|_| ERR_INVALID)?;
     serde_json::to_vec(&reply).map_err(|_| ERR_INVALID)
 }

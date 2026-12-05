@@ -382,7 +382,7 @@ impl Scroll {
         effects
     }
 
-    /// Center (`center`) or reveal (`!center`) the column holding `pane` once.
+    /// Center the column holding `pane` (`center`), or reveal `pane` itself (`!center`), once.
     pub fn show(
         &mut self,
         spring: &mut CmuxScrollSpring,

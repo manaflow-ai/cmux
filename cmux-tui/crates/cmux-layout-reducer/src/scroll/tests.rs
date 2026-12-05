@@ -263,8 +263,12 @@ fn reveal_different_widths_align_the_nearer_edge() {
     assert_eq!(state.spring.target, 940.);
 }
 
+/// Before the pane rule the first focus of pa scrolled to the column's left edge (416)
+/// because that edge showed the pane, and the way back did too: more scroll
+/// than the pane needs. Now each move is the least that shows the pane with
+/// its padding.
 #[test]
-fn reveal_a_column_wider_than_the_view_aligns_its_left_edge_or_keeps_the_pane_visible() {
+fn reveal_a_pane_of_a_column_wider_than_the_view_scrolls_the_least_that_shows_it() {
     let base = make_strip(&[400., 1400., 400.]);
     let wide = base.columns[1].frame;
     let left = Rect::new(wide.min_x(), 0., 696., 600.);
@@ -281,7 +285,8 @@ fn reveal_a_column_wider_than_the_view_aligns_its_left_edge_or_keeps_the_pane_vi
     }
     let mut state = settled_never(&strip, "0");
     focus_key(&mut state, "a");
-    assert_eq!(state.spring.target, wide.min_x());
+    // pa 416...1112 is cut at the right edge by 112: plus the 8 pt padding.
+    assert_eq!(state.spring.target, left.max_x() + 8. - 1000.);
     run_to_rest(&mut state);
     focus_key(&mut state, "b");
     // pb 1120...1816: least scroll that shows it.
@@ -290,7 +295,235 @@ fn reveal_a_column_wider_than_the_view_aligns_its_left_edge_or_keeps_the_pane_vi
     focus_key(&mut state, "b");
     assert_eq!(state.spring.target, right.max_x() + 8. - 1000.);
     focus_key(&mut state, "a");
-    assert_eq!(state.spring.target, wide.min_x());
+    assert_eq!(state.spring.target, left.min_x() - 8.);
+}
+
+// MARK: Focus reveals the pane, not its column (column-scroll.md F4)
+
+/// Columns of `widths` (one pane each) laid out like `make_strip`, except
+/// that the columns named in `split` hold two panes side by side,
+/// `p<name>a` and `p<name>b`, split by a 1 pt divider.
+fn split_strip(widths: &[f64], split: &[&str], viewport: f64, gap: f64) -> ColumnStrip {
+    let mut strip = ColumnStrip::new(viewport, viewport, gap);
+    let mut x = gap;
+    for (index, width) in widths.iter().enumerate() {
+        let name = index.to_string();
+        let frame = Rect::new(x, 0., *width, 600.);
+        if split.contains(&name.as_str()) {
+            let half = (width - 1.) / 2.;
+            let a = Rect::new(x, 0., half, 600.);
+            let b = Rect::new(x + half + 1., 0., half, 600.);
+            strip.push_framed(
+                c(&name),
+                frame,
+                &[(p(&format!("{name}a")), a), (p(&format!("{name}b")), b)],
+            );
+        } else {
+            strip.push_framed(c(&name), frame, &[(p(&name), frame)]);
+        }
+        x += width + gap;
+    }
+    strip.content_width = x;
+    strip
+}
+
+/// The frame of a pane of `strip`.
+fn pane_rect(strip: &ColumnStrip, pane: &str) -> Rect {
+    let index = strip.index_of_pane(p(pane)).unwrap_or(usize::MAX);
+    strip.pane_frame(index, p(pane)).unwrap_or_default()
+}
+
+/// 1000 pt view, 8 pt gaps: c0 8...808; c1 816...1417 split into
+/// p1a 816...1116 and p1b 1117...1417; c2 1425...2225. Offsets 0...1233.
+fn split_middle() -> ColumnStrip {
+    split_strip(&[800., 601., 800.], &["1"], 1000., 8.)
+}
+
+/// (a) A narrow column with two panes side by side: the focused pane cut at
+/// the right edge moves the view by the cut part plus the padding. The
+/// column's other pane stays partly out of view. Before the pane rule the whole column
+/// was revealed (offset 425).
+#[test]
+fn pane_reveal_a_pane_cut_at_the_right_edge_moves_by_the_cut_part_and_its_padding() {
+    let strip = split_middle();
+    let mut state = settled_never(&strip, "0");
+    assert_eq!(state.spring.target, 0.);
+    focus_key(&mut state, "1a");
+    let pane = pane_rect(&strip, "1a");
+    let cut = pane.max_x() - 1000.;
+    assert_eq!(cut, 116.);
+    assert_eq!(state.spring.target, cut + 8.);
+    assert!(strip.is_fully_visible(pane, state.spring.target));
+    assert!(!strip.is_fully_visible(pane_rect(&strip, "1b"), state.spring.target));
+    assert!(!strip.is_column_visible(1, state.spring.target));
+}
+
+/// (c) A pane cut at the left edge: the view moves left by the least amount.
+/// Before the pane rule it moved to the column's left edge (808).
+#[test]
+fn pane_reveal_a_pane_cut_at_the_left_edge_moves_left_by_the_least_amount() {
+    let strip = split_middle();
+    let mut state = settled_never(&strip, "2");
+    assert_eq!(state.spring.target, 1233.);
+    focus_key(&mut state, "1b");
+    let pane = pane_rect(&strip, "1b");
+    assert_eq!(state.spring.target, pane.min_x() - 8.);
+    assert_eq!(1233. - state.spring.target, (1233. - pane.min_x()) + 8.);
+    run_to_rest(&mut state);
+    // Its neighbor in the column is cut at the left edge in turn.
+    focus_key(&mut state, "1a");
+    assert_eq!(state.spring.target, pane_rect(&strip, "1a").min_x() - 8.);
+}
+
+/// (b) A focus move to a pane that shows whole never scrolls, also when its
+/// column is cut. Before the pane rule the view moved 25 pt to show all of c1.
+#[test]
+fn pane_reveal_a_fully_visible_pane_does_not_scroll_while_its_column_is_cut() {
+    // c0 8...408; c1 416...1017 (p1a 416...716, p1b 717...1017); c2 1025...1425.
+    let strip = split_strip(&[400., 601., 400.], &["1"], 1000., 8.);
+    for source in SOURCES.into_iter().filter(|s| *s != ColumnFocusSource::Scroll) {
+        let mut state = settled_never(&strip, "0");
+        assert!(!strip.is_column_visible(1, 0.));
+        focus(&mut state, "1a", source, false);
+        assert_eq!(state.spring.target, 0., "source {source:?}");
+        // Its neighbor is cut by 17 pt: the view moves 17 plus the padding.
+        focus(&mut state, "1b", source, false);
+        assert_eq!(state.spring.target, 25., "source {source:?}");
+        // Back to a pane that shows whole at 25: nothing moves.
+        focus(&mut state, "1a", source, false);
+        assert_eq!(state.spring.target, 25., "source {source:?}");
+    }
+}
+
+/// (e) A pane wider than the view cannot show whole: its leading edge
+/// aligns (F1); while it fills the view nothing moves.
+#[test]
+fn pane_reveal_a_pane_wider_than_the_view_aligns_its_leading_edge() {
+    // c0 8...408; c1 416...2817 (p1a 416...1616, p1b 1617...2817); c2 2825...3225.
+    let strip = split_strip(&[400., 2401., 400.], &["1"], 1000., 8.);
+    let mut state = settled_never(&strip, "0");
+    focus_key(&mut state, "1b");
+    assert_eq!(state.spring.target, pane_rect(&strip, "1b").min_x());
+    run_to_rest(&mut state);
+    focus_key(&mut state, "1a");
+    assert_eq!(state.spring.target, pane_rect(&strip, "1a").min_x());
+    run_to_rest(&mut state);
+    // The person scrolls inside p1a, which still fills the view: focus stays.
+    let effects = state.reduce(ColumnScrollEvent::Page { to: 600., animated: false });
+    assert_eq!(effects.focus, None);
+    // A layout change elsewhere re-fits p1a, which fills the view: no move.
+    let wider = split_strip(&[400., 2401., 500.], &["1"], 1000., 8.);
+    state.reduce(sync(&wider, "1a", ColumnFocusSource::Programmatic, false));
+    assert_eq!(state.spring.target, 600.);
+}
+
+/// (f) The reveal clamps to the strip at both ends: a padding past the
+/// first or last pane never scrolls past the strip.
+#[test]
+fn pane_reveal_clamps_at_both_ends_of_the_strip() {
+    // Gap 16, but the columns sit at the strip's very edges (0 and 2400).
+    let mut strip = ColumnStrip::new(1000., 2400., 16.);
+    let halves = [(Rect::new(0., 0., 300., 600.), "0a"), (Rect::new(300., 0., 300., 600.), "0b")];
+    strip.push_framed(c("0"), Rect::new(0., 0., 600., 600.), &halves.map(|(r, n)| (p(n), r)));
+    strip.push_framed(
+        c("1"),
+        Rect::new(600., 0., 1200., 600.),
+        &[(p("1"), Rect::new(600., 0., 1200., 600.))],
+    );
+    let last = [(Rect::new(1800., 0., 300., 600.), "2a"), (Rect::new(2100., 0., 300., 600.), "2b")];
+    strip.push_framed(c("2"), Rect::new(1800., 0., 600., 600.), &last.map(|(r, n)| (p(n), r)));
+    let mut state = settled_never(&strip, "1");
+    focus_key(&mut state, "2b");
+    // 2400 + 16 - 1000 = 1416 is past the end: clamped to 1400.
+    assert_eq!(state.spring.target, 1400.);
+    run_to_rest(&mut state);
+    focus_key(&mut state, "0a");
+    // 0 - 16 is before the start: clamped to 0.
+    assert_eq!(state.spring.target, 0.);
+}
+
+/// T3 with the pane rule: a scroll that keeps the focused pane in view keeps the focus,
+/// though the pane's column is cut and another column shows whole. Before the pane rule
+/// focus went to that other column.
+#[test]
+fn pane_reveal_a_scroll_that_keeps_the_focused_pane_visible_keeps_focus() {
+    // c0 8...208; c1 216...1017 (p1a 216...616, p1b 617...1017); c2 1025...1325.
+    let strip = split_strip(&[200., 801., 300.], &["1"], 1000., 8.);
+    let mut state = settled_never(&strip, "0");
+    focus(&mut state, "1a", ColumnFocusSource::Keyboard, false);
+    assert_eq!(state.spring.target, 0.);
+    assert!(strip.is_column_visible(0, 0.) && !strip.is_column_visible(1, 0.));
+    let effects = state.reduce(ColumnScrollEvent::Page { to: 0., animated: false });
+    assert_eq!(effects.focus, None);
+    assert_eq!(state.focused_pane, Some(p("1a")));
+}
+
+/// A reveal without focus (a tab opened beside a chat) shows the named pane,
+/// the least that shows it, not its whole column.
+#[test]
+fn pane_reveal_the_reveal_event_shows_the_pane_not_its_column() {
+    let strip = split_middle();
+    let mut state = settled_never(&strip, "0");
+    state.reduce(ColumnScrollEvent::Reveal { pane: p("1a"), animated: false });
+    assert_eq!(state.spring.target, 124.);
+    assert_eq!(state.focused_pane, Some(p("0")));
+}
+
+/// Rows of a column, 700 pt tall at y 100 with 8 pt gaps: row 41 `first`
+/// tall, row 42 601 pt split into a top and a bottom pane (300 pt each, a
+/// 1 pt divider), row 43 `last` tall. Window space, as the view gives them.
+fn split_rows(first: f64, last: f64) -> ColumnStrip {
+    let content = first + 601. + last + 16.;
+    let mut rows = ColumnStrip::new(700., content, 8.);
+    let mut y = 100.;
+    let r1 = Rect::new(0., y, 500., first);
+    rows.push_framed(41, r1, &[(20_041, r1)]);
+    y += first + 8.;
+    let top = Rect::new(0., y, 500., 300.);
+    let bottom = Rect::new(0., y + 301., 500., 300.);
+    rows.push_framed(42, Rect::new(0., y, 500., 601.), &[(30_001, top), (30_002, bottom)]);
+    y += 609.;
+    let r3 = Rect::new(0., y, 500., last);
+    rows.push_framed(43, r3, &[(20_043, r3)]);
+    rows
+}
+
+fn row_sync(scroll: &mut RowScroll, rows: ColumnStrip, focused: PaneId) -> f64 {
+    let strip = scroll.strip(rows, 100.);
+    scroll.state.reduce(ColumnScrollEvent::Sync {
+        strip,
+        focused: Some(focused),
+        source: ColumnFocusSource::Keyboard,
+        animated: false,
+        reveals: true,
+        anchor: None,
+        keeps_view: false,
+    });
+    scroll.state.spring.target
+}
+
+/// (d) The same rules on the vertical axis, for a row split into a top and a
+/// bottom pane: a pane cut at the bottom edge moves the view by the cut part
+/// and the padding (before the pane rule: the whole row, 417); a pane that shows whole
+/// does not move it while its row is cut (before: 217); a pane cut at the
+/// top edge moves it up by the least amount (before: the row's top, 500).
+#[test]
+fn pane_reveal_rows_reveal_the_pane_of_a_split_row_on_the_vertical_axis() {
+    // Row 41 0...500, row 42 508...1109 (top 508...808, bottom 809...1109), row 43 1117...1417.
+    let mut scroll = RowScroll::new();
+    assert_eq!(row_sync(&mut scroll, split_rows(500., 300.), 20_041), 0.);
+    assert_eq!(row_sync(&mut scroll, split_rows(500., 300.), 30_001), 808. + 8. - 700.);
+
+    // Row 41 0...300, row 42 308...909 (top 308...608, bottom 609...909): the top shows whole.
+    let mut scroll = RowScroll::new();
+    assert_eq!(row_sync(&mut scroll, split_rows(300., 300.), 20_041), 0.);
+    assert_eq!(row_sync(&mut scroll, split_rows(300., 300.), 30_001), 0.);
+    assert_eq!(row_sync(&mut scroll, split_rows(300., 300.), 30_002), 909. + 8. - 700.);
+
+    // Row 43 1117...1717 focused at the end (1017): the bottom pane 809...1109 is cut at the top.
+    let mut scroll = RowScroll::new();
+    assert_eq!(row_sync(&mut scroll, split_rows(500., 600.), 20_043), 1017.);
+    assert_eq!(row_sync(&mut scroll, split_rows(500., 600.), 30_002), 809. - 8.);
 }
 
 #[test]

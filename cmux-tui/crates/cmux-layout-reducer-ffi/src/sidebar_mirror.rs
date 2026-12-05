@@ -72,6 +72,11 @@ impl Mirror {
         self.core.project(input)
     }
 
+    /// `project` as JSON text, written with no `Value` tree between (the C entry answers with it).
+    pub fn project_text(&mut self, input: &[u8]) -> String {
+        self.core.project_text(input)
+    }
+
     pub fn plan(&mut self, input: &[u8]) -> Value {
         self.core.plan(input)
     }

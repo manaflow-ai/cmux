@@ -212,13 +212,24 @@ impl ColumnStrip {
     /// A column counts as visible when it shows whole, or when it is wider
     /// than the view and covers all of it.
     pub fn is_column_visible(&self, index: usize, offset: f64) -> bool {
-        let Some(column) = self.columns.get(index) else { return false };
-        let frame = column.frame;
-        if self.is_wide(frame) {
-            return frame.min_x() <= offset + self.leading_cover + 0.5
-                && frame.max_x() >= offset + self.leading_cover + self.visible_width() - 0.5;
+        self.columns.get(index).is_some_and(|column| self.is_rect_visible(column.frame, offset))
+    }
+
+    /// A column's or a pane's rect counts as visible when it shows whole
+    /// (with its padding), or when it is at least as wide as the view and
+    /// covers all of it.
+    pub fn is_rect_visible(&self, rect: Rect, offset: f64) -> bool {
+        if self.is_wide(rect) {
+            return rect.min_x() <= offset + self.leading_cover + 0.5
+                && rect.max_x() >= offset + self.leading_cover + self.visible_width() - 0.5;
         }
-        self.is_fully_visible(frame, offset)
+        self.is_fully_visible(rect, offset)
+    }
+
+    /// The rect a focus reveal must show for `pane` in column `index`: the
+    /// pane's own frame, or the column's when the caller gave none for it.
+    pub fn focus_rect(&self, index: usize, pane: Option<PaneId>) -> Option<Rect> {
+        pane.and_then(|pane| self.pane_frame(index, pane)).or_else(|| self.frame_at(index))
     }
 
     /// Relative order of the columns present in both strips is unchanged

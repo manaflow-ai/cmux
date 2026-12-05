@@ -93,11 +93,14 @@ impl Order {
 
     /// The walked list: every item, or only the rows that are not top items.
     pub fn scoped(&self, scope: Scope) -> Vec<Item> {
+        self.walked(scope).into_iter().cloned().collect()
+    }
+
+    /// [`Order::scoped`] by reference: a Cmd-digit or a step clones the one item it answers, not every item.
+    fn walked(&self, scope: Scope) -> Vec<&Item> {
         match scope {
-            Scope::AllItems => self.items(),
-            Scope::WorkspacesOnly => {
-                self.rows.iter().filter(|item| !item.is_top()).cloned().collect()
-            }
+            Scope::AllItems => self.top_items.iter().chain(&self.rows).collect(),
+            Scope::WorkspacesOnly => self.rows.iter().filter(|item| !item.is_top()).collect(),
         }
     }
 
@@ -126,8 +129,8 @@ impl Order {
     /// The item Cmd-`number` selects: 1...8 count in order; 9 is the last or the ninth; past the end the last with
     /// `last`, nothing with `ninth`. Nil below 1 or for an empty order.
     pub fn pick(&self, number: i64, settings: Settings) -> Option<Item> {
-        let list = self.scoped(settings.numbering);
-        let last = list.last()?.clone();
+        let list = self.walked(settings.numbering);
+        let last = (*list.last()?).clone();
         if number < 1 {
             return None;
         }
@@ -144,8 +147,8 @@ impl Order {
 
     /// The digit whose Cmd-digit selects `item` (the inverse of [`Order::pick`]).
     pub fn number(&self, item: &Item, settings: Settings) -> Option<i64> {
-        let list = self.scoped(settings.numbering);
-        let index = list.iter().position(|entry| entry == item)?;
+        let list = self.walked(settings.numbering);
+        let index = list.iter().position(|entry| *entry == item)?;
         if index < 8 || (index == 8 && settings.cmd9 == NinthKey::Ninth) {
             return i64::try_from(index + 1).ok();
         }
@@ -162,14 +165,14 @@ impl Order {
         settings: Settings,
         place: Option<usize>,
     ) -> Option<Item> {
-        let mut list = self.scoped(settings.stepping);
+        let mut list = self.walked(settings.stepping);
         if list.is_empty() || offset == 0 {
             return None;
         }
         let next: i64 = match (selected, place) {
             (Some(Item::Workspace(id)), Some(place)) => {
                 let own = Item::Workspace(id.clone());
-                list.retain(|item| *item != own);
+                list.retain(|item| **item != own);
                 if list.is_empty() {
                     return None;
                 }
@@ -191,11 +194,12 @@ impl Order {
             }
             _ => match self
                 .stop(selected)
-                .and_then(|current| list.iter().position(|item| *item == current))
+                .and_then(|current| list.iter().position(|item| **item == current))
             {
                 Some(index) => i64::try_from(index).unwrap_or(i64::MAX).saturating_add(offset),
                 None => {
-                    return if offset > 0 { list.first().cloned() } else { list.last().cloned() };
+                    let end = if offset > 0 { list.first() } else { list.last() };
+                    return end.map(|item| (*item).clone());
                 }
             },
         };
@@ -390,6 +394,15 @@ pub fn respond(request: Request) -> Value {
         Request::Stop { order, item } => {
             json!({"stop": order.stop(item.as_ref()), "reveals_top": order.reveals_top(item.as_ref())})
         }
+    }
+}
+
+/// [`respond`]'s answer as JSON bytes, what the FFI op returns. `make` (the whole order, every stop of the list) is
+/// written straight from the [`Order`], not first built as a `Value` tree: the same JSON but for the order of its keys.
+pub fn respond_json(request: Request) -> serde_json::Result<Vec<u8>> {
+    match request {
+        Request::Make { source } => serde_json::to_vec(&make(&source)),
+        request => serde_json::to_vec(&respond(request)),
     }
 }
 

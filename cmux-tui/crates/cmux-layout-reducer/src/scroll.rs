@@ -1,6 +1,6 @@
 //! Column scroll rules (plans/cmux-next/column-scroll.md): the camera of a
 //! columns screen, of a column's rows (rows.md V1, V2) and of a scroll area
-//! (scroll-areas-DESIGN.md S5). Minimal reveal of the focused column, the
+//! (scroll-areas-DESIGN.md S5). Minimal reveal of the focused pane, the
 //! centering modes, a camera anchored on the focused column across layout and
 //! window changes, the restore of the previous offset when a just-opened
 //! column closes, and trackpad and wheel snapping that never fights the
@@ -34,7 +34,7 @@ pub use state::{
     ColumnScrollState, Gesture, RestorePoint, Sample, Spring,
 };
 pub use strip::{Axis, ColumnStrip, Rect, StripColumn, StripPane};
-pub use view_offset::{Snap, center, fit, focus_after_scroll, snaps, snaps_into, target};
+pub use view_offset::{Snap, center, fit, focus_after_scroll, reveal, snaps, snaps_into, target};
 
 /// `Swift.min(x, y)`: `y < x ? y : x`. Differs from `f64::min` for NaN and
 /// signed zero, which the port keeps exact.

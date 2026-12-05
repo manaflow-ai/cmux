@@ -20,9 +20,10 @@ change retargets it from the presented value and keeps its velocity.
 
 ## Focus (reveal)
 
-F1. `never` (default): minimal reveal. The column plus its padding
-(`min(gap, (view - width) / 2)`) is fully visible: nothing moves. Else align the edge that
-needs less motion. A column at least as wide as the view is left-aligned.
+F1. `never` (default): minimal reveal of the focused pane (F4 says which rect). The rect
+plus its padding (`min(gap, (view - width) / 2)`) is fully visible: nothing moves. Else
+align the edge that needs less motion. A rect at least as wide as the view: while it fills
+the view nothing moves, else its left edge aligns.
 
 F2. `always`: the column centered; a column as wide as the view is left-aligned. Clamped at
 the strip ends, so the first and last columns sit at the edges.
@@ -31,8 +32,13 @@ F3. `on-overflow`: the source is the target's neighbor on the side focus came fr
 source + target + two gaps fit in the view, F1; else F2. Without a previous column (first
 placement, re-fit), F1.
 
-F4. A column wider than the view with splits inside: if the focused pane is visible,
-nothing moves; else the column's left edge if that shows the pane; else F1 on the pane.
+F4. A minimal reveal (F1) works on the focused pane's own rect, not on its column, in
+every column width: a pane that shows whole with its padding never moves the view, and a
+pane that is cut moves it only by the cut part plus the padding, also when that leaves the
+rest of its column out of view. A pane the strip has no frame for uses its column's frame.
+Centering (F2, F3) works on the column. A column at least as wide as the view cannot center:
+F1 on the pane, in every mode. After a person's scroll, focus stays while the focused pane
+is visible by the same test.
 
 F5. A click never centers: the column under the pointer only scrolls far enough to be fully
 visible (F1), in every mode. A visible column never moves on click, because content moving

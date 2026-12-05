@@ -204,7 +204,7 @@ pub struct Info {
 
 /// `info(_:)`: me first, the owner's title unless it is an internal id.
 pub fn info(row: &Row, me: Option<&str>, can_mute: bool, muted_here: bool) -> Info {
-    let members: Vec<Member> = row
+    let (mine, others): (Vec<Member>, Vec<Member>) = row
         .participants
         .iter()
         .map(|p| Member {
@@ -216,8 +216,7 @@ pub fn info(row: &Row, me: Option<&str>, can_mute: bool, muted_here: bool) -> In
             is_invited: p.membership == Membership::Invited,
             role: p.role,
         })
-        .collect();
-    let (mine, others): (Vec<Member>, Vec<Member>) = members.into_iter().partition(|m| m.is_me);
+        .partition(|m| m.is_me);
     let group_not_chief = row.kind == RowKind::Group && row.declared_kind != Some(RowKind::Chief);
     Info {
         conversation: row.id.clone(),
