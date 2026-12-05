@@ -76,8 +76,14 @@ impl Model {
         let mut req = self.agent.post(&self.url);
         // `CHIEF_EVAL_PRIORITY=interactive` asks the gateway for a person's priority, so a
         // hand-run before/after does not wait behind the background budget.
-        if let Ok(p) = std::env::var("CHIEF_EVAL_PRIORITY") {
-            req = req.set("X-Subrouter-Priority", &p);
+        match std::env::var("CHIEF_EVAL_PRIORITY")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+        {
+            None | Some("") => {}
+            Some(p @ ("interactive" | "background")) => req = req.set("X-Subrouter-Priority", p),
+            Some(p) => panic!("CHIEF_EVAL_PRIORITY must be interactive or background, not {p:?}"),
         }
         match req
             .set("x-api-key", &self.key)
