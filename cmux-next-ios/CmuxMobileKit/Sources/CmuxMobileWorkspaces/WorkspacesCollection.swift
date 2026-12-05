@@ -670,7 +670,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             patchedApplyCount += 1
         } else {
             sections = ListSectionIDs.unique(next.sections)
-            plan = ListApplyPlan.make(old: shownSections, oldItems: items, new: sections, newItems: next.items)
+            plan = Self.timed("ws.plan") { ListApplyPlan.make(old: shownSections, oldItems: items, new: sections, newItems: next.items) }
         }
         items = next.items
         lastReconfigured = plan.reconfigure
@@ -725,7 +725,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             // A live apply reads the row being read, and where each row on screen sits, from the
             // layout: a pass still pending (the finger moved the list, a row on screen was sized)
             // runs first, so the cells, the layout and the anchor agree. The next frame ran it anyway.
-            UIView.performWithoutAnimation { collectionView.layoutIfNeeded() }
+            Self.timed("ws.ls.prelayout") { UIView.performWithoutAnimation { collectionView.layoutIfNeeded() } }
         }
         let anchor = animated && !live ? nil : readingAnchor()
         if plan.orderChanged || firstList {
@@ -771,11 +771,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 }
                 movedApplyCount += 1
             } else {
-                if anchor != nil { travelled = Self.movedItems(from: shownSections, to: sections) }
-                snapshot = NSDiffableDataSourceSnapshot<String, String>()
-                for section in sections {
-                    snapshot.appendSections([section.id])
-                    snapshot.appendItems(section.items, toSection: section.id)
+                if anchor != nil { travelled = Self.timed("ws.travel") { Self.movedItems(from: shownSections, to: sections) } }
+                snapshot = Self.timed("ws.snap") {
+                    var snapshot = NSDiffableDataSourceSnapshot<String, String>()
+                    for section in sections {
+                        snapshot.appendSections([section.id])
+                        snapshot.appendItems(section.items, toSection: section.id)
+                    }
+                    return snapshot
                 }
             }
             if live, !firstList {
@@ -874,19 +877,21 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // longer one run in the same order, or nothing keeps them in place (the top of the list).
         var copies: [String: UIView] = [:]
         if anchor == nil || Self.screenChanges(shown.map(\.id), in: snapshot) {
-            for (id, cell) in shown {
-                guard let copy = cell.snapshotView(afterScreenUpdates: false) else { continue }
-                copy.frame = cell.layer.presentation()?.frame ?? cell.frame
-                copy.isUserInteractionEnabled = false
-                copies[id] = copy
+            Self.timed("ws.ls.copies") {
+                for (id, cell) in shown {
+                    guard let copy = cell.snapshotView(afterScreenUpdates: false) else { continue }
+                    copy.frame = cell.layer.presentation()?.frame ?? cell.frame
+                    copy.isUserInteractionEnabled = false
+                    copies[id] = copy
+                }
             }
         }
         UIView.performWithoutAnimation {
-            dataSource.apply(snapshot, animatingDifferences: false)
-            if let anchor { restore(anchor, excluding: travelled) }
-            collectionView.layoutIfNeeded()
+            Self.timed("ws.ls.apply") { dataSource.apply(snapshot, animatingDifferences: false) }
+            if let anchor { Self.timed("ws.ls.restore") { restore(anchor, excluding: travelled) } }
+            Self.timed("ws.ls.layout") { collectionView.layoutIfNeeded() }
         }
-        settleShownCells()
+        Self.timed("ws.ls.settle") { settleShownCells() }
         let offsetAfter = collectionView.contentOffset.y
         // The rows on screen now, top first, and how far each was from its new place on screen.
         var after: [(id: String, cell: UICollectionViewCell, delta: CGFloat?)] = []
@@ -936,6 +941,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 self?.removeLeavingCopy(copy)
             }
         }
+    }
+
+    /// `body`, timed for the stress watch in DEBUG builds (`ListApplyProbe.phase`).
+    private static func timed<T>(_ name: String, _ body: () -> T) -> T {
+        #if DEBUG
+        ListApplyProbe.shared.phase(name, body)
+        #else
+        body()
+        #endif
     }
 
     /// Takes a leaving row's copy out of the list once its animation ended.

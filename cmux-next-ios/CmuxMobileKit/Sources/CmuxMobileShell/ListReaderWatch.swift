@@ -235,9 +235,12 @@ struct ListFramePace: Equatable {
     private var lastFling: Double?
     private var speeds: [Double] = []
     private var lifts: [Double] = []
-    private(set) var stalls: [String] = []
+    /// The longest stalls (ms, and the line each prints as), at most 16.
+    private var stalls: [(ms: Double, line: String)] = []
     private(set) var stallCount = 0
     private(set) var stallMs: Double = 0
+    /// Each part's ms over every stall.
+    private var stallParts: [String: Double] = [:]
     private var probeMs: Double = 0
     private var probeFrames = 0
     /// The longest frames while moving (ms, and seconds after the first fling), the first 12.
@@ -249,7 +252,14 @@ struct ListFramePace: Equatable {
     /// A pan began (the list's own pan gesture, its action).
     mutating func fling(at: Double) {
         flings += 1
-        if firstFling == nil { firstFling = at }
+        if firstFling == nil {
+            firstFling = at
+            // The stalls counted from the first fling on (the launch's and the first reads' go).
+            stalls = []
+            stallCount = 0
+            stallMs = 0
+            stallParts = [:]
+        }
         lastFling = at
     }
 
@@ -262,11 +272,17 @@ struct ListFramePace: Equatable {
     mutating func stall(ms: Double, at: Double, parts: [(String, Double)], state: String) {
         stallCount += 1
         stallMs += ms
-        guard stalls.count < 16 else { return }
+        for (name, partMs) in parts { stallParts[name, default: 0] += partMs }
+        if stalls.count == 16, let least = stalls.indices.min(by: { stalls[$0].ms < stalls[$1].ms }) {
+            guard stalls[least].ms < ms else { return }
+            stalls.remove(at: least)
+        }
         let since = firstFling.map { at - $0 } ?? 0
         let detail = parts.filter { $0.1 >= 0.5 }.map { String(format: "%@%.0f", $0.0, $0.1) }.joined(separator: "/")
-        stalls.append(String(format: "%.0f@%.2f%@[%@]", ms, since, state, detail))
+        stalls.append((ms, String(format: "%.0f@%.2f%@[%@]", ms, since, state, detail)))
     }
+
+    static func == (a: Self, b: Self) -> Bool { a.summary == b.summary }
 
     /// This probe's own main-thread time for one frame.
     mutating func probe(ms: Double) {
@@ -318,7 +334,9 @@ struct ListFramePace: Equatable {
                       flings, rate, p50, peak, liftP50, lifted.last ?? 0, movingSeconds, perS, frozen1, frozen2, frozenMax, worstFrameMs,
                       applies, applyMs, applyMaxMs, stallCount, stallMs, probe)
             + (hitches.isEmpty ? "" : " hitches=" + hitches.joined(separator: ","))
-            + (stalls.isEmpty ? "" : " stalls=" + stalls.joined(separator: ","))
+            + (stallParts.isEmpty ? "" : " stallParts=" + stallParts.sorted { $0.value > $1.value }
+                .map { String(format: "%@%.0f", $0.key, $0.value) }.joined(separator: "/"))
+            + (stalls.isEmpty ? "" : " stalls=" + stalls.sorted { $0.ms > $1.ms }.map { $0.line }.joined(separator: ","))
     }
 }
 
@@ -368,10 +386,22 @@ final class ListReaderWatchProbe: NSObject {
         }
         ListApplyProbe.shared.onPhase = { [weak self] name, ms in
             guard let self else { return }
+            // Inside an apply (`ap`): `pl` its plan, `sn` the snapshot, `tr` the rows that travelled,
+            // and the live apply's `lp` layout before, `lc` copies, `la` the snapshot applied, `lr` the
+            // restore, `ll` the layout after, `ls` cells settled.
             let short = switch name {
             case "ws.inbox": "in"
             case "ws.model": "mo"
             case "ws.cell": "ce"
+            case "ws.plan": "pl"
+            case "ws.snap": "sn"
+            case "ws.travel": "tr"
+            case "ws.ls.prelayout": "lp"
+            case "ws.ls.copies": "lc"
+            case "ws.ls.apply": "la"
+            case "ws.ls.restore": "lr"
+            case "ws.ls.layout": "ll"
+            case "ws.ls.settle": "ls"
             default: name
             }
             self.addPart(short, ms)
@@ -429,7 +459,8 @@ final class ListReaderWatchProbe: NSObject {
         // filled inside an apply or a layout): the rest of the turn is `ot`.
         let named = ["in", "mo", "ap", "pr"].reduce(0) { $0 + (parts[$1] ?? 0) } + (parts["cm"] ?? 0)
         parts["ot"] = max(0, ms - named)
-        let order = ["in", "mo", "ap", "ce", "pr", "cm", "in*", "mo*", "ap*", "ce*", "ot"]
+        let nested = ["pl", "sn", "tr", "lp", "lc", "la", "lr", "ll", "ls"]
+        let order = ["in", "mo", "ap"] + nested + ["ce", "pr", "cm", "in*", "mo*", "ap*"] + nested.map { $0 + "*" } + ["ce*", "ot"]
         let state = list.isDragging && list.isTracking ? "d" : list.isDecelerating || list.isDragging ? "c" : "r"
         pace.stall(ms: ms, at: now, parts: order.compactMap { name in parts[name].map { (name, $0) } }, state: state)
     }
