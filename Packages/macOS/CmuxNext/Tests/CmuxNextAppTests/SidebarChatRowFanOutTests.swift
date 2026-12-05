@@ -73,7 +73,12 @@ import Testing
             services.windows.registry.provisional[state.id] = keys
             feed = SidebarRowFeed(schedule: { [frames] work in frames.work.append(work) })
             pass()
-            // Every setup frame: a flush maps `SidebarRowFeed.flushRowBudget` rows a frame, so none spills into a measure.
+            settle()
+        }
+
+        /// Frames until none is left: a flush maps `SidebarRowFeed.flushRowBudget` rows a frame, so a change that woke
+        /// more rows takes several, and none may spill into a measure.
+        func settle() {
             for _ in 0..<100 where !frames.work.isEmpty { frame() }
         }
 
@@ -193,6 +198,10 @@ import Testing
         let fixture = try Fixture(count: count, recorded: count)
         defer { fixture.tearDown() }
         let tab = "chat-fan-out-subagent-pane-\(UUID().uuidString)"
+        // The pane's tab gets its first entry once, when it opens: the sparse map's key set changes and every chat row
+        // (each watches the key set while its own tab has no entry, #70783) reads it once. The measure is what follows.
+        SubagentTabTitles.shared.show("subagent opened", inTab: tab, tone: 0, mark: nil)
+        fixture.settle()
         var maps: [Int] = []
         for step in 0..<10 {
             let shown = fixture.timedCost {
