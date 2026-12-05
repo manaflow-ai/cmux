@@ -97,9 +97,9 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_REGISTER,
     // So is an inbox relay: it serves the Claude Code session it runs under, on this machine.
     method::MUX_INBOX_RELAY,
-    // A message to deliver is this daemon's (`outbox.rs`), whatever session it names.
     method::MUX_SEND_QUEUE,
     method::MUX_SEND_STATUS,
+    crate::hub::outbox::fail::MUX_SEND_CANCEL,
     // Mesh enqueue borrows only this daemon's identity, after its local-socket check.
     method::MUX_MESH_CONTROL,
     // Forwarded by its own handler, which answers for a peer that is down (`session_auth.rs`).

@@ -356,6 +356,68 @@ async fn queue_direct(
     Ok(())
 }
 
+pub(super) async fn handle_admin(
+    status: &Option<String>,
+    cancel_args: &crate::cli::command_send_cancel::SendCancelArgs,
+    deadline: Option<tokio::time::Instant>,
+    json_out: bool,
+) -> Result<bool> {
+    if let Some(delivery) = status {
+        let client = before_deadline(deadline, delivery, connect(true)).await?;
+        if delivery.is_empty() {
+            list(&client, None, json_out).await?;
+        } else {
+            before_deadline(deadline, delivery, self::status(&client, delivery, json_out)).await?;
+        }
+        return Ok(true);
+    }
+    if let Some(delivery) = &cancel_args.cancel {
+        let client = before_deadline(deadline, delivery, connect(true)).await?;
+        cancel(&client, delivery, json_out).await?;
+        return Ok(true);
+    }
+    if let Some(older_ms) = cancel_args.expire_older_than {
+        let client = before_deadline(deadline, "outbox", connect(true)).await?;
+        expire_older_than(&client, older_ms, json_out).await?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+async fn cancel(client: &crate::client::Client, delivery: &str, json_out: bool) -> Result<()> {
+    let v = client
+        .request(crate::hub::outbox::fail::MUX_SEND_CANCEL, json!({"deliveryId": delivery}))
+        .await?;
+    if json_out {
+        print_json(&v);
+        return Ok(());
+    }
+    let state = v.get("delivery").map(status_line).unwrap_or_default();
+    if v.get("cancelled").and_then(Value::as_bool) == Some(true) {
+        println!("cancelled {delivery}  {state}");
+    } else {
+        println!("already settled {delivery}  {state}");
+    }
+    Ok(())
+}
+
+async fn expire_older_than(
+    client: &crate::client::Client,
+    older_than_ms: u64,
+    json_out: bool,
+) -> Result<()> {
+    let v = client
+        .request(crate::hub::outbox::fail::MUX_SEND_CANCEL, json!({"olderThanMs": older_than_ms}))
+        .await?;
+    if json_out {
+        print_json(&v);
+        return Ok(());
+    }
+    let count = v.get("count").and_then(Value::as_u64).unwrap_or(0);
+    println!("expired {count} unsettled {}", if count == 1 { "delivery" } else { "deliveries" });
+    Ok(())
+}
+
 pub(super) async fn status(
     client: &crate::client::Client,
     delivery: &str,

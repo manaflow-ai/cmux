@@ -97,6 +97,11 @@ const AFTER_RECHECK: Duration = Duration::from_secs(5);
 /// The longest a `send_status` waits for a delivery to settle.
 const MAX_STATUS_WAIT_MS: u64 = 10_000;
 
+#[path = "outbox_cancel.rs"]
+mod cancel;
+pub(super) use cancel::handles;
+use cancel::{forget_attachments, hub_waiting};
+
 pub(super) async fn handle(
     hub: &Arc<Hub>,
     conn: &Arc<Conn>,
@@ -108,6 +113,9 @@ pub(super) async fn handle(
     }
     if conn.origin != Origin::Local {
         return Err(crate::hub::outbox::local_only());
+    }
+    if m == crate::hub::outbox::fail::MUX_SEND_CANCEL {
+        return cancel::cancel(hub, params).await;
     }
     queue(hub, conn, params, false).await
 }
@@ -640,16 +648,6 @@ async fn outbox_status(hub: &Arc<Hub>, id: &str, params: &Value) -> Result<Value
     }
 }
 
-/// A delivery the team hub did not take when the send was made (`mesh_send::post_or_queue`: a 5xx,
-/// no answer within `INLINE_WAIT`, a shut gate) and that only the outbox's relay posts again: its
-/// first attempt may be a probe that waits the whole `RELAY_WAIT` on a hub that holds requests
-/// (`hubslow`), so a sender's quick wait learns nothing more by waiting for it. Before, `send
-/// --no-wait` waited its full 500 ms on every send whose delivery was mid-probe (hubslow send p99
-/// 521 ms on the duress bench, 24 of 100 sends; `all` 748 ms with the CPU-starved start).
-fn hub_waiting(delivery: &Delivery) -> bool {
-    !delivery.settled() && delivery.relay_post.is_some() && delivery.error.is_some()
-}
-
 /// `own`, the status of `delivery`, or, once the mesh relay took it, the hub's message's: `own`
 /// when the hub does not answer.
 async fn relayed_status(
@@ -715,6 +713,8 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
     let mut moves_followed = 0u32;
     // When it first found its chat mid-move (`Next::Moving`).
     let mut moving_since: Option<std::time::Instant> = None;
+    // Logged once when this delivery crosses the 30-min retry bound so nothing holds silently.
+    let mut warned_past_bound = false;
     loop {
         let Ok(permit) = hub.outbox_attempts.acquire().await else { return };
         let Some(delivery) = hub.outbox.get(id) else { return };
@@ -732,8 +732,10 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
             });
             return;
         }
+        let now = crate::store::now_ms();
+        cancel::warn_if_past_bound(&mut warned_past_bound, id, &delivery, now);
         // Past its day (a restart resumes old ones too): failed, never sent this late.
-        if expired(&delivery, crate::store::now_ms()) {
+        if expired(&delivery, now) {
             let saved = hub.outbox.update_saved(id, |d| {
                 if !d.settled() {
                     d.state = State::Failed;
@@ -1575,11 +1577,6 @@ fn start_attempt(d: &mut Delivery, attempt: u32) {
     if d.relay_post.is_none() {
         d.never_sent = false;
     }
-}
-
-/// Deletes a settled delivery's kept attachments.
-async fn forget_attachments(path: std::path::PathBuf) {
-    let _ = tokio::task::spawn_blocking(move || crate::home_fs::remove_file(path)).await;
 }
 
 /// The session a kept send is delivered as (`Delivery::caller`, `Delivery::unproven_caller`): one
