@@ -265,6 +265,16 @@ final class ShellModel {
             mock.failNext = "Agent chats start in a folder that's open on the Mac. Open a workspace there first (New Workspace › Open Folder…), then start the chat."
             mock.failNextForPerson = true
         }
+        // Mock mode: each Mac says what it says about its folders in `version` (Settings > Folders on
+        // Macs reads it), as `-cmux-mobile-folders-off|older` set the mock Macs' side (MockMacFolders.swift).
+        if mockMode {
+            let folders: Set<String> = switch mock.folderHost.support {
+            case .serves: [MacFolderSupport.capability, MacFolderSupport.switchCapability]
+            case .switchedOff: [MacFolderSupport.switchCapability]
+            case .older: []
+            }
+            for mac in AppStore.mock().teams.flatMap(\.macs) { store.macCapabilities[mac.id, default: []].formUnion(folders) }
+        }
         // `-cmux-mobile-lose-next-create`: the next workspace's link drops before the Mac answers
         // and doesn't come back in time, as a live keyed create ends (its toast offers Retry);
         // `-cmux-mobile-busy-next-create`: the Mac was busy; `-cmux-mobile-unreachable-next-create`:
@@ -324,6 +334,11 @@ final class ShellModel {
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
         #endif
         creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
+        #if DEBUG
+        // `-cmux-mobile-folders-open` (with `-cmux-mobile-folders-choice`, `-cmux-mobile-folders-autoanswer`):
+        // Browse Folders… on the mock Mac Studio by itself, for the captures and the What's New clip.
+        if mockMode { MacFolderDemo.startIfRequested(creator.folders) }
+        #endif
         terminalTabs.mockDataEnabled = mockMode || reviewDemo
         terminalTabs.reviewDemo = reviewDemo
         terminalTabs.macName = { [weak store] workspace in
@@ -475,10 +490,9 @@ final class ShellModel {
             toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "That workspace is no longer open")
             return
         }
-        store.requestOpen(tabID: item.tabID, in: workspace.id)
         store.markSeen(workspace.id)
-        // A page already up (this one on the tab it had, or another) is built again with this one.
-        route(toWorkspace: workspace)
+        // Its page already up selects the tab in place (ShellModel+NotificationRoute.swift).
+        showWorkspacePage(workspace, tabID: item.tabID)
         if let live, store.teams.flatMap(\.macs).contains(where: { $0.id == workspace.macID && $0.isOnline }) {
             live.select(macID: workspace.macID)
         }
@@ -516,6 +530,8 @@ final class ShellModel {
             // Tab ids repeat across Macs: every call names the tab's Mac, and
             // its session uses that Mac's link only.
             terminalTabs.reconnect = { [weak live] macID in live?.retry(macID: macID) }
+            // A chat's connection toast takes the same Retry (AgentChatStore.reconnect).
+            AgentSessionDirectory.shared.reconnect = { [weak live] macID in live?.retry(macID: macID) }
             terminalTabs.sessionProvider = { [weak live] tab, macID in
                 live?.terminalSession(tabID: tab.id, programName: tab.title, macID: macID)
             }
@@ -603,6 +619,7 @@ final class ShellModel {
             FeedRouting.shared.markAllNotificationsRead = nil
             FeedRouting.shared.replyToTerminal = nil
             terminalTabs.reconnect = nil
+            AgentSessionDirectory.shared.reconnect = nil
             terminalTabs.sessionProvider = nil
             terminalTabs.showConnectedDevices = nil
             terminalTabs.hasLiveSession = nil
@@ -661,6 +678,8 @@ final class ShellModel {
         // Its pages' web data on this iPhone (the sign-ins it handed over) and its choice go with it.
         // task-owner: one removal per removed Mac; nothing waits on it
         Task { await MacSignIns.shared.forget(macID: macID) }
+        // Its Folders on Macs choice too: a Mac paired again asks again.
+        MacFolderAccess.shared.forget(macID: macID)
     }
 
     /// Opens a tapped notification: Chief's reply on Home, an agent's event in

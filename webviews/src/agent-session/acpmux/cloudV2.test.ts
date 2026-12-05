@@ -17,6 +17,8 @@ import {
   cloudV2StartMode,
   type CloudV2Browser,
   type CloudV2Port,
+  cloudV2RefusalAnswer,
+  cloudV2RepositoryWords,
 } from "./cloudV2";
 
 type Opened = Parameters<CloudV2Port["open"]>;
@@ -418,4 +420,24 @@ test("a native browser open with an address opens that page in the machine's bro
   expect(typeof open === "object" && open.text).toBe("http://localhost:3000/");
   const blank = cloudV2BrowserOpen(summary, "Cloud", "file:///etc/hosts");
   expect(typeof blank === "object" && blank.text).toBe("");
+});
+
+test("a clone failure names the GitHub repository, never the machine's loopback proxy remote", () => {
+  // v15: "repository 'http://127.0.0.1:47380/acme/does-not-exist-15/' not found" on the start card.
+  expect(cloudV2RepositoryWords("fatal: repository 'http://127.0.0.1:47380/acme/does-not-exist-15/' not found")).toBe(
+    "fatal: repository 'github.com/acme/does-not-exist-15' not found",
+  );
+  expect(cloudV2RepositoryWords("could not clone http://127.0.0.1:47380/acme/app.git: exit 128")).toBe(
+    "could not clone github.com/acme/app: exit 128",
+  );
+  expect(cloudV2RepositoryWords("no route to https://github.com/acme/app")).toBe(
+    "no route to https://github.com/acme/app",
+  );
+  expect(
+    cloudV2RefusalAnswer({
+      code: "cloud_start_failed",
+      message: "clone of http://127.0.0.1:47380/acme/app failed",
+      details: { reason: "repo_clone_failed" },
+    }),
+  ).toMatchObject({ message: "clone of github.com/acme/app failed" });
 });
