@@ -229,11 +229,17 @@ final class ChatScrollBench: NSObject {
     private var frameCounts: [String: Double] = [:]
     private var frameCpuStart = 0.0
     private var lastFollowMove = 0.0
+    private var seedMissRows: [[String: String]] = []
     private var lastFrameCounts: [String: Double] = [:]
 
     @objc private func perfEvent(_ note: Notification) {
         guard let name = note.userInfo?["name"] as? String, let detail = note.userInfo?["detail"] as? String else { return }
         if name == "chat.seedMiss" { stats.seedMissKinds[detail, default: 0] += 1 }
+        if name == "chat.seedMissRow", seedMissRows.count < 8 {
+            let parts = detail.split(separator: "|").map(String.init)
+            let kind = parts.first.flatMap { port.list?.row($0) }.map { String(String(describing: $0.kind).prefix(700)) } ?? "?"
+            seedMissRows.append(["row": parts.first ?? "", "seed": parts.dropFirst().first ?? "", "cell": parts.last ?? "", "kind": kind])
+        }
         if name == "chat.resized", stats.seedMissKinds.count < 60 { stats.seedMissKinds["r " + detail, default: 0] += 1 }
     }
 
@@ -762,6 +768,7 @@ final class ChatScrollBench: NSObject {
         }
         let worst: [[String: Any]] = allShifts.map { $0.json }
         summary["worstShifts"] = worst
+        summary["seedMissRows"] = seedMissRows
         results.append(summary)
         emit(Self.line(summary))
         if let jsonURL, let data = try? JSONSerialization.data(withJSONObject: results, options: [.sortedKeys, .prettyPrinted]) {

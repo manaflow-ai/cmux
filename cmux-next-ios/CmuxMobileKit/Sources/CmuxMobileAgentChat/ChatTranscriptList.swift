@@ -365,6 +365,15 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         // sizes it again.
         guard let shown = (preferred as? ChatRowAttributes)?.shown, shown.revision == item.revision, shown.fold == item.fold,
               measuresSettle(item) else {
+            // The cell still draws the row's last revision, and the row's height for this one is
+            // known (a native row's layout, or a height measured off screen): the cell is drawn
+            // again in this pass, and taking its old size first resized the row there and back
+            // (a tool call ending under a reader following the answer).
+            if let drawn = (preferred as? ChatRowAttributes)?.shown, drawn.revision != item.revision, drawn.fold == item.fold,
+               item.exact || measured[item.id]?.height(fold: item.fold).map({ $0.width == width && $0.revision == item.revision }) == true {
+                ChatPerfSignal.count("chat.sizedForOldRevision")
+                return false
+            }
             return abs(preferred.size.height - heights[row]) > 0.25
         }
         if seeded.remove(item.id) != nil {
@@ -375,6 +384,7 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
                 ChatPerfSignal.count("chat.seedMiss")
                 ChatPerfSignal.count("chat.seedMissPt", Double(off))
                 ChatPerfSignal.event("chat.seedMiss", String(item.id.prefix(2)))
+                ChatPerfSignal.event("chat.seedMissRow", "\(item.id)|\(heights[row])|\(preferred.size.height)")
             }
         }
         measured[item.id, default: RowHeights()].record(Measured(revision: item.revision, fold: item.fold, width: width,
