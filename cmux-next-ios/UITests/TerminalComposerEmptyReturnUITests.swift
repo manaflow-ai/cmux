@@ -26,7 +26,8 @@ final class TerminalComposerEmptyReturnUITests: XCTestCase {
         defer { XCUIDevice.shared.appearance = .dark }
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        // The prompt at once (no scripted intro commands that would take the typed line).
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle", "-cmux-mobile-term-no-intro"]
         app.launch()
         let field = app.textViews["terminal.composer.field"]
         let send = app.buttons["terminal.composer.send"]
@@ -58,8 +59,12 @@ final class TerminalComposerEmptyReturnUITests: XCTestCase {
         // The empty Return goes (the mock agent ignores it and stays up).
         send.tap()
         XCTAssertEqual(send.label, "Return", "\(look): the agent is still up after a bare Return")
-        // Escape leaves the agent: back at the shell, empty is off again.
-        app.buttons["terminal.key.escape"].firstMatch.tap()
+        // Escape leaves the agent: back at the shell, empty is off again. Escape sits past the
+        // first keys of the scrolling key row.
+        let escape = app.buttons["terminal.key.escape"].firstMatch
+        if !(escape.exists && escape.isHittable) { app.buttons["terminal.key.control"].firstMatch.swipeLeft() }
+        XCTAssertTrue(escape.waitForExistence(timeout: 5), "\(look): the key row's Escape")
+        escape.tap()
         let offAgain = expectation(for: NSPredicate(format: "label == %@ AND isEnabled == false", "Send"), evaluatedWith: send)
         wait(for: [offAgain], timeout: 15)
         shoot(app, "\(look)-5-shell-again")
