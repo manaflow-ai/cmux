@@ -53,6 +53,21 @@ def rss_kib(pids):
     return sum(int(x) for x in out.split() if x.isdigit())
 
 
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    # A zombie child counts as gone.
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().split(") ", 1)[1][:1] != "Z"
+    except OSError:
+        return True
+
+
 def pct(values, p):
     values = sorted(values)
     return round(values[min(len(values) - 1, int(p / 100 * len(values)))] * 1000, 1)
@@ -261,15 +276,22 @@ class Arm:
         emit(self.name, "wake_to_resumed", count=len(wake),
              p50_ms=pct(wake, 50), p95_ms=pct(wake, 95))
         await live.stop()
-        for pid in self.server_pids():
+        # The shared server outlives its chats (it ends after its idle period): end it, and wait,
+        # so it stops writing under the scratch CODEX_HOME before that folder is removed.
+        pids = self.server_pids()
+        for pid in pids:
             try:
                 os.kill(pid, 15)
             except OSError:
                 pass
+        deadline = time.monotonic() + 10
+        while pids and time.monotonic() < deadline:
+            pids = [pid for pid in pids if alive(pid)]
+            await asyncio.sleep(0.1)
 
 
 async def main_async(args):
-    with tempfile.TemporaryDirectory(prefix="cxpb-", dir="/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="cxpb-", dir="/tmp", ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp)
         provider = Provider()
         listener = await asyncio.start_server(provider.respond, "127.0.0.1", 0, backlog=1024)
