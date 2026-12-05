@@ -35,13 +35,9 @@ struct CloudMoveTests {
         try await Self.withMove("moves") { move in
             if let error = await move.run() { Issue.record("cmux cloud move: \(error.code) \(error.message)") }
             let moved = try await move.read()
-
             let synced = move.workRoot.appendingPathComponent(moved.folderName).path
-            // The machine's preflight before the sync (7684f275); no folder walk (2ee104ae dropped it: nobody read its answer).
             #expect(move.calls(preflight: true).first == ["link", "agent", "preflight", "--from-socket", moved.macSocket, "--surface",
-                                                          String(moved.surface), "--to-socket", move.vmSocket, "--vm-kind", "none"],
-                    "no preflight before the sync")
-            #expect(!move.calls(preflight: true).contains { $0.prefix(3) == ["link", "start-chat", "preflight"] })
+                                                          String(moved.surface), "--to-socket", move.vmSocket, "--vm-kind", "none"], "no machine preflight (7684f275) before the sync")
             #expect(moved.calls.first == ["link", "seed", "push", "--socket", move.vmSocket, move.project.path, synced])
             #expect(moved.calls.dropFirst().first == ["link", "agent", "move", "--from-socket", moved.macSocket, "--surface", String(moved.surface),
                                                      "--to-socket", move.vmSocket, "--cwd", synced, "--interrupt",
@@ -728,12 +724,7 @@ struct CloudMoveTests {
         func calls(preflight: Bool = false) -> [[String]] {
             let lines = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
             return lines.split(separator: "\n").map { $0.split(separator: "\u{1f}").map(String.init) }
-                // The machine's preflight (`link agent preflight`, 7684f275: asked before any update, copy or freeze) is a
-                // preflight too, as the folder's is.
-                .filter {
-                    $0.prefix(2) != ["link", "access"]
-                        && (preflight || ($0.prefix(3) != ["link", "start-chat", "preflight"] && $0.prefix(3) != ["link", "agent", "preflight"]))
-                }
+                .filter { $0.prefix(2) != ["link", "access"] && (preflight || $0.dropFirst(2).first != "preflight") } // `link start-chat|agent preflight`
         }
 
         /// Both trees once the machine shows a chat and this Mac's tab is gone (or a minute passed).

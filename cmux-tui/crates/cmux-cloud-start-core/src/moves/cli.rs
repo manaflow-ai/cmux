@@ -85,8 +85,7 @@ pub struct Answer {
     pub landed: Option<super::landed::Landed>,
     /// Where the run's time went, flat, in whole ms ([`phases`]): `link agent move`'s `phases` and
     /// its `frozen_sync_phases` spans, `link seed pull`'s and `link seed push`'s `sync_phases` spans.
-    /// The app hands them to the place reducer for the step the run was (`Event::Phases`). None
-    /// goes without the key: the app's `phases` is optional, and `{}` is not the nil it means.
+    /// The app hands them to the place reducer for the step the run was (`Event::Phases`); none: no key (`{}` is no nil).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub phases: BTreeMap<String, u64>,
 }

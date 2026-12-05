@@ -775,8 +775,7 @@ struct CloudStartSessionTests {
             Issue.record("a --name run with no machine list went through")
             return
         }
-        // The read's own failure, not a guess that the name exists (a20c15dc, #64434): this build has no Cloud backend.
-        #expect(failure.message.hasPrefix("Couldn't read your Cloud machines, so claude didn't start on \(name): "), "\(failure.message)")
+        #expect(failure.message.hasPrefix("Couldn't read your Cloud machines, so claude didn't start on \(name): "), "\(failure.message)") // the read's own failure (a20c15dc, #64434)
         #expect(failure.message.contains("`cmux cloud list-machines`"))
         #expect(failure.message.contains("`cmux cloud start-session --name \(name) --agent claude`"))
         #expect(!services.machines.cloud.contains { $0.machine.title == name })
