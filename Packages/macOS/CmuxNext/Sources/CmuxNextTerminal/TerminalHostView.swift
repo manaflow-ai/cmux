@@ -58,7 +58,7 @@ public final class TerminalHostView: NSView {
     /// without `tab-restart-v1`, a tab that cannot restart).
     public var onRestart: (@MainActor () -> Void)? {
         get { restartAction }
-        set { restartAction = newValue; syncRestartButton(); needsLayout = true }
+        set { restartAction = newValue; _ = syncNoFreePtyNotice(); syncRestartButton(); needsLayout = true }
     }
     /// Called before the terminal session removes this host from its pane.
     /// Transient input owners use it to cancel work pinned to this surface.
@@ -490,7 +490,7 @@ public final class TerminalHostView: NSView {
 
     private func layoutStatus(buttons: [NSView]) {
         let placeIt = { (view: NSView, maxWidth: CGFloat, origin: (CGSize) -> CGPoint) in self.place(view, maxWidth: maxWidth, origin: origin) }
-        if noFreePty.layout(in: terminalBounds, width: bounds.width, buttons: buttons, place: placeIt) { return }
+        if noFreePty.layout(in: terminalBounds, width: bounds.width, place: placeIt) { return }
         // Every status that shows a button shows a label too; with none built, the buttons sit where it would.
         let bottom = CGRect(x: bounds.midX, y: terminalBounds.minY + 12, width: 0, height: 0)
         let banner = statusLabel.banner.map { label in

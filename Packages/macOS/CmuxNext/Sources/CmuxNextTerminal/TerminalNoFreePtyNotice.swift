@@ -132,6 +132,8 @@ final class TerminalNoFreePtyChrome {
     private var tableRead: Task<Void, Never>?
     /// Starts the shell again while the notice shows; made the first time it does.
     private var retry: AutoRetry?
+    /// A restart was sent and the notice has not left since: the next step waits instead of sending another.
+    private var restartPending = false
 
     var isShown: Bool { notice?.isHidden == false }
     var shownText: String? { isShown ? notice?.shownText : nil }
@@ -161,6 +163,7 @@ final class TerminalNoFreePtyChrome {
             self.notice = made
             install(made)
             made.addSubview(AutoRetrySightView { [weak self] in self?.retry?.setInSight($0) })
+            made.addSubview(NoticeWindowSight { [weak self] in self?.retry?.setInSight(false) })
             return made
         }()
         // The table is this Mac's: read only for a terminal of this Mac (the App sets the count for those only).
@@ -168,7 +171,7 @@ final class TerminalNoFreePtyChrome {
         if notice.isHidden || tableCount != cmuxTerminals {
             tableCount = cmuxTerminals
             tableRead?.cancel()
-            if !local { table = nil }
+            table = nil // never an older read beside a newer count
             tableRead = local ? Task { [weak self] in
                 let read = await PtyTableUsage.read()
                 guard !Task.isCancelled, let self, let notice = self.notice, !notice.isHidden else { return }
@@ -181,11 +184,13 @@ final class TerminalNoFreePtyChrome {
         return notice.show(local: local, usage: table, cmuxTerminals: cmuxTerminals)
     }
 
-    /// Arms the retry when the notice shows and ends it when the shell runs (resetting its spacing) or the terminal
-    /// stops for another reason. A try's own in-between states (the shell starting) keep it armed; a try that fails
-    /// without leaving the notice arms the next one itself.
+    /// Arms the retry while the notice shows; ends it when the shell runs (resetting its spacing), the terminal stops
+    /// for another reason or the tab cannot restart. A try's in-between states (the shell starting) keep it, and the
+    /// notice showing again arms the next try. A restart not yet answered (the notice never left) skips one step, so
+    /// two restarts never overlap.
     private func syncRetry(showing: Bool, status: TerminalConnectionStatus, restart: (@MainActor () -> Void)?) {
         guard showing, let restart else {
+            restartPending = false
             switch status {
             case .connected: retry?.succeeded()
             case .restoring, .starting: break
@@ -196,27 +201,39 @@ final class TerminalNoFreePtyChrome {
         let retry = self.retry ?? AutoRetry(owner: "terminal.noFreePty")
         self.retry = retry
         retry.setAttempt { [weak self] in
-            guard let self, let retry = self.retry else { return }
-            if isShown { restart() }
-            retry.failed()
+            guard let self, isShown else { return } // the notice showing again arms the next try
+            if restartPending { restartPending = false } else { restartPending = true; restart() }
+            self.retry?.failed()
         }
-        if !retry.isFailing { retry.failed() }
+        if !retry.isFailing || (retry.inSight && !retry.isScheduled) { retry.failed() }
     }
 
-    /// Lays the shown notice out in the middle of the terminal's `area`, the `buttons` (Try Again) under it, with the
-    /// host's `place`; false while it is hidden.
-    func layout(in area: CGRect, width: CGFloat, buttons: [NSView],
-                place: (NSView, CGFloat, (CGSize) -> CGPoint) -> CGRect) -> Bool {
+    /// Lays the shown notice out in the middle of the terminal's `area` with the host's `place` (no button: the shell
+    /// starts by itself); false while it is hidden.
+    func layout(in area: CGRect, width: CGFloat, place: (NSView, CGFloat, (CGSize) -> CGPoint) -> CGRect) -> Bool {
         guard let notice, !notice.isHidden else { return false }
-        let below = buttons.map { $0.fittingSize.height + Metrics.space4 }.max() ?? 0
-        let frame = place(notice, max(0, area.width - 48)) { size in
-            CGPoint(x: (width - size.width) / 2, y: area.midY - (size.height - below) / 2)
-        }
-        for button in buttons {
-            _ = place(button, width) { size in
-                CGPoint(x: (width - size.width) / 2, y: frame.minY - Metrics.space4 - size.height)
-            }
+        _ = place(notice, max(0, area.width - 48)) { size in
+            CGPoint(x: (width - size.width) / 2, y: area.midY - size.height / 2)
         }
         return true
+    }
+}
+
+/// Tells the notice's retry when the notice leaves its window (a hidden tab or workspace): ``AutoRetrySightView``
+/// reports only a window's occlusion, and its report when the notice comes back runs the next try at once.
+private final class NoticeWindowSight: NSView {
+    private let left: @MainActor () -> Void
+
+    init(left: @escaping @MainActor () -> Void) {
+        self.left = left
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { left() }
     }
 }
