@@ -395,6 +395,31 @@ for (const list of LISTS) {
       expect(chat.following.at(-1)).toBe(true);
     });
 
+    test("back at the latest row, the owner hears the row to keep from before it hears that the view follows", async () => {
+      // The client lets go of its oldest records while the view follows, and never above the row to keep
+      // from (direct.ts `setKeepFrom`). Told a frame after the follow, a record that landed in between shed
+      // by the count alone and cut rows the view shows (test/agent-pane-older-paging-return-keeps-rows.test.ts).
+      const heard: string[] = [];
+      const chat = await mount(list, {
+        onFollowingChange: (next) => heard.push(`follows ${next}`),
+        onKeepFrom: (id) => heard.push(`keeps ${id}`),
+      });
+      await chat.wheel(-300);
+      // Scrolled up, the client is told no row: it sheds nothing there.
+      expect(heard.filter((said) => said.startsWith("follows ")).at(-1)).toBe("follows false");
+      expect(heard.filter((said) => said.startsWith("keeps ")).at(-1)).toBe("keeps null");
+      heard.length = 0;
+      await chat.wheel(300);
+      expect(chat.scroller.scrollTop).toBe(scrollerEnd(chat.scroller));
+      const follows = heard.indexOf("follows true");
+      expect(follows).toBeGreaterThanOrEqual(0);
+      const kept = heard
+        .slice(0, follows)
+        .filter((said) => said.startsWith("keeps "))
+        .at(-1);
+      expect(chat.rows.map((row) => `keeps ${row.id}`)).toContain(kept!);
+    });
+
     test("down at the scroller's end, in a view that does not follow, it follows again with no scroll event", async () => {
       // Leo, 2026-11-11 (ask-9d22a47adb): "I scroll down to the bottom. I have to, like, scroll down again
       // because it didn't realize" (test/transcript-reader-end-follows.test.tsx has the shipped list's way there).
