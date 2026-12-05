@@ -17,6 +17,13 @@
 //!   checked yet, then to the rest. An owner whose pipe will not open is marked down at once and
 //!   the next is tried. Opening a pipe sends none of the client's bytes, so moving on can never
 //!   run a call twice; once a byte is sent the call stays with that owner.
+//! - **A failed open backs that owner off.** After a pipe that will not open (or a relay that
+//!   answers busy), connections skip the owner for a jittered window that doubles from
+//!   [`BACKOFF_FIRST`] to [`BACKOFF_MOST`] (longer when the relay named a `retry after`), and
+//!   fail fast with why, opening no relay circuit. Without it each `lane-gh` retry reopened a
+//!   pipe every few seconds (one VM logged 14,900 "no pipe within 5 s" on 2026-11-30), and that
+//!   storm ate the hub relay's per-slot circuit allowance for every other caller. A good progress
+//!   check or open ends the backoff; checks keep running through it, so recovery is noticed.
 //! - **Owner records are stored with the peer**: [`OwnerRecord`] rows (healthy, round trip, when
 //!   checked, last error, calls carried) in `~/.acpmux/broker-owners/<socket name>.json`, written
 //!   after each check, so a restart starts from the last pick and `cat` shows why it was made.
@@ -46,6 +53,67 @@ pub const HEALTH_EVERY: Duration = Duration::from_secs(15);
 pub const HEALTH_BOUND: Duration = Duration::from_secs(5);
 /// How long opening one owner's pipe may take for a connection before the next owner is tried.
 pub const OPEN_BOUND: Duration = Duration::from_secs(5);
+/// The first backoff after an owner's open fails; each further failure doubles it.
+pub const BACKOFF_FIRST: Duration = Duration::from_secs(1);
+/// The longest backoff a failure alone sets (a relay's `retry after` may set a longer one, up to
+/// [`BACKOFF_RETRY_AFTER_MOST`]).
+pub const BACKOFF_MOST: Duration = Duration::from_secs(60);
+/// The most a relay's `retry after` holds an owner off.
+pub const BACKOFF_RETRY_AFTER_MOST: Duration = Duration::from_secs(300);
+
+/// One owner's backoff after failed opens (module docs).
+#[derive(Clone, Debug)]
+struct Backoff {
+    failures: u32,
+    until: Instant,
+    why: String,
+}
+
+/// The window after `failures` failures in a row (1 = the first), jittered by `jitter` in
+/// [0, 1) to between 75 % and 125 % of it, then raised to a relay's `retry_after`.
+pub(crate) fn backoff_window(
+    failures: u32,
+    retry_after: Option<Duration>,
+    jitter: f64,
+) -> Duration {
+    let doublings = failures.saturating_sub(1).min(16);
+    let base = BACKOFF_FIRST.saturating_mul(1u32 << doublings).min(BACKOFF_MOST);
+    let jittered = base.mul_f64(0.75 + 0.5 * jitter.clamp(0.0, 1.0));
+    match retry_after {
+        Some(wait) => jittered.max(wait.min(BACKOFF_RETRY_AFTER_MOST)),
+        None => jittered,
+    }
+}
+
+/// A relay's `retry after N s` in an open's error text.
+pub(crate) fn retry_after_in(why: &str) -> Option<Duration> {
+    let rest = &why[why.find("retry after ")? + "retry after ".len()..];
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok().map(Duration::from_secs)
+}
+
+/// An open's error, with a relay's busy answer (HTTP 429 or 503) named as such.
+pub(crate) fn label_refusal(why: String) -> String {
+    let busy = why.contains("relay busy")
+        || why.contains("HTTP status 429")
+        || why.contains("HTTP status 503");
+    if busy && !why.starts_with("relay busy") {
+        let status = if why.contains("503") { 503 } else { 429 };
+        format!("relay busy ({status}): {why}")
+    } else {
+        why
+    }
+}
+
+/// A number in [0, 1) that differs between calls and machines, for backoff jitter.
+fn jitter() -> f64 {
+    let mut bytes = [0u8; 4];
+    if getrandom::fill(&mut bytes).is_err() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos());
+        bytes = nanos.unwrap_or(0).to_le_bytes();
+    }
+    f64::from(u32::from_le_bytes(bytes)) / (f64::from(u32::MAX) + 1.0)
+}
 
 /// What this forward knows of one owner (module docs).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -68,6 +136,7 @@ pub struct OwnerRecord {
 #[derive(Debug)]
 pub struct Owners {
     records: Mutex<Vec<OwnerRecord>>,
+    backoffs: Mutex<std::collections::HashMap<String, Backoff>>,
     file: Option<PathBuf>,
 }
 
@@ -95,7 +164,7 @@ impl Owners {
                 }
             })
             .collect();
-        Self { records: Mutex::new(records), file }
+        Self { records: Mutex::new(records), backoffs: Mutex::default(), file }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<OwnerRecord>> {
@@ -127,6 +196,11 @@ impl Owners {
         r.checked_at = Some(now_s());
         match verdict {
             Ok(rtt) => {
+                drop(records);
+                self.clear_backoff(owner);
+                let mut records = self.lock();
+                let Some(r) = records.iter_mut().find(|r| r.owner == owner) else { return };
+                r.checked_at = Some(now_s());
                 r.healthy = Some(true);
                 r.rtt_ms = Some(u64::try_from(rtt.as_millis()).unwrap_or(u64::MAX));
                 r.error = None;
@@ -136,6 +210,40 @@ impl Owners {
                 r.error = Some(why);
             }
         }
+    }
+
+    /// Why a connection skips `owner` now: it backs off after failed opens. `None` once the
+    /// window has passed or a good check or open ended it.
+    pub fn backing_off(&self, owner: &str) -> Option<String> {
+        self.backing_off_at(owner, Instant::now())
+    }
+
+    fn backing_off_at(&self, owner: &str, now: Instant) -> Option<String> {
+        let backoffs = self.backoffs.lock().unwrap_or_else(|e| e.into_inner());
+        let b = backoffs.get(owner).filter(|b| b.until > now)?;
+        let left = b.until.saturating_duration_since(now);
+        Some(format!("{owner} backing off {} s after: {}", left.as_secs().max(1), b.why))
+    }
+
+    /// An open to `owner` failed for `why`: back it off for the next window, which is returned.
+    pub fn back_off(&self, owner: &str, why: &str) -> Duration {
+        self.back_off_with(owner, why, Instant::now(), jitter())
+    }
+
+    fn back_off_with(&self, owner: &str, why: &str, now: Instant, jitter: f64) -> Duration {
+        let mut backoffs = self.backoffs.lock().unwrap_or_else(|e| e.into_inner());
+        let failures = backoffs.get(owner).map_or(0, |b| b.failures).saturating_add(1);
+        let window = backoff_window(failures, retry_after_in(why), jitter);
+        backoffs.insert(
+            owner.to_owned(),
+            Backoff { failures, until: now + window, why: why.to_owned() },
+        );
+        window
+    }
+
+    /// `owner` answered: its backoff ends.
+    fn clear_backoff(&self, owner: &str) {
+        self.backoffs.lock().unwrap_or_else(|e| e.into_inner()).remove(owner);
     }
 
     fn carried(&self, owner: &str) {
@@ -292,7 +400,8 @@ pub async fn check_all(owners: &Owners, daemon: &Path) {
 pub async fn check(owner: &str, daemon: &Path) -> Result<Duration, String> {
     let started = Instant::now();
     let ping = async {
-        let mut pipe = open_pipe(owner, daemon, &[]).await.map_err(|e| format!("{e:#}"))?;
+        let mut pipe =
+            open_pipe(owner, daemon, &[]).await.map_err(|e| label_refusal(format!("{e:#}")))?;
         pipe.write_all(b"{\"op\":\"ping\",\"check_push\":false}\n")
             .await
             .map_err(|e| format!("send the ping: {e}"))?;
@@ -355,22 +464,30 @@ pub(crate) async fn carry_any(
     let early = first_bytes(&mut client).await;
     let mut refusals = Vec::new();
     for owner in owners.order() {
+        // A backed-off owner gets no pipe: the relay is not asked for another circuit.
+        if let Some(why) = owners.backing_off(&owner) {
+            refusals.push(why);
+            continue;
+        }
         let opened = tokio::time::timeout(OPEN_BOUND, open_pipe(&owner, daemon, &early)).await;
         let mut pipe = match opened {
             Ok(Ok(pipe)) => pipe,
             Ok(Err(e)) => {
-                let why = format!("{e:#}");
+                let why = label_refusal(format!("{e:#}"));
                 owners.note(&owner, Err(why.clone()));
+                owners.back_off(&owner, &why);
                 refusals.push(why);
                 continue;
             }
             Err(_) => {
                 let why = format!("{owner}: no pipe within {} s", OPEN_BOUND.as_secs());
                 owners.note(&owner, Err(why.clone()));
+                owners.back_off(&owner, &why);
                 refusals.push(why);
                 continue;
             }
         };
+        owners.clear_backoff(&owner);
         owners.carried(&owner);
         tokio::io::copy_bidirectional(&mut client, &mut pipe).await.ok();
         return Ok(());
