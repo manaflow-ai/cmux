@@ -427,7 +427,7 @@ cmux Home, and your final reply of each turn is posted there.
   a tab another agent drives: `lease_held` names who does, so wait or
   navigate to get your own tab; `cmux browser right release` when you are
   done. The chat shows a live browser card for each turn that drives a
-  browser or computer: give every `cmux browser` and cua shell call a short
+  browser or computer: give every `cmux browser` call a short
   `description` of the step in the person's terms (e.g. "Returning to
   LinkedIn Messaging"); that is the card's line. After a `screenshot --out
   FILE` the card shows that picture. Payments and typing passwords or codes

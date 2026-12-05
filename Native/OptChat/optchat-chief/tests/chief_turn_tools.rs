@@ -243,6 +243,54 @@ fn turn_tools_send_with_a_delay_queues_it_on_the_owner_and_posts_nothing_now() {
         Call::parse("send", &json!({"text": "soon", "delay_seconds": 5})).is_err(),
         "under a minute is refused"
     );
+    // A sign-in card rides the outbox entry, not the op the owner holds: never later.
+    let Ok(Call::Send(sign_in)) = Call::parse(
+        "send",
+        &json!({"sign_in": {"site": "linkedin.com"}, "delay_seconds": 600}),
+    ) else {
+        panic!("a send call");
+    };
+    let sp = spawner(&h);
+    let refused = run(&mut h, move || sp.send(sign_in));
+    assert!(refused.is_err_and(|e| e.contains("sign-in card")), "nothing queued");
+    assert_eq!(h.owner.lock().unwrap().scheduled.len(), 1, "nothing queued");
+    // Next-step chips go with the scheduled message, as a card after its text.
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.send(SendCall {
+            delay_seconds: Some(7_200),
+            ..send("Check in on the deploy.\n[next: Show the deploy log]")
+        })
+    })
+    .expect("send answers");
+    let scheduled = h.owner.lock().unwrap().scheduled.clone();
+    let Op::MessageSend { parts, .. } = &scheduled[1].1 else {
+        panic!("a message.send");
+    };
+    assert_eq!(texts(parts), "Check in on the deploy.");
+    assert!(
+        parts.iter().any(|p| matches!(p, Part::Card(_))),
+        "the chips are scheduled too: {parts:?}"
+    );
+}
+
+/// `[next: …]` lines leave the text as chips, so the length gate counts only the prose.
+#[test]
+fn turn_tools_next_step_lines_do_not_count_against_the_length_gate() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "what next?");
+    let prose = "The deploy finished and the smoke test passed on every region.";
+    let chips = (0..3)
+        .map(|i| format!("[next: Show me the full deploy log for region number {i} with every line in it]"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sp = spawner(&h);
+    let text = format!("{prose}\n{chips}");
+    let answer = run(&mut h, move || sp.send(send(&text))).expect("short prose posts the first time");
+    assert!(answer.starts_with("outcome:"), "{answer}");
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
 }
 
 #[test]
