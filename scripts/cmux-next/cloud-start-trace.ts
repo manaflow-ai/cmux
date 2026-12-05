@@ -30,15 +30,24 @@ export function clientSpans(marks: Record<string, number> | undefined, createSen
   return [...span("agent_auth", "login", "session_ready"), ...span("first_token", "send", "first_text")];
 }
 
-/** Each hop's ms in one trace: the sum of its winning source's spans (platform wins; network adds server and client). */
+/** The client sources in the platform's order (cmux-platform StartTrace.ts CLIENT_SOURCES): the first with spans wins. */
+const CLIENT_SOURCES = ["app", "cli", "machine"] as const;
+
+/**
+ * Each hop's ms in one trace, by the platform's rule (cmux-platform StartTrace.ts hopDurations): the platform's spans
+ * win; else one client source, the first in CLIENT_SOURCES with spans; network adds the platform's and that client's.
+ * A source's parts are added. Two clients timing the same stretch (the CLI's [send, first_text] and the machine's own
+ * first_token) are never added: that read the stub's 8.7 s first token as 16 s.
+ */
 export function hopDurations(trace: Trace): Partial<Record<Hop, number>> {
+  const sum = (hop: Hop, source: Span["source"]) => trace.spans.filter((s) => s.hop === hop && s.source === source).reduce((n, s) => n + (s.end_ms - s.start_ms), 0);
+  const has = (hop: Hop, source: Span["source"]) => trace.spans.some((s) => s.hop === hop && s.source === source);
   const out: Partial<Record<Hop, number>> = {};
   for (const hop of HOPS) {
-    const spans = trace.spans.filter((s) => s.hop === hop);
-    if (!spans.length) continue;
-    const platform = spans.filter((s) => s.source === "platform");
-    const kept = hop === "network" || !platform.length ? spans : platform;
-    out[hop] = kept.reduce((n, s) => n + (s.end_ms - s.start_ms), 0);
+    const client = CLIENT_SOURCES.find((s) => has(hop, s));
+    const platform = has(hop, "platform");
+    if (!platform && client === undefined) continue;
+    out[hop] = hop === "network" ? (platform ? sum(hop, "platform") : 0) + (client ? sum(hop, client) : 0) : platform ? sum(hop, "platform") : sum(hop, client!);
   }
   return out;
 }
