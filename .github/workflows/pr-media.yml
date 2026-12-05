@@ -47,12 +47,50 @@ permissions: {}
 env:
   # Temporary REST budget attribution until 2026-11-22 00:00 UTC: one gh-call line per GitHub API call
   # (scripts/ci/api_call_log/env.sh). GitHub runs this file from main, and it had no attribution.
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # `workflows:` spells a display name; this is the file behind it
   # (tests/test_ci_workflow_run_sources.py).
   SOURCE_WORKFLOW_PATHS: .github/workflows/ci.yml
 
 jobs:
+  gate:
+    name: Could a tour apply
+    # Plan holds the App keys, so it runs on a one-job secret JIT VM, and on 2026-11-30 it did 5,750 times in 24 h
+    # (a quarter of cmux-gcp-secret-jit-x64's jobs, queued p50 78 s, p90 314 s) to dispatch no tour. This asks git
+    # alone, on the warm pool (no secret, no REST call: git transport is not the REST hour), whether the pull
+    # request changes the app and a tour surface (pr_media.py gate); plan runs only then, or when this could not
+    # tell (any output but `false`). vars.PR_MEDIA_LINUX_GATE=0 turns it off: plan runs for every CI completion.
+    if: ${{ github.repository_owner == 'manaflow-ai' && (vars.PR_MEDIA_LINUX_GATE || '1') != '0' && github.event_name == 'workflow_run' && vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.pull_requests[0].base.ref != 'feat-cmux-next' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      need: ${{ steps.gate.outputs.need }}
+    steps:
+      - name: Checkout the gate from the default branch
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/pr_media.py
+            scripts/ci/product_input_identity.py
+            dogfood/scenarios
+          sparse-checkout-cone-mode: false
+
+      - name: Ask git whether a tour could apply
+        id: gate
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          REPOSITORY: ${{ github.repository }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 scripts/ci/pr_media.py gate
+
   plan:
     name: Pick tours
     # No job for a CI re-run (pr_media.py plan skips one anyway: it repeats failed jobs and
@@ -64,10 +102,20 @@ jobs:
     # A CI run whose conclusion is skipped skipped every job, the static checks too, so it has no app
     # build and pr_media.py plan would exit with nothing to tour: the job never asks for a runner. From
     # 15:33Z to 18:30Z on 2026-11-21 that was 280 of the 672 CI runs this condition let through.
-    if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped') }}
+    # A CI run of a feat-cmux-next pull request asks for no runner either: that branch has no dogfood/scenarios, so
+    # pr_media.py plan finds no tour at its head and ends "changes no checked-in UI tour surface" every time. Those
+    # were nearly all of Pick tours' 6,016 runs and 6,232 runner-min in the 24 h to 2026-12-01 05Z (16 of the last
+    # 17 merged cmux pull requests were based on feat-cmux-next). A run whose pull_requests list is empty still
+    # plans, as before; a dispatch still runs. Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci
+    # time, period." (tests/test_ci_pr_media.py test_feat_cmux_next_ci_runs_start_no_plan)
+    needs: gate
+    if: ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.pull_requests[0].base.ref != 'feat-cmux-next' && needs.gate.outputs.need != 'false') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: reads the pull request and mostly waits; keeps CI's Linux pool free
-    # CI has completed, so its reads return at once.
-    timeout-minutes: 10
+    # CI has completed, so its reads return at once: over the 24 h to 09Z 2026-11-29, 6753 green plans took p50 19 s,
+    # p95 25 s, max 358 s. The 19 that never ended were a one-job runner that went silent (each at its timeout plus
+    # GitHub's 5 min cancel wait: 900 s with timeout-minutes 10, 4.7 runner-h of nothing). 7 min keeps the slowest
+    # green plan with a minute to spare and ends a lost runner's job 3 min sooner.
+    timeout-minutes: 7
     permissions:
       actions: read
       contents: read

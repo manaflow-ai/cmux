@@ -35,8 +35,8 @@ permissions:
 # r2-cache.sh restores through the public URL and refuses to save without it,
 # so without this env every restore missed and every save wrote nothing.
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
 
 
@@ -55,6 +55,9 @@ jobs:
       publisher: ${{ steps.inputs.outputs.publisher }}
       # The pools whose seed goes in the far lane (seed_decide.py).
       far: ${{ steps.inputs.outputs.far }}
+      # The trusted pool when CI_SEED_DERIVED_DATA_STEP=1 routes its seed as a
+      # fleet step, else empty; the seed job's runs-on reads this.
+      step_pool: ${{ vars.CI_SEED_DERIVED_DATA_STEP == '1' && vars.CI_SEED_TRUSTED_POOL || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -124,7 +127,9 @@ jobs:
 
   seed:
     needs: decide
-    if: needs.decide.outputs.build == 'true'
+    # A fork's seed cannot save (no ci-cache-writer secrets there), and the
+    # secret JIT rule's fork branch below would put it on Ubuntu: forks skip it.
+    if: github.repository_owner == 'manaflow-ai' && needs.decide.outputs.build == 'true'
     # Must match pull-request and main full-suite compile admission: the seed
     # key carries the toolchain and the build paths, so a mismatch is a miss,
     # not a wrong hit. tests/test_seed_derived_data.py evaluates both routes.
@@ -154,7 +159,22 @@ jobs:
       # (SEED_POOL_1..3, SEED_TRUSTED_POOL and its extra roots there), in
       # that order: {"include": [{"pool": ...}, {"pool": ..., "root": "2"}]}.
       matrix: ${{ fromJSON(needs.decide.outputs.matrix) }}
-    runs-on: ${{ matrix.pool }}
+    # With CI_SEED_DERIVED_DATA_STEP=1 the trusted pool's seeds build as a
+    # cmux-ci fleet step on any ci-steps mini (scripts/ci/seed-derived-data-step.sh,
+    # admitted by the mini's capacity ledger beside other steps), and this job
+    # is a thin waiter on a secret JIT VM (it holds the R2 credentials) that
+    # saves the returned archive to R2. Before,
+    # a runner held a whole trusted Mac for each seed: 1804 Mac-minutes over
+    # 131 jobs on 2026-11-28, about 1200 of them on the trusted pool
+    # (2026-11-29, Leo: single-label runners must stop taking over entire
+    # Macs; follow CI v2 / RFD 0030). The seed is not per-Mac state: admission
+    # restores it from R2 by key (width, toolchain, canonical root), so any
+    # mini of the owned width can build it. The job keeps its name and its
+    # "Save seed" step, which seed_decide.py reads. Blacksmith pools keep the
+    # runner route. Unset (the default) is the runner route everywhere.
+    # The flag and the trusted pool reach runs-on through decide's step_pool,
+    # not a variable (tests/test_ci_linux_runs_on_no_variable.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.decide.outputs.step_pool != '' && matrix.pool == needs.decide.outputs.step_pool && 'cmux-gcp-secret-jit-x64' || matrix.pool || 'cmux-gcp-secret-jit-x64' }}
     # Two lanes per pool, one seed at a time in each, and never
     # cancel-in-progress. main takes several merges an hour and a cold seed
     # takes 15-20 minutes on Blacksmith (about an hour on the trusted pool), so
@@ -190,8 +210,10 @@ jobs:
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains((endsWith(matrix.pool, 'vcpu-macos-15') && vars.CMUX_CI_XCODE_APP_MACOS_15 || vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15), 'Xcode_27') && '27' || '26' }}
       CMUX_SKIP_ZIG_BUILD: "1"
       CMUX_SEED_ROOT: ${{ matrix.root }}
+      SEED_VIA_STEP: ${{ vars.CI_SEED_DERIVED_DATA_STEP == '1' && matrix.pool == vars.CI_SEED_TRUSTED_POOL && '1' || '' }}
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
+        if: env.SEED_VIA_STEP != '1'
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:-$PWD}"
@@ -203,9 +225,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          submodules: recursive
+          # The waiter needs only the scripts; the fleet step checks out its own.
+          submodules: ${{ env.SEED_VIA_STEP != '1' && 'recursive' || 'false' }}
 
       - name: Prepare admission build paths
+        if: env.SEED_VIA_STEP != '1'
         env:
           MATRIX_POOL: ${{ matrix.pool }}
           TRUSTED_POOL: ${{ vars.CI_SEED_TRUSTED_POOL }}
@@ -261,6 +285,7 @@ jobs:
           fi
 
       - name: Select Xcode
+        if: env.SEED_VIA_STEP != '1'
         run: ./scripts/select-ci-xcode.sh
 
       # A trusted seed Mac keeps the seeds it builds and adopts, so the next
@@ -276,7 +301,7 @@ jobs:
       # seed and any a job used lately (seed_derived_data.LOCAL_KEEP,
       # LOCAL_USED_SECONDS), whatever the disk holds.
       - name: Keep seeds on a trusted Mac
-        if: matrix.pool == vars.CI_SEED_TRUSTED_POOL && contains(format(' {0} ', vars.CI_SEED_KEEP_LOCAL_RUNNERS), format(' {0} ', runner.name))
+        if: env.SEED_VIA_STEP != '1' && (matrix.pool == vars.CI_SEED_TRUSTED_POOL && contains(format(' {0} ', vars.CI_SEED_KEEP_LOCAL_RUNNERS), format(' {0} ', runner.name)))
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -294,6 +319,7 @@ jobs:
           fi
 
       - name: Compute seed key
+        if: env.SEED_VIA_STEP != '1'
         id: key
         run: |
           set -euo pipefail
@@ -306,6 +332,7 @@ jobs:
           echo "scoped=$scoped" >> "$GITHUB_OUTPUT"
 
       - name: Install compilation dependencies
+        if: env.SEED_VIA_STEP != '1'
         run: |
           ./scripts/install-rust-ci.sh
           ./scripts/download-prebuilt-ghosttykit.sh
@@ -318,6 +345,7 @@ jobs:
       # admission does (#57957), so a network failure costs seconds, not the
       # build; a warm cache makes no network call.
       - name: Fetch the pinned cmux-cua source
+        if: env.SEED_VIA_STEP != '1'
         env:
           CMUX_CUA_GIT_TOKEN: ${{ github.token }}
         run: ./scripts/build-cmux-cua.sh --source-only
@@ -326,10 +354,12 @@ jobs:
       # SDK, host major, tool versions and the canonical build location. It
       # reads rustc and cargo, so it follows the install above.
       - name: Identify reusable compiled products
+        if: env.SEED_VIA_STEP != '1'
         id: product-key
         run: python3 scripts/ci/reuse_app_host_products.py key "$CMUX_COMPILE_ADMISSION_DERIVED_DATA"
 
       - name: Cache Swift packages
+        if: env.SEED_VIA_STEP != '1'
         id: swift-package-cache
         uses: ./.github/actions/cache-restore
         with:
@@ -339,6 +369,7 @@ jobs:
           restore-keys: spm-
 
       - name: Sanitize Swift package cache
+        if: env.SEED_VIA_STEP != '1'
         run: python3 scripts/ci/sanitize-xcode-source-packages-cache.py .ci-source-packages
 
       # SwiftPM's evaluated-manifest cache, which compile admission restores
@@ -350,12 +381,13 @@ jobs:
       # would empty the cache every slot on that Mac shares. Owned Macs keep
       # their other roots' entries themselves (`install` merges).
       - name: Compute SwiftPM manifest cache key
+        if: env.SEED_VIA_STEP != '1'
         id: swiftpm-manifest-key
         run: scripts/ci/swiftpm-manifest-cache.sh key >> "$GITHUB_OUTPUT"
 
       - name: Restore SwiftPM manifest cache
         id: swiftpm-manifest-restore
-        if: matrix.root == ''
+        if: env.SEED_VIA_STEP != '1' && (matrix.root == '')
         continue-on-error: true
         uses: ./.github/actions/cache-restore
         with:
@@ -364,7 +396,7 @@ jobs:
           key: ${{ steps.swiftpm-manifest-key.outputs.key }}
 
       - name: Install SwiftPM manifest cache
-        if: matrix.root == ''
+        if: env.SEED_VIA_STEP != '1' && (matrix.root == '')
         run: |
           set -euo pipefail
           if [ "$MANIFEST_CACHE_HIT" = true ]; then
@@ -376,6 +408,7 @@ jobs:
           MANIFEST_CACHE_HIT: ${{ steps.swiftpm-manifest-restore.outputs.cache-hit }}
 
       - name: Resolve Swift packages
+        if: env.SEED_VIA_STEP != '1'
         run: |
           set -euo pipefail
           scripts/ci/compile-app-host-test-product.sh canonical-resolve \
@@ -390,7 +423,7 @@ jobs:
       # saves are write-once per key, so matrix legs racing here are harmless.
       - name: Collect resolved Swift packages
         id: swift-package-collect
-        if: steps.swift-package-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: env.SEED_VIA_STEP != '1' && (steps.swift-package-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main')
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -415,12 +448,12 @@ jobs:
 
       - name: Stage SwiftPM manifest cache
         id: swiftpm-manifest-stage
-        if: matrix.root == '' && steps.swiftpm-manifest-restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: env.SEED_VIA_STEP != '1' && (matrix.root == '' && steps.swiftpm-manifest-restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main')
         continue-on-error: true
         run: scripts/ci/swiftpm-manifest-cache.sh stage "$RUNNER_TEMP/swiftpm-manifests"
 
       - name: Save SwiftPM manifest cache
-        if: steps.swiftpm-manifest-stage.outcome == 'success'
+        if: env.SEED_VIA_STEP != '1' && (steps.swiftpm-manifest-stage.outcome == 'success')
         continue-on-error: true
         uses: ./.github/actions/cache-save
         env:
@@ -437,6 +470,7 @@ jobs:
       # newest pointer: nightly.yml's cold seed of an older main can hold that.
       # A miss is a cold build, which is still a correct seed, just a slower one.
       - name: Adopt the newest seed
+        if: env.SEED_VIA_STEP != '1'
         id: adopt
         continue-on-error: true
         timeout-minutes: 8
@@ -449,10 +483,12 @@ jobs:
             "$PREFIX" "$GITHUB_SHA"
 
       - name: Record seed inputs
+        if: env.SEED_VIA_STEP != '1'
         id: record
         run: python3 scripts/ci/seed_derived_data.py record "$CMUX_CI_CANONICAL_SRC" "$CMUX_COMPILE_ADMISSION_DERIVED_DATA"
 
       - name: Build
+        if: env.SEED_VIA_STEP != '1'
         id: build
         run: |
           set -euo pipefail
@@ -464,7 +500,7 @@ jobs:
           python3 -c "import time; print(f'seconds={time.monotonic() - $started:.1f}')" >> "$GITHUB_OUTPUT"
 
       - name: Forget the adopted-build inode override
-        if: always() && steps.adopt.outputs.hit == 'true'
+        if: env.SEED_VIA_STEP != '1' && (always() && steps.adopt.outputs.hit == 'true')
         continue-on-error: true
         run: defaults delete com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges || true
 
@@ -474,7 +510,7 @@ jobs:
       # the culprit is named within minutes. It only dispatches; a failure to
       # is harmless, since the run's completion triggers the attribution too.
       - name: Start compile attribution
-        if: failure() && steps.build.outcome == 'failure' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: env.SEED_VIA_STEP != '1' && (failure() && steps.build.outcome == 'failure' && github.event_name == 'push' && github.ref == 'refs/heads/main')
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -486,6 +522,7 @@ jobs:
             -d '{"ref":"main"}'
 
       - name: Bound seed size
+        if: env.SEED_VIA_STEP != '1'
         id: bound
         run: python3 scripts/ci/seed_derived_data.py prune "$CMUX_COMPILE_ADMISSION_DERIVED_DATA"
 
@@ -496,25 +533,83 @@ jobs:
       # first hands them to the owned minis about 160 s sooner, the length of
       # the upload (cmuxterm-hq#658).
       - name: Keep the seed on this Mac
-        if: steps.bound.outputs.save == 'true' && env.CMUX_SEED_LOCAL_CACHE != ''
+        if: env.SEED_VIA_STEP != '1' && (steps.bound.outputs.save == 'true' && env.CMUX_SEED_LOCAL_CACHE != '')
         continue-on-error: true
         env:
           SEED_KEY: ${{ steps.key.outputs.scoped }}${{ github.sha }}
           SEED_PREFIX: ${{ steps.key.outputs.prefix }}
         run: python3 scripts/ci/seed_derived_data.py keep "$CMUX_COMPILE_ADMISSION_DERIVED_DATA" "$SEED_KEY" "$SEED_PREFIX"
 
+      # The step route's whole Mac half: one fleet step (cmuxterm-hq
+      # ci_step.go seedDerivedDataScript, class light, sized as a Release
+      # compile) builds the seed in its canonical root and returns one bundle,
+      # the seed archive in r2-cache.sh's layout and its key. The step holds
+      # no secret; "Save seed" below uploads from here. Exit 69/75/124 is no
+      # verdict (no fleet, setup, timeout): no seed, the next push retries.
+      - name: Build the seed on a fleet Mac
+        id: fleet
+        if: env.SEED_VIA_STEP == '1'
+        timeout-minutes: 110
+        run: |
+          set -euo pipefail
+          client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
+          [ -x "$client" ] || { echo "::error::cmux-ci is not installed on runner $RUNNER_NAME"; exit 1; }
+          args=()
+          if [ -n "$CMUX_SEED_ROOT" ]; then args=(--arg=--root --arg="$CMUX_SEED_ROOT"); fi
+          set +e
+          "$client" run --class light --script scripts/ci/seed-derived-data-step.sh --ref "$GITHUB_SHA" \
+            --repo "$GITHUB_REPOSITORY" ${args[@]+"${args[@]}"} \
+            --artifact .build/seed-derived-data-step/seed-bundle.tar \
+            --key "seed-derived-data-${GITHUB_SHA}-root${CMUX_SEED_ROOT:-1}" \
+            --reason "seed-derived-data.yml seed for ${GITHUB_SHA:0:10}, root ${CMUX_SEED_ROOT:-1}" \
+            --timeout 3600 --queue-timeout 2400 2>&1 | tee "$RUNNER_TEMP/seed-step.out"
+          status="${PIPESTATUS[0]}"
+          set -e
+          case "$status" in
+            0) ;;
+            69|75|124) echo "::warning::fleet seed step gave no verdict (cmux-ci exit $status); no seed for this push"; exit 0 ;;
+            *) echo "::error::fleet seed build failed (cmux-ci exit $status)"; exit "$status" ;;
+          esac
+          # The client prints the step's 24-hex id (as cmux-next-agent-conn-chaos.yml reads it).
+          step="$(grep -o -E '\b[0-9a-f]{24}\b' "$RUNNER_TEMP/seed-step.out" | head -1 || true)"
+          [ -n "$step" ] || { echo "::error::no step id in the cmux-ci output"; exit 1; }
+          bundle="$RUNNER_TEMP/seed-bundle"
+          mkdir -p "$bundle" "$RUNNER_TEMP/seed-empty"
+          "$client" artifact "$step" "$bundle/seed-bundle.tar"
+          tar -xf "$bundle/seed-bundle.tar" -C "$bundle"
+          rm -f "$bundle/seed-bundle.tar"
+          python3 - "$bundle/meta.json" "$GITHUB_SHA" "$GITHUB_OUTPUT" "$bundle/seed.tar.zst" <<'PY'
+          import json, re, sys, os
+          meta = json.load(open(sys.argv[1]))
+          key = meta.get("key", "")
+          assert meta.get("head") == sys.argv[2], "the step built another commit"
+          assert re.fullmatch(r"admission-derived-data-v1-macOS-ARM64-[A-Za-z0-9._-]+-j[0-9]+-" + sys.argv[2], key), key
+          save = meta.get("save") == "true" and os.path.isfile(sys.argv[4])
+          with open(sys.argv[3], "a") as out:
+              out.write(f"key={key}\nsave={'true' if save else 'false'}\nseconds={meta.get('build_seconds', '')}\n")
+              out.write(f"hit={meta.get('adopt_hit', '')}\n")
+          PY
+          echo "archive=$bundle/seed.tar.zst" >> "$GITHUB_OUTPUT"
+          echo "empty=$RUNNER_TEMP/seed-empty" >> "$GITHUB_OUTPUT"
+
+      # The step route uploads the fleet step's archive bytes as they are
+      # (CI_CACHE_R2_PREBUILT_ARCHIVE), under the macOS namespace it was
+      # built for; the runner route tars its own DerivedData.
       - name: Save seed
-        if: steps.bound.outputs.save == 'true'
+        if: steps.bound.outputs.save == 'true' || steps.fleet.outputs.save == 'true'
         uses: ./.github/actions/cache-save
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
           CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
+          CI_CACHE_R2_PREBUILT_ARCHIVE: ${{ steps.fleet.outputs.save == 'true' && steps.fleet.outputs.archive || '' }}
+          RUNNER_OS: ${{ steps.fleet.outputs.save == 'true' && 'macOS' || runner.os }}
+          RUNNER_ARCH: ${{ steps.fleet.outputs.save == 'true' && 'ARM64' || runner.arch }}
         with:
           backend: r2
-          path: ${{ env.CMUX_COMPILE_ADMISSION_DERIVED_DATA }}
-          key: ${{ steps.key.outputs.scoped }}${{ github.sha }}
+          path: ${{ steps.fleet.outputs.save == 'true' && steps.fleet.outputs.empty || env.CMUX_COMPILE_ADMISSION_DERIVED_DATA }}
+          key: ${{ steps.fleet.outputs.save == 'true' && steps.fleet.outputs.key || format('{0}{1}', steps.key.outputs.scoped, github.sha) }}
 
       # Publish the product exactly as ci-macos.yml compile admission does
       # (tests/test_seed_derived_data.py pins the copy). Staging and relocation
@@ -529,7 +624,7 @@ jobs:
       # build inputs, and so the product pull requests already adopt.
       - name: Stage compiled package frameworks
         id: stage-products
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.pool == needs.decide.outputs.publisher
+        if: env.SEED_VIA_STEP != '1' && (github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.pool == needs.decide.outputs.publisher)
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -555,7 +650,7 @@ jobs:
 
       - name: Package compiled app-host test product
         id: package-products
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.stage-products.outcome == 'success'
+        if: env.SEED_VIA_STEP != '1' && (github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.stage-products.outcome == 'success')
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -586,7 +681,7 @@ jobs:
       # useful only until main's inputs change again.
       - name: Upload compiled app-host test product
         id: upload-products
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.package-products.outcome == 'success'
+        if: env.SEED_VIA_STEP != '1' && (github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.package-products.outcome == 'success')
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -617,12 +712,12 @@ jobs:
       - name: Summarize
         if: always()
         env:
-          ADOPT_HIT: ${{ steps.adopt.outputs.hit }}
+          ADOPT_HIT: ${{ steps.adopt.outputs.hit || steps.fleet.outputs.hit }}
           ADOPT_KEY: ${{ steps.adopt.outputs.key }}
           ADOPT_REASON: ${{ steps.adopt.outputs.reason }}
           CHANGED: ${{ steps.adopt.outputs.changed_inputs }}
-          BUILD_SECONDS: ${{ steps.build.outputs.seconds }}
-          SAVED: ${{ steps.bound.outputs.save }}
+          BUILD_SECONDS: ${{ steps.build.outputs.seconds || steps.fleet.outputs.seconds }}
+          SAVED: ${{ steps.bound.outputs.save || steps.fleet.outputs.save }}
           PRODUCT_KEY: ${{ steps.product-key.outputs.key }}
           PRODUCT_UPLOAD: ${{ steps.upload-products.outcome }}
         run: |

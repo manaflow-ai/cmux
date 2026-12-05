@@ -61,13 +61,11 @@ PR_GATE_JOBS = (
 )
 EXCEPTIONS = {
     **{job: PR_GATE for job in PR_GATE_JOBS},
-    ("cla.yml", "CLAAssistant"): "pull_request_target CLA job; #48564 owns its runner",
-    ("cla-policy-guard.yml", "validate"): "pull_request_target CLA job; #48564 owns its runner",
     ("sdk-bootstrap-npm.yml", "publish"): "npm provenance publishing needs a GitHub-hosted runner",
     ("fast-checks.yml", "admit"): "PR fast-checks admission: the broker re-dispatches it after 180 s with no runner, "
     "inside a JIT VM's boot; tests/test_ci_fork_runner_routing.py pins its exact expression",
-    ("ci-queue-janitor.yml", "sweep"): "queue janitor's own CI_QUEUE_JANITOR_ON_FLEET route; defaults to repair JIT",
-    ("ci-queue-janitor-watchdog.yml", "watch"): "queue janitor's own CI_QUEUE_JANITOR_ON_FLEET route",
+    ("ci-queue-janitor.yml", "sweep"): "queue janitor's on_fleet recovery dispatch; defaults to repair JIT",
+    ("ci-queue-janitor-watchdog.yml", "watch"): "watches the repair JIT label from the fleet label and dispatches the on_fleet sweep",
     ("ci-cloud-overflow-probe.yml", "watch"): "the overflow watch flips routing when the fleet stalls, so it may not "
     "wait on a fleet VM; main pins its frozen label (tests/test_ci_cloud_overflow_switch.py WATCH_FROZEN)",
     **{job: AD_HOC_SIGN for job in (("ci-guards.yml", "workflow-guard-tests"), ("cmux-next-dev-daily.yml", "rcodesign"),
@@ -75,6 +73,16 @@ EXCEPTIONS = {
                                     ("rcodesign-parity-proof.yml", "rcodesign"),
                                     ("rcodesign-parity-proof.yml", "compare"))},
 }
+
+
+# A release or signing secret: the release App (CMUX_RELEASE_APP_*), App Store Connect, notary, Apple, Sparkle or
+# signing credentials, or a release, signing, promote or notarization environment, which holds such secrets.
+RELEASE_SECRET = re.compile(
+    r"secrets\.(?:CMUX_RELEASE_APP\w*|\w*(?:SIGN|NOTAR|APPLE|_P12|PRIVATE_KEY|SPARKLE|ASC_|RELEASE)\w*)")
+RELEASE_ENVIRONMENT = re.compile(r"release|sign|promote|notar")
+# The only owned label a release job may yield. The other one-job JIT labels (cmux-gcp-nightly-jit-x64 above all) are
+# also served by runner hosts that never hold the release key; only the secret JIT label is kept to hosts that may.
+RELEASE_LABELS = frozenset({SECRET_JIT_LABEL, "ubuntu-24.04"})
 
 
 def top_level_operands(expression: str) -> list[str]:
@@ -147,6 +155,22 @@ def secret_linux_jobs():
                 yield path.name, job_id, runs_on
 
 
+def release_linux_jobs():
+    """(file, job id, job) for each Linux job holding a release or signing secret or a release environment."""
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        document = yaml.safe_load(path.read_text())
+        if not isinstance(document, dict):
+            continue
+        for job_id, job in (document.get("jobs") or {}).items():
+            if not isinstance(job, dict) or "uses" in job or not isinstance(job.get("runs-on"), str):
+                continue
+            if not is_linux(job["runs-on"]):
+                continue
+            environment = job.get("environment")
+            environment = str((environment.get("name") if isinstance(environment, dict) else environment) or "")
+            if RELEASE_SECRET.search(yaml.safe_dump(job)) or RELEASE_ENVIRONMENT.search(environment):
+                yield path.name, job_id, job
+
 def leads_with_jit(runs_on: str) -> bool:
     """True when RUNS_ON is a JIT label, or its first operand after the fork and fork-PR branches yields one."""
     if runs_on.strip() == SECRET_JIT_LABEL:
@@ -194,6 +218,26 @@ class SecretJobsSecretJitTest(unittest.TestCase):
         self.assertFalse(leads_with_jit(
             FORK_BRANCH + "vars.X != '1' && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}"))
 
+
+    def test_release_jobs_take_only_the_secret_jit_label(self) -> None:
+        """A job with a release or signing secret yields only the secret JIT label, on every attempt."""
+        offenders = []
+        for name, job_id, job in release_linux_jobs():
+            stray = sorted(label for label in runner_labels(owner_selector(job["runs-on"]))
+                           if label not in RELEASE_LABELS and JIT_LABEL.fullmatch(f"'{label}'"))
+            if stray:
+                offenders.append(f"{name} {job_id}: {stray}")
+        self.assertEqual(offenders, [], f"release and signing jobs must ask only for '{SECRET_JIT_LABEL}'")
+        self.assertIn(("nightly.yml", "promote-nightly-next"), {(n, j) for n, j, _ in release_linux_jobs()})
+
+    def test_release_detector(self) -> None:
+        for body in ("APP_ID: ${{ secrets.CMUX_RELEASE_APP_ID }}", "k: ${{ secrets.ASC_API_KEY_P8_BASE64 }}",
+                     "k: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}", "k: ${{ secrets.SPARKLE_PRIVATE_KEY }}"):
+            self.assertTrue(RELEASE_SECRET.search(body), body)
+        for body in ("k: ${{ secrets.GITHUB_TOKEN }}", "k: ${{ secrets.CMUX_BOT_APP_ID }}", "k: ${{ secrets.R2_KEY }}"):
+            self.assertFalse(RELEASE_SECRET.search(body), body)
+        for env in ("release", "release-next", "nightly-next-promote", "release-surface-ack"):
+            self.assertTrue(RELEASE_ENVIRONMENT.search(env), env)
 
     def test_pr_gate_jobs_stay_warm(self) -> None:
         """A PR-gate job must not wait for a JIT VM's boot, and its secret steps must stay optional."""

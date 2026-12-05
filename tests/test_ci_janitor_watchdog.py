@@ -38,6 +38,9 @@ with open(state / "calls.jsonl", "a") as log:
 if args[:1] == ["api"]:
     path = args[1].split("?")[0]
     if path.endswith("/actions/artifacts"):
+        if os.environ.get("FAKE_ARTIFACTS_FAIL"):
+            print("gh: API rate limit exceeded for installation (HTTP 403)", file=sys.stderr)
+            sys.exit(1)
         print(os.environ["FAKE_NEWEST"])
         sys.exit(0)
     if "runner" in path:
@@ -89,7 +92,7 @@ class WatchdogStepTests(unittest.TestCase):
         (self.tmp / "issues.json").write_text(json.dumps(issues))
 
     def run_step(self, *, repo_runners=(), groups=None, age_seconds=9159, route_token="route-token",
-                 roster_fail=False, label=LABEL) -> subprocess.CompletedProcess:
+                 roster_fail=False, label=LABEL, artifacts_fail=False) -> subprocess.CompletedProcess:
         (self.tmp / "roster.json").write_text(json.dumps({"repo": list(repo_runners), "groups": groups or {}}))
         newest = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=age_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
         env = {
@@ -106,6 +109,8 @@ class WatchdogStepTests(unittest.TestCase):
         }
         if roster_fail:
             env["FAKE_ROSTER_FAIL"] = "1"
+        if artifacts_fail:
+            env["FAKE_ARTIFACTS_FAIL"] = "1"
         return subprocess.run(["bash", "-c", step_script()], cwd=ROOT, env=env, capture_output=True, text=True,
                               timeout=60, check=False)
 
@@ -177,8 +182,29 @@ class WatchdogStepTests(unittest.TestCase):
         body = self.body_of(create)
         self.assertIn("Runner label starved: cmux-gcp-repair-jit-x64", create)
         self.assertIn("one-job JIT label", body)
-        self.assertIn("CI_QUEUE_JANITOR_ON_FLEET=1", body)
+        self.assertIn("dispatched one real sweep with `on_fleet=true`", body)
         self.assertNotIn("roster", body)
+        # It recovers, not just reports: one real sweep on the fleet label (no repository variable to flip).
+        dispatches = [call["args"] for call in self.calls() if call["args"][:2] == ["workflow", "run"]]
+        self.assertEqual(dispatches, [["workflow", "run", "ci-queue-janitor.yml", "--ref", "main",
+                                       "-f", "on_fleet=true", "-f", "dry_run=false"]])
+
+    def test_a_stale_fleet_sweep_dispatches_nothing(self) -> None:
+        done = self.run_step(repo_runners=[runner(1, status="offline")])
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual([call for call in self.calls() if call["args"][:2] == ["workflow", "run"]], [])
+        [create] = self.issue_writes("create")
+        self.assertIn("without `on_fleet`", self.body_of(create))
+
+    def test_an_unread_snapshot_age_warns_and_files_nothing(self) -> None:
+        # 36 of 69 watchdog runs in a day failed on a spent workflow-token hour and went green on the rerun.
+        for label in (LABEL, "cmux-gcp-repair-jit-x64"):
+            done = self.run_step(artifacts_fail=True, label=label)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn("Janitor snapshot unread", done.stdout)
+            self.assertEqual(self.issue_writes("create"), [])
+            self.assertEqual(self.issue_writes("comment"), [])
+            self.assertEqual([call for call in self.calls() if call["args"][:2] == ["workflow", "run"]], [])
 
     def test_a_fresh_snapshot_reads_no_roster_and_files_nothing(self) -> None:
         done = self.run_step(age_seconds=60, repo_runners=[runner(1)])

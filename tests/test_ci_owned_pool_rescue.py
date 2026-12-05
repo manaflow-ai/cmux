@@ -7522,7 +7522,14 @@ class Workflow(unittest.TestCase):
                 self.assertIn("github.run_attempt == 1", upload["if"], path)
 
     def test_job_timeout_covers_the_watch_and_the_cancel_wait(self):
-        timeout = self.doc["jobs"]["rescue"]["timeout-minutes"] * 60
+        # The sweeper gets 345 minutes, a single watch 195: no Blacksmith runner is held past the
+        # job's own bound (2026-11-18, the org vCPU cap starved every size).
+        sweeper = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.run_id)"
+        self.assertEqual(self.doc["jobs"]["rescue"]["timeout-minutes"], f"${{{{ {sweeper} && 345 || 195 }}}}")
+        self.assertIn(sweeper, self.doc["concurrency"]["group"])
+        timeout, single = 345 * 60, 195 * 60
+        self.assertEqual(rescue.RESCUE_JOB_LIFETIME_SECONDS, timeout)
+        self.assertEqual(single, rescue.JOB_TIMEOUT_SECONDS)
         self.assertGreaterEqual(timeout, rescue.JOB_TIMEOUT_SECONDS)
         # A sweeper adopts runs, then gives a rescue under way its grace, within a hosted job's 6 hours.
         self.assertLessEqual(rescue.SWEEP_SECONDS + rescue.RESCUE_GRACE_SECONDS,
@@ -8763,6 +8770,10 @@ class OpenHeadPlacementRerun(unittest.TestCase):
         self.assertTrue(rescue.long_owned_wait(asked, ten, SIDE_STD, START))
         self.assertFalse(rescue.long_owned_wait(asked, job_at(rescue.PRIORITY_REPLACE_SECONDS - 1), SIDE_STD, START))
         self.assertFalse(rescue.long_owned_wait(asked, ten, BLACKSMITH, START), "only an owned label is replaced")
+        for label in ("mac-std", "mac-light", "mac-gui"):
+            self.assertTrue(rescue.long_owned_wait(asked, ten, label, START), "a version-free label is owned too")
+            self.assertFalse(rescue.long_owned_wait(target, ten, label, START))
+        self.assertFalse(rescue.long_owned_wait(asked, ten, "mac-xl", START), "no label glaeda gives")
         self.assertLess(rescue.PRIORITY_REPLACE_SECONDS, rescue.OWNED_REPLACE_SECONDS)
 
     def test_priority_pull_reads_the_leo_ask_label_only(self):
@@ -10950,6 +10961,64 @@ class ReleasedWatch(unittest.TestCase):
             raise urllib.error.URLError("down")
         calls, _ = self.sweep(api, follow, ticks=20)
         self.assertEqual(len(calls), 1)
+
+
+class VersionFreeLabels(unittest.TestCase):
+    """glaeda's version-free owned labels (mac-std, mac-light, mac-gui, ...) are watched like the glaeda- ones."""
+
+    FREE = ("mac-std", "mac-light", "mac-gui", "mac-gateway", "mac-sim", "mac-trusted-std", "mac-trusted-gui",
+            "mac-nightly", "mac-nightly-xl", "mac-dev", "mac-dev-light", "mac-fast")
+    NOT = ("mac", "mac-xl", "mac-std-xcode-26.6", "mac-trusted", "mac-trusted-signing", "mac-ios-sim", "macos-26",
+           "blacksmith-6vcpu-macos-26", "mac-runner-cmux9")
+
+    def test_a_job_on_a_version_free_label_is_an_owned_job(self):
+        for label in self.FREE:
+            self.assertEqual(rescue.job_pool({"labels": ["self-hosted", label]}), label)
+            self.assertEqual(rescue.owned_mac({"labels": [label]}), label)
+            self.assertTrue(rescue.owned_mac_label(label), label)
+        for label in self.NOT:
+            self.assertIsNone(rescue.job_pool({"labels": [label]}), label)
+            self.assertIsNone(rescue.owned_mac({"labels": [label]}), label)
+            self.assertFalse(rescue.owned_mac_label(label), label)
+        self.assertFalse(rescue.owned_mac_label(None))
+
+    def test_the_versioned_labels_are_owned_as_before(self):
+        for label in (MINI, "glaeda-side-std-xcode-26.6", "glaeda-trusted-std-xcode-26.6",
+                      "glaeda-root-trusted-std-xcode-26.6", "glaeda-session-std-xcode-26.6", "glaeda-dev-std-xcode-26.6"):
+            self.assertEqual(rescue.job_pool({"labels": [label]}), label)
+            self.assertEqual(rescue.owned_mac({"labels": [label]}), label)
+
+    def test_the_trusted_and_dev_shapes_take_both_namings(self):
+        for label in ("glaeda-trusted-std-xcode-26.6", "glaeda-root-trusted-light-xcode-27.2", "mac-trusted-std",
+                      "mac-trusted-light", "mac-trusted-xl", "mac-trusted-gui"):
+            self.assertTrue(rescue.TRUSTED_LABEL.fullmatch(label), label)
+        for label in ("mac-trusted", "mac-trusted-nightly", "mac-trusted-signing", "mac-std", "mac-trusted-std-x",
+                      "glaeda-trusted", "glaeda-std-xcode-26.6"):
+            self.assertIsNone(rescue.TRUSTED_LABEL.fullmatch(label), label)
+        for label in ("glaeda-dev-std-xcode-26.6", "glaeda-aws-dev-light-xcode-26", "mac-dev", "mac-dev-xl", "mac-dev-light"):
+            self.assertTrue(rescue.DEV_LABEL.fullmatch(label), label)
+            self.assertEqual(rescue.started_dev_compile([{"status": "in_progress", "runner_name": "r", "labels": [label]}]),
+                             label)
+        for label in ("mac-dev-std", "mac-fast", "mac-std", "mac-nightly", "glaeda-fast-std-xcode-26.6"):
+            self.assertIsNone(rescue.DEV_LABEL.fullmatch(label), label)
+            self.assertIsNone(rescue.started_dev_compile([{"status": "in_progress", "runner_name": "r",
+                                                           "labels": [label]}]), label)
+
+    def test_the_roster_counts_version_free_labels_beside_the_versioned(self):
+        roster = rescue.runner_roster(runner_state([("cmux11-glaeda", SIDE), ("cmux11-glaeda-2", "mac-std"),
+                                                    ("cmux12-glaeda", "mac-std"), ("cmux9-glaeda", "mac-gui"),
+                                                    ("bs-1", "blacksmith-6vcpu-macos-26")]))
+        self.assertEqual(set(roster), {SIDE, "mac-std", "mac-gui"})
+        self.assertEqual(sum(roster["mac-std"].values()), 2)
+        self.assertEqual(sum(roster[SIDE].values()), 1)
+
+    def test_a_stall_never_moves_to_or_from_a_label_that_names_no_xcode(self):
+        self.assertEqual(rescue.owned_compatible("glaeda-std-xcode-26.6", "glaeda-side-std-xcode-26.6"), "")
+        self.assertIn("not glaeda-std-xcode-26.6's class and Xcode",
+                      rescue.owned_compatible("glaeda-std-xcode-26.6", "glaeda-side-std-xcode-27.2"))
+        for source, destination in (("mac-std", "glaeda-side-std-xcode-26.6"), ("glaeda-std-xcode-26.6", "mac-std"),
+                                    ("mac-std", "mac-light"), ("mac-std", "mac-std"), ("mac-gui", "mac-std")):
+            self.assertIn("names no Xcode", rescue.owned_compatible(source, destination), (source, destination))
 
 
 if __name__ == "__main__":

@@ -4,7 +4,11 @@
 Only a metadata job checked out at a protected main SHA may execute this helper with
 actions:write. The PR pairing job receives numeric run metadata, never that token.
 The existing fleet controller holds each read until completion (maximum 300 seconds).
-Renewals share one ten-minute deadline; any transport refusal ends the request.
+Renewals share one 25-minute deadline: the producer runs at most 6 minutes, and the rest
+covers its JIT runner's queue (cmux#62287 run 46591679593 attempt 2: dispatched 07:45:56Z,
+started 07:56:03Z, six seconds past a ten-minute deadline). A read of the run is safe to repeat,
+so a controller 502/503/504 or dropped connection is read again within the deadline (run
+46605427040: one 503 at 08:24:49Z ended the gate); any other refusal ends the request.
 """
 from __future__ import annotations
 
@@ -65,20 +69,38 @@ def check_run(run, run_id, producer_sha, *, controller=False):
         raise NoVerdict("snapshot producer run identity/attempt does not match the protected dispatch")
 
 
-def wait_run(controller, run_id, producer_sha, *, read=read_json, clock=time.monotonic, seconds=600):
+RETRY_HTTP = (502, 503, 504)
+
+
+def wait_run(controller, run_id, producer_sha, *, read=read_json, clock=time.monotonic, seconds=1500, sleep=time.sleep):
     parsed = urllib.parse.urlsplit(controller)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ("", "/"):
         raise NoVerdict("missing or invalid existing CMUX_FLEET_CONTROLLER route")
     deadline = clock() + seconds
-    # Two server-held reads normally span the deadline. The small hard cap also
-    # refuses a broken endpoint returning nonterminal snapshots immediately.
-    for _ in range(3):
+    # Five server-held reads span the deadline. The small hard cap also
+    # refuses a broken endpoint returning nonterminal snapshots immediately;
+    # four of its reads may be controller restarts.
+    blips = 0
+    for _ in range(10):
         remaining = deadline - clock()
         if remaining <= 0:
             break
         hold = min(300, remaining)
         url = f"{controller.rstrip('/')}/v1/github/runs/{run_id}?wait={hold:.3f}&attempt=1"
-        doc = read(url, timeout=min(hold + 10, remaining))
+        try:
+            doc = read(url, timeout=min(hold + 10, remaining))
+        except urllib.error.HTTPError as error:
+            if error.code not in RETRY_HTTP or blips >= 4:
+                raise
+            blips += 1
+            sleep(min(15, max(0, deadline - clock())))
+            continue
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if blips >= 4:
+                raise
+            blips += 1
+            sleep(min(15, max(0, deadline - clock())))
+            continue
         run = doc.get("run")
         if run is not None:
             check_run(run, run_id, producer_sha, controller=True)
@@ -88,7 +110,7 @@ def wait_run(controller, run_id, producer_sha, *, read=read_json, clock=time.mon
             return
         if doc.get("note") or doc.get("evicted_open"):
             raise NoVerdict("snapshot producer is unavailable from the existing controller route")
-    raise NoVerdict("snapshot producer condition wait exhausted its ten-minute deadline")
+    raise NoVerdict("snapshot producer condition wait exhausted its 25-minute deadline (producer queued or running past it)")
 
 
 def dispatch(head_sha, request_id, producer_sha, controller, token, *, read=read_json, waiter=wait_run):
@@ -104,10 +126,11 @@ def dispatch(head_sha, request_id, producer_sha, controller, token, *, read=read
     run_id = response.get("workflow_run_id")
     if type(run_id) is not int or run_id <= 0:
         raise NoVerdict("dispatch returned no exact workflow_run_id; no run discovery is permitted")
-    # One immutable identity read, not a status loop. If main moved after checkout,
-    # fail closed instead of executing one revision and trusting another producer.
-    run = read(f"{api}/actions/runs/{run_id}", token=token)
-    check_run(run, run_id, producer_sha)
+    # No GitHub read of the new run: right after the dispatch it answered 404, then 403
+    # (cmux#62287 runs 46250597638, 46251450857), and the gate had no verdict. The
+    # controller checks the same identity (id, producer SHA, main, workflow_dispatch,
+    # workflow path, repository, attempt 1) on every read that carries the run, and
+    # success needs that run, so a moved main still fails closed.
     waiter(controller, run_id, producer_sha)
     return {"producer_run": str(run_id), "producer_sha": producer_sha, "request_id": request_id}
 
@@ -122,6 +145,10 @@ def main():
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             output.write("".join(f"{key}={value}\n" for key, value in values.items()))
         return 0
+    except urllib.error.HTTPError as error:
+        where = urllib.parse.urlsplit(error.url or "")
+        print(f"::error::Snapshot infrastructure/no verdict: HTTP {error.code} from {where.netloc}{where.path}: {error.reason}")
+        return 2
     except (NoVerdict, OSError, ValueError, KeyError, urllib.error.URLError) as error:
         print(f"::error::Snapshot infrastructure/no verdict: {error}")
         return 2

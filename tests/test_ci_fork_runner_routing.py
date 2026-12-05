@@ -1671,7 +1671,6 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         """pull_request_target and comment events run fork-started jobs with trusted tokens."""
         roots = outsider_triggered_workflows()
         self.assertIn(WORKFLOWS / "cla.yml", roots)
-        self.assertIn(WORKFLOWS / "claude.yml", roots)
         errors: list[str] = []
         for path in fork_exercised_workflows(roots):
             errors.extend(outsider_runner_errors(path.name, path.read_text(encoding="utf-8")))
@@ -1726,10 +1725,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 self.assertEqual(len(runs_on), 1, runs_on)
                 if not LITERAL_EPHEMERAL_LINE.match(runs_on[0]):
                     self.assertRegex(runs_on[0], TRUSTED_RUNNER_LINE)
-                if workflow in {"cla.yml", "cla-policy-guard.yml"}:
-                    self.assertIn(runs_on[0].strip(), ("runs-on: " + CLA_TRUSTED_RUNNER_EXPRESSION,
-                                                       "runs-on: " + GATE_CLA_TRUSTED_RUNNER_EXPRESSION))
-                if workflow == "backend-migrations.yml":
+                if workflow in {"cla.yml", "cla-policy-guard.yml", "backend-migrations.yml"}:
                     # The required gates' reserved label leads (test_ci_required_gate_label.py).
                     # Written out as a literal, the label the gate switch and trusted selector resolved to.
                     self.assertEqual(runs_on[0].split(" #", 1)[0].strip(),
@@ -1835,7 +1831,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         for name in ("pick-nightly-app-runner", "pick-classic-prepare-runner"):
             runs_on = jobs[name]["runs-on"]
             self.assertIn("github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64'", runs_on, name)
-            self.assertTrue(runs_on.rstrip("} ").endswith("'blacksmith-2vcpu-ubuntu-2404'"), name)
+            self.assertTrue(runs_on.rstrip("} ").endswith("'cmux-gcp-secret-jit-x64'"), name)
 
     def test_key_holding_linux_jobs_follow_linux_runner_through_the_bounded_selector(self) -> None:
         runs_on = {(workflow, job): line for workflow, job, line in app_key_jobs()}
@@ -1982,8 +1978,8 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             fork, f"{fork}{scheduled}'cmux-fleet-linux-x64' || ", 1)), [])
         self.assertNotEqual(runner_label_errors(TRUSTED_RUNNER_EXPRESSION.replace(
             fork, f"{fork}{scheduled}'cmux-gcp-lane-x64' || ", 1)), [])
-        # The queue janitor's sweep: GitHub-hosted Ubuntu last, after the fork branch and the fleet switch.
-        janitor = "vars.CI_QUEUE_JANITOR_ON_FLEET == '1' && 'cmux-fleet-linux-x64' || 'ubuntu-24.04'"
+        # The queue janitor's sweep: GitHub-hosted Ubuntu last, after the fork branch and the fleet dispatch input.
+        janitor = "inputs.on_fleet && 'cmux-fleet-linux-x64' || 'ubuntu-24.04'"
         self.assertEqual(runner_label_errors(f"${{{{ {fork}{janitor} }}}}"), [])
         for refused in (f"${{{{ {fork}vars.X == '1' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}}}",
                         f"${{{{ vars.X == '1' && 'cmux-fleet-linux-x64' || 'ubuntu-24.04' }}}}",

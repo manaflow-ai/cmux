@@ -55,10 +55,7 @@ GATE_JOBS = {
 }
 # Jobs whose move waits on a validator that runs from base (see the module docstring), with the step that moves
 # them. Each still uses the exact selector the validator admits today.
-STAGED = {
-    ("cla-policy-guard.yml", "validate"): "a guard-only PR, once the validator admitting the gate selector is on main",
-    ("cla.yml", "CLAAssistant"): "a policy PR to the cla.yml bytes CLA_ACTION_RUNNER_SUCCESSOR_PINS pins",
-}
+STAGED: dict[tuple[str, str], str] = {}
 # Jobs behind a required check that need no one-job VM lead with cmux-linux, the persistent pool, instead: the
 # merge-group bridge only echoes (no token, no checkout, permissions {}). On 2026-11-21 the gate JIT label started
 # nothing from about 14:40Z while about 300 persistent runners sat idle, so its jobs queued for hours. They take the
@@ -154,8 +151,14 @@ class RequiredGateLabelTest(unittest.TestCase):
         validator = (ROOT / "scripts" / "ci" / "validate-cla-policy.rb").read_text(encoding="utf-8")
         gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND, 1)
         self.assertIn(gate_selector.replace('"', '\\"'), validator)
-        self.assertIn("CLA_RUNNERS = ([CLA_RUNNER] + CLA_BLACKSMITH_RUNNERS + [CLA_TRUSTED_RUNNER_EXPRESSION, "
-                      "CLA_GATE_RUNNER_EXPRESSION]).freeze", validator)
+        self.assertIn("CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION].freeze",
+                      validator)
+        self.assertIn("CLA_RUNNERS = ([CLA_RUNNER] + CLA_BLACKSMITH_RUNNERS + [CLA_TRUSTED_RUNNER_EXPRESSION] + "
+                      "CLA_GATE_RUNNER_EXPRESSIONS +\n  [CLA_OWNED_GATE_RUNNER_EXPRESSION]).freeze", validator)
+        # GCP CI is at zero (2026-12-04): the CLA jobs move to the owned one-job runners, whose names carry -oc-
+        # (containers) or -el- (elastic runners); the validator admits that selector and guard before they move.
+        self.assertIn('CLA_OWNED_GATE_LABEL = "cmux-owned-ci-x64".freeze', validator)
+        self.assertIn('CLA_OWNED_ONE_JOB_RUNNER_INFIXES = ["-oc-", "-el-"].freeze', validator)
         self.assertIn('CLA_GATE_RUNNER_PREFIX = "cmux-gha-runner-gt-".freeze', validator)
 
     def test_only_gate_jobs_ask_for_the_gate_label(self) -> None:

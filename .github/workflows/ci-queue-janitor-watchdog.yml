@@ -1,15 +1,16 @@
 name: CI queue janitor watchdog
 
 # The queue janitor's sweep (ci-queue-janitor.yml) runs on a one-job repair VM
-# (cmux-gcp-repair-jit-x64), or on cmux-fleet-linux-x64 when the repository variable
-# CI_QUEUE_JANITOR_ON_FLEET is 1, and is what files "Runner label starved:
-# <label>" issues. When its label starts no runner the sweep cannot run, so it
-# can never report its own label. This watchdog watches the label the sweep
-# runs on (LABEL follows the same variable) and runs on the other one, never on
+# (cmux-gcp-repair-jit-x64) and is what files "Runner label starved: <label>"
+# issues. When its label starts no runner the sweep cannot run, so it can never
+# report its own label. This watchdog watches that label (LABEL) and runs on the
+# fleet label, never on
 # a Blacksmith label, in its own workflow (a sweep queued in the janitor's
 # concurrency group would hold a job of that workflow pending too). It reads
 # only the age of the newest macos-pool-load artifact. Over STALE_SECONDS it
-# opens the issue for the sweep's label; the next sweep that runs closes it
+# opens the issue for the sweep's label and dispatches one real sweep with
+# on_fleet, which runs on the fleet label (its own concurrency group), so the
+# snapshot recovers with no repository variable to flip; the next sweep that runs closes it
 # (starved_labels.sync_issues()). tests/test_ci_janitor_watchdog_route.py.
 # cmux run 43807536777 sat queued on that label for 13 h with no alert
 # (tests/test_ci_starved_labels.py).
@@ -37,29 +38,29 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   watch:
     name: Alert when the janitor sweep stops publishing
     if: github.repository_owner == 'manaflow-ai'
     permissions:
-      actions: read
+      actions: write # dispatches the fleet sweep when the repair label mints no VM
       contents: read # the roster script and the GitHub API wait
       issues: write
-    # Off the label it watches: the fleet label while the sweep is on its one-job repair VM, the repair VM while
-    # CI_QUEUE_JANITOR_ON_FLEET=1 puts the sweep on the fleet label. GitHub-hosted Ubuntu starts nothing in
+    # Off the label it watches: the fleet label, while the sweep is on its one-job repair VM. No repository
+    # variable picks it (tests/test_ci_linux_runs_on_no_variable.py). GitHub-hosted Ubuntu starts nothing in
     # manaflow-ai (Leo, 2026-11-21: "the ci must flow").
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_QUEUE_JANITOR_ON_FLEET != '1' && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }}
     timeout-minutes: 20
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      # The sweep's label, from the same variable as ci-queue-janitor.yml's runs-on.
-      LABEL: ${{ vars.CI_QUEUE_JANITOR_ON_FLEET == '1' && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}
+      # The scheduled sweep's label: ci-queue-janitor.yml's runs-on when on_fleet is not set.
+      LABEL: cmux-gcp-repair-jit-x64
       STALE_SECONDS: "1800"
       # An unread roster files only past this age: a GitHub outage that hides the roster also delays the sweep.
       UNREAD_ROSTER_SECONDS: "3600"
@@ -111,8 +112,15 @@ jobs:
           ROUTE_TOKEN: ${{ steps.route-token.outputs.token }}
         run: |
           set -euo pipefail
-          newest="$(gh api "repos/$GH_REPO/actions/artifacts?name=macos-pool-load&per_page=20" \
-            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main") | .created_at] | max // ""')"
+          # An unread snapshot age is not a stale sweep. When the workflow token's hour is spent the read fails past
+          # GH_BUDGET_WAIT_MAX_SECONDS; failing here marked 36 of 69 runs red in a day, each green on the rerun after
+          # the reset. Warn and let the next tick (15 min) read it.
+          if ! newest="$(gh api "repos/$GH_REPO/actions/artifacts?name=macos-pool-load&per_page=20" \
+            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main") | .created_at] | max // ""')"; then
+            echo "::warning::Janitor snapshot unread: the artifact listing failed (most often the workflow token's hourly API budget); the next tick reads it again"
+            echo "- Janitor snapshot unread: the artifact listing failed; the next tick reads it again" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           age=999999
           if [ -n "$newest" ]; then
             age=$(( $(date -u +%s) - $(date -u -d "$newest" +%s) ))
@@ -159,11 +167,17 @@ jobs:
             why="The live roster could not be read, so whether the label is starved or saturated is unknown ($detail)."
           fi
           if [ "$LABEL" = "cmux-fleet-linux-x64" ]; then
-            move="The sweep runs on \`$LABEL\` because the repository variable \`CI_QUEUE_JANITOR_ON_FLEET\` is 1, so that label is likely booting no runners. Unset that variable to move the sweep back to its one-job repair VM \`cmux-gcp-repair-jit-x64\`"
+            move="The sweep runs on \`$LABEL\` (a dispatch with \`on_fleet\`), so that label is likely booting no runners. Dispatch ci-queue-janitor.yml without \`on_fleet\` to run the sweep on its one-job repair VM \`cmux-gcp-repair-jit-x64\`"
           else
-            move="The sweep runs on the one-job JIT label \`$LABEL\`, so the runner scaler is likely minting no VM for it (cmuxterm-hq tools/fleet-reconcilers/runner_pool.py). Set the repository variable \`CI_QUEUE_JANITOR_ON_FLEET=1\` to move the sweep to \`cmux-fleet-linux-x64\`"
+            # Recover first, then tell: one real sweep on the fleet label, in its own concurrency group.
+            if gh workflow run ci-queue-janitor.yml --ref main -f on_fleet=true -f dry_run=false; then
+              dispatched="This watchdog dispatched one real sweep with \`on_fleet=true\`, which runs on \`cmux-fleet-linux-x64\`"
+            else
+              dispatched="This watchdog's dispatch of a sweep with \`on_fleet=true\` failed, so dispatch ci-queue-janitor.yml with \`on_fleet=true\` and \`dry_run=false\` by hand"
+            fi
+            move="The sweep runs on the one-job JIT label \`$LABEL\`, so the runner scaler is likely minting no VM for it (cmuxterm-hq tools/fleet-reconcilers/runner_pool.py). $dispatched"
           fi
-          body="$lead ${age}s (newest: ${newest:-none}). ${why:+$why }$move, cancel the waiting ci-queue-janitor run that holds its concurrency group (or, if GitHub refuses that cancel, move the group key in ci-queue-janitor.yml), and dispatch a fresh sweep (docs/ci-runners.md). The next sweep that runs closes this issue."
+          body="$lead ${age}s (newest: ${newest:-none}). ${why:+$why }$move. If no sweep publishes after that, cancel the waiting ci-queue-janitor run that holds its concurrency group (or, if GitHub refuses that cancel, move the group key in ci-queue-janitor.yml) and dispatch a fresh sweep (docs/ci-runners.md). The next sweep that runs closes this issue."
           echo "::error::$title: no janitor snapshot for ${age}s; $detail"
           echo "- $title: no janitor snapshot for ${age}s; $detail" >> "$GITHUB_STEP_SUMMARY"
           existing="$(gh issue list --state open --search "\"$title\" in:title" --json number,title 2>/dev/null |

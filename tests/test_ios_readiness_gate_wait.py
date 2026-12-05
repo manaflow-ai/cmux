@@ -57,7 +57,7 @@ FAKE_DATE = textwrap.dedent(
 
 
 class GateWaitTest(unittest.TestCase):
-    def run_step(self, states: list[str], next_run: str = "", grace: str = "1800"):
+    def run_step(self, states: list[str], next_run: str = "", grace: str = "1800", queue_grace: str = "3600", bound: str = "20400"):
         d = Path(tempfile.mkdtemp())
         bin_ = d / "bin"
         bin_.mkdir()
@@ -73,6 +73,8 @@ class GateWaitTest(unittest.TestCase):
             FAKE=str(d),
             RUN_ID="100",
             CANCEL_GRACE_S=grace,
+            QUEUE_GRACE_S=queue_grace,
+            WAIT_BOUND_S=bound,
             GITHUB_SERVER_URL="https://github.com",
             GITHUB_REPOSITORY="o/r",
             GITHUB_RUN_ID="999",
@@ -103,6 +105,28 @@ class GateWaitTest(unittest.TestCase):
         self.assertIn("repos/o/r/actions/runs/999/cancel", posts)
         self.assertIn("no verdict", p.stdout + p.stderr)
         self.assertNotIn("concluded cancelled", p.stdout)
+
+    def test_gate_run_that_never_starts_is_cancelled_and_a_red(self):
+        # Gate run 46244977974 sat queued with no job; readiness runs polled it until
+        # GitHub cancelled them at timeout-minutes, 6 h each.
+        p, posts = self.run_step(["queued "], queue_grace="600")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("repos/o/r/actions/runs/100/cancel", posts)
+        self.assertNotIn("runs/999/cancel", posts)
+        self.assertIn("without starting", p.stdout + p.stderr)
+
+    def test_queue_then_start_is_not_cut(self):
+        p, posts = self.run_step(["queued ", "queued ", "in_progress ", "in_progress ", "completed success"], queue_grace="600")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(posts, "")
+
+    def test_wait_ends_before_the_job_timeout(self):
+        # A gate that runs on and on, or reads GitHub keeps refusing, end as a named red
+        # before timeout-minutes, never as the runner's cancel.
+        p, posts = self.run_step(["in_progress "], bound="1200")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("gave no verdict in 1200 s", p.stdout + p.stderr)
+        self.assertEqual(posts, "")
 
 
 if __name__ == "__main__":

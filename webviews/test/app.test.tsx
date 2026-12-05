@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { adjacentItemId, App, visibleItemId } from "../src/App";
+import { adjacentItemId, App, FileReviewControls, visibleItemId } from "../src/App";
+import { createDiffViewerLabelResolver } from "../src/labels";
 import { createDiffViewerStatus } from "../src/status";
 
 type FetchMock = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> | Response;
@@ -1000,6 +1001,42 @@ test("toggle viewed action is handled by the viewer app", () => {
   );
   const action = dom.window.__cmuxPerformDiffViewerNavigationAction;
   expect(action?.("diffViewerToggleViewed")).toBe(true);
+});
+
+test("file actions menu opens a file in the preferred editor through the native bridge", async () => {
+  dom = createDom();
+  installDomGlobals(dom, () => {
+    throw new Error("unexpected fetch");
+  });
+  const opened: string[] = [];
+  const label = createDiffViewerLabelResolver(undefined);
+  const renderControls = (fileDiff: any) =>
+    renderApp(
+      <FileReviewControls
+        item={{ id: "item-1", type: "diff", fileDiff } as any}
+        label={label}
+        onLoadDiff={() => {}}
+        onOpenInEditor={(path) => opened.push(path)}
+        onToggleViewed={() => {}}
+        viewedState="unviewed"
+      />,
+    );
+
+  renderControls({ name: "docs/feature-flow.md", type: "change" });
+  const actions = dom.window.document.querySelector<HTMLButtonElement>("button[aria-label='File actions']");
+  expect(actions).toBeTruthy();
+  expect(menuButton("Open in editor")).toBeUndefined();
+  flushSync(() => actions!.click());
+  await waitFor(() => Boolean(menuButton("Open in editor")));
+  expect(menuButton("Open in editor")?.getAttribute("role")).toBe("menuitem");
+  flushSync(() => menuButton("Open in editor")!.click());
+  expect(opened).toEqual(["docs/feature-flow.md"]);
+  expect(menuButton("Open in editor")).toBeUndefined();
+
+  // Deleted files have nothing on disk to open.
+  root?.unmount();
+  renderControls({ name: "gone.md", type: "deleted" });
+  expect(dom.window.document.querySelector("button[aria-label='File actions']")).toBeNull();
 });
 
 function createDom(url = "http://127.0.0.1/diff"): JSDOM {

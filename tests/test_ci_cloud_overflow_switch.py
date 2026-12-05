@@ -1367,6 +1367,23 @@ class WorkflowTests(unittest.TestCase):
         # Unless every probe started, the run ends itself, so a queued probe frees the group.
         self.assertIn("if: always() && steps.switch.outputs.all_started != 'true'", self.text)
 
+    def test_stuck_probe_cancel_outlasts_a_spent_workflow_token_hour(self) -> None:
+        # Run 46225681488 (2026-11-29): the workflow token's hour was spent, its reset 965 s away,
+        # past the job's 900 s wait, so the lone force-cancel failed main. It falls back to the
+        # route App's pool, then waits the reset out inside a job timeout that covers an hour.
+        document = yaml.safe_load(self.text)
+        watch = document["jobs"]["watch"]
+        step = next(s for s in watch["steps"] if s.get("name") == "End this run's stuck probe")
+        self.assertEqual(step["env"]["SWITCH_TOKEN"], "${{ steps.switch-token.outputs.token }}")
+        run = step["run"]
+        first, fallback, wait = (run.index(part) for part in (
+            'GH_BUDGET_WAIT_ATTEMPTS=1 gh api -X POST "$CANCEL_PATH" && exit 0',
+            'GH_TOKEN="$SWITCH_TOKEN" GH_BUDGET_WAIT_ATTEMPTS=1 gh api -X POST "$CANCEL_PATH" && exit 0',
+            'GH_BUDGET_WAIT_MAX_SECONDS=3600 gh api -X POST "$CANCEL_PATH"'))
+        self.assertLess(first, fallback)
+        self.assertLess(fallback, wait)
+        self.assertGreaterEqual(watch["timeout-minutes"], 40 + 60)
+
     def test_watch_runs_off_blacksmith_and_passes_every_switched_variable(self) -> None:
         # Its own bounded selector, never a single label: on 2026-11-03 the literal
         # blacksmith-6vcpu-macos-26 was dead and the watch queued 19 minutes (run 41688532704),

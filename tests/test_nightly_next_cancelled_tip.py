@@ -25,6 +25,12 @@ TIP = "e22f93846f54d679fb95dea965" + "0" * 14
 FAKE_GIT = f"""#!/bin/bash
 [ "$1" = ls-remote ] && printf '%s\\trefs/heads/nightly-next\\n' "{TIP}"
 """
+# curl prints $MANIFEST (the tip's cmux-tui client manifest) or fails like a 404 when it is unset.
+FAKE_CURL = """#!/bin/bash
+echo "curl ${@: -1}" >> "$LOG"
+[ -n "${MANIFEST:-}" ] || exit 22
+printf '%s' "$MANIFEST"
+"""
 FAKE_GH = """#!/bin/bash
 echo "$*" >> "$LOG"
 jq_arg=""
@@ -57,6 +63,16 @@ PICKER = {"id": 901, "name": "pick-nightly-build-runner", "status": "completed",
           "runner_name": "gh", "labels": ["ubuntu-latest"], "started_at": "2026-10-27T10:00:30Z"}
 
 
+def waited(step="Bundle the cmux-tui client", name="nightly-next-one"):
+    return {"id": 9, "name": name, "status": "completed", "conclusion": "failure", "runner_name": "mac-1",
+            "labels": ["self-hosted"], "started_at": "2026-12-01T13:17:00Z",
+            "steps": [{"name": "Check out", "conclusion": "success"}, {"name": step, "conclusion": "failure"}]}
+
+
+def manifest(commit: str = TIP, sha256: str = "ab" * 32) -> str:
+    return json.dumps({"commit": commit, "binaries": {"cmux-tui-aarch64-apple-darwin": sha256}})
+
+
 def workflow(overwrite: bool = True) -> str:
     upload = {"uses": "actions/upload-artifact@v7", "with": {"name": "cmux-next-source-archive",
                                                             **({"overwrite": True} if overwrite else {})}}
@@ -74,7 +90,7 @@ class CancelledTip(unittest.TestCase):
         bin_dir = Path(tmp.name) / "bin"
         bin_dir.mkdir()
         # The script's python3 is this test's, which has PyYAML.
-        for name, body in (("git", FAKE_GIT), ("gh", FAKE_GH), ("python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
+        for name, body in (("git", FAKE_GIT), ("gh", FAKE_GH), ("curl", FAKE_CURL), ("python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
             path = bin_dir / name
             path.write_text(body)
             path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -205,6 +221,50 @@ class CancelledTip(unittest.TestCase):
                 self.assertEqual(calls[-2:], ["run rerun 40989498281 --failed -R o/r", "attempts=1"])
                 self.assertNotIn("failed to compile", result.stdout)
 
+    def test_a_tip_that_failed_waiting_for_a_client_published_since_is_re_run(self):
+        # Run 46654549333 (f0fd1fc7): the wait ran out, the artifacts re-run published 50 minutes later.
+        result, calls = self.run_script("46654549333 completed failure 1\n", NOW="completed failure 1",
+                                        JOBS=page(PICKER, waited()), MANIFEST=manifest())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"curl https://files.cmux.com/cmux-tui/{TIP}/manifest.json", calls)
+        self.assertEqual(calls[-2:], ["run rerun 46654549333 --failed -R o/r", "attempts=1"])
+        self.assertIn("the client is published now", result.stdout)
+        self.assertIn("ended failure (attempt 1); re-ran its failed and cancelled jobs", result.stdout)
+
+    def test_a_failed_tip_whose_client_is_not_published_is_left_alone(self):
+        cases = {"no manifest": {}, "another commit's": {"MANIFEST": manifest(commit="0" * 40)},
+                 "no Mac client": {"MANIFEST": manifest(sha256="")}, "not JSON": {"MANIFEST": "<html>"}}
+        for case, env in cases.items():
+            with self.subTest(case):
+                result, calls = self.run_script("46654549333 completed failure 1\n", NOW="completed failure 1",
+                                                JOBS=page(PICKER, waited()), **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(any(call.startswith("run rerun") or "-X POST" in call for call in calls), calls)
+                self.assertIn("the client is not published yet; not re-run", result.stdout)
+
+    def test_a_tip_that_failed_elsewhere_is_left_alone(self):
+        # Only the client wait is retried: any other failed step, or jobs that cannot be read, builds nothing.
+        cases = {"another step": dict(JOBS=page(PICKER, waited(step="Sign the app"))), "no jobs": {},
+                 "unreadable jobs": dict(JOBS=page(PICKER, waited()), JOBS_FAIL="1")}
+        for case, env in cases.items():
+            with self.subTest(case):
+                result, calls = self.run_script("46654549333 completed failure 1\n", NOW="completed failure 1",
+                                                MANIFEST=manifest(), **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(any(call.startswith(("run rerun", "curl")) or "-X POST" in call for call in calls), calls)
+                self.assertIn("newest run 46654549333 ended failure", result.stdout)
+
+    def test_a_failed_tip_is_bounded_and_never_re_run_stale_or_compile_red(self):
+        result, calls = self.run_script("46654549333 completed failure 3\n", ATTEMPT="3", NOW="completed failure 3",
+                                        JOBS=page(PICKER, waited()), MANIFEST=manifest())
+        self.assertFalse(any(call.startswith("run rerun") for call in calls), calls)
+        self.assertIn("ended failure on attempt 3 of 3; not re-run again", result.stdout)
+        # A rescue or another tick re-ran it while this one read.
+        result, calls = self.run_script("46654549333 completed failure 1\n", NOW="in_progress - 2",
+                                        JOBS=page(PICKER, waited()), MANIFEST=manifest())
+        self.assertFalse(any(call.startswith("run rerun") for call in calls), calls)
+        self.assertIn("not re-run", result.stdout)
+
     def test_a_building_tip_is_left_alone(self):
         result, calls = self.run_script("41 in_progress - 2\n40340830337 completed cancelled 1\n")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -215,7 +275,9 @@ class CancelledTip(unittest.TestCase):
         for conclusion in ("success", "failure"):
             result, calls = self.run_script(f"40340830337 completed {conclusion} 1\n")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(len(calls), 1, conclusion)
+            # A failed run's jobs are read (did it fail waiting for the client?); nothing is ever sent.
+            self.assertEqual(len(calls), 1 if conclusion == "success" else 2, conclusion)
+            self.assertFalse(any(call.startswith(("run rerun", "curl")) or "-X POST" in call for call in calls), calls)
 
     def test_attempts_are_bounded(self):
         result, calls = self.run_script("40340830337 completed cancelled 3\n")

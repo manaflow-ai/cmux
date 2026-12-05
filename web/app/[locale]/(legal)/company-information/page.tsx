@@ -1,13 +1,17 @@
 import type { Metadata } from "next";
-import { JsonLd } from "../../components/json-ld";
+import { companyContact } from "../../../lib/site-identity";
 import { legalMetadata } from "../legal-metadata";
 
-const legalName = "Manaflow, Inc.";
-const contactEmail = "founders@cmux.com";
-const streetAddress = "18428 Vantage Pointe Dr";
-const locality = "Rowland Heights";
-const region = "CA";
-const postalCode = "91748-5142";
+// The Organization JSON-LD with this entity, address and contact is in the
+// root layout (app/lib/site-identity.ts), so every page carries the same one.
+const {
+  legalName,
+  email: contactEmail,
+  streetAddress,
+  addressLocality: locality,
+  addressRegion: region,
+  postalCode,
+} = companyContact;
 
 export const metadata: Metadata = {
   ...legalMetadata(
@@ -21,33 +25,9 @@ export const metadata: Metadata = {
   },
 };
 
-const organizationJsonLd = {
-  "@context": "https://schema.org",
-  "@type": "Organization",
-  name: "Manaflow",
-  legalName,
-  url: "https://manaflow.com",
-  email: contactEmail,
-  address: {
-    "@type": "PostalAddress",
-    streetAddress,
-    addressLocality: locality,
-    addressRegion: region,
-    postalCode,
-    addressCountry: "US",
-  },
-  contactPoint: {
-    "@type": "ContactPoint",
-    contactType: "general inquiries",
-    email: contactEmail,
-  },
-  sameAs: ["https://cmux.com", "https://manaflow.com"],
-};
-
 export default function CompanyInformationPage() {
   return (
     <>
-      <JsonLd data={organizationJsonLd} />
       <h1>Company information</h1>
       <p>
         This page provides the official legal entity and domain information for

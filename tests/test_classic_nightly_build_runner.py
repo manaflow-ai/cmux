@@ -573,7 +573,7 @@ class Workflow(unittest.TestCase):
 
     def check_picker(self, name: str) -> None:
         job = self.job(name)
-        self.assertIn("'blacksmith-2vcpu-ubuntu-2404'", job)
+        self.assertIn("'cmux-gcp-secret-jit-x64'", job)
         self.assertNotIn("macos", re.search(r"^    runs-on: (.+)$", job, re.MULTILINE).group(1).split("||")[-1])
         # Every step continues on error and their budgets fit inside the job's, so the job ends green.
         steps = job[job.index("    steps:"):]

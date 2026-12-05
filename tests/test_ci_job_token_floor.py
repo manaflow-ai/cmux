@@ -29,6 +29,8 @@ NIGHTLY = "the NEXT nightly train: the calls under the floor are kept for it, so
 NIGHTLY_MAIN = ("the main nightly train (hourly :17 tick since cmux#56246): these jobs run only when decide builds, "
                 "at most once per NIGHTLY_PUSH_MIN_INTERVAL_HOURS, or on a manual dispatch; the floor keeps calls for it")
 EXEMPT = {
+    "nightly.yml:decide-main": ("github.token is only gh_budget_wait's spare client: decide's reads run on the "
+                                "glaeda-route App's own budget and reach GITHUB_TOKEN only once that budget is spent"),
     "nightly.yml:promote-nightly-next": NIGHTLY_MAIN,
     "nightly.yml:pick-nightly-app-runner": NIGHTLY_MAIN,
     "nightly.yml:pick-classic-sign-runner": NIGHTLY_MAIN,
@@ -38,6 +40,7 @@ EXEMPT = {
     "storage-maintenance.yml:r2-binaries": "job route permits only the daily 07:53 schedule or manual dispatch; not hourly",
     "storage-maintenance.yml:pr-media": "job route permits only the Monday 06:41 schedule or manual dispatch; not hourly",
     "storage-maintenance.yml:actions-artifacts": "its own floor: stops at 50 calls left, deletes paced 0.4 s apart",
+    "storage-maintenance.yml:actions-scratch-artifacts": "its own floor: stops at 50 calls left, deletes paced 0.4 s apart (6 h schedule)",
     "ci-cla-quota-rerun.yml:cla-quota-rerun": "its own floor: the free /rate_limit on github.token (RATE_TOKEN) "
                                               "first; reads and re-runs on it only above FLOOR_MIN while the "
                                               "glaeda-route App's hour is spent",

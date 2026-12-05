@@ -931,7 +931,11 @@ class WorkflowShapeTests(unittest.TestCase):
                     "github.event.workflow_run.pull_requests[0].base.ref == 'feat-cmux-next'")
         self.assertEqual(workflow["jobs"]["sweep"]["if"], "${{ !(" + no_sweep + ") }}")
         self.assertEqual(workflow["concurrency"], {
-            "group": "${{ (" + no_sweep + ") && 'ci-queue-janitor-noop-v2' || 'ci-queue-janitor-v2' }}",
+            # A fleet dispatch (the watchdog's recovery) gets its own group too, so it never waits behind
+            # the sweep stuck queued on the repair label.
+            "group": "${{ (" + no_sweep + ") && 'ci-queue-janitor-noop-v2' || "
+                     "(github.event_name == 'workflow_dispatch' && inputs.on_fleet) && 'ci-queue-janitor-fleet-v2' || "
+                     "'ci-queue-janitor-v2' }}",
             "cancel-in-progress": False,
         })
 
@@ -970,8 +974,8 @@ class WorkflowShapeTests(unittest.TestCase):
         self.assertIn("  sweep:\n    permissions:\n      actions: write\n      pull-requests: read\n      contents: read\n", text)
         # It mints GLAEDA_ROUTE_APP_KEY and CMUX_BOT_APP_KEY, so it runs on an ephemeral label the expression
         # names (tests/test_ci_fork_runner_routing.py). It runs off every pool it judges or moves: GitHub-hosted
-        # Ubuntu, or the fleet's one-job label when CI_QUEUE_JANITOR_ON_FLEET=1 (2026-11-20: a sweep waited 77 min).
-        self.assertIn("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_QUEUE_JANITOR_ON_FLEET == '1' && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}", text)
+        # the one-job repair VM, or the fleet label for a dispatch with on_fleet (2026-11-20: a sweep waited 77 min).
+        self.assertIn("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.on_fleet && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}", text)
         self.assertNotIn("blacksmith", yaml.safe_load(text)["jobs"]["sweep"]["runs-on"])
         self.assertIn("concurrency:\n  group: ${{ (github.event_name == 'workflow_run'", text)
         self.assertIn("vars.CI_JANITOR_QUEUE_THRESHOLD", text)
@@ -1023,18 +1027,19 @@ class SweepRunnerTests(unittest.TestCase):
     It judges glaeda-* and cmux-fleet-linux-x64 (starved_labels.py) and moves the Blacksmith pools
     (runner_pools.py). On 2026-11-01 it queued behind a stalled Blacksmith size for 50 minutes, and on
     2026-11-20 a sweep waited 77 minutes to start. It runs on GitHub-hosted
-    Ubuntu; CI_QUEUE_JANITOR_ON_FLEET=1 moves it to the fleet label.
+    Ubuntu; a dispatch with on_fleet (the watchdog's recovery) moves one sweep to the fleet label.
     """
 
-    def runner(self, variables: dict[str, str]) -> str:
-        """The label the sweep's runs-on yields in manaflow-ai with these repository variables."""
+    def runner(self, variables: dict[str, str], inputs: dict[str, object] | None = None) -> str:
+        """The label the sweep's runs-on yields in manaflow-ai with these repository variables and dispatch inputs."""
         spec = importlib.util.spec_from_file_location("fork_routing", ROOT / "tests" / "test_ci_fork_runner_routing.py")
         routing = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(routing)
         expression = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["sweep"]["runs-on"]
         tree = routing.parse_expression(re.fullmatch(r"\$\{\{(.*)\}\}", expression.strip(), re.DOTALL).group(1))
         context = {"github.repository_owner": "manaflow-ai",
-                   **{f"vars.{name}": value for name, value in variables.items()}}
+                   **{f"vars.{name}": value for name, value in variables.items()},
+                   **{f"inputs.{name}": value for name, value in (inputs or {}).items()}}
 
         def value(node: tuple) -> object:
             kind = node[0]
@@ -1080,11 +1085,19 @@ class SweepRunnerTests(unittest.TestCase):
             with self.subTest(variables=stale):
                 self.assertEqual(self.runner(stale), "cmux-gcp-repair-jit-x64")
 
-    def test_the_fleet_variable_moves_the_sweep_to_the_fleet_label(self):
-        self.assertEqual(self.runner({"CI_QUEUE_JANITOR_ON_FLEET": "1"}), "cmux-fleet-linux-x64")
-        for other in ("", "0", "true", "blacksmith-4vcpu-ubuntu-2404"):
-            with self.subTest(value=other):
-                self.assertEqual(self.runner({"CI_QUEUE_JANITOR_ON_FLEET": other}), "cmux-gcp-repair-jit-x64")
+    def test_the_on_fleet_input_moves_the_sweep_to_the_fleet_label(self):
+        self.assertEqual(self.runner({}, {"on_fleet": True}), "cmux-fleet-linux-x64")
+        self.assertEqual(self.runner({}, {"on_fleet": False}), "cmux-gcp-repair-jit-x64")
+        # The retired variable moves it no more (goal linux-pickers-gone: no Linux runs-on reads a variable).
+        self.assertEqual(self.runner({"CI_QUEUE_JANITOR_ON_FLEET": "1"}), "cmux-gcp-repair-jit-x64")
+
+    def test_a_fleet_dispatch_has_a_concurrency_group_of_its_own(self):
+        # In the shared group it would wait behind the sweep stuck queued on the repair label.
+        group = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["concurrency"]["group"]
+        self.assertIn("inputs.on_fleet) && 'ci-queue-janitor-fleet-v2'", group)
+        on = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))[True]
+        self.assertEqual(on["workflow_dispatch"]["inputs"]["on_fleet"]["type"], "boolean")
+        self.assertFalse(on["workflow_dispatch"]["inputs"]["on_fleet"]["default"])
 
 
 class OrphanDetectionTests(unittest.TestCase):
@@ -7200,6 +7213,37 @@ class JobListingIsCompleteTests(unittest.TestCase):
         github, _ = self.jobs([{"total_count": 140, "jobs": full[:90]}])
         with self.assertRaisesRegex(RuntimeError, "90 of 140"):
             github.jobs(7)
+
+
+class VersionFreeLabelTests(unittest.TestCase):
+    """glaeda's version-free owned labels (mac-std, mac-light, mac-gui, ...) are counted as a lane label is."""
+
+    def test_a_version_free_label_is_a_jobs_lane_label(self):
+        for label in ("glaeda-session-std-xcode-26.6", "mac-std", "mac-light", "mac-gui", "mac-gateway", "mac-sim",
+                      "mac-trusted-std", "mac-nightly"):
+            self.assertEqual(janitor.lane_label({"labels": ["self-hosted", label]}), label)
+        for label in ("glaeda-std-xcode-26.6", "mac-xl", "mac-std-xcode-26.6", "macos-26", "blacksmith-6vcpu-macos-26"):
+            self.assertIsNone(janitor.lane_label({"labels": [label]}), label)
+
+    def test_the_fleet_gates_reading_keeps_version_free_labels(self):
+        for label in ("glaeda-std-xcode-26.6", "glaeda-ios-sim", "mac-std", "mac-light", "mac-gui", "mac-gateway"):
+            self.assertTrue(janitor.fleet_gates_label(label), label)
+        for label in ("mac-xl", "macos-26", "blacksmith-6vcpu-macos-26", "", None, 3):
+            self.assertFalse(janitor.fleet_gates_label(label), label)
+        reading = gates_reading()
+        reading["labels"]["mac-std"] = dict(reading["labels"]["glaeda-side-std-xcode-26.6"], listening=7)
+        gates, why = janitor.fleet_gates(json.dumps(reading))
+        self.assertIsNone(why)
+        self.assertEqual(gates["labels"]["mac-std"]["listening"], 7)
+        self.assertIn("glaeda-std-xcode-26.6", gates["labels"])
+
+    def test_a_start_on_a_version_free_label_is_read(self):
+        def started(label):
+            return {"labels": [label], "status": "in_progress", "runner_name": "r", "runner_id": 1,
+                    "started_at": "2026-11-30T10:00:00Z"}
+        found = janitor.label_started([{"id": 1}], {1: [started("mac-std"), started("glaeda-std-xcode-26.6"),
+                                                         started("mac-xl"), started("ubuntu-24.04")]})
+        self.assertEqual(found, {"glaeda-std-xcode-26.6": "2026-11-30T10:00:00Z", "mac-std": "2026-11-30T10:00:00Z"})
 
 if __name__ == "__main__":
     unittest.main()

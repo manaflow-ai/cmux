@@ -264,7 +264,7 @@ def label_target_workflows(directory: Path = WORKFLOWS) -> dict[str, dict]:
 def event(action: str, label: str, state: str = "closed", base: str = "feat-cmux-next") -> dict[str, Any]:
     pull_request = {
         "number": 37565, "state": state, "merged": state == "closed", "draft": False,
-        "base": {"ref": base}, "head": {"repo": {"full_name": "manaflow-ai/cmux"}},
+        "base": {"ref": base}, "head": {"repo": {"full_name": "manaflow-ai/cmux"}, "ref": "lane/fixture"},
         "labels": [{"name": label}],
     }
     return {
