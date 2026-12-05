@@ -385,7 +385,8 @@ private final class GatedDialer: MacLinkDialer, @unchecked Sendable {
         #expect(dialer.dials == 1, "no redial")
         #expect(dialer.link(1)?.isClosed == false)
         #expect(controller.dialGeneration == generation)
-        #expect(phases.allSatisfy(\.isConnected), "the phase never left connected: \(phases)")
+        let leftConnected = phases.contains { !$0.isConnected }
+        #expect(!leftConnected, "the phase never left connected: \(phases)")
     }
 
     /// Back after a minute: the dial starts at once with the old link kept beside it; whichever
