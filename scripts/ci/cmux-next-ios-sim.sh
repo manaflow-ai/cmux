@@ -918,8 +918,8 @@ cleanup() {
     fi
     rm -rf "$work/pair-rig" || true
     if [[ -n "${mac_tag:-}" ]] && grep -qF -- "$mac_tag" /tmp/cmux-last-debug-log-path 2>/dev/null; then
-      if [[ -n "${prev_last_log:-}" ]]; then printf '%s\n' "$prev_last_log" > /tmp/cmux-last-debug-log-path || true
-      else rm -f /tmp/cmux-last-debug-log-path || true; fi
+      if [[ -n "${prev_last_log:-}" ]]; then { printf '%s\n' "$prev_last_log" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
+      else rm -f /tmp/cmux-last-debug-log-path 2>/dev/null || true; fi
     fi
     rm -rf "$mac_dd" || true
   fi
