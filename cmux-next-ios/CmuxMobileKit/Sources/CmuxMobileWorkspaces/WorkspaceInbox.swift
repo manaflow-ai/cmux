@@ -176,8 +176,23 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// Rows from a Mac's last-known list (not the Mac's live answer): dimmed,
     /// and their agent state is not shown (it may be stale).
     public var stale: Set<String>
-    /// Scope is All and every Mac is offline.
-    public var allAsleep: Bool
+    /// Where the page says every Mac is offline (scope All, every Mac offline, no search), or nil
+    /// when it doesn't. The inbox alone decides it, so the page says it once: the list's note over
+    /// the rows it kept, or the page's empty state when it kept none. Both drew with nothing kept
+    /// (Aziz, TestFlight, 2026-12-04: "the banner is duplicated twice").
+    public var asleepNote: AsleepNote?
+    /// The one Mac in scope while ``asleepNote`` shows and it is the only one: the page says its
+    /// own reason for being offline (``MacOfflineCopy``). Nil with several Macs, each fold then
+    /// saying its own.
+    public var onlyOfflineMac: MacDevice?
+
+    /// Where ``asleepNote`` shows.
+    public enum AsleepNote: Hashable, Sendable {
+        /// The list's first item, over the offline Macs' kept rows (their folds, open).
+        case overRows
+        /// Nothing kept: the page's empty state, in its middle.
+        case emptyPage
+    }
     /// Every listed row by id (rows, pinned, needs-you and folded): the row
     /// menu finds its workspace without scanning the list.
     var rowsByID: [String: Workspace]
@@ -246,7 +261,6 @@ public struct WorkspaceInbox: Hashable, Sendable {
         moveRuns = runs
         let online = scoped.filter(\.isOnline)
         let asleep = scope == .all && !scoped.isEmpty && online.isEmpty
-        allAsleep = asleep
         let searching = !query.isEmpty
         let folds = scoped.compactMap { mac -> Fold? in
             if !mac.isOnline {
@@ -264,6 +278,9 @@ public struct WorkspaceInbox: Hashable, Sendable {
             }
         }
         self.folds = folds
+        let nothingShown = needsYou.isEmpty && pinned.isEmpty && recent.isEmpty && folds.isEmpty
+        asleepNote = (!asleep || searching) ? nil : (nothingShown ? .emptyPage : .overRows)
+        onlyOfflineMac = asleepNote != nil && scoped.count == 1 ? scoped.first : nil
         isUpdating = online.contains { mac in
             switch context.listState(mac.id) {
             case .loading, .cached(updating: true): return true

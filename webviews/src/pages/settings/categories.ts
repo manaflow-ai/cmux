@@ -43,6 +43,7 @@ export const CATEGORY_CARDS = [
   "billing",
   "cloudModels",
   "cloudEnvironments",
+  "environmentVault",
   "worktreeSetup",
   "extensions",
   "contextMenus",

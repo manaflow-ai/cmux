@@ -1,4 +1,6 @@
 #if os(iOS)
+import enum CmuxMobileModel.MacSignInAnswer
+import enum CmuxMobileModel.MacSignInTransfer
 import enum CmuxMobileModel.UserFacingError
 import Observation
 import SwiftUI
@@ -63,6 +65,37 @@ public final class BrowserTabModel: BrowserTabState {
     /// Opened on the iPhone from a Mac's page: the Mac's own addresses (`localhost`)
     /// are not loaded here, and an unreachable host says so.
     @ObservationIgnored private var guardian: MacAddressGuard?
+    /// The work a page from the Mac waits for before it loads (asking the person, then setting
+    /// the Mac's sign-in in this tab's data store), and the load it belongs to: any newer load,
+    /// Mirror from Mac or the tab closing cancels it, so a late answer never loads an old page.
+    @ObservationIgnored private var preparing: Task<Void, Never>?
+    @ObservationIgnored private var loadGeneration: UInt64 = 0
+    /// "Use your sign-in from <Mac>?" while this page waits for the person's answer
+    /// (`NativeBrowserPage` shows it as an alert while the tab is the one on screen).
+    public private(set) var signInPrompt: SignInPrompt?
+    @ObservationIgnored private var signInAnswer: CheckedContinuation<SignInPromptResult, Never>?
+    /// One line for the workspace toast about this page's sign-in (the Mac's switch is off),
+    /// said once when the tab is on screen (`NativeBrowserPage`).
+    public internal(set) var signInNotice: String?
+
+    /// A page waiting for the person's answer: the site it opens and the Mac that would hand
+    /// over its sign-in.
+    public struct SignInPrompt: Equatable, Identifiable, Sendable {
+        public let id = UUID()
+        /// The page's host as the alert names it (`github.com`).
+        public var site: String
+        public var macID: String
+    }
+
+    /// How a prompt ended.
+    enum SignInPromptResult: Equatable {
+        /// The person chose in the alert.
+        case answered(MacSignInAnswer)
+        /// The Mac's choice changed elsewhere (another page's alert, Settings) to `always` or `never`.
+        case decided(MacSignInTransfer)
+        /// The page moved on (another load, Mirror from Mac, the tab closed).
+        case cancelled
+    }
 
     public struct Problem: Equatable {
         public var url: URL
@@ -88,9 +121,12 @@ public final class BrowserTabModel: BrowserTabState {
         case macOnly(detail: String?)
     }
 
-    public init(url: URL?, guardsMacAddresses: Bool = false) {
+    /// `dataStore`: the web data store the page uses (a Mac's pages use that Mac's own,
+    /// `MacSignIns.dataStore(for:)`); nil: the app's default store.
+    public init(url: URL?, guardsMacAddresses: Bool = false, dataStore: WKWebsiteDataStore? = nil) {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
+        if let dataStore { configuration.websiteDataStore = dataStore }
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 874), configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
@@ -109,6 +145,7 @@ public final class BrowserTabModel: BrowserTabState {
     /// Loads an address; on a page opened from the Mac, one only the Mac can open
     /// shows why instead.
     public func load(_ target: URL) {
+        cancelPreparing()
         let reach = PhoneReach(target)
         macFileRead?.cancel()
         macFileRead = nil
@@ -183,8 +220,66 @@ public final class BrowserTabModel: BrowserTabState {
 
     public func clearProblem() { problem = nil }
 
+    /// Loads `target` once `prepare` is done (the person answered, the Mac's sign-in is set).
+    /// The address bar shows it at once; a newer load or ``pause()`` drops the wait.
+    func load(_ target: URL, after prepare: @escaping @MainActor () async -> Void) {
+        cancelPreparing()
+        let generation = loadGeneration
+        webView.stopLoading()
+        problem = nil
+        macFile = nil
+        url = target
+        urlChanged?(target)
+        // task-owner: this tab's one waiting load; the next load or pause() cancels it (it holds the tab weakly)
+        preparing = Task { @MainActor [weak self] in
+            await prepare()
+            guard let self, !Task.isCancelled, self.loadGeneration == generation else { return }
+            self.preparing = nil
+            self.load(target)
+        }
+    }
+
+    /// Whether the page waits for its sign-in before it loads.
+    var isPreparing: Bool { preparing != nil }
+
+    private func cancelPreparing() {
+        loadGeneration &+= 1
+        preparing?.cancel()
+        preparing = nil
+        finishSignInPrompt(.cancelled)
+    }
+
+    /// Asks the person (the alert) and waits for the answer, or for the page to move on.
+    func askSignIn(site: String, macID: String) async -> SignInPromptResult {
+        finishSignInPrompt(.cancelled)
+        let prompt = SignInPrompt(site: site, macID: macID)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { return continuation.resume(returning: .cancelled) }
+                signInAnswer = continuation
+                signInPrompt = prompt
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.finishSignInPrompt(.cancelled, id: prompt.id) }
+        }
+    }
+
+    /// The person chose in the alert.
+    public func answerSignInPrompt(_ answer: MacSignInAnswer) {
+        finishSignInPrompt(.answered(answer))
+    }
+
+    /// Ends the waiting prompt (only the one `id` names, when given).
+    func finishSignInPrompt(_ result: SignInPromptResult, id: UUID? = nil) {
+        guard let answer = signInAnswer, id == nil || signInPrompt?.id == id else { return }
+        signInAnswer = nil
+        signInPrompt = nil
+        answer.resume(returning: result)
+    }
+
     /// Stops loading and media behind the mirror (the page stays for the next visit).
     func pause() {
+        cancelPreparing()
         webView.stopLoading()
         webView.pauseAllMediaPlayback()
     }
@@ -463,6 +558,16 @@ struct BrowserPage: UIViewRepresentable {
         edge.scrollView = web.scrollView
         edge.edge = .top
         context.coordinator.shelf.addInteraction(edge)
+        #if DEBUG
+        // `-cmux-edge-probe`: the page's own back swipe through its history, as
+        // WorkspaceEdgeBackSwipeUITests reads it (`webSwipe*`), and each time the page is put in
+        // a new container (`webAttach`: a move out of the window cancels its gestures).
+        EdgeSwipeProbe.count("webAttach")
+        EdgeSwipeProbe.observeTouches(on: web)
+        for recognizer in web.gestureRecognizers ?? [] where recognizer is UIScreenEdgePanGestureRecognizer {
+            EdgeSwipeProbe.watchStates(recognizer, as: "webSwipe")
+        }
+        #endif
         return container
     }
 

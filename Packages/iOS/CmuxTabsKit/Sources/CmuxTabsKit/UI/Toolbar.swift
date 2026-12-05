@@ -15,16 +15,18 @@ struct ToolbarLayout: Equatable {
 
     static func make(metrics m: TabsKitTheme.Metrics, size: CGSize, safeTop: CGFloat = 0, safeBottom: CGFloat, keyboard: CGFloat,
                      bar: ChromeState.Bar, editing: Bool, splitBack: Bool, labelWidth: CGFloat, noBack: Bool = false,
-                     backExtra: CGFloat? = nil, safeLeading: CGFloat = 0, safeTrailing: CGFloat = 0) -> ToolbarLayout {
+                     backExtra: CGFloat? = nil, leadingCorner: CGSize = .zero, safeLeading: CGFloat = 0,
+                     safeTrailing: CGFloat = 0) -> ToolbarLayout {
         if safeLeading > 0 || safeTrailing > 0 {
             let band = bandSize(size, safeLeading: safeLeading, safeTrailing: safeTrailing)
             return make(metrics: m, size: band, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: bar,
-                        editing: editing, splitBack: splitBack, labelWidth: labelWidth, noBack: noBack, backExtra: backExtra)
+                        editing: editing, splitBack: splitBack, labelWidth: labelWidth, noBack: noBack, backExtra: backExtra,
+                        leadingCorner: bandCorner(leadingCorner, safeLeading: safeLeading))
                 .offsetBy(dx: safeLeading)
         }
         if m.barEdge == .top {
             return makeTop(metrics: m, size: size, safeTop: safeTop, bar: bar, editing: editing, splitBack: splitBack,
-                           labelWidth: labelWidth, noBack: noBack, backExtra: backExtra)
+                           labelWidth: labelWidth, noBack: noBack, backExtra: backExtra, leadingCorner: leadingCorner)
         }
         let w = size.width
         let bottom = size.height - max(safeBottom, 20)
@@ -64,17 +66,18 @@ struct ToolbarLayout: Equatable {
     /// software keyboard), or, with the controls at the top too (`controlsEdge`), one row under
     /// the bar, where the keyboard never reaches; with a bottom bar it sits one row above the bar.
     static func dock(metrics m: TabsKitTheme.Metrics, size: CGSize, safeTop: CGFloat = 0, safeBottom: CGFloat,
-                     keyboard: CGFloat, safeLeading: CGFloat = 0) -> CGRect {
+                     keyboard: CGFloat, leadingCorner: CGSize = .zero, safeLeading: CGFloat = 0) -> CGRect {
         if safeLeading > 0 {
-            return dock(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard)
+            return dock(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard,
+                        leadingCorner: bandCorner(leadingCorner, safeLeading: safeLeading))
                 .offsetBy(dx: safeLeading, dy: 0)
         }
         let w = m.control + m.forwardExtra
         let rowY: CGFloat
         let x: CGFloat
         if m.controlsAtTop {
-            x = m.topSideInset
             rowY = topBarY(metrics: m, safeTop: safeTop) + m.control + m.gap
+            x = topLeading(metrics: m, rowY: rowY, corner: leadingCorner)
         } else if m.barEdge == .top {
             x = m.topSideInset
             rowY = keyboard > 0 ? size.height - keyboard - m.editInset - m.control
@@ -91,14 +94,16 @@ struct ToolbarLayout: Equatable {
     /// Editing keeps the field in the bar's row (Safari's top address bar); collapsed, the
     /// pill sits just under the status bar.
     private static func makeTop(metrics m: TabsKitTheme.Metrics, size: CGSize, safeTop: CGFloat, bar: ChromeState.Bar,
-                                editing: Bool, splitBack: Bool, labelWidth: CGFloat, noBack: Bool, backExtra: CGFloat?) -> ToolbarLayout {
+                                editing: Bool, splitBack: Bool, labelWidth: CGFloat, noBack: Bool, backExtra: CGFloat?,
+                                leadingCorner: CGSize) -> ToolbarLayout {
         let w = size.width
         let inset = m.topSideInset
         let backW = m.control + (backExtra ?? (splitBack ? m.forwardExtra : 0))
         let barY = topBarY(metrics: m, safeTop: safeTop)
-        let back = CGRect(x: inset, y: barY, width: backW, height: m.control)
+        let leading = topLeading(metrics: m, rowY: barY, corner: leadingCorner)
+        let back = CGRect(x: leading, y: barY, width: backW, height: m.control)
         let tabs = CGRect(x: w - inset - m.control, y: barY, width: m.control, height: m.control)
-        let capsuleX = noBack || editing ? inset : back.maxX + m.gap
+        let capsuleX = noBack || editing ? leading : back.maxX + m.gap
         let capsule = CGRect(x: capsuleX, y: barY, width: tabs.minX - m.gap - capsuleX, height: m.control)
         if editing { return ToolbarLayout(back: back, capsule: capsule, right: tabs) }
         if bar == .collapsed {
@@ -117,6 +122,11 @@ struct ToolbarLayout: Equatable {
         max(safeTop, 20) + m.topBarGap
     }
 
+    /// Where a top row's first control starts (`TabsKitTheme.Metrics.topLeading`).
+    static func topLeading(metrics m: TabsKitTheme.Metrics, rowY: CGFloat, corner: CGSize) -> CGFloat {
+        m.topLeading(rowY: rowY, corner: corner)
+    }
+
     /// The page height the bar covers from its edge, gap below it included: the content inset on that edge.
     static func barInset(metrics m: TabsKitTheme.Metrics, size: CGSize, safeTop: CGFloat, safeBottom: CGFloat) -> CGFloat {
         let expanded = make(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: 0, bar: .expanded,
@@ -132,6 +142,11 @@ struct ToolbarLayout: Equatable {
     /// The screen less its side insets: the width the bar lays out in.
     static func bandSize(_ size: CGSize, safeLeading: CGFloat, safeTrailing: CGFloat) -> CGSize {
         CGSize(width: max(0, size.width - safeLeading - safeTrailing), height: size.height)
+    }
+
+    /// The window's top-leading corner as the band sees it: the part of it past the leading inset.
+    static func bandCorner(_ corner: CGSize, safeLeading: CGFloat) -> CGSize {
+        CGSize(width: max(0, corner.width - safeLeading), height: corner.height)
     }
 
     func offsetBy(dx: CGFloat) -> ToolbarLayout {
@@ -196,6 +211,7 @@ struct TabsToolbar: View {
     @State private var progressOpacity: Double = 0
     @Environment(\.tabsKitTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.tabsKitLeadingCorner) private var leadingCorner
 
     static let defaultPlaceholder = "Search or enter website"
 
@@ -245,7 +261,7 @@ struct TabsToolbar: View {
         let m = theme.metrics
         let layout = ToolbarLayout.make(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                                         editing: chrome.editing, splitBack: splitBack, labelWidth: labelWidth,
-                                        noBack: !features.contains(.history), backExtra: backExtra,
+                                        noBack: !features.contains(.history), backExtra: backExtra, leadingCorner: leadingCorner,
                                         safeLeading: safeLeading, safeTrailing: safeTrailing)
         let sideOpacity: Double = chrome.sidesVisible && !chrome.editing ? 1 : 0
         // Separate glass shapes (no container): a container renders its
@@ -443,7 +459,7 @@ struct TabsToolbar: View {
     @ViewBuilder private func dock() -> some View {
         let m = theme.metrics
         let r = ToolbarLayout.dock(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard,
-                                   safeLeading: safeLeading)
+                                   leadingCorner: leadingCorner, safeLeading: safeLeading)
         pageArrows(height: r.height, each: r.width / 2, back: "chevron.left", forward: "chevron.right", size: 19)
             .glassEffect(.regular.interactive(), in: .capsule)
             .opacity(collapsed ? 0.0 : 1)

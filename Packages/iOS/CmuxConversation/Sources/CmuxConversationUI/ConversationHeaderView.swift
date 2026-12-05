@@ -256,10 +256,25 @@ final class ConversationHeaderView: UIView {
         setNeedsLayout()
     }
 
+    /// Back's and the trailing button's margins: the navigation bar's layout margin, and past the
+    /// window controls' corner on iPad (an iPhone app in a window: close, minimize and arrange sit
+    /// in the top-leading corner over the header), as a navigation bar's items move.
+    private var sideMargins: (left: CGFloat, right: CGFloat) {
+        var left = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.left)
+        var right = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.right)
+        if #available(iOS 26.0, *) {
+            let adapted = edgeInsets(for: .margins(cornerAdaptation: .horizontal))
+            left = max(left, adapted.left)
+            right = max(right, adapted.right)
+        }
+        return (left, right)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let top = safeAreaInsets.top
-        let margin = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.left)
+        let margins = sideMargins
+        let margin = margins.left
         let hasUnread = !unreadPill.isHidden
         unreadLabel.sizeToFit()
         let unreadWidth = hasUnread ? unreadLabel.bounds.width : nil
@@ -273,7 +288,7 @@ final class ConversationHeaderView: UIView {
             unreadLabel.frame = unreadPill.bounds
         }
 
-        trailingGlass.frame = CGRect(x: bounds.width - ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.right) - 44, y: top, width: 44, height: 44)
+        trailingGlass.frame = CGRect(x: bounds.width - margins.right - 44, y: top, width: 44, height: 44)
         trailingButton.frame = trailingGlass.bounds
 
         if isCompact {
@@ -301,7 +316,7 @@ final class ConversationHeaderView: UIView {
         let chevronInk: CGFloat = 4.7
         let pillCap = ConversationHeaderGeometry.namePillCap(
             width: bounds.width, centerX: centerX,
-            leftMargin: margin, rightMargin: ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.right)
+            leftMargin: margin, rightMargin: margins.right
         )
         let pillWidth2 = min(pillCap, 13 + nameLabel.bounds.width + 5.9 + chevronInk + 10.9)
         // 32.33 pt at Large; grows with the (capped) Dynamic Type name.
@@ -367,7 +382,7 @@ final class ConversationHeaderView: UIView {
         let centerX = ConversationHeaderGeometry.centerX(midX: bounds.midX, safe: safe)
         let groupCap = ConversationHeaderGeometry.centeredCap(
             width: bounds.width, centerX: centerX, leftMargin: margin,
-            rightMargin: ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.right), clearance: 44 + 8
+            rightMargin: sideMargins.right, clearance: 44 + 8
         )
         let maxName = max(0, groupCap - ConversationHeaderGeometry.compactAvatarSize - 24 - chevronSize.width)
         let nameSize = CGSize(width: min(nameLabel.bounds.width, maxName), height: ceil(nameLabel.font.lineHeight))

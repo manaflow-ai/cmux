@@ -8267,6 +8267,16 @@
           "screen": {
             "$ref": "#/types/daemon.Id"
           },
+          "transaction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "workspace": {
             "$ref": "#/types/daemon.Id"
           }

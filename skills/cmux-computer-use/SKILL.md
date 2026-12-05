@@ -22,6 +22,12 @@ names these tools.
 It works on macOS, Windows and Linux (X11; Wayland where the compositor
 allows it), and on the person's other machines that run cmux.
 
+A web page in a cmux browser tab is never a Computer Use target: drive it
+with the `cmux-browser` skill (`cmux browser <tab_…> ...` or the browser REPL),
+which works in the background in any workspace. Never switch the person's
+cmux window, workspace or tab so a tab becomes visible to Computer Use, even
+when the browser REPL fails; report that failure instead.
+
 ## How to work
 
 1. Pass a known window title or app name as `window_id`. If several windows

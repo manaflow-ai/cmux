@@ -30,8 +30,11 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     var readMarks: [String: Int] = [:]
     /// What a new agent tab the phone opened unbound starts with on its first send (the picks
     /// of New Agent Chat With…, the folder New Agent Chat chose), by tab id; taken by
-    /// ``startAppTab(tabID:macID:harness:cwd:)``.
+    /// ``startAppTab(tabID:macID:cwd:homeConfirmed:)``.
     var pendingTabStarts: [String: (start: AgentChatStart, cwd: String?)] = [:]
+    /// Every whole catalog this Mac answered (``agentCatalog(on:)``: New Task, the agent chooser, a
+    /// new chat's picker): the coordinator keeps the last one, so a new chat's picker shows it at once.
+    var catalogRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
 
     /// Whether a Mac streams browser tabs: it said `browser-stream-v1`. A Mac that
     /// has not answered yet keeps the option (an older Mac's refusal then reads plainly).
@@ -437,14 +440,20 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     func agentCatalog(on macID: String, models withModels: Bool) async throws -> AgentCatalog {
         guard canManage(on: macID) else { throw WorkspaceCreationError("Not connected") }
         guard let acpmux = await readyAgents() else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
+        // Both asked at once: one round trip over a relayed link, not two.
+        async let modelsReply: JSONValue? = withModels
+            ? (try? await acpmux.request("_acpmux/models", .object([:]), timeout: .seconds(10))) : nil
         let harnesses: JSONValue
         do {
             harnesses = try await acpmux.request("_acpmux/harnesses", .object([:]), timeout: .seconds(15))
         } catch {
+            _ = await modelsReply
             throw WorkspaceCreationError(AcpmuxSessionSource.message(error))
         }
-        let models = withModels ? try? await acpmux.request("_acpmux/models", .object([:]), timeout: .seconds(10)) : nil
-        return AgentCatalog(harnesses: harnesses, models: models)
+        let models = await modelsReply
+        let catalog = AgentCatalog(harnesses: harnesses, models: models)
+        if models != nil { catalogRead?(macID, catalog) }
+        return catalog
     }
 
     /// Opens the tab on the Mac in the workspace's active pane, then waits
@@ -616,6 +625,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// each only when the Mac offers it (as the Mac's composer applies its held picks). A refusal
     /// leaves the agent's own value: the chat stands, as with a refused model.
     static func applyStartSettings(_ start: AgentChatStart, to session: String, choice: AgentHarnessChoice,
+                                   startsAsking: Bool = true,
                                    send: @Sendable (String, JSONValue) async throws -> Void) async {
         var requests: [(String, JSONValue)] = []
         if let effort = start.effort, choice.efforts(model: start.model).contains(where: { $0.id == effort }) {
@@ -624,7 +634,12 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                 "sessionId": .string(session), "configId": .string(choice.effortOption?.id ?? "effort"), "value": .string(effort),
             ])))
         }
-        if let mode = start.mode, mode != choice.askingModes.first, choice.askingModes.contains(mode) {
+        // A chat started asking runs its first asking mode already. One started in the person's own
+        // start mode (an app tab) is moved to any mode its harness reports; acpmux's remote guard
+        // still refuses one this phone may not set.
+        if let mode = start.mode, startsAsking
+            ? mode != choice.askingModes.first && choice.askingModes.contains(mode)
+            : choice.askingModes.contains(mode) || choice.reportedModes.contains(where: { $0.id == mode }) {
             requests.append(("session/set_mode", .object(["sessionId": .string(session), "modeId": .string(mode)])))
         }
         for (id, value) in start.options.sorted(by: { $0.key < $1.key }) {
@@ -1408,33 +1423,58 @@ public enum AppTabStartResult: Equatable, Sendable {
 }
 
 extension LiveWorkspaceCreationBackend {
-    /// The Mac's capability for `agent-session-start` on its own (`install:`) agent tabs, from any
-    /// client (cmux-mobile-host fills in the tab host).
+    /// The Mac's daemon's capability for `agent-session-start` on its own (`install:`) agent tabs,
+    /// from any client (cmux-mobile-host fills in the tab host). A daemon capability: its
+    /// `identify` lists it (``WorkspaceSync/daemonCapabilities``), the host's `version` never does.
     nonisolated static let appTabStartCapability = "agent-session-start-app-tab-v1"
+    /// The daemon starts agent sessions at all (`agent-session-start`), served with the app-tab
+    /// start since #73978 whenever the Mac's acpmux runs.
+    nonisolated static let sessionStartCapability = "agent-session-start-v1"
 
-    /// Whether this Mac starts an unbound agent tab's chat from the phone's first message.
-    public func supportsAppTabStart(on macID: String) -> Bool {
-        capabilities(macID)?.contains(Self.appTabStartCapability) == true
+    /// What the daemon behind this Mac's line said it serves (`identify`); nil until it answered,
+    /// or for another Mac's id.
+    private func daemonCapabilities(_ macID: String) -> Set<String>? {
+        sync.macID == macID ? sync.daemonCapabilities : nil
     }
 
-    /// Whether this Mac may start a tab's chat from the phone: it said so, or has not said yet (the
-    /// start then finds out; an older Mac answers that it does not).
+    /// Whether the daemon is older than the phone's start of a tab's chat: it starts agent sessions
+    /// but not an app tab's. A daemon that lists neither has no acpmux right now (not an older
+    /// cmux), and one not heard from yet is not known to be older: the start asks it either way.
+    nonisolated static func predatesAppTabStart(_ capabilities: Set<String>?) -> Bool {
+        guard let capabilities else { return false }
+        return capabilities.contains(sessionStartCapability) && !capabilities.contains(appTabStartCapability)
+    }
+
+    /// Whether this Mac starts an unbound agent tab's chat from the phone's first message: its
+    /// daemon said so.
+    public func supportsAppTabStart(on macID: String) -> Bool {
+        daemonCapabilities(macID)?.contains(Self.appTabStartCapability) == true
+    }
+
+    /// Whether this Mac may start a tab's chat from the phone: anything but a daemon known to be
+    /// older (the start then finds out; a Mac that can't answers so, and only a really older one
+    /// reads as "Update cmux").
     public func mayStartAppTab(on macID: String) -> Bool {
-        capabilities(macID).map { $0.contains(Self.appTabStartCapability) } ?? true
+        !Self.predatesAppTabStart(daemonCapabilities(macID))
     }
 
     /// The first message of an agent tab no one has sent in yet: the Mac's daemon starts the
     /// chat in the tab's folder with its agent and binds it to the tab, all at once
-    /// (`agent-session-start`). The tab's own picks (``pendingTabStarts``) come first; `harness`
-    /// and `cwd` are what the phone knows of the tab otherwise.
-    public func startAppTab(tabID: String, macID: String, harness: String?, cwd: String?,
-                            homeConfirmed: Bool = false) async throws -> AppTabStartResult {
+    /// (`agent-session-start`). The composer's picks before that message (`picks`, on `choice`, the
+    /// harness the picker showed) come first, then the tab's own picks (``pendingTabStarts``),
+    /// then the agent the Mac's tab names; with none the daemon starts the Mac's default agent, as
+    /// the Mac's own first send does. `cwd` is what the phone knows of the tab's folder otherwise.
+    public func startAppTab(tabID: String, macID: String, cwd: String?, homeConfirmed: Bool = false,
+                            picks: AgentChatStart = AgentChatStart(), choice: AgentHarnessChoice? = nil) async throws -> AppTabStartResult {
         guard canManage(on: macID), let client = sync.daemon, let surface = sync.tree?.surfaces[tabID] else { return .offline }
-        if let capabilities = capabilities(macID), !capabilities.contains(Self.appTabStartCapability) { return .unsupported }
+        if Self.predatesAppTabStart(daemonCapabilities(macID)) { return .unsupported }
         let pending = pendingTabStarts[tabID]
+        let start = Self.merged(picks, over: pending?.start)
         let folder = pending?.cwd ?? Self.absoluteFolder(cwd) ?? sync.tree?.directories[tabID]
-        let params = Self.appTabStartParams(surface: surface, harness: pending?.start.harness ?? harness,
-                                            model: pending?.start.model, cwd: folder, homeConfirmed: homeConfirmed)
+        // The Mac's own record of the tab's agent, never the phone's stand-in name for a tab with
+        // none ("agent", DaemonTree), which no harness is called.
+        let params = Self.appTabStartParams(surface: surface, harness: start?.harness ?? sync.tree?.agentTabs[tabID]?.harness,
+                                            model: start?.model, cwd: folder, homeConfirmed: homeConfirmed)
         let reply: Data
         do {
             reply = try await client.request("agent-session-start", params: params)
@@ -1446,16 +1486,40 @@ extension LiveWorkspaceCreationBackend {
         let result = try Self.appTabStartResult(reply, cwd: folder, bound: sync.tree?.agentTabs[tabID]?.session)
         if case .bound(let session) = result {
             pendingTabStarts[tabID] = nil
-            if let start = pending?.start, start.effort != nil || start.mode != nil || !start.options.isEmpty,
-               let acpmux, let catalog = try? await agentCatalog(on: macID, models: false),
-               let (choice, _) = catalog.resolve(start, folder: folder ?? "") {
-                await Self.applyStartSettings(start, to: session, choice: choice) { method, params in
-                    _ = try await acpmux.request(method, params, timeout: .seconds(20))
+            // Before the first message goes: the effort, mode and options picked (the model went
+            // with the start). The picker's harness is known; a New Tab pick reads the catalog.
+            if let start, start.effort != nil || start.mode != nil || !start.options.isEmpty, let acpmux {
+                var resolved = choice.flatMap { $0.id == start.harness ? $0 : nil }
+                if resolved == nil, let catalog = try? await agentCatalog(on: macID, models: false) {
+                    resolved = catalog.resolve(start, folder: folder ?? "")?.harness
+                }
+                if let resolved {
+                    // An app tab starts in the person's own start mode, not the first asking one.
+                    await Self.applyStartSettings(start, to: session, choice: resolved, startsAsking: false) { method, params in
+                        _ = try await acpmux.request(method, params, timeout: .seconds(20))
+                    }
                 }
             }
             acpmux?.noteStartedHere(session)
         }
         return result
+    }
+
+    /// The composer's picks over a New Tab's (``pendingTabStarts``): each value picked last wins.
+    /// nil when neither picked anything.
+    nonisolated static func merged(_ picks: AgentChatStart, over pending: AgentChatStart?) -> AgentChatStart? {
+        let picked = picks.harness != nil || picks.model != nil || picks.effort != nil || picks.mode != nil || !picks.options.isEmpty
+        guard picked else { return pending }
+        var start = pending ?? AgentChatStart()
+        // Another harness than the New Tab's: its model was that harness's.
+        if let harness = picks.harness, harness != start.harness {
+            start = AgentChatStart(harness: harness)
+        }
+        start.model = picks.model ?? start.model
+        start.effort = picks.effort ?? start.effort
+        start.mode = picks.mode ?? start.mode
+        start.options.merge(picks.options) { _, picked in picked }
+        return start
     }
 
     nonisolated static func appTabStartParams(surface: Int, harness: String?, model: String?, cwd: String?,

@@ -67,6 +67,8 @@ struct HomeScreen: View {
                 }
             }
             .agentChatDestinations()
+            // Home's own bar, back after a page that hides it (Chief's conversation), however it opened.
+            .navigationBarOwned(.visible)
         }
     }
 }
@@ -108,11 +110,16 @@ struct WorkspacesScreen: View {
     private var stack: some View {
         // Read here so a write the shell refuses hands the stack its path again.
         _ = shell.workspacesStackSync
+        // Read here, not only in the destination: a new value re-runs this body, so the page
+        // that is up gets its new identity even when the path's value stayed the same.
+        let page = shell.workspacePage
         let path = Binding(get: { shell.workspacesPath }, set: { shell.workspacesStackWrote($0) })
         return NavigationStack(path: path) {
             list(selected: nil) { shell.workspacesPath.append($0) }
                 .navigationDestination(for: Workspace.self) { ws in
                     workspace(ws, splitDetail: nil)
+                        // Built again when a link or notification shows a workspace over it (`navigate`, `.workspaces`).
+                        .id("\(ws.id)#\(page)")
                         .background(StackPageAppearance { shell.workspacesStackShowed(ws.id) })
                 }
                 .toolbar {
@@ -125,6 +132,8 @@ struct WorkspacesScreen: View {
 
     private var split: some View {
         let open = shell.workspacesPath.last
+        // As in the stack: a page code shows over the open one is built again in place.
+        let page = shell.workspacePage
         return NavigationSplitView(columnVisibility: $columns) {
             list(selected: open?.id) { shell.workspacesPath = [$0] }
                 .toolbar {
@@ -142,8 +151,9 @@ struct WorkspacesScreen: View {
                                            set: { columns = $0 ? .all : .detailOnly }),
                         close: { shell.workspacesPath = [] }))
                 }
-                // Another workspace is a new page (its own source), as a push is.
-                .id(open.id)
+                // Another workspace is a new page (its own source), as a push is; so is the same one
+                // shown again by code (`navigate`, `.workspaces`).
+                .id("\(open.id)#\(page)")
             } else {
                 EmptyState(symbol: "square.stack.3d.up", title: "No Workspace Selected",
                            message: "Choose a workspace in the list.")
@@ -173,10 +183,7 @@ struct WorkspacesScreen: View {
             refresh: shell.live.map { live in { await live.refreshWorkspaces() } } ?? Self.rigRefresh,
             retryLoad: { await shell.retryWorkspaces() },
             switchTeam: { shell.switchTeam(to: $0) },
-            openAccount: {
-                shell.tab = .settings
-                shell.settingsPath = [.account]
-            },
+            openAccount: { shell.navigate([.tab(.settings), .settings([.account])]) },
             terminal: shell.terminalTabs,
             filter: shell.macFilter,
             selectedWorkspaceID: selected,
@@ -184,6 +191,9 @@ struct WorkspacesScreen: View {
         )
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
+            // The list's own bar (title, Teams, New Workspace), back after the workspace page that
+            // hides it, however the page opened (a tap, a link, the launch restore; Aziz 2026-12-04).
+            .navigationBarOwned(.visible)
     }
 
     /// A workspace's page: pushed (`splitDetail` nil) or beside the list.
