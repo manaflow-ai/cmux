@@ -15,7 +15,9 @@ keyed PARKED_PREFIX + "PR-HEAD-ID.ID" (one cheap list here, no artifact or comme
    bars a new gateway Mac job), so there every step reads "unread" and the head is dispatched: that run parks
    again after REQUEUE_QUEUE_TIMEOUT if its steps are still queued;
 4. otherwise dispatches the verify run for that head (it attaches to the same steps by their keys, which the
-   controller answers with the step it has, done or archived, and posts the record), and drops the key.
+   controller answers with the step it has, done or archived, and posts the record), and drops every listed key
+   for that PR and head. A request park and a simulator park can coexist. The dispatched run handles both, and
+   keeping either key would let it dispatch the same work again after the run has ended.
 
 A dispatched run that finds a step queued again (a step another head superseded) parks it again.
 
@@ -38,6 +40,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import defaultdict
 
 PARKED_PREFIX = "ios-verify-parked-"
 # `none`: a request job parked a head no fleet step holds yet (it got no dispatch through a spent rate limit).
@@ -152,9 +155,19 @@ def main(argv: list[str] | None = None) -> int:
     now = dt.datetime.now(dt.timezone.utc)
     sent = 0
     live = None
-    for entry in parked(a.repo):
-        verdict, why = decide(entry, a.repo, now)
+    entries = parked(a.repo)
+    keys_by_head: dict[tuple[int, str], list[str]] = defaultdict(list)
+    for entry in entries:
         key = entry["key"]
+        if (parsed := parse(key)) is not None:
+            pr, sha, _ = parsed
+            keys_by_head[pr, sha].append(key)
+    dropped: set[str] = set()
+    for entry in entries:
+        key = entry["key"]
+        if key in dropped:
+            continue
+        verdict, why = decide(entry, a.repo, now)
         if verdict == "dispatch":
             # The same SHA is never dispatched twice at once: a run already queued or running at it attaches to the
             # steps and posts or parks itself (the run itself skips a head with a passing record).
@@ -168,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{verdict}: {key}: {why}")
         if a.dry_run or verdict == "wait":
             continue
+        keys_to_drop = [key]
         if verdict == "dispatch":
             pr, sha, _ = parse(key)
             since, n = park_marks(key)
@@ -181,9 +195,15 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             sent += 1
             live.add(sha)
-        d = run("gh", "api", "-X", "DELETE", f"repos/{a.repo}/actions/caches?key={key}")
-        if d.returncode != 0:
-            print(f"  key not dropped: {d.stderr.strip()[-200:]}")
+            keys_to_drop = keys_by_head[pr, sha]
+        for parked_key in keys_to_drop:
+            if parked_key in dropped:
+                continue
+            d = run("gh", "api", "-X", "DELETE", f"repos/{a.repo}/actions/caches?key={parked_key}")
+            if d.returncode == 0:
+                dropped.add(parked_key)
+            else:
+                print(f"  key not dropped ({parked_key}): {d.stderr.strip()[-200:]}")
     print(f"ios verify requeue: {sent} dispatched")
     return 0
 
