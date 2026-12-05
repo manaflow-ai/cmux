@@ -42,7 +42,7 @@ import { CHAT_COLUMN, MODEL_PICKER_MIN_HEIGHT, type ModelPickerProps } from "./m
 import { curatedSections, modelSections } from "./modelSections";
 import { ModelSearchIndex, type SearchRow } from "./modelSearch";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
-import { effortWords, fitsQuery, modelEffort, parseQuery, settledWords, type ParsedQuery } from "./modelQuery";
+import { effortWords, modelEffort, parseQuery, settledWords, type ParsedQuery } from "./modelQuery";
 import { matchStrength, newestFirst, newestFirstBySection, newestFirstInPlaces } from "./modelRank";
 import { groupVariants, variantClass } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
@@ -219,13 +219,12 @@ function quickSearchRows(
   found: readonly SearchRow<ModelChoice, HarnessChoice>[],
   typed: ParsedQuery,
   reads: QuickRowReads,
+  index: ModelSearchIndex<ModelChoice, HarnessChoice>,
 ): QuickModel[] {
   // The words the matches were found by: all of them, unless none fit and an effort still being
   // typed waited (ModelSearchIndex.find).
-  const words =
-    typed.typing && found[0] && !fitsQuery(found[0].model, found[0].entry.name, typed)
-      ? settledWords(typed)
-      : typed.words;
+  const words = index.waited(typed) ? settledWords(typed) : typed.words;
+  const text = words.join(" ");
   const key = `${typed.effort ?? ""}\u0000${typed.fast ? 1 : 0}\u0000${words.join("\u0000")}`;
   let byReads = quickRowsKept.get(found);
   if (!byReads) quickRowsKept.set(found, (byReads = new WeakMap()));
@@ -250,12 +249,14 @@ function quickSearchRows(
   if (!kept) quickRowKept.set(reads, (kept = new WeakMap()));
   const seen = new Set<ModelChoice>();
   const rows: QuickModel[] = [];
-  for (const { model: match, entry } of found) {
+  for (const { model: match, entry, at } of found) {
     const model = groupOf.get(match) ?? match;
     if (seen.has(model)) continue;
     seen.add(model);
     const effort = modelEffort(model, typed.effort);
-    const strength = matchStrength(model.name, words);
+    // As the full picker ranks (ModelSearchIndex.find): a match only by letters in order or a typo
+    // comes after every match that holds the typed words.
+    const strength = index.holdsWords(at, text) ? matchStrength(model.name, words) : 4;
     const rowKey = `${strength}\u0000${effort ?? ""}\u0000${typed.fast ? 1 : 0}`;
     let made = kept.get(model);
     if (!made && classGroups.has(model)) kept.set(model, (made = new Map()));
@@ -388,6 +389,17 @@ function shownSections(
 function choicesFor(entry: HarnessChoice | undefined, lang?: string): ModelChoice[] {
   const { latest, older } = sectionsFor(entry, lang);
   return [...latest, ...older];
+}
+
+/// The search index of `entries`' models, each with its harness, in rail order: the compact menu's
+/// before its kept index is made (a `/model` command before the picker opened). An index made here
+/// reuses the last one's prepared fields.
+function modelIndex(entries: readonly HarnessChoice[], lang?: string): ModelSearchIndex<ModelChoice, HarnessChoice> {
+  return new ModelSearchIndex(
+    entries,
+    (entry) => choicesFor(entry, lang),
+    (entry) => entry.name,
+  );
 }
 
 /// A model as a row of compact-menu tab `family`, with its providers' rows if several.
@@ -1528,15 +1540,9 @@ export function ModelPicker(given: ModelPickerProps) {
     const kept = new Map<string, QuickModel[]>();
     const search = (typed: ParsedQuery): QuickModel[] => {
       // A command typed before the menu first opened has no index yet: it makes one for itself.
-      const index =
-        quickIndex ??
-        new ModelSearchIndex(
-          quickSearchable,
-          (entry) => choicesFor(entry, lang),
-          (entry) => entry.name,
-        );
+      const index = quickIndex ?? modelIndex(quickSearchable, lang);
       // In catalog order: the rows are grouped by provider, then ordered once (quickSearchRows).
-      return quickSearchRows(index.matches(typed), typed, quickRowReads);
+      return quickSearchRows(index.matches(typed), typed, quickRowReads, index);
     };
     return (text: string, typed?: ParsedQuery): QuickModel[] => {
       if (typed) return search(typed);
