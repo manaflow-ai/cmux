@@ -414,7 +414,8 @@ function EnvironmentRow({
             {row.name}
             {row.is_default && (
               <span className="row-help" data-environment-badge="default">
-                {" "}· {t("settingsPage.cloudEnvironments.default")}
+                {" "}
+                · {t("settingsPage.cloudEnvironments.default")}
               </span>
             )}
           </span>

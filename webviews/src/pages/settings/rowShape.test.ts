@@ -74,7 +74,8 @@ function leadingText(node: ts.JsxElement): string {
 // The UI kit's <Button> renders a <button>, so its content follows the same phrasing-only rule.
 function insideButton(node: ts.Node): boolean {
   for (let parent = node.parent; parent; parent = parent.parent) {
-    if ((ts.isJsxElement(parent) || ts.isJsxSelfClosingElement(parent)) && /^(button|Button)$/.test(tagName(parent))) return true;
+    if ((ts.isJsxElement(parent) || ts.isJsxSelfClosingElement(parent)) && /^(button|Button)$/.test(tagName(parent)))
+      return true;
   }
   return false;
 }
