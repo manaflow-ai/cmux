@@ -198,6 +198,13 @@ public struct RootView: View {
             }.value
         }
         .task(id: auth.isResolved) {
+            #if DEBUG
+            // Test-only diagnostics, from launch so setup and its hand-off to the shell are measured
+            // too (OnboardingShellHangUITests): the main-queue ping log (`CMUX_MOBILE_PING_LOG`) and the
+            // main thread's stack each 2 s it does not answer (`CMUX_MOBILE_STALL_WATCHDOG=1`). Both start once.
+            MainStallWatchdog.startPingLogIfRequested()
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_STALL_WATCHDOG"] == "1" { MainStallWatchdog.start() }
+            #endif
             guard auth.isResolved, !launchFinished else { return }
             if !auth.isSignedIn, !auth.isMock { AccountSignOut().settleLaunchSignedOut() }
             syncTeams()
