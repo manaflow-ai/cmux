@@ -158,8 +158,12 @@ jobs:
     concurrency:
       group: ${{ github.event_name == 'schedule' && github.event.schedule != '17 */6 * * *' && 'nightly-main-tick-decide' || format('nightly-decide-main-{0}', github.run_id) }}
       cancel-in-progress: false
-    # It holds the route App key, so it leads with the one-job secret JIT label (tests/test_ci_secret_jobs_secret_jit.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    # It holds the route App key, so it leads with a one-job JIT label (tests/test_ci_secret_jobs_secret_jit.py): the
+    # nightly's own, which the pool mints first and no PR job may ask for. On the shared secret JIT label it waited
+    # 19-31 min for a VM to run about 33 s (runs 46589870461 to 46602301748, 2026-12-01 06:22-08:19Z), and the tick
+    # behind it waited in this group meanwhile, so the NEXT promotion sat still (goal nightly-30min). It runs only on
+    # attempt 1 (its `if`), so the label is the nightly's literal with no rerun branch.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     # A 15-minute tick's decide holds the one-running `nightly-main-tick-decide` group, so a long
     # wait here cancels every tick behind it. Run 46153075055 (2026-11-28) waited 2821s on one
     # rate-limited GET, two ticks were cancelled, and nightly-next sat still. That decide is seconds
