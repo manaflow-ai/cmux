@@ -199,8 +199,8 @@ final class BrowserSignInConsentUITests: XCTestCase {
             XCTAssertTrue(confirmAll.waitForExistence(timeout: 5), "Remove All asks first")
             pause(0.8)
             attach(app, "remove-all-confirm-\(look)")
-            app.buttons["Cancel"].firstMatch.tap()
-            XCTAssertTrue(confirmAll.waitForNonExistence(timeout: 5))
+            dismissConfirmation(in: app)
+            XCTAssertTrue(confirmAll.waitForNonExistence(timeout: 5), "dismissed, nothing removed")
 
             let row = app.buttons["settings.browser.signIns.mac.demo-signin-mac"]
             scrollTo(row, in: app)
@@ -221,6 +221,16 @@ final class BrowserSignInConsentUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// iOS 26 shows a confirmation dialog as a popover on its button, with no Cancel button: a tap
+    /// outside it dismisses it. An action sheet (no anchor) still has Cancel.
+    @MainActor private func dismissConfirmation(in app: XCUIApplication) {
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists, cancel.isHittable { cancel.tap(); return }
+        let outside = app.otherElements["PopoverDismissRegion"].firstMatch
+        if outside.exists { outside.tap(); return }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+    }
 
     @MainActor private func launch(_ scene: String, look: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
