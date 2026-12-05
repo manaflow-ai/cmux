@@ -1,8 +1,11 @@
+#if canImport(Compression)
 import Compression
+#endif
 import Foundation
 
-/// A large acpmux message the Mac's mobile host sent compressed (CMUX-563): the phone asks for
-/// it when it opens the `acpmux` channel (`args.compression = "deflate"`), and a host that
+/// A large acpmux message, or Chief line, the Mac's mobile host sent compressed (CMUX-563): the
+/// phone asks for it when it opens the `acpmux` or `chief` channel (`args.compression = "deflate"`;
+/// a `chief` envelope stands in for one JSON line, read by ``DaemonClient``), and a host that
 /// knows it sends each message of 16 KiB or more as one envelope, smaller ones and every
 /// message of an older host as JSON text, as before (cmux-mobile-host `link_deflate.rs`):
 ///
@@ -12,15 +15,15 @@ import Foundation
 ///
 /// JSON never starts with 0x00, so the first byte tells the two apart. A session list is JSON
 /// that deflates about 6x at the fastest level (acpmux `frame_compress.rs`: 1.2 MB to 0.2 MB).
-/// The text length bounds the inflate: the phone allocates that much, at most
-/// ``AcpmuxConnection/MessageJoiner/maxMessage``, and the message is refused unless the deflate
-/// stream fills it exactly.
-struct DeflatedMessage {
-    static let marker: UInt8 = 0x00
-    static let headerBytes = 9
+/// The text length bounds the inflate: the phone allocates that much, at most the reader's limit
+/// (`AcpmuxConnection.MessageJoiner.maxMessage` for acpmux, `DaemonClient.maxEnvelopeText` for
+/// chief), and the message is refused unless the deflate stream fills it exactly.
+package struct DeflatedMessage {
+    package static let marker: UInt8 = 0x00
+    package static let headerBytes = 9
 
     /// What `bytes`, an envelope's frames joined so far, hold.
-    enum State: Equatable {
+    package enum State: Equatable {
         /// More frames are needed.
         case waiting
         /// The whole JSON text, and how many bytes of `bytes` the envelope took.
@@ -29,11 +32,11 @@ struct DeflatedMessage {
         case bad
     }
 
-    let textBytes: Int
-    let deflateBytes: Int
+    package let textBytes: Int
+    package let deflateBytes: Int
 
     /// The header of `bytes`, once its nine bytes are in.
-    init?(header bytes: Data) {
+    package init?(header bytes: Data) {
         guard bytes.count >= Self.headerBytes, bytes.first == Self.marker else { return nil }
         let start = bytes.startIndex
         func u32(_ at: Int) -> Int {
@@ -43,7 +46,7 @@ struct DeflatedMessage {
         deflateBytes = u32(5)
     }
 
-    static func state(_ bytes: Data, limit: Int) -> State {
+    package static func state(_ bytes: Data, limit: Int) -> State {
         guard let header = DeflatedMessage(header: bytes) else { return bytes.count < headerBytes ? .waiting : .bad }
         guard header.textBytes > 0, header.textBytes <= limit, header.deflateBytes > 0, header.deflateBytes <= limit else { return .bad }
         let used = headerBytes + header.deflateBytes
@@ -56,8 +59,9 @@ struct DeflatedMessage {
     /// The first `count` bytes of the text of `bytes`, an envelope's frames joined so far,
     /// inflated from what is in: nil while more frames are needed for them; empty for a stream
     /// that is not deflate.
-    static func textPrefix(_ bytes: Data, count: Int) -> Data? {
+    package static func textPrefix(_ bytes: Data, count: Int) -> Data? {
         guard bytes.count > headerBytes, bytes.first == marker else { return nil }
+        #if canImport(Compression)
         let body = bytes.subdata(in: (bytes.startIndex + headerBytes)..<bytes.endIndex)
         let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
         defer { stream.deallocate() }
@@ -78,10 +82,14 @@ struct DeflatedMessage {
         // The prefix is whole once it fills `count` or the stream ended before it.
         guard left == 0 || status == COMPRESSION_STATUS_END else { return nil }
         return Data(text[0..<(count - left)])
+        #else
+        return Data()  // no inflater (the Linux package lane): no client there asks for envelopes
+        #endif
     }
 
     /// The text of `body`, the envelope's deflate stream: exactly ``textBytes`` long, else nil.
-    func inflate(_ body: Data) -> Data? {
+    package func inflate(_ body: Data) -> Data? {
+        #if canImport(Compression)
         var text = Data(count: textBytes + 1)
         let written = text.withUnsafeMutableBytes { out -> Int in
             body.withUnsafeBytes { input -> Int in
@@ -94,5 +102,8 @@ struct DeflatedMessage {
         guard written == textBytes else { return nil }
         text.count = textBytes
         return text
+        #else
+        return nil
+        #endif
     }
 }
