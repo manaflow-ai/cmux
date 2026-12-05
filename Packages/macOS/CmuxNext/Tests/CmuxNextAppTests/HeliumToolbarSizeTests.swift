@@ -14,8 +14,6 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows) struct HeliumToolbarSizeTests {
     @Test(arguments: DensityPreset.allCases)
     func reloadMatchesHeliumScaledAndTheFieldTakesTheTabsIconAndText(preset: DensityPreset) throws {
-        HeliumChromeParityTests.showNavigation(true) // Reload shows behind a debug switch, off by default
-        defer { HeliumChromeParityTests.showNavigation(nil) }
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }
