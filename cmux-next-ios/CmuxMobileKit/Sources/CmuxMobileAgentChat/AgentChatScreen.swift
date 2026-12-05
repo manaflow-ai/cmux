@@ -950,6 +950,12 @@ public struct AgentChatBottomStack: View {
 /// Hands its animated height to `report` on every frame it is drawn (an
 /// animatable modifier's body runs once per animation frame with the
 /// interpolated value).
+///
+/// `report` runs inside SwiftUI's graph update. It may set values and mark views for layout;
+/// it must never lay a view out or commit or flush a `CATransaction`: on a display-link frame
+/// no transaction is open there, so a commit is the outermost one, lays the window out at once,
+/// and a hosting view rendered mid-update aborts (`AG::precondition_failure`,
+/// `DrawnStackHeightCommitTests`).
 nonisolated struct DrawnHeightReporter: ViewModifier, Animatable {
     var height: CGFloat
     let report: @MainActor (CGFloat) -> Void

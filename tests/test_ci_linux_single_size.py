@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """No new job takes its Linux runner from LINUX_RUNNER alone (one Blacksmith size).
 
-Leo, 2026-10-28: "I hate pins. Like, just pin the set of the shit that isn't hilariously slow."
+Leo, 2026-10-28: "I hate pins. Like, just pin the set of the stuff that isn't hilariously slow."
 The rulebook: no job names one runner size or label directly, and a CI test fails on a literal
 single-size runs-on.
 

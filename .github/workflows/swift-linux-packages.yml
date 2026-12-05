@@ -126,7 +126,7 @@ jobs:
       REACHED: ${{ (needs.plan.result != 'success' || needs.plan.outputs.groups == '*' || contains(needs.plan.outputs.groups, format('"{0}"', matrix.group))) && '1' || '' }}
       # The list's rows the listed group runs: `*` for every row, else their package directories.
       LISTED_ROWS: ${{ needs.plan.result == 'success' && needs.plan.outputs.listed || '*' }}
-      # Mac fallback (Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we fucked
+      # Mac fallback (Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we broken
       # up logic for linux and whatnot is still fine"): on our own runs a package that fails here is handed to
       # the mac-fallback job instead of failing this one; a fork's run has no Mac of ours, so it fails here.
       MAC_FALLBACK: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '1' || '' }}
