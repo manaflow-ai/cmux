@@ -8,14 +8,19 @@ name: private-names
 #
 # pull_request, not pull_request_target: no code from the pull request runs (nothing is checked out), and a
 # fork's run has no secrets, so a fork's pull request is skipped. edited reruns it when a title or body changes.
+#
+# No ready_for_review: the job has no draft condition, so the draft's opened run already checked this head, title and
+# body, and marking it ready changes none of them (an edit while a draft runs `edited`). In the 24 h to 2026-12-01
+# 23Z, 1,630 of this job's runs repeated a head it had already checked, 863 of its 2,856 runner-min; ready_for_review
+# was about 640 of them. Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period."
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened, edited]
 
 permissions: {}
 
 concurrency:
-  group: private-names-${{ github.event.pull_request.number }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: private-names-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 env:
