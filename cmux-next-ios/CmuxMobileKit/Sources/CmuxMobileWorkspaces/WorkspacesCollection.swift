@@ -1186,6 +1186,93 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 self?.removeLeavingCopy(copy)
             }
         }
+        lastLiveApply = CACurrentMediaTime()
+        watchForStrayCells()
+    }
+
+    // MARK: Cells left off screen
+
+    /// When the last live apply ran (its slides end `structureDuration` later).
+    private var lastLiveApply: CFTimeInterval = -.infinity
+    private var strayTimer: Timer?
+    /// Times the list gave back cells a live apply left off screen, and how many (tests, the bench).
+    private(set) var strayCulls = 0
+    private(set) var strayCellsCulled = 0
+
+    /// A live apply that moves a row off the screen leaves its cell with UIKit: the collection
+    /// view keeps the cell for that row (it slides off with it, which is the row's way out) and
+    /// gives it back only when the list next scrolls. A list at rest never does, so each new
+    /// workspace at the top left one more cell alive below the screen, redrawn with every change
+    /// of its row: 50 more views and 23 MB in a minute of the stress bench at rest, with no end
+    /// (2026-12-05). Once the slides have ended, a list at rest gives those cells back.
+    private func watchForStrayCells() {
+        guard strayTimer == nil, Self.cullMode != "off" else { return }
+        // A run-loop timer in the common modes, as `watchForRest`.
+        let timer = Timer(timeInterval: Self.structureDuration + 0.1, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.strayTimer = nil
+                self.cullStrayCells()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        strayTimer = timer
+    }
+
+    private func cullStrayCells(now: CFTimeInterval = CACurrentMediaTime()) {
+        guard let collectionView, collectionView.window != nil else { return }
+        // A later apply's slides still run: after them.
+        if now - lastLiveApply < Self.structureDuration {
+            watchForStrayCells()
+            return
+        }
+        // A list that moves gives its cells back as it goes; nothing is taken from under a finger.
+        guard !fingerMoves(collectionView), now - lastScrolled > Self.movingWindow, !applyingRows, pendingItems == nil else { return }
+        let bounds = collectionView.bounds
+        func strays() -> Int {
+            var count = 0
+            for case let cell as WorkspacesListCell in collectionView.subviews where !cell.isHidden && !cell.frame.intersects(bounds) {
+                count += 1
+            }
+            return count
+        }
+        let before = strays()
+        guard before > 0 else { return }
+        applyingRows = true
+        culling = true
+        UIView.performWithoutAnimation {
+            if Self.cullMode == "nudge" {
+                // The collection view reads which cells it shows again when its bounds move.
+                let y = collectionView.contentOffset.y
+                collectionView.contentOffset.y = y + 1
+                collectionView.layoutIfNeeded()
+                collectionView.contentOffset.y = y
+                collectionView.layoutIfNeeded()
+            } else {
+                // An invalidation that names nothing: no size or count is read again, and the
+                // next layout pass reads which cells the list shows.
+                collectionView.collectionViewLayout.invalidateLayout(with: UICollectionViewLayoutInvalidationContext())
+                collectionView.layoutIfNeeded()
+            }
+        }
+        culling = false
+        applyingRows = false
+        let culled = before - strays()
+        strayCulls += 1
+        strayCellsCulled += max(0, culled)
+        #if DEBUG
+        ListApplyProbe.shared.count(culled > 0 ? "ws.strayCull" : "ws.strayCullNone")
+        #endif
+    }
+
+    /// The list's own offset step while it gives stray cells back: not a scroll.
+    private var culling = false
+
+    /// `devswitch.workspaces.liveCull`: how a list at rest gives back the cells a live apply
+    /// left off screen: `invalidate` (the default), `nudge` (a one-point offset step and back,
+    /// in one turn) or `off`.
+    private static var cullMode: String {
+        UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + "workspaces.liveCull") ?? "invalidate"
     }
 
     /// `body`, timed for the stress watch in DEBUG builds (`ListApplyProbe.phase`).
@@ -1655,6 +1742,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     isolated deinit {
         slowTimer?.invalidate()
         restTimer?.invalidate()
+        strayTimer?.invalidate()
     }
 
     #if DEBUG
@@ -1829,6 +1917,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if culling { return }
         lastScrolled = CACurrentMediaTime()
         noteStep(scrollView)
         pullToRefresh?.scrolled()

@@ -44,5 +44,6 @@ extension DevSwitches {
         .workspacesPaging,
         .workspacesFastScrollHold,
         .workspacesLiveCopies,
+        .workspacesLiveCull,
     ]
 }
