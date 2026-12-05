@@ -286,6 +286,15 @@ test("a pending v2 start's model chip names the picked agent's model, never the 
     mark: "codex",
   });
   expect(cloudV2PendingChip({ harness: "cloud-v2" }, true, entries, named, starting)).toEqual({});
+  // A session that is open and has said no model (a moved or reopened chat): still never the bridge's. The model
+  // this chat last showed, else the last Cloud v2 chat's here, names it.
+  expect(cloudV2PendingChip({ harness: "cloud-v2" }, false, entries, named, starting)).toEqual({});
+  expect(
+    cloudV2PendingChip({ harness: "cloud-v2" }, false, entries, named, starting, [undefined, "claude/claude-opus-5-5"]),
+  ).toEqual({ id: "claude-opus-5-5", name: "Opus 5.5", mark: "claude" });
+  expect(
+    cloudV2PendingChip({ harness: "cloud-v2" }, false, entries, named, starting, ["codex/default", "claude/x"]),
+  ).toEqual({ name: "Codex", mark: "codex" });
 });
 
 test("a v2 chat whose session is open but names no model draws its agent's, never the bridge profile", () => {

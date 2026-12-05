@@ -118,6 +118,8 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
         ...(opened.error ? { message: opened.error } : {}),
         retryable: true,
       };
+    // The chat's chip names this model until the bridge reports one (`cloudV2PendingChip`).
+    rememberCloudV2Model(model);
     // The pick was this start's: the next new chat starts on a fresh machine unless one is picked again.
     setCloudV2MachinePick(undefined);
     // The bridge asks Cloud's plan gates before anything else: a refusal is this start's answer, in the code the
@@ -457,25 +459,33 @@ export function cloudV2ModelUnnamed(model: string | undefined): boolean {
   return !model || (cloudV2Agent(model) !== undefined && cloudV2ModelId(model) === "default");
 }
 
-/// What the composer's model chip draws for a v2 chat whose model is not reported yet (its start is pending, the
-/// bridge's session not open): the picked agent's model and mark, as the New Tab's chip showed them, never the
-/// bridge profile's name and monogram ("CV Cloud V2"). `id` and `name` are the model's when one is known, `name`
-/// the agent's own otherwise, and nothing when even the agent is unknown (the chip then reads its plain "Model").
-/// Undefined for any other chat, or a v2 chat that is not pending: the chip draws what it always drew.
+/// What the composer's model chip draws for a v2 chat whose model is not reported: its start is pending, the
+/// bridge's session is not open, or the session is open and the bridge has not said a model yet (a chat that moved
+/// to Cloud, one reopened after a relaunch, a refused start). The picked agent's model and mark, as the New Tab's
+/// chip showed them, never the bridge profile's name and monogram ("CV Cloud V2"). `id` and `name` are the model's
+/// when one is known, `name` the agent's own otherwise, and nothing when even the agent is unknown (the chip then
+/// reads its plain "Model"). Undefined for any other chat, or a v2 chat that reports its model: the chip draws what
+/// it always drew.
 ///
 /// `entries` are the picker's agents (`{ id, name, family }`); `modelName` names a bare model id; `starting` is the
-/// model a new chat on that agent starts on (the remembered pick or its default), if the page knows one.
+/// model a new chat on that agent starts on (the remembered pick or its default), if the page knows one. `kept`
+/// are v2 models to read the agent from when the chat names none, first that counts: what this chat last showed,
+/// then what the last Cloud v2 chat here ran (`cloudV2LastModel`).
 export function cloudV2PendingChip(
   chat: { harness?: string; model?: string } | undefined,
   pending: boolean,
   entries: readonly { id: string; name: string; family?: string | undefined }[],
   modelName: (bare: string) => string | undefined,
   starting: (agentHarness: string) => { id?: string | undefined; name?: string | undefined } | undefined,
+  kept: readonly (string | undefined)[] = [],
 ): { id?: string; name?: string; mark?: string } | undefined {
-  if (!pending || !isCloudV2Chat(chat)) return undefined;
-  const agent = cloudV2Agent(chat?.model);
-  if (!agent || !chat?.model) return {};
-  const bare = cloudV2ModelId(chat.model);
+  if (!isCloudV2Chat(chat)) return undefined;
+  const own = cloudV2Agent(chat?.model) ? chat?.model : undefined;
+  if (!pending && own) return undefined;
+  const model = own ?? kept.find((candidate) => cloudV2Agent(candidate));
+  const agent = cloudV2Agent(model);
+  if (!agent || !model) return {};
+  const bare = cloudV2ModelId(model);
   if (bare && bare !== "default") {
     const name = modelName(bare);
     if (name) return { id: bare, name, mark: agent };
@@ -491,30 +501,70 @@ export function cloudV2PendingChip(
   return { ...(entry?.name ? { name: entry.name } : {}), mark: agent };
 }
 
+const CLOUD_V2_LAST_MODEL_KEY = "cmux.cloudV2.lastModel";
+
+/// The model the last Cloud v2 chat here started on or reported (`claude/claude-opus-5-5`): what a v2 chat that
+/// names none yet is drawn as, rather than the bridge profile. Kept across launches.
+export function cloudV2LastModel(): string | undefined {
+  try {
+    const kept = globalThis.localStorage?.getItem(CLOUD_V2_LAST_MODEL_KEY) ?? undefined;
+    return cloudV2Agent(kept) ? kept : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function rememberCloudV2Model(model: string | undefined): void {
+  if (!cloudV2Agent(model) || !model) return;
+  try {
+    if (globalThis.localStorage?.getItem(CLOUD_V2_LAST_MODEL_KEY) !== model)
+      globalThis.localStorage?.setItem(CLOUD_V2_LAST_MODEL_KEY, model);
+  } catch {
+    // No storage: the chip falls back to its plain word.
+  }
+}
+
+/// The models a v2 chat on `agent` can run, of a list that names each model's agent (`claude/claude-opus-5-5`,
+/// `codex/default`). The bridge profile lists every agent's models for a chat that has not started; a chat keeps
+/// its agent once it has one (bridge.ts `sessionState`), so its picker offers no other agent's ("Codex default"
+/// in a Claude chat's list, 2026-12-05). The same list while the agent is unknown.
+export function cloudV2OwnModels<M extends { id: string }>(models: readonly M[], agent: string | undefined): M[] {
+  if (!agent) return models as M[];
+  const own = models.filter((model) => (cloudV2Agent(model.id) ?? agent) === agent);
+  return own.length === models.length ? (models as M[]) : own;
+}
+
 /// The model picker's entries while Cloud v2 is on. The bridge is no agent to pick: a new chat's picker never
 /// lists it (the person picks Claude or Codex with Cloud picked, and `cloudV2Start` runs that on the bridge). A
-/// chat already on v2 lists only its own entry, named for the agent it runs, so its models and levels are the
-/// machine's. `agentName` names an agent id for the person ("Claude Code").
+/// chat already on v2 lists only its own entry, named and marked for the agent it runs (never the bridge's "CV"),
+/// with that agent's models only, so its models and levels are the machine's. `agentName` names an agent id for
+/// the person ("Claude Code"), and no agent (`""`) as the chat's place ("Cloud"). `known` is the chat's agent when
+/// its model does not say it yet (what the chat last showed, `cloudV2PendingChip`).
 export function cloudV2PickerEntries<E extends { id: string; name: string; family?: string }>(
   entries: readonly E[],
   chat: { harness?: string; model?: string } | undefined,
   agentName: (agent: string) => string | undefined,
+  known?: string,
 ): E[] {
   if (!isCloudV2Chat(chat)) return entries.filter((entry) => entry.id !== CLOUD_V2_HARNESS);
-  const agent = cloudV2Agent(chat?.model);
+  const agent = cloudV2Agent(chat?.model) ?? known;
   const name = agentName(agent ?? "");
-  // Its family is the agent's too, so the picker draws the agent's mark beside its name.
+  // Its family and mark are the agent's too, so the picker draws the agent's mark on its tab, beside its name and
+  // on the account's corner.
   return entries
     .filter((entry) => entry.id === CLOUD_V2_HARNESS)
-    .map((entry) =>
-      name
-        ? {
-            ...entry,
-            name,
-            ...(agent && "family" in entry ? { family: agent } : {}),
-          }
-        : entry,
-    );
+    .map((entry) => {
+      // No agent known yet: the name the caller gives for none ("Cloud"), never the bridge profile's.
+      if (!agent) return name ? { ...entry, name } : entry;
+      const models = (entry as { models?: readonly { id: string }[] }).models;
+      return {
+        ...entry,
+        ...(name ? { name } : {}),
+        ...("family" in entry ? { family: agent } : {}),
+        mark: agent,
+        ...(models ? { models: cloudV2OwnModels(models, agent) } : {}),
+      };
+    });
 }
 
 type CatalogModel = {
@@ -533,18 +583,22 @@ type CatalogHarness<M> = {
 
 /// The model picker's catalog with the bridge's models named as their agent's (the picker's and the chip's rows):
 /// `claude/claude-opus-5-5` is "Opus 5.5" with Claude Code's levels, as on a local Claude chat. The ids stay the
-/// bridge's (a pick sends `<agent>/<model>`). The same object while the catalog has no bridge harness.
+/// bridge's (a pick sends `<agent>/<model>`). `agent`: the agent of the chat the picker is for, if it has one.
+/// The same object while the catalog has no bridge harness.
 export function cloudV2PickerCatalog<M extends CatalogModel, H extends CatalogHarness<M>, C extends { harnesses: H[] }>(
   catalog: C,
   named: (bare: string) => string,
+  agent?: string,
 ): C {
   const at = catalog.harnesses.findIndex((entry) => (entry.acpmuxHarness ?? entry.id) === CLOUD_V2_HARNESS);
   if (at < 0) return catalog;
-  const bridge = catalog.harnesses[at]!;
+  const listed = catalog.harnesses[at]!;
+  // A chat that runs an agent lists that agent's models only (`cloudV2OwnModels`).
+  const bridge = { ...listed, models: cloudV2OwnModels(listed.models, agent) };
   const rowOf = (agent: string | undefined, bare: string) => {
     if (!agent) return undefined;
     const kin = catalog.harnesses.find(
-      (entry) => entry !== bridge && (entry.id === agent || entry.family === agent || entry.acpmuxHarness === agent),
+      (entry) => entry !== listed && (entry.id === agent || entry.family === agent || entry.acpmuxHarness === agent),
     );
     return kin?.models.find((model) => model.id === bare || model.release === bare);
   };
