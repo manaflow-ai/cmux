@@ -2525,9 +2525,12 @@ export class ListEngine {
   /// The next frame's step of the mounted window, toward the rows the view still wants.
   private growSoon() {
     if (this.growFrame !== undefined) return;
-    this.growFrame = this.clock.frame(() => {
+    const frame = this.clock.frame(() => {
+      // A growth a glide's step took with it in this frame is over (`glideStep`): a host can still
+      // run a frame callback cancelled in its own batch, and the step may have asked for the next one.
+      if (this.growFrame !== frame) return;
       this.growFrame = undefined;
-      // A glide's step is due: it takes this growth with it (`glideStep`).
+      // A glide's step is due: it takes this growth with it.
       if (this.glideFrame !== undefined) return this.growSoon();
       this.stepped = false;
       if (!this.current || !this.drawn) return;
@@ -2543,6 +2546,7 @@ export class ListEngine {
         this.growing = false;
       }
     });
+    this.growFrame = frame;
   }
 
   /// A stop heard before its scroll is settled: by that scroll, or by a jump.

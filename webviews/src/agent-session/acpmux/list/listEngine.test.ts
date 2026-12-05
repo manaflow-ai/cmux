@@ -1559,12 +1559,16 @@ describe("the reader's move that the page makes for them (moveBy)", () => {
     // The window's growth joins the glide's step. Apart, the growth rendered the place before the
     // step, and the step rendered the frame again.
     expect(renders).toEqual([1, 1, 1, 1, 1, 1]);
-    // The glide lands, and the window grows on, a render a frame at most.
-    for (let frame = 0; frame < 8; frame += 1) {
+    // The glide goes on and lands, and the window grows on to its margins: a render a frame at most,
+    // until no frame is asked for.
+    const mounted = rig.mountedIds().length;
+    for (let frame = 0; frame < 16; frame += 1) {
       const before = rig.renders;
       rig.advance(50, true);
       expect(rig.renders - before).toBeLessThanOrEqual(1);
     }
+    expect(rig.mountedIds().length).toBeGreaterThan(mounted);
+    expect(rig.pendingFrames).toBe(0);
   });
 
   test("a wheel heard before it (a wheel over Jump to latest, sent on) leaves the view where the move puts it", () => {
