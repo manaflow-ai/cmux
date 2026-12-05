@@ -13,7 +13,8 @@ public enum CloudFolderChanges {
     public static func now() -> UInt64 { FSEventsGetCurrentEventId() }
 
     /// Whether anything under `folder` changed after `since` (``now()``); true when the history does not say within `limit`.
-    public static func changed(_ folder: String, since: UInt64, grace: Duration = .milliseconds(150), limit: Duration = .seconds(1)) async -> Bool {
+    /// Off the caller's actor: `realpath` and `statfs` may wait on a slow volume.
+    @concurrent public static func changed(_ folder: String, since: UInt64, grace: Duration = .milliseconds(150), limit: Duration = .seconds(1)) async -> Bool {
         let root = real(folder)
         guard historyKept(root) else { return true }
         let query = CloudFolderChangesQuery(folder: root)
