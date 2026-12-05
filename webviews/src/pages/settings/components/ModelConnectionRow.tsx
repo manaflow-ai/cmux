@@ -113,10 +113,11 @@ export function ModelConnectionRow({
   const edit =
     (apiKey && connection.canReplaceKey && !!connection.credentialInstance && provider?.kind === "api-key") ||
     (endpoint && !!connection.endpoint);
-  // Legacy Cloud token rows offer migration to the machine login.
-  const legacyClaude = cloud && connection.kind === "claude-token";
+  // Cloud's Claude connection is a setup token (as Capy's is): its row replaces the token, and an older
+  // machine sign-in's Sign In Again connects a token too.
+  const cloudClaudeToken = cloud && connection.kind === "claude-token";
   const reauthProvider =
-    connection.id === "claude-cloud-login" || legacyClaude
+    connection.id === "claude-cloud-login"
       ? "claude"
       : connection.kind === "kimi-plan"
         ? kimiOtherBuild
@@ -132,7 +133,6 @@ export function ModelConnectionRow({
                 : "codex-login"
               : undefined;
   const reauthTarget = !builtin || connection.id === "claude-cloud-login" ? connection.id : undefined;
-  const reconnect = useRef<HTMLButtonElement>(null);
   const rename =
     tools &&
     !nativeLogin &&
@@ -141,13 +141,13 @@ export function ModelConnectionRow({
   const disconnect = cloud
     ? cloudSubscription || (apiKey && connection.servesCloud && !!connection.credentialInstance)
     : !nativeLogin && !builtin && (!endpoint || !!connection.endpoint);
-  const enableCloudSubscription = cloud && cloudSubscription && !legacyClaude && !connection.enabled;
+  const enableCloudSubscription = cloud && cloudSubscription && !cloudClaudeToken && !connection.enabled;
   const status =
     !connection.enabled && connection.kind === "claude-token"
       ? t("settingsWindow.models.status.turnedOff")
       : connection.kind === "claude-token"
         ? undefined
-        : cloud && !connection.servesCloud && connection.kind !== "claude-login" && !legacyClaude
+        : cloud && !connection.servesCloud && connection.kind !== "claude-login" && !cloudClaudeToken
           ? t(onCloudChange ? "settingsWindow.cloud.status.offForNewChats" : "settingsWindow.cloud.status.notUsed")
           : !connection.enabled
             ? t("settingsWindow.models.status.turnedOff")
@@ -190,7 +190,7 @@ export function ModelConnectionRow({
         mark={endpoint ? ENDPOINT_MARK : { agent: markOf(connection) }}
         label={label}
         nameId={nameId}
-        detail={legacyClaude ? undefined : kind}
+        detail={cloudClaudeToken ? undefined : kind}
         account={builtin ? (connection.email ?? undefined) : undefined}
         status={status}
         warning={warning}
@@ -205,20 +205,6 @@ export function ModelConnectionRow({
             onClick={() => void run({ action: "enable", id: connection.id, on: true })}
           >
             {t("settingsWindow.cloud.turnOn")}
-          </Button>
-        )}
-        {legacyClaude && reauthProvider && (
-          <Button
-            variant="solid"
-            size="sm"
-            ref={reconnect}
-            data-connection-action="reconnect"
-            disabled={busy}
-            onClick={() => {
-              if (reconnect.current) onSetup({ id: reauthProvider, target: reauthTarget }, reconnect.current);
-            }}
-          >
-            {t("settingsWindow.models.reconnect")}
           </Button>
         )}
         {(!nativeLogin || details) && (
@@ -242,7 +228,7 @@ export function ModelConnectionRow({
             </MenuButton>
             <MenuPopup align="end" className="models-row-menu">
               {details && <div className="ui-menu-group-label models-menu-details">{details}</div>}
-              {legacyClaude && connection.credentialInstance && (
+              {cloudClaudeToken && connection.credentialInstance && (
                 <MenuItem
                   data-value="replaceClaudeToken"
                   onSelect={() => action({ kind: "replaceClaudeToken", connection })}
@@ -280,7 +266,7 @@ export function ModelConnectionRow({
                   {t("settingsWindow.models.edit")}
                 </MenuItem>
               )}
-              {reauthProvider && !legacyClaude && (
+              {reauthProvider && (
                 <MenuItem
                   data-value="signInAgain"
                   onSelect={() => {
@@ -381,7 +367,7 @@ export function ModelConnectionRow({
             </MenuPopup>
           </Menu>
         )}
-        {((!cloud && !nativeLogin && !endpoint) || legacyClaude) && (
+        {((!cloud && !nativeLogin && !endpoint) || cloudClaudeToken) && (
           <Switch
             checked={connection.enabled}
             disabled={busy}

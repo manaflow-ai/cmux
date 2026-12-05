@@ -425,7 +425,11 @@ test("Claude setup tokens are normalized before shape validation and submission"
   expect(checkToken("sk-ant-oat01-")).toBe("invalid");
   expect(checkToken("sk-ant-oatxx-abc")).toBe("invalid");
   expect(checkToken("sk-ant-oat01-ab│cd")).toBe("invalid");
-  expect(checkToken('"sk-ant-oat01-abc"')).toBe("invalid");
+  // Quotes around the whole token (copied out of a chat or a shell line) are taken off.
+  expect(checkToken('"sk-ant-oat01-abc"')).toBe("valid");
+  expect(connectRequest('export CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat01-abc"', "")).toEqual({
+    token: "sk-ant-oat01-abc",
+  });
   expect(connectRequest(" sk-ant-oat01-abc ", "  ")).toEqual({ token: "sk-ant-oat01-abc" });
   expect(connectRequest("sk-ant-oat01-abc", " Work ")).toEqual({ token: "sk-ant-oat01-abc", label: "Work" });
   expect(refusalText(new Error(" Refused (401) "), "x")).toBe("Refused (401)");
