@@ -32,6 +32,10 @@ struct StubHub {
     script: Mutex<VecDeque<Answer>>,
     /// Names the hub does not know: refused, whatever the script says.
     unknown: Vec<&'static str>,
+    /// When any: the hub's live sessions `(id, name, host)`, matched as the hub matches a
+    /// prompt's `to` (cmux-platform `Core.ts` `resolveTarget`: every field given equals the
+    /// row's, `name` against names only); a post that matches none is refused unknown.
+    live: Vec<(&'static str, &'static str, &'static str)>,
     /// Every post that reached it.
     posts: Mutex<Vec<OutMessage>>,
     /// The message it holds under each idempotency key: one per key, however often it is posted.
@@ -61,14 +65,24 @@ impl MeshHub for StubHub {
         &'a self,
         _: &'a Heartbeat,
     ) -> BoxFuture<'a, Result<HeartbeatReply, HubError>> {
-        Box::pin(async { Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90 }) })
+        Box::pin(async {
+            Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90, ..Default::default() })
+        })
     }
 
     fn send<'a>(&'a self, message: &'a OutMessage) -> BoxFuture<'a, Result<Receipt, HubError>> {
         self.posts.lock().unwrap().push(message.clone());
         let name = message.to.name.clone().unwrap_or_default();
         let down = self.down_until.lock().unwrap().is_some_and(|u| tokio::time::Instant::now() < u);
-        let answer = if self.unknown.contains(&name.as_str()) {
+        let to = &message.to;
+        let unmatched = !self.live.is_empty()
+            && !self.live.iter().any(|(id, name, host)| {
+                (to.session_id.is_some() || to.name.is_some())
+                    && to.session_id.as_deref().is_none_or(|v| v == *id)
+                    && to.name.as_deref().is_none_or(|v| v == *name)
+                    && to.host.as_deref().is_none_or(|v| v == *host)
+            });
+        let answer = if self.unknown.contains(&name.as_str()) || unmatched {
             Answer::Fail(404, "mesh.unknown_recipient")
         } else if down {
             Answer::Fail(503, "mesh.unavailable")
@@ -148,7 +162,9 @@ fn request(target: &str, prompt_id: &str) -> Value {
     json!({"request": {
         "sessionId": target,
         "prompt": [{"type": "text", "text": "from a lane VM"}],
-        "_meta": {"acpmux": {"promptId": prompt_id}},
+        // One text to many far sessions is what these tests send; the script fan-out guard
+        // (`script_fanout.rs`, tested in `script_fanout_tests.rs`) would refuse the ninth.
+        "_meta": {"acpmux": {"promptId": prompt_id, "fanoutOk": true}},
     }})
 }
 
@@ -173,6 +189,138 @@ async fn settled(hub: &Arc<Hub>, id: &str, within: Duration) -> Delivery {
 }
 
 const BOUND: Duration = Duration::from_millis(500);
+
+fn relay_backlog(hub: &Hub, count: usize) -> Vec<Delivery> {
+    let now = crate::store::now_ms();
+    (0..count)
+        .map(|n| {
+            let mut d = super::retry_delay_tests::delivery(now, false);
+            d.id = format!("delivery-{n}");
+            let key = format!("prompt-{n}");
+            d.request = request(&d.target, &key)["request"].clone();
+            d.attempts = 1;
+            d.relay_post = Some(OutMessage {
+                to: Target { name: Some("lane".into()), ..Default::default() },
+                from: Default::default(),
+                kind: crate::mesh::Kind::Prompt,
+                op: None,
+                body: "from a lane VM".into(),
+                mode: Default::default(),
+                idempotency_key: key,
+            });
+            hub.outbox.add(d).unwrap()
+        })
+        .collect()
+}
+
+/// Replay the backlog while the first eight relay posts hang. Once their deadlines pass,
+/// the same queue must drain, including the timed-out posts on their retry schedule.
+#[tokio::test(start_paused = true)]
+async fn outbox_replay_bounds_stalled_attempts_and_drains() {
+    const COUNT: usize = 547;
+    let (hub, stub) =
+        setup(StubHub { script: Mutex::new(vec![Answer::Stall; 8].into()), ..StubHub::default() });
+    let pending = relay_backlog(&hub, COUNT);
+    resume(&hub, pending);
+    // The paused clock advances when runnable tasks have parked. The relay deadline is 30 s.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(stub.posts.lock().unwrap().len(), 8);
+    assert_eq!(hub.outbox.unsettled(), COUNT);
+    let attempted = (0..COUNT)
+        .filter(|n| hub.outbox.get(&format!("delivery-{n}")).unwrap().attempts > 1)
+        .count();
+    assert_eq!(attempted, 8, "admission must precede the journal write");
+
+    // All eight posts have now timed out. Even while the relay's gate holds the backlog,
+    // each delivery leaves its slot free until its next attempt.
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(hub.mesh.gate().shut());
+    assert_eq!(hub.outbox_attempts.available_permits(), 8);
+
+    for n in 0..COUNT {
+        let d = settled(&hub, &format!("delivery-{n}"), Duration::from_secs(120)).await;
+        assert_eq!(d.state, State::Delivered);
+    }
+    assert_eq!(stub.held.lock().unwrap().len(), COUNT);
+}
+
+/// The hubslow duress leg: eight posts the hub holds take every attempt slot, so a new send's
+/// first attempt cannot start. `acpmux send --no-wait`'s quick wait answers `queued` at once
+/// rather than waiting out its 500 ms (send p99 520 ms before, 2026-11-29).
+#[tokio::test(start_paused = true)]
+async fn quick_wait_ends_when_no_attempt_slot_is_free() {
+    let (hub, stub) =
+        setup(StubHub { script: Mutex::new(vec![Answer::Stall; 8].into()), ..StubHub::default() });
+    let held = relay_backlog(&hub, 8);
+    resume(&hub, held);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(stub.posts.lock().unwrap().len(), 8);
+    assert_eq!(hub.outbox_attempts.available_permits(), 0);
+
+    let now = crate::store::now_ms();
+    let mut fresh = super::retry_delay_tests::delivery(now, false);
+    fresh.id = "fresh".into();
+    fresh.request = request(&fresh.target, "prompt-fresh")["request"].clone();
+    let fresh = hub.outbox.add(fresh).unwrap();
+    resume(&hub, vec![fresh]);
+    let asked = tokio::time::Instant::now();
+    let status =
+        outbox_status(&hub, "fresh", &json!({"waitMs": 500, "firstAttempt": true})).await.unwrap();
+    assert_eq!(asked.elapsed(), Duration::ZERO, "the quick wait ran: {status}");
+    assert_eq!(status["status"], json!("queued"), "{status}");
+
+    // Without `firstAttempt` the wait is the caller's (`send --status --wait`).
+    let asked = tokio::time::Instant::now();
+    let _ = outbox_status(&hub, "fresh", &json!({"waitMs": 500})).await.unwrap();
+    assert_eq!(asked.elapsed(), Duration::from_millis(500));
+}
+
+/// A stalled book makes every active attempt call block_in_place. With a small blocking
+/// pool, unbounded replay exhausts even the replacement worker that should drive timers.
+#[test]
+fn outbox_replay_leaves_a_worker_for_timers_while_the_book_is_held() {
+    use std::sync::mpsc as sync_channel;
+    let (started, starts) = sync_channel::channel();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(12)
+        .on_thread_start(move || {
+            let _ = started.send(());
+        })
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (hub, _) = setup(StubHub::default());
+        let pending = relay_backlog(&hub, 547);
+        let (locked, lock) = sync_channel::channel();
+        let (release, released) = sync_channel::channel();
+        let holder = std::thread::spawn({
+            let hub = hub.clone();
+            move || {
+                hub.outbox.hold_book_for_then(Duration::ZERO, || {
+                    locked.send(()).unwrap();
+                    let _ = released.recv_timeout(Duration::from_secs(15));
+                })
+            }
+        });
+        lock.recv_timeout(Duration::from_secs(5)).unwrap();
+        resume(&hub, pending);
+        // One runtime worker and a replacement for each of the eight blocked attempts.
+        for _ in 0..9 {
+            starts.recv_timeout(Duration::from_secs(5)).expect("replay reached the held book");
+        }
+        let (tick, observed) = sync_channel::channel();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let _ = tick.send(());
+        });
+        let timely = observed.recv_timeout(Duration::from_secs(2));
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        timely.expect("a timer must run while retry attempts are blocked");
+    });
+}
 
 #[tokio::test(start_paused = true)]
 async fn a_hub_503_queues_the_send_and_the_outbox_delivers_it_once() {
@@ -221,6 +369,76 @@ async fn a_stalled_hub_queues_the_send_within_the_bound_and_the_retry_delivers_i
     // The stalled post may have reached the hub; the retry is the same message under its key.
     assert_eq!(stub.held.lock().unwrap().len(), 1);
     assert!(stub.posts.lock().unwrap().iter().all(|m| m.idempotency_key == "prompt-stalled"));
+}
+
+/// A hub that holds every request (`hubslow`): the first send waits [`INLINE_WAIT`] for it and is
+/// queued; a send the instant the gate's window ends is queued at once, with no inline probe, since
+/// the queued delivery's retry is the probe (`mesh_send::post_or_queue`). Before, the first send
+/// after each window drew the probe and paid the whole wait (duress bench, 2026-11-28: hubslow
+/// send p99 513 ms with p50 13 ms).
+#[tokio::test(start_paused = true)]
+async fn a_send_after_a_stalled_hubs_window_is_not_the_probe() {
+    let script = vec![Answer::Stall; 100_000];
+    let (hub, stub) = setup(StubHub { script: Mutex::new(script.into()), ..StubHub::default() });
+    let (first, runtime, _) = timed_send(&hub, request("far-host/lane-a", "prompt-slow-a")).await;
+    assert_eq!(first.unwrap()["status"], "queued");
+    assert!(runtime >= crate::server::mesh_send::INLINE_WAIT, "the first send asked: {runtime:?}");
+    assert!(hub.mesh.gate().shut());
+    // Each send lands the instant a window ends while the retry's own probe still waits on the
+    // hub (the queue's wakes come up to `GATE_JITTER` later). That instant is when a send used to
+    // claim the probe itself and wait the whole `INLINE_WAIT`; at a fixed pace a send hits it
+    // only now and then (the bench: 1 run in 3).
+    let (mut slow, mut at_window_end) = (Vec::new(), 0);
+    for n in 0..300 {
+        let reopens = hub.mesh.gate().reopens_at().filter(|at| *at > tokio::time::Instant::now());
+        match reopens {
+            Some(at) => {
+                tokio::time::sleep_until(at).await;
+                at_window_end += 1;
+            }
+            None => tokio::time::sleep(Duration::from_millis(400)).await,
+        }
+        let params = request(&format!("far-host/lane-{n}"), &format!("prompt-slow-b{n}"));
+        let (answer, runtime, _) = timed_send(&hub, params).await;
+        assert_eq!(answer.unwrap()["status"], "queued");
+        if runtime >= Duration::from_millis(50) {
+            slow.push((n, runtime));
+        }
+    }
+    assert!(at_window_end >= 10, "only {at_window_end} sends landed as a window ended");
+    assert!(slow.is_empty(), "sends that waited on the hub: {slow:?}");
+    // The outbox still probes: the retries asked the hub again, not only the first send.
+    assert!(stub.posts.lock().unwrap().len() > 1, "the queued deliveries' retries probe");
+}
+
+/// `acpmux send --no-wait` asks `send_status` for up to 500 ms of the first attempt
+/// (`firstAttempt`); a delivery the hub did not take is mid-probe on a hub that holds requests, so
+/// the answer must not wait for it (duress bench `hubslow`: the CLI's send p99 521 ms, 24 of 100
+/// sends, with the daemon's own answer at 9 ms).
+#[tokio::test(start_paused = true)]
+async fn a_quick_status_of_a_hub_queued_send_does_not_wait_for_the_probe() {
+    let script = vec![Answer::Stall; 100_000];
+    let (hub, _stub) = setup(StubHub { script: Mutex::new(script.into()), ..StubHub::default() });
+    let mut waited = Vec::new();
+    for n in 0..40 {
+        let params = request(&format!("far-host/lane-{n}"), &format!("prompt-quick-{n}"));
+        let (answer, _, _) = timed_send(&hub, params).await;
+        let id = answer.unwrap()["deliveryId"].as_str().unwrap().to_owned();
+        let began = tokio::time::Instant::now();
+        let status = call(
+            &hub,
+            method::MUX_SEND_STATUS,
+            json!({"deliveryId": id, "waitMs": 500, "firstAttempt": true}),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(status["status"].as_str(), Some("queued" | "delivering")), "{status}");
+        if began.elapsed() >= Duration::from_millis(50) {
+            waited.push((n, began.elapsed()));
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+    assert!(waited.is_empty(), "quick statuses that waited on the hub: {waited:?}");
 }
 
 /// A batch to two recipients, one the hub does not know and one while it answers 503: each keeps
@@ -498,4 +716,233 @@ fn only_an_unlisted_name_with_attempts_left_waits() {
     assert!(super::unknown_recipient_waits(&unknown, super::UNKNOWN_RECIPIENT_ATTEMPTS - 1));
     assert!(!super::unknown_recipient_waits(&unknown, super::UNKNOWN_RECIPIENT_ATTEMPTS));
     assert!(!super::unknown_recipient_waits(&hub_status(403, "mesh.forbidden"), 1));
+}
+
+/// A hub that flaps: it fails every post (503), but something else it answers between them opens
+/// its gate every 3 s (a 4xx for one name is not a passing failure, so `mesh_send::note` opens it).
+/// Each opening used to wake every queued delivery for another post at once: on one control host,
+/// 2026-11-28, that was 250-280 outbox requests a minute and the daemon at 154% CPU for an hour.
+/// One wake per back-off step: fifty deliveries cost their own schedules, not fifty per flap.
+#[tokio::test(start_paused = true)]
+async fn a_flapping_hub_gate_wakes_each_delivery_once_per_back_off_not_per_flap() {
+    const SENDS: usize = 50;
+    const FLAP: Duration = Duration::from_secs(3);
+    const SPAN: Duration = Duration::from_secs(600);
+    let (hub, stub) = setup(StubHub::default());
+    *stub.down_until.lock().unwrap() = Some(tokio::time::Instant::now() + SPAN * 2);
+    let mut ids = Vec::new();
+    for n in 0..SENDS {
+        let params = request(&format!("far-host/lane-{n}"), &format!("prompt-flap-{n}"));
+        let (answer, _, _) = timed_send(&hub, params).await;
+        let queued = answer.unwrap();
+        assert_eq!(queued["status"], "queued", "{queued}");
+        ids.push(queued["deliveryId"].as_str().unwrap().to_owned());
+    }
+    let flapper = {
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(FLAP).await;
+                hub.mesh.gate().answered();
+            }
+        })
+    };
+    let before = stub.posts.lock().unwrap().len();
+    tokio::time::sleep(SPAN).await;
+    flapper.abort();
+    let posts = stub.posts.lock().unwrap().len() - before;
+    let flaps = SPAN.as_secs() / FLAP.as_secs();
+    // An attempt is a store write and a request built whether or not the shut gate then keeps it
+    // from the hub, so attempts, not hub posts (the gate already bounds those), are the cost.
+    let attempts: u32 = ids.iter().map(|id| hub.outbox.get(id).unwrap().attempts).sum();
+    println!(
+        "FLAP sends={SENDS} flaps={flaps} attempts_in_{}s={attempts} hub_posts={posts}",
+        SPAN.as_secs()
+    );
+    // Each delivery's own back-off (2, 5, 10, 30, 60, 120, 300 s: about eight in ten minutes),
+    // and a probe or two per flap for the whole queue. Before: every delivery tried on every
+    // flap and every reopening, 20000 attempts.
+    let bound = SENDS * 8 + flaps as usize * 4;
+    assert!(attempts as usize <= bound, "{attempts} attempts in ten minutes (bound {bound})");
+    assert!(ids.iter().all(|id| !hub.outbox.get(id).unwrap().settled()), "all still kept");
+}
+
+/// The listed id and name of a hub-listed session on a machine with no peer link here, as
+/// `acpmux ls` printed them on 2026-11-29 (`lane-host-b`'s start-matrix lane).
+const LS_ID: &str = "01a223d7-32c8-764b-80b7-10ac52096b06";
+const LS_HOST: &str = "lane-host-b";
+const LS_NAME: &str = "start-matrix-phone";
+
+fn ls_listed_hub() -> (Arc<Hub>, Arc<StubHub>) {
+    setup(StubHub { live: vec![(LS_ID, LS_NAME, LS_HOST)], ..StubHub::default() })
+}
+
+/// The `sessionId` `acpmux ls` prints for a session only the hub routes is an address a send
+/// takes, though the hub's book does not answer in time to qualify it (`send_check::bare_id`).
+/// Before: the bare id went to the hub as a `name`, which it matches only against names, and the
+/// send bounced `404 mesh.unknown_recipient` (leo-relay's dead letter 01a225be-..., 2026-11-29).
+#[tokio::test(start_paused = true)]
+async fn a_session_id_ls_lists_is_a_routable_recipient_through_the_hub() {
+    let (hub, stub) = ls_listed_hub();
+    let sent = call(&hub, method::MUX_SEND_QUEUE, request(LS_ID, "prompt-ls-bare-id")).await;
+    let sent = sent.expect("the id ls printed is taken");
+    assert!(sent.get("redirectedFrom").is_none(), "{sent}");
+    let posts = stub.posts.lock().unwrap();
+    let to = &posts.last().expect("posted to the hub").to;
+    assert_eq!((to.session_id.as_deref(), to.name.as_deref()), (Some(LS_ID), None), "{to:?}");
+}
+
+/// The sender's name an inbox shows for an authenticated sender with a label,
+/// `HOST/NAME (label: L)`, is the address it decorates: a reply to it reaches that session, and
+/// the answer says what it was read as. Before: the whole string went to the hub as a name and
+/// bounced (leo-relay's dead letter 01a225ba-...).
+#[tokio::test(start_paused = true)]
+async fn an_inbox_shown_sender_with_its_label_reaches_the_address_it_decorates() {
+    let (hub, stub) = ls_listed_hub();
+    let address = format!("{LS_HOST}/{LS_NAME}");
+    let shown = format!("{address} (label: {address})");
+    let sent = call(&hub, method::MUX_SEND_QUEUE, request(&shown, "prompt-ls-shown")).await;
+    let sent = sent.expect("the shown name is taken");
+    assert_eq!(sent["redirectedFrom"], json!(shown), "{sent}");
+    let posts = stub.posts.lock().unwrap();
+    let to = &posts.last().expect("posted to the hub").to;
+    assert_eq!((to.name.as_deref(), to.host.as_deref()), (Some(LS_NAME), Some(LS_HOST)), "{to:?}");
+}
+
+/// A hub refusal of a send names the fields it was asked by, not a bare "no session".
+#[tokio::test(start_paused = true)]
+async fn an_unknown_recipient_refusal_names_the_fields_the_hub_was_asked_by() {
+    let (hub, _) = ls_listed_hub();
+    let e = call(&hub, method::MUX_SEND_QUEUE, request("far-host/nobody", "prompt-ls-none")).await;
+    let e = e.unwrap_err();
+    assert_eq!(e["data"]["reason"], "no_session", "{e}");
+    let text = e["message"].as_str().unwrap();
+    assert!(text.contains("name `nobody` on host `far-host`"), "{text}");
+    assert!(text.contains("acpmux resolve far-host/nobody"), "{text}");
+}
+
+/// A send relay in `dir` (`sendRelay`): its listing names `listed` on `far-host`, and its send
+/// keeps each message in `sent-N.txt` (its target first) and exits `exit`.
+#[cfg(unix)]
+fn broker(dir: &std::path::Path, listed: &[&str], exit: i32) -> crate::config::SendRelay {
+    use std::os::unix::fs::PermissionsExt as _;
+    let rows: Vec<Value> = listed
+        .iter()
+        .enumerate()
+        .map(|(n, name)| json!({"peer": "far-host", "sessionId": format!("sid-{n}"), "name": name}))
+        .collect();
+    std::fs::write(dir.join("listing.json"), json!({"sessions": rows}).to_string()).unwrap();
+    let script = dir.join("broker");
+    let body = format!(
+        "#!/bin/sh\nd={dir}\nif [ \"$1\" = sessions ]; then cat \"$d/listing.json\"; exit 0; fi\n\
+         n=$(ls \"$d\" | grep -c '^sent-')\n{{ echo \"$2\"; cat; }} > \"$d/sent-$n.txt\"\n\
+         echo '{{\"deliveryId\": \"lg-'$n'\"}}'\nexit {exit}\n",
+        dir = dir.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = script.display().to_string();
+    crate::config::SendRelay {
+        argv: vec![program.clone(), "send".into()],
+        ls_argv: Some(vec![program, "sessions".into()]),
+    }
+}
+
+/// The messages the broker in `dir` was handed, in order.
+#[cfg(unix)]
+fn broker_sent(dir: &std::path::Path) -> Vec<String> {
+    let mut sent: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("sent-")))
+        .collect();
+    sent.sort();
+    sent.iter().map(|p| std::fs::read_to_string(p).unwrap()).collect()
+}
+
+/// Three kept sends whose target the hub answers 404 for on every attempt: the hub is
+/// reachable but has forgotten the target. How many fail, with `relay` as the send relay.
+#[cfg(unix)]
+async fn three_sends_the_hub_forgot(
+    relay: Option<crate::config::SendRelay>,
+    home: &std::path::Path,
+) -> usize {
+    let mut script = vec![Answer::Fail(503, "mesh.unavailable")];
+    script.extend(vec![Answer::Fail(404, "mesh.unknown_recipient"); 40]);
+    let (hub, stub) = setup(StubHub { script: Mutex::new(script.into()), ..StubHub::default() });
+    let _ = hub.outbox.open(&home.join("outbox.json"));
+    hub.config.write().await.send_relay = relay;
+    let mut ids = Vec::new();
+    for n in 0..3 {
+        let key = format!("prompt-forgot-{n}");
+        let (answer, _, _) = timed_send(&hub, request("far-host/coord", &key)).await;
+        let queued = answer.expect("kept while the hub fails");
+        assert_eq!(queued["status"], "queued", "{queued}");
+        ids.push(queued["deliveryId"].as_str().unwrap().to_owned());
+    }
+    let mut failed = 0;
+    for id in &ids {
+        let d = settled(&hub, id, Duration::from_secs(1200)).await;
+        if d.state == State::Failed {
+            failed += 1;
+        }
+    }
+    assert!(stub.held.lock().unwrap().is_empty(), "the hub never took one");
+    failed
+}
+
+/// 2026-11-29 09:20-09:27Z: sends to a session `acpmux ls` listed as working
+/// (from the send relay's listing) were queued, answered `404 mesh.unknown_recipient` by the hub
+/// on every attempt and bounced, while `lane-gh send` through the broker delivered. The outbox
+/// now hands such a delivery to the relay: 3 of 3 bounced before, 0 of 3 after, each delivered
+/// once with its whole text.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_name_only_the_relay_lists_is_handed_to_it_not_bounced() {
+    let before = tempfile::tempdir().unwrap();
+    assert_eq!(three_sends_the_hub_forgot(None, before.path()).await, 3, "before: all bounce");
+
+    let home = tempfile::tempdir().unwrap();
+    let relay = broker(home.path(), &["coord"], 0);
+    assert_eq!(three_sends_the_hub_forgot(Some(relay), home.path()).await, 0, "after: none");
+    let sent = broker_sent(home.path());
+    assert_eq!(sent.len(), 3, "each handed over once: {sent:?}");
+    assert!(sent.iter().all(|s| s == "far-host/coord\nfrom a lane VM"), "{sent:?}");
+}
+
+/// A name the relay does not list either (a typo) waits out its attempts and fails as before:
+/// the relay is never handed a message for a session nobody lists.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_name_nobody_lists_still_fails_and_the_relay_is_not_asked() {
+    let home = tempfile::tempdir().unwrap();
+    let relay = broker(home.path(), &["someone-else"], 0);
+    assert_eq!(three_sends_the_hub_forgot(Some(relay), home.path()).await, 3);
+    assert!(broker_sent(home.path()).is_empty());
+}
+
+/// A relay that refuses it sent nothing: the hub's path goes on (and here fails), the mark is
+/// cleared, and the reason says the relay refused it too.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_refuses_leaves_the_hubs_path() {
+    let home = tempfile::tempdir().unwrap();
+    let relay = broker(home.path(), &["coord"], 3);
+    assert_eq!(three_sends_the_hub_forgot(Some(relay), home.path()).await, 3);
+    // Each attempt that met a 404 asked the relay again: it never took one.
+    assert!(broker_sent(home.path()).len() >= 3);
+}
+
+/// A delivery saved as maybe handed to the relay (a crash or a relay past its deadline) is
+/// failed, never sent again another way.
+#[test]
+fn a_delivery_maybe_handed_over_is_not_sent_again() {
+    let now = crate::store::now_ms();
+    let mut d = super::retry_delay_tests::delivery(now, false);
+    assert!(super::super::outbox_broker::handed_before(&d).is_none());
+    d.broker_maybe = true;
+    let why = super::super::outbox_broker::handed_before(&d).unwrap();
+    assert!(why.contains("not sent again"), "{why}");
+    let saved: Delivery = serde_json::from_value(serde_json::to_value(&d).unwrap()).unwrap();
+    assert!(saved.broker_maybe, "kept across a restart");
 }

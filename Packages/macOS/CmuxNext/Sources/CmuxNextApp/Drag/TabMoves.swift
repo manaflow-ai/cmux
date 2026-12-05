@@ -34,7 +34,8 @@ enum TabMoves {
         // The tab shows in its new pane in this turn (the intent), and a pane it empties leaves in it. Marked first (where the tab is).
         // A cross-pane move the daemon refuses answers `moved: false` (Home's pinned tab), not an error: it fails as one, the pane shows again.
         let leave = depart(tab, into: pane, from: source, services: services), send = daemon.intendNow("move-tab", .moveTab(surface: surface, toPane: target, index: index), transaction: transaction) { connection -> Void in
-            if try await connection.moveTab(surface, to: target, index: wire, transaction: echoes ? transaction : nil).moved == false, crosses { throw DaemonError.command(cmd: "move-tab", message: "not moved", code: nil) }
+            let daemonPane = try await daemon.store.daemonTarget(target)
+            if try await connection.moveTab(surface, to: daemonPane, index: wire, transaction: echoes ? transaction : nil).moved == false, crosses { throw DaemonError.command(cmd: "move-tab", message: "not moved", code: nil) }
         }, completion = leave(true, completion)
         services.registry.track(Task {
             let ok = await send() != nil
@@ -454,8 +455,8 @@ extension TabMoves {
         guard let lead = source.tabs.first, let content = controller.workspace else { return completion(false) }
         let rest = Array(source.tabs.dropFirst())
         let landed: Completion = { ok in
-            guard ok, !rest.isEmpty, let home = services.locateTab(model: lead)?.1 else { return completion(ok && rest.isEmpty) }
-            follow(rest[...], into: home, services: services, completion: completion)
+            guard ok, !rest.isEmpty else { return completion(ok) }
+            WorkspaceMerge.moveRest(rest, following: lead, services: services, completion: completion)
         }
         switch target {
         case .pane(let id, let zone):
@@ -467,16 +468,6 @@ extension TabMoves {
         case .newDock(let screenID, let edge):
             guard let anchor = screenAnchor(screenID, avoiding: source, in: content) else { return completion(false) }
             TabMoves.toNewDockColumn(lead, anchor: anchor, edge: edge, services: services, completion: landed)
-        }
-    }
-
-    /// The remaining tabs, one after another, to the end of `home` (a move whose reply has not come has not moved the next tab's
-    /// pane yet). A failed one stops the chain: what moved stays, and the failure is the move's.
-    @MainActor private static func follow(_ tabs: ArraySlice<TabModel>, into home: PaneModel, services: AppServices, completion: @escaping Completion) {
-        guard let tab = tabs.first else { return completion(true) }
-        TabMoves.move(tab, to: home, index: home.tabs.count, services: services) { ok in
-            guard ok else { return completion(false) }
-            follow(tabs.dropFirst(), into: home, services: services, completion: completion)
         }
     }
 

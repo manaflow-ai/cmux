@@ -292,3 +292,164 @@ fn other_ops_are_not_this_areas() {
     assert!(call("jsonc.parse", &json!({})).is_none());
     assert!(call("theme.overlay", &json!({})).is_none());
 }
+
+#[test]
+fn personal_github_login_requires_user_consent_in_both_mergers() {
+    use crate::managed::{ManagedPreferences, PERSONAL_GITHUB_LOGIN as KEY, TeamPolicyLayer};
+
+    // Exercise the app operation and the native settings owner with the same policy input.
+    let check = |file: Value, managed: Value, team: Value, expected: Option<bool>, lock: Value| {
+        let app = merged(file.clone(), managed.clone(), team.clone());
+        let native = crate::EffectiveSettings::merge(
+            &file,
+            &ManagedPreferences {
+                forced: members(&managed, "forced").unwrap(),
+                recommended: members(&managed, "recommended").unwrap(),
+            },
+            &TeamPolicyLayer {
+                team_name: "T".into(),
+                defaults: members(&team, "defaults").unwrap(),
+                enforced: members(&team, "enforced").unwrap(),
+                ..Default::default()
+            },
+            Schema::embedded(),
+        );
+        for root in [&app["root"], &native.root] {
+            assert_eq!(root.pointer("/cloud/useMyGitHubLogin").and_then(Value::as_bool), expected);
+        }
+        assert_eq!(app["managedKeys"][KEY], lock);
+        assert_eq!(
+            native.managed_keys.get(KEY).map(|source| source.wire_name()),
+            if lock == "device" {
+                Some("mdm")
+            } else if lock.is_object() {
+                Some("team")
+            } else {
+                None
+            }
+        );
+    };
+    let file = json!({"cloud": {"useMyGitHubLogin": true}});
+    for grant in [json!(true), json!("true"), Value::Null] {
+        let on = json!({(KEY): grant});
+        let device = json!({"forced": on, "recommended": on});
+        let team = json!({"teamName": "T", "defaults": on, "enforced": on});
+        check(json!({}), device.clone(), team.clone(), None, Value::Null);
+        check(file.clone(), device, team, Some(true), Value::Null);
+    }
+    check(
+        file.clone(),
+        json!({"forced": {(KEY): true}}),
+        json!({"teamName": "T", "enforced": {(KEY): false}}),
+        Some(false),
+        json!({"team": "T"}),
+    );
+    check(
+        file,
+        json!({"forced": {(KEY): false}}),
+        json!({"enforced": {(KEY): true}}),
+        Some(false),
+        json!("device"),
+    );
+    check(
+        json!({}),
+        json!({"forced": {"cloud": {"useMyGitHubLogin": true}}}),
+        json!({}),
+        None,
+        Value::Null,
+    );
+}
+
+// effective.value_at
+
+fn smoothing_at(source: &str, managed: Value) -> Value {
+    op(
+        "effective.value_at",
+        json!({ "source": source, "path": ["appearance", "fontSmoothing"], "managed": managed }),
+    )
+}
+
+#[test]
+fn value_at_reads_one_key_of_a_jsonc_file() {
+    let source = "// mine\n{ \"appearance\": { \"fontSmoothing\": \"subpixel\", }, \"b\": [1, 2] }";
+    assert_eq!(smoothing_at(source, json!({})), json!({ "value": "subpixel" }));
+    assert_eq!(smoothing_at("{}", json!({})), json!({}));
+    assert_eq!(smoothing_at("", json!({})), json!({}));
+}
+
+#[test]
+fn value_at_ranks_forced_over_the_file_over_recommended() {
+    let file = "{ \"appearance\": { \"fontSmoothing\": \"subpixel\" } }";
+    let forced = json!({ "forced": { "appearance.fontSmoothing": "antialiased" } });
+    let recommended = json!({ "recommended": { "appearance.fontSmoothing": "antialiased" } });
+    assert_eq!(smoothing_at(file, forced.clone()), json!({ "value": "antialiased" }));
+    assert_eq!(smoothing_at(file, recommended.clone()), json!({ "value": "subpixel" }));
+    assert_eq!(smoothing_at("{}", recommended), json!({ "value": "antialiased" }));
+    assert_eq!(smoothing_at("{ not json", forced), json!({ "value": "antialiased" }));
+}
+
+#[test]
+fn value_at_reads_an_unreadable_file_as_empty_and_needs_a_path() {
+    assert_eq!(smoothing_at("{ \"appearance\": ", json!({})), json!({}));
+    assert!(call("effective.value_at", &json!({ "source": "{}", "path": [] })).unwrap().is_err());
+    assert!(call("effective.value_at", &json!({ "path": ["a"] })).unwrap().is_err());
+}
+
+/// A profile or team policy that still sets one of the update toggles `updates.automatic`
+/// replaced forces and locks the choice in the app's merge as in the native one (Swift
+/// `SettingsBuildDefaultsTests.aForcedOldToggleForcesAndLocksTheChoice`); a person's own old
+/// toggle in the file is not filled over by a lower layer.
+#[test]
+fn a_retired_update_toggle_answers_for_updates_automatic_in_both_mergers() {
+    use crate::managed::{ManagedPreferences, TeamPolicyLayer};
+    let automatic = key_path("updates.automatic");
+    let check = |file: Value, managed: Value, team: Value, value: Value, lock: Value| {
+        let app = merged(file.clone(), managed.clone(), team.clone());
+        let native = crate::EffectiveSettings::merge(
+            &file,
+            &ManagedPreferences {
+                forced: members(&managed, "forced").unwrap(),
+                recommended: members(&managed, "recommended").unwrap(),
+            },
+            &TeamPolicyLayer {
+                team_name: "T".into(),
+                defaults: members(&team, "defaults").unwrap(),
+                enforced: members(&team, "enforced").unwrap(),
+                ..Default::default()
+            },
+            Schema::embedded(),
+        );
+        assert_eq!(
+            value_at(&app["root"], &automatic),
+            Some(&value),
+            "app: {file} {managed} {team}"
+        );
+        assert_eq!(
+            value_at(&native.root, &automatic),
+            Some(&value),
+            "native: {file} {managed} {team}"
+        );
+        assert_eq!(app["managedKeys"]["updates.automatic"], lock, "app lock: {managed} {team}");
+    };
+    check(
+        json!({ "updates": { "automatic": "download" } }),
+        json!({ "forced": { "updates.checkAutomatically": false } }),
+        json!({}),
+        json!("off"),
+        json!("device"),
+    );
+    check(
+        json!({}),
+        json!({}),
+        json!({ "teamName": "T", "enforced": { "updates.downloadAutomatically": false } }),
+        json!("notify"),
+        json!({ "team": "T" }),
+    );
+    check(
+        json!({ "updates": { "downloadAutomatically": false } }),
+        json!({ "recommended": { "updates.automatic": "download" } }),
+        json!({}),
+        json!("notify"),
+        Value::Null,
+    );
+}

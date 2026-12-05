@@ -62,6 +62,24 @@ drift "$cap" Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Connection/DaemonEnd
   || fail "a capability source change causes the daemon export"
 drift "$cap" scripts/cmux-next/base-autofix.sh \
   && fail "the capability export is drift without its source"
+# ABI baseline ownership follows all compatibility inputs, independently of bindings.
+surface=cmux-tui/spec/api-compat.surface.json
+drift "$surface" webviews/src/main.tsx && fail "an unrelated edit cannot own the ABI baseline"
+for input in cmux-tui/spec/resource-operations-v2.json cmux-tui/spec/api-compat.json \
+  cmux-tui/spec/api-compat-fixtures.json cmux-tui/crates/cmux-api-compat/src/main.rs \
+  cmux-tui/crates/cmux-api-compat/Cargo.toml cmux-tui/Cargo.toml cmux-tui/Cargo.lock \
+  cmux-tui/rust-toolchain.toml; do
+  drift "$surface" "$input" || fail "$input must own the ABI baseline"
+  printf '%s\n' "$input" > "$tmp/changed"
+  printf '%s\n' "$surface" | python3 "$OUTPUTS" drop --changed "$tmp/changed" > "$tmp/out"
+  [[ ! -s "$tmp/out" ]] || fail "$input must retain its ABI repair"
+done
+for input in cmux-tui/spec/api-compat.json cmux-tui/spec/api-compat-fixtures.json; do
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import generated_outputs as g; assert g.output_of(sys.argv[2]) is None' \
+    "$ROOT_DIR/scripts/cmux-next" "$input" || fail "$input must remain authored"
+done
+drift cmux-tui/bindings/go/raw/.cmux-sdk-manifest.json "$surface" \
+  && fail "a baseline refresh alone must not own bindings"
 # An output never causes another output: the exports alone do not own the action exports.
 drift plans/cmux-next/actions.md "$schema" && fail "the settings export alone must not cause the action exports"
 # Every output the autofix may push is in the table, so the push never drops a repair the
@@ -157,6 +175,12 @@ rows=(
   "4|cmux-tui/crates/cmux-core/src/lib.rs|1|1|none"               # cargo fmt
   "4|Native/OptChat/optchat-chief/src/main.rs|1|1|none"
   "5|cmux-tui/Cargo.lock|1|0|none"                                # a lock: apply refuses lockfiles by design
+  "5b|cmux-tui/crates/acpmux/spec/acpmux-protocol.json|1|0|none"
+  "5b|cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json|1|0|none"
+  "5b1|cmux-tui/spec/fixtures/cli-action-requests.json|1|0|none"   # the CLI request fixture: a test writer, not a generator; apply refuses it, the base autofix lands it
+  "5b2|cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json|0|0|none" # phone API contract: lands through the push's phoneapi area; the land does not remake it
+  "5b2|cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.surface.json|0|0|none"
+  "5c|cmux-tui/spec/api-compat.surface.json|1|1|out"              # checked daemon ABI baseline
   "5a|cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift|1|1|none"  # uniffi Swift bindings
   "6|scripts/ci/job-inputs-always.json|0|1|none"                  # job_inputs.py fix: PR autofix only (--job-inputs), never remade on a moved tip
 )
@@ -166,11 +190,11 @@ steps="$(grep -oE "^# [0-9][a-z0-9']*\." "$scripts/base-autofix.sh" | sed -e 's/
 [[ -n "$steps" ]] || gap "no numbered step found in base-autofix.sh"
 listed="$(printf '%s\n' "${rows[@]}" | cut -d'|' -f1 | sort -u)"
 while IFS= read -r step; do
-  grep -qxF -- "$step" <<<"$listed" || gap "base-autofix.sh step $step has no row in this test: add its outputs above"
-done <<<"$steps"
+  grep -qxF -- "$step" < <(printf '%s\n' "$listed") || gap "base-autofix.sh step $step has no row in this test: add its outputs above"
+done < <(printf '%s\n' "$steps")
 while IFS= read -r step; do
-  grep -qxF -- "$step" <<<"$steps" || gap "this test lists step $step, which base-autofix.sh does not have"
-done <<<"$listed"
+  grep -qxF -- "$step" < <(printf '%s\n' "$steps") || gap "this test lists step $step, which base-autofix.sh does not have"
+done < <(printf '%s\n' "$listed")
 
 # The push's output_areas and the land's remade(), read from the scripts themselves.
 output_areas_src="$(sed -n '/^output_areas() {/,/^}/p' "$scripts/base-autofix-push.sh")"
@@ -187,7 +211,7 @@ known_areas="$(bash "$scripts/autofix-areas.sh" --all | sed -n 's/=true$//p')"
 prepo="$tmp/parity-repo"
 git_fixture_init "$prepo" >/dev/null 2>&1 || git init -q "$prepo"
 for row in "${rows[@]}"; do
-  path="$(cut -d'|' -f2 <<<"$row")"
+  path="$(cut -d'|' -f2 < <(printf '%s\n' "$row"))"
   [[ "$path" == - ]] && continue
   mkdir -p "$prepo/$(dirname "$path")" && echo old > "$prepo/$path"
 done
@@ -195,16 +219,16 @@ git -C "$prepo" add -A
 git -C "$prepo" -c user.name=t -c user.email=t@t commit -q -m fixture
 
 for row in "${rows[@]}"; do
-  IFS='|' read -r step path want_remade want_apply want_row <<<"$row"
+  IFS='|' read -r step path want_remade want_apply want_row < <(printf '%s\n' "$row")
   [[ "$path" == - ]] && continue
   areas="$(printf '%s\n' "$path" | output_areas)"
-  if grep -qx unknown <<<"$areas"; then
+  if grep -qx unknown < <(printf '%s\n' "$areas"); then
     gap "$path (step $step): base-autofix-push.sh output_areas has no case for it, so it never lands on a moved tip"
   fi
   while IFS= read -r area; do
     [[ -z "$area" || "$area" == unknown ]] && continue
-    grep -qxF -- "$area" <<<"$known_areas" || gap "$path (step $step): area $area is not in autofix-areas.sh"
-  done <<<"$areas"
+    grep -qxF -- "$area" < <(printf '%s\n' "$known_areas") || gap "$path (step $step): area $area is not in autofix-areas.sh"
+  done < <(printf '%s\n' "$areas")
   got=0; remade "$path" && got=1
   [[ "$got" == "$want_remade" ]] \
     || gap "$path (step $step): base-autofix-land.sh remade() gives $got, want $want_remade"

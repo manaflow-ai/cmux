@@ -30,6 +30,7 @@ pub(crate) use mirror_park::{MirrorGuard, ParkedLook, TerminalMirror};
 mod mouse_input;
 mod options;
 mod pending_bells;
+mod program_resume;
 mod pty_surface;
 mod render_tap;
 mod render_view;
@@ -804,6 +805,13 @@ impl Surface {
         if !initial_color_delta.is_empty() {
             term.vt_write(&initial_color_delta);
         }
+        // The replay carries no OSC 133 marks: the prompt the host saw is
+        // marked here, so a prompt drawn before this daemon attached (a
+        // respawn's new shell, an adopted terminal) still counts as the
+        // shell's own (`terminal_respawn/prefill.rs`).
+        if let Some(at_prompt) = snapshot.shell_activity.and_then(|activity| activity.at_prompt()) {
+            term.restore_prompt_phase(at_prompt);
+        }
         // After the replay: the host's records are what the programs last
         // reported. (The replay carries no OSC 133 marks today, so it cannot
         // end them; test `a_prompt_mark_in_the_reconnect_replay_keeps_a_waiting_programs_record`.)
@@ -874,6 +882,7 @@ impl Surface {
                 terminal_metadata: Mutex::new(terminal_metadata),
                 tail_pin: Default::default(),
                 port_mark: Default::default(),
+                hookless_probe: Default::default(),
                 command_tracker: Mutex::new(Default::default()),
                 mouse_encoders: RankedMutex::new(
                     LockRank::Leaf,
@@ -1079,8 +1088,8 @@ impl Surface {
         }
     }
 
-    /// The terminal runs on the holder (its PTY master lives in the holder process).
-    #[cfg(test)]
+    /// The terminal runs on the holder (its PTY master lives in the holder process). The holder is unix-only.
+    #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
     pub(crate) fn runs_on_holder(&self) -> bool {
         self.as_pty().is_some_and(|pty| {
             let runtime = pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

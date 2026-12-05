@@ -64,9 +64,8 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent+Comman
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent+Keys.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupHost.swift	5
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Modal.swift	8
+Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Modal.swift	6
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Mouse.swift	2
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Present.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/ChromeLabel.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/ThemedFieldBox.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/WindowActivation.swift	3
@@ -192,10 +191,8 @@ webviews/src/agent-session/acpmux/session-info/WindowedRows.tsx	1
 webviews/src/agent-session/acpmux/session-info/useSessionInfo.tsx	1
 webviews/src/agent-session/acpmux/started/useSessionHover.tsx	2
 webviews/src/agent-session/acpmux/steerQueue/SteerQueue.tsx	2
-webviews/src/agent-session/acpmux/subagents/AgentsPill.tsx	1
 webviews/src/agent-session/acpmux/subagents/SubagentComposer.tsx	1
 webviews/src/agent-session/acpmux/summary/SummaryCard.tsx	4
-webviews/src/agent-session/acpmux/summary/usePopover.ts	2
 webviews/src/agent-session/acpmux/threadMinimap/ScrollMap.tsx	5
 webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx	4
 webviews/src/agent-session/guest/GuestPage.tsx	1

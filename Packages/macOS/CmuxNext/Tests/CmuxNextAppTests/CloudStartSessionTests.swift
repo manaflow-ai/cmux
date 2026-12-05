@@ -3,9 +3,11 @@ import CmuxNextActions
 import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextCloud
+import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextHostedChief
 import CmuxNextSettings
 import Foundation
 import Testing
@@ -59,7 +61,7 @@ struct CloudStartSessionTests {
         var deleted = 0
         func run(made: Bool, _ error: any Error, delete: @escaping @MainActor () async throws -> Void = {}) async -> (any Error)? {
             do {
-                _ = try await start.releasing(made: made, name: "chat-1", id: "vm-chat-1", account: services.cloud.account, delete: { deleted += 1; try await delete() }) { () async throws -> Int in throw error }
+                _ = try await start.releasing(made: made, name: "chat-1", id: "vm-chat-1", account: services.cloud.account, facts: { [:] }, delete: { deleted += 1; try await delete() }) { () async throws -> Int in throw error }
                 return nil
             } catch { return error }
         }
@@ -71,6 +73,79 @@ struct CloudStartSessionTests {
         #expect(deleted == 1, "a found machine or a cancelled start's machine was deleted")
         let kept = await run(made: true, failure) { throw ActionFailure(message: "delete refused") } as? ActionFailure
         #expect(kept?.message.hasPrefix(failure.message) == true && kept?.message.contains("kill-machine --target machine:vm-chat-1") == true, "\(String(describing: kept))")
+        // Production, 2026-11-28 (cmuxterm-hq#36372): the start's retry named the machine it had just deleted.
+        let retry = ActionFailure(message: CloudStartSessionStrings.agentFailed("chat-1", id: "vm-chat-1", agent: "claude", reason: "timed out: identify (no reply within 10.0 seconds)"))
+        let gone = await run(made: true, retry) as? ActionFailure
+        #expect(gone?.message.hasPrefix("Machine `chat-1` started but its agent didn't (timed out: identify (no reply within 10.0 seconds)). Its new machine `chat-1` was deleted.") == true, "\(String(describing: gone))")
+        #expect(gone?.message.contains("machine:vm-chat-1") == false)
+    }
+
+    /// A deleted machine's steps are cut at the first sentence naming it, in any language's punctuation.
+    @Test func aDeletedMachinesStepsAreCut() throws {
+        let deleted = { (message: String) in CloudStartSessionStrings.newMachineDeleted("chat-1", id: "vm-1", after: message) }
+        let connect = try #require(deleted(CloudStartSessionStrings.notConnected("chat-1", id: "vm-1", agent: "codex")))
+        #expect(connect.hasPrefix("Machine `chat-1` didn't connect, so no agent started there. Its new machine") && !connect.contains("vm-1"), "\(connect)")
+        #expect(deleted("ก (x) เรียกใช้ `cmux cloud start-session --target machine:vm-1` อีกครั้ง")?.hasPrefix("ก (x) เรียกใช้ Its") == true)
+        #expect(deleted("no steps here") == nil)
+        // The check that refused the route stays last, so the CLI still names it (cmuxterm-hq run 46235580180).
+        let gated = try #require(deleted("Claude's model route isn't available on that machine. Run `cmux cloud start-session --target machine:vm-1 --agent claude` again later, or pick another agent. (route.unavailable: claude.team.no_origin)"))
+        #expect(gated.hasSuffix("Start a new chat to try again on a new machine. (route.unavailable: claude.team.no_origin)") && !gated.contains("vm-1"), "\(gated)")
+    }
+
+    @Test func aTargetlessStartChecksTheResolvedMachinesComputerHold() async throws {
+        let (services, session) = Self.fixture()
+        session.machine.displayName = "cloud-chats"
+        _ = try services.cloud.computerControl.perform(.takeOver, machine: session.machineID, byPerson: true)
+        let invocation = Self.invocation(["agent": .string("claude")])
+        let request = try CloudStartSession.request(invocation)
+        #expect(request.machineID == nil && request.name == nil)
+
+        services.cloud.setup.read = { .init(personal: [], organization: []) }
+        services.cloud.setup.gateway = { [] }
+        services.cloud.setup.loadCloudMachines = nil
+        services.cloud.setup.claudeMachines = { [session.machine] }
+        services.cloud.setup.readClaudeMachineLogin = { _ in false }
+        let start = CloudStartSession(services: services)
+        let context = AppActionContext(services: services)
+        do {
+            _ = try await start.run(request, invocation, context, account: services.cloud.account, byPerson: false)
+            Issue.record("the automatic destination's hold was ignored")
+        } catch let failure as ActionFailure {
+            #expect(failure.message.hasPrefix("computer.human_has_control"))
+            #expect(session.daemon.connection == nil)
+        }
+
+        _ = try services.cloud.computerControl.perform(.handBack, machine: session.machineID, byPerson: true)
+        do {
+            _ = try await start.run(request, invocation, context, account: services.cloud.account, byPerson: false)
+            Issue.record("the signed-out fallback started without a connection")
+        } catch let failure as ActionFailure {
+            #expect(failure.message.contains("settings/cloud/claude?machine=\(session.machineID)"))
+            #expect(failure.message.contains("`cmux cloud start-session --name '' --agent claude`"))  // no machine, no name: start_session.rs writes --name ''
+            #expect(session.daemon.connection == nil)
+        }
+    }
+
+    @Test func aPlannedClaudeDestinationIsKeptWhileWaitingForSignIn() {
+        let setup = CloudMachineRoute.NeedsClaudeLogin(machine: "vm_planned")
+        #expect(setup.machine == "vm_planned")
+        #expect(!CloudMoveCLI.StartChatPlan.strands(setup))
+    }
+
+    @Test func reportedRunnersRequireTheLiveCredentialCapability() {
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: nil, subscription: false) == nil)
+        var identity = DaemonIdentity(capabilities: [
+            "agent-session-start-endpoint-harness:gemini", "agent-session-start-endpoint-harness:opencode",
+        ], generation: "runner-test")
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == nil)
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: true) == nil)
+        identity.capabilities.append(AgentSessionAttachClient.startEndpointCredentialsCapability)
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == nil)
+        identity.capabilities.append(AgentSessionAttachClient.boundCredentialsCapability)
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == ["gemini", "opencode"])  // opencode too (8178b4d6)
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: true) == nil)
+        identity.capabilities.append(AgentSessionAttachClient.startSubscriptionCredentialsCapability)
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: true) == ["gemini", "opencode"])
     }
 
     @Test func itIsACLIVerbAndAnMCPToolThatWaitsForThePerson() throws {
@@ -158,9 +233,9 @@ struct CloudStartSessionTests {
 
     @Test func aScriptRunWithoutAMachineSaysHowToNameOne() throws {
         let services = Self.fixture().services
-        let refusal = try Self.refusal(services, Self.invocation(["agent": .string("claude")]))
-        #expect(refusal == CloudStartSessionStrings.needsMachine(agent: "claude"))
-        #expect(refusal?.contains("cmux cloud start-session --target machine:<id> --agent claude") == true)
+        let refusal = try Self.refusal(services, Self.invocation(["agent": .string("codex")]))
+        #expect(refusal == CloudStartSessionStrings.needsMachine(agent: "codex"))
+        #expect(refusal?.contains("cmux cloud start-session --target machine:<id> --agent codex") == true)
     }
 
     @Test func anAgentOutsideAChatIsRefusedBeforeAnyCard() async throws {
@@ -183,6 +258,104 @@ struct CloudStartSessionTests {
         ActionRunScope.$current.withValue(ActionRunScope(origin: .mcp, allowsViewChange: false)) {
             #expect(CloudStartSession.isAgent(inner))
         }
+    }
+
+    @Test func claudePreflightUsesTheSameReadyMachineForExplicitAndAutomaticStarts() async throws {
+        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
+        setup.claudeMachines = { [CloudMachine(id: "vm_a"), CloudMachine(id: "vm_b", displayName: "B")] }
+        setup.readClaudeMachineLogin = { $0 == "vm_b" }
+        let first = CloudStartSession.Request(agent: "claude")
+        let automatic = try await first.preflight(setup: setup, scheme: "cmux")
+        #expect(automatic.machineID == "vm_b")
+        var targeted = first
+        targeted.machineID = "vm_b"
+        #expect(try await targeted.preflight(setup: setup, scheme: "cmux") == targeted)
+        targeted.machineID = "vm_a"
+        #expect(try await targeted.preflight(setup: setup, scheme: "cmux") == targeted)
+        var named = first
+        named.name = "B"
+        #expect(try await named.preflight(setup: setup, scheme: "cmux") == named)
+        var refused = try #require(await setup.refusal(harness: "claude", model: nil))
+        refused.localLogin = true
+        #expect(targeted.setupRequired(refused, scheme: "cmux", machine: "vm_a").contains("cmux://settings/cloud/claude?machine=vm_a"))
+        named.name = "new Claude"
+        let namedSetup = named.setupRequired(refused, scheme: "cmux", machine: nil)
+        #expect(namedSetup.contains("machineName=new%20Claude"))
+        #expect(namedSetup.contains("--name 'new Claude'"))
+        #expect(!namedSetup.contains("Cloud needs a Claude setup token"))
+    }
+
+    @Test func aNamedCLIStartUsesTheFreshListsMachineAfterPreflight() async throws {
+        let now = ContinuousClock.now, account = Self.account
+        var loadedAt = now - .seconds(60)
+        var machines = [CloudMachine(id: "vm_a", displayName: "dev"), CloudMachine(id: "vm_b", displayName: "other")]
+        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
+        setup.gateway = { ["claude"] }
+        setup.claudeMachines = { machines }
+        setup.readClaudeMachineLogin = { $0 == "vm_a" }
+        let invocation = Self.invocation(["agent": .string("claude"), "name": .string("dev")])
+        let request = try CloudStartSession.request(invocation)
+        #expect(setup.claudeMachine(named: request.destinationName) == "vm_a")
+        let preflight = try await request.preflight(setup: setup, scheme: "cmux")
+        try #require(preflight.machineID == nil)
+        #expect(preflight.name == "dev")
+        let machine = try await preflight.freshNamedMachine(
+            isFresh: { CloudListFreshness.isCurrent(loadedAt: loadedAt, loadedFor: account, account: account, now: now, within: CloudStartSession.listFresh) },
+            refresh: {
+                machines = [CloudMachine(id: "vm_a", displayName: "renamed"), CloudMachine(id: "vm_b", displayName: "dev")]
+                loadedAt = now
+            },
+            check: {},
+            find: { name in machines.first { $0.title == name } }
+        )
+        #expect(machine?.id == "vm_b")
+    }
+
+    @Test func anUnreadListNamesItsFailureInsteadOfGuessingAMachineExists() async throws {
+        let request = CloudStartSession.Request(name: "lane-canary", agent: "claude")
+        do {
+            try await request.requireFreshNamedList(isFresh: { false }, refresh: {}, check: {}, failure: { "network timeout\n" })
+            Issue.record("a list that never read must refuse")
+        } catch let refusal as CloudStartSession.Request.Refusal {
+            #expect(refusal.message.contains("network timeout"), "\(refusal.message)")
+            #expect(!refusal.message.contains("may already exist"), "\(refusal.message)")
+            #expect(refusal.message.contains("lane-canary"), "\(refusal.message)")
+        }
+        do {
+            try await request.requireFreshNamedList(isFresh: { false }, refresh: {}, check: {}, failure: { "  " })
+            Issue.record("a list that never read must refuse")
+        } catch let refusal as CloudStartSession.Request.Refusal {
+            #expect(refusal.message == CloudStartSessionStrings.listUnread(request.asked(machine: "lane-canary")))
+        }
+    }
+
+    @Test func aNamedClaudeStartRefreshesBeforeRefusingMissingSetup() async throws {
+        var machine = CloudMachine(id: "vm_b", displayName: "old-name")
+        var fresh = false
+        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
+        setup.claudeMachines = { [machine] }
+        setup.readClaudeMachineLogin = { $0 == "vm_b" }
+        let request = CloudStartSession.Request(name: "dev", agent: "claude")
+        #expect(setup.claudeMachine(named: "dev") == nil)
+        let preflight = try await request.preflight(setup: setup, scheme: "cmux", refreshNamed: {
+            try await request.requireFreshNamedList(isFresh: { fresh }, refresh: {
+                machine = CloudMachine(id: "vm_b", displayName: "dev")
+                fresh = true
+            }, check: {})
+        })
+        #expect(preflight == request)
+        #expect(await preflight.launchReadiness(setup: setup, machine: "vm_b").choice == .claudeMachineLogin)
+    }
+
+    @Test func anAutomaticCLIStartOnlyPinsAReadyClaudeMachineForItsLogin() async throws {
+        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
+        setup.claudeMachines = { [CloudMachine(id: "vm_a", displayName: "dev")] }
+        setup.readClaudeMachineLogin = { $0 == "vm_a" }
+        let request = CloudStartSession.Request(agent: "claude")
+        setup.gateway = { ["claude"] }
+        #expect(try await request.preflight(setup: setup, scheme: "cmux").machineID == nil)
+        setup.gateway = { [] }
+        #expect(try await request.preflight(setup: setup, scheme: "cmux").machineID == "vm_a")
     }
 
     @Test func theCommandToRunAgainKeepsEveryArgument() {
@@ -453,9 +626,9 @@ struct CloudStartSessionTests {
         #expect(!message.contains("agent_session") && !message.contains("its agent didn't"), "\(message)")
         let expired = AgentRemoteStartRefusal(code: "agent_session.sign_in_required", machine: "devbox-3", agentName: "Grok", signInExpired: true)
         #expect(CloudStartSession.startFailure(expired, name: "devbox-3", id: "vm-devbox3", agent: "grok").contains("Grok's sign-in expired"))
-        // No harness in the refusal: the agent asked for, by name.
+        // No harness in the refusal: the agent asked for, by name (the gemini harness says Antigravity, b65747df).
         let unnamed = AgentRemoteStartRefusal(code: "agent_session.sign_in_required", machine: "devbox-3")
-        #expect(CloudStartSession.startFailure(unnamed, name: "devbox-3", id: "vm-devbox3", agent: "gemini").contains("Gemini CLI isn't signed in"))
+        #expect(CloudStartSession.startFailure(unnamed, name: "devbox-3", id: "vm-devbox3", agent: "gemini").contains("Antigravity isn't signed in"))
         #expect(refused.userMessage == "Cursor isn't signed in on devbox-3. Sign it in there, then start the chat again.")
         #expect(refused.pageFacts == ["reason": "agent.sign_in_required", "errorKind": "auth.signed_out"])
         #expect(expired.pageFacts["errorKind"] == "auth.expired")
@@ -484,6 +657,12 @@ struct CloudStartSessionTests {
         #expect(routerCLI.contains("the cmux router isn't available on that machine") && !routerCLI.contains("agent_session"), "\(routerCLI)")
         let route = refusal("agent_session.route_unavailable", ["reason": .string("route.not_found"), "harness": .string("cursor")])
         #expect(route.userMessage.hasPrefix("\("cursor".chiefHarnessName)'s model route isn't available on devbox-3."), "\(route.userMessage)")
+        // The check that refused (acpmux `data.gate`) goes with the start's words as its code; prose never does.
+        let gated = refusal("agent_session.route_unavailable", ["reason": .string("route.unavailable"), "gate": .string("claude.team.no_origin")])
+        #expect(gated.gate == "claude.team.no_origin")
+        let gatedCLI = CloudStartSession.startFailure(gated, name: "devbox-3", id: "vm-devbox3", agent: "claude")
+        #expect(gatedCLI.hasSuffix("(route.unavailable: claude.team.no_origin)"), "\(gatedCLI)")
+        #expect(refusal("agent_session.route_unavailable", ["reason": .string("route.unavailable"), "gate": .string("not a code")]).gate == nil)
     }
 
     /// The Cloud carrier drill (cmuxterm-hq run 43973035740): the machine refused the start with acpmux's reason in
@@ -500,6 +679,12 @@ struct CloudStartSessionTests {
         let cli = CloudStartSession.startFailure(refused, name: "devbox-3", id: "vm-devbox3", agent: "carrier-drill")
         #expect(cli.contains("permission.denied"), "\(cli)")
         #expect(refusal(["reason": .string("some prose, not a code")]).userMessage == "devbox-3 refused to start the agent chat (agent_session.refused).")
+    }
+
+    @Test func aTeamStartExplainsWhyClaudeSettingsWithACredentialWereRefused() {
+        let refused = AgentRemoteStartRefusal(code: "agent_session.refused", machine: "devbox-3", reason: "route.settings_secret")
+        let message = CloudStartSession.startFailure(refused, name: "devbox-3", id: "vm-devbox3", agent: "claude")
+        #expect(message == CloudStartSessionStrings.claudeSettingsSecret)
     }
 
     @Test(arguments: [AgentRemoteStartRefusal.folderNeededCode, "agent_session.home_unconfirmed", "agent_session.above_home"])
@@ -560,7 +745,7 @@ struct CloudStartSessionTests {
         let messages = [
             CloudStartSessionStrings.needsMachine(agent: "claude"), CloudStartSessionStrings.noSuchMachine(id: "vm-x", agent: "claude"),
             CloudStartSessionStrings.agentInvalid, CloudStartSessionStrings.cwdInvalid, CloudStartSessionStrings.stillStarting(Self.asked),
-            CloudStartSessionStrings.listUnread(Self.asked),
+            CloudStartSessionStrings.listUnread(Self.asked), CloudStartSessionStrings.listFailed(Self.asked, reason: "x"),
             CloudStartSessionStrings.createFailed("dev", quoted: "dev", agent: "claude", reason: "x"), CloudStartSessionStrings.notConnected("dev", id: "vm-x", agent: "claude"),
             CloudStartSessionStrings.agentFailed("dev", id: "vm-x", agent: "claude", reason: "x"), CloudStartSessionStrings.needsFolder("dev", id: "vm-x", agent: "claude"),
             CloudStartSessionStrings.agentSignedOut("dev", id: "vm-x", agent: "cursor", agentName: "Cursor", expired: false),

@@ -18,9 +18,6 @@ nonisolated final class NoActivateApplicationReference: @unchecked Sendable { //
 /// The AppKit host: global input state and cooperative activation.
 @MainActor
 final class AppKitKeyboardGuardHost: NoActivateKeyboardGuard.Host {
-    /// True once the guard stopped (an update relaunch's startup ended): a hand-back still queued
-    /// then does nothing, so it never undoes the click that ended it.
-    var stopped: () -> Bool = { false }
     var mouseButtonDown: Bool { SyntheticInput.hardwareButtons != 0 }
     var commandHeld: Bool { NSEvent.modifierFlags.contains(.command) }
     var isAppActive: Bool { NSApp.isActive }
@@ -31,16 +28,16 @@ final class AppKitKeyboardGuardHost: NoActivateKeyboardGuard.Host {
         intentWait.schedule(after: delay) { @MainActor in body() }
     }
 
-    func giveActivationBack(to app: NSRunningApplication?) {
-        // Deactivate synchronously so the guard never retains the keyboard. The LaunchServices handoff is
-        // deferred and uses the already-resolved object, avoiding PID lookup and activation work in the observer.
+    func giveActivationBack(to app: NSRunningApplication?, while applies: @escaping @MainActor @Sendable () -> Bool) {
+        // Deactivate synchronously so the guard never retains the keyboard. The handoff is deferred: off the main actor an
+        // agent with no window on screen gives way to an app that has one (NoActivateGiveBackTarget), then it activates.
         NSApp.deactivate()
-        guard let app else { return }
-        let reference = NoActivateApplicationReference(app)
-        DispatchQueue.main.async { [weak self] in
-            guard self?.stopped() != true, !reference.application.isTerminated else { return }
-            NSApp.yieldActivation(to: reference.application)
-            _ = reference.application.activate(from: .current, options: [])
+        NoActivateGiveBackTarget().resolve(app) { target in
+            MainDelivery().run {
+                guard applies(), !target.isTerminated else { return }
+                NSApp.yieldActivation(to: target)
+                _ = target.activate(from: .current, options: [])
+            }
         }
     }
 }

@@ -7,6 +7,7 @@ ActionArgument.swift
 ActionCatalog.swift
 ActionCatalogDump.swift
 ActionCatalogRequest.swift
+ActionCatalogRust.swift
 ActionCategory.swift
 ActionConfirmation.swift
 ActionContext.swift
@@ -60,7 +61,6 @@ Shortcut+Display.swift
 ShortcutChord.swift
 ShortcutEdit.swift
 ShortcutEditEnvironment.swift
-SpacesGate.swift
 TaskLocal+InTask.swift
 WhenClause+Overlap.swift
 WhenClause+Text.swift
@@ -75,3 +75,4 @@ DeepLink/DeepLink+GroupPlan.swift
 DeepLink/DeepLink+Parse.swift
 DeepLink/DeepLink.swift
 DeepLink/DeepLinkExport.swift
+DeepLink/RustDeepLink.swift

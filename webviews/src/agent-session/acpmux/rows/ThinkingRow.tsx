@@ -1,5 +1,9 @@
 import { memo, useContext, useEffect } from "react";
+import { experimentArm } from "../../../experiments/experiment";
+import { cloudStartQuietLook } from "../cloudStart.experiment";
+import { CloudAgentStartContext, CloudAgentStartLine } from "../conversation/CloudAgentStartLine";
 import { Thinking } from "../conversation/Thinking";
+import { WaitingOnContext } from "../conversation/waitingOn";
 import { LiveLinePulseContext } from "../conversation/liveLinePulse";
 import { LIVE_THINKING } from "../conversation/turns";
 import { glyphTrigger, setLiveGlyphTrigger } from "../conversation/thinkingGlyphModel";
@@ -11,6 +15,10 @@ export const ThinkingRow = memo(
   function ThinkingRow({ row }: RowProps) {
     // The transcript's live line hears its chunks without a draw (liveLinePulse.ts).
     const pulse = useContext(LiveLinePulseContext);
+    // A Cloud chat's first prompt waits for its agent to start on the machine: the line names it
+    // (CloudAgentStartLine), as the Mac's start view did, unless the quiet look's `thinking` arm is on.
+    const cloudAgent = useContext(CloudAgentStartContext);
+    const waiting = useContext(WaitingOnContext);
     // A look's thinking glyph plays the document's trigger for what the agent does now; the transcript's
     // live line tells Jump to latest too (thinkingGlyphModel.ts).
     const trigger = glyphTrigger({
@@ -23,6 +31,15 @@ export const ThinkingRow = memo(
     useEffect(() => {
       if (live) setLiveGlyphTrigger(trigger);
     }, [live, trigger]);
+    if (
+      row.queued !== undefined &&
+      !row.untimed &&
+      !row.headed &&
+      cloudAgent &&
+      !waiting &&
+      experimentArm(cloudStartQuietLook) !== "thinking"
+    )
+      return <CloudAgentStartLine agent={cloudAgent} since={row.at} below={row.below} />;
     return (
       <Thinking
         starting={row.queued !== undefined}
@@ -48,6 +65,7 @@ export const ThinkingRow = memo(
         waitAt={row.waitAt}
         turnTotal={row.turnTotal}
         untimed={row.untimed}
+        headed={row.headed}
         verbKey={row.verbKey}
         quietKey={row.quietKey}
         quietAt={row.quietAt}
@@ -86,6 +104,7 @@ export const ThinkingRow = memo(
     a.row.waitAt === b.row.waitAt &&
     a.row.turnTotal === b.row.turnTotal &&
     a.row.untimed === b.row.untimed &&
+    a.row.headed === b.row.headed &&
     a.row.verbKey === b.row.verbKey &&
     a.row.quietKey === b.row.quietKey &&
     a.row.quietAt === b.row.quietAt &&

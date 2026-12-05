@@ -13,6 +13,7 @@
 //! ([`CmuxDaemonConnBytes`]) belongs to the caller, who frees it with
 //! [`cmux_daemon_conn_bytes_free`].
 
+use crate::envelope::{self, LineType};
 use crate::heartbeat::{CmuxHeartbeat, CmuxHeartbeatStep};
 use crate::latency::{self, Latency, Outcome};
 use crate::ops::{self, OpError};
@@ -24,7 +25,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
 /// Bumped on any change to a type, a function or an op in the header.
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 pub const OK: i32 = 0;
 pub const ERR_NULL: i32 = -1;
 pub const ERR_INVALID: i32 = -2;
@@ -510,4 +511,96 @@ pub unsafe extern "C" fn cmux_daemon_scope_call(
         // SAFETY: `out` checked non-null.
         unsafe { give(out, result) }
     })
+}
+
+/// The routing fields of one daemon line (`cmux_daemon_conn_line_envelope`).
+/// Offsets and lengths are bytes of the line, without quotes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CmuxLineEnvelope {
+    /// `id`, valid when `has_id`.
+    pub id: u64,
+    /// `data.lines_written_before_read` of an `ok:true` reply, valid when
+    /// `has_lines_written_before_read`.
+    pub lines_written_before_read: u64,
+    /// `event`, valid when `has_event`.
+    pub event_offset: usize,
+    pub event_len: usize,
+    /// `stream_id`, valid when `has_stream_id`.
+    pub stream_id_offset: usize,
+    pub stream_id_len: usize,
+    pub has_id: bool,
+    /// `ok` is a bool; its value is `ok` (always true: an `ok:false` line is the caller's).
+    pub has_ok: bool,
+    pub ok: bool,
+    pub has_event: bool,
+    pub has_stream_id: bool,
+    pub has_lines_written_before_read: bool,
+    /// `type`: 0 none (or not a string), 1 `stream_item`, 2 `stream_end`,
+    /// 3 `refused`, 4 another string.
+    pub type_kind: u8,
+}
+
+impl From<envelope::Envelope> for CmuxLineEnvelope {
+    fn from(e: envelope::Envelope) -> Self {
+        let (event, stream_id) =
+            (e.event.clone().unwrap_or_default(), e.stream_id.clone().unwrap_or_default());
+        Self {
+            id: e.id.unwrap_or(0),
+            lines_written_before_read: e.lines_written_before_read.unwrap_or(0),
+            event_offset: event.start,
+            event_len: event.len(),
+            stream_id_offset: stream_id.start,
+            stream_id_len: stream_id.len(),
+            has_id: e.id.is_some(),
+            has_ok: e.ok.is_some(),
+            ok: e.ok == Some(true),
+            has_event: e.event.is_some(),
+            has_stream_id: e.stream_id.is_some(),
+            has_lines_written_before_read: e.lines_written_before_read.is_some(),
+            type_kind: match e.line_type {
+                LineType::None => 0,
+                LineType::StreamItem => 1,
+                LineType::StreamEnd => 2,
+                LineType::Refused => 3,
+                LineType::Other => 4,
+            },
+        }
+    }
+}
+
+/// Reads the routing fields of one daemon line (a JSON object, no newline)
+/// in one pass that skips every other value without building it, so a large
+/// reply costs a byte scan, not a JSON tree (src/envelope.rs). Returns true
+/// and fills `*out` only when they read exactly as the app's general decoder
+/// reads them; false (with `*out` zeroed) for every line it must decode
+/// itself: an error reply (`ok:false`, an `error` or `error_code` key), a
+/// routed string with escapes, a repeated routed key, an `id` that is not a
+/// plain unsigned integer or decimal string, invalid JSON or UTF-8, a null
+/// pointer or a panic inside.
+///
+/// # Safety
+/// `bytes` points to `len` readable bytes (or is null with `len` 0); `out`
+/// is null or points to a writable `CmuxLineEnvelope`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_daemon_conn_line_envelope(
+    bytes: *const u8,
+    len: usize,
+    out: *mut CmuxLineEnvelope,
+) -> bool {
+    // SAFETY: `out` is null or writable per the contract above.
+    let Some(out) = (unsafe { out.as_mut() }) else { return false };
+    *out = CmuxLineEnvelope::default();
+    if bytes.is_null() || len == 0 {
+        return false;
+    }
+    // SAFETY: the caller guarantees `len` readable bytes at `bytes`.
+    let line = unsafe { std::slice::from_raw_parts(bytes, len) };
+    match catch_unwind(|| envelope::scan(line)) {
+        Ok(Some(found)) => {
+            *out = found.into();
+            true
+        }
+        _ => false,
+    }
 }

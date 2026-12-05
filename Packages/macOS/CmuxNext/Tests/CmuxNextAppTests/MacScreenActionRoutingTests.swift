@@ -73,7 +73,13 @@ struct MacScreenActionRoutingTests {
             invocation.viaControlSocket = true
             #expect(registry.perform("macScreen.open", invocation: invocation))
             let key = try #require(opened.items.last)
-            return try #require(pages.tab(key)?.pane?.model.hub).resumeScope
+            let hub = try #require(pages.tab(key)?.pane?.model.hub)
+            // An automation start asks the hub at once, shown or not (#45227): the scope it asked for is the request's
+            // (refused here: this test has no signed-in hub); one still waiting at Connect keeps none.
+            switch hub.phase {
+            case let .requesting(scope), let .refused(_, requested: scope): return scope
+            default: return hub.resumeScope
+            }
         }
         #expect(try run(nil) == nil, "default off: the tab waits at Connect")
         #expect(try run(.bool(false)) == nil)
@@ -161,7 +167,11 @@ struct MacScreenActionRoutingTests {
         // A `cmux device list` row id names the machine (2026-11-23: a Linux desktop's `--device peer:NAME` named no device).
         let linux = [HubDevice(id: third, name: "desk-1", online: true)]
         #expect(try MacScreenActions.deviceID(named: "peer:desk-1", among: linux) == third)
-        // A non-person invocation opens the tab at Connect: it asks for no scope.
+        // A CLI open of one of the person's own devices (one the hub lists) asks for View Only at once (#45227), and a
+        // CLI open of a device the hub does not list waits at Connect: it asks for no scope.
+        #expect(pages.pendingScopes == [device: .view])
+        pages.pendingScopes = [:]
+        _ = try MacScreenActions.record(ActionInvocation(arguments: ["device": .string(third)], origin: .cli), pages: pages, devices: devices)
         #expect(pages.pendingScopes.isEmpty)
     }
 
@@ -313,6 +323,32 @@ struct MacScreenActionRoutingTests {
         let invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: appTab), origin: .cli)
         #expect(services.registry.perform("macScreen.open", invocation: invocation))
         #expect(services.pages.tabIDs(in: pane.paneKey).count == before.count + 1)
+    }
+
+    /// cmd+shift+s, File > Screen Sharing, the + chevron and the palette run `macScreen.open` as a person: with Home as
+    /// the window's top page the tab opened under Home, selected but never drawn (feature-flows walk 11-27 04:04Z read
+    /// Home's transcript and composer, no macScreen.home). The open now leaves the top page, as the sidebar's does.
+    @Test func aPersonsOpenLeavesHomeSoTheTabShows() throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        services.windows.ordersWindowsIn = false
+        services.daemon.store.apply(snapshot: screenTree())
+        _ = services.windows.registry.apply { $0.openWindow(id: "screen-route-window", workspaceIDs: ["screen-route"]) }
+        let window = services.windows.makeController(for: try #require(services.windows.registry.value.window("screen-route-window")))
+        defer { window.teardown(); window.window?.close() }
+        window.state.showWorkspace("screen-route")
+        window.showWorkspace(requested: "screen-route")
+        let pane = try #require(window.content?.panes.values.first)
+        AgentHandlers.bind(into: services.registry, context: AppActionContext(services: services))
+        window.state.page = .home
+        let before = services.pages.tabIDs(in: pane.paneKey)
+        let invocation = ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.paneKey), origin: .user)
+        let refusal = services.registry.capturingRefusal { #expect(services.registry.perform("macScreen.open", invocation: invocation)) }
+        #expect(refusal == nil, "\(refusal ?? "")")
+        let opened = services.pages.tabIDs(in: pane.paneKey).filter { !before.contains($0) }
+        defer { opened.forEach { services.pages.close($0) } }
+        #expect(opened.count == 1 && opened.allSatisfy { LocalPageTab.page(of: $0) == .macScreen }, "one Screen Sharing tab: \(opened)")
+        #expect(window.state.page == nil, "the window still shows Home over the new tab")
     }
 
     /// `cmux action run macScreen.open --target pane:… --device X --autoconnect --wait` on a pane whose workspace its

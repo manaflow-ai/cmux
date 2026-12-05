@@ -51,7 +51,119 @@ fn ignored_new_paths_stay_on_the_machine_and_edits_of_listed_files_never_do() {
         ..Plan::default()
     };
     let ignored = keep_ignored_home(root.path(), &manifest, &mut plan).unwrap();
-    assert_eq!(ignored, ["app/new.log", "app/target", "app/target/debug/x.o"]);
+    // The outermost ignored paths: a file under an ignored folder goes with it.
+    assert_eq!(ignored, ["app/new.log", "app/target"]);
     let kept: Vec<&str> = plan.writes.iter().map(|write| write.path.as_str()).collect();
     assert_eq!(kept, ["app/src/new.rs", "app/debug.log"]);
+}
+
+#[test]
+fn detach_record_preserves_manual_names_and_disambiguates_shared_folders() {
+    let record = |name: &str| Recorded {
+        name: name.to_owned(),
+        remote: "/remote/shared".into(),
+        local: "/local/shared".into(),
+        machine: None,
+    };
+    let manual = record("manual");
+    assert_eq!(detach_record([manual.clone()].into_iter(), None).unwrap(), manual);
+    let other = record("chat-page-key");
+    let records = [manual.clone(), other.clone()];
+    assert!(detach_record(records.clone().into_iter(), None).is_err());
+    assert!(detach_record(records.clone().into_iter(), Some("chat-removing")).is_err());
+    assert_eq!(detach_record(records.into_iter(), Some(&other.name)).unwrap(), other);
+}
+
+#[test]
+fn detach_reports_server_cleanup_failure_without_losing_the_detached_state() {
+    let detached = json!({"data": {"mark": "retained-edits", "was_mounted": true}});
+    let failure = anyhow::anyhow!("permission denied").context("opening the registration lock");
+    let answer = detached_answer(&detached, Err(failure));
+    assert_eq!(answer["ok"], false);
+    assert_eq!(answer["detached"], true);
+    assert_eq!(answer["mark"], "retained-edits");
+    assert_eq!(answer["was_mounted"], true);
+    assert_eq!(answer["server_stopped"], false);
+    assert_eq!(answer["error_code"], "projection.stop_failed");
+    assert_eq!(
+        answer["error"],
+        "the folder detached, but its server could not be stopped: opening the registration lock: permission denied"
+    );
+}
+
+#[test]
+fn detach_distinguishes_stopping_its_server_from_leaving_a_replacement_running() {
+    let detached = json!({"data": {"mark": "retained-edits", "was_mounted": false}});
+    for stopped in [false, true] {
+        let answer = detached_answer(&detached, Ok(stopped));
+        assert_eq!(answer["ok"], true);
+        assert_eq!(answer["detached"], true);
+        assert_eq!(answer["server_stopped"], stopped);
+        assert_eq!(answer["was_mounted"], false);
+        assert!(answer.get("error").is_none());
+    }
+}
+
+#[test]
+fn files_come_over_in_bounded_batches_in_order() {
+    let paths: Vec<String> = (0..10_000).map(|n| format!("f{n:05}")).collect();
+    let runs = batches(&paths, |_| 1);
+    assert_eq!(runs.iter().map(|run| run.len()).collect::<Vec<_>>(), [4096, 4096, 1808]);
+    assert_eq!(runs.concat(), paths);
+
+    // Bytes cut too, and a file past the byte bound goes alone rather than never.
+    let paths: Vec<String> = ["a", "huge", "b", "c"].map(String::from).to_vec();
+    let size = |path: &str| if path == "huge" { BATCH_BYTES * 2 } else { BATCH_BYTES / 2 };
+    let runs = batches(&paths, size);
+    assert_eq!(runs, [&paths[0..1], &paths[1..2], &paths[2..4]]);
+    assert!(batches(&[], |_| 0).is_empty());
+}
+
+#[test]
+fn a_folder_moved_more_than_once_comes_back_from_the_projection_it_serves_else_the_newest() {
+    let record = |name: &str| Recorded {
+        name: name.to_owned(),
+        remote: "/remote/probe".into(),
+        local: "/local/probe".into(),
+        machine: None,
+    };
+    // A move whose machine was deleted before Bring Back left its record (oldest first here).
+    let stale = record("chat-move-p153e26cb1e2512a6-18ecb371360a72a0");
+    let newer = record("chat-move-p153e26cb1e2512a6-18ecd0aa00000000");
+    let newest = record("chat-move-p153e26cb1e2512a6-18ecd5ff00000000");
+    let all = vec![stale.clone(), newer.clone(), newest.clone()];
+    assert_eq!(pick(all.clone(), None), Some(newest.clone()));
+    assert_eq!(pick(all.clone(), Some(&newer.name)), Some(newer));
+    assert_eq!(pick(all.clone(), Some("chat-move-gone")), Some(newest));
+    assert_eq!(pick(vec![stale.clone()], None), Some(stale));
+    assert_eq!(pick(Vec::new(), Some("x")), None);
+}
+
+#[test]
+fn bring_back_uses_only_this_machines_projection_records() {
+    let record = |name: &str, machine: Option<&str>| Recorded {
+        name: name.to_owned(),
+        remote: "/home/cmux/work/repo-6b77d9".into(),
+        local: "/private/tmp/cml/repo".into(),
+        machine: machine.map(str::to_owned),
+    };
+    // 2026-12-04: the records an earlier move to a since-deleted machine left, one from before records
+    // named their machine; the chat now on machine "new" was copied there, not projected.
+    let legacy = record("chat-move-p1d70602316aedee0-18ede56baaff8dc0", None);
+    let gone = record("chat-move-p1d70602316aedee0-18ee02aba37128e0", Some("993114c5"));
+    let all = vec![legacy.clone(), gone.clone()];
+    assert!(
+        of_machine(all.clone(), Some("new"), None).is_empty(),
+        "the copy's pull, not a stale projection"
+    );
+    let own = record("chat-move-p1d70602316aedee0-18ee10000000000", Some("new"));
+    let mut with_own = all.clone();
+    with_own.push(own.clone());
+    assert_eq!(of_machine(with_own, Some("new"), None), vec![own]);
+    assert_eq!(
+        of_machine(all.clone(), Some("new"), Some(&legacy.name)),
+        vec![legacy],
+        "its live server's"
+    );
+    assert_eq!(of_machine(all.clone(), None, None), all, "no machine id: every record, as before");
 }

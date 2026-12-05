@@ -43,8 +43,6 @@ pub static ALLOWED_COMMANDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| 
         "vt-state",
         "read-screen",
         "read-scrollback",
-        // Cmd-F over the same scrollback `read-scrollback` returns (read-only).
-        "terminal-find",
         "scroll-surface",
         "send",
         "send-key",
@@ -100,10 +98,6 @@ pub static ALLOWED_COMMANDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| 
         "swap-pane",
         "zoom-pane",
         "close-surface",
-        // Close Tab in one round trip: the same tab placements and
-        // terminal ending as close-surface then close-terminal, in one
-        // daemon commit (`batch-close-v1`).
-        "close-tabs",
         "close-pane",
         "close-screen",
         "close-terminal",
@@ -152,9 +146,10 @@ pub static ALLOWED_COMMANDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| 
         // Agent chat tabs: only an acpmux session tab of this Mac's own
         // acpmux, checked below (`agent_tab_verdict`).
         "new-conversation-tab",
-        // An agent tab with no chat yet takes the chat the phone started for it
-        // (its first send): from no session only (`unbound_bind_refusal`).
-        "bind-conversation-tab-session",
+        // The first prompt to an agent tab of this Mac's app starts its chat, as the Mac's
+        // own first send would (cmux-tui `agent-session-start` with `app_host`): only a tab
+        // of this Mac's app, which the policy names (`app_tab_start_verdict`).
+        "agent-session-start",
         // Browser tabs.
         "new-browser-tab",
         "browser-frame-presented",
@@ -189,7 +184,19 @@ const PERSONAL_WORKSPACE_FIELDS: &[&str] = &["session_id", "workspace_key", "ind
 /// daemon's whole resource API) is refused before it reaches the socket.
 /// - `notification.clear`: Clear All Notifications, the Mac's own action, on
 ///   this session's ledger only (no `terminal_id`, no revision guard).
-/// - `sidebar_layout.get`: the person's sidebar layout, to show their pins.
+/// - `sidebar_layout.get`: the person's sidebar layout, to show their pins (a Mac
+///   before the sidebar document).
+/// - `sidebar.get`: the sidebar document (`sidebar-doc-v1`), whose Pinned section
+///   the Mac draws; its old `sidebar_layout` store is frozen once it has one.
+/// - `workspace.agent_start.get`: where a new agent chat of a workspace (`ws_…`)
+///   starts, the daemon's one answer the Mac's own New Agent Chat reads (its chosen
+///   folder, a terminal's folder, else the workspace's private agent-home folder).
+///   A read: no idempotency key. Never a `cwd` seed: the daemon checks a seed on
+///   disk, and a phone's would tell it which folders exist on the Mac
+///   ([`agent_start_refusal`]).
+/// - `sidebar.pin` / `sidebar.unpin`: Pin / Unpin Workspace on a Mac with the
+///   document, exactly one workspace item (`itm_w_<session>_ws_…`); they only move
+///   it between Pinned and its own machine section, never a section or another kind.
 /// - `sidebar_layout.update`: Unpin Workspace only, an `item.remove` of a
 ///   pinned item the Mac minted (`itm_` + 16 base32 characters); never a
 ///   built-in item, a section, a reset or an added item.
@@ -208,6 +215,10 @@ const PERSONAL_WORKSPACE_FIELDS: &[&str] = &["session_id", "workspace_key", "ind
 const ALLOWED_RESOURCE_OPERATIONS: &[(&str, &[&str])] = &[
     ("notification.clear", &["machine", "session"]),
     ("sidebar_layout.get", &["machine", "session"]),
+    ("sidebar.get", &["machine", "session"]),
+    ("workspace.agent_start.get", &["machine", "session", "workspace"]),
+    ("sidebar.pin", &["machine", "session", "items"]),
+    ("sidebar.unpin", &["machine", "session", "items"]),
     ("sidebar_layout.update", &["machine", "session", "op"]),
     ("workspace_group.create", &["machine", "session", "name", "color", "room"]),
     ("workspace_group.update", &["machine", "session", "workspace_group", "name", "color", "collapsed"]),
@@ -233,13 +244,9 @@ fn creation_fields(command: &str) -> Option<HashSet<&'static str>> {
         // A saved group of this daemon, reopened into one of its panes: the
         // daemon starts each terminal member as the login shell in the
         // folder the record holds; the phone names no program, folder or env.
-        "reopen-saved-tab-group" => {
-            return Some(["saved", "pane", "transaction"].into_iter().collect());
-        }
+        "reopen-saved-tab-group" => return Some(["saved", "pane", "transaction"].into_iter().collect()),
         "delete-saved-tab-group" => return Some(["saved"].into_iter().collect()),
-        "notification-reply" => {
-            return Some(["notification", "text", "reply_id"].into_iter().collect());
-        }
+        "notification-reply" => return Some(["notification", "text", "reply_id"].into_iter().collect()),
         "new-tab" | "new-pane" => &["pane"],
         "new-pane-right" => &["pane", "width"],
         "split" => &["pane", "dir"],
@@ -252,36 +259,6 @@ fn creation_fields(command: &str) -> Option<HashSet<&'static str>> {
         _ => return None,
     };
     Some(size.into_iter().chain(extra.iter().copied()).collect())
-}
-
-/// Line members every command may carry: its id, its name and the trace
-/// metadata (`_meta`, checked by `trace_meta_refusal`).
-const ENVELOPE_FIELDS: &[&str] = &["id", "cmd", "_meta"];
-
-/// The longest trace id a phone may stamp (acpmux's `trace_id_of` bound).
-const MAXIMUM_TRACE_ID_LEN: usize = 128;
-
-/// `_meta` on a line command is the phone's trace id only (`{"traceId": ...}`,
-/// the W3C trace id that ties the phone's spans to the Mac's). It names no
-/// program, target or authority; anything else in it is refused.
-fn trace_meta_refusal(object: &Map<String, Value>) -> Option<String> {
-    let meta = object.get("_meta")?;
-    let Value::Object(meta) = meta else {
-        return Some("_meta from a phone is an object".into());
-    };
-    if let Some(key) = meta.keys().find(|key| key.as_str() != "traceId") {
-        return Some(format!("_meta does not take {key} from a phone"));
-    }
-    match meta.get("traceId") {
-        None => None,
-        Some(Value::String(id))
-            if (1..=MAXIMUM_TRACE_ID_LEN).contains(&id.len())
-                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') =>
-        {
-            None
-        }
-        Some(_) => Some("_meta traceId is a short hex id".into()),
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,6 +283,13 @@ const AGENT_TAB_FIELDS: &[&str] =
 /// tab host (the Mac app's `install:<id>`), so the tab runs on this Mac's
 /// acpmux and the Mac app shows it as its own chat.
 const AGENT_SESSION_FIELDS: &[&str] = &["host", "session", "harness", "host_name"];
+
+/// Fields a phone may send on `agent-session-start`: the tab, its agent, model and folder, and
+/// the person's answer to starting in the home folder. Never `app_host` (the policy sets it),
+/// `vm_kind`, a credential, a Cloud route, hosted MCP servers or a person key. The daemon checks
+/// each value (`agent_session_start.rs` `StartParams`).
+const APP_TAB_START_FIELDS: &[&str] =
+    &["surface", "harness", "model", "cwd", "home_confirmed", "origin", "mutation_id"];
 
 /// The per-phone policy.
 #[derive(Debug, Clone)]
@@ -362,14 +346,11 @@ impl DaemonPolicy {
                 &format!("{command} is not available to a phone"),
             ));
         }
-        if let Some(why) = trace_meta_refusal(&object) {
-            return Verdict::Refuse(error_line(id, "forbidden", &why));
-        }
         if let Some(allowed) = creation_fields(command) {
             let extra: BTreeSet<&str> = object
                 .keys()
                 .map(String::as_str)
-                .filter(|key| !allowed.contains(key) && !ENVELOPE_FIELDS.contains(key))
+                .filter(|key| !allowed.contains(key) && *key != "id" && *key != "cmd")
                 .collect();
             if !extra.is_empty() {
                 let names = extra.into_iter().collect::<Vec<_>>().join(", ");
@@ -387,11 +368,6 @@ impl DaemonPolicy {
         }
         if command == "notification-reply"
             && let Some(why) = notification_reply_refusal(&object)
-        {
-            return Verdict::Refuse(error_line(id, "forbidden", &why));
-        }
-        if command == "bind-conversation-tab-session"
-            && let Some(why) = unbound_bind_refusal(&object)
         {
             return Verdict::Refuse(error_line(id, "forbidden", &why));
         }
@@ -417,6 +393,10 @@ impl DaemonPolicy {
             let id = id.cloned();
             return self.agent_tab_verdict(object, id);
         }
+        if command == "agent-session-start" {
+            let id = id.cloned();
+            return self.app_tab_start_verdict(object, id);
+        }
         if command == "set-client-info" {
             return self.client_info_verdict(object);
         }
@@ -437,6 +417,38 @@ impl DaemonPolicy {
         }
     }
 
+    /// `agent-session-start` from a phone: the first prompt to an unbound agent tab of this Mac's
+    /// app starts its chat on this Mac, as the Mac's own first send would. The phone names the
+    /// tab, optionally its agent, model and folder (and that the person chose the home folder);
+    /// the app whose tab it must be is this Mac's own (`app_host`, set here, never the phone's),
+    /// so a `registry:` tab, another app's tab or a Cloud start's params never pass.
+    fn app_tab_start_verdict(&self, mut object: Map<String, Value>, id: Option<Value>) -> Verdict {
+        let refuse = |code: &str, message: &str| Verdict::Refuse(error_line(id.as_ref(), code, message));
+        let Some(host) = &self.agent_tab_host else {
+            return refuse("unavailable", "this Mac's cmux does not let a phone start agent chats");
+        };
+        let extra: BTreeSet<&str> = object
+            .keys()
+            .map(String::as_str)
+            .filter(|key| !APP_TAB_START_FIELDS.contains(key) && *key != "id" && *key != "cmd")
+            .collect();
+        if !extra.is_empty() {
+            let names = extra.into_iter().collect::<Vec<_>>().join(", ");
+            return refuse("forbidden", &format!("agent-session-start does not take {names} from a phone"));
+        }
+        if !object.get("surface").is_some_and(Value::is_u64) {
+            return refuse("bad_request", "agent-session-start names the tab's surface");
+        }
+        if object.get("home_confirmed").is_some_and(|value| !value.is_boolean()) {
+            return refuse("bad_request", "home_confirmed is true or false");
+        }
+        object.insert("app_host".into(), Value::String(host.clone()));
+        match serde_json::to_vec(&Value::Object(object)) {
+            Ok(line) => Verdict::Rewrite(line),
+            Err(_) => refuse("bad_request", "request is not a JSON object"),
+        }
+    }
+
     /// `new-conversation-tab` from a phone: an acpmux session tab of this
     /// Mac only. The phone names the agent kind (`harness`), optionally a
     /// session it made through its `acpmux` lane, and where the tab goes;
@@ -450,7 +462,7 @@ impl DaemonPolicy {
         let extra: BTreeSet<&str> = object
             .keys()
             .map(String::as_str)
-            .filter(|key| !AGENT_TAB_FIELDS.contains(key) && !ENVELOPE_FIELDS.contains(key))
+            .filter(|key| !AGENT_TAB_FIELDS.contains(key) && *key != "id" && *key != "cmd")
             .collect();
         if !extra.is_empty() {
             let names = extra.into_iter().collect::<Vec<_>>().join(", ");
@@ -507,39 +519,6 @@ impl DaemonPolicy {
     }
 }
 
-/// Why a phone's `bind-conversation-tab-session` is refused, or `None`. A phone binds only an
-/// agent tab with no chat yet (`expected_session` null: the daemon's compare-and-swap refuses
-/// any tab that has one, so no chat is ever taken from a tab) to a session, by its short id.
-/// Never a `harness`: the daemon changes a bound tab's harness when the session is the tab's
-/// own, whatever `expected_session` says, so a phone could relabel a live chat; with none, the
-/// tab keeps the agent the Mac recorded. Nothing else: no other field, never a rebind. It
-/// reaches no more than `new-conversation-tab`'s `agent_session.session` already does (a tab
-/// that shows a chat of this Mac's acpmux); the daemon refuses a tab another machine starts.
-fn unbound_bind_refusal(object: &Map<String, Value>) -> Option<String> {
-    const FIELDS: &[&str] = &["surface", "session", "expected_session"];
-    if let Some(key) =
-        object.keys().find(|key| !FIELDS.contains(&key.as_str()) && !ENVELOPE_FIELDS.contains(&key.as_str()))
-    {
-        return Some(format!("bind-conversation-tab-session does not take {key} from a phone"));
-    }
-    if object.get("expected_session") != Some(&Value::Null) {
-        return Some("a phone binds only an agent tab with no chat yet".into());
-    }
-    if !object.get("surface").is_some_and(Value::is_u64) {
-        return Some("bind-conversation-tab-session names a surface".into());
-    }
-    let token = |value: Option<&Value>, max: usize| {
-        value.and_then(Value::as_str).is_some_and(|text| {
-            (1..=max).contains(&text.len())
-                && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
-        })
-    };
-    if !token(object.get("session"), 128) {
-        return Some("session is a short identifier".into());
-    }
-    None
-}
-
 /// `set-personal-workspace` from a phone: a short session id, a workspace key
 /// and a place, nothing else.
 /// Why a saved tab group line is refused, or `None`: `saved` is a short
@@ -592,9 +571,10 @@ fn short_identifier(text: &str, limit: usize) -> bool {
 }
 
 fn personal_workspace(object: &Map<String, Value>) -> Result<(), String> {
-    if let Some(key) = object.keys().find(|key| {
-        !PERSONAL_WORKSPACE_FIELDS.contains(&key.as_str()) && !ENVELOPE_FIELDS.contains(&key.as_str())
-    }) {
+    if let Some(key) = object
+        .keys()
+        .find(|key| !PERSONAL_WORKSPACE_FIELDS.contains(&key.as_str()) && *key != "id" && *key != "cmd")
+    {
         return Err(format!("set-personal-workspace does not take {key} from a phone"));
     }
     let short = |key: &str| {
@@ -638,6 +618,9 @@ fn check_resource(object: &Map<String, Value>) -> Result<(), String> {
         return Err("only cmux.protocol/2 requests".into());
     }
     let operation = object.get("operation").and_then(Value::as_str).unwrap_or_default();
+    if operation == "workspace.agent_start.get" {
+        return agent_start_refusal(object).map_or(Ok(()), Err);
+    }
     let Some((_, allowed)) = ALLOWED_RESOURCE_OPERATIONS.iter().find(|(name, _)| *name == operation) else {
         return Err(format!("{operation} is not available to a phone"));
     };
@@ -652,7 +635,7 @@ fn check_resource(object: &Map<String, Value>) -> Result<(), String> {
             return Err(format!("{key} must be current"));
         }
     }
-    if operation != "sidebar_layout.get" {
+    if operation != "sidebar_layout.get" && operation != "sidebar.get" {
         let key = object.get("idempotency_key").and_then(Value::as_str).unwrap_or_default();
         if !(1..=128).contains(&key.len()) || key.chars().any(char::is_control) {
             return Err(format!("{operation} needs an idempotency_key"));
@@ -660,6 +643,15 @@ fn check_resource(object: &Map<String, Value>) -> Result<(), String> {
     }
     if operation.starts_with("workspace_group.") || operation == "workspace.place" {
         group_params(operation, params)?;
+    }
+    if operation == "sidebar.pin" || operation == "sidebar.unpin" {
+        let one = params
+            .get("items")
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.len() == 1 && items[0].as_str().is_some_and(document_workspace_item));
+        if !one {
+            return Err(format!("{operation} takes exactly one workspace item from a phone"));
+        }
     }
     if operation == "sidebar_layout.update" {
         let unpin = params.get("op").and_then(Value::as_object).is_some_and(|op| {
@@ -681,6 +673,32 @@ fn short_id(value: Option<&Value>, max: usize) -> bool {
         (1..=max).contains(&text.len())
             && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
     })
+}
+
+/// Why a phone's `workspace.agent_start.get` is refused, or None: the current machine and
+/// session, one live workspace id (`ws_…`) and nothing else, no idempotency key (a read).
+fn agent_start_refusal(object: &Map<String, Value>) -> Option<String> {
+    const OPERATION: &str = "workspace.agent_start.get";
+    let Some(Value::Object(params)) = object.get("params") else {
+        return Some("params is not an object".into());
+    };
+    if let Some(key) = params.keys().find(|key| !matches!(key.as_str(), "machine" | "session" | "workspace"))
+    {
+        return Some(format!("{OPERATION} does not take {key} from a phone"));
+    }
+    for key in ["machine", "session"] {
+        if params.get(key).is_some_and(|value| value.as_str() != Some("current")) {
+            return Some(format!("{key} must be current"));
+        }
+    }
+    if object.contains_key("idempotency_key") {
+        return Some(format!("{OPERATION} takes no idempotency_key"));
+    }
+    let workspace = params.get("workspace").and_then(Value::as_str).unwrap_or_default();
+    if !workspace.starts_with("ws_") || !short_id(params.get("workspace"), 128) {
+        return Some(format!("{OPERATION} needs a workspace of this Mac"));
+    }
+    None
 }
 
 /// The values of a workspace group operation from a phone: a group name of
@@ -728,9 +746,7 @@ fn group_params(operation: &str, params: &Map<String, Value>) -> Result<(), Stri
             match params.get("group") {
                 Some(Value::Null) => {}
                 Some(group) if short_id(Some(group), 64) => {}
-                _ => {
-                    return Err("workspace.place takes a group, or null to remove it from one".into());
-                }
+                _ => return Err("workspace.place takes a group, or null to remove it from one".into()),
             }
         }
     }
@@ -739,6 +755,24 @@ fn group_params(operation: &str, params: &Map<String, Value>) -> Result<(), Stri
 
 /// An item id the Mac app minted (`LayoutItemID.mint()`: `itm_` and 16
 /// characters of `a-z2-7`), not a built-in item (`itm_home`, `itm_account`).
+/// A sidebar document workspace item id: `itm_w_<session uuid>_ws_<hex>` (the Mac's
+/// `SidebarDocument` mints them from the workspace ref).
+fn document_workspace_item(id: &str) -> bool {
+    document_item_parts(id).is_some()
+}
+
+/// The session uuid and the workspace hex (after `ws_`) of a document workspace item id.
+fn document_item_parts(id: &str) -> Option<(&str, &str)> {
+    let (session, workspace) = id.strip_prefix("itm_w_")?.split_once("_ws_")?;
+    let lower_hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    let ok = session.len() == 36
+        && session.bytes().all(|b| b == b'-' || lower_hex(b))
+        && !workspace.is_empty()
+        && workspace.len() <= 64
+        && workspace.bytes().all(lower_hex);
+    ok.then_some((session, workspace))
+}
+
 fn minted_item(id: &str) -> bool {
     id.strip_prefix("itm_").is_some_and(|rest| {
         rest.len() == 16 && rest.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
@@ -761,6 +795,9 @@ pub enum Ownership {
     /// `workspace.place`: a live workspace of this session (its `resource_id`), and
     /// the group it joins, when it joins one, as for [`Ownership::OwnGroup`].
     PlaceWorkspace { workspace: String, group: Option<String> },
+    /// `sidebar.pin` / `sidebar.unpin`: the document item of a live workspace of
+    /// this session (`list-workspaces` `registry_id` and a `resource_id`).
+    DocumentWorkspaceItem { session: String, workspace: String },
 }
 
 /// The check a forwarded line needs, or None (any other line).
@@ -785,6 +822,14 @@ pub fn ownership(line: &[u8]) -> Option<Ownership> {
         }
         "workspace.place" => {
             Some(Ownership::PlaceWorkspace { workspace: text("workspace")?, group: text("group") })
+        }
+        "sidebar.pin" | "sidebar.unpin" => {
+            let item = params?.get("items")?.as_array()?.first()?.as_str()?;
+            let (session, workspace) = document_item_parts(item)?;
+            Some(Ownership::DocumentWorkspaceItem {
+                session: session.into(),
+                workspace: format!("ws_{workspace}"),
+            })
         }
         _ => None,
     }
@@ -862,6 +907,9 @@ pub fn not_owned(line: &[u8], what: &Ownership) -> String {
         Ownership::OwnGroup { .. } => {
             resource_refusal(id.as_ref(), "a phone may only change a group of this Mac's workspaces")
         }
+        Ownership::DocumentWorkspaceItem { .. } => {
+            resource_refusal(id.as_ref(), "a phone may only pin or unpin a workspace of this Mac")
+        }
         Ownership::PlaceWorkspace { .. } => resource_refusal(
             id.as_ref(),
             "a phone may only move a workspace of this Mac into a group of this Mac's workspaces",
@@ -938,35 +986,6 @@ mod tests {
         );
     }
 
-    /// Close Tab's one round trip (`close-tabs`), with the phone's trace id;
-    /// `_meta` carries that id only.
-    #[test]
-    fn close_tabs_takes_a_trace_id_only() {
-        let line = br#"{"_meta":{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736"},"cmd":"close-tabs","end_terminals":true,"id":"m1","surfaces":[7]}"#;
-        assert_eq!(policy().evaluate(line), Verdict::Forward);
-        assert_eq!(policy().evaluate(br#"{"cmd":"close-tabs","id":"m1","surfaces":[7]}"#), Verdict::Forward);
-        // A creation command keeps its field allowlist, and `_meta` beside it.
-        assert_eq!(
-            policy().evaluate(br#"{"_meta":{"traceId":"ab"},"cmd":"restart-tab","id":"m2","surface":7}"#),
-            Verdict::Forward
-        );
-        for bad in [
-            br#"{"_meta":{"traceId":"ab","acpmux":{}},"cmd":"close-tabs","id":"m1","surfaces":[7]}"#
-                .as_slice(),
-            br#"{"_meta":{"traceId":"a b"},"cmd":"close-tabs","id":"m1","surfaces":[7]}"#,
-            br#"{"_meta":{"traceId":""},"cmd":"close-tabs","id":"m1","surfaces":[7]}"#,
-            br#"{"_meta":{"traceId":7},"cmd":"close-tabs","id":"m1","surfaces":[7]}"#,
-            br#"{"_meta":"x","cmd":"close-tabs","id":"m1","surfaces":[7]}"#,
-        ] {
-            assert!(matches!(policy().evaluate(bad), Verdict::Refuse(_)), "{}", String::from_utf8_lossy(bad));
-        }
-        let long = format!(
-            r#"{{"_meta":{{"traceId":"{}"}},"cmd":"close-tabs","id":"m1","surfaces":[7]}}"#,
-            "a".repeat(129)
-        );
-        assert!(matches!(policy().evaluate(long.as_bytes()), Verdict::Refuse(_)));
-    }
-
     /// The exact lines the iOS app's terminal tabs send (CmuxMobileLive DaemonTerminalSession
     /// through CmuxMobileTransport DaemonClient: flat params, sorted keys, string ids).
     #[test]
@@ -977,10 +996,6 @@ mod tests {
             // Latest screen first (attach-replay-history-rows-v1): screen only, then a chunk more.
             br#"{"cmd":"attach-surface","cols":80,"id":"m2","replay_history_rows":0,"rows":24,"surface":7}"#,
             br#"{"cmd":"attach-surface","id":"m2","replay_history_rows":2000,"surface":7}"#,
-            // A reattach in one write (attach-identity-v1): fenced by the boot and the terminal.
-            br#"{"cmd":"attach-surface","cols":54,"expected_generation":"gen-1","expected_terminal_id":"term_a","id":"m2","replay_history_rows":0,"rows":38,"surface":7}"#,
-            // A window far up the history (attach-replay-history-window-v1).
-            br#"{"cmd":"attach-surface","id":"m2","replay_history_rows":4000,"replay_history_start":0,"surface":7}"#,
             br#"{"bytes":"bHMK","cmd":"send","id":"m3","surface":7}"#,
             br#"{"cmd":"resize-surface","cols":80,"id":"m4","rows":24,"surface":7}"#,
             br#"{"cmd":"release-surface-size","id":"m5","surface":7}"#,
@@ -1155,28 +1170,6 @@ mod tests {
     }
 
     #[test]
-    fn a_phone_binds_only_an_unbound_agent_tab() {
-        let line = br#"{"id":1,"cmd":"bind-conversation-tab-session","surface":7,"session":"0199-abc","expected_session":null}"#;
-        assert!(matches!(policy().evaluate(line), Verdict::Forward));
-        for line in [
-            // Never a rebind: a tab's chat is never taken from it by a phone.
-            br#"{"id":1,"cmd":"bind-conversation-tab-session","surface":7,"session":"b","expected_session":"a"}"#.as_slice(),
-            br#"{"id":1,"cmd":"bind-conversation-tab-session","surface":7,"session":"b"}"#,
-            br#"{"id":1,"cmd":"bind-conversation-tab-session","session":"b","expected_session":null}"#,
-            br#"{"id":1,"cmd":"bind-conversation-tab-session","surface":7,"session":"a b","expected_session":null}"#,
-            // Never a harness: the daemon relabels a bound tab's agent when the session is its own.
-            br#"{"id":1,"cmd":"bind-conversation-tab-session","surface":7,"session":"b","expected_session":null,"harness":"codex"}"#,
-            br#"{"id":1,"cmd":"bind-conversation-tab-session","surface":7,"session":"b","expected_session":null,"host":"registry:x"}"#,
-        ] {
-            let Verdict::Refuse(answer) = policy().evaluate(line) else {
-                panic!("forwarded {}", String::from_utf8_lossy(line));
-            };
-            let answer: Value = serde_json::from_str(&answer).unwrap();
-            assert_eq!(answer["error_code"], "forbidden", "{}", String::from_utf8_lossy(line));
-        }
-    }
-
-    #[test]
     fn agent_tabs_get_this_macs_host() {
         let line = br#"{"id":1,"cmd":"new-conversation-tab","pane":4,"mutation_id":"k","origin":"ios","agent_session":{"harness":"claude","session":"0199-abc","host_name":"Phone"}}"#;
         let Verdict::Rewrite(rewritten) = agent_policy().evaluate(line) else { panic!("not rewritten") };
@@ -1188,6 +1181,47 @@ mod tests {
         // The phone may name this Mac's host itself, never another.
         let own = br#"{"id":1,"cmd":"new-conversation-tab","workspace":2,"agent_session":{"host":"install:mac-1"}}"#;
         assert!(matches!(agent_policy().evaluate(own), Verdict::Rewrite(_)));
+    }
+
+    #[test]
+    fn a_phone_starts_an_app_tab_of_this_mac_only() {
+        let line = br#"{"id":3,"cmd":"agent-session-start","surface":7,"harness":"codex","model":"gpt-5","cwd":"/Users/me/p","home_confirmed":false}"#;
+        let Verdict::Rewrite(rewritten) = agent_policy().evaluate(line) else { panic!("not rewritten") };
+        let value: Value = serde_json::from_slice(&rewritten).unwrap();
+        assert_eq!(value["app_host"], "install:mac-1");
+        assert_eq!(value["surface"], 7);
+        assert_eq!(value["harness"], "codex");
+        assert_eq!(value["cwd"], "/Users/me/p");
+        assert_eq!(value["id"], 3);
+        // The tab alone is a start in the tab's own agent and folder.
+        let bare = br#"{"id":4,"cmd":"agent-session-start","surface":7}"#;
+        assert!(matches!(agent_policy().evaluate(bare), Verdict::Rewrite(_)));
+        for (line, code) in [
+            (
+                br#"{"id":1,"cmd":"agent-session-start","surface":7,"app_host":"install:mac-1"}"#.as_slice(),
+                "forbidden",
+            ),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"app_host":"install:other"}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"vm_kind":"owner"}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"credentials":{"env":{}}}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"mode":"bypassPermissions"}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"claude_team_route":true}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"hosted_mcp_servers":["x"]}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":"7"}"#, "bad_request"),
+            (br#"{"id":1,"cmd":"agent-session-start"}"#, "bad_request"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"home_confirmed":"yes"}"#, "bad_request"),
+        ] {
+            let Verdict::Refuse(answer) = agent_policy().evaluate(line) else {
+                panic!("forwarded {}", String::from_utf8_lossy(line));
+            };
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            assert_eq!(answer["error_code"], code, "{}", String::from_utf8_lossy(line));
+            assert_eq!(answer["id"], 1);
+        }
+        // An older Mac app that names no agent tab host: no start from the phone.
+        let line = br#"{"id":1,"cmd":"agent-session-start","surface":7}"#;
+        let Verdict::Refuse(answer) = policy().evaluate(line) else { panic!() };
+        assert!(answer.contains("unavailable"));
     }
 
     #[test]
@@ -1238,21 +1272,6 @@ mod tests {
         let line =
             br#"{"cmd":"notification-reply","id":"m4","notification":1,"text":"y","surface":7}"#.as_slice();
         assert!(matches!(policy().evaluate(line), Verdict::Refuse(_)));
-    }
-
-    /// The phone's first window (`list-workspaces-page-v1`, CmuxMobileLive
-    /// ListFirstWindow) and the pages after it are params of an allowed command,
-    /// not a new command: they pass as the whole list does.
-    #[test]
-    fn allows_the_first_window_and_its_pages() {
-        for line in [
-            br#"{"cmd":"list-workspaces","id":"m1"}"#.as_slice(),
-            br#"{"cmd":"list-workspaces","id":"m2","limit":40}"#,
-            br#"{"cmd":"list-workspaces","id":"m3","limit":40,"after":40}"#,
-            br#"{"cmd":"list-workspaces","id":"m4","known":{},"limit":40,"after":0}"#,
-        ] {
-            assert_eq!(policy().evaluate(line), Verdict::Forward, "{}", String::from_utf8_lossy(line));
-        }
     }
 
     /// The exact lines the iOS Feed sends for terminal agents (CmuxMobileLive
@@ -1361,7 +1380,20 @@ mod tests {
         let current = json!({"machine": "current", "session": "current"});
         for line in [
             resource("notification.clear", current.clone(), Some("cmux-next-ios-notification-clear-1")),
-            resource("sidebar_layout.get", current, None),
+            resource("sidebar_layout.get", current.clone(), None),
+            resource("sidebar.get", current, None),
+            resource(
+                "sidebar.pin",
+                json!({"machine": "current", "session": "current",
+                       "items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"]}),
+                Some("cmux-next-ios-pin-1"),
+            ),
+            resource(
+                "sidebar.unpin",
+                json!({"machine": "current", "session": "current",
+                       "items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"]}),
+                Some("cmux-next-ios-unpin-1"),
+            ),
             resource(
                 "sidebar_layout.update",
                 json!({"machine": "current", "session": "current", "op": {"kind": "item.remove", "id": "itm_abcdefgh234567ab"}}),
@@ -1375,6 +1407,48 @@ mod tests {
                 serde_json::from_slice::<Value>(&sent).unwrap(),
                 serde_json::from_slice::<Value>(&line).unwrap()
             );
+        }
+    }
+
+    /// New Agent Chat in a workspace asks the daemon where the chat starts, as the Mac does: the
+    /// workspace alone, a read with no idempotency key. Never a `cwd` seed (a probe of which
+    /// folders exist on the Mac), another workspace form, or any other field.
+    #[test]
+    fn a_phone_reads_where_a_workspaces_new_chat_starts_and_names_no_folder() {
+        let line = resource(
+            "workspace.agent_start.get",
+            json!({"machine": "current", "session": "current", "workspace": "ws_b2c3483ae996a3f7f8f21c42d17f407e"}),
+            None,
+        );
+        let Verdict::Rewrite(sent) = policy().evaluate(&line) else {
+            panic!("not forwarded {}", String::from_utf8_lossy(&line));
+        };
+        assert_eq!(
+            serde_json::from_slice::<Value>(&sent).unwrap(),
+            serde_json::from_slice::<Value>(&line).unwrap()
+        );
+        assert_eq!(ownership(&line), None, "a read of the daemon's own answer needs no ownership check");
+        let with = |extra: Value| {
+            let mut params = json!({"machine": "current", "session": "current", "workspace": "ws_1"});
+            params.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            params
+        };
+        let keyed = resource(
+            "workspace.agent_start.get",
+            json!({"machine": "current", "session": "current", "workspace": "ws_1"}),
+            Some("k"),
+        );
+        assert_eq!(refused(&keyed)["ok"], false, "a read takes no idempotency key");
+        for params in [
+            with(json!({"cwd": "/Users/me/.ssh"})),
+            with(json!({"workspace": "current"})),
+            with(json!({"workspace": "ws_a b"})),
+            with(json!({"workspace": 7})),
+            json!({"machine": "current", "session": "current"}),
+            with(json!({"machine": "other"})),
+        ] {
+            let answer = refused(&resource("workspace.agent_start.get", params.clone(), None));
+            assert_eq!(answer["ok"], false, "{params}");
         }
     }
 
@@ -1397,6 +1471,28 @@ mod tests {
             ),
             // A mutation without its idempotency key.
             resource("notification.clear", current.clone(), None),
+            // Document moves: only one workspace item, with its key; never another op.
+            resource(
+                "sidebar.pin",
+                json!({"items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"]}),
+                None,
+            ),
+            resource("sidebar.pin", json!({"items": ["sec_pinned"]}), Some("k")),
+            resource("sidebar.unpin", json!({"items": ["itm_home"]}), Some("k")),
+            resource("sidebar.unpin", json!({"items": []}), Some("k")),
+            resource(
+                "sidebar.unpin",
+                json!({"items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e",
+                                 "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_0f8576ed65ae551cbf3e28d87418b20b"]}),
+                Some("k"),
+            ),
+            resource(
+                "sidebar.pin",
+                json!({"items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"],
+                       "to": {"section": "sec_pinned"}}),
+                Some("k"),
+            ),
+            resource("sidebar.move", json!({"items": ["itm_home"]}), Some("k")),
             // Layout edits other than unpinning a minted item.
             resource("sidebar_layout.update", json!({"op": {"kind": "layout.reset"}}), Some("k")),
             resource(
@@ -1454,6 +1550,27 @@ mod tests {
         assert!(!owns_personal_workspace(&tree, "reg", "k9"), "a key the Mac does not list");
         assert!(!owns_personal_workspace(&tree, "other", "k1"), "another session's row");
         assert!(not_owned(personal, &what).contains("forbidden"));
+
+        // A document pin names its workspace: the Mac must list it in this session.
+        let item = "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e";
+        let pin = resource("sidebar.pin", json!({"items": [item]}), Some("k"));
+        assert_eq!(
+            ownership(&pin),
+            Some(Ownership::DocumentWorkspaceItem {
+                session: "5a73805b-4338-4e9d-a123-15c110317cfc".into(),
+                workspace: "ws_b2c3483ae996a3f7f8f21c42d17f407e".into(),
+            })
+        );
+        assert!(document_workspace_item(item));
+        for bad in [
+            "itm_w_5A73805B-4338-4e9d-a123-15c110317cfc_ws_b2c3",
+            "itm_w_short_ws_b2c3",
+            "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_",
+            "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_zz",
+            "itm_abcdefgh234567ab",
+        ] {
+            assert!(!document_workspace_item(bad), "{bad}");
+        }
 
         let unpin = resource(
             "sidebar_layout.update",
@@ -1722,11 +1839,14 @@ mod tests {
         let swift_commands: HashSet<&str> = swift[start..end].split('"').skip(1).step_by(2).collect();
         // `notification-reply` is answered by hostd itself, never by the daemon, so
         // the Mac's own phone lane (an allowlist of daemon commands) leaves it out.
-        // `bind-conversation-tab-session` (#47551) is listed on both sides: hostd passes
-        // it only with `unbound_bind_refusal`'s checks, and the Swift lane (no splice since
-        // #44873) lists it beside `new-conversation-tab` only to refuse it (#53827).
-        let rust_commands: HashSet<&str> =
-            ALLOWED_COMMANDS.iter().copied().filter(|command| *command != "notification-reply").collect();
+        // `agent-session-start` starts a tab of this Mac's app named by hostd's agent tab
+        // host (`app_tab_start_verdict`); the Swift lane has no such host (it refuses
+        // `new-conversation-tab` for the same reason), so it leaves it out too.
+        let rust_commands: HashSet<&str> = ALLOWED_COMMANDS
+            .iter()
+            .copied()
+            .filter(|command| !["notification-reply", "agent-session-start"].contains(command))
+            .collect();
         assert_eq!(swift_commands, rust_commands);
         let start = swift
             .find("allowedResourceOperations: [String: Set<String>] = [")

@@ -30,6 +30,8 @@ import unittest
 from pathlib import Path
 
 import yaml
+import sys as _nwt_sys; _nwt_sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E702
+from nightly_workflow_text import nightly_text  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -40,7 +42,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
-JOBS = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+JOBS = yaml.safe_load(nightly_text())["jobs"]
 WARM_STEP = "Checkout build ref (warm nightly-next builder)"
 RECORD = "glaeda-mirror-borrow.json"
 

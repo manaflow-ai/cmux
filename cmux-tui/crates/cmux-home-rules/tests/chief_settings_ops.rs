@@ -19,7 +19,7 @@ fn harness_ids_read_as_their_engine_and_route() {
         ("claude-sr2-pipe", format!("{claude} (SR2 Pipe)")),
         ("claude-cr", format!("{claude} (CodeRouter)")),
         ("claude-sr", format!("{claude} (Subrouter)")),
-        ("gemini", "Gemini CLI".into()),
+        ("gemini", "Antigravity".into()),
         ("pi", "Pi".into()),
         ("opencode", "OpenCode".into()),
         ("muse", "Muse Code".into()),
@@ -27,13 +27,34 @@ fn harness_ids_read_as_their_engine_and_route() {
     ] {
         assert_eq!(op("harnessName", json!({ "id": id })), json!(name), "{id}");
     }
-    assert_eq!(op("backendBadge", json!({ "harness": "gemini" })), json!("Gemini CLI"));
+    assert_eq!(op("backendBadge", json!({ "harness": "gemini" })), json!("Antigravity"));
     assert_eq!(
         op("backendBadge", json!({ "harness": "claude-cr" })),
         Value::Null,
         "a Claude route is the default"
     );
     assert!(op("backends", json!({})).as_array().is_some_and(|list| !list.is_empty()));
+}
+
+#[test]
+fn the_picker_never_offers_the_coderouter_route() {
+    // Leo: "For cmux next, just rip it out for now then": a configured CodeRouter route no
+    // longer adds `claude-cr`; a harness file the user listed still shows.
+    let values = |request: Value| -> Vec<String> {
+        op("harnessItems", request)
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["value"].as_str().expect("a value").to_owned())
+            .collect()
+    };
+    let plain = values(json!({}));
+    assert_eq!(values(json!({ "routeConfigured": true })), plain);
+    assert!(!plain.iter().any(|id| id == "claude-cr"));
+    assert!(
+        values(json!({ "routeConfigured": true, "listed": ["claude-cr"] }))
+            .contains(&"claude-cr".to_owned())
+    );
 }
 
 #[test]

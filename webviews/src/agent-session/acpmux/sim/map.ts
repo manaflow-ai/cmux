@@ -49,8 +49,11 @@ const still = (steps: StepTrace[], what: string): string[] => {
     .filter((step) => settled(rowsOf(step)).join(" ") !== first)
     .map((step) => `${what}: rows changed at "${step.label}"`);
 };
-/** Each row that landed above a row already drawn while its turn ran (the live line stays last, so
- *  landing over them is no landing). A reader's own step (opening a fold) is theirs. */
+/** Each row that landed above a row already drawn while its turn ran (the live line stays last, so landing over it
+ *  is no landing; so does the running turn's next-step card while it is the tail, with only the live line under it:
+ *  turns.ts `shapeLiveTurn` draws it over the live line the moment the wrap-up returns, and the reply streams in over
+ *  it, as run.ts's shift anchor and test/browser/chatChurnWatch.ts `TAIL_CARD` read it). A reader's own step (opening
+ *  a fold) is theirs. */
 const landings = (run: SimResult): { label: string; id: string; kind: string; above: string }[] => {
   const out: { label: string; id: string; kind: string; above: string }[] = [];
   let before: StepTrace | undefined;
@@ -59,9 +62,15 @@ const landings = (run: SimResult): { label: string; id: string; kind: string; ab
     before = step;
     if (!was?.rows || !step.rows || !was.working || !step.working || was.turn !== step.turn) continue;
     if (step.label.startsWith("reader ")) continue;
-    const pinned = (row: RowProbe) => row.live;
-    const old = new Set(was.rows.filter((row) => !pinned(row)).map((row) => row.id));
-    const now = step.rows.filter((row) => !pinned(row));
+    const tail = (row: RowProbe) => row.live;
+    const pinnedIn = (rows: RowProbe[]) => {
+      const card = (row: RowProbe, at: number) => row.id.startsWith("nextStep-") && rows.slice(at + 1).every(tail);
+      return (row: RowProbe, at: number) => tail(row) || card(row, at);
+    };
+    const pinnedWas = pinnedIn(was.rows);
+    const pinnedNow = pinnedIn(step.rows);
+    const old = new Set(was.rows.filter((row, at) => !pinnedWas(row, at)).map((row) => row.id));
+    const now = step.rows.filter((row, at) => !pinnedNow(row, at));
     const lastOld = now.reduce((found, row, at) => (old.has(row.id) ? at : found), -1);
     now.forEach((row, at) => {
       if (!old.has(row.id) && at < lastOld)
@@ -147,9 +156,8 @@ export const EVERYWHERE: {
       "While a turn runs, a new row lands under the rows already drawn (over the live line, which stays last): never between or above them, which pushes drawn rows down. The turn's header line has its own entry (header-arrives-late).",
     check: (run) => landed(landings(run).filter((each) => !isHeader(each.kind))),
     known: {
-      "received-sent-as-activity": "received-drawn-late",
       "steer-mid-turn": "cut-reply-footer-late",
-      "permission-wait": "denial-receipt-order",
+      "late-steer": "cut-reply-footer-late",
     },
   },
   {
@@ -305,7 +313,6 @@ export const MAP: MapEntry[] = [
       const rows = last(run);
       return want(!rows.some((row) => row.turn === 1 && row.running), "a command of the ended turn reads as running");
     },
-    open: "The pane keeps the call as running: nothing settles a call left open at its turn's end. Not seen in 13 recorded lane chats (1,500 calls); a harness crash would do it.",
   },
   {
     id: "compaction-at-turn-end",
@@ -369,6 +376,35 @@ export const MAP: MapEntry[] = [
 
   // ---- What comes in while a turn runs. ----
   {
+    id: "command-leaves-line-under-note",
+    when: "A command runs on the live line; an earlier task's end is noted under its run; Claude Code then moves the command to the background, and the turn wraps up with a reply streaming over the card.",
+    wrong:
+      'The command went back into its run above the note, and the run grew a line: every row above the note moved 22 px (coord-tool-burst, +48 s). Leo, 2026-11-22: "the content within neeeds to be fucking settling fucking night instantly without extraneous movement".',
+    expected:
+      "The command the live line named lands in a run under the note, never above it: from the note on, no row above it gains a call, and the reply streams in over the wrap-up card with nothing above it moving.",
+    scenario: "stream-under-card",
+    check: (run) => {
+      const from = run.traces.findIndex((step) => rowsOf(step).some((row) => row.kind === "backgroundTask"));
+      if (from < 0) return ["the scenario no longer notes a task's end"];
+      // The rows over the note and the calls each holds; undefined once the note is folded away (the turn ended).
+      const above = (step: StepTrace) => {
+        const rows = rowsOf(step);
+        const note = rows.findIndex((row) => row.kind === "backgroundTask");
+        return note < 0
+          ? undefined
+          : rows
+              .slice(0, note)
+              .map((row) => `${row.id}:${row.calls ?? 0}`)
+              .join(" ");
+      };
+      const first = above(run.traces[from]!);
+      return run.traces
+        .slice(from)
+        .filter((step) => step.working && above(step) !== undefined && above(step) !== first)
+        .map((step) => `rows above the note changed at "${step.label}": ${above(step)}`);
+    },
+  },
+  {
     id: "retrying",
     when: "The model cannot be reached mid-turn; acpmux retries, then hears it again.",
     wrong:
@@ -376,6 +412,25 @@ export const MAP: MapEntry[] = [
     expected: "While it retries, only the live line changes: no row comes, goes or folds.",
     scenario: "retrying-turn",
     check: (run) => still(between(run, "turn_retrying 1", "tool start"), "retrying"),
+  },
+  {
+    id: "overload-storm",
+    when: "A long chat, then model overload storms (8 retries before the first reply, 5 mid-reply, 3 on a queued prompt); the person types through them.",
+    wrong: 'The person could not talk to the chat under overload (Leo, 2026-11-28: "cant talk to gui chats").',
+    expected:
+      "Through the first storm no row comes, goes or folds; the steer and the queued prompt stay drawn; the last turn ends.",
+    scenario: "overload-storm",
+    check: (run) => {
+      const last = rowsOf(run.traces.at(-1));
+      const said = (words: string) =>
+        last.some((row) => row.kind === "user" && row.text?.toLowerCase().startsWith(words));
+      return [
+        ...still(between(run, "turn_retrying 1", "steer"), "overload storm"),
+        ...want(said("keep it to three lines"), "the steer typed in the storm is gone"),
+        ...want(said("then post it"), "the prompt queued in the storm is gone"),
+        ...want(run.traces.at(-1)?.turnEnded === true, "the last turn never ended"),
+      ];
+    },
   },
   {
     id: "steer",
@@ -609,7 +664,6 @@ export const MAP: MapEntry[] = [
     expected: "A denied command's line and its receipt are drawn in the order they stay in.",
     scenario: "permission-wait",
     check: (run) => landed(landings(run).filter((each) => !isHeader(each.kind))),
-    open: "A command's line is drawn when it ends (a running one is the live line's), and the receipt is drawn at the answer, before the denied call ends.",
   },
 
   // ---- Not played yet. `bun scripts/chat-sim.ts --drift DIR` lists the record kinds no scenario or fixture plays. ----
@@ -688,5 +742,69 @@ export const MAP: MapEntry[] = [
     expected:
       "A row of a running turn never draws 12px shorter than the step before with its fold unchanged (b-mid-turn-shrink).",
     open: "Heights are drawn only in Chrome: the browser lane (test/chat-sim-browser.test.ts) plays every scenario here, on CI. The model run plays each scenario at a narrow width too.",
+  },
+  // ---- Leo's 11-24 and 11-25 reports (#55784, #56293): each is played, and every chat's checks run on it. ----
+  {
+    id: "notice-no-tool-turn",
+    when: "A background task the last turn started ends minutes later; its notice opens a turn that thinks and answers, no tools.",
+    wrong:
+      'Leo, 2026-11-25: "this is extremely strange". The answer was folded inside "Worked for 2m 28s", timed from before the turn\'s own start.',
+    expected: "The answer stands under the notice's line, outside any fold, and the turn's time starts at the notice.",
+    scenario: "notice-no-tool-turn",
+  },
+  {
+    id: "late-steer",
+    when: "The person steers while the agent streams its final answer, and the turn ends right after.",
+    wrong:
+      'Leo, 2026-11-25: "i steer RIGHT before you finish a turn but your completed sent message goes above mine ... worked for above my message and then yours and then boom that\'s it".',
+    expected:
+      "Ended, the turn reads: the prompt, Worked for, the steer, the answer, the footer (chat-sim.test.ts late-steer).",
+    scenario: "late-steer",
+  },
+  {
+    id: "late-steer-mid-tool",
+    when: "The person steers while the agent's last call runs; the call ends, the agent answers, the turn ends.",
+    wrong: "The answer drew over the steer it was written after.",
+    expected: "The steer stands over the answer written after it.",
+    scenario: "late-steer-mid-tool",
+  },
+  {
+    id: "late-steer-compaction",
+    when: "The person steers while the agent compacts its context at the end of its work; the agent answers.",
+    wrong: "The answer drew over the steer, or the compaction's line moved under it.",
+    expected: "The compaction, then the steer, then the answer, each where it first drew.",
+    scenario: "late-steer-compaction",
+  },
+  {
+    id: "think-then-answer",
+    when: "A thought streams in deltas, then the reply streams under it.",
+    wrong: 'Leo, 2026-11-24: "the extra spacing after thinking added more layout shifts".',
+    expected: "Nothing drawn over the reply moves when the thought ends or the reply starts.",
+    scenario: "think-then-answer",
+  },
+  {
+    id: "compact-from-idle",
+    when: "/compact is sent to an idle chat whose agent host hibernated.",
+    wrong:
+      'Leo, 2026-11-25: "the compaction starting from idle should not go from thinking to idle potentially. just the compacting conversation to start with so it skips the unnecesssary animation".',
+    expected: "The turn's first line is the compaction's; no thinking line draws and goes before it.",
+    scenario: "compact-from-idle",
+  },
+  {
+    id: "compact-steer",
+    when: "/compact from idle, and the person steers while it compacts.",
+    wrong:
+      'Leo, 2026-11-25: "the worked for collapsing the compaction and then the next worked for + thinking is weird. layout shifts and awkward looking animations".',
+    expected:
+      "The steer stands the 24 gap under the /compact prompt, and nothing drawn above it moves when the work starts.",
+    scenario: "compact-steer",
+  },
+  {
+    id: "turn-after-reply-gap",
+    when: "A reply ends its turn; three agent messages then start a turn of their own.",
+    wrong:
+      'Leo, 2026-11-25, on about 120 px of nothing under a finished reply\'s actions: "and then this unnecesssary space".',
+    expected: "The next turn's first row stands the 24 gap under the reply's footer, no more.",
+    scenario: "turn-after-reply-gap",
   },
 ];

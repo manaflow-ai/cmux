@@ -44,6 +44,9 @@ impl Peer {
                     // A plain ssh machine that is also a paired install gets the cmux link as
                     // its backup path (`peer_overlay.rs`).
                     me.learn_overlay(&v);
+                    // Where both ends run the WireGuard transport, a route beside ssh
+                    // (`peer_wg_learn.rs`).
+                    me.learn_wireguard(&v);
                     Some(trim(v))
                 }
                 // It answered with an error while still connected: a build
@@ -93,6 +96,9 @@ pub(crate) fn trim(v: Value) -> Value {
         "network",
         // AutoCloud enrollment: the placer's enrolled tier (`autocloud_enroll.rs`).
         "autoCloud",
+        // Broken harness sign-ins (`placement::sign_in`) and a missing Claude sign-in for a start
+        // from another machine (`placement::claude_signin_refusal`): placement skips the host.
+        "signIn",
     ] {
         if let Some(x) = v.get(key).filter(|x| !x.is_null()) {
             out.insert(key.to_owned(), x.clone());
@@ -105,26 +111,99 @@ pub(crate) fn trim(v: Value) -> Value {
     Value::Object(out)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The most bytes a pushed reading takes as JSON (the hub drops one over 2 KiB, cmux-platform
+/// `MAX_HOST_HEALTH_BYTES`).
+pub(crate) const WIRE_BYTES: usize = 2048;
 
-    #[test]
-    fn health_is_asked_once_a_minute_whatever_the_ping() {
-        let start = tokio::time::Instant::now();
-        // The first ready tick asks.
-        assert!(health_due(None, start));
-        // A 2 s ping ticks 29 more times before the next ask, not 2.
-        let mut asks = 1;
-        let mut last = start;
-        for tick in 1..=150u32 {
-            let now = start + Duration::from_secs(2) * tick;
-            if health_due(Some(last), now) {
-                asks += 1;
-                last = now;
-            }
+/// `v`, a `host_health` reading, cut to what the hub's heartbeat takes (cmux-platform
+/// `MeshHostHealth`): numbers and short names only, each field bounded, so a placer reading the
+/// address book weighs this machine with no ask. Never more than [`WIRE_BYTES`].
+pub(crate) fn wire(v: &Value) -> Value {
+    let num = |p: &str| v.pointer(p).filter(|x| x.as_u64().is_some()).cloned();
+    let mut out = serde_json::Map::new();
+    let mut group = |key: &str, fields: &[(&str, &str)]| {
+        let obj: serde_json::Map<String, Value> =
+            fields.iter().filter_map(|(name, p)| Some(((*name).to_owned(), num(p)?))).collect();
+        if !obj.is_empty() {
+            out.insert(key.to_owned(), Value::Object(obj));
         }
-        // 300 s of 2 s pings: one ask a minute (at 0, 60, 120, 180, 240, 300 s).
-        assert_eq!(asks, 6);
+    };
+    group("ram", &[("freeBytes", "/ram/freeBytes"), ("totalBytes", "/ram/totalBytes")]);
+    group("swap", &[("usedBytes", "/swap/usedBytes"), ("totalBytes", "/swap/totalBytes")]);
+    group("disk", &[("freeBytes", "/disk/freeBytes")]);
+    if let Some(load) = v.get("load").and_then(Value::as_array) {
+        let load: Vec<Value> = load
+            .iter()
+            .filter(|x| x.as_f64().is_some_and(|n| n.is_finite() && (0.0..=1e6).contains(&n)))
+            .take(3)
+            .cloned()
+            .collect();
+        if !load.is_empty() {
+            out.insert("load".into(), Value::Array(load));
+        }
     }
+    for key in ["cpus", "liveSessions"] {
+        if let Some(n) = v.get(key).filter(|x| x.as_u64().is_some_and(|n| n <= 1_000_000)) {
+            out.insert(key.into(), n.clone());
+        }
+    }
+    let mut pressure = serde_json::Map::new();
+    if let Some(ok) = v.pointer("/pressure/ok").filter(|x| x.is_boolean()) {
+        pressure.insert("ok".into(), ok.clone());
+    }
+    if let Some(over) = v.pointer("/pressure/over").and_then(Value::as_array) {
+        let over: Vec<Value> = over
+            .iter()
+            .filter(|x| {
+                x.as_str().is_some_and(|s| {
+                    (1..=32).contains(&s.len())
+                        && s.bytes().all(|b| {
+                            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
+                        })
+                })
+            })
+            .take(8)
+            .cloned()
+            .collect();
+        pressure.insert("over".into(), Value::Array(over));
+    }
+    if let Some(cores) =
+        v.pointer("/pressure/cores").filter(|x| x.as_u64().is_some_and(|n| n <= 1_000_000))
+    {
+        pressure.insert("cores".into(), cores.clone());
+    }
+    if !pressure.is_empty() {
+        out.insert("pressure".into(), Value::Object(pressure));
+    }
+    // The build id is "<short sha> <date>" (`build_info::build`), and the hub's `MeshHostHealth.build`
+    // takes no space, so the space travels as `+`. Until 2026-11-30 the space failed the check
+    // below and no heartbeat carried a build: fleet_uname (goal fleet-core-skew) fell back to census
+    // rows 40-70 min old and to the builds old sessions started on, and read a median of 53 commits
+    // behind while every lane host ran the channel's build within a minute of it moving.
+    if let Some(build) = v.get("build").and_then(Value::as_str).map(wire_build).filter(|b| {
+        (1..=64).contains(&b.len())
+            && b.bytes().all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
+    }) {
+        out.insert("build".into(), json!(build));
+    }
+    // A Claude start from another machine cannot sign in here (`peer_status.rs`). Every lane
+    // host reaches a placer through the hub's book, which held only the fields above, so the
+    // pick's skip (`placement::claude_signin_refusal`) never saw it and sent fleet-arm helpers
+    // to hosts whose every turn failed `joined.remote_origin_no_sign_in` (2026-11-29 13:15Z,
+    // two lane hosts). Only the one fixed shape, said only when so.
+    if v.pointer("/signIn/claude/remote") == Some(&Value::Bool(false)) {
+        out.insert("signIn".into(), json!({"claude": {"remote": false}}));
+    }
+    let out = Value::Object(out);
+    if out.to_string().len() > WIRE_BYTES { Value::Object(Default::default()) } else { out }
 }
+
+/// A build id as the hub's `MeshHostHealth.build` takes it: each run of whitespace becomes one `+`
+/// ("60580c43d 2026-11-30" -> "60580c43d+2026-11-30").
+pub(crate) fn wire_build(build: &str) -> String {
+    build.split_whitespace().collect::<Vec<_>>().join("+")
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_health_tests.rs"]
+mod tests;

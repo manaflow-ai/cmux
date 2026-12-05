@@ -1,6 +1,7 @@
 //! Client detach, relay sub-views, agent reports and browser pointer/capability wire shapes.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]
 fn self_detach_responds_before_closing_and_releases_the_size_lease() {
@@ -8,11 +9,11 @@ fn self_detach_responds_before_closing_and_releases_the_size_lease() {
     let surface = mux.new_workspace(None, Some((120, 40))).unwrap();
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let events = mux.subscribe();
     let attached_stream = writer.start_stream(&json!({"event": "attach-overflow"})).unwrap();
-    mux.control_clients.attach_surface(client, surface.id, attached_stream.clone()).unwrap();
-    mux.control_clients.commit_surface(client, surface.id, attached_stream.id, None).unwrap();
+    mux.control_clients().attach_surface(client, surface.id, attached_stream.clone()).unwrap();
+    mux.control_clients().commit_surface(client, surface.id, attached_stream.id, None).unwrap();
     let subscription_stream =
         writer.start_stream(&json!({"event": "subscription-overflow"})).unwrap();
     writer.send_stream(&json!({"event": "stale-subscription"}), &subscription_stream).unwrap();
@@ -48,8 +49,8 @@ fn peer_detach_is_id_stable_and_does_not_disconnect_the_initiator() {
     let mux = test_mux();
     let initiator_writer = test_writer();
     let target_writer = test_writer();
-    let initiator = mux.control_clients.register(ClientTransport::Unix, initiator_writer.clone());
-    let target = mux.control_clients.register(ClientTransport::Unix, target_writer);
+    let initiator = mux.control_clients().register(ClientTransport::Unix, initiator_writer.clone());
+    let target = mux.control_clients().register(ClientTransport::Unix, target_writer);
 
     handle_command(
         &mux,
@@ -86,7 +87,7 @@ fn owner_disconnect_elects_the_next_terminal_owner() {
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let join = |cols, rows| {
         let writer = test_writer();
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         attach_test_view(&mux, client, surface.id, &writer);
         handle_command(
             &mux,
@@ -114,7 +115,7 @@ fn relay_sub_views_join_shared_sizing_with_their_own_identity() {
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     mux.pin_latest_size_policy_for_test(surface.id);
     let (writer, outbound) = captured_writer();
-    let relay = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let relay = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         relay,
@@ -235,7 +236,7 @@ fn detach_client_reports_the_kick_reason_and_actor() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let kicker_writer = test_writer();
-    let kicker = mux.control_clients.register(ClientTransport::Unix, kicker_writer.clone());
+    let kicker = mux.control_clients().register(ClientTransport::Unix, kicker_writer.clone());
     handle_command(
         &mux,
         kicker,
@@ -248,7 +249,7 @@ fn detach_client_reports_the_kick_reason_and_actor() {
     .unwrap();
 
     let (target_writer, target_outbound) = captured_writer();
-    let target = mux.control_clients.register(ClientTransport::Unix, target_writer.clone());
+    let target = mux.control_clients().register(ClientTransport::Unix, target_writer.clone());
     attach_test_view(&mux, target, surface.id, &target_writer);
     handle_command(
         &mux,
@@ -268,11 +269,11 @@ fn detach_client_reports_the_kick_reason_and_actor() {
             "by": {"user_id": "u_maya", "display_name": "Maya", "device_name": "Mac Studio"},
         })
     );
-    assert!(!mux.control_clients.contains(target));
+    assert!(!mux.control_clients().contains(target));
 
     // Kicking a relay sub-view detaches only that view.
     let (relay_writer, relay_outbound) = captured_writer();
-    let relay = mux.control_clients.register(ClientTransport::Unix, relay_writer.clone());
+    let relay = mux.control_clients().register(ClientTransport::Unix, relay_writer.clone());
     attach_test_view(&mux, relay, surface.id, &relay_writer);
     handle_command(
         &mux,
@@ -306,7 +307,7 @@ fn detach_client_reports_the_kick_reason_and_actor() {
             "by": {"display_name": "Kai"}, "view": "mobile:p1",
         })
     );
-    assert!(mux.control_clients.contains(relay));
+    assert!(mux.control_clients().contains(relay));
     let state = mux.terminal_size_state(surface.id).unwrap();
     assert_eq!(
         state.participants.iter().map(|row| row.participant.id.clone()).collect::<Vec<_>>(),
@@ -322,6 +323,30 @@ fn detach_client_reports_the_kick_reason_and_actor() {
     assert!(error.to_string().contains("unknown participant"));
 }
 
+#[test]
+fn detach_client_kicks_an_unattached_client_with_a_connection_notice() {
+    let mux = test_mux();
+    let kicker_writer = test_writer();
+    let kicker = mux.control_clients().register(ClientTransport::Unix, kicker_writer.clone());
+    let (target_writer, target_outbound) = captured_writer();
+    let target = mux.control_clients().register(ClientTransport::Unix, target_writer);
+
+    handle_command(
+        &mux,
+        kicker,
+        json_command(json!({"cmd": "detach-client", "client": format!("c{target}")})),
+        &kicker_writer,
+    )
+    .unwrap();
+
+    assert!(!mux.control_clients().contains(target));
+    assert_eq!(
+        drain_json(&target_outbound),
+        vec![json!({"event": "client-disconnected-by"})],
+        "a kick before attachment still needs a terminal connection marker"
+    );
+}
+
 /// docs/shared-terminal-sizing.md: disconnecting a relay Mac's own view
 /// (for example from the phone it relays) detaches that view only. The
 /// connection, its byte stream and the phones it relays stay; Reattach
@@ -332,7 +357,7 @@ fn detaching_a_relay_macs_own_view_keeps_its_connection_and_phones() {
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     mux.pin_latest_size_policy_for_test(surface.id);
     let (writer, outbound) = captured_writer();
-    let relay = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let relay = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         relay,
@@ -377,7 +402,7 @@ fn detaching_a_relay_macs_own_view_keeps_its_connection_and_phones() {
         .to_string(),
         &writer,
     ));
-    assert!(mux.control_clients.contains(relay), "the relay connection stays");
+    assert!(mux.control_clients().contains(relay), "the relay connection stays");
     let events = drain_json(&outbound);
     let detached = events.iter().find(|event| event["event"] == "detached").unwrap();
     assert_eq!(
@@ -432,9 +457,9 @@ fn detach_client_kicks_a_client_without_view_detach() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let kicker_writer = test_writer();
-    let kicker = mux.control_clients.register(ClientTransport::Unix, kicker_writer.clone());
+    let kicker = mux.control_clients().register(ClientTransport::Unix, kicker_writer.clone());
     let target_writer = test_writer();
-    let target = mux.control_clients.register(ClientTransport::Unix, target_writer.clone());
+    let target = mux.control_clients().register(ClientTransport::Unix, target_writer.clone());
     attach_test_view(&mux, target, surface.id, &target_writer);
     handle_command(
         &mux,
@@ -445,7 +470,7 @@ fn detach_client_kicks_a_client_without_view_detach() {
         &kicker_writer,
     )
     .unwrap();
-    assert!(!mux.control_clients.contains(target));
+    assert!(!mux.control_clients().contains(target));
 }
 
 #[test]
@@ -454,7 +479,7 @@ fn relay_forwarded_input_counts_as_the_phone_sub_view_activity() {
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     mux.pin_latest_size_policy_for_test(surface.id);
     let writer = test_writer();
-    let relay = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let relay = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let activity = |view: Option<&str>| {
         let mut request = json!({"cmd": "note-size-activity", "surface": surface.id});
         if let Some(view) = view {
@@ -513,7 +538,7 @@ fn shared_sizing_is_advertised() {
 fn remote_client_cannot_detach_synthetic_local_client_zero() {
     let mux = test_mux();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     let error = handle_command(
         &mux,
@@ -587,7 +612,7 @@ fn identify_and_ping_return_build_metadata() {
     let identity = handle_command(
         &mux,
         mux.local_test_client(0),
-        Command::Identify { machine_metadata: false, revisions: false },
+        Command::Identify { machine_metadata: false, revisions: false, restore_progress: false },
         &test_writer(),
     )
     .unwrap();
@@ -601,7 +626,7 @@ fn identify_and_ping_return_build_metadata() {
     let revisions = handle_command(
         &mux,
         mux.local_test_client(0),
-        Command::Identify { machine_metadata: false, revisions: true },
+        Command::Identify { machine_metadata: false, revisions: true, restore_progress: false },
         &test_writer(),
     )
     .unwrap();
@@ -642,7 +667,7 @@ fn lifecycle_ready_identity_advertises_new_public_protocol() {
     let identity = handle_command(
         &mux,
         mux.local_test_client(0),
-        Command::Identify { machine_metadata: false, revisions: false },
+        Command::Identify { machine_metadata: false, revisions: false, restore_progress: false },
         &test_writer(),
     )
     .unwrap();
@@ -795,7 +820,7 @@ fn browser_frame_presentation_requires_a_numeric_guard_and_capability() {
 
     let mux = test_mux();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let error = handle_command(
         &mux,
         client,
@@ -825,7 +850,7 @@ fn parsed_legacy_browser_pointer_still_requires_frame_authority() {
         let request = serde_json::from_value::<Request>(request).expect("legacy schema must parse");
         let mux = test_mux();
         let writer = test_writer();
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         assert!(handle_message(
             &mux,
             client,
@@ -849,9 +874,9 @@ fn parsed_legacy_browser_pointer_still_requires_frame_authority() {
 fn guarded_browser_capability_and_pointer_owner_are_connection_stable() {
     let mux = test_mux();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
-    assert!(!mux.control_clients.supports_capability(client, GUARDED_BROWSER_POINTER_CAPABILITY));
+    assert!(!mux.control_clients().supports_capability(client, GUARDED_BROWSER_POINTER_CAPABILITY));
     assert!(handle_message(
         &mux,
         client,
@@ -864,9 +889,9 @@ fn guarded_browser_capability_and_pointer_owner_are_connection_stable() {
         .to_string(),
         &writer,
     ));
-    assert!(mux.control_clients.supports_capability(client, GUARDED_BROWSER_POINTER_CAPABILITY));
+    assert!(mux.control_clients().supports_capability(client, GUARDED_BROWSER_POINTER_CAPABILITY));
     assert_eq!(
-        mux.control_clients.browser_pointer_owner(client).unwrap(),
+        mux.control_clients().browser_pointer_owner(client).unwrap(),
         BrowserPointerOwner::Client(client)
     );
     assert!(handle_message(
@@ -881,18 +906,18 @@ fn guarded_browser_capability_and_pointer_owner_are_connection_stable() {
         &writer,
     ));
     assert!(
-        mux.control_clients.supports_capability(client, GUARDED_BROWSER_POINTER_CAPABILITY),
+        mux.control_clients().supports_capability(client, GUARDED_BROWSER_POINTER_CAPABILITY),
         "connection-scoped pointer capability must not be withdrawn after admission"
     );
     assert_eq!(
-        mux.control_clients.browser_pointer_owner(client).unwrap(),
+        mux.control_clients().browser_pointer_owner(client).unwrap(),
         BrowserPointerOwner::Client(client),
         "metadata replacement must not change an already claimed pointer owner"
     );
 
-    let legacy = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let legacy = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     assert_eq!(
-        mux.control_clients.browser_pointer_owner(legacy).unwrap(),
+        mux.control_clients().browser_pointer_owner(legacy).unwrap(),
         BrowserPointerOwner::Legacy
     );
     assert!(handle_message(
@@ -907,7 +932,7 @@ fn guarded_browser_capability_and_pointer_owner_are_connection_stable() {
         &writer,
     ));
     assert_eq!(
-        mux.control_clients.browser_pointer_owner(legacy).unwrap(),
+        mux.control_clients().browser_pointer_owner(legacy).unwrap(),
         BrowserPointerOwner::Legacy,
         "a connection cannot change pointer identity after its first pointer command"
     );
@@ -918,7 +943,7 @@ fn creation_attachment_identity_rejects_wrong_generation_and_terminal() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, None).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let terminal = surface.terminal_public_id().unwrap().to_string();
     for (generation, terminal, expected) in [
         ("old-generation".to_string(), terminal.clone(), "attachment_generation_mismatch"),
@@ -975,9 +1000,9 @@ fn guarded_browser_attach_rejects_a_late_capability_upgrade() {
     let mux = test_mux();
     let writer = test_writer();
     let surface = mux.new_browser_tab("about:blank".to_string(), None, Some((80, 24))).unwrap();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     assert_eq!(
-        mux.control_clients.browser_pointer_owner(client).unwrap(),
+        mux.control_clients().browser_pointer_owner(client).unwrap(),
         BrowserPointerOwner::Legacy
     );
     assert!(handle_message(

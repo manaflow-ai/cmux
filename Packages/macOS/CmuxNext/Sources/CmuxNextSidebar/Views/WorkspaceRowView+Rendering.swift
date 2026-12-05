@@ -15,10 +15,12 @@ extension WorkspaceRowView {
         return NSValue(point: NSPoint(x: title.frame.minX, y: title.frame.minY + (title.font.ascender * scale).rounded() / scale))
     }
     override var titleInk: NSColor? { title.textColor }
+    /// The editor runs to the trailing column's end, where a title with no trailing mark ends: while it is open the
+    /// row clears every trailing mark and control (`clearTrailingForRename`), so nothing draws under the typed name
+    /// (Lucas 2026-12-02: a working row's spinner drew over the end of the name).
+    override var titleEditMaxX: CGFloat { SidebarStyle.columns(rowWidth: layoutBounds.width, depth: treeDepth).trailingEdge }
     override func setTitleHidden(_ hidden: Bool) {
-        renaming = hidden
-        title.isHidden = hidden
-        needsLayout = true
+        (renaming, title.isHidden, needsLayout, needsDisplay) = (hidden, hidden, true, true)
         if hidden { title.stopMarquee() }
     }
 
@@ -57,6 +59,25 @@ extension WorkspaceRowView {
         marqueeOnLayout = true
     }
 
+    /// An inline rename owns the title line to the trailing column's end (`titleEditMaxX`): every trailing mark and
+    /// control clears while the editor is open, and the next layout after it ends shows them again by their own rules
+    /// (the drive button, which no other rule clears, here). Marks before the title (a leading status, an agent mark
+    /// beside the title) keep their place.
+    private func clearTrailingForRename(markReplacesStatus: Bool) {
+        fadeOpacity(driveIndicator, to: renaming ? 0 : 1, fades: false)
+        guard renaming else { return }
+        // The leading status mark (`statusPlacement` `leading`) stands in the icon's slot, before the title.
+        let leading = leadingStatusMark
+        let marks: [NSView?] = [activity, agentMarkVariant == .replacesStatus ? agentMark : nil, rowBadge, badge, keycap,
+                                pullRequests, rollUp, pinMark, mutedMark, audioSlot.made, presenceDots, tabCount, prBadge,
+                                timeLabel, agentPillView]
+        for mark in marks.compactMap(\.self) where mark !== leading { fadeOpacity(mark, to: 0, fades: false) }
+        // Controls clear as a hover end clears them, so VoiceOver and clicks drop them too.
+        for control in [treeFoldSlot.made, closeSlot.made, moreSlot.made, pinSlot.made].compactMap(\.self) {
+            setHoverPainted(control, false, fades: false)
+        }
+    }
+
     /// The end of `layout()`: the marquee a hover asked for starts on the title just laid out.
     private func startMarqueeAfterLayout() {
         guard marqueeOnLayout else { return }
@@ -92,14 +113,9 @@ extension WorkspaceRowView {
             agentMark.setTint(waits ? Palette.statusAttention : agentMarkFallbackColor.map(SidebarStyle.color) ?? Palette.textSecondary)
             // Fills, no borders but the focus ring below: drop target, selection, multi-selection or on screen, hover.
             let fill = isDropTarget || isSelected ? Palette.selectionFill : isSecondarySelected || isOnScreen ? Palette.secondarySelectionFill
-                : isHovered && !isPlaceholderRow && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : nil
+                : (renaming || (isHovered && !isPlaceholderRow && DesignSettings.shared.showsHoverFills)) ? Palette.hoverFill : nil
             let painted = colorFill() ?? fill // `workspaceColors.indicatorStyle` (#25653): fill or rail
-            // With subagent lines under it the fill takes the name's part only (`headFill`).
-            let headOnly = subagentsHeight > 0
-            paintFill(headOnly ? nil : painted)
-            headFill.isHidden = !headOnly || painted == nil
-            headFill.backgroundColor = headOnly ? painted?.cgColor : nil
-            subagentsView.tint()
+            paintFill(painted)
             // The one border: the focus ring of the group this row stands for, as its header draws it.
             layer?.borderColor = Palette.focusRing.cgColor
             layer?.borderWidth = isKeyboardFocused ? Metrics.dividerThickness * 1.5 : 0
@@ -117,8 +133,7 @@ extension WorkspaceRowView {
         layoutNeedsYouGlow()
         // The name lines and the trailing cluster center in the head; the
         // status block, when shown, fills the rest below it.
-        // The chat's subagent lines, when shown, hang under the status block.
-        let b = NSRect(x: full.minX, y: full.minY, width: full.width, height: full.height - statusHeight - subagentsHeight)
+        let b = NSRect(x: full.minX, y: full.minY, width: full.width, height: full.height - statusHeight)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // Entering a row should reveal its controls immediately. Keep the
@@ -197,7 +212,7 @@ extension WorkspaceRowView {
             trailing = columns.trailingEdge(before: prBadge.frame)
         }
         let hoverCloses = isClosable
-        let showClose = revealsHoverControls && !isShowingPlaceholder && hoverCloses
+        let showClose = revealsHoverControls && !isShowingPlaceholder && hoverCloses && !renaming
         let showMore = !isPlaceholderRow && onMore != nil && revealsHoverControls && !renaming
         // An end action owns the column. Tree controls and chips remain visible and clickable
         // to its left, even when an idle row has no status mark reserving that slot. A row with none
@@ -358,8 +373,8 @@ extension WorkspaceRowView {
                                        presenceDots, tabCount, prBadge, timeLabel],
                                fades: fades)
         if showsNeedsYouGlow { hideMarksForNeedsYouGlow() } else { marksHiddenForGlow = false } // the mark pass showed them
+        clearTrailingForRename(markReplacesStatus: markReplacesStatus)
         layoutStatus(x: textX, width: max(0, b.width - Metrics.space3 - textX), head: b.maxY, bottom: full.maxY)
-        layoutSubagents(textX: textX, head: b.maxY + statusHeight, full: full)
         if titleArrivalPending && !titleArrivalScheduled {
             titleArrivalScheduled = true
             CATransaction.setCompletionBlock { [weak self] in self?.startTitleArrival() }

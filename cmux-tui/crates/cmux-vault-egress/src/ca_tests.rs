@@ -26,3 +26,12 @@ fn debug_never_shows_the_key() {
     assert_eq!(format!("{a:?}"), "Authority(..)");
     assert!(!a.pem().contains("PRIVATE KEY"));
 }
+
+#[test]
+fn a_named_ca_keeps_only_its_own_name() {
+    let a = Authority::generate_named("edge (this host's VMs only)", 397).unwrap();
+    let kept =
+        Authority::from_kept_named("edge (this host's VMs only)", &a.key_pem(), a.pem()).unwrap();
+    assert_eq!(kept.pem(), a.pem());
+    assert_eq!(Authority::from_kept(&a.key_pem(), a.pem()).err(), Some(NotKept::NotOurs));
+}

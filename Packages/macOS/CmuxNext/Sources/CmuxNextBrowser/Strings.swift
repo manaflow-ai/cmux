@@ -147,6 +147,9 @@ nonisolated enum Strings {
     static var screenShareDontAllow: String {
         String(localized: "browser.permission.screenShare.dontAllow", defaultValue: "Don't Allow", bundle: .localizedModule)
     }
+    static func permissionClipboard(_ origin: String) -> String {
+        String(localized: "browser.permission.clipboard", defaultValue: "\(origin) wants to see text and images on your clipboard.", bundle: .localizedModule)
+    }
     static func permissionLocation(_ origin: String) -> String {
         String(localized: "browser.permission.location", defaultValue: "\(origin) wants to know your location.", bundle: .localizedModule)
     }
@@ -198,6 +201,23 @@ nonisolated enum Strings {
     // Errors and engines
     static var cefUnavailable: String {
         String(localized: "browser.engine.cefUnavailable", defaultValue: "The Chromium engine is not available in this build.", bundle: .localizedModule)
+    }
+    /// A Chromium tab that waits because Chromium failed to start in this process (`CEFUnavailableReason.startFailed`).
+    static var cefWaitsStartFailed: String {
+        String(localized: "browser.engine.unavailable.startFailed",
+               defaultValue: "This tab isn’t loaded because the browser couldn’t start. Quit and reopen cmux to load it.", bundle: .localizedModule)
+    }
+    /// A Chromium tab that waits because another copy of this build holds its profile (`CEFUnavailableReason.profileInUse`).
+    static var cefWaitsProfileInUse: String {
+        String(localized: "browser.engine.unavailable.profileInUse",
+               defaultValue: "Another copy of cmux is using this tab’s browser profile. Quit that copy, then quit and reopen this one.",
+               bundle: .localizedModule)
+    }
+    /// Why a Chromium tab can't open, and a new tab's notice when it opened in the other engine, while another copy holds
+    /// the browser profile (`CEFUnavailableReason.profileInUse`).
+    static var cefProfileInUse: String {
+        String(localized: "browser.engine.profileInUse",
+               defaultValue: "Another copy of cmux is using the browser profile. Quit that copy, then quit and reopen this one.", bundle: .localizedModule)
     }
     static var loadFailedTitle: String {
         String(localized: "browser.error.loadFailed", defaultValue: "Can’t open this page", bundle: .localizedModule)

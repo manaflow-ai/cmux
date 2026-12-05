@@ -529,6 +529,28 @@ export default pinKindsHead(
           { isWorking: true },
         ),
       },
+      // cmux#65887: many rows read "0s" for subagents that ran for minutes. A start no record said
+      // (a resumed Codex thread's replayed history, one first met mid-run) shows no time; one known
+      // ticks as always.
+      "unknown-start": {
+        experiments: CARD_HEAD,
+        note: "Subagents whose start no record said (replayed history, met mid-run) show no time, never 0s; the one whose start is known shows its time.",
+        play: openTray,
+        snapshot: chat(
+          [
+            user("Fan the review out", 30),
+            group(
+              [
+                agent("Review impact", 0, "running", { startedAt: GALLERY_NOW - 300, startUnknown: true }),
+                agent("Review tests", 0, "running", { startedAt: GALLERY_NOW - 600, startUnknown: true }),
+                agent("Check the docs", 6, "running", { action: "Read docs/updates.md" }),
+              ],
+              30,
+            ),
+          ],
+          { isWorking: true },
+        ),
+      },
       // Leo, 2026-11-05, on background subagents each reading "Bash": "these are all bash? How are they
       // all bash? Aren't they sub-agents?". Claude's progress names their last tool and nothing more.
       "bare-tool-said": {
@@ -1212,7 +1234,12 @@ export default pinKindsHead(
           await ctx.waitFor(() => ctx.document.querySelector(".acpmux-running-tray__head"));
           await ctx.click({ selector: ".acpmux-running-tray__head" });
           await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-running-tray li[data-finished]").length === 3);
-          const title = ctx.find({ selector: ".acpmux-running-tray__title" }).textContent;
+          // The header's count change rolls (TextRoll, #56303): while it rolls, its title also holds the
+          // outgoing copy ("42 sessions" while 4 rolls out above 2), aria-hidden and inert. Read what a
+          // person reads: the title without that out copy.
+          const shown = ctx.find({ selector: ".acpmux-running-tray__title" }).cloneNode(true) as Element;
+          shown.querySelectorAll(".ui-text-roll__out").forEach((out) => out.remove());
+          const title = shown.textContent;
           // Kind by kind (trayHeadKinds.ts): the chats it started read as sessions, and what ended in
           // the list counts after what runs.
           if (title !== "2 subagents · 2 sessions · 1 test run · 1 build · 3 done")
@@ -1240,6 +1267,21 @@ export default pinKindsHead(
             assistant("Two reviewers are on it.", 21),
           ],
           { isWorking: true, harness: "codex" },
+        ),
+      },
+      // An Antigravity chat's subagent: acpmux reads agy's `invoke_subagent` call as one
+      // (subagents_antigravity.rs), named by its role, with its type as its kind.
+      antigravity: {
+        experiments: CARD_HEAD,
+        note: "An Antigravity chat's subagent, started by its invoke_subagent call: its role names it, and it runs until its turn ends.",
+        play: openTray,
+        snapshot: chat(
+          [
+            user("Start a subagent that lists the top-level folders", 1.2),
+            group([agent("Repo Scout", 1, "running", { kind: "research" })], 1),
+            assistant("Started the Repo Scout subagent. Waiting for its report.", 0.9),
+          ],
+          { isWorking: true, harness: "antigravity" },
         ),
       },
       // Leo, 2026-11-07, on the hat's rows: "instead of the done on the left, you can just put like a check

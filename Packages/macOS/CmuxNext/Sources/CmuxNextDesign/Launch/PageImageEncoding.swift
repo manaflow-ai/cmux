@@ -1,4 +1,5 @@
 package import AppKit
+import CmuxNextCompat
 import ImageIO
 
 /// How a saved page image or terminal frame (`AgentPaneLaunchImages`, `TerminalLaunchFrames`: the next
@@ -36,9 +37,7 @@ nonisolated extension CGImage {
 
     /// The frame as a PNG (its clear pixels kept) when `png`, else as a JPEG of `jpegQuality`.
     package func pageImageData(png: Bool, jpegQuality: Double) -> Data? {
-        let rep = NSBitmapImageRep(cgImage: self)
-        return png ? rep.representation(using: .png, properties: [:])
-            : rep.representation(using: .jpeg, properties: [.compressionFactor: jpegQuality])
+        png ? pngData() : NSBitmapImageRep(cgImage: self).representation(using: .jpeg, properties: [.compressionFactor: jpegQuality])
     }
 
     /// The frame as a PNG with no per-row filter (`IMAGEIO_PNG_FILTER_NONE`). For a terminal frame (flat runs of one

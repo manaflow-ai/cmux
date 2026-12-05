@@ -9,17 +9,18 @@ import {
   pullRequestRowKey,
 } from "../summary/transcriptPullRequests";
 import { markOneRowChange } from "../rowChanges";
+import { BackgroundSpans } from "./backgroundSpans";
 import { noteKeptPrefix } from "../conversation/prefixFlatMap";
 import { RowUpdates } from "../rowUpdates";
+import { publishRowSeq, RowSeq } from "../rowSeq";
 
 /// More than one slot of the kept order changed, or it was rebuilt (`OrderedRows.changedSlot`).
 const MANY_SLOTS = Symbol("many");
 
 /// Whether two texts are one message at different completeness: one holds the other's opening or
-/// ending whole (a repair read back chunks before or after it, or split a reply a lost call had
-/// joined), 40 characters of it, and the shorter is at least half as long, so a short reply is never
-/// taken for part of a long one, nor two replies for one by a common opening line. Linear in the longer; under 8 characters, only itself.
-/// Takes texts already trimmed: ``adoptFrames`` trims each once, not once per pair.
+/// ending whole (40+ characters), and the shorter is at least half as long, so a short reply never
+/// matches part of a long one, nor two replies a common first line. Linear; under 8 characters, only itself.
+/// Takes trimmed texts (``adoptFrames`` trims each once).
 function sameTrimmed(x: string, y: string): boolean {
   if (!x || !y) return false;
   if (x === y) return true;
@@ -29,70 +30,59 @@ function sameTrimmed(x: string, y: string): boolean {
   return holds(long, short) || holds(short, long);
 }
 
-/// Transcript rows in the daemon's event order: each row keeps the sequence number of the event
-/// that created it, so two wall clocks (or one millisecond) never put a prompt under its reply.
-/// A row made without an event (a prompt sending or failed, a notice, the typing row) orders after
-/// the events seen when it was made, so later turns go below it; after a lag rebuild, which
-/// replays events older than it, it moves after them again.
+/// Transcript rows in the daemon's event order: each row keeps the seq of the event that made it,
+/// so wall clocks never put a prompt under its reply. A row made without an event (prompt sending or
+/// failed, notice, typing row) orders after the events seen so far; a lag rebuild, which replays
+/// older events, moves it after them again.
 export class OrderedRows extends Map<string, AcpmuxRow> {
-  /// How many times any chat's rows were sorted whole (longChatCost.test.ts counts them per update).
+  /// Whole-chat sorts, counted per update by longChatCost.test.ts.
   static sorts = 0;
+  /// Snapshot arrays (`sorted()` copies) made; the streaming bench reads it per chunk (rowSeq.test.ts), the count RowSeq readers ratchet down.
+  static arraysBuilt = 0;
+  /// Tests: check each published RowSeq against its snapshot array (O(n) a snapshot).
+  static verifyRowSeq = typeof process !== "undefined" && process.env?.CMUX_VERIFY_ROW_SEQ === "1";
   private readonly order = new Map<string, number>();
-  /// No row's `order` is above this (a delete leaves it, a clear resets it): a background turn's
-  /// started record at or past it claims no held row, so `openBackground` reads none of them.
+  /// Highest `order` of any row (kept past delete, reset by clear): a background started record at or past it claims no held row, so `openBackground` reads none.
   private highestOrder = Number.NEGATIVE_INFINITY;
   private putOrder(id: string, order: number): void {
     this.order.set(id, order);
     if (order > this.highestOrder) this.highestOrder = order;
   }
-  /// The newest event that wrote each streamed reply (`assistant`), where it differs from the one
-  /// that made it: a reply the person left mid-stream goes on past where they left (`placeAfter`).
+  /// Newest event that wrote each streamed reply (`assistant`) when it differs from the maker: a reply left mid-stream goes on past where the person left (`placeAfter`).
   private readonly lastWrite = new Map<string, number>();
   private readonly local = new Set<string>();
-  /// Where each row the pane made before any record of it (a prompt it sent) sorted when it was made:
-  /// the place the person sent it at. A steer keeps it once its record comes (`keepSentPlace`), also
-  /// when a rebuild makes its row again from that record. Kept past the row's delete for that rebuild;
-  /// one number a prompt sent, gone with the chat (`clear`).
+  /// Where each pane-made row with no record yet (a sent prompt) sorted when made. A steer keeps it once its record comes (`keepSentPlace`), also when a rebuild remakes the row. Kept past delete for that rebuild; gone with `clear`.
   private readonly sentPlaces = new Map<string, number>();
   private made = 0;
   /// The sequence number of the event being reduced.
   current: number | undefined;
   /// The newest event reduced so far.
   private latest = 0;
-  /// The rows in order as of the last ``sorted()``, and each one's index there: a snapshot of a
-  /// long chat whose rows only changed in place copies this instead of sorting every row again.
+  /// Rows in order as of the last ``sorted()`` and each one's index: a snapshot of a long chat with only in-place changes copies this instead of re-sorting.
   private ordered: AcpmuxRow[] | undefined;
   private orderedIndex = new Map<string, number>();
-  /// The array handed to snapshots. Metadata updates can emit without changing a transcript row;
-  /// reuse this reference so the pane's derived rows stay memoized.
+  /// Array handed to snapshots. Metadata-only emits reuse this reference so derived rows stay memoized.
   private snapshot: AcpmuxRow[] | undefined;
-  /// The one slot of `ordered` written in place since `snapshot` was made, when that is all that
-  /// changed (MANY_SLOTS for any other change): the next snapshot says so (rowChanges.ts
-  /// `markOneRowChange`), so the pane reads that row alone, not every row.
+  /// The one slot of `ordered` written in place since `snapshot` (MANY_SLOTS for any other change): the next snapshot says so (rowChanges.ts `markOneRowChange`), so the pane reads that row alone.
   private changedSlot: number | typeof MANY_SLOTS | undefined;
-  /// The first slot of `ordered` any change since `snapshot` was made could have touched (MANY_SLOTS
-  /// when the order was rebuilt or moved): the next snapshot says its rows before it are the last
-  /// one's (prefixFlatMap.ts `noteKeptPrefix`), so every per-snapshot pass that reads only the rows
-  /// after the kept prefix (markRows, sessionEdits, startedNames, prefixFlatMap) starts there with no
-  /// walk over the chat. A tool call's start is a new slot at the end, its end a write in place.
+  /// First slot of `ordered` any change since `snapshot` could have touched (MANY_SLOTS when rebuilt or moved): the next snapshot reports rows before it as the last one's (prefixFlatMap.ts `noteKeptPrefix`), so per-snapshot passes (markRows, sessionEdits, startedNames, prefixFlatMap) start there without walking the chat. A tool call's start is a new end slot, its end an in-place write.
   private firstChanged: number | typeof MANY_SLOTS | undefined;
-  /// The last snapshot handed out, which the next one's change is from.
+  /// Last snapshot handed out, which the next one's change is from.
   private published: AcpmuxRow[] | undefined;
+  /// RowSeq published beside `published` (rowSeq.ts): the next copies only what changed.
+  private publishedSeq: RowSeq<AcpmuxRow> | undefined;
   private pullRequestActivityVersion = Symbol();
   private pullRequestCommandVersion = Symbol();
   private transcriptSummaryVersion = {};
   private readonly artifactUpdates = new RowUpdates((id) => this.get(id));
-  /// The turns the agent ran on its own (acpmux `background_turn`): each one's started record's
-  /// sequence number and its ended record's, once heard. A row an event between them made is that
-  /// turn's (`inBackground`). An ended record heard first (an older page's started record comes
-  /// later) waits in `backgroundEnds`.
-  private backgroundSpans: { id: string; from: number; to?: number }[] = [];
+  /// Turns the agent ran on its own (acpmux `background_turn`): each one's started and ended record seqs, once heard. A row made by an event between them is that turn's (`inBackground`). An ended record heard first waits in `backgroundEnds`.
+  private readonly backgroundSpans = new BackgroundSpans();
   private readonly backgroundClaims = new Map<string, string[]>();
   private readonly backgroundEnds = new Map<string, { seq: number; turn: AcpmuxBackgroundTurn }>();
   /// Each background turn's reply rows, in order (`markBackgroundRows`).
   private readonly backgroundReplies = new Map<string, string[]>();
 
-  /// What background turn `turn` replied, its messages' words in order; "" for none.
+  /// Background turn `turn`'s reply words in order; "" for none.
   backgroundReply(turn: string): string {
     const words: string[] = [];
     for (const id of this.backgroundReplies.get(turn) ?? []) {
@@ -103,16 +93,15 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return words.join("\n\n");
   }
 
-  /// A background turn's started record at `seq`: how it ended when its ended record came first,
-  /// and whether rows its events made before this record was heard draw something (`hasRows`).
+  /// A background turn's started record at `seq`: how it ended if its ended record came first, and whether rows made before this record was heard draw something (`hasRows`).
   openBackground(id: string, seq: number): { ended?: AcpmuxBackgroundTurn; hasRows: boolean } {
-    if (this.backgroundSpans.some((span) => span.id === id)) return { hasRows: false };
+    if (this.backgroundSpans.get(id)) return { hasRows: false };
     const ended = this.backgroundEnds.get(id);
-    this.backgroundSpans.push({ id, from: seq, to: ended?.seq });
+    this.backgroundSpans.add({ id, from: seq, to: ended?.seq });
     this.backgroundEnds.delete(id);
     let hasRows = false;
     const claimed: string[] = [];
-    // A live start (no held row is newer than it) claims none: it reads no row of a long chat.
+    // A live start (no held row newer) claims none, so reads no row of a long chat.
     if (seq >= this.highestOrder) return { ended: ended?.turn, hasRows };
     // An older page read later: rows its events made before this record was heard are the turn's too.
     for (const [rowId, order] of this.order) {
@@ -136,8 +125,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return { ended: ended?.turn, hasRows };
   }
 
-  /// A row of background turn `turn` that draws something: its line opens to it from now on. Its
-  /// replies are kept by id (a few per turn), for the call its reaction goes onto.
+  /// A row of background turn `turn` that draws something: its line opens to it. Replies are kept by id (a few per turn) for the call their reaction goes onto.
   private markBackgroundRows(turn: string, row: AcpmuxRow): void {
     if (row.kind === "assistant") {
       const replies = this.backgroundReplies.get(turn);
@@ -151,15 +139,13 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.set(id, { ...line, version: line.version + 1, background: { ...line.background, hasRows: true } });
   }
 
-  /// A background turn's ended record at `seq`, which says how it ended (`turn`).
+  /// A background turn's ended record at `seq`, saying how it ended (`turn`).
   closeBackground(seq: number, turn: AcpmuxBackgroundTurn): void {
-    const span = this.backgroundSpans.find((span) => span.id === turn.id);
-    // A span a prompt already closed (`openBackgroundsBefore`) keeps that end: acpmux's own ended
-    // record, heard later, says how the turn ended and never takes the prompt's rows back.
-    if (span) span.to = span.to === undefined ? seq : Math.min(span.to, seq);
+    const span = this.backgroundSpans.get(turn.id);
+    // A span a prompt already closed (`openBackgroundsBefore`) keeps that end: acpmux's later ended record says how the turn ended but never takes the prompt's rows back.
+    if (span) this.backgroundSpans.close(turn.id, seq);
     else this.backgroundEnds.set(turn.id, { seq, turn });
-    // An older page's start can arrive before its end while newer rows are already held.
-    // The start attributed those rows provisionally; the end bounds that attribution.
+    // An older page's start can arrive before its end while newer rows are held; the start attributed them provisionally, the end bounds it.
     const claimed = this.backgroundClaims.get(turn.id) ?? [];
     this.backgroundClaims.delete(turn.id);
     for (const id of claimed) {
@@ -184,15 +170,12 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       );
   }
 
-  /// The background turns still open at `seq`: started before it, with no ended record heard.
+  /// Background turns open at `seq`: started before it, no ended record heard.
   openBackgroundsBefore(seq: number): string[] {
-    return this.backgroundSpans.filter((span) => span.to === undefined && span.from < seq).map((span) => span.id);
+    return this.backgroundSpans.openBefore(seq);
   }
 
-  /// Whether a reply row is a prompt's turn's own, whatever span its event falls in: acpmux names a
-  /// reply's row by its segment, which starts with the acpmux turn it was written in, or "-" for a
-  /// turn the agent ran on its own (hub/stream.rs `before_agent_update`). A background finish's turn
-  /// is an acpmux turn the pane brackets itself (bgDoneNotice.ts), so its replies stay its own.
+  /// Whether a reply row is a prompt's turn's own whatever span its event falls in: acpmux names a reply's row by a segment starting with its turn, or "-" for an agent-run turn (hub/stream.rs `before_agent_update`). A background finish's turn is bracketed by the pane (bgDoneNotice.ts), so its replies stay its own.
   private promptsReply(id: string, row: AcpmuxRow, turn: string): boolean {
     if (row.kind !== "assistant" || turn.startsWith("bg-done-")) return false;
     const owner = /^assistant-([^.]+)\.[^.]+\.\d+$/.exec(id)?.[1];
@@ -201,19 +184,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
 
   /// The background turn an event at `order` belongs to.
   private backgroundAt(order: number): string | undefined {
-    for (let at = this.backgroundSpans.length - 1; at >= 0; at -= 1) {
-      const span = this.backgroundSpans[at]!;
-      if (span.from < order && (span.to === undefined || order < span.to)) return span.id;
-    }
-    return undefined;
+    return this.backgroundSpans.at(order);
   }
 
-  /// Puts back the earlier object of each row a rebuild made again unchanged (same kind, version and
-  /// plain fields: a turn's totals change with what was folded before it, not its version), so what
-  /// is keyed on the object (drawn heights, memoized rows, reused turns) survives the rebuild: paging
-  /// older history in rebuilds every row. A background turn's line is compared whole: how it ended
-  /// is in its `background`, and a line a prompt ended whose own result then arrived late has the
-  /// same version either way (started, ended), so the earlier object kept "ended by a prompt".
+  /// Restores the earlier object of each row a rebuild remade unchanged (same kind, version, plain fields; a turn's totals change with earlier folds, not version), so object-keyed state (heights, memoized rows, reused turns) survives, e.g. paging older history. A background turn's line is compared whole: how it ended is in `background`, and a prompt-ended line whose result arrived late has the same version either way.
   keepSame(previous: ReadonlyMap<string, AcpmuxRow>): void {
     const plainSame = (a: AcpmuxRow, b: AcpmuxRow) => {
       const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof AcpmuxRow>;
@@ -221,7 +195,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       return a.background === b.background || JSON.stringify(a.background) === JSON.stringify(b.background);
     };
     let changed = false;
-    // Only the rows `previous` holds can be kept (a rebuild past a cut passes the refolded ones).
+    // Only rows `previous` holds can be kept (a rebuild past a cut passes refolded ones).
     for (const [id, old] of previous) {
       const row = this.get(id);
       if (!row || old === row || old.kind !== row.kind || old.version !== row.version || !plainSame(old, row)) continue;
@@ -237,13 +211,12 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     }
   }
 
-  /// The frame each message a rebuild made under a new id keeps drawing in (``adoptFrames``).
+  /// Frame each message remade under a new id keeps drawing in (``adoptFrames``).
   private readonly frames = new Map<string, string>();
-  /// The running turn's rows the open read, by id, with how many of their items it read: each row
-  /// written carries it as `readAtOpen` (the client's `noteReadWork`). The client's, so a refold keeps it.
+  /// Running turn's rows from the open read, by id, with how many items were read: each row written carries it as `readAtOpen` (client's `noteReadWork`). Client's, so a refold keeps it.
   readAtOpen: ReadonlyMap<string, number> | undefined;
 
-  /// Writes `ids` again, so each carries `readAtOpen` as it is now.
+  /// Rewrites `ids` so each carries the current `readAtOpen`.
   restampRead(ids: Iterable<string>): void {
     for (const id of ids) {
       const row = this.get(id);
@@ -251,25 +224,16 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     }
   }
 
-  /// Keeps on screen, in the element it drew in, each prompt and reply a rebuild made again under a
-  /// new id. A reply's id is the first of its chunks the pane held, so a turn repaired from its
-  /// stored records after its first chunk was lost (`checkFinishedTurn`, a lag's reread), an older
-  /// page or a reconnect's replay names it anew; as a new frame it unmounted and faded in again
-  /// while the tool calls around it, keyed by their call ids, stayed (Leo, 2026-11-11: "it keeps
+  /// Keeps each prompt and reply a rebuild remade under a new id drawing in its old element. A reply's id is its first held chunk, so a turn repaired from stored records (`checkFinishedTurn`, lag reread), an older page or a reconnect replay renames it; as a new frame it unmounted and faded in again while id-keyed tool calls stayed (Leo, 2026-11-11: "it keeps
   /// showing and then hiding, and then showing and then hiding your responses, or my responses").
-  /// Each message of a kind that went gives its frame to the new message of that kind whose words it
-  /// holds or that holds its words, the nearest to it in length (an older page brings many new
-  /// replies, and only the one it was cut from is it); that message's later updates keep the frame
-  /// (``set``). Gone and new messages are few beside the chat: an older page's replies are new, but
-  /// a page that names no shown message again leaves none gone, and returns at once.
+  /// Each gone message gives its frame to the new message of its kind whose words it holds or that holds its words, nearest in length (an older page brings many new replies; only one is the cut one); later updates keep the frame (``set``). Gone and new messages are few; a page naming no shown message again leaves none gone and returns at once.
   adoptFrames(previous: ReadonlyMap<string, AcpmuxRow>): void {
     const isMessage = (row: AcpmuxRow) => row.kind === "user" || row.kind === "assistant";
     const gone = [...previous.values()].filter((row) => isMessage(row) && !this.has(row.id));
-    // Written outside any event: the row keeps its place and its last write.
+    // Written outside any event: the row keeps its place and last write.
     const current = this.current;
     this.current = undefined;
-    // A frame whose own row came back (a fuller read named it as before) is that row's again: two
-    // rows never draw in one frame.
+    // A frame whose own row came back is that row's again: two rows never share a frame.
     for (const [id, frame] of this.frames) {
       if (this.has(id) && !this.has(frame)) continue;
       this.frames.delete(id);
@@ -283,11 +247,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     const fresh = [...this.values()].filter(
       (row) => isMessage(row) && row.frame === undefined && !previous.has(row.id),
     );
-    // The frames rows draw in now. `previous` holds the rows shown before a reset too, which can name
-    // a frame a row since took: a frame in use is never given again, so no two rows share one.
+    // Frames in use now. `previous` includes rows shown before a reset, which may name a frame a row since took; a frame in use is never reassigned.
     const inUse = new Set<string>();
     for (const row of this.values()) inUse.add(rowFrameKey(row));
-    // Each fresh text trimmed once; a pair whose lengths ``sameTrimmed`` refuses is passed over unread.
+    // Each fresh text trimmed once; pairs ``sameTrimmed`` refuses by length are skipped unread.
     const texts = fresh.map((row) => row.text?.trim() ?? "");
     for (const old of gone) {
       const frame = rowFrameKey(old);
@@ -297,7 +260,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       if (length === 0) continue;
       let best: AcpmuxRow | undefined;
       let bestLength = 0;
-      // A tie goes to the newer row: the one a rebuild named anew is the newest of its copies.
+      // A tie goes to the newer row: the one a rebuild named anew is the newest copy.
       for (let at = 0; at < fresh.length; at += 1) {
         const row = fresh[at]!;
         const other = texts[at]!;
@@ -321,10 +284,32 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.current = current;
   }
 
+  /// Rows drawing in `frame` give it up and draw in their own (``adoptFrames``'s rule: two rows never share a frame).
+  private releaseFrame(frame: string): void {
+    for (const [holder, held] of this.frames) {
+      if (held !== frame) continue;
+      this.frames.delete(holder);
+      const row = this.get(holder);
+      if (row?.frame !== frame) continue;
+      // Written outside any event: the row keeps its place and last write.
+      const current = this.current;
+      this.current = undefined;
+      try {
+        this.set(holder, { ...row, frame: undefined }, false);
+      } finally {
+        this.current = current;
+      }
+    }
+  }
+
   // Producers identify stream progress from the event, even when its row retains settled tools.
   override set(id: string, row: AcpmuxRow, summaryChanged = !row.streaming): this {
     const adopted = this.frames.get(id);
     if (adopted !== undefined && row.frame !== adopted) row = { ...row, frame: adopted };
+    // A row coming back under the id another row adopted as its frame (a second load replaying the
+    // original records) takes its frame back: two rows sharing a React key leave orphaned rows
+    // drawn over the transcript.
+    if (this.frames.size > 0 && !this.has(id)) this.releaseFrame(id);
     const read = this.readAtOpen?.get(id);
     if (row.readAtOpen !== read) {
       if (read === undefined) {
@@ -335,10 +320,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     const known = this.order.has(id);
     const previous = this.get(id);
     const unchanged = known && previous === row;
-    if (!unchanged && pullRequestRowKey(previous) !== pullRequestRowKey(row))
+    if (!unchanged && pullRequestRowKey(previous) !== pullRequestRowKey(row, true, previous)) {
       this.pullRequestActivityVersion = Symbol();
-    if (!unchanged && row.kind === "activity" && pullRequestRowKey(previous) !== pullRequestRowKey(row))
-      this.pullRequestCommandVersion = Symbol();
+      if (row.kind === "activity") this.pullRequestCommandVersion = Symbol();
+    }
     if (!unchanged && (!known || summaryChanged)) this.transcriptSummaryVersion = {};
     if (!unchanged) this.snapshot = undefined;
     if (!known) {
@@ -356,10 +341,9 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       if (row.kind === "assistant") this.lastWrite.set(id, this.current);
       if (!unchanged && this.current > (this.order.get(id) ?? Infinity)) this.noteChange(id, this.current);
     }
-    // A row an event of a background turn made is that turn's, whoever updates it later. A prompt
-    // never is: it starts a turn of its own (acpmux ends the background turn before it).
+    // A row made by a background turn's event is that turn's, whoever updates it later. A prompt never is: it starts its own turn (acpmux ends the background turn first).
     let turn: string | undefined;
-    if (this.backgroundSpans.length && row.kind !== BACKGROUND_TURN && row.kind !== "user" && !this.local.has(id)) {
+    if (this.backgroundSpans.size && row.kind !== BACKGROUND_TURN && row.kind !== "user" && !this.local.has(id)) {
       turn = this.backgroundAt(this.order.get(id)!);
       if (turn !== undefined && this.promptsReply(id, row, turn)) turn = undefined;
       if (turn !== undefined && row.inBackground !== turn) row = { ...row, inBackground: turn };
@@ -375,13 +359,11 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return this;
   }
 
-  /// Updates the kept order for `row`: in its slot when only its content changed, at the end when it
-  /// sorts after every row, otherwise ``sorted()`` sorts again.
+  /// Updates the kept order for `row`: in its slot if only content changed, appended if it sorts after every row, else ``sorted()`` re-sorts.
   private keepOrdered(id: string, row: AcpmuxRow, known: boolean): void {
     const ordered = this.ordered!;
     const index = this.orderedIndex.get(id);
-    // An older page's row while it folds (`beginPrepend`): it waits to be merged in, and the held
-    // rows' order stands.
+    // An older page's row while it folds (`beginPrepend`) waits to be merged; held rows' order stands.
     const prepend = this.prepending;
     if (prepend && index === undefined && (this.order.get(id) ?? Infinity) < prepend.below) {
       if (!known) prepend.pending.push(id);
@@ -418,8 +400,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       index === MANY_SLOTS || first === MANY_SLOTS ? MANY_SLOTS : first === undefined ? index : Math.min(first, index);
   }
 
-  /// Whether the row at `index` of the kept order sorts by its event alone, so a change of its
-  /// time (the tie-break, which a streamed delta moves) cannot move it.
+  /// Whether the row at `index` sorts by its event alone, so a time change (the tie-break, moved by streamed deltas) cannot move it.
   private ownsSlot(index: number): boolean {
     const ordered = this.ordered!;
     const order = this.order.get(ordered[index]!.id);
@@ -428,8 +409,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return (!before || this.order.get(before.id) !== order) && (!after || this.order.get(after.id) !== order);
   }
 
-  /// Moves `id` after every row the event being reduced made, and before the next event's: a steer
-  /// its stopped turn never read goes below that turn's end (`deferLateSteers`).
+  /// Moves `id` after every row of the event being reduced, before the next event's: a steer its stopped turn never read goes below that turn's end (`deferLateSteers`).
   placeAfterCurrent(id: string): void {
     if (!this.has(id) || this.current === undefined) return;
     this.putOrder(id, this.current + 0.25);
@@ -441,9 +421,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.snapshot = undefined;
   }
 
-  /// Where "New since you looked" goes for a person who had seen through the event at `seq`: right
-  /// after it, or before a reply that started at or before it and streamed on past it, so the rest
-  /// of that reply reads as new. One pass over the rows, made only when the line is placed.
+  /// Where "New since you looked" goes for a person who had seen through event `seq`: right after it, or before a reply that started at or before it and streamed past, so the rest reads as new. One pass over rows, only when the line is placed.
   placeAfter(seq: number): number {
     let place = seq + 0.5;
     for (const [id, last] of this.lastWrite) {
@@ -453,16 +431,14 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return place;
   }
 
-  /// The newest event that made or wrote row `id`. Rows made locally by the pane and the divider
-  /// have no event to count as seen.
+  /// Newest event that made or wrote row `id`. Pane-local rows and the divider have none to count as seen.
   seqOf(id: string): number | undefined {
     const first = this.order.get(id);
     if (first === undefined || this.local.has(id) || id === SINCE_DIVIDER) return undefined;
     return Math.max(Math.floor(first), this.lastWrite.get(id) ?? -1);
   }
 
-  /// Counts agent turns written after a persisted seen cursor. A still-streaming reply counts as
-  /// one turn so the return marker also covers a turn that has not ended yet.
+  /// Counts agent turns written after a persisted seen cursor; a still-streaming reply counts as one so the return marker covers an unfinished turn.
   turnsAfter(seq: number): number {
     let turns = 0;
     let writing = false;
@@ -475,8 +451,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return turns || (writing ? 1 : 0);
   }
 
-  /// Sets `row` to sort at `place` (`placeAfter`): "New since you looked" (`SINCE_DIVIDER`), which no
-  /// event of its own makes.
+  /// Sets `row` to sort at `place` (`placeAfter`): "New since you looked" (`SINCE_DIVIDER`), which no event makes.
   setAt(place: number, row: AcpmuxRow): void {
     if (this.order.get(row.id) !== place) {
       this.putOrder(row.id, place);
@@ -495,19 +470,15 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.firstChanged = MANY_SLOTS;
   }
 
-  /// The place `id` sorts at: its event's sequence number, or just after the events seen before it.
+  /// Place `id` sorts at: its event's seq, or just after the events seen before it.
   orderOf(id: string): number {
     return this.order.get(id) ?? Infinity;
   }
 
-  /// Each write of a row by a later record than the one that made it, in record order: the
-  /// record's seq and the row's id. Folding forward appends; a refold past a cut or an older page
-  /// reads older records again and adds nothing (their writes are here already, or are older than
-  /// any cut). A reply's chunks write its row one after another and take one entry.
+  /// Each write of a row by a later record than its maker, in record order: record seq and row id. Folding forward appends; a refold past a cut or older page adds nothing (writes are already here or older than any cut). A reply's chunks take one entry.
   private changeSeqs: number[] = [];
   private changeIds: string[] = [];
-  /// Where each changed row sorts (its maker's seq), kept here so a row a later record deleted
-  /// still spans the records between.
+  /// Where each changed row sorts (its maker's seq), kept so a row a later record deleted still spans the records between.
   private changeOrders: number[] = [];
 
   private noteChange(id: string, seq: number, order = this.order.get(id) ?? Infinity): void {
@@ -521,15 +492,14 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       }
       return;
     }
-    // A write by an older record than the newest noted (a repair's record refolded past a cut, an
-    // older page) goes in its place: a later cut between it and its row must still see it.
+    // A write by an older record than the newest noted (repair refolded past a cut, older page) goes in its place: a later cut between it and its row must still see it.
     const at = this.changesFrom(seq + 1);
     this.changeSeqs.splice(at, 0, seq);
     this.changeIds.splice(at, 0, id);
     this.changeOrders.splice(at, 0, order);
   }
 
-  /// The index of the first change noted at or after record `seq`.
+  /// Index of the first change noted at or after record `seq`.
   private changesFrom(seq: number): number {
     let low = 0;
     let high = this.changeSeqs.length;
@@ -541,8 +511,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return low;
   }
 
-  /// A refold past a cut at `seq` writes every change from it on again: the ones noted go first,
-  /// so the log does not grow with each repair.
+  /// A refold past a cut at `seq` rewrites every change from it on: drop the noted ones first so the log doesn't grow per repair.
   forgetChangesFrom(seq: number): void {
     const at = this.changesFrom(seq);
     this.changeSeqs.length = at;
@@ -550,9 +519,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.changeOrders.length = at;
   }
 
-  /// The oldest place of a row made before record `seq` that a record from `seq` on changed:
-  /// a rebuild cut at `seq` would draw it again from only part of its records (direct.ts
-  /// `rebuild`). Infinity when none. O(changes from `seq` on).
+  /// Oldest place of a row made before record `seq` that a record from `seq` on changed: a rebuild cut at `seq` would redraw it from partial records (direct.ts `rebuild`). Infinity when none. O(changes from `seq`).
   spanningFrom(seq: number): number {
     let from = Infinity;
     for (let index = this.changeSeqs.length - 1; index >= 0 && this.changeSeqs[index]! >= seq; index -= 1) {
@@ -562,8 +529,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return from;
   }
 
-  /// The rows `spanningFrom` finds, each with its place: a shed that keeps some of them across its cut (direct.ts
-  /// `shedOlderHeld`) moves the cut back only for the others. O(changes from `seq` on).
+  /// The rows `spanningFrom` finds, with places: a shed keeping some across its cut (direct.ts `shedOlderHeld`) moves the cut back only for the others. O(changes from `seq`).
   spanningRows(seq: number): Map<string, number> {
     const rows = new Map<string, number>();
     for (let index = this.changeSeqs.length - 1; index >= 0 && this.changeSeqs[index]! >= seq; index -= 1) {
@@ -573,16 +539,14 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return rows;
   }
 
-  /// A full rebuild folds every record again from the start, noting each change again.
+  /// A full rebuild refolds every record, noting each change again.
   forgetChanges(): void {
     this.changeSeqs = [];
     this.changeIds = [];
     this.changeOrders = [];
   }
 
-  /// Row `from`, made by record `made`, was merged into the older row `into` (an older page's fold
-  /// joins a compaction's notes or a shell's end to rows it brought): `from`'s changes and the
-  /// record that made it are `into`'s. Kept in record order; O(changes), on an older page only.
+  /// Row `from`, made by record `made`, was merged into older row `into` (an older page's fold joins a compaction's notes or a shell's end to rows it brought): `from`'s changes and maker record become `into`'s. Kept in record order; O(changes), older pages only.
   mergeChanges(from: string, into: string, made: number): void {
     const order = this.order.get(into) ?? Infinity;
     for (let index = 0; index < this.changeIds.length; index += 1)
@@ -603,12 +567,12 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
   }
 
   override delete(id: string): boolean {
-    // Every text delta drops the typing row, which is usually gone already.
+    // Every text delta drops the typing row, usually already gone.
     if (!this.has(id)) return false;
     this.pullRequestActivityVersion = Symbol();
     this.pullRequestCommandVersion = Symbol();
     this.transcriptSummaryVersion = {};
-    // A row a later record takes away changed too: a cut between them would draw it again.
+    // A row a later record deletes changed too: a cut between them would redraw it.
     const made = this.order.get(id);
     if (this.current !== undefined && made !== undefined && made < this.current)
       this.noteChange(id, this.current, made);
@@ -634,7 +598,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.lastWrite.clear();
     this.frames.clear();
     this.latest = 0;
-    this.backgroundSpans = [];
+    this.backgroundSpans.clear();
     this.backgroundClaims.clear();
     this.backgroundEnds.clear();
     this.compactionIds.clear();
@@ -642,8 +606,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     super.clear();
   }
 
-  /// Takes row `id` out of the kept order, so the next ``sorted()`` does not sort every row again
-  /// (``retain`` gathers its deletes and mends the order once, from the oldest one).
+  /// Removes row `id` from the kept order so the next ``sorted()`` needn't re-sort (``retain`` batches deletes and mends once, from the oldest).
   private dropOrdered(id: string): void {
     const ordered = this.ordered;
     if (!ordered) return;
@@ -653,30 +616,28 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       return;
     }
     if (at === undefined) {
-      // An older page's row not merged in yet: the merge leaves out what is gone.
+      // An older page's row not yet merged: the merge leaves out what is gone.
       if (this.prepending && (this.order.get(id) ?? Infinity) < this.prepending.below) return;
       this.ordered = undefined;
       return;
     }
-    // Out of its slot, the rows after it moving up one: O(rows after it), which for the rows a turn
-    // drops (its typing row, a retry line) is the turn's few. Making the order again sorted every
-    // row the chat held, once per turn live and once per turn of every rebuild.
+    // Removing a row shifts the rows after it up one: O(rows after it), which for a turn's few dropped
+    // rows (typing row, retry line) is small. Re-sorting every row cost once per turn, live and in rebuilds.
     ordered.splice(at, 1);
     this.orderedIndex.delete(id);
     for (let index = at; index < ordered.length; index += 1) this.orderedIndex.set(ordered[index]!.id, index);
     this.changedSlot = MANY_SLOTS;
-    // The rows from its slot on moved: the next snapshot keeps only the ones before it.
+    // Rows from its slot on moved: the next snapshot keeps only those before it.
     this.changedFrom(at);
   }
 
-  /// The oldest slot of the kept order a ``retain`` deleted, while it runs.
+  /// Oldest slot of the kept order deleted by a running ``retain``.
   private dropping: { from: number } | undefined;
 
-  /// The compaction rows' ids: a turn's start and end settle the ones still running
-  /// (`settleCompactions`), which walked every row the chat held, once per turn.
+  /// Compaction row ids: a turn's start and end settle running ones (`settleCompactions`) without walking every row.
   private readonly compactionIds = new Set<string>();
 
-  /// The compaction rows, in no particular order: O(compactions), not O(rows).
+  /// The compaction rows, unordered: O(compactions), not O(rows).
   compactionRows(): AcpmuxRow[] {
     const rows: AcpmuxRow[] = [];
     for (const id of this.compactionIds) {
@@ -686,16 +647,15 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return rows;
   }
 
-  /// Drops every row but those `keep` accepts; the event order starts over (a lag rebuild
-  /// replays the events), and the rows kept go after the replayed events (``placeLocalLast()``).
-  /// The kept order is mended from the oldest row dropped, so a rebuild that keeps the older rows
-  /// as drawn (`rebuild`'s cut) costs the rows after the cut, not a sort of every row.
+  /// Drops every row `keep` rejects; event order restarts (a lag rebuild replays events) and kept rows
+  /// go after the replayed events (``placeLocalLast()``). The kept order is mended from the oldest
+  /// dropped row, so `rebuild`'s cut costs the rows after it, not a full sort.
   retain(keep: (row: AcpmuxRow) => boolean): void {
     this.drop(this.values(), keep);
   }
 
-  /// ``retain`` for the rows from event `seq` on and the rows made without an event: every older
-  /// row stays, and only the rows read are paid for (`rebuild`'s cut).
+  /// ``retain`` for rows from event `seq` on and rows made without an event; older rows stay and
+  /// only the rows read are paid for (`rebuild`'s cut).
   retainFrom(seq: number, keep: (row: AcpmuxRow) => boolean): void {
     const read = [...this.rowsFrom(seq)];
     for (const id of this.local) {
@@ -705,7 +665,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.drop(read, keep);
   }
 
-  /// The rows from event `seq` on, oldest first: a binary search of the kept order, O(rows returned).
+  /// Rows from event `seq` on, oldest first: binary search of the kept order, O(rows returned).
   rowsFrom(seq: number): readonly AcpmuxRow[] {
     const ordered = this.inOrder();
     let low = 0;
@@ -718,12 +678,12 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return ordered.slice(low);
   }
 
-  /// Drops the rows made at `from` and up to `before` (records' seqs; either end open), but the ones `keep` accepts and
-  /// the rows made without a record, with what the order and the change log kept of them, and the background turns
-  /// that lie wholly between: the rows a run of held records at one end of the held window drew leave with them, in
-  /// place (direct.ts `dropHeldRun`). Nothing is folded again and the rows left keep their objects and their order.
-  /// The rows left after the run move up its length in the kept order (an index each); the rows dropped and the
-  /// change log's entries for them cost O(what leaves). Returns the ids dropped.
+  /// Drops rows made from `from` up to `before` (record seqs; either end open), except those `keep`
+  /// accepts and rows made without a record, with their order and change-log entries and the background
+  /// turns wholly inside: a run of held records at one end of the held window leaves in place
+  /// (direct.ts `dropHeldRun`). Nothing is refolded; remaining rows keep their objects and order.
+  /// Rows after the run move up its length in the kept order; the rest costs O(what leaves).
+  /// Returns the ids dropped.
   dropMade(from: number, before: number, keep: (row: AcpmuxRow) => boolean): Set<string> {
     this.inOrder();
     const ordered = this.ordered!;
@@ -773,8 +733,8 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.changedSlot = MANY_SLOTS;
       this.changedFrom(start);
     }
-    // The change log: the writes the records that left made, one splice (it is in record order). The caller's run is
-    // one no row spans, so no record kept wrote to a row that left.
+    // Change log: one splice removes the leaving records' writes (record order). No row spans the
+    // caller's run, so no kept record wrote to a row that left.
     const low = from === -Infinity ? 0 : this.changesFrom(from);
     const high = before === Infinity ? this.changeSeqs.length : this.changesFrom(before);
     if (low < high) {
@@ -782,8 +742,8 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.changeIds.splice(low, high - low);
       this.changeOrders.splice(low, high - low);
     }
-    // The background turns that began and ended in the run, and their replies.
-    this.backgroundSpans = this.backgroundSpans.filter((span) => {
+    // Background turns that began and ended in the run, and their replies.
+    this.backgroundSpans.retain((span) => {
       const inside = span.from >= from && span.to !== undefined && span.to < before;
       if (inside) this.backgroundReplies.delete(span.id);
       return !inside;
@@ -795,7 +755,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
 
   private drop(rows: Iterable<AcpmuxRow>, keep: (row: AcpmuxRow) => boolean): void {
     this.dropping = { from: Infinity };
-    // A Map visits the entries left after a delete, so deleting while iterating is safe.
+    // A Map visits entries left after a delete, so deleting while iterating is safe.
     try {
       for (const row of rows) if (!keep(row)) this.delete(row.id);
     } finally {
@@ -816,13 +776,13 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     }
     this.latest = 0;
     // The replay hears the background turns' records again.
-    this.backgroundSpans = [];
+    this.backgroundSpans.clear();
     this.backgroundClaims.clear();
     this.backgroundEnds.clear();
   }
 
-  /// Moves the rows made without an event after every event, keeping their order: what a lag
-  /// rebuild replayed happened before them.
+  /// Moves rows made without an event after every event, keeping their order: what a lag rebuild
+  /// replayed happened before them.
   placeLocalLast(): void {
     this.pullRequestActivityVersion = Symbol();
     this.pullRequestCommandVersion = Symbol();
@@ -833,21 +793,21 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     const local = [...this.local].sort((a, b) => (this.order.get(a) ?? 0) - (this.order.get(b) ?? 0));
     local.forEach((id, index) => {
       const after = this.latest + 0.5 + (index + 1) * 1e-6;
-      // A steer still on its way keeps where it was sent, under the rows drawn then (`sentPlaces`);
-      // a replay of fewer records (a seek back) puts it after them.
+      // A steer still in flight keeps its send place (`sentPlaces`); a replay of fewer records (seek
+      // back) puts it after them.
       const sent = this.get(id)?.delivery?.queued === true ? this.sentPlaces.get(id) : undefined;
       const place = sent !== undefined && sent < after ? sent : after;
       this.putOrder(id, this.withinTurn(id, place));
     });
   }
 
-  /// A steer's row, now that its record (at the event being reduced) came: it keeps the place the
-  /// person sent it at (`sentPlaces`), so every row that came in after the send stays under it and
-  /// no row above it moves when its record lands (Leo, 2026-11-22: "THEN YOU SENT SHIT THEN MY STEER
+  /// A steer's row, once its record (at the event being reduced) arrives, keeps the place the person
+  /// sent it at (`sentPlaces`): rows that came in after the send stay under it and no row above moves
+  /// (Leo, 2026-11-22: "THEN YOU SENT SHIT THEN MY STEER
   /// WENT UNDER IT"). The record's own place is where acpmux heard it, after whatever the agent wrote
-  /// meanwhile; sorted there, the steer went down under rows drawn below it at the send. Only within
-  /// the turn it went into: when a turn ended or a prompt opened one between the send and the record,
-  /// the record's place stands. One look over the rows made since the send (a few).
+  /// meanwhile, so sorting there sank the steer under rows drawn at send. Only within the turn it went
+  /// into: if a turn ended or a prompt opened one between send and record, the record's place stands.
+  /// Looks over the few rows made since the send.
   keepSentPlace(id: string): void {
     const row = this.get(id);
     const sent = this.sentPlaces.get(id);
@@ -863,7 +823,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.snapshot = undefined;
   }
 
-  /// An optimistic row has been accepted by an event: keep its id, but make the event its order.
+  /// An optimistic row accepted by an event keeps its id; the event becomes its order.
   adoptEventOrder(id: string): void {
     if (!this.has(id)) return;
     this.local.delete(id);
@@ -875,11 +835,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.snapshot = undefined;
   }
 
-  /// Where a steer row may sort, given `place`: never after the end of the turn it went into. Its
-  /// echo or a rebuild can come after that turn's summary (a busy daemon, a reconnect), and sorting
-  /// it there drew the person's message under the agent's answer to it and opened the next turn
-  /// with it (Leo, 2026-11-12: "in this case you didnt respond to me at all..."). It keeps the
-  /// place it was sent at, or goes just before that summary.
+  /// Where a steer row may sort given `place`: never after the end of its turn. Its echo or a rebuild
+  /// can land after that turn's summary (busy daemon, reconnect), which drew the message under the
+  /// agent's answer and opened the next turn with it (Leo, 2026-11-12: "in this case you didnt respond to me at all...").
+  /// It keeps its send place, or goes just before that summary.
   private withinTurn(id: string, place: number): number {
     const row = this.get(id);
     if (!row?.steer || !row.turnId) return place;
@@ -889,12 +848,12 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return sent !== undefined && sent < end ? sent : end - 0.5;
   }
 
-  /// The rows in event order, as `sorted()` has them, without making a snapshot of them: a read of
-  /// the newest rows walks back from the end, O(rows read), while the order is kept.
+  /// Rows in event order, as `sorted()` has them, without a snapshot: reading the newest rows walks
+  /// back from the end, O(rows read), while the order is kept.
   inOrder(): readonly AcpmuxRow[] {
     if (this.ordered && this.prepending?.pending.length) this.mergePrepended();
     if (!this.ordered) {
-      // A whole sort takes in a folding page's rows too: none waits to be merged again.
+      // A whole sort also takes in a folding page's rows, so none waits to be merged.
       if (this.prepending) this.prepending.pending = [];
       OrderedRows.sorts += 1;
       this.changedSlot = MANY_SLOTS;
@@ -907,16 +866,15 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return this.ordered;
   }
 
-  /// An older page folding in above every held row (`foldOlder`): the rows it makes, all ordered
-  /// before `below`, wait in `pending` and are merged into the kept order once (`mergePrepended`), so
-  /// the fold sorts the page's rows, not every row the chat holds. Each of the page's turn ends read
-  /// the order back to its prompt (`turnTotals`), and every row the page made before it had thrown
-  /// the kept order away: a page of 500 turns sorted the whole held chat 500 times, which on a 100k-row
-  /// chat was most of an older page's 0.2-1.8 s (bench/transcript-scroll-up.bench.ts, FIXTURE=flat).
-  /// `made` lists the page's rows in the order they were made (their records' order), for `turnTotals`.
+  /// An older page folding in above every held row (`foldOlder`): its rows, all ordered before
+  /// `below`, wait in `pending` and merge into the kept order once (`mergePrepended`). Each of the
+  /// page's turn ends reads the order back to its prompt (`turnTotals`), and every row made before it
+  /// threw the kept order away: a 500-turn page sorted the held chat 500 times, most of an older
+  /// page's 0.2-1.8 s on a 100k-row chat (bench/transcript-scroll-up.bench.ts, FIXTURE=flat).
+  /// `made` lists the page's rows in creation (record) order, for `turnTotals`.
   private prepending: { below: number; pending: string[]; made: string[] } | undefined;
 
-  /// Starts an older page's fold above the rows ordered from `below` on (`prepending`).
+  /// Starts an older page's fold above rows ordered from `below` on (`prepending`).
   beginPrepend(below: number): void {
     this.inOrder();
     this.prepending = { below, pending: [], made: [] };
@@ -928,13 +886,13 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.prepending = undefined;
   }
 
-  /// The rows the folding page made, oldest first (`prepending`); undefined outside a fold.
+  /// Rows the folding page made, oldest first (`prepending`); undefined outside a fold.
   prependedRows(): readonly string[] | undefined {
     return this.prepending?.made;
   }
 
-  /// Merges the folding page's rows into the kept order: a sort of the page's rows and one pass over
-  /// the held ones, O(held + page log page) once a page, never a sort of every row.
+  /// Merges the folding page's rows into the kept order: sort the page, one pass over held rows,
+  /// O(held + page log page) per page, never a full sort.
   private mergePrepended(): void {
     const prepend = this.prepending!;
     const ordered = this.ordered!;
@@ -973,11 +931,19 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     const ordered = this.inOrder();
     if (!this.snapshot) {
       const from = this.published;
+      OrderedRows.arraysBuilt += 1;
       this.snapshot = ordered.slice();
+      this.publishedSeq = this.nextSeq(ordered);
+      publishRowSeq(this.snapshot, this.publishedSeq);
       if (typeof this.changedSlot === "number" && from && from.length === this.snapshot.length)
         markOneRowChange(this.snapshot, from, this.changedSlot);
       if (from && this.firstChanged !== MANY_SLOTS)
-        noteKeptPrefix(this.snapshot, from, Math.min(this.firstChanged ?? Infinity, from.length, this.snapshot.length));
+        noteKeptPrefix(
+          this.snapshot,
+          from,
+          Math.min(this.firstChanged ?? Infinity, from.length, this.snapshot.length),
+          true,
+        );
       this.published = this.snapshot;
       this.changedSlot = undefined;
       this.firstChanged = undefined;
@@ -987,5 +953,25 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       markTranscriptSummaryVersion(this.snapshot, this.transcriptSummaryVersion);
     }
     return this.snapshot;
+  }
+
+  /// The RowSeq of `ordered` from the last published one: one chunk for an in-place write, chunks
+  /// from the first changed slot on otherwise; whole only when the order was rebuilt (MANY_SLOTS).
+  /// Read before `sorted()` clears `changedSlot` and `firstChanged`.
+  private nextSeq(ordered: readonly AcpmuxRow[]): RowSeq<AcpmuxRow> {
+    const last = this.publishedSeq;
+    let seq: RowSeq<AcpmuxRow>;
+    if (!last || this.firstChanged === MANY_SLOTS) seq = RowSeq.from(ordered);
+    else if (typeof this.changedSlot === "number" && last.length === ordered.length)
+      seq = last.with(this.changedSlot, ordered[this.changedSlot]!);
+    else seq = last.withTail(this.firstChanged ?? Infinity, ordered);
+    if (OrderedRows.verifyRowSeq) {
+      // l10n-allow: an internal invariant error, not shown
+      if (seq.length !== ordered.length) throw new Error(`RowSeq length ${seq.length}, rows ${ordered.length}`);
+      for (let index = 0; index < ordered.length; index += 1)
+        // l10n-allow: an internal invariant error, not shown
+        if (seq.at(index) !== ordered[index]) throw new Error(`RowSeq differs from the snapshot at row ${index}`);
+    }
+    return seq;
   }
 }

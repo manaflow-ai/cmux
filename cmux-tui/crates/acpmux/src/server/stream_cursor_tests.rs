@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! A follower that falls a lap behind the hub's event ring still gets every record of the chat
 //! it follows, once and in order (`stream_cursor.rs`). Before, the fan-out went on from the
 //! oldest event left in the ring and sent only `_acpmux/lagged`: the lapped records never came

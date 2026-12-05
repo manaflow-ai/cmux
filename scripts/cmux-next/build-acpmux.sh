@@ -101,7 +101,7 @@ binary_archs() {
   if out="$(lipo -archs "$1" 2>/dev/null)" && [[ -n "$out" ]]; then printf '%s\n' "$out"; return 0; fi
   out="$(file -b "$1" 2>/dev/null || true)"
   [[ "$out" == *Mach-O* ]] || return 0
-  printf '%s\n' "$(grep -oE 'arm64|x86_64' <<<"$out" | sort -u | tr '\n' ' ' | sed 's/ $//')"
+  printf '%s\n' "$(grep -oE 'arm64|x86_64' < <(printf '%s\n' "$out") | sort -u | tr '\n' ' ' | sed 's/ $//')"
 }
 
 # An nx-remote --app-from-fleet job (NX_APP set, for example
@@ -147,10 +147,31 @@ fi
 # fetch-acpmux brings beside it (CMUX_TUI_TREE_TARGET=x86_64-apple-darwin) and
 # joins the two with lipo. When a slice is missing this says which, instead of
 # the resolver blaming the fetch (a RAM bench on a developer Mac at 7802ece0, 2026-11-22).
-if [[ ! -x "$cache_bin" && -x "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" ]]; then
+#
+# Only this commit's own tree seeds it: the path is asked for with CMUX_TUI_TREE_KEY unset. That
+# override names an older published tree a build runs on when its own is not published yet
+# (path routing's fallback, the DEV daily's older tree), and that tree's acpmux is another
+# commit's. Seeding from it stamped an older acpmux with this commit and the app shipped it: the
+# NEXT DEV app at bc030e71 (run 46287127857) bundled tree b4bb880a's acpmux, built at ea55962b
+# without `acpmux machine echo` (#67510), though the step above it asks for a Cargo build on
+# exactly that mismatch. A cache entry an earlier run seeded that way (its ref names another
+# tree's path) is dropped and built again.
+own_tree_dir=""
+if [[ -x "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" ]]; then
+  own_tree_dir="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET=aarch64-apple-darwin \
+    "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
+  own_tree_dir="${own_tree_dir%/acpmux}"
+fi
+cached_source="$(awk '/^source=/ { print; exit }' "$cache_bin.ref" 2>/dev/null || true)"
+if [[ -x "$cache_bin" && "$cached_source" == "source=same-tree "* &&
+      ( -z "$own_tree_dir" || "$cached_source" != "source=same-tree $own_tree_dir/"* ) ]]; then
+  echo "acpmux: dropping $cache_bin, seeded from another commit's tree (${cached_source})" >&2
+  rm -f "$cache_bin" "$cache_bin.ref"
+fi
+if [[ ! -x "$cache_bin" && -n "$own_tree_dir" ]]; then
   tree_bins=()
   for tree_target in aarch64-apple-darwin x86_64-apple-darwin; do
-    tree_bin="$(CMUX_TUI_TREE_TARGET="$tree_target" "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
+    tree_bin="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET="$tree_target" "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
     [[ -n "$tree_bin" && -f "$tree_bin" && ! -L "$tree_bin" && -x "$tree_bin" ]] || continue
     [[ " ${tree_bins[*]-} " == *" $tree_bin "* ]] || tree_bins+=("$tree_bin")
   done
@@ -261,6 +282,30 @@ echo "==> ensuring Rust targets ${rust_targets[*]} for the cmux-tui toolchain"
 # shellcheck source=scripts/lib/rust-targets.sh
 source "$repo_root/scripts/lib/rust-targets.sh"
 (cd "$source_root/cmux-tui" && ensure_rust_targets "${rust_targets[@]}")
+
+# acpmux links cmux-tui-core, whose ghostty-vt-sys build script compiles libghostty-vt from the
+# ghostty-next submodule with ghostty-next's Zig (0.17, not a Mac's default 0.16). A job that
+# reaches this Cargo build without them, the NEXT DEV app compile among them (it checks out no
+# submodules and installs only the app's Zig), otherwise panics in that build script ("missing
+# build.zig"): NEXT DEV daily runs 46326627258 and 46325925345 (2026-11-30), on a fallback
+# cmux-tui tree whose acpmux is another commit's and so is built here (#68808). Nightly installs
+# both itself first.
+if [[ -z "${CMUX_GHOSTTY_SRC:-}" && ! -f "$source_root/ghostty-next/build.zig" ]]; then
+  echo "==> initializing the ghostty-next submodule (libghostty-vt for acpmux)"
+  (cd "$source_root" && bash scripts/ci/init-submodule.sh ghostty-next)
+fi
+if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then
+  export ZIG="$CMUX_VT_ZIG"
+elif [[ -z "${ZIG:-}" && "${GITHUB_ACTIONS:-}" == true ]]; then
+  vt_zig_env="$(mktemp)"
+  (cd "$source_root" && GITHUB_ENV="$vt_zig_env" GITHUB_PATH="" GHOSTTY_ZIG_SOURCE=ghostty-next \
+    ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh) >&2
+  ZIG="$(sed -n 's/^CMUX_VT_ZIG=//p' "$vt_zig_env" | tail -1)"
+  rm -f "$vt_zig_env"
+  [[ -x "$ZIG" ]] || { echo "error: no ghostty-next Zig for libghostty-vt" >&2; exit 1; }
+  export ZIG
+fi
+[[ -n "${ZIG:-}" ]] && echo "==> libghostty-vt zig: $ZIG ($("$ZIG" version 2>/dev/null || echo unknown))"
 
 # A persistent target dir in the tree's own (ignored) cmux-tui/target: the
 # next commit of a warm tree or fleet slot compiles incrementally instead of

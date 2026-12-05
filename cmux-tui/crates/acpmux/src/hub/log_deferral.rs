@@ -21,6 +21,11 @@ impl Hub {
         stored_only: bool,
         notify: bool,
     ) -> (EventRecord, bool) {
+        // A record that opens a turn while another is open ends that one first
+        // (`turn_terminal.rs`): every turn the log opens ends in one `turn_result`.
+        if dir == "mux" {
+            self.end_replaced_turn(session, kind, &msg, at, notify);
+        }
         let now = at.unwrap_or_else(now_ms);
         let mut keep = session.log_deferral.lock().unwrap_or_else(|e| e.into_inner()).keep(
             dir,
@@ -58,6 +63,9 @@ impl Hub {
             kept,
             notify,
         );
+        if stored && record.dir == "mux" {
+            self.note_turn_record(session, &record.kind, &record.msg, record.seq);
+        }
         let settled = {
             let mut deferral = session.log_deferral.lock().unwrap_or_else(|e| e.into_inner());
             if stored {
@@ -216,6 +224,6 @@ pub(super) enum Kept {
     Stub(Value),
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "log_deferral_tests.rs"]
 mod tests;

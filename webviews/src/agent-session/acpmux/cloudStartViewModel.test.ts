@@ -3,10 +3,11 @@
 // waits and its live clock (never a usual wait), from the same rows the startup checklist shows.
 import { expect, test } from "bun:test";
 import type { CloudStartProgress } from "./cloudStartProgress";
-import { quietStage, stageClock, startupChecklist } from "./cloudStartViewModel";
+import { MACHINE_START_SLOW_MS, quietStage, stageClock, startupChecklist } from "./cloudStartViewModel";
 
 const base: CloudStartProgress = { key: "k", task: "fix the build", state: "starting", folder: "paint" };
-const stage = (start: CloudStartProgress) => quietStage(start, startupChecklist(start, undefined, 20_000, "en"));
+const stage = (start: CloudStartProgress, now = 20_000) =>
+  quietStage(start, startupChecklist(start, undefined, now, "en"), undefined, now);
 
 test("a start just sent is starting its machine, with no usual-wait hint", () => {
   expect(stage(base)).toEqual({
@@ -23,11 +24,17 @@ test("a start just sent is starting its machine, with no usual-wait hint", () =>
 });
 
 test("the copy stage says the copy's own progress when the host reports it", () => {
-  const copying = { ...base, step: "folder" } as const;
-  expect(stage(copying)).toMatchObject({
+  // Before any copy line the folder is linked, not copied: a folder of this Mac is projected by default.
+  const linking = { ...base, step: "folder" } as const;
+  expect(stage(linking)).toMatchObject({
     id: "clone",
-    label: "Copying your project",
+    label: "Linking your folder",
     step: 2,
+  });
+  // A seed or copy under way says it copies.
+  expect(stage({ ...linking, clone: { state: "running", phase: "copy" } })).toMatchObject({
+    id: "clone",
+    label: "Copying your folder",
   });
   const clone = {
     state: "running",
@@ -45,8 +52,39 @@ test("the copy stage says the copy's own progress when the host reports it", () 
 test("a GitHub repository's start says it clones from GitHub, never that it copies the project (cmux#53226)", () => {
   const cloning = { ...base, step: "folder", cwd: "github:manaflow-ai/cmuxterm-hq", folder: "cmuxterm-hq" } as const;
   expect(stage(cloning)).toMatchObject({ id: "clone", label: "Cloning from GitHub" });
-  // A folder of this Mac is still copied.
-  expect(stage({ ...base, step: "folder", cwd: "/Users/dev/paint" })).toMatchObject({ label: "Copying your project" });
+  // A folder of this Mac is linked (projected), and says it copies once a copy is under way.
+  expect(stage({ ...base, step: "folder", cwd: "/Users/dev/paint" })).toMatchObject({
+    label: "Linking your folder",
+  });
+  expect(
+    stage({ ...base, step: "folder", cwd: "/Users/dev/paint", clone: { state: "running", phase: "prepare" } }),
+  ).toMatchObject({ label: "Copying your folder" });
+});
+
+// cmux#66260: the folder step says what happens to the source the person picked, never "Connecting your project".
+test("the folder step's line, by the start's source: a local folder, a GitHub repository, or none", () => {
+  const folderStep = (start: CloudStartProgress) => stage({ ...start, machineFinishedAt: 11_000, step: "folder" });
+  // A local folder is projected by default: nothing is copied, so the line links it.
+  const local = { ...base, cwd: "/Users/dev/paint" } as const;
+  expect(folderStep(local)).toMatchObject({ id: "clone", label: "Linking your folder", step: 2, steps: 3 });
+  // Its projection fell back (or a seed or copy runs): the line says the folder is copied, with the files so far.
+  expect(folderStep({ ...local, clone: { state: "running", phase: "projection_fallback" } })).toMatchObject({
+    label: "Copying your folder",
+  });
+  expect(
+    folderStep({ ...local, clone: { state: "running", phase: "copy", progress: { filesDone: 3, filesTotal: 9 } } }),
+  ).toMatchObject({ label: "Copying your folder", detail: "3 of 9 files" });
+  // A GitHub repository is cloned on the machine: nothing of this Mac is linked or copied.
+  const github = { ...base, cwd: "github:manaflow-ai/cmux", folder: "cmux" } as const;
+  expect(folderStep(github)).toMatchObject({ id: "clone", label: "Cloning from GitHub", step: 2, steps: 3 });
+  expect(folderStep({ ...github, clone: { state: "running", phase: "fetch" } })).toMatchObject({
+    label: "Cloning from GitHub",
+  });
+  // No folder (a chat in the machine's home): there is no folder step, the agent's start follows the machine.
+  const none: CloudStartProgress = { key: "k", task: "hi", state: "starting", home: true };
+  expect(stage(none)).toMatchObject({ id: "machine", step: 1, steps: 2 });
+  expect(stage({ ...none, step: "opening" })).toMatchObject({ id: "harness", step: 2, steps: 2 });
+  for (const start of [local, github, none]) expect(stage(start)?.label).not.toMatch(/Connecting|project/);
 });
 
 test("setup counts only once the host reports it, and a cached snapshot is quick", () => {
@@ -125,7 +163,7 @@ test("the checklist rows' durations use the same clock: seconds, then m:ss", () 
     "en",
   );
   expect(rows.map((row) => [row.id, row.duration])).toEqual([
-    ["machine", "<1s"],
+    ["machine", "0s"],
     ["clone", "1:15"],
     ["setup", "12s"],
     ["harness", undefined],
@@ -141,4 +179,26 @@ test("a machine waking from a pause or a resume says Waking machine, on its row 
   const up = startupChecklist({ ...waking, step: "folder" }, undefined, 20_000, "en");
   expect(up[0].detail).toBeUndefined();
   expect(stage({ ...base, step: "machine" })).toMatchObject({ label: "Starting your Cloud machine" });
+});
+
+test("the line's clock goes on from the Send across stages, never back to 0s (cmux#66059)", () => {
+  const sent: CloudStartProgress = { ...base, startedAt: 1_000, machineStartedAt: 7_000 };
+  expect(stage({ ...sent, step: "machine" })).toMatchObject({ id: "machine", since: 1_000 });
+  expect(stage({ ...sent, step: "folder", machineFinishedAt: 12_000 })).toMatchObject({ id: "clone", since: 1_000 });
+  expect(stage({ ...sent, step: "opening", machineFinishedAt: 12_000, harnessStartedAt: 20_000 })).toMatchObject({
+    since: 1_000,
+  });
+});
+
+// Production 2026-12-01: a new machine took up to 198 s to exist. Past a minute the line says the machine is taking
+// longer than usual beside its clock (Leo, 2026-12-01: "normal cloud working is the gate to launch").
+test("a machine still coming past a minute says it is taking longer than usual, and keeps its clock", () => {
+  const sent = { ...base, startedAt: 1_000 };
+  expect(stage(sent, 1_000 + MACHINE_START_SLOW_MS - 1)).not.toHaveProperty("detail");
+  expect(stage(sent, 1_000 + MACHINE_START_SLOW_MS)).toMatchObject({
+    id: "machine",
+    label: "Starting your Cloud machine",
+    detail: "taking longer than usual",
+    since: 1_000,
+  });
 });

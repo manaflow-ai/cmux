@@ -66,6 +66,10 @@ pub struct PoolKey {
     pub model: Option<String>,
     /// The effort a Claude Code agent was started on (its `--effort`), as `model`.
     pub effort: Option<String>,
+    /// The owner's connection binding its delivered credential carries (`AgentCredential::
+    /// connection`), never a secret: a withdrawal of that binding (Cloud opt-out, Disconnect)
+    /// ends the entry as it ends the chats bound to it (`pool_withdraw_bindings`).
+    pub binding: Option<String>,
 }
 
 impl PoolKey {
@@ -93,6 +97,7 @@ impl PoolKey {
         check("settingsFile", self.settings_file == other.settings_file);
         check("model", self.model == other.model);
         check("effort", self.effort == other.effort);
+        check("binding", self.binding == other.binding);
         out
     }
 
@@ -237,6 +242,17 @@ impl<T> Pool<T> {
     /// key is refused: nothing starts.
     pub fn want(&mut self, role: Role, key: PoolKey, now: Duration) -> Wanted<T> {
         if key.origin == Origin::Remote {
+            return Wanted::default();
+        }
+        // A spare never takes a reserved home chat's slot (`reserved.rs`): the reserved entry is
+        // this harness's warm agent in that folder already, on the key a home chat with no pick
+        // asks for. A personal spare moved into the reserved folder on another model replaced it,
+        // so the first home chat started cold (prod journey 45975681836, 11-27: warm-home answered
+        // "another key holds its slot (ready), differing in model"). The spare starts nothing; a
+        // chat that asks for its model starts cold as it would with no spare at all.
+        if role == Role::Spare
+            && self.entries.iter().any(|e| e.reserved && e.key != key && e.key.same_slot(&key))
+        {
             return Wanted::default();
         }
         let mut evicted = Vec::new();
@@ -493,8 +509,9 @@ impl<T> Pool<T> {
     }
 
     /// Keep the ready sessions' RSS (`rss`, bytes) at or under `cap`: the
-    /// entry that became ready first is evicted first. Returns the evicted.
-    pub fn enforce_cap(&mut self, cap: u64, rss: impl Fn(&T) -> u64) -> Vec<T> {
+    /// entry that became ready first is evicted first. Returns the evicted, each with whether it
+    /// held the spare role (its spare is held then, `spare_guard.rs`).
+    pub fn enforce_cap(&mut self, cap: u64, rss: impl Fn(&T) -> u64) -> Vec<(T, bool)> {
         let mut out = Vec::new();
         loop {
             let total: u64 = self
@@ -521,9 +538,14 @@ impl<T> Pool<T> {
             let e = self.entries.remove(i);
             e.settle();
             if let Slot::Ready(t) = e.slot {
-                out.push(t);
+                out.push((t, e.spare));
             }
         }
+    }
+
+    /// An entry holds or is starting a session for `key`.
+    pub fn holds(&self, key: &PoolKey) -> bool {
+        self.entries.iter().any(|e| &e.key == key && !matches!(e.slot, Slot::Empty))
     }
 
     /// Mutable access to every ready session (RSS updates).
@@ -571,6 +593,23 @@ impl<T> Pool<T> {
             .collect()
     }
 
+    /// Remove every entry whose key `pick` chooses, whatever it holds: a start still warming
+    /// for one finds its key gone and its session comes back to be ended (`complete`).
+    /// Returns the ready sessions, to end.
+    pub fn remove_keys(&mut self, pick: impl Fn(&PoolKey) -> bool) -> Vec<T> {
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.entries).into_iter().partition(|e| pick(&e.key));
+        self.entries = kept;
+        let mut out = Vec::new();
+        for e in gone {
+            e.settle();
+            if let Slot::Ready(t) = e.slot {
+                out.push(t);
+            }
+        }
+        out
+    }
+
     /// Empty the pool (config reload, shutdown); returns every ready session.
     pub fn clear(&mut self) -> Vec<T> {
         let mut out = Vec::new();
@@ -603,6 +642,6 @@ impl<T> Pool<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "policy_tests.rs"]
 mod tests;

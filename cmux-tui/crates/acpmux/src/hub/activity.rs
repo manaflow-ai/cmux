@@ -16,6 +16,13 @@
 //! call is in flight, so it never stalls. Those in flight that run a known build
 //! or test (`host_load::heavy_of_tool`) say so: the machine's load sample reads
 //! them from `daemon status` (`host_pressure.heavy`) instead of scanning processes.
+//!
+//! Each call in flight keeps when it started, its masked title and the bound it declared
+//! (`rawInput.timeout`, ms, as Claude Code's Bash sends): the oldest of them is the turn's
+//! `wchan` (RFD 0179 idea 12), what the turn sleeps on, read with no agent cooperation. A call
+//! still in flight past its declared bound stalls the turn from that bound (idea 15): the
+//! harness should have ended it, so a long build stalls only once it outlives its own timeout
+//! (by [`PAST_BOUND_GRACE_MS`]).
 
 use super::*;
 
@@ -38,11 +45,30 @@ pub struct TurnActivity {
     pub open_heavy: std::collections::BTreeMap<String, crate::host_load::Heavy>,
     /// How many tool calls this turn started (`usage_share.rs`), each counted once.
     pub tool_calls: u32,
+    /// The tool calls of [`Self::open_tools`] by id: when each started, its title, its bound.
+    pub open_calls: std::collections::BTreeMap<String, OpenCall>,
+}
+
+/// A tool call in flight: what [`TurnActivity::wchan`] reports.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct OpenCall {
+    /// When acpmux first saw it, ms since the epoch.
+    pub started_at: u64,
+    /// Its latest title, masked and cut like [`TurnActivity::activity`]; None while untitled.
+    pub title: Option<String>,
+    /// The bound it declared at its start (`rawInput.timeout`, ms); None when it declared none.
+    pub bound_ms: Option<u64>,
 }
 
 impl TurnActivity {
     /// Notes a `tool_call` or `tool_call_update` in `update`: in flight until it completes or fails.
+    #[cfg(test)]
     fn note_tool(&mut self, update: &Value) {
+        self.note_tool_at(update, 0);
+    }
+
+    /// [`Self::note_tool`], the call seen at `at` (ms).
+    fn note_tool_at(&mut self, update: &Value, at: u64) {
         let kind = update.get("sessionUpdate").and_then(Value::as_str);
         let Some(id) = update.get("toolCallId").and_then(Value::as_str) else { return };
         if !matches!(kind, Some("tool_call" | "tool_call_update")) {
@@ -51,12 +77,25 @@ impl TurnActivity {
         let status = update.get("status").and_then(Value::as_str);
         if matches!(status, Some("completed" | "failed")) {
             self.open_heavy.remove(id);
+            self.open_calls.remove(id);
             if !self.open_tools.remove(id) {
                 self.open_past_cap = self.open_past_cap.saturating_sub(1);
             }
             return;
         }
         self.note_open(id, kind, status);
+        if self.open_tools.contains(id) {
+            let call = self
+                .open_calls
+                .entry(id.to_owned())
+                .or_insert_with(|| OpenCall { started_at: at, ..Default::default() });
+            if let Some(title) = activity_of(update) {
+                call.title = Some(title);
+            }
+            if let Some(bound) = update.pointer("/rawInput/timeout").and_then(Value::as_u64) {
+                call.bound_ms = Some(bound);
+            }
+        }
         // Its command may come with the call or in a later update (a call named early).
         if self.open_tools.contains(id)
             && let Some(heavy) = crate::host_load::heavy_of_tool(update)
@@ -83,16 +122,47 @@ impl TurnActivity {
 
     /// Notes `update`'s activity and tool calls (`Hub::note_activity`; an adopted host's turn,
     /// rebuilt from the log, `hosts.rs`).
-    pub(super) fn note(&mut self, update: &Value) {
+    pub(super) fn note(&mut self, update: &Value, at: u64) {
         if matches!(
             update.get("sessionUpdate").and_then(Value::as_str),
             Some("tool_call" | "tool_call_update")
         ) {
-            self.note_tool(update);
+            self.note_tool_at(update, at);
         }
         if let Some(title) = activity_of(update) {
             self.activity = Some(title);
         }
+    }
+
+    /// What the turn sleeps on: its oldest tool call in flight, with its id (ties: the lower id).
+    pub(super) fn wchan(&self) -> Option<(String, OpenCall)> {
+        self.open_calls
+            .iter()
+            .min_by_key(|(id, c)| (c.started_at, (*id).clone()))
+            .map(|(id, c)| (id.clone(), c.clone()))
+    }
+
+    /// [`TurnActivity::wchan`] as the row `turn.wchan` and the death record show.
+    pub(super) fn wchan_row(&self) -> Option<crate::protocol::session::Wchan> {
+        self.wchan().map(|(id, c)| crate::protocol::session::Wchan {
+            tool_call_id: id,
+            title: c.title,
+            started_at: c.started_at,
+            bound_ms: c.bound_ms,
+        })
+    }
+
+    /// Since when a call in flight has been past the bound it declared, plus [`PAST_BOUND_GRACE_MS`],
+    /// by `now`: the earliest such time at or before `now`; None while every call is within it.
+    /// The harness should have ended such a call, so the turn waits on nothing that will answer.
+    pub(super) fn past_bound_since(&self, now: u64) -> Option<u64> {
+        self.open_calls
+            .values()
+            .filter_map(|c| {
+                Some(c.started_at.saturating_add(c.bound_ms?).saturating_add(PAST_BOUND_GRACE_MS))
+            })
+            .filter(|due| *due <= now)
+            .min()
     }
 
     /// Whether a tool call of the turn is in flight.
@@ -111,22 +181,58 @@ pub(super) fn activity_of(update: &Value) -> Option<String> {
             .as_str()
             .map(|t| super::session::masked_preview(t, ACTIVITY_CHARS))
             .filter(|t| !t.is_empty()),
+        "session_info_update" => model_retry_of(update),
         _ => None,
     }
 }
 
+/// A harness retrying a refused model call (`_meta.acpmux.modelRetry`, Claude Code's `api_retry`,
+/// `claude_stdio/inbound.rs`), as the turn's activity: "Model retrying: 429 rate_limit (attempt 3
+/// of 10)". A turn that only retries otherwise reads as running with no activity at all.
+fn model_retry_of(update: &Value) -> Option<String> {
+    let retry = update.pointer("/_meta/acpmux/modelRetry")?;
+    let mut said = String::from("Model retrying:");
+    if let Some(status) = retry["errorStatus"].as_u64() {
+        said.push_str(&format!(" {status}"));
+    }
+    if let Some(error) = retry["error"].as_str().filter(|e| !e.is_empty()) {
+        said.push_str(&format!(" {error}"));
+    }
+    if said.ends_with(':') {
+        said.push_str(" refused");
+    }
+    match (retry["attempt"].as_u64(), retry["maxRetries"].as_u64()) {
+        (Some(a), Some(m)) => said.push_str(&format!(" (attempt {a} of {m})")),
+        (Some(a), None) => said.push_str(&format!(" (attempt {a})")),
+        _ => {}
+    }
+    Some(super::session::masked_preview(&said, ACTIVITY_CHARS))
+}
+
+/// How long past its declared bound a call in flight may run before it stalls its turn: the
+/// harness's own kill and its `completed` update may land a little late.
+pub(super) const PAST_BOUND_GRACE_MS: u64 = 2 * 60 * 1000;
+
 /// Since when a running turn that started at `started_at` has stalled, or None: its model's last
 /// sign was at `heard_at` (0: none; the prompt counts as one), no tool call is in flight
-/// (`in_flight`), and it has been quiet `after` ms or more by `now` (module docs).
+/// (`in_flight`), and it has been quiet `after` ms or more by `now` (module docs). A call in flight
+/// past the bound it declared stalls it too, from that bound (`past_bound`, RFD 0179 idea 15).
 pub(super) fn stalled_since(
     started_at: u64,
     heard_at: u64,
     in_flight: bool,
     now: u64,
     after: Option<u64>,
+    past_bound: Option<u64>,
 ) -> Option<u64> {
     let quiet_since = started_at.max(heard_at);
-    (!in_flight && now.saturating_sub(quiet_since) >= after?).then_some(quiet_since)
+    let quiet = after
+        .filter(|after| !in_flight && now.saturating_sub(quiet_since) >= *after)
+        .map(|_| quiet_since);
+    match (quiet, past_bound) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 impl Hub {
@@ -134,153 +240,17 @@ impl Hub {
     /// runs: an update after the turn ended does not outlive it.
     pub(super) fn note_activity(&self, session: &Session, update: &Value) {
         let kind = update.get("sessionUpdate").and_then(Value::as_str);
-        if !matches!(kind, Some("tool_call" | "tool_call_update")) {
+        let retry = update.pointer("/_meta/acpmux/modelRetry").is_some();
+        if !matches!(kind, Some("tool_call" | "tool_call_update")) && !retry {
             return;
         }
         let mut turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(turn) = turn.as_mut() {
-            turn.doing.note(update);
+            turn.doing.note(update, crate::store::now_ms());
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tool_call_names_the_activity() {
-        let u = json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Run  cargo test\n-p acpmux", "status": "pending"});
-        assert_eq!(activity_of(&u), Some("Run cargo test -p acpmux".into()));
-    }
-
-    #[test]
-    fn an_untitled_update_says_nothing() {
-        let u =
-            json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"});
-        assert_eq!(activity_of(&u), None);
-        assert_eq!(activity_of(&json!({"sessionUpdate": "agent_message_chunk"})), None);
-    }
-
-    #[test]
-    fn a_tool_call_is_in_flight_until_it_completes_or_fails() {
-        let mut doing = TurnActivity::default();
-        doing
-            .note_tool(&json!({"sessionUpdate": "tool_call", "toolCallId": "a", "title": "Build"}));
-        doing.note_tool(
-            &json!({"sessionUpdate": "tool_call", "toolCallId": "b", "status": "pending"}),
-        );
-        assert!(doing.tool_in_flight());
-        doing.note_tool(
-            &json!({"sessionUpdate": "tool_call_update", "toolCallId": "a", "title": "Built"}),
-        );
-        doing.note_tool(
-            &json!({"sessionUpdate": "tool_call_update", "toolCallId": "a", "status": "completed"}),
-        );
-        assert!(doing.tool_in_flight(), "b still runs");
-        doing.note_tool(
-            &json!({"sessionUpdate": "tool_call_update", "toolCallId": "b", "status": "failed"}),
-        );
-        assert!(!doing.tool_in_flight());
-        // A call that starts already done is never in flight.
-        doing.note_tool(
-            &json!({"sessionUpdate": "tool_call", "toolCallId": "c", "status": "completed"}),
-        );
-        assert!(!doing.tool_in_flight());
-    }
-
-    #[test]
-    fn a_build_in_flight_is_heavy_until_it_ends() {
-        let mut doing = TurnActivity::default();
-        let call = |id: &str, command: &str| {
-            json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute",
-                   "status": "in_progress", "rawInput": {"command": command}})
-        };
-        doing.note_tool(&call("a", "cd /w && cargo build -p acpmux"));
-        doing.note_tool(&call("b", "git status"));
-        let build = crate::host_load::classify_command("cargo build");
-        assert_eq!(doing.open_heavy.get("a").copied(), build);
-        assert!(!doing.open_heavy.contains_key("b"), "not a build or test");
-        // A call named early gets its command in a later update.
-        doing.note_tool(
-            &json!({"sessionUpdate": "tool_call", "toolCallId": "c", "status": "pending"}),
-        );
-        doing.note_tool(&json!({"sessionUpdate": "tool_call_update", "toolCallId": "c",
-                                "rawInput": {"command": ["bash", "-lc", "go test ./..."]}}));
-        assert_eq!(
-            doing.open_heavy.get("c").copied(),
-            crate::host_load::classify_command("go test")
-        );
-        doing.note_tool(
-            &json!({"sessionUpdate": "tool_call_update", "toolCallId": "a", "status": "completed"}),
-        );
-        doing.note_tool(
-            &json!({"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "failed"}),
-        );
-        assert!(doing.open_heavy.is_empty());
-        // An update for a call that is not in flight adds nothing.
-        doing.note_tool(&json!({"sessionUpdate": "tool_call_update", "toolCallId": "z",
-                                "rawInput": {"command": "cargo test"}}));
-        assert!(doing.open_heavy.is_empty());
-    }
-
-    #[test]
-    fn tool_calls_past_the_cap_stay_in_flight_only_until_they_end() {
-        let mut doing = TurnActivity::default();
-        let n = MAX_OPEN_TOOLS + 3;
-        for i in 0..n {
-            let id = format!("t{i}");
-            doing.note_tool(&json!({"sessionUpdate": "tool_call", "toolCallId": id}));
-            doing.note_tool(&json!({
-                "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "in_progress"
-            }));
-        }
-        for i in 0..n {
-            assert!(doing.tool_in_flight(), "t{i} and later still run");
-            doing.note_tool(&json!({
-                "sessionUpdate": "tool_call_update", "toolCallId": format!("t{i}"),
-                "status": "completed"
-            }));
-        }
-        assert!(!doing.tool_in_flight());
-    }
-
-    #[test]
-    fn a_turn_stalls_when_its_model_is_quiet_with_no_tool_in_flight() {
-        let after = Some(600_000);
-        // Heard a minute ago: not stalled.
-        assert_eq!(stalled_since(1_000, 2_000_000, false, 2_060_000, after), None);
-        // Quiet ten minutes: stalled since it was last heard.
-        assert_eq!(stalled_since(1_000, 2_000_000, false, 2_600_000, after), Some(2_000_000));
-        // Never heard: quiet since the prompt.
-        assert_eq!(stalled_since(1_000, 0, false, 601_000, after), Some(1_000));
-        // Heard only in an earlier turn: quiet since this turn's prompt.
-        assert_eq!(stalled_since(5_000, 4_000, false, 300_000, after), None);
-        // A tool call in flight (a long build) never stalls, and 0 turns it off.
-        assert_eq!(stalled_since(1_000, 0, true, 99_000_000, after), None);
-        assert_eq!(stalled_since(1_000, 0, false, 99_000_000, None), None);
-    }
-
-    #[test]
-    fn a_secret_in_a_tool_title_is_masked() {
-        // A fake key, assembled so no file holds one.
-        let key = format!("AKIA{}", "Q7ZJ4XK2MD5P3WRT");
-        let mut doing = TurnActivity::default();
-        doing.note(&json!({"sessionUpdate": "tool_call", "toolCallId": "t1",
-                           "title": format!("curl -H 'x-key: {key}' https://example.com")}));
-        let activity = doing.activity.unwrap();
-        assert!(activity.starts_with("curl -H") && !activity.contains(&key), "{activity}");
-        // Masked before the cut: a key straddling it leaves no head.
-        let pad = "x ".repeat((ACTIVITY_CHARS - 10) / 2);
-        let u = json!({"sessionUpdate": "tool_call", "title": format!("{pad}{key}")});
-        let cut = format!("{:?}", activity_of(&u));
-        assert!(cut.contains('…') && !cut.contains("AKIAQ7"), "{cut}");
-    }
-
-    #[test]
-    fn a_long_title_is_cut() {
-        let u = json!({"sessionUpdate": "tool_call", "title": "x".repeat(500)});
-        let Some(t) = activity_of(&u) else { panic!() };
-        assert_eq!(t.chars().count(), ACTIVITY_CHARS + 1);
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "activity_tests.rs"]
+mod tests;

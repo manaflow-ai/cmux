@@ -20,6 +20,9 @@ use super::supervisor::{Config, OpRouter, Supervisor};
 
 /// Callback ids at and above this belong to a run's own call.
 const RUN_CALL: u64 = 1 << 20;
+/// The callback and sub of the stream a mount with `ctx.open_stream` opens (`streams.rs`).
+const STREAM_CB: u64 = 1 << 21;
+const STREAM_SUB: u64 = 900;
 
 #[test]
 #[ignore = "the scripted app host that supervisor tests spawn; does nothing without fd 3"]
@@ -49,6 +52,10 @@ fn scripted_app_host() {
     // of its export's name, so a test can save a new script and see the open
     // view draw it (a sidebar rows or pane save, as a person makes one).
     let mut scene_text: Option<String> = None;
+    // `ctx.open_stream {params, consume?, close_after?}`: the mount opens `terminal.attach` with
+    // `params`; each item is answered `consumed` (`consume`), or the stream is closed after
+    // `close_after` items.
+    let (mut stream_consume, mut stream_close_after, mut stream_items) = (false, None, 0u64);
     for line in BufReader::new(stream).lines() {
         let Ok(line) = line else { break };
         let message = serde_json::from_str::<ToHost>(&line).expect("protocol");
@@ -62,7 +69,7 @@ fn scripted_app_host() {
                     error: "SyntaxError: expecting ';' at main.js:2:12".into(),
                 });
             }
-            ToHost::Init { main, settings, .. } => {
+            ToHost::Init { main, settings, state, .. } => {
                 scene_text = main
                     .split("SCENE_TEXT ")
                     .nth(1)
@@ -74,6 +81,14 @@ fn scripted_app_host() {
                     send(FromHost::Log {
                         level: "info".into(),
                         message: format!("init-settings {settings}"),
+                    });
+                }
+                // The kept scene state (`cmux.state`) the supervisor handed this start.
+                if let Some(state) = state.filter(|s| s.as_object().is_some_and(|s| !s.is_empty()))
+                {
+                    send(FromHost::Log {
+                        level: "info".into(),
+                        message: format!("init-state {state}"),
                     });
                 }
                 // Top-level code that subscribes, as `cmux.events.on(...)` does.
@@ -113,6 +128,21 @@ fn scripted_app_host() {
                     send(FromHost::Scene { mount: mount.clone(), ops: Value::Array(ops) });
                     send(FromHost::Mounted { mount, error: None });
                     continue;
+                }
+                // `keep`: the view keeps these values, as `cmux.state` writes do.
+                if !ctx["keep"].is_null() {
+                    send(FromHost::State { values: ctx["keep"].clone() });
+                }
+                if let Some(stream) = ctx.get("open_stream") {
+                    stream_consume = stream["consume"] == true;
+                    stream_close_after = stream["close_after"].as_u64();
+                    send(FromHost::Open {
+                        cb: STREAM_CB,
+                        sub: STREAM_SUB,
+                        name: stream["op"].as_str().unwrap_or("terminal.attach").into(),
+                        params: stream["params"].clone(),
+                        options: json!({}),
+                    });
                 }
                 if export == "renderLive" {
                     send(FromHost::Subscribe {
@@ -156,6 +186,12 @@ fn scripted_app_host() {
                         options,
                     });
                 }
+            }
+            ToHost::Resolve { cb, ok, body } if cb == STREAM_CB => {
+                send(FromHost::Log {
+                    level: "info".into(),
+                    message: format!("stream-open {ok} {body}"),
+                });
             }
             ToHost::Resolve { cb, ok, body } if cb >= RUN_CALL => {
                 // The answer to a run's own call finishes the run.
@@ -223,6 +259,14 @@ fn scripted_app_host() {
                     level: "info".into(),
                     message: format!("event-body {sub} {body}"),
                 });
+                if sub == STREAM_SUB && body.get("item").is_some() {
+                    stream_items += 1;
+                    if stream_close_after == Some(stream_items) {
+                        send(FromHost::Unsubscribe { sub });
+                    } else if stream_consume {
+                        send(FromHost::Consumed { sub });
+                    }
+                }
             }
             ToHost::Settings { values } => {
                 if let Some(barrier) = values["test_event_barrier"].as_str() {
@@ -278,6 +322,11 @@ type Publish = super::supervisor::StreamPublish;
 struct FakeRouter {
     calls: Mutex<Vec<RoutedCall>>,
     publish: Mutex<Option<Publish>>,
+    /// The cmux settings a setting-backed App Store entry reads and writes, by dotted key.
+    settings: Mutex<std::collections::HashMap<String, Value>>,
+    refuse_setting_write: Mutex<bool>,
+    /// Every stream an app opened (`open_stream`), oldest first.
+    streams: Mutex<Vec<super::streams::AppStreamSink>>,
 }
 
 impl OpRouter for Arc<FakeRouter> {
@@ -304,6 +353,47 @@ impl OpRouter for Arc<FakeRouter> {
 
     fn owns(&self, op: &str) -> bool {
         !super::provider::FAMILIES.contains(&super::provider::family_of(op))
+    }
+
+    fn setting_get(&self, key: &str) -> Option<Value> {
+        self.settings.lock().unwrap().get(key).cloned()
+    }
+
+    /// `params.items` items `{n}` as the app has room, then `{reason: completed}` when `params.end`;
+    /// `params.refuse` refuses the open.
+    fn open_stream(
+        &self,
+        _app: &str,
+        _op: &str,
+        params: Value,
+        sink: super::streams::AppStreamSink,
+    ) -> Result<Value, Value> {
+        if params["refuse"] == true {
+            return Err(
+                json!({ "code": "selector.not_found", "message": "no such terminal", "retryable": false }),
+            );
+        }
+        self.streams.lock().unwrap().push(sink.clone());
+        let (items, end) = (params["items"].as_u64().unwrap_or(0), params["end"] == true);
+        std::thread::spawn(move || {
+            for n in 0..items {
+                if !sink.wait_for_room() || !sink.item(json!({ "n": n })) {
+                    return;
+                }
+            }
+            if end {
+                sink.end(json!({ "reason": "completed" }));
+            }
+        });
+        Ok(json!({ "value": { "stream_id": "stream_test" } }))
+    }
+
+    fn setting_set(&self, key: &str, value: Value) -> Result<(), super::supervisor::ApiError> {
+        if *self.refuse_setting_write.lock().unwrap() {
+            return Err(super::supervisor::ApiError::new("apps.setting", "setting is managed"));
+        }
+        self.settings.lock().unwrap().insert(key.to_string(), value);
+        Ok(())
     }
 }
 
@@ -494,9 +584,26 @@ impl Fixture {
         self.supervisor.set(CLIENT, op)
     }
 
+    /// An install with no consent card (`cmux apps set`, a script): the tier defaults.
     fn install(&self, app: &str) {
         self.set(&format!("install-{app}"), app, Origin::User, |o| o.installed = Some(true))
             .unwrap();
+    }
+
+    /// The person's Install on the app's consent card: the install carries the card's
+    /// `scopes_digest` (`apps.catalog.get`), so it grants what the card listed.
+    fn install_from_card(&self, app: &str) {
+        let card = self
+            .supervisor
+            .store_call(CLIENT, "apps.catalog.get", json!({ "app": app }), Origin::Cli)
+            .unwrap();
+        let digest = card["scopes_digest"].as_str().map(str::to_owned);
+        assert!(digest.is_some(), "the card names its scopes: {card}");
+        self.set(&format!("install-{app}"), app, Origin::User, |o| {
+            o.installed = Some(true);
+            o.scopes_digest = digest;
+        })
+        .unwrap();
     }
 
     /// Blocks until an event matches (or fails after 10 s).
@@ -651,38 +758,6 @@ fn unverified_apps_start_sandboxed_with_read_scopes() {
     assert_eq!(spy["sandboxed"], true);
     assert_eq!(spy["grants"], json!(["workspace:read"]));
     assert_eq!(spy["source"], "local");
-}
-
-/// An App Store package (`CMUX_APPS_DIRS`, tier unverified) installed with
-/// one click: the consent card listed its `net:` scope, so the confirmed
-/// install grants it and the app reaches that host at once (base red: the
-/// install granted read scopes only and stayed sandboxed, so a weather
-/// widget fetched nothing until the person changed two settings).
-#[test]
-fn a_store_install_grants_the_scopes_its_consent_card_listed() {
-    let f = fixture();
-    let extra = f.state.parent().unwrap().join("extra");
-    write_app(
-        &extra,
-        "weather",
-        "acme/weather",
-        json!({ "workspace:read": "r", "net:api.example.com": "forecasts" }),
-    );
-    let path = extra.join("weather/cmux-app.json");
-    let mut manifest: Value =
-        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    manifest["repository"] = json!("https://github.com/acme/weather");
-    std::fs::write(&path, manifest.to_string()).unwrap();
-    f.supervisor.reload_local_apps(&Default::default());
-    assert_eq!(app_entry(&f.supervisor.list(), "acme/weather")["tier"], "unverified");
-    let args = json!({ "app": "acme/weather", "idempotency_key": "one-click" });
-    f.supervisor.store_call(CLIENT, "apps.install", args, Origin::User).unwrap();
-    let weather = app_entry(&f.supervisor.list(), "acme/weather");
-    assert_eq!(weather["grants"], json!(["net:api.example.com", "workspace:read"]), "{weather}");
-    assert_eq!(weather["sandboxed"], false, "{weather}");
-    f.mount("m1", "acme/weather", "cmux.section/1", json!({}));
-    let fetched = f.call("m1", "net.fetch", json!({ "url": "https://api.example.com/x" }), false);
-    assert_eq!(fetched["body"]["value"]["body"], "hi", "{fetched}");
 }
 
 #[test]
@@ -1334,6 +1409,97 @@ fn native_pane_apps_install_and_list_but_never_spawn_a_host() {
     );
 }
 
+/// The App Store's Auto cleanup (`first-party-apps/worktree-cleanup`, the shipped manifest): a
+/// first-party entry whose enabled switch is the cmux setting `worktrees.autoCleanup`, which
+/// acpmux reads before each automatic pass. It lists on by default (acpmux's default), the
+/// person's switch writes the setting, an agent's is refused, and an edit of the setting made
+/// elsewhere shows in the store; a switch that leaves the install record as it was still tells
+/// every page to read the entry again.
+#[test]
+fn the_auto_cleanup_entry_switches_its_cmux_setting() {
+    const ID: &str = "cmux/worktree-cleanup";
+    const KEY: &str = "worktrees.autoCleanup";
+    let root = temp_dir();
+    let app = root.0.join("bundled/worktree-cleanup");
+    std::fs::create_dir_all(&app).unwrap();
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../first-party-apps/worktree-cleanup/cmux-app.v2.json");
+    std::fs::copy(shipped, app.join("cmux-app.v2.json")).unwrap();
+    let f = fixture_with(&[ID], Duration::from_secs(60), root);
+    let row = |f: &Fixture| {
+        let list =
+            f.supervisor.store_call(CLIENT, "apps.catalog.list", json!({}), Origin::User).unwrap();
+        list["listings"].as_array().unwrap().iter().find(|l| l["app"] == ID).cloned().unwrap()
+    };
+    let installed = |f: &Fixture| {
+        let list = f
+            .supervisor
+            .store_call(CLIENT, "apps.installed.list", json!({}), Origin::User)
+            .unwrap();
+        list["apps"].as_array().unwrap().iter().find(|a| a["app"] == ID).cloned().unwrap()
+    };
+    let set = |f: &Fixture, key: &str, on: bool, origin: Origin| {
+        f.supervisor.store_call(
+            CLIENT,
+            "apps.set",
+            json!({ "app": ID, "enabled": on, "idempotency_key": key }),
+            origin,
+        )
+    };
+    let first = row(&f);
+    assert_eq!(first["name"], "Auto cleanup");
+    assert_eq!(first["hide_only"], json!(true));
+    assert_eq!(first["install"]["enabled"], json!(true), "on by default, as acpmux reads it");
+
+    let refused = set(&f, "k0", false, Origin::Script).unwrap_err();
+    assert_eq!(refused.code, "apps.origin", "an agent never turns cleanup off");
+    assert!(f.router.settings.lock().unwrap().get(KEY).is_none());
+
+    let answer = set(&f, "k1", false, Origin::User).unwrap();
+    assert_eq!(answer["app"]["state"]["enabled"], json!(false));
+    assert_eq!(f.router.settings.lock().unwrap().get(KEY), Some(&json!(false)));
+    assert_eq!(row(&f)["install"]["enabled"], json!(false));
+    assert_eq!(installed(&f)["state"]["enabled"], json!(false));
+
+    // `cmux-next.json` edited by hand (or the Settings page): the store follows the setting.
+    f.router.settings.lock().unwrap().insert(KEY.into(), json!(true));
+    assert_eq!(row(&f)["install"]["enabled"], json!(true));
+    assert_eq!(installed(&f)["state"]["enabled"], json!(true));
+
+    // Off again: the install record already says off, so only the entry's own event refreshes
+    // the page.
+    while f.events.try_recv().is_ok() {}
+    set(&f, "k2", false, Origin::User).unwrap();
+    assert_eq!(f.router.settings.lock().unwrap().get(KEY), Some(&json!(false)));
+    f.wait("the entry's apps-changed", |e| {
+        e["event"] == "apps-changed" && e["app"] == ID && e["transaction"] == "k2"
+    });
+
+    // A delayed retry of an older switch must not undo the person's newer choice.
+    set(&f, "k3", true, Origin::User).unwrap();
+    set(&f, "k4", false, Origin::User).unwrap();
+    let replay = set(&f, "k3", true, Origin::User).unwrap();
+    assert_eq!(replay["app"]["state"]["enabled"], json!(false));
+    assert_eq!(f.router.settings.lock().unwrap().get(KEY), Some(&json!(false)));
+    assert_eq!(row(&f)["install"]["enabled"], json!(false));
+
+    // Settings edits outside the App Store also survive retries of committed switches.
+    f.router.settings.lock().unwrap().insert(KEY.into(), json!(true));
+    let replay = set(&f, "k4", false, Origin::User).unwrap();
+    assert_eq!(replay["app"]["state"]["enabled"], json!(true));
+    assert_eq!(f.router.settings.lock().unwrap().get(KEY), Some(&json!(true)));
+
+    // A settings refusal must not consume the key: after it clears the same request can act.
+    *f.router.refuse_setting_write.lock().unwrap() = true;
+    let refused = set(&f, "k5", false, Origin::User).unwrap_err();
+    assert_eq!(refused.code, "apps.setting");
+    assert_eq!(f.router.settings.lock().unwrap().get(KEY), Some(&json!(true)));
+    *f.router.refuse_setting_write.lock().unwrap() = false;
+    let retried = set(&f, "k5", false, Origin::User).unwrap();
+    assert_eq!(retried["app"]["state"]["enabled"], json!(false));
+    assert_eq!(f.router.settings.lock().unwrap().get(KEY), Some(&json!(false)));
+}
+
 #[test]
 fn apps_list_shows_scope_classes_and_elevated_grants_need_the_user() {
     let root = temp_dir();
@@ -1427,6 +1593,8 @@ mod page_calls;
 #[path = "supervisor_activation_tests.rs"]
 mod activation;
 
+#[path = "supervisor_stream_tests.rs"]
+mod streams;
 #[path = "supervisor_load_tests.rs"]
 mod under_load;
 
@@ -1435,6 +1603,9 @@ mod synced;
 
 #[path = "supervisor_git_tests.rs"]
 mod git_installs;
+
+#[path = "supervisor_git_update_tests.rs"]
+mod git_updates;
 
 #[path = "supervisor_scale_tests.rs"]
 mod at_scale;

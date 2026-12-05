@@ -8,6 +8,7 @@ import CmuxMobileFeed
 import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileTerminal
+import CmuxMobileTransport
 import CmuxMobileWorkspaces
 import QuartzCore
 import SwiftUI
@@ -26,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-offline", "retry-workspaces-updating", "retry-home-updating", "retry-chat-updating", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "resume-chat", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat"]).union(feedClosedTabsNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "home-pull-refresh", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench"]).union(feedClosedTabsNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -57,7 +58,7 @@ struct DemoDriver {
             shell.store.teamDataState = .failed
         // CMUX-49: the launch states (`retry-` names: public captures, no real names).
         // A first launch (nothing cached) loading, waiting offline, or failed; and a
-        // cached list whose refresh failed (the rows stay; no connection text).
+        // cached list whose refresh failed (the rows stay, marked last known).
         case "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed":
             shell.tab = .workspaces
             shell.store.workspaces = []
@@ -67,40 +68,56 @@ struct DemoDriver {
         case "retry-refresh-failed":
             shell.tab = .workspaces
             shell.store.teamDataState = .failed
-        // Leo, 2026-11-24 ("they dont need to know that it's updating before they KNOW it's
-        // updating"): every place the app said "Updating…" over rows it already had, held there
-        // for QuietUpdatingUITests. The Workspaces list refreshing its team over cached rows
-        // (then a workspace's chat catching up with its Mac); Home showing the rows it kept.
-        case "retry-workspaces-updating", "retry-chat-updating":
-            AgentSessionDirectory.shared.makeSource = { summary in
-                var summary = summary
-                summary.status = .idle
-                return CatchingUpSource(inner: MockAgentSession(summary: summary, richFirstTurn: false, history: true),
-                                        hold: .seconds(30))
-            }
-            shell.store.requestOpen(tabID: "t-claude", in: "ws-cmux")
+        // The first-load hand-off (#48907, #48947; WorkspacesLaunchStatesUITests): the team loads,
+        // then the Macs are known and their lists still on the way, then an offline Mac's line, then
+        // the rows, 2.5 s each, so the placeholder rows must stay on screen from the first phase to the rows.
+        case "retry-first-launch-handoff":
             shell.tab = .workspaces
-            shell.store.teamDataState = .loading
-            if name == "retry-chat-updating" {
-                await pause(0.6)
-                if let ws = shell.store.workspace(id: "ws-cmux") { shell.workspacesPath = [ws] }
+            let store = shell.store
+            let teams = store.teams, rows = store.workspaces
+            store.workspaces = []
+            store.teams = teams.map { var team = $0; team.macs = []; return team }
+            store.isOffline = false
+            store.teamDataState = .loading
+            try? await Task.sleep(for: .seconds(2.5))
+            let macIDs = teams.flatMap(\.macs).map(\.id)
+            store.accountMacCount = macIDs.count
+            for id in macIDs {
+                var machine = MacDataMachine()
+                machine.handle(.connecting)
+                store.macData[id] = machine
             }
-        case "retry-home-updating":
-            MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
-            MacHomeFeed.shared.setKeptForDemo()
-            shell.store.tracksMacData = true
-            shell.store.macConnection["mac-studio"] = .connected
-            shell.tab = .home
-        case "retry-offline":
-            // The phone offline over the cached list: the offline chip, on one line
-            // (iOS release bar read-back: "Workspaces offline pill fits one line").
-            shell.tab = .workspaces
-            shell.store.isOffline = true
+            store.tracksMacData = true
+            store.teams = teams
+            store.teamDataState = .loaded
+            try? await Task.sleep(for: .seconds(2.5))
+            // The Mac line (#48947): an offline Mac's rows arrive first, folded under its line, while
+            // the online Mac's list still loads, so the list's own loading rows take over from the page's.
+            let offline = Set(teams.flatMap(\.macs).filter { !$0.isOnline }.map(\.id))
+            store.workspaces = rows.filter { offline.contains($0.macID) }
+            try? await Task.sleep(for: .seconds(2.5))
+            store.workspaces = rows
+            for id in macIDs {
+                store.macData[id]?.handle(.received(count: rows.filter { $0.macID == id }.count))
+            }
         case "retry-feed":
-            shell.tab = .feed
+            shell.showFeedForDemo()
             // A failed real refresh is the fixture; no private connection is used.
             FeedStore.shared.actions = nil
             FeedStore.shared.setRefreshErrorForDemo()
+        // The Feed's other states, each from one launch argument (a shots step renders them
+        // without reaching them live): nothing yet, nothing for the filter, waiting for the Mac,
+        // and the phone offline with the events it kept.
+        case "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting":
+            shell.showFeedForDemo()
+            FeedStore.shared.actions = nil
+            FeedStore.shared.replaceAll([])
+            if name == "retry-feed-filtered-empty" { FeedStore.shared.filter = .errors }
+            FeedStore.shared.syncState = name == "retry-feed-connecting" ? .connecting : .live
+        case "retry-feed-offline":
+            shell.showFeedForDemo()
+            FeedStore.shared.actions = nil
+            shell.store.isOffline = true
         case "retry-home-offline":
             // CMUX-489: Home's Mac is not connected; the rows this phone kept show under the
             // top bar (no link is dialed: the mock store marks the Mac's link failed).
@@ -109,7 +126,7 @@ struct DemoDriver {
             shell.store.macConnection["mac-studio"] = .failed("Can't reach the Mac right now.")
             shell.tab = .home
         case "retry-home-failed":
-            // The link is up, but the last read failed: kept rows, no connection text.
+            // The link is up, but the last read failed: kept rows, "Couldn't refresh · last known".
             MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
             MacHomeFeed.shared.setProblemForDemo("Can't reach the Mac right now.")
             shell.store.tracksMacData = true
@@ -132,6 +149,30 @@ struct DemoDriver {
             shell.store.tracksMacData = true
             shell.store.macConnection["mac-studio"] = .failed("Can't reach the Mac right now.")
             shell.tab = .home
+        case "tailscale-fallback":
+            // Tailscale only with Fall back to WireGuard: Tailscale is off, the Mac still connects.
+            shell.settings.transport = .tailscale
+            shell.settings.tailscaleFallback = true
+            shell.settingsPath = [.transport]
+            shell.tab = .settings
+        case "tailscale-tour":
+            // The What's New clip: Settings > Transport switches from WireGuard to Tailscale only,
+            // shows whether Tailscale is connected, then turns on Fall back to WireGuard.
+            shell.settings.transport = .wireguard
+            shell.settings.tailscaleFallback = false
+            shell.settingsPath = [.transport]
+            shell.tab = .settings
+            await pause(1.5)
+            shell.settings.transport = .tailscale
+            await pause(2.5)
+            shell.settings.tailscaleFallback = true
+            await pause(2)
+        case "home-pull-refresh":
+            // Home's pull to refresh (the user, 2026-11-23): a live list of eight Chiefs.
+            MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
+            shell.store.tracksMacData = true
+            shell.store.macConnection["mac-studio"] = .connected
+            shell.tab = .home
         case "retry-terminal":
             shell.terminalTabs.mockDataEnabled = false
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
@@ -148,11 +189,6 @@ struct DemoDriver {
         case "call-scope": await callScope()
         case "call-scope-home":
             ChiefSources.shared.showDemoCloudChief(named: "Atlas")
-            shell.tab = .home
-        case "home-showcase":
-            // Home with a Mac's conversations and no link, for App Store screenshots (`MacHomeFeed.seedShowcaseRows`).
-            MacHomeFeed.shared.seedShowcaseRows(
-                macID: "mac-studio", chiefConversationID: ChiefSources.shared.mac.conversationID ?? "showcase-chief")
             shell.tab = .home
         case "new-message-forward":
             // A11: Forward from a Chief's select mode opens Home's New Message with the draft
@@ -192,16 +228,39 @@ struct DemoDriver {
             shell.tab = .home
             shell.homePath.append(ChiefRoute())
         case "ws-terminal": await workspaceTerminal()
-        case "ws-terminal-idle":
-            // The zsh tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after.
-            shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
+        case "ws-terminal-idle", "ws-agent-idle", "ws-browser-idle":
+            // A tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after:
+            // the zsh tab, the Claude session or the browser tab (setup's intro screenshots).
+            let tab = ["ws-agent-idle": "t-claude", "ws-browser-idle": "t-docs"][name] ?? "t-zsh"
+            if name == "ws-browser-idle", let w = shell.store.workspaces.firstIndex(where: { $0.id == "ws-cmux" }),
+               let t = shell.store.workspaces[w].tabs.firstIndex(where: { $0.id == tab }) {
+                // The page CMUX_MOBILE_DEMO_BROWSER_URL names (setup's intro screenshot shows
+                // cmux.com, Aziz 2026-12-02), else a dev server on the Mac. CMUX_MOBILE_DEMO_BROWSER_QUERY
+                // adds a query a fleet `shots` scene can't spell (it allows no `?`): `demo` holds
+                // cmux.com's typed headline still, so the light and dark pictures say the same.
+                let env = ProcessInfo.processInfo.environment
+                var url = env["CMUX_MOBILE_DEMO_BROWSER_URL"].flatMap { URL(string: $0) }
+                    ?? URL(string: "http://localhost:4321")
+                if let query = env["CMUX_MOBILE_DEMO_BROWSER_QUERY"], let base = url,
+                   var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) {
+                    parts.query = query
+                    url = parts.url ?? base
+                }
+                let host = url?.host() ?? "localhost"
+                shell.store.workspaces[w].tabs[t].title = host == "localhost" ? "Preview" : host
+                shell.store.workspaces[w].tabs[t].subtitle = url?.port.map { "\(host):\($0)" } ?? host
+                shell.store.workspaces[w].tabs[t].url = url
+            }
+            shell.store.requestOpen(tabID: tab, in: "ws-cmux")
             shell.tab = .workspaces
             await pause(1.0)
             if let ws = shell.store.workspace(id: "ws-cmux") { shell.workspacesPath = [ws] }
+        case "ws-terminal-states": await terminalStates()
         case "ws-terminal-reattach":
             // The zsh tab, attached, then its link drops and stays down past the
             // quiet bound (`QuietStatusGate.threshold`): a reattach that is not a
-            // blip (TerminalDockInsetUITests). Reconnect in the page menu ends it.
+            // blip. Its "Reconnecting to Demo Mac… · Retry" line shows by the
+            // composer; Retry ends it.
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
             shell.tab = .workspaces
             await pause(1.0)
@@ -214,8 +273,9 @@ struct DemoDriver {
             // The zsh tab with a draft in the composer, for gallery captures
             // of its states: CMUX_MOBILE_DEMO_COMPOSER=short (one line),
             // long (nine lines: the field at its maximum, scrolled to the
-            // caret), or attachments (three lines with two photos and a
-            // file in the tray, the default).
+            // caret), sending (a draft with attachments whose upload takes
+            // CMUX_MOBILE_DEMO_UPLOAD_SECONDS each, default 2), or attachments
+            // (three lines with two photos and a file in the tray, the default).
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
             shell.tab = .workspaces
             await pause(0.6)
@@ -228,17 +288,10 @@ struct DemoDriver {
                 model.demoFillComposer("Run the tests again please", attachments: false)
             case "long":
                 model.demoFillComposer((1...9).map { "Line \($0) of a longer message for the agent" }.joined(separator: "\n"), attachments: false)
-            case let mode? where mode.hasPrefix("chars:"):
-                // ComposerTypingLagUITests: a long draft (N characters of
-                // prose) with two photos attached, focused, caret at its end
-                // (Leo, 2026-11-23: typing lag after two pictures attached
-                // and removed in a long text).
-                // `chars:N:bare`: the same draft with no photos (the control);
-                // `:oneline` makes it one paragraph.
-                let parts = mode.split(separator: ":")
-                let count = parts.count > 1 ? Int(parts[1]) ?? 5_000 : 5_000
-                model.demoFillComposer(TerminalModel.demoProse(count, oneParagraph: parts.contains("oneline")), attachments: !parts.contains("bare"), file: false)
-                model.focusComposer()
+            case "sending":
+                // A draft with attachments whose upload takes a few seconds: the send button sending.
+                model.demoFillComposer("Here is the log", attachments: true)
+                model.demoSlowUploads(seconds: Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_UPLOAD_SECONDS"] ?? "") ?? 2)
             default:
                 model.demoFillComposer("Can you check why the build fails on the\nsecond step? The log is attached, and the\nscreenshots show the error dialog.", attachments: true)
             }
@@ -264,6 +317,8 @@ struct DemoDriver {
         case "onboarding": break  // driven by CmuxMobileOnboarding's script until the shell appears
         case "live": await live()
         case "live-terminal": await liveTerminal()
+        case _ where Self.shellOpenNames.contains(name): await shellOpen(name)
+        case "terminal-bench": await terminalBench()
         case "approve": await approve()
         case "workspace-new": await workspaceNew()
         case "connect-mac": await connectMac()
@@ -291,18 +346,6 @@ struct DemoDriver {
             }
             shell.tab = .home
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
-        case "offline-held":
-            // A prompt held for a Mac that never answers, back in the composer with the notice
-            // the app's own loading-chat source gives it (HeldPromptDemo; a 2 s hold).
-            AgentSessionDirectory.shared.makeSource = { summary in
-                var summary = summary
-                summary.name = "Offline draft"
-                summary.macName = "Mac"
-                summary.cwd = "~/project"
-                return HeldPromptDemo.source(summary: summary)
-            }
-            shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "disclosure-chat":
             // An idle chat with history: a prompt gets the short turn, whose tool group sits at
             // the bottom while the chat follows it (AgentDisclosureUITests).
@@ -313,34 +356,6 @@ struct DemoDriver {
             }
             shell.tab = .home
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
-        case "resume-chat":
-            // The chat's link drops when the app goes to the background and comes back 12 s after it
-            // returns, past the old 10 s notice bound (ResumeNoConnectionChromeUITests): the chat
-            // shows its kept rows and takes a send, and says nothing about the link.
-            AgentSessionDirectory.shared.makeSource = { summary in
-                var summary = summary
-                summary.status = .idle
-                return DroppingOnBackgroundSource(inner: MockAgentSession(summary: summary, richFirstTurn: false, history: true),
-                                                  backAfter: .seconds(12))
-            }
-            shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
-        case "switcher-retry", "switcher-retry-chat":
-            // The tab grid (or the chat opened from it) on a chat whose last turn failed with
-            // Retry with another model offered (Leo, 2026-11-17: the card drew a yellow
-            // placeholder where that button is). Quick enough for `shots`' 5 s capture.
-            AgentSessionDirectory.shared.makeSource = { summary in
-                var summary = summary
-                summary.status = .idle
-                return FailedLastTurnSource(inner: MockAgentSession(summary: summary, richFirstTurn: false, history: true))
-            }
-            shell.store.requestOpen(tabID: "t-claude", in: "ws-cmux")
-            shell.tab = .workspaces
-            await pause(0.6)
-            guard let ws = shell.store.workspace(id: "ws-cmux") else { return }
-            shell.workspacesPath = [ws]
-            await pause(1.2)
-            if name == "switcher-retry" { WorkspaceDemoDirector.shared.post(.showGrid(true)) }
         case "slow-history-chat":
             // An existing chat whose Mac answers 4 s late (AgentChatLoadingUITests): the chat
             // shows its loading state, never the new-chat screen, until the history lands.
@@ -350,6 +365,14 @@ struct DemoDriver {
                 return DelayedHistorySource(inner: MockAgentSession(summary: summary, richFirstTurn: false, history: true),
                                             delay: .seconds(4))
             }
+            shell.tab = .home
+            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+        case "start-on-send":
+            // An agent tab no one sent a message in (I28): the phone's first message starts its
+            // chat on a scripted Mac (`CMUX_MOBILE_START_SCRIPT`: bound, home, above-home, offline, fail,
+            // older), then the chat runs on the demo agent (AgentChatStartOnSendUITests).
+            let script = DemoStartScript(ProcessInfo.processInfo.environment["CMUX_MOBILE_START_SCRIPT"] ?? "bound")
+            AgentSessionDirectory.shared.makeSource = { summary in script.source(for: summary) }
             shell.tab = .home
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "kbd-chat":
@@ -378,7 +401,7 @@ struct DemoDriver {
                 shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
             }
         case "kbd-feed":
-            shell.tab = .feed
+            shell.showFeedForDemo()
         // Voice mode (with CMUX_MOBILE_VOICE_MODE_DEMO=1, the scripted Realtime link): an idle
         // chat with history, or a terminal with its composer open, for VoiceModeUITests to tap
         // the composer's voice button; its scripted prompt goes to the agent for real.
@@ -403,6 +426,7 @@ struct DemoDriver {
             shell.workspacesPath = [ws]
             await pause(1.2)
             shell.terminalTabs.model(forTabID: "t-zsh")?.toggleKeyboard()
+        case "tab-chip-menu": await tabChipMenu()
         case _ where Self.feedClosedTabsNames.contains(name): await feedClosedTabs(name)
         default: break
         }
@@ -757,7 +781,7 @@ struct DemoDriver {
     /// forget it).
     private func approve() async {
         step("start")
-        shell.tab = .feed
+        shell.showFeedForDemo()
         guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("no link") }
         guard await until(180, { shell.live?.pairingState == .paired }) else {
             return step("not paired: \(String(describing: shell.live?.pairingState))")
@@ -835,6 +859,45 @@ struct DemoDriver {
         step("live-terminal shown")
     }
 
+    /// Live end to end (real Mac): the paired Mac's first terminal timed at every hop
+    /// (``TerminalLatencyBench``; needs `-CmuxMobileLatencyTrace`), its result in
+    /// `Documents/termbench/result.json` for pair-e2e's `Pair-E2E-Terminal-Bench` leg.
+    private func terminalBench() async {
+        step("terminal-bench start")
+        guard TerminalLatencyTrace.isEnabled else { return step("terminal-bench needs -CmuxMobileLatencyTrace") }
+        shell.tab = .workspaces
+        guard await until(120, { shell.live?.link.phase.isConnected == true }), let link = shell.live?.link else {
+            return step("terminal-bench no link")
+        }
+        guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
+              let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
+              let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("terminal-bench no terminal") }
+        let openedAt = TerminalLatencyTrace.now()
+        shell.store.requestOpen(tabID: tab.id, in: ws.id)
+        shell.workspacesPath = [ws]
+        WorkspaceDemoDirector.shared.post(.activate(tab.id))
+        // The tab's model can come before its daemon session (a run lost to that, 2026-12-04): wait for both.
+        var model: TerminalModel?
+        var session: DaemonTerminalSession?
+        for _ in 0..<6000 where session == nil {
+            model = shell.terminalTabs.model(forTabID: tab.id)
+            session = model?.session as? DaemonTerminalSession
+            if session == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        guard let model, let session else { return step("terminal-bench no live session") }
+        var attachedAt: Double?
+        for _ in 0..<6000 {
+            if model.connectionState.isAttached { attachedAt = TerminalLatencyTrace.now(); break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        step("terminal-bench attached in \(attachedAt.map { String(format: "%.0f ms", ($0 - openedAt) * 1000) } ?? "never")")
+        await until(20) { model.debugState != "-" && !model.debugState.contains("draws=0 ") }
+        await pause(1.5)
+        var bench = TerminalLatencyBench(model: model, session: session, link: link) { step($0) }
+        let url = await bench.run(openedAt: openedAt, attachedAt: attachedAt)
+        step("terminal-bench done \(url?.path ?? "no result")")
+    }
+
     /// Live end to end (real Mac): Mac online and connected, the daemon's
     /// workspaces, an agent tab streaming acpmux, Feed answers sent back,
     /// then a WebRTC ↔ WireGuard switch.
@@ -869,7 +932,7 @@ struct DemoDriver {
         shell.workspacesPath = []
         await pause(1)
         step("feed")
-        shell.tab = .feed
+        shell.showFeedForDemo()
         await pause(3)
         let feed = FeedStore.shared
         await until(10) { feed.items.contains { if case .permission = $0.kind { return $0.needsYou }; return false } }
@@ -1257,7 +1320,7 @@ struct DemoDriver {
             await pause(seconds)
         }
         mark("feed")
-        shell.tab = .feed
+        shell.showFeedForDemo()
         await pause(2.4)
         await post(.feedScroll(toEvent: "f-long"), "scroll", then: 1.6)
         await post(.feedExpand(event: "f-long"), "show more", then: 2.2)
@@ -1390,67 +1453,96 @@ private final class FrameClock: NSObject {
         link = nil
     }
 }
-/// A demo chat that has its rows, then catches up with its Mac for `hold` (a reattach after time
-/// away): the kept transcript shows the whole time (``AgentSessionEvent/historyLoading(_:)``).
+/// The scripted Mac of `-cmux-mobile-demo start-on-send`: what its `agent-session-start` answers,
+/// each after a pause (so "Starting Claude…" shows), and the demo agent the started chat runs on.
 @MainActor
-final class CatchingUpSource: AgentSessionSource {
-    let inner: MockAgentSession
-    let hold: Duration
+final class DemoStartScript {
+    let script: String
+    /// The started chat of each tab: once bound, the tab opens on it.
+    private var bound: [String: DemoBoundSession] = [:]
+    private var answers: [AppTabStartResult]
+    private let pause: Duration
 
-    init(inner: MockAgentSession, hold: Duration) {
-        self.inner = inner
-        self.hold = hold
+    init(_ script: String) {
+        self.script = script
+        let seconds = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_START_PAUSE"] ?? "") ?? 2
+        pause = .milliseconds(Int(seconds * 1000))
+        switch script {
+        case "offline": answers = [.offline, .offline, .offline, .bound(session: "demo-session")]
+        case "stay-offline": answers = Array(repeating: .offline, count: 400)
+        case "home": answers = [.homeUnconfirmed(cwd: "/Users/demo"), .bound(session: "demo-session")]
+        default: answers = [.bound(session: "demo-session")]
+        }
     }
 
+    func source(for summary: AgentSessionSummary) -> any AgentSessionSource {
+        var summary = summary
+        summary.status = .idle
+        if let session = bound[summary.id] { return session }
+        let tab = summary.id
+        let hooks = StartOnSendAgentSource.Hooks(
+            start: { [self] _ in
+                try await Task.sleep(for: pause)
+                if script == "fail" {
+                    throw WorkspaceCreationError("claude isn't installed on this Mac.", isForPerson: true)
+                }
+                if script == "above-home" {
+                    throw WorkspaceCreationError(AgentStartCopy.aboveHome("/Users"), isForPerson: true)
+                }
+                return answers.isEmpty ? .bound(session: "demo-session") : answers.removeFirst()
+            },
+            sessionSource: { [self] _ in
+                let session = DemoBoundSession(inner: MockAgentSession(summary: summary, richFirstTurn: true, history: false))
+                bound[tab] = session
+                // As the Mac's tree listing the binding does: the chat opens on its session.
+                Task { @MainActor in AgentSessionDirectory.shared.invalidate(id: summary.id, macID: summary.macID) }
+                return session
+            },
+            waitForMac: { [self] in
+                try? await Task.sleep(for: pause)
+                return true
+            })
+        let source = StartOnSendAgentSource(summary: summary, macName: "MacBook Pro", supported: script != "older", hooks: hooks)
+        if script == "stay-offline" { source.macWaits = 400 }
+        return source
+    }
+}
+
+/// The started demo chat: messages handed over before the chat reads it wait, then go to the
+/// demo agent once it does (the live hub's session source takes them at once).
+@MainActor
+final class DemoBoundSession: AgentSessionSource {
+    let inner: MockAgentSession
+    private var held: [AgentClientIntent] = []
+    private var reading = false
     var summary: AgentSessionSummary { inner.summary }
 
+    init(inner: MockAgentSession) { self.inner = inner }
+
     func events() -> AsyncStream<AgentSessionEvent> {
-        let (head, rest) = eventsWithHead()
-        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
-        for event in head { continuation.yield(event) }
-        Task { @MainActor in
-            for await event in rest { continuation.yield(event) }
-            continuation.finish()
-        }
+        let stream = inner.events()
+        reading = true
+        let waiting = held
+        held = []
+        for intent in waiting { inner.send(intent) }
         return stream
     }
 
-    /// The mock's history is the head (``MockAgentSession/eventsWithHead()``), the catch-up right
-    /// after it: the kept transcript is in the chat's first frame.
-    func eventsWithHead() -> (head: [AgentSessionEvent], rest: AsyncStream<AgentSessionEvent>) {
-        let (head, rest) = inner.eventsWithHead()
-        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
-        let hold = hold
-        Task { @MainActor in
-            // Demo only: stands in for a Mac that takes `hold` to answer the catch-up.
-            try? await Task.sleep(for: hold)
-            continuation.yield(.historyLoading(false))
-        }
-        Task { @MainActor in
-            for await event in rest { continuation.yield(event) }
-            continuation.finish()
-        }
-        return (head + [.historyLoading(true)], stream)
+    func send(_ intent: AgentClientIntent) {
+        if reading { inner.send(intent) } else { held.append(intent) }
     }
-
-    func send(_ intent: AgentClientIntent) { inner.send(intent) }
 }
 
-/// A chat whose link drops while the app is in the background and comes back `backAfter` once it
-/// returns, as a real link after a long background (`-cmux-mobile-demo resume-chat`). It says what
-/// the real source says (disconnected, catching up) and holds what is sent meanwhile.
+/// A demo chat whose history comes `delay` late, as from a slow Mac: it says it loads history
+/// (``AgentSessionSource/loadsHistory``) and says when it caught up.
 @MainActor
-final class DroppingOnBackgroundSource: AgentSessionSource {
+final class DelayedHistorySource: AgentSessionSource {
     let inner: MockAgentSession
-    let backAfter: Duration
-    private var down = false
-    private var held: [AgentClientIntent] = []
-    private var continuation: AsyncStream<AgentSessionEvent>.Continuation?
-    private var observers: [NSObjectProtocol] = []
+    let delay: Duration
 
-    init(inner: MockAgentSession, backAfter: Duration) {
+    init(inner: MockAgentSession, delay: Duration) {
         self.inner = inner
-        self.backAfter = backAfter
+        self.delay = delay
     }
 
     var summary: AgentSessionSummary { inner.summary }
@@ -1458,92 +1550,21 @@ final class DroppingOnBackgroundSource: AgentSessionSource {
 
     func events() -> AsyncStream<AgentSessionEvent> {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
-        self.continuation = continuation
-        let inner = inner
+        let inner = inner, delay = delay
         Task { @MainActor in
-            for await event in inner.events() { continuation.yield(event) }
-            continuation.finish()
-        }
-        let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.drop() }
-        })
-        observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.comeBackLater() }
-        })
-        return stream
-    }
-
-    private func drop() {
-        down = true
-        continuation?.yield(.status(.disconnected))
-        continuation?.yield(.historyLoading(true))
-    }
-
-    private func comeBackLater() {
-        let wait = backAfter
-        Task { @MainActor [weak self] in
-            // Demo only: stands in for a link that takes this long to come back.
-            try? await Task.sleep(for: wait)
-            guard let self, self.down else { return }
-            self.down = false
-            self.continuation?.yield(.status(.idle))
-            self.continuation?.yield(.historyLoading(false))
-            let held = self.held
-            self.held = []
-            for intent in held { self.inner.send(intent) }
-        }
-    }
-
-    func send(_ intent: AgentClientIntent) {
-        if down { held.append(intent) } else { inner.send(intent) }
-    }
-}
-/// A demo chat whose last turn failed on a rate limit, after the mock's history: the error card
-/// with Retry and Retry with another model (the mock offers three models).
-@MainActor
-final class FailedLastTurnSource: AgentSessionSource {
-    let inner: MockAgentSession
-
-    init(inner: MockAgentSession) {
-        self.inner = inner
-    }
-
-    var summary: AgentSessionSummary { inner.summary }
-
-    func events() -> AsyncStream<AgentSessionEvent> {
-        let (head, rest) = eventsWithHead()
-        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
-        for event in head { continuation.yield(event) }
-        Task { @MainActor in
-            for await event in rest { continuation.yield(event) }
+            // Demo only: stands in for a Mac that answers late.
+            try? await Task.sleep(for: delay)
+            var first = true
+            for await event in inner.events() {
+                continuation.yield(event)
+                if first {
+                    first = false
+                    continuation.yield(.historyLoading(false))
+                }
+            }
             continuation.finish()
         }
         return stream
-    }
-
-    /// The mock's history is the head (``MockAgentSession/eventsWithHead()``); the failed turn
-    /// follows it.
-    func eventsWithHead() -> (head: [AgentSessionEvent], rest: AsyncStream<AgentSessionEvent>) {
-        let (head, rest) = inner.eventsWithHead()
-        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
-        Task { @MainActor in
-            for await event in rest { continuation.yield(event) }
-            continuation.finish()
-        }
-        Task { @MainActor in
-            // Demo only: after the mock's history has replayed.
-            try? await Task.sleep(for: .milliseconds(400))
-            let at = Date()
-            continuation.yield(.batch([
-                .userMessage(text: "Merge it once the checks are green", promptId: "p-failed", turnId: "t-failed", attachments: [], at: at),
-                .turnStarted(turnId: "t-failed", at: at),
-                .turnResult(turnId: "t-failed", status: .failed,
-                            errorText: #"API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed the rate limit."}}"#,
-                            at: at),
-            ]))
-        }
-        return (head, stream)
     }
 
     func send(_ intent: AgentClientIntent) { inner.send(intent) }

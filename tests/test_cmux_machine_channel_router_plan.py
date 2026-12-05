@@ -28,6 +28,13 @@ import unittest
 from pathlib import Path
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 ROUTER = ROOT / ".github/workflows/pr-router.yml"
@@ -83,7 +90,10 @@ class RouterAnswersThePlan(unittest.TestCase):
         for arch in ("x86_64", "aarch64"):
             job = jobs[f"build-{arch}"]
             # A skipped plan must not skip the builds: !cancelled(), and the router's answer first.
-            self.assertEqual(job["if"], "${{ !cancelled() && (inputs.build || needs.plan.outputs.build) == 'true' }}")
+            # SPLIT_PAIR_STARVED: aarch64 also waits for this run's x86_64 build to pass.
+            pair = " && needs.build-x86_64.result == 'success'" if arch == "aarch64" else ""
+            self.assertEqual(job["if"], "${{ !cancelled() && (inputs.build || needs.plan.outputs.build) == 'true'"
+                             + pair + " }}")
             self.assertEqual(job["with"]["target_set"],
                              f"${{{{ inputs.{arch}_target_set || needs.plan.outputs.{arch}_target_set }}}}")
             self.assertEqual(job["with"]["lto"], "${{ inputs.lto || needs.plan.outputs.lto }}")
@@ -121,7 +131,8 @@ class PlanOnAFixtureRepo(unittest.TestCase):
         out = self.tmp / "out"
         out.write_text("")
         env = {**os.environ, "GITHUB_OUTPUT": str(out), "GITHUB_REPOSITORY": "manaflow-ai/cmux",
-               "HEAD_REPO": head_repo, "GITHUB_BASE_REF": "feat-cmux-next"}
+               "HEAD_REPO": head_repo, "GITHUB_BASE_REF": "feat-cmux-next",
+               "MACHINE_CHANNEL_PR_HEAD_ALL": "1"}
         for k in ("HEAD_SHA", "GH_TOKEN", "GITHUB_RUN_ID", "MACHINE_CHANNEL_PR_HEAD_QUIET_MIN"):
             env.pop(k, None)
         env.update(extra or {})
@@ -170,6 +181,18 @@ class PlanOnAFixtureRepo(unittest.TestCase):
         step = next(s for s in load(ROUTER)["jobs"]["route"]["steps"] if s.get("id") == "machine-channel")
         self.assertEqual(step["env"]["MACHINE_CHANNEL_PR_HEAD_QUIET_MIN"],
                          "${{ vars.CI_MACHINE_CHANNEL_PR_HEAD_QUIET_MIN || '30' }}")
+
+    def test_only_the_merge_trains_tip_builds_by_default(self) -> None:
+        self.merge_ref("webviews/app.ts", "")
+        off = {"MACHINE_CHANNEL_PR_HEAD_ALL": "0", "MACHINE_CHANNEL_PR_HEAD_QUIET_MIN": "0"}
+        self.assertEqual(self.plan(extra={**off, "HEAD_REF": "lane/x"})["build"], "false")
+        self.assertEqual(self.plan(extra=off)["build"], "false")
+        self.assertEqual(self.plan(extra={**off, "HEAD_REF": "lane/merge-train"})["build"], "true")
+        self.assertEqual(self.plan(extra={**off, "MACHINE_CHANNEL_PR_HEAD_ALL": "1", "HEAD_REF": "lane/x"})["build"], "true")
+
+    def test_the_router_passes_the_all_heads_switch(self) -> None:
+        step = next(s for s in load(ROUTER)["jobs"]["route"]["steps"] if s.get("id") == "machine-channel")
+        self.assertEqual(step["env"]["MACHINE_CHANNEL_PR_HEAD_ALL"], "${{ vars.CI_MACHINE_CHANNEL_PR_HEAD_ALL || '0' }}")
 
     def test_a_head_behind_the_base_builds_nothing(self) -> None:
         # The base moved a tree input after the head forked: the head's key is not the merge's.

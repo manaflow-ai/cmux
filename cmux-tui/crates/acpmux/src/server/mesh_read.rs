@@ -42,12 +42,16 @@ use std::time::Duration;
 #[path = "mesh_read_parts.rs"]
 pub(crate) mod parts;
 
+#[path = "mesh_read_wait.rs"]
+pub(crate) mod hub_wait;
+
 /// The methods a read may run: each answers a page of a session and changes nothing.
 const READ_METHODS: &[&str] = &[
     method::MUX_INFO,
     method::MUX_EVENTS,
     method::MUX_ATTACH,
     method::MUX_HISTORY,
+    method::MUX_LAST,
     method::MUX_SESSION_SEARCH,
 ];
 
@@ -55,7 +59,8 @@ const READ_METHODS: &[&str] = &[
 /// read carries them, so a session only the hub reaches answers that, never `no session` from
 /// this daemon's own handlers (2026-11-19: `acpmux history` of one answered no_session while
 /// `acpmux last` of it worked).
-const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT, method::MUX_WAIT];
+/// A wait (`_acpmux/wait`) is carried, in bounded slices ([`hub_wait`]).
+const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT];
 
 /// The changes a read message carries too: each changes one session so that running it twice (the
 /// hub may lease a message again) leaves it as once. The receiver runs one only for a sender its
@@ -71,8 +76,17 @@ const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT, m
 /// a session as once when run twice too. 2026-11-26: a fleet pause's wake of a held lane only the
 /// hub reaches from the waking machine answered "the mesh hub does not carry
 /// _acpmux/session_hold" at `acpmux session release`, every pass, while its `send` went through.
-const WRITE_METHODS: &[&str] =
-    &[method::MUX_RENAME, method::MUX_RETRY, method::MUX_SESSION_HOLD, method::MUX_TAG];
+/// A cancel of the running turn (`session/cancel`) too: cancelling twice leaves the session as
+/// once, and a lane hung in a tool call for hours could not be stopped from another host (2026-11-25:
+/// `acpmux cancel gcp-agent-lane-10/NAME` answered "the mesh hub does not carry session/cancel").
+/// The sender needs the same lifecycle trust as a rename or retry.
+const WRITE_METHODS: &[&str] = &[
+    method::MUX_RENAME,
+    method::MUX_RETRY,
+    method::MUX_SESSION_HOLD,
+    method::MUX_TAG,
+    method::SESSION_CANCEL,
+];
 
 /// Whether `m` reads a page of events, so its params cross and its budget halves.
 fn pages(m: &str) -> bool {
@@ -81,8 +95,18 @@ fn pages(m: &str) -> bool {
 
 /// The params of an events read that go across. The session is the target's; nothing else is
 /// taken from the asker.
-const EVENT_PARAMS: &[&str] =
-    &["afterSeq", "beforeSeq", "limit", "kinds", "maxBytes", "promptIndex", "subagent", "waitLogs"];
+const EVENT_PARAMS: &[&str] = &[
+    "afterSeq",
+    "beforeSeq",
+    "limit",
+    "kinds",
+    "maxBytes",
+    "recordMaxBytes",
+    "match",
+    "promptIndex",
+    "subagent",
+    "waitLogs",
+];
 
 /// The params of `m` that go across: a page's, a history's count of turns, else none.
 fn crossing(m: &str) -> &'static [&'static str] {
@@ -94,6 +118,8 @@ fn crossing(m: &str) -> &'static [&'static str] {
         method::MUX_RETRY => &["subagentId"],
         method::MUX_SESSION_HOLD => &["held"],
         method::MUX_TAG => &["set", "remove", "ttlSeconds"],
+        method::MUX_LAST => &["count"],
+        method::MUX_WAIT => hub_wait::CROSSING,
         _ => &[],
     }
 }
@@ -167,7 +193,8 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
     if m == HOST_HEALTH {
         return health_answer(hub).await;
     }
-    if !READ_METHODS.contains(&m) && !WRITE_METHODS.contains(&m) && m != READ_PART {
+    let waits = m == method::MUX_WAIT;
+    if !READ_METHODS.contains(&m) && !WRITE_METHODS.contains(&m) && m != READ_PART && !waits {
         return Err(format!("mesh.read_unsupported: {m:?} is not a read"));
     }
     // Only a session of this daemon, by its exact id or whole name, as a resume or stop does.
@@ -200,11 +227,15 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
         .and_then(Value::as_u64)
         .unwrap_or(READ_PAGE_BYTES)
         .clamp(MIN_READ_PAGE_BYTES, READ_PAGE_BYTES);
+    if waits {
+        hub_wait::receive(&mut params, &session.id);
+    }
     let (tx, mut rx) = super::relay_connection(hub);
     let init = json!({
         "protocolVersion": 1,
         "clientCapabilities": {},
         "clientInfo": {"name": "acpmux-mesh-read", "version": crate::hub::VERSION},
+        "_meta": crate::abi_hello::meta(),
     });
     super::rpc_call(&tx, &mut rx, 1, method::INITIALIZE, init).await.map_err(failure)?;
     if m == method::MUX_ATTACH {
@@ -366,12 +397,15 @@ pub(crate) async fn forward(
     m: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
-    let carried =
-        READ_METHODS.contains(&m) || WRITE_METHODS.contains(&m) || m == method::MUX_DETACH;
+    let carried = READ_METHODS.contains(&m)
+        || WRITE_METHODS.contains(&m)
+        || m == method::MUX_DETACH
+        || m == method::MUX_WAIT;
     if !(carried || NOT_CARRIED.contains(&m)) || !may_reach_hub(conn) {
         return None;
     }
-    let key = session_key(params).ok()?;
+    let key =
+        if m == method::MUX_WAIT { hub_wait::key(params)? } else { session_key(params).ok()? };
     // `HOST/KEY`, or the bare id of a chat the hub lists for one machine (`hub/mesh_book.rs`),
     // which is how the app opens a listed chat.
     // A chat named by its handle (`HOST/Mango`, `Mango`) is read by its id: the hub and the
@@ -398,6 +432,11 @@ pub(crate) async fn forward(
     // A hub attach holds no stream, so there is nothing to detach.
     if m == method::MUX_DETACH {
         return Some(Ok(json!({})));
+    }
+    if m == method::MUX_WAIT {
+        // A far build that carries no wait refuses it: the wait runs here on the listed row.
+        let reply = hub_wait::slices(mesh.as_ref(), host, rest, key, params).await?;
+        return Some(settle(conn, device.as_deref(), reply));
     }
     let reply = if READ_METHODS.contains(&m) {
         read_shared(hub, mesh, host, rest, m, params).await
@@ -446,8 +485,26 @@ pub(crate) fn explain_no_session(
     reply: &mut Result<Value, RpcError>,
 ) {
     let Err(e) = reply else { return };
-    if e.code != RpcError::not_found("").code
-        || !super::super::peer_forward::names_a_session(m)
+    if e.code != RpcError::not_found("").code {
+        return;
+    }
+    if m == method::MUX_ATTACH {
+        // The dashboard can list a hub chat, but cannot read it with the listener token.
+        // Explain the refusal only to that dashboard, after local and peer routing failed.
+        if conn.origin == Origin::Web
+            && conn.auth == ConnAuth::ListenerToken
+            && !may_reach_hub(conn)
+            && key
+                .is_some_and(|key| hub.mesh_book_resolve(key).is_some() && hub.mesh_may_route(key))
+        {
+            *e = RpcError::new(-32003, "reading this chat requires an enrolled device")
+                .with_data(json!({"reason": "device.required"}));
+        } else if let Some(data) = e.data.get_or_insert_with(|| json!({})).as_object_mut() {
+            data.entry("reason").or_insert_with(|| json!("no_session"));
+        }
+        return;
+    }
+    if !super::super::peer_forward::names_a_session(m)
         || READ_METHODS.contains(&m)
         || WRITE_METHODS.contains(&m)
     {
@@ -491,7 +548,8 @@ pub(crate) async fn prompt(
 }
 
 /// The `HOST/ID` a prompt for `key` goes to through the hub: a chat the hub lists for one of the
-/// person's other machines (`hub/mesh_book.rs`), that nothing here or on an ssh peer resolves.
+/// person's other machines (`hub/mesh_book.rs`), that nothing here or on an ssh peer resolves,
+/// by `key` as asked and by its `HOST/ID`.
 /// None for anything else, which the usual prompt path takes.
 pub(crate) fn hub_prompt_target(hub: &Hub, key: &str) -> Option<String> {
     // A chat named by its handle goes by its id (`Hub::mesh_book_handle`).
@@ -503,7 +561,11 @@ pub(crate) fn hub_prompt_target(hub: &Hub, key: &str) -> Option<String> {
         Some(_) => return None,
         None => format!("{}/{key}", hub.mesh_book_host(key)?),
     };
-    hub.mesh_may_route(&target).then_some(target)
+    // The key as asked, as `hub_only` and the reads above judge it: a bare id a live session
+    // here holds is prompted here, though the book still lists it on the machine it moved back
+    // from until that machine's next heartbeat (`hub/transfer_out.rs`). Its `HOST/ID` never
+    // resolves here, so judging that alone sent the prompt to a machine without it.
+    (hub.mesh_may_route(key) && (target == key || hub.mesh_may_route(&target))).then_some(target)
 }
 
 /// The hub client a read or prompt on `conn` goes through, and the device client when it is
@@ -561,6 +623,20 @@ pub(crate) async fn mesh_status(
     let mesh: Arc<dyn crate::mesh::MeshHub> = device.clone();
     let reply = super::super::mesh_send::status(hub, conn, &mesh, id).await;
     Some(settle(conn, Some(&device), reply))
+}
+
+/// The rows a list read by `conn` may hold ([`crate::hub::page_replies::Reach`]): no hub machine's row for a
+/// client that may not reach the hub ([`may_reach_hub`]: a web client with the listener token and
+/// no device, or a local one without the daemon's socket), since every open of one would be
+/// refused (`device.required`); every row for any other. A peer daemon's link keeps what it read
+/// before (its watch reads this daemon's own rows, `list_reply.rs`). `may_read` decides the app
+/// and the local socket with no lock taken.
+pub(crate) fn list_reach(conn: &Conn) -> crate::hub::page_replies::Reach {
+    if conn.origin == Origin::Peer || may_reach_hub(conn) {
+        crate::hub::page_replies::Reach::ALL
+    } else {
+        crate::hub::page_replies::Reach::NO_HUB
+    }
 }
 
 /// Whether anything here may reach the hub for `conn`: [`may_read`], or a device it presented
@@ -862,6 +938,10 @@ fn through_hub_only(host: &str, why: &str) -> String {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "mesh_read_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "mesh_read_reach_tests.rs"]
+mod reach_tests;

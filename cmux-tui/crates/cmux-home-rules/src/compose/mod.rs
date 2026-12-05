@@ -1,12 +1,16 @@
 //! The `compose` area's ops: who a new message goes to and how a send is routed. The Swift files under
 //! `CmuxNextHome/NewMessage/`, `HomeMessageRouting`, `HomeMentions`, `HomeDirectory`, `HomeGroupActions`,
-//! `HomeGroupCreation`, `HomeTeamInviteRun`, `HomeComposerCheck` and `HomeTeamSeatImpact` keep the I/O
-//! and the words; the rules are here.
+//! `HomeGroupCreation`, `HomeTeamInviteRun`, `HomeComposerCheck`, `HomeTeamSeatImpact` and
+//! `HomeClipboardLog` keep the I/O and the words; the rules are here.
 
+pub mod clipboard;
 pub mod directory;
+pub mod directory_flow;
 pub mod draft;
 pub mod field;
 pub mod group;
+pub mod layout;
+pub mod mcp_connect;
 pub mod routing;
 pub mod text;
 pub mod types;
@@ -32,10 +36,12 @@ pub const OPS: &[&str] = &[
     "field.typedRows",
     "field.browseRows",
     "field.step",
+    "field.arrange",
     "list.show",
     "list.move",
     "list.lines",
     "list.detailKind",
+    "list.preferredHeight",
     "routing.chiefConversation",
     "routing.recipients",
     "routing.resolve",
@@ -47,6 +53,8 @@ pub const OPS: &[&str] = &[
     "composerCheck.problem",
     "composerSource.submit",
     "composerSource.snapshot",
+    "clipboard.record",
+    "clipboard.readsWithoutAsking",
     "directory.chiefNamed",
     "directory.members",
     "directory.replyValue",
@@ -56,6 +64,7 @@ pub const OPS: &[&str] = &[
     "directory.sessionScope",
     "directory.channelPlan",
     "directory.makePrimary",
+    "directory.step",
     "group.names",
     "group.member",
     "group.contact",
@@ -73,6 +82,7 @@ pub const OPS: &[&str] = &[
     "team.inviteEmail",
     "team.inviteOutcome",
     "team.inviteAnswer",
+    "mcpConnect.step",
 ];
 
 const SUGGESTION_LIMIT: usize = 8;
@@ -166,6 +176,10 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             list.moved(r.offset);
             reply(&list)
         }
+        "field.arrange" => reply(&layout::arrange(&parse::<layout::ArrangeRequest>(request)?)),
+        "list.preferredHeight" => {
+            reply(&layout::preferred_height(&parse::<layout::HeightRequest>(request)?.list))
+        }
         "list.lines" => reply(&field::lines(&parse::<field::LinesRequest>(request)?.rows)),
         "list.detailKind" => {
             reply(&field::detail_kind(&parse::<field::DetailRequest>(request)?.recipient))
@@ -222,6 +236,8 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
 
 fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
     match name {
+        "clipboard.record" => reply(&clipboard::record(&parse(request)?)),
+        "clipboard.readsWithoutAsking" => reply(&clipboard::reads_without_asking(parse(request)?)),
         "directory.chiefNamed" => {
             let r: directory::ChiefRequest = parse(request)?;
             reply(&directory::chief_named(&r.chiefs, &r.text))
@@ -259,6 +275,7 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
                 &r.conversation,
             ))
         }
+        "directory.step" => reply(&directory_flow::step(parse(request)?)),
         "directory.makePrimary" => reply(&directory::make_primary_sends(
             parse::<directory::PrimaryRequest>(request)?.is_default,
         )),
@@ -298,13 +315,13 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "group.gate" => {
             let r: group::GateRequest = parse(request)?;
-            reply(&group::gate(
-                &r.book,
-                r.change,
-                &r.conversation,
-                r.text.as_deref(),
-                r.person.as_deref(),
-            ))
+            let input = group::GateInput {
+                text: r.text.as_deref(),
+                person: r.person.as_deref(),
+                people: r.people.as_deref(),
+                waiting: r.waiting,
+            };
+            reply(&group::gate(&r.book, r.change, &r.conversation, input))
         }
         "group.settle" => {
             let r: group::SettleRequest = parse(request)?;
@@ -343,6 +360,10 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
         "team.inviteAnswer" => {
             let r: directory::AnswerRequest = parse(request)?;
             Ok(directory::invite_answer(r.sent.as_deref(), r.by_person, &r.team))
+        }
+        "mcpConnect.step" => {
+            let r: mcp_connect::StepRequest = parse(request)?;
+            reply(&mcp_connect::step(r.phase, r.scope, r.auth, r.event))
         }
         _ => Err(OpError::Unknown),
     }

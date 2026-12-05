@@ -75,7 +75,7 @@
   letter-spacing: inherit;
   color: inherit;
   cursor: default;
-  transition: color 0.12s ease-out;
+  transition: color var(--cmux-motion-micro, 120ms) ease-out;
 }
 /* Outranks the surfaces' `button { user-select: none }` above: the version is words to quote. */
 :is(.wn-card, .wn-pop) .wn-copy-version {
@@ -109,7 +109,7 @@
   /* Only on hover or keyboard focus (u2441), an opacity fade as every hover button; clickable
      while it fades in. */
   opacity: 0;
-  transition: opacity 0.12s ease-out;
+  transition: opacity var(--cmux-motion-micro, 120ms) ease-out;
 }
 .wn-card:is(:hover, :has(:focus-visible)) .wn-card-close { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
@@ -323,11 +323,11 @@
 }
 /* No change list (2026-11-03, "stretched out wasted space"): as wide as its lines, up to the menu
    width, and the link with the text instead of at the far edge under a rule. */
-.wn-pop.wn-pop-brief { display: block; width: max-content; max-width: 340px; padding: 8px var(--wn-pop-x); }
+.wn-pop.wn-pop-brief { display: block; width: max-content; max-width: 340px; padding: var(--ds-space-fixed-2) var(--wn-pop-x); }
 .wn-pop-brief .wn-pop-title { padding: 0; }
-.wn-pop-brief .wn-pop-head { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.wn-pop-brief .wn-pop-head { display: flex; align-items: baseline; gap: var(--ds-space-fixed-3); min-width: 0; }
 .wn-pop-brief .wn-pop-title { min-width: 0; }
-.wn-pop-brief > .wn-pop-all { display: block; margin: 4px 0 0; }
+.wn-pop-brief > .wn-pop-all { display: block; margin: var(--ds-space-fixed-1) 0 0; }
 .wn-pop-brief .wn-pop-from .wn-pop-all { margin: 0; }
 .wn-pop-brief .wn-pop-head .wn-pop-all { flex: none; margin: 0; }
 .wn-pop-brief .wn-pop-more { margin-top: var(--ds-space-1); }
@@ -953,7 +953,7 @@
   width: fit-content;
   margin: var(--ds-space-1) var(--ds-space-2) 0 auto;
   padding: calc(var(--grid-base, 4px) / 2) var(--ds-space-2);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--composer-material-tint, var(--page-hover));
   box-shadow: var(--composer-material-ring, none);
   color: var(--page-text-2);
@@ -1018,7 +1018,7 @@
   gap: var(--ds-space-1);
   padding: calc(var(--grid-base, 4px) / 2) var(--ds-space-2);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--page-separator);
   color: var(--page-text-2);
@@ -1180,7 +1180,7 @@
 .wn-goback-build-date { color: var(--page-text-3); white-space: nowrap; }
 .wn-goback-build-tag {
   padding: 0 var(--ds-space-1);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--page-hover);
   color: var(--page-text-2);
   white-space: nowrap;

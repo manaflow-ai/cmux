@@ -260,6 +260,7 @@ impl LinkGroup for TestGroup {
                 kind: TransportPathKind::Direct,
                 remote: Some(remote),
                 rtt_micros: None,
+                outer: None,
             }),
         }
     }
@@ -320,8 +321,9 @@ struct TestSource {
 impl ReconnectGroupSource for TestSource {
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError> {
         self.calls.fetch_add(1, Ordering::AcqRel);
-        if self.hang.load(Ordering::Acquire) {
-            std::future::pending::<()>().await;
+        // A pass in flight in the silence answers once the network is back, as a dial does.
+        while self.hang.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let mut others = lock(&self.others);
         if others.is_empty() {
@@ -492,6 +494,54 @@ async fn a_silent_link_is_redialed_within_6_s() {
     let first = h.group.first_dial_since(start).expect("the silent link was never redialed");
     let took = first - start;
     assert!(took <= Duration::from_secs(6), "a silent link took {took:?} to be declared dead");
+}
+
+/// A link goes silent (a black hole: no reset, no network change) while another route works.
+/// Returns how long the link carried nothing: from the silence to the new link's generation.
+async fn silent_link_gap(suspect_after: Option<Duration>) -> (Duration, Harness) {
+    let h = harness_with(ReconnectPolicy { suspect_after, ..policy() }, true, true).await;
+    // Let the first probe pass so the silence starts inside an interval.
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    *lock(&h.source.as_ref().unwrap().others) = vec![h.group.sibling()];
+    let mut generation = h.client.subscribe_generation();
+    let before = *generation.borrow_and_update();
+    let start = Instant::now();
+    h.group.silent.store(true, Ordering::Release);
+    tokio::time::timeout(Duration::from_secs(60), generation.wait_for(|g| *g != before))
+        .await
+        .expect("the silent link was never replaced")
+        .unwrap();
+    let gap = start.elapsed();
+    eprintln!("suspect_after {suspect_after:?}: the silent link carried nothing for {gap:?}");
+    (gap, h)
+}
+
+/// The gap RFD 0164 A4 closes: without make before break a silent link carries nothing until
+/// the heartbeat's 4 s answer window ends, and only then is it dropped and redialed.
+#[tokio::test(start_paused = true)]
+async fn a_silent_link_waits_out_the_heartbeat_without_make_before_break() {
+    let (gap, _h) = silent_link_gap(None).await;
+    assert!(gap >= Duration::from_secs(4), "replaced {gap:?} after the silence");
+}
+
+/// Make before break (RFD 0164 A4): a probe unanswered for `suspect_after` races a redial
+/// while the old link still carries, so the new link takes over at `suspect_after`, not after
+/// the 4 s answer window; the old one is not abandoned before the new one is published.
+#[tokio::test(start_paused = true)]
+async fn a_suspected_link_is_replaced_before_it_is_dropped() {
+    let (gap, h) = silent_link_gap(Some(Duration::from_secs(1))).await;
+    let published = Instant::now();
+    // Up to one interval to the next probe, then one second of suspicion.
+    assert!(gap <= Duration::from_millis(3_100), "replaced {gap:?} after the silence");
+    let abandoned = lock(&h.group.abandoned).first().copied();
+    assert!(
+        abandoned.is_none_or(|at| at >= published),
+        "the suspected link was dropped before its replacement carried"
+    );
+    // The new link carries: the next probes pass and nothing redials again.
+    let generation = *h.client.subscribe_generation().borrow();
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(*h.client.subscribe_generation().borrow(), generation, "the new link failed");
 }
 
 /// A link the heartbeat declares dead has its carrier dropped before the first redial, so the
@@ -1081,6 +1131,44 @@ async fn a_network_that_comes_back_is_dialed_afresh() {
         .send(Lane::Interactive, 1, Bytes::from_static(b"after"), FrameFlags::empty())
         .await
         .unwrap();
+}
+
+/// A silence longer than the redial's burst (three 15 s rounds) parks the link; the network
+/// coming back with no change the link can see (a long freeze) ends the park as soon as a
+/// route answers, instead of after the park's 5 s (RFD 0164 A8).
+#[tokio::test(start_paused = true)]
+async fn a_network_back_after_a_long_freeze_ends_the_park() {
+    let h = harness_with(policy(), true, true).await;
+    let source = h.source.as_ref().unwrap();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let mut generation = h.client.subscribe_generation();
+    let before = *generation.borrow_and_update();
+    let trace = trace_states(&h.client);
+    h.group.hang.store(true, Ordering::Release);
+    source.hang.store(true, Ordering::Release);
+    h.group.cut_all();
+    assert!(
+        wait_state(&h.client, ConnectionState::Disconnected, Duration::from_secs(300)).await,
+        "the link never parked"
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(*generation.borrow(), before, "nothing answers in the silence");
+    // The network is back: a pass in flight now opens a route. Nothing tells the link.
+    let back = h.group.sibling_named("test carrier (after the freeze)");
+    *lock(&source.others) = vec![back.clone()];
+    source.hang.store(false, Ordering::Release);
+    let returned = Instant::now();
+    tokio::time::timeout(Duration::from_secs(30), generation.wait_for(|g| *g != before))
+        .await
+        .expect("the link was not reconnected")
+        .unwrap();
+    let took = returned.elapsed();
+    assert!(
+        took < Duration::from_secs(1),
+        "reconnected {took:?} after the network came back; source calls {}; states {:?}",
+        source.calls.load(Ordering::Acquire),
+        lock(&trace)
+    );
 }
 
 /// A network change in a raced round starts a fresh pass at once and keeps what is in flight:

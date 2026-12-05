@@ -28,9 +28,6 @@ struct TaskComposerScreen: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var phase: TaskComposerPhase = .loading
-    /// A failed agent list is read again on its own (no button): the pill keeps "Loading"
-    /// through a short failure; past the quiet bound it says why, with no button.
-    @State private var autoRetry = AutoRetry()
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
@@ -85,10 +82,10 @@ struct TaskComposerScreen: View {
                     }
                     ToolbarItem(placement: .primaryAction) {
                         Button { showsDrafts = true } label: {
-                            Image(systemName: creator.otherTaskDrafts.isEmpty ? "tray" : "tray.full")
+                            Image(systemName: creator.otherTaskDraftCount == 0 ? "tray" : "tray.full")
                         }
                         .accessibilityLabel("Drafts")
-                        .accessibilityValue(creator.otherTaskDrafts.isEmpty ? "" : "\(creator.otherTaskDrafts.count)")
+                        .accessibilityValue(creator.otherTaskDraftCount == 0 ? "" : "\(creator.otherTaskDraftCount)")
                         .accessibilityIdentifier("taskComposer.drafts")
                     }
                 }
@@ -105,14 +102,13 @@ struct TaskComposerScreen: View {
                         .accessibilityIdentifier("taskComposer.leave.delete")
                     Button("Cancel", role: .cancel) {}
                 }
-                .photosPicker(isPresented: $choosingPhotos, selection: $photoItems,
-                              maxSelectionCount: max(1, TaskDraft.imageLimit - draft.images.count), matching: .images)
+                .lazyPhotosPicker(isPresented: $choosingPhotos, selection: $photoItems,
+                                  maxSelectionCount: max(1, TaskDraft.imageLimit - draft.images.count), matching: .images)
                 .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                     if case .success(let urls) = result { Task { await addFiles(urls) } }
                 }
         }
         .task(id: mac?.id) { await reload() }
-        .autoRetry(autoRetry, failing: mac != nil && phase.isFailed) { await reload(retrying: true) }
         .task { await creator.taskDrafts.load() }
         .onAppear { promptFocused = true }
         // A sheet takes the keyboard away (it would cover the sheet's rows); closing it brings
@@ -322,14 +318,17 @@ struct TaskComposerScreen: View {
             agentsMenu
         } label: {
             HStack(spacing: 7) {
-                switch shownPhase {
+                switch phase {
                 case .loading:
-                    // The spinner where the agent's mark goes, then the pill's name: one short pill.
-                    CmuxSpinner()
+                    // The spinner where the agent's mark goes, then the pill's name: one short pill. The
+                    // small control size draws it at its 14 pt frame; the regular 20 pt spinner overflowed
+                    // the frame into the name (Aziz, I37: "the spinner is too close to the text").
+                    // placeholder-ok: the agents come from the Mac as New Task opens; nothing kept names them.
+                    CmuxSpinner().controlSize(.small)
                         .frame(width: 14, height: 14)
                     Text("Agents")
                 case .failed:
-                    Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+                    Image(systemName: TaskComposerPhase.pickerErrorSymbol).accessibilityHidden(true)
                     Text("Couldn't load agents")
                 case .loaded(let catalog):
                     let shown = shownAgents(catalog)
@@ -344,7 +343,7 @@ struct TaskComposerScreen: View {
                             if shown.count > 1 { Text("+\(shown.count - 1)").fixedSize() }
                         }
                     } else {
-                        Image(systemName: "person.crop.circle.badge.exclamationmark").accessibilityHidden(true)
+                        Image(systemName: TaskComposerPhase.pickerErrorSymbol).accessibilityHidden(true)
                         Text("No agents")
                     }
                 }
@@ -364,9 +363,8 @@ struct TaskComposerScreen: View {
     }
 
     @ViewBuilder private var agentsMenu: some View {
-        switch shownPhase {
+        switch phase {
         case .loading:
-            // placeholder-ok: this Mac has never supplied an agent catalog to this phone.
             Button("Loading agents…") {}
                 .disabled(true)
                 .accessibilityIdentifier("taskComposer.agents.loading")
@@ -377,13 +375,8 @@ struct TaskComposerScreen: View {
             }
             .disabled(true)
             .accessibilityIdentifier("taskComposer.agents.failed")
-            // No button: the list is read again on its own (`autoRetry`). With no Mac
-            // there is nothing to read again (the message says to pick one).
-            if mac != nil {
-                Button(AutoRetryQuietLine.defaultText) {}
-                    .disabled(true)
-                    .accessibilityIdentifier("autoRetry.quietLine")
-            }
+            Button("Try Again", systemImage: "arrow.clockwise") { Task { await reload() } }
+                .accessibilityIdentifier("taskComposer.agents.retry")
         case .loaded(let catalog):
             if catalog.harnesses.isEmpty {
                 Button {} label: {
@@ -427,15 +420,8 @@ struct TaskComposerScreen: View {
         .accessibilityIdentifier("taskComposer.agent.\(harness.id)")
     }
 
-    /// What the pill and its menu show: a failure the screen is still retrying reads as
-    /// loading until the quiet bound (a Mac with no phone to ask fails at once).
-    private var shownPhase: TaskComposerPhase {
-        if phase.isFailed, mac != nil, !autoRetry.isQuietLineShown { return .loading }
-        return phase
-    }
-
     private var agentsPillIsError: Bool {
-        switch shownPhase {
+        switch phase {
         case .failed: true
         case .loaded(let catalog): shownAgents(catalog).isEmpty
         case .loading: false
@@ -443,7 +429,7 @@ struct TaskComposerScreen: View {
     }
 
     private var agentsValue: String {
-        switch shownPhase {
+        switch phase {
         case .loading: "Loading"
         case .failed(let message): message
         case .loaded(let catalog):
@@ -515,7 +501,8 @@ struct TaskComposerScreen: View {
                 .font(.body.weight(.semibold))
                 .foregroundStyle(tinted ? theme.colors.onAccent.color : theme.colors.label3.color)
                 .frame(width: 38, height: 38)
-                .glassEffect(tinted ? .regular.tint(theme.colors.accent.color).interactive() : .regular, in: .circle)
+                // A plain filled circle like every send, never Liquid Glass of its own (Aziz 2026-12-03).
+                .cmuxMobilePressBackground(tinted ? theme.colors.accent.color : Color.cmuxMobileFill, in: .circle)
                 .overlay(alignment: .topTrailing) {
                     if count > 1 {
                         Text("\(count)")
@@ -533,7 +520,7 @@ struct TaskComposerScreen: View {
                 .fixedSize()
                 .contentShape(.rect)
         }
-        .buttonStyle(.cmuxPressGlass)
+        .buttonStyle(.cmuxPressFillInLabel)
         .disabled(!enabled)
         .accessibilityLabel(count > 1 ? "Start \(count)" : "Start")
         .accessibilityValue("in \(draft.launch.title)")
@@ -589,20 +576,13 @@ struct TaskComposerScreen: View {
         started(made)
     }
 
-    /// Reads the Mac's agents. A retry (`autoRetry`) keeps the failure until it answers, so
-    /// the pill does not blink.
-    private func reload(retrying: Bool = false) async {
+    private func reload() async {
         guard let mac else {
-            phase = .failed(TaskStartBlocker.noMac.message)
+            // A Mac with no agent set up: "No agents", and the banner says to set one up (I37).
+            phase = creator.taskBlocker(draft) == .noAgentSetUp ? .loaded(.empty) : .failed(TaskStartBlocker.noMac.message)
             return
         }
-        let cache = AgentCatalogCache.shared
-        let cached = cache.load(macID: mac.id)
-        if let cached {
-            phase = .loaded(cached)
-        } else if !retrying {
-            phase = .loading
-        }
+        phase = .loading
         do {
             let catalog = try await creator.agentCatalog(on: mac.id)
             // A Mac switched meanwhile: its own load answers.
@@ -610,14 +590,9 @@ struct TaskComposerScreen: View {
             // Picks the Mac no longer offers (or a phone can't start) are dropped.
             creator.taskDraft.picks = creator.taskDraft.picks.filter { catalog.harness($0.harness)?.canStart == true }
             phase = .loaded(catalog)
-            cache.save(catalog, for: mac.id)
         } catch {
             guard !Task.isCancelled else { return }
-            if let cached {
-                phase = .loaded(cached)
-                return
-            }
-            phase = .failed((error as? LocalizedError)?.errorDescription ?? String(describing: error))
+            phase = .failed(UserFacingError.message(error))
         }
     }
 
@@ -678,10 +653,10 @@ enum TaskComposerPhase: Equatable {
     case loaded(AgentCatalog)
     case failed(String)
 
-    var isFailed: Bool {
-        if case .failed = self { return true }
-        return false
-    }
+    /// The one symbol every agent picker error shows, New Task's agent pill ("Couldn't load
+    /// agents", "No agents") and New Agent Chat's "Couldn't load the agents" (Aziz, I37: "keep
+    /// one icon for all picker errors").
+    static let pickerErrorSymbol = "exclamationmark.triangle"
 
     /// The agent a task with no pick starts: the Mac's own pick (its last New Agent Chat),
     /// else its default. Start sends it by name, so the phone starts what it shows.
@@ -755,7 +730,7 @@ struct TaskFileChip: View {
             Button(action: remove) {
                 Image(systemName: "xmark.circle.fill")
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(CmuxMobileTheme.standard.colors.label.color, CmuxMobileTheme.standard.colors.surfaceRaised.color)
+                    .foregroundStyle(.white, .black.opacity(0.65))
                     .font(.system(size: 18, weight: .semibold))
                     .frame(width: 44, height: 44, alignment: .topTrailing)
                     .contentShape(.rect)
@@ -984,7 +959,7 @@ struct TaskImageThumb: View {
             Button(action: remove) {
                 Image(systemName: "xmark.circle.fill")
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(CmuxMobileTheme.standard.colors.label.color, CmuxMobileTheme.standard.colors.surfaceRaised.color)
+                    .foregroundStyle(.white, .black.opacity(0.65))
                     .font(.system(size: 18, weight: .semibold))
                     .frame(width: 44, height: 44, alignment: .topTrailing)
                     .contentShape(.rect)

@@ -19,7 +19,7 @@ import Testing
         #expect(machine.handle(.dialSucceeded(generation: 1, path: .turnTLS)) == [])
         #expect(machine.phase == .connected(.wireGuard, .turnTLS, rttMillis: nil))
         _ = machine.handle(.linkUpdated(generation: 1, path: .turnTLS, rttMillis: 27))
-        #expect(machine.phase.statusLine(macName: "Studio") == nil)
+        #expect(machine.phase.statusLine(macName: "Studio") == "Connected")
     }
 
     @Test func offlineMacIsNotDialed() {
@@ -65,7 +65,7 @@ import Testing
         #expect(machine.phase == .connecting(.webRTC, attempt: 2))
         #expect(machine.handle(.dialFailed(generation: 2, reason: "ICE timed out")) == [.scheduleRetry(generation: 3, after: .seconds(1))])
         #expect(machine.phase == .waiting(.webRTC, attempt: 2, reason: "ICE timed out", retryIn: .seconds(1)))
-        #expect(machine.phase.statusLine(macName: "Studio") == nil)
+        #expect(machine.phase.statusLine(macName: "Studio") == "Reconnecting…")
         #expect(machine.handle(.retryDue(generation: 3)) == [.dial(generation: 4, macID: "m1", transport: .webRTC)])
         #expect(machine.handle(.dialFailed(generation: 4, reason: "x")) == [.scheduleRetry(generation: 5, after: .seconds(2))])
         // A stale timer is ignored.
@@ -94,7 +94,7 @@ import Testing
         #expect(machine.handle(.relayOnly(true)) == [.close, .dial(generation: 2, macID: "m1", transport: .webRTC)])
         #expect(machine.relayOnly)
         #expect(machine.handle(.dialSucceeded(generation: 2, path: .turn)) == [])
-        #expect(machine.phase.statusLine(macName: "Studio") == nil)
+        #expect(machine.phase.statusLine(macName: "Studio") == "Connected")
     }
 
     /// Settings → Developer "Block UDP": a change redials, like relay only.
@@ -106,7 +106,7 @@ import Testing
         #expect(machine.handle(.blockUDP(true)) == [.close, .dial(generation: 2, macID: "m1", transport: .wireGuard)])
         #expect(machine.blockUDP)
         #expect(machine.handle(.dialSucceeded(generation: 2, path: .turnTLS)) == [])
-        #expect(machine.phase.statusLine(macName: "Studio") == nil)
+        #expect(machine.phase.statusLine(macName: "Studio") == "Connected")
         // WebRTC ignores it: a change there does not redial.
         var webRTC = LinkMachine(transport: .webRTC)
         _ = webRTC.handle(.target(mac))
@@ -631,7 +631,7 @@ struct MockDialer: MacLinkDialer {
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var titles: [String] = []
         sync.onTree = { titles.append($0.workspaces.first?.title ?? "") }
-        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac")
+        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", owner: MockMacLink())
         for _ in 0..<500 where titles.last != "second" { await Task.yield() }
         #expect(titles.first == "first")
         #expect(titles.last == "second")
@@ -663,7 +663,7 @@ struct MockDialer: MacLinkDialer {
         let seen = Date(timeIntervalSince1970: 1_700_000_000)
         let cached = [Workspace(id: "k2", macID: "mac", title: "two", directory: "~", tabs: [], lastActivityAt: seen, hasActivityTime: true)]
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
-        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", cached: cached)
+        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", cached: cached, owner: MockMacLink())
         let tree = try #require(sync.tree)
         let two = try #require(tree.workspaces.first { $0.id == "k2" })
         #expect(two.hasActivityTime)
@@ -710,15 +710,15 @@ private struct LinkOf: MacLinkDialer {
         let link = setupDaemon(log)
         let prepared = await WorkspaceSync.prepare(try await link.openChannel(service: "daemon", args: [:]), deviceID: "d", deviceName: "iPhone")
         _ = await prepared.replies.value
-        #expect(log.count == 7, "six setup requests and the sidebar layout (#51114)")
+        #expect(log.count == 5)
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var trees: [DaemonTree] = []
         sync.onTree = { trees.append($0) }
-        await sync.bind(prepared, macID: "mac")
+        await sync.bind(prepared, macID: "mac", owner: MockMacLink())
         #expect(trees.count == 1)
         #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
         #expect(sync.daemon != nil)
-        #expect(log.count == 7, "binding sent another request")
+        #expect(log.count == 5)
     }
 
     /// `prepare` runs once per dial, before the link is handed over, and its
@@ -803,7 +803,7 @@ private struct LinkOf: MacLinkDialer {
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         sync.onTree = { store.replaceWorkspaces(macID: "m", with: $0.workspaces) }
-        await sync.bind(try await Self.daemon(refuse: refuse, seen: log).openChannel(service: "daemon", args: [:]), macID: "m")
+        await sync.bind(try await Self.daemon(refuse: refuse, seen: log).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
         let defaults = try #require(UserDefaults(suiteName: "cmuxMobile.tests.live.\(UUID().uuidString)"))
         let creator = WorkspaceCreator(store: store, backend: LiveWorkspaceCreationBackend(sync: sync, link: controller), defaults: defaults)
         return (store, creator, sync)
@@ -1328,6 +1328,7 @@ final class Seen: @unchecked Sendable {
         let hub = AcpmuxHub()
         let feedStore = FeedStore(items: [])
         let feed = LiveFeed(store: feedStore, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // turn cards are this test's subject; FeedGate hides them by default (#73886)
         hub.onWatchEvent = { feed.handle($0, sessions: hub.sessions) }
         await hub.bind(try await Self.macWithHistory().openChannel(service: "acpmux", args: [:]))
         #expect(feedStore.items.map(\.id) == ["turn-s1-t9"])

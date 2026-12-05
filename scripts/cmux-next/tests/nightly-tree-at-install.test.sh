@@ -174,7 +174,7 @@ own_run() { printf '%s\n' "{\"total_count\":1,\"workflow_runs\":[{\"id\":$2,\"st
 failed_jobs='{"jobs":[{"name":"build / build aarch64-apple-darwin","status":"in_progress","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"},{"name":"build-linux / build aarch64-unknown-linux-musl","status":"completed","conclusion":"failure","runner_name":"bs-1","created_at":"2023-11-14T22:00:00Z"}]}'
 reset_cdn; set_runs "$no_runs"; own_run "$own" 3 3; jobs_file 3 "$failed_jobs"
 client "$own" "$app"
-check '[[ $status == 1 && $took -ge 120 && $took -lt 300 ]] && grep -q "making progress" "$TMP/err" && grep -q "failed build-linux" "$TMP/err"' "a publisher whose build failed on its last attempt fails fast, not at the limit (took $took s)"
+check '[[ $status == 1 && $took -lt 120 ]] && grep -q "making progress" "$TMP/err" && grep -q "failed build-linux" "$TMP/err"' "a publisher whose build failed on its last attempt fails fast, at its first check, not at the limit (took $took s)"
 
 # Before the last attempt cmux-tui-artifacts-retry re-runs the failed job (tree 453a2f94
 # published on such a retry): the wait goes on.
@@ -187,6 +187,84 @@ reset_cdn; set_runs "$no_runs"; own_run "$own" 8 3
 jobs_file 8 '{"jobs":[{"name":"build / build aarch64-apple-darwin","status":"completed","conclusion":"failure","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"}]}'
 client "$own" "$app"
 check '[[ $status == 1 && $took -ge 600 ]] && grep -q "is building tree" "$TMP/err"' "a failed primary macOS leg (the fallback rebuilds it) keeps the wait (took $took s)"
+check '[[ $took -ge 1800 ]] && grep -q "rebuilding its failed primary macOS leg" "$TMP/err" && grep -q "after 30 min" "$TMP/err"' "a rebuilding publisher extends the limit by the rebuild grace, then fails (took $took s)"
+
+# 2026-11-27 (NIGHTLY 46057516701): the rebuilt tree's manifest landed 6 min past the limit.
+# A rebuilding publisher's manifest past the limit but inside the grace is installed.
+reset_cdn; set_runs "$no_runs"; own_run "$own" 8 1
+jobs_file 8 '{"jobs":[{"name":"build / build aarch64-apple-darwin","status":"completed","conclusion":"failure","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"},{"name":"build-darwin-fallback / build aarch64-apple-darwin","status":"in_progress","runner_name":"linux-1","created_at":"2023-11-14T22:00:00Z"}]}'
+fake_clock_at 960 "mkdir -p '$TMP/cdn/$own' && printf '{\"commit\":\"$own\",\"binaries\":{}}' > '$TMP/cdn/$own/manifest.json'"
+client "$own" "$app"
+check '[[ $status == 0 && $out == "$own" && $took -ge 960 && $took -lt 1100 ]] && grep -q "waiting up to 20 min more" "$TMP/err"' "a rebuilding publisher's manifest inside the grace is installed (took $took s)"
+
+# With CMUX_TUI_TREE_CLIENT_REBUILD_ENDS=1 (the signer's bundle step, fallback tree in hand) the first
+# "rebuilding" answer ends the wait: that rebuild lands the tree about 30 min late (NIGHTLY 46123570780
+# held the signing Mac 1869 s for one, then bundled the fallback tree anyway).
+reset_cdn; set_runs "$no_runs"; own_run "$own" 8 1
+jobs_file 8 '{"jobs":[{"name":"build / build aarch64-apple-darwin","status":"completed","conclusion":"failure","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"},{"name":"build-darwin-fallback / build aarch64-apple-darwin","status":"in_progress","runner_name":"linux-1","created_at":"2023-11-14T22:00:00Z"}]}'
+started=$(date +%s); status=0
+out=$(cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_WAIT_SECONDS=600 CMUX_TUI_TREE_CLIENT_POLL_SECONDS=20 \
+  CMUX_TUI_TREE_CLIENT_RUN_CHECK_SECONDS=120 CMUX_TUI_TREE_CLIENT_REBUILD_ENDS=1 \
+  bash scripts/cmux-next/await-tree-client.sh "$key" "$own" "$app" 2>"$TMP/err") || status=$?
+took=$(( $(date +%s) - started ))
+check '[[ $status == 1 && $took -lt 120 ]] && grep -q "not holding this job for it" "$TMP/err"' "a rebuilding publisher ends the wait at once when CMUX_TUI_TREE_CLIENT_REBUILD_ENDS=1 (took $took s)"
+status=0; (cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_REBUILD_ENDS=yes bash scripts/cmux-next/await-tree-client.sh "$key" "$own" 2>/dev/null) || status=$?
+check '[[ $status == 2 ]]' "a malformed rebuild-ends switch is a usage error"
+
+# With CMUX_TUI_TREE_CLIENT_FAILED_ENDS=1 (the signer's bundle step, fallback tree in hand) a completed
+# run that failed on an earlier attempt ends the wait at its first check, not a second one for a retry
+# (NIGHTLY 46146914237 held the signing Mac 254 s for that second look). Without it, two checks.
+completed_failed_run() { printf '%s\n' "{\"total_count\":1,\"workflow_runs\":[{\"id\":$2,\"status\":\"completed\",\"conclusion\":\"failure\",\"run_attempt\":1,\"head_sha\":\"$1\",\"head_branch\":\"feat-cmux-next\",\"created_at\":\"2023-11-14T22:00:00Z\"}]}" > "$runs_dir/runs-$1"; }
+completed_failed_jobs='{"jobs":[{"name":"build-linux / build aarch64-unknown-linux-musl","status":"completed","conclusion":"failure","runner_name":"bs-1","created_at":"2023-11-14T22:00:00Z"}]}'
+reset_cdn; set_runs "$no_runs"; completed_failed_run "$own" 9; jobs_file 9 "$completed_failed_jobs"
+started=$(date +%s); status=0
+out=$(cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_WAIT_SECONDS=600 CMUX_TUI_TREE_CLIENT_POLL_SECONDS=20 \
+  CMUX_TUI_TREE_CLIENT_RUN_CHECK_SECONDS=120 CMUX_TUI_TREE_CLIENT_FAILED_ENDS=1 \
+  bash scripts/cmux-next/await-tree-client.sh "$key" "$own" "$app" 2>"$TMP/err") || status=$?
+took=$(( $(date +%s) - started ))
+check '[[ $status == 1 && $took -lt 120 ]] && grep -q "(check 1 of 1)" "$TMP/err"' "a failed publisher ends the wait at its first check when CMUX_TUI_TREE_CLIENT_FAILED_ENDS=1 (took $took s)"
+reset_cdn; set_runs "$no_runs"; completed_failed_run "$own" 9; jobs_file 9 "$completed_failed_jobs"
+client "$own" "$app"
+check '[[ $status == 1 && $took -ge 120 ]] && grep -q "(check 2 of 2)" "$TMP/err"' "a failed publisher takes two checks without CMUX_TUI_TREE_CLIENT_FAILED_ENDS (took $took s)"
+status=0; (cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_FAILED_ENDS=yes bash scripts/cmux-next/await-tree-client.sh "$key" "$own" 2>/dev/null) || status=$?
+check '[[ $status == 2 ]]' "a malformed failed-ends switch is a usage error"
+
+# With CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1 (the signer's bundle step, fallback tree in hand) a publisher
+# still compiling ends the wait at its first check: the tree is a build and a publish away (NIGHTLY
+# 46207768934 held the signing Mac 256 s on artifacts run 46207769022, compiling, later failed). A
+# publisher whose builds are done (publishing) keeps the wait, and its manifest is installed.
+compiling_wait() { # [VAR=value...] -> out, status, took
+  started=$(date +%s); status=0
+  out=$(cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_WAIT_SECONDS=600 CMUX_TUI_TREE_CLIENT_POLL_SECONDS=20 \
+    CMUX_TUI_TREE_CLIENT_RUN_CHECK_SECONDS=120 "$@" \
+    bash scripts/cmux-next/await-tree-client.sh "$key" "$own" "$app" 2>"$TMP/err") || status=$?
+  took=$(( $(date +%s) - started ))
+}
+compiling_jobs='{"jobs":[{"name":"cmux-tui tree preflight","status":"completed","conclusion":"success","runner_name":"bs-0","created_at":"2023-11-14T22:00:00Z"},{"name":"build / build aarch64-apple-darwin","status":"in_progress","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"},{"name":"build-linux / build aarch64-unknown-linux-musl","status":"completed","conclusion":"success","runner_name":"bs-1","created_at":"2023-11-14T22:00:00Z"}]}'
+publishing_jobs='{"jobs":[{"name":"cmux-tui tree preflight","status":"completed","conclusion":"success","runner_name":"bs-0","created_at":"2023-11-14T22:00:00Z"},{"name":"build / build aarch64-apple-darwin","status":"completed","conclusion":"success","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"},{"name":"build-linux / build aarch64-unknown-linux-musl","status":"completed","conclusion":"success","runner_name":"bs-1","created_at":"2023-11-14T22:00:00Z"},{"name":"build-darwin-fallback","status":"completed","conclusion":"skipped","runner_name":null,"created_at":"2023-11-14T22:00:00Z"},{"name":"publish to R2","status":"in_progress","runner_name":"bs-2","created_at":"2023-11-14T22:00:00Z"}]}'
+reset_cdn; set_runs "$no_runs"; own_run "$own" 10 1; jobs_file 10 "$compiling_jobs"
+compiling_wait CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1
+check '[[ $status == 1 && $took -lt 120 ]] && grep -q "is still compiling tree" "$TMP/err"' "a compiling publisher ends the wait at its first check when CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1 (took $took s)"
+reset_cdn; set_runs "$no_runs"; own_run "$own" 10 1; jobs_file 10 "$compiling_jobs"
+compiling_wait
+check '[[ $status == 1 && $took -ge 600 ]] && grep -q "is building tree" "$TMP/err" && ! grep -q "still compiling" "$TMP/err"' "a compiling publisher keeps the plain limit without CMUX_TUI_TREE_CLIENT_COMPILING_ENDS (took $took s)"
+reset_cdn; set_runs "$no_runs"; own_run "$own" 11 1; jobs_file 11 "$publishing_jobs"
+fake_clock_at 90 "mkdir -p '$TMP/cdn/$own' && printf '{\"commit\":\"$own\",\"binaries\":{}}' > '$TMP/cdn/$own/manifest.json'"
+compiling_wait CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1
+check '[[ $status == 0 && $out == "$own" && $took -ge 90 && $took -lt 200 ]] && grep -q "is building tree" "$TMP/err"' "a publishing publisher keeps the wait under CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1, and its manifest is installed (took $took s)"
+: > "$FAKE_CLOCK_EVENTS"
+rm -f "$runs_dir/runs-$own"
+status=0; (cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=yes bash scripts/cmux-next/await-tree-client.sh "$key" "$own" 2>/dev/null) || status=$?
+check '[[ $status == 2 ]]' "a malformed compiling-ends switch is a usage error"
+
+# A publisher building normally gets no grace: the same late manifest misses the limit.
+reset_cdn; set_runs "$no_runs"; own_run "$own" 8 1
+jobs_file 8 '{"jobs":[{"name":"build / build aarch64-apple-darwin","status":"in_progress","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"}]}'
+fake_clock_at 960 "mkdir -p '$TMP/cdn/$own' && printf '{\"commit\":\"$own\",\"binaries\":{}}' > '$TMP/cdn/$own/manifest.json'"
+client "$own" "$app"
+check '[[ $status == 1 && $took -ge 600 && $took -lt 700 ]] && ! grep -q "waiting up to" "$TMP/err"' "a publisher with no rebuild keeps the plain limit (took $took s)"
+: > "$FAKE_CLOCK_EVENTS"  # the 960 s upload this wait never reached must not land in a later case
+rm -f "$runs_dir/runs-$own"
 
 reset_cdn; set_runs "$no_runs"; own_run "$own" 4
 jobs_file 4 '{"jobs":[{"name":"build / build aarch64-apple-darwin","status":"in_progress","runner_name":"mac-1","created_at":"'"$(ago 1000)"'"},{"name":"build / build aarch64-unknown-linux-musl","status":"queued","runner_name":null,"labels":["blacksmith-16vcpu-ubuntu-2404"],"created_at":"'"$(ago 1000)"'"}]}'
@@ -213,7 +291,7 @@ check '[[ $status == 1 && $took -ge 120 && $took -lt 300 ]] && grep -q "stalled 
 preflight_failed='{"jobs":[{"name":"cmux-tui tree preflight","status":"completed","conclusion":"failure","runner_name":"linux-1","created_at":"2023-11-14T22:00:00Z"}]}'
 reset_cdn; set_runs "$no_runs"; own_run "$own" 11 3; jobs_file 11 "$preflight_failed"
 client "$own" "$app"
-check '[[ $status == 1 && $took -ge 120 && $took -lt 300 ]] && grep -q "failed cmux-tui tree preflight" "$TMP/err" && grep -q "/actions/runs/11" "$TMP/err"' "a terminal preflight failure fails fast with its state and run (took $took s)"
+check '[[ $status == 1 && $took -lt 120 ]] && grep -q "failed cmux-tui tree preflight" "$TMP/err" && grep -q "/actions/runs/11" "$TMP/err"' "a terminal preflight failure fails fast with its state and run (took $took s)"
 
 # A completed workflow must retain the preflight error, not only an active workflow.
 completed_run() {
@@ -229,7 +307,7 @@ JSON
 }
 reset_cdn; set_runs "$no_runs"; completed_run "$own" 11; jobs_file 11 "$preflight_failed"
 client "$own" "$app"
-check '[[ $status == 1 && $took -ge 120 && $took -lt 300 ]] && grep -q "failed cmux-tui tree preflight" "$TMP/err" && grep -q "/actions/runs/11" "$TMP/err"' "a completed publisher retains its terminal preflight failure (took $took s)"
+check '[[ $status == 1 && $took -lt 120 ]] && grep -q "failed cmux-tui tree preflight" "$TMP/err" && grep -q "/actions/runs/11" "$TMP/err"' "a completed publisher retains its terminal preflight failure (took $took s)"
 
 # Let the automatic retry become active between the two idle observations.
 reset_cdn; set_runs "$no_runs"; completed_run "$own" 12 1; jobs_file 12 "$preflight_failed"
@@ -284,6 +362,23 @@ set_runs "{\"total_count\":2,\"workflow_runs\":[{\"id\":10,\"status\":\"in_progr
 client "$own"
 check '[[ $status == 1 && $took -ge 600 ]] && grep -q "run of ${takeover:0:12} is building tree" "$TMP/err"' "a stuck publisher is passed over for a later same-key run (took $took s)"
 rm -f "$runs_dir/runs-$app" "$runs_dir/runs-$takeover"; rm -rf "$TMP/api/repos/o/r/actions/runs"
+
+# 5h. The runs cannot be read (2026-11-28, NIGHTLY 46105117438: github.token's budget was spent,
+# five "could not all be read" checks held the signing Mac 1568 s for the full limit). With no
+# limit set an unreadable answer keeps waiting; with CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS=2
+# (what the nightly bundle step sets when it has a fallback tree) it fails at the second check.
+reset_cdn; set_runs "not json"; printf 'not json\n' > "$runs_dir/runs-$own"; printf 'not json\n' > "$runs_dir/runs-$app"
+client "$own" "$app"
+check '[[ $status == 1 && $took -ge 600 ]] && grep -q "could not all be read" "$TMP/err"' "unreadable runs keep waiting when no limit is set (took $took s)"
+started=$(date +%s); status=0
+out=$(cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_WAIT_SECONDS=600 CMUX_TUI_TREE_CLIENT_POLL_SECONDS=20 \
+  CMUX_TUI_TREE_CLIENT_RUN_CHECK_SECONDS=120 CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS=2 \
+  bash scripts/cmux-next/await-tree-client.sh "$key" "$own" "$app" 2>"$TMP/err") || status=$?
+took=$(( $(date +%s) - started ))
+check '[[ $status == 1 && $took -ge 120 && $took -lt 300 ]] && grep -q "could not be read 2 checks in a row" "$TMP/err"' "unreadable runs end the wait at the set limit (took $took s)"
+status=0; (cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS=two bash scripts/cmux-next/await-tree-client.sh "$key" "$own" 2>/dev/null) || status=$?
+check '[[ $status == 2 ]]' "a malformed unreadable-checks limit is a usage error"
+rm -f "$runs_dir/runs-$own" "$runs_dir/runs-$app"; set_runs "$no_runs"
 
 # 6. Bad usage.
 status=0; (cd "$TMP/src" && bash scripts/cmux-next/await-tree-client.sh nope "$own" 2>/dev/null) || status=$?
@@ -377,8 +472,9 @@ check '[[ $status == 0 ]] && grep -qx "fallback=" "$TMP/gh-output"' "past the wi
 # With it, base's client lacks language-packs-v1, which the tip's app lists: run 44975559258
 # (2026-11-22) failed 20 min in on exactly that. The fallback is dropped at resolve time instead.
 cp "$ROOT/scripts/ci/nightly_fallback_covers.py" "$TMP/src/scripts/ci/"
+# check-daemon-capabilities-fresh.py loads gen-daemon-capabilities.py since #57018 (base run 46008833629).
 cp "$ROOT/scripts/cmux-next/check-app-capability-references.py" "$ROOT/scripts/cmux-next/check-daemon-capabilities-fresh.py" \
-  "$TMP/src/scripts/cmux-next/"
+  "$ROOT/scripts/cmux-next/gen-daemon-capabilities.py" "$ROOT/scripts/cmux-next/daemon_capability_needs.py" "$TMP/src/scripts/cmux-next/"
 pending
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "fallback=" "$TMP/gh-output" && grep -q "lacks .language-packs-v1." "$TMP/summary"' \
   "a fallback whose client lacks a capability the tip's app lists is dropped at resolve time"
@@ -453,15 +549,20 @@ for mode in ok skipped none failed running unreadable; do
 done
 
 # The bundle step's choice (app-bundle-cmux-tui-client.sh), with the installer and the wait stubbed:
-# STUB_EXACT is what one look (WAIT_SECONDS=0) or the bounded wait finds; STUB_WAIT_EXACT what only the
-# bounded wait finds; STUB_INSTALL_FAIL a commit the installer refuses.
+# STUB_EXACT is what one look (WAIT_SECONDS=0) finds; STUB_WAIT_EXACT what a bounded wait (a set
+# WAIT_SECONDS) finds; STUB_LATE_EXACT what only a second wait finds (after a refused fallback);
+# STUB_INSTALL_FAIL a commit the installer refuses. Every wait has a set WAIT_SECONDS: the step's one
+# budget (CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS), never await-tree-client.sh's own 2700 s default.
 B="$TMP/bundle"; mkdir -p "$B/scripts/ci/nightly-steps" "$B/scripts/cmux-next" "$B/build-universal/Build/Products/Release/cmux.app"
 cp "$ROOT/scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh" "$B/scripts/ci/nightly-steps/"
 cat > "$B/scripts/cmux-next/await-tree-client.sh" <<'STUB'
 #!/usr/bin/env bash
-echo "await wait=${CMUX_TUI_TREE_CLIENT_WAIT_SECONDS:-default} $*" >> "$STUB_LOG"
-if [[ "${CMUX_TUI_TREE_CLIENT_WAIT_SECONDS:-}" == 0 ]]; then [[ -n "${STUB_EXACT:-}" ]] && { echo "$STUB_EXACT"; exit 0; }; exit 1; fi
-[[ -n "${STUB_EXACT:-${STUB_WAIT_EXACT:-}}" ]] && { echo "${STUB_EXACT:-$STUB_WAIT_EXACT}"; exit 0; }; exit 1
+echo "await wait=${CMUX_TUI_TREE_CLIENT_WAIT_SECONDS:-default} unreadable=${CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS:-unset} rebuild_ends=${CMUX_TUI_TREE_CLIENT_REBUILD_ENDS:-unset} $*" >> "$STUB_LOG"
+w="${CMUX_TUI_TREE_CLIENT_WAIT_SECONDS:-default}"
+if [[ "$w" == 0 ]]; then [[ -n "${STUB_EXACT:-}" ]] && { echo "$STUB_EXACT"; exit 0; }; exit 1; fi
+found="${STUB_EXACT:-${STUB_WAIT_EXACT:-}}"
+[[ -z "$found" && $(grep -c '^await ' "$STUB_LOG") -ge 2 ]] && found="${STUB_LATE_EXACT:-}"
+[[ -n "$found" ]] && { echo "$found"; exit 0; }; exit 1
 STUB
 cat > "$B/scripts/install-cmux-tui-client.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -475,6 +576,9 @@ cat > "$B/scripts/cmux-next/check-daemon-capabilities.sh" <<'STUB'
 #!/usr/bin/env bash
 c=$(grep '^install ' "$STUB_LOG" | tail -1); echo "caps ${c#install }" >> "$STUB_LOG"; [[ "${c#install }" != "${STUB_CAPS_FAIL:-none}" ]]
 STUB
+# The contract check (scripts/ci/app_client_contract.py) passes: these cases are about the wait.
+mkdir -p "$B/scripts/ci"
+printf 'import sys\nif sys.argv[1] == "digest": print("d" * 64)\n' > "$B/scripts/ci/app_client_contract.py"
 chmod +x "$B/scripts/cmux-next/"*.sh "$B/scripts/"*.sh
 bundle() { # [VAR=value...] -> status; outputs in $TMP/bundle-out, calls in $TMP/bundle-log
   : > "$TMP/bundle-out"; : > "$TMP/bundle-log"; status=0
@@ -484,20 +588,45 @@ bundle() { # [VAR=value...] -> status; outputs in $TMP/bundle-out, calls in $TMP
     bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh >"$TMP/bundle-stdout" 2>&1) || status=$?
 }
 bundle STUB_EXACT="$own"
-check '[[ $status == 0 ]] && grep -qx "commit=$own" "$TMP/bundle-out" && grep -qx "key=$key" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -q "^await wait=0 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
-  "the bundle installs the build commit's tree when one look finds it"
+check '[[ $status == 0 ]] && grep -qx "commit=$own" "$TMP/bundle-out" && grep -qx "key=$key" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -q "^await wait=240 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+  "the bundle installs the build commit's tree when it is already published"
 bundle
-check '[[ $status == 0 ]] && grep -qx "commit=$base" "$TMP/bundle-out" && grep -qx "key=$base_key" "$TMP/bundle-out" && grep -qx "tree=fallback" "$TMP/bundle-out" && grep -qx "version build-universal/Build/Products/Release/cmux.app $base $base_key" "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log" && grep -q "bundling the newest published tree" "$TMP/bundle-stdout"' \
-  "an unpublished tree bundles the fallback tree at once, and says which"
+check '[[ $status == 0 ]] && grep -qx "commit=$base" "$TMP/bundle-out" && grep -qx "key=$base_key" "$TMP/bundle-out" && grep -qx "tree=fallback" "$TMP/bundle-out" && grep -qx "version build-universal/Build/Products/Release/cmux.app $base $base_key" "$TMP/bundle-log" && grep -q "^await wait=240 unreadable=2 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log" && grep -q "bundling the newest published tree" "$TMP/bundle-stdout"' \
+  "a tree still unpublished after the bounded wait bundles the fallback tree, and says which"
+# Run 45825165164 (cec1e3c, 2026-11-26): the tip's tree published 24 min after the one look, and the
+# NIGHTLY shipped a client 75 commits behind its app. A tree that publishes within the bounded wait ships.
+bundle STUB_WAIT_EXACT="$app"
+check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "key=$key" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && ! grep -q "install $base" "$TMP/bundle-log"' \
+  "a tree published within the bounded wait is bundled instead of the fallback (run 45825165164)"
+bundle STUB_WAIT_EXACT="$app" CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS=0
+check '[[ $status == 0 ]] && grep -qx "tree=fallback" "$TMP/bundle-out" && grep -q "^await wait=0 " "$TMP/bundle-log"' \
+  "CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS=0 keeps the single look"
+bundle CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS=soon
+check '[[ $status == 2 ]]' "a fallback wait that is not whole seconds is refused"
+# With no fallback tree in hand an unreadable runs list keeps the wait going inside the step's budget
+# (unreadable=0, no bound; #70953): NIGHTLY 46565402781 (2026-12-01) failed after two 403 reads while its
+# own commit's artifacts run was building the tree. The two-unreadable bound is only for a wait that has a
+# fallback tree to bundle.
 bundle TREE_FALLBACK="" STUB_WAIT_EXACT="$app"
-check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -q "await wait=default" "$TMP/bundle-log"' \
-  "with no fallback tree the bundle waits for the build commit's tree as before"
+check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -Eq "^await wait=(1800|179[0-9]) unreadable=0 rebuild_ends=unset " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+  "with no fallback tree the bundle waits for the build commit's tree within the step's budget and checks"
+# NIGHTLY 46157002388 (2026-11-28) held the signing Mac past 50 min in this step: the no-fallback wait
+# used await-tree-client.sh's own bound. With no tree in the step's 1800 s budget, none to fall back to
+# and no publisher it could request, it fails.
+bundle TREE_FALLBACK=""
+check '[[ $status == 1 ]] && grep -Eq "^await wait=(1800|179[0-9]) unreadable=0 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+  "with no fallback tree and no tree in the budget the step fails instead of waiting on"
+bundle CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS=0 STUB_LATE_EXACT="$app" STUB_INSTALL_FAIL="$base"
+check '[[ $status == 1 ]] && [[ $(grep -c "^await wait=0 " "$TMP/bundle-log") == 2 ]] && ! grep -q "^await wait=[1-9]" "$TMP/bundle-log"' \
+  "a spent budget leaves every later wait one look"
+bundle CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS=later
+check '[[ $status == 2 ]]' "a wait budget that is not whole seconds is refused"
 bundle CMUX_TUI_TREE_CLIENT_FALLBACK=off STUB_WAIT_EXACT="$app"
 check '[[ $status == 0 ]] && grep -qx "tree=exact" "$TMP/bundle-out" && ! grep -q "await wait=0 " "$TMP/bundle-log"' "CMUX_TUI_TREE_CLIENT_FALLBACK=off keeps the wait"
-bundle STUB_WAIT_EXACT="$app" STUB_INSTALL_FAIL="$base"
-check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "key=$key" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -qx "install $base" "$TMP/bundle-log" && grep -qx "install $app" "$TMP/bundle-log"' \
+bundle STUB_LATE_EXACT="$app" STUB_INSTALL_FAIL="$base"
+check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "key=$key" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -qx "install $base" "$TMP/bundle-log" && grep -qx "install $app" "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
   "a fallback tree the installer refuses falls back to waiting for the build commit's tree"
-bundle STUB_WAIT_EXACT="$app" STUB_CAPS_FAIL="$base"
+bundle STUB_LATE_EXACT="$app" STUB_CAPS_FAIL="$base"
 check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -qx "caps $base" "$TMP/bundle-log" && grep -qx "install $app" "$TMP/bundle-log" && grep -qx "caps $app" "$TMP/bundle-log"' \
   "a fallback tree missing a capability the app needs (run 44975559258) falls back to waiting for the build commit's tree"
 bundle TREE_PENDING=false CMUX_TUI_CLIENT_COMMIT="$own"
@@ -513,5 +642,23 @@ other=$(cat "$state/webview-checks.pid")
 check '[[ $status == 0 ]] && grep -qx "tree=fallback" "$TMP/bundle-out" && kill -0 "$other" 2>/dev/null && grep -q "cmux-tui-client" "$TMP/bundle-stdout" && ! grep -q "to webview-checks" "$TMP/bundle-stdout"' \
   "a fallback stops only the client prefetch, not other helpers"
 python3 "$ROOT/scripts/ci/background_build.py" stop --state "$state" >/dev/null
+
+# The bound counts from the prefetch's start, beside the compile, not from the bundle step inside the
+# signing slot (NIGHTLY 46210843601 waited 230 s there after a 560 s compile, then shipped the fallback).
+prefetch_started() { # SECONDS_AGO: a running client prefetch that started that long ago
+  rm -rf "$state"; mkdir -p "$TMP/rt/cmux-tui-prefetch"
+  python3 "$ROOT/scripts/ci/background_build.py" start --state "$state" cmux-tui-client -- python3 -c "import time; time.sleep(300)" >/dev/null
+  echo $(( $(date +%s) - $1 )) > "$TMP/rt/cmux-tui-prefetch/started_epoch"
+}
+prefetch_started 600; bundle
+check '[[ $status == 0 ]] && grep -qx "tree=fallback" "$TMP/bundle-out" && grep -q "^await wait=0 " "$TMP/bundle-log" && grep -q "to cmux-tui-client" "$TMP/bundle-stdout"' \
+  "a compile longer than the bound leaves one look in the signing slot"
+prefetch_started 100; bundle
+check '[[ $status == 0 ]] && grep -qE "^await wait=1(3[5-9]|40) " "$TMP/bundle-log"' \
+  "a shorter compile leaves the rest of the bound"
+rm -rf "$state"; bundle STUB_EXACT="$own"
+check '[[ $status == 0 ]] && grep -q "^await wait=240 " "$TMP/bundle-log"' \
+  "a started_epoch without a running prefetch keeps the whole bound"
+rm -rf "$TMP/rt/cmux-tui-prefetch"
 
 (( fail == 0 )) && echo "PASS: nightly tree at install" || { echo "FAIL: nightly tree at install"; exit 1; }

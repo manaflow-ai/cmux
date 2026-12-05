@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Strings } from "../shared/i18n";
-import { AccountPanel } from "./AccountPanel";
-import { MockCloudProvider } from "./mockProvider";
-import { ACTION_RUN, CloudActions, CloudOps, type CloudUsage } from "./ops";
-import { CloudStore } from "./store";
-import { cardBrand, meterAmount } from "./usage";
+import { importWithDom } from "../../../test/support/importWithDom";
+const { AccountPanel } = await importWithDom(() => import("./AccountPanel"));
+const { MockCloudProvider } = await importWithDom(() => import("./mockProvider"));
+import type { CloudUsage } from "./ops";
+const { ACTION_RUN, CloudActions, CloudOps } = await importWithDom(() => import("./ops"));
+const { CloudStore } = await importWithDom(() => import("./store"));
+const { cardBrand, meterAmount, usageAllowance } = await importWithDom(() => import("./usage"));
 
 // Leo, 2026-11-24: billing in the NIGHTLY "at least at the most basic level". The Cloud page shows this month's
 // usage and its cost (`cloud.usage.current`, priced by the billing owner) and a button to attach a card.
@@ -31,6 +33,10 @@ const EN: Record<string, string> = {
   "payment.change": "Change",
   "payment.off": "Payments aren’t open yet",
   "page.retry": "Retry",
+  "usage.allowanceUsed": "{used} of {included} min · {left} left",
+  "usage.allowanceReleased": "{released} min released so far · more on {date}",
+  "usage.allowanceOverage": "{minutes} min past the plan · {price}",
+  "usage.allowanceEnds": "Pass ends {date}",
 };
 const strings: Strings = { language: "en", t: (key) => EN[key] ?? key, format: (key) => key };
 
@@ -48,20 +54,20 @@ const usage: CloudUsage = {
   stripe_mode: "test",
 };
 
-async function open(provider: MockCloudProvider) {
+async function open(provider: InstanceType<typeof MockCloudProvider>) {
   const store = new CloudStore(provider);
   const unsubscribe = store.subscribe(() => undefined);
   await settle();
   return { store, unsubscribe };
 }
 
-const panel = (store: CloudStore) =>
+const panel = (store: InstanceType<typeof CloudStore>) =>
   renderToStaticMarkup(<AccountPanel store={store} state={store.getSnapshot()} strings={strings} />);
 
 test("meters convert seconds to the units they are priced in and keep the server's dollars", () => {
-  expect(meterAmount(usage, "vcpu")).toEqual({ amount: 10, usd: 0.5 });
-  expect(meterAmount(usage, "memory")).toEqual({ amount: 20, usd: 0.25 });
-  expect(meterAmount(usage, "stored")).toEqual({ amount: 1, usd: 0.125 });
+  expect(meterAmount(usage, "vcpu")).toEqual({ amount: 10, usd: 0.5, rate: undefined });
+  expect(meterAmount(usage, "memory")).toEqual({ amount: 20, usd: 0.25, rate: undefined });
+  expect(meterAmount(usage, "stored")).toEqual({ amount: 1, usd: 0.125, rate: undefined });
   expect(cardBrand("visa")).toBe("Visa");
   expect(cardBrand("amex")).toBe("American Express");
   expect(cardBrand("elo")).toBe("Elo");
@@ -170,4 +176,89 @@ test("showing the page again reads the usage again", async () => {
   await store.refreshBilling();
   expect(store.getSnapshot().usage?.usd.total).toBe(1.5);
   unsubscribe();
+});
+
+// Leo, 2026-11-29: "we need to be properly accounting for billing", "like accounting minutes and whatnot". The
+// month's usage carries the plan's machine minutes (`plan`, cmux-platform's pool standing); the page shows them as
+// counted, behind the default-off spend-limit switch.
+const plan: NonNullable<CloudUsage["plan"]> = {
+  plan_id: "next_plus",
+  kind: "monthly",
+  included_minutes: 90_000,
+  released_minutes: 22_500,
+  next_release_at: Date.UTC(2026, 10, 8),
+  used_minutes: 93_600,
+  remaining_minutes: 0,
+  percent: 104,
+  overage_minutes: 3_600,
+  overage_usd: 1.2,
+  overage_vcpu_hour_usd: 0.02,
+  ends_at: null,
+};
+
+test("the allowance reads the server's minutes and drops what it cannot show", () => {
+  expect(usageAllowance(usage)).toBeUndefined();
+  expect(usageAllowance({ ...usage, plan: null })).toBeUndefined();
+  expect(usageAllowance({ ...usage, plan })).toEqual({
+    kind: "monthly",
+    included: 90_000,
+    released: 22_500,
+    used: 93_600,
+    remaining: 0,
+    percent: 104,
+    overageMinutes: 3_600,
+    overageUsd: 1.2,
+    nextReleaseAt: Date.UTC(2026, 10, 8),
+    endsAt: null,
+  });
+  expect(usageAllowance({ ...usage, plan: { ...plan, used_minutes: "NaN", overage_usd: "Infinity" } })).toMatchObject({
+    used: 0,
+    overageUsd: 0,
+  });
+});
+
+async function withSwitch(on: boolean, run: () => Promise<void>) {
+  const saved = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    documentElement: { dataset: { cloudSpendLimit: on ? "on" : "off" } },
+  };
+  try {
+    await run();
+  } finally {
+    (globalThis as { document?: unknown }).document = saved;
+  }
+}
+
+test("with the switch on, This month shows the plan's minutes, the release and the time past the plan", async () => {
+  await withSwitch(true, async () => {
+    const provider = new MockCloudProvider();
+    provider.usage = { ...usage, plan };
+    const { store, unsubscribe } = await open(provider);
+    const html = panel(store);
+    expect(html).toContain("cloud-month-allowance");
+    expect(html).toContain("of 90,000 min");
+    expect(html).toContain("22,500 min released so far");
+    expect(html).toContain("3,600 min past the plan");
+    expect(html).not.toContain("Pass ends");
+    // Every placeholder is filled; none reaches the screen.
+    expect(html).not.toMatch(/\{(used|included|left|released|date|minutes|price)\}/);
+    unsubscribe();
+  });
+});
+
+test("with the switch off, or without a plan, This month is unchanged", async () => {
+  await withSwitch(false, async () => {
+    const provider = new MockCloudProvider();
+    provider.usage = { ...usage, plan };
+    const { store, unsubscribe } = await open(provider);
+    expect(panel(store)).not.toContain("cloud-month-allowance");
+    unsubscribe();
+  });
+  await withSwitch(true, async () => {
+    const provider = new MockCloudProvider();
+    provider.usage = { ...usage, plan: null };
+    const { store, unsubscribe } = await open(provider);
+    expect(panel(store)).not.toContain("cloud-month-allowance");
+    unsubscribe();
+  });
 });

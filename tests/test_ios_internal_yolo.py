@@ -10,6 +10,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("ios_internal_yolo", ROOT / "scripts/ci/ios_internal_yolo.py")
@@ -117,6 +125,85 @@ class StackTests(unittest.TestCase):
         self.assertIn("- left out #3: conflicts", text)
         self.assertIn("- left out #5: is from a fork", text)
         self.assertIn("Dispatched to cmux INTERNAL", text)
+
+
+    def test_nothing_stacked_is_a_warning_not_a_red_on_feat_cmux_next(self):
+        # Run 46581173792 (2026-12-01): the only PR conflicted, the job exited 1, and since push runs skip the yolo
+        # job no later run cleared that red on feat-cmux-next. The left-out PR is told; the run stays green.
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", self.base)
+        self.git("update-ref", "refs/ios-yolo/pr/3", self.three)
+        conflicting = self.commit({"cmux-next-ios/a.swift": "base moved\n"}, "base moves a.swift")
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", conflicting)
+        real_git, told, dispatched = yolo.git, [], []
+
+        def git(*args, **kw):
+            return real_git("--version") if args[:1] == ("fetch",) else real_git(*args, **kw)
+        with unittest.mock.patch.object(yolo, "git", git), \
+                unittest.mock.patch.object(yolo, "read_prs", lambda _n: [pr(3, sha=self.three)]), \
+                unittest.mock.patch.object(yolo, "dispatch_builder", lambda *a: dispatched.append(a)), \
+                unittest.mock.patch.object(yolo, "push_branch", lambda *a: dispatched.append(a)), \
+                unittest.mock.patch.object(yolo, "tell_dropped", lambda d, _u: told.extend(p.number for p, _ in d)), \
+                unittest.mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+            self.assertEqual(yolo.cmd_run("3", dry_run=False), 0)
+        self.assertEqual(dispatched, [])
+        self.assertEqual(told, [3])
+
+
+class DispatchTests(unittest.TestCase):
+    """Run 46103940180 (2026-11-28): the stack was pushed, then one rate-limited `gh workflow run` failed the job."""
+
+    RATE_LIMITED = (1, "", "HTTP 403: API rate limit exceeded for installation. (HTTP 403)")
+
+    def gh(self, *answers, reset_in=120):
+        calls, script, clock = [], list(answers), {"t": 1_000_000.0}
+
+        def run(argv, **_kw):
+            calls.append(argv)
+            if argv[:3] == ["gh", "api", "rate_limit"]:
+                body = {"resources": {"core": {"remaining": 0, "reset": clock["t"] + reset_in}}}
+                return subprocess.CompletedProcess(argv, 0, __import__("json").dumps(body), "")
+            code, out, err = script.pop(0) if script else (0, "", "")
+            return subprocess.CompletedProcess(argv, code, out, err)
+
+        def sleep(s):
+            clock["t"] += s
+        return run, sleep, (lambda: clock["t"]), calls
+
+    def test_a_spent_limit_waits_and_dispatches_instead_of_failing(self):
+        run, sleep, clock, calls = self.gh(self.RATE_LIMITED, self.RATE_LIMITED)
+        with unittest.mock.patch.dict(os.environ, {"GH_FALLBACK_TOKEN": ""}):
+            yolo.dispatch_builder("a" * 40, "b" * 40, runner=run, sleep=sleep, clock=clock)
+        posts = [c for c in calls if "POST" in c]
+        self.assertEqual(len(posts), 3)
+        self.assertIn("repos/manaflow-ai/cmux/actions/workflows/ios-internal-nightly.yml/dispatches", posts[-1])
+        self.assertIn("ref=rc/cnx-ios-builder", posts[-1])
+        self.assertIn(f"inputs[sha]={'a' * 40}", posts[-1])
+
+    def test_a_dispatch_that_never_gets_through_stays_red(self):
+        run, sleep, clock, _ = self.gh(*[self.RATE_LIMITED] * 10_000)
+        with unittest.mock.patch.dict(os.environ, {"GH_FALLBACK_TOKEN": ""}):
+            with self.assertRaises(RuntimeError):
+                yolo.dispatch_builder("a" * 40, "", runner=run, sleep=sleep, clock=clock)
+
+    def test_the_yolo_job_passes_a_fallback_token_and_outlasts_the_wait(self):
+        text = (ROOT / ".github/workflows/ios-internal-nightly-trigger.yml").read_text()
+        job = text[text.index("\n  yolo:\n"):]
+        self.assertIn("GH_FALLBACK_TOKEN: ${{ steps.app-token.outputs.token }}", job)
+        minutes = int(__import__("re").search(r"timeout-minutes: (\d+)", job).group(1))
+        self.assertGreater(minutes, 20)
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_the_yolo_job_can_read_the_release_app_secrets(self):
+        import yaml
+        wf = yaml.safe_load((ROOT / ".github/workflows/ios-internal-nightly-trigger.yml").read_text())
+        job = wf["jobs"]["yolo"]
+        mints = [s for s in job["steps"] if "CMUX_FFI_RELEASE_APP_ID" in str(s.get("with", {}))]
+        self.assertTrue(mints, "the yolo job mints the release App token")
+        env = job.get("environment")
+        name = env.get("name") if isinstance(env, dict) else env
+        # The secrets are scoped to ffi-release; outside it the mint gets an empty app id (run 46085910676).
+        self.assertEqual(name, "ffi-release")
 
 
 if __name__ == "__main__":

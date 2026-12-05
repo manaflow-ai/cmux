@@ -1,12 +1,10 @@
 #if os(iOS)
 import enum CmuxMobileModel.UserFacingError
 import Observation
-import CmuxMobileDesign
 import SwiftUI
 import UIKit
 import WebKit
 import CmuxMobileBrowserStream
-import CmuxMobileDesign
 import CmuxTabsKit
 
 /// One browser tab's `WKWebView` and the state the tab toolbar shows. The
@@ -24,8 +22,6 @@ public final class BrowserTabModel: BrowserTabState {
     public private(set) var isLoading = false
     public private(set) var progress: Double = 1
     public private(set) var snapshot: UIImage?
-    /// A snapshot was taken (`WorkspaceTabsSource` keeps it as the tab's last-known picture).
-    @ObservationIgnored var onSnapshot: (@MainActor (UIImage) -> Void)?
     /// Why the phone's page shows no page (a tab opened on the iPhone from the Mac):
     /// an address only the Mac can open, or a host this iPhone could not reach.
     public private(set) var problem: Problem?
@@ -47,8 +43,14 @@ public final class BrowserTabModel: BrowserTabState {
     /// Whether the page's port already forwards to this tab's Mac (its redirects and
     /// same-port links need no new port).
     @ObservationIgnored var loopbackIsOpen: (@MainActor (URL) -> Bool)?
-    /// The Mac's last refusal of a forwarded port ("Nothing is listening on port 3000 on this Mac.").
-    @ObservationIgnored var loopbackRefusal: (@MainActor (URL) -> String?)?
+    /// The Mac's last refusal of a forwarded port ("Nothing is listening on port 3000 on this
+    /// Mac."), and whether it said nothing listens there (the dev server isn't running).
+    @ObservationIgnored var loopbackRefusal: (@MainActor (URL) -> (detail: String, serverDown: Bool)?)?
+    /// A page that can't load here: true when the tab goes back to its Mac's page
+    /// instead (then no problem shows; `NativeBrowserTabs` moves it after this turn).
+    @ObservationIgnored var cantLoadHere: (@MainActor () -> Bool)?
+    /// A page committed in this web view: it shows something of its own now.
+    @ObservationIgnored var pageShown: (@MainActor () -> Void)?
     /// Reads an HTML file on the tab's Mac (`file:///…/report.html`) over the link (nil:
     /// such a page is the Mac's only).
     @ObservationIgnored var readMacHTML: (@MainActor (URL) async throws -> String)?
@@ -70,6 +72,9 @@ public final class BrowserTabModel: BrowserTabState {
         public var message: String
         /// What the card says instead of its usual explanation.
         public var detail: String?
+        /// The Mac refused the page's connection in its own words (`detail`): nothing
+        /// listens on that `localhost` port on the Mac (its dev server isn't running).
+        public var macRefused = false
     }
 
     /// Whether a Mac `localhost:<port>` page may load here.
@@ -158,16 +163,19 @@ public final class BrowserTabModel: BrowserTabState {
 
     func refuse(_ target: URL, detail: String? = nil) {
         url = target
+        if cantLoadHere?() == true { return }
         problem = Problem(url: target, isMacOnly: true, isPrivateNetwork: false, message: "", detail: detail)
     }
 
     func unreachable(_ target: URL, _ error: any Error) {
         let code = (error as NSError).code
         url = target
+        if cantLoadHere?() == true { return }
+        let refusal = PhoneReach(target) == .macLoopback ? loopbackRefusal?(target) : nil
         problem = Problem(url: target, isMacOnly: false, isPrivateNetwork: PhoneReach(target) == .privateNetwork,
                           isInsecure: (error as NSError).domain == NSURLErrorDomain && code == NSURLErrorAppTransportSecurityRequiresSecureConnection,
                           message: UserFacingError.message(error, fallback: "This page couldn't load."),
-                          detail: PhoneReach(target) == .macLoopback ? loopbackRefusal?(target) : nil)
+                          detail: refusal?.detail, macRefused: refusal?.serverDown == true)
     }
 
     public func clearProblem() { problem = nil }
@@ -205,7 +213,16 @@ public final class BrowserTabModel: BrowserTabState {
         watch(\.canGoForward) { model, value in model.canGoForward = value }
         watch(\.isLoading) { model, value in model.isLoading = value }
         watch(\.estimatedProgress) { model, value in model.progress = value }
+        // The page's own top color (its theme-color, else its top background, iOS 15's
+        // `underPageBackgroundColor`): the top bar reads it for its own light or dark.
+        watch(\.themeColor) { model, value in model.themeColor = value }
+        watch(\.underPageBackgroundColor) { model, value in model.underPageColor = value }
     }
+
+    private var themeColor: UIColor?
+    private var underPageColor: UIColor?
+    /// The color at the page's top edge, or nil before a page draws.
+    public var topColor: UIColor? { themeColor ?? underPageColor }
 
     public var host: String { url.map(TabsKitAddress.displayLabel(for:)) ?? "" }
 
@@ -225,6 +242,23 @@ public final class BrowserTabModel: BrowserTabState {
     public func goForward() {
         personNavigated?()
         _ = webView.goForward()
+    }
+
+    /// The page's back or forward list, nearest first: a title (the host when the page
+    /// had none) and the short address.
+    public func historyEntries(_ direction: TabsKitHistoryDirection) -> [(title: String, subtitle: String)] {
+        let list = direction == .back ? webView.backForwardList.backList.reversed() : webView.backForwardList.forwardList
+        return list.map { item in
+            let label = TabsKitAddress.displayLabel(for: item.url)
+            return (item.title.flatMap { $0.isEmpty ? nil : $0 } ?? label, label)
+        }
+    }
+
+    /// Jumps `steps` entries through the history (negative: back).
+    public func go(steps: Int) {
+        guard steps != 0, let item = webView.backForwardList.item(at: steps) else { return }
+        personNavigated?()
+        _ = webView.go(to: item)
     }
     public func reloadOrStop() {
         if isLoading {
@@ -272,9 +306,7 @@ public final class BrowserTabModel: BrowserTabState {
         guard webView.window != nil else { return }
         webView.takeSnapshot(with: nil) { [weak self] image, _ in
             MainActor.assumeIsolated {
-                guard let image, let self else { return }
-                self.snapshot = image
-                self.onSnapshot?(image)
+                if let image { self?.snapshot = image }
             }
         }
     }
@@ -362,34 +394,13 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
         decisionHandler(.allow)
     }
 
-    /// A Mac dev server on `https://localhost:<port>` with its own certificate (self-signed,
-    /// mkcert, `vite --https`): this iPhone's listener on the port is the forward to the
-    /// Mac's loopback (RFD 0089), so the page trusts that certificate as the Mac's browser
-    /// does for its own `localhost`. Every other host keeps iOS's usual check.
-    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
-                 completionHandler: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        let space = challenge.protectionSpace
-        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
-              let model, Self.trustsDevCertificate(host: space.host, port: space.port,
-                                                   isForwarded: { model.loopbackIsOpen?($0) ?? false })
-        else {
-            completionHandler(.performDefaultHandling, nil)
-            return
-        }
-        completionHandler(.useCredential, URLCredential(trust: trust))
-    }
-
-    /// Whether a TLS server at `host:port` is a Mac loopback dev server this iPhone forwards.
-    static func trustsDevCertificate(host: String, port: Int, isForwarded: (URL) -> Bool) -> Bool {
-        let name = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
-        guard (1...65535).contains(port), let url = URL(string: "https://\(name):\(port)/"),
-              PhoneReach(url) == .macLoopback else { return false }
-        return isForwarded(url)
-    }
-
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         // A navigation this guard let through (Back from a refused address too): the page shows again.
         model?.clearProblem()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        model?.pageShown?()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
@@ -413,14 +424,33 @@ struct BrowserPage: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIView {
-        let container = UIView()
-        container.backgroundColor = .systemBackground
         let web = model.webView
+        // The new container starts at the web view's own size, not zero: a web view laid out at
+        // zero for a frame clamps its scroll offset to the top, so a page brought back (a strip
+        // swipe, the grid) landed at another scroll place than the card it slid in as (Aziz,
+        // 2026-11-28: "flicker into a different scroll position or frame once the drag ends").
+        let container = UIView(frame: CGRect(origin: .zero, size: web.bounds.size))
+        container.backgroundColor = .systemBackground
+        let offset = web.scrollView.contentOffset
         web.removeFromSuperview()
         web.frame = container.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(web)
+        // And it keeps the place it was read at, which its card's picture shows.
+        if web.scrollView.contentOffset != offset { web.scrollView.contentOffset = offset }
         context.coordinator.attach(web.scrollView)
+        // The page runs up under the top bar and fades into it through the web view's own scroll
+        // edge effect, as Safari's does: the strip of the container under the bar is the edge's
+        // element container (no drawn band; Aziz, 2026-12-03).
+        web.scrollView.topEdgeEffect.style = .soft
+        context.coordinator.shelf.isUserInteractionEnabled = false
+        context.coordinator.shelf.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
+        context.coordinator.shelf.autoresizingMask = [.flexibleWidth]
+        container.addSubview(context.coordinator.shelf)
+        let edge = UIScrollEdgeElementContainerInteraction()
+        edge.scrollView = web.scrollView
+        edge.edge = .top
+        context.coordinator.shelf.addInteraction(edge)
         return container
     }
 
@@ -435,11 +465,15 @@ struct BrowserPage: UIViewRepresentable {
         }
         scroll.pinchGestureRecognizer?.isEnabled = !isZoomGestureActive
         context.coordinator.report = reportScroll
+        let shelf = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
+        if context.coordinator.shelf.frame != shelf { context.coordinator.shelf.frame = shelf }
     }
 
     @MainActor
     final class Coordinator {
         var report: (@MainActor (CGFloat) -> Void)?
+        /// The area under the top bar: the web view's top scroll edge element container.
+        let shelf = UIView()
         private var observation: NSKeyValueObservation?
         private var last: CGFloat = 0
 
@@ -457,35 +491,27 @@ struct BrowserPage: UIViewRepresentable {
     }
 }
 
-/// A browser tab's grid card: its last snapshot, else its last-known picture, else the page's background.
+/// A browser tab's grid card: its last snapshot, else a blank page.
 struct BrowserCard: View {
     let model: BrowserTabModel?
     var insets: EdgeInsets
-    /// The tab's last-known picture (`TabCardSnapshots`): shown until this launch has a snapshot.
-    var lastKnown: UIImage?
-    /// The card's tab, for the UI tests' face probe (`TabCardFaceRecord`).
-    var tabID: String?
-    /// The page's host, for the site monogram (`SiteMonogram`, off by default).
-    var host: String?
-    @AppStorage(CmuxMobilePreferences.Key.tabCardMonograms) private var monograms = CmuxMobilePreferences.defaultTabCardMonograms
 
     var body: some View {
         ZStack(alignment: .top) {
             Color(uiColor: .systemBackground)
-            if let image = model?.snapshot ?? lastKnown {
+            if let image = model?.snapshot {
                 GeometryReader { geo in
                     Image(uiImage: image).resizable().interpolation(.medium)
                         .frame(width: geo.size.width, height: geo.size.width * image.size.height / max(1, image.size.width))
                 }
-            } else if monograms, SiteMonogram.letter(host) != nil {
-                SiteMonogramFace(host: host)
+            } else {
+                Image(systemName: "globe")
+                    .font(.system(size: 72, weight: .light))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            // No picture yet: the page's background, never a stand-in glyph (Leo, 2026-11-24, on
-            // a grid of globes: "wer need to chase all these placeholders doen and prevent them").
         }
-        .modifier(TabCardFaceRecord(tabID: tabID,
-                                    face: model?.snapshot != nil ? "snapshot" : lastKnown != nil ? "lastKnown"
-                                        : monograms && SiteMonogram.letter(host) != nil ? "monogram" : "nothing"))
     }
 }
 #endif

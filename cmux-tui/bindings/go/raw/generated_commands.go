@@ -15609,6 +15609,7 @@ func (value *HomeInboxOptions) UnmarshalJSON(data []byte) error {
 // IdentifyRequest is the exact identify wire payload.
 type IdentifyRequest struct {
 	MachineMetadata *bool `json:"machine_metadata,omitempty"`
+	RestoreProgress *bool `json:"restore_progress,omitempty"`
 	Revisions       *bool `json:"revisions,omitempty"`
 }
 
@@ -15618,6 +15619,7 @@ func (value *IdentifyRequest) UnmarshalJSON(data []byte) error {
 	}
 	var fields struct {
 		MachineMetadata optionalNonNullJSON[bool] `json:"machine_metadata"`
+		RestoreProgress optionalNonNullJSON[bool] `json:"restore_progress"`
 		Revisions       optionalNonNullJSON[bool] `json:"revisions"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
@@ -15630,6 +15632,12 @@ func (value *IdentifyRequest) UnmarshalJSON(data []byte) error {
 	}
 	if fields.MachineMetadata.set {
 		decoded.MachineMetadata = &fields.MachineMetadata.value
+	}
+	if fields.RestoreProgress.null {
+		return fmt.Errorf("decode IdentifyRequest: non-nullable field restore_progress is null")
+	}
+	if fields.RestoreProgress.set {
+		decoded.RestoreProgress = &fields.RestoreProgress.value
 	}
 	if fields.Revisions.null {
 		return fmt.Errorf("decode IdentifyRequest: non-nullable field revisions is null")
@@ -17067,6 +17075,107 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 }
 
 type ListWorkspacesResult = Tree
+
+// LiveAutoRequest is the exact live-auto wire payload.
+type LiveAutoRequest struct {
+	Op       string           `json:"op"`
+	Worktree Presence[string] `json:"-"`
+}
+
+func (value LiveAutoRequest) MarshalJSON() ([]byte, error) {
+	type wire LiveAutoRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Worktree.IsAbsent() {
+		delete(object, "worktree")
+	} else if value.Worktree.IsNull() {
+		object["worktree"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Worktree.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode LiveAutoRequest.Worktree: %w", err)
+		}
+		object["worktree"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *LiveAutoRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode LiveAutoRequest: expected object")
+	}
+	var fields struct {
+		Op       *string          `json:"op"`
+		Worktree Presence[string] `json:"worktree"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode LiveAutoRequest: %w", err)
+	}
+	type wire LiveAutoRequest
+	var decoded wire
+	if fields.Op == nil {
+		return fmt.Errorf("decode LiveAutoRequest: required field op is missing or null")
+	}
+	decoded.Op = *fields.Op
+	decoded.Worktree = fields.Worktree
+	*value = LiveAutoRequest(decoded)
+	return nil
+}
+
+type LiveAutoResult = JSONValue
+
+type LiveAutoOptions struct {
+	Worktree Presence[string] `json:"-"`
+}
+
+func (value LiveAutoOptions) MarshalJSON() ([]byte, error) {
+	type wire LiveAutoOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Worktree.IsAbsent() {
+		delete(object, "worktree")
+	} else if value.Worktree.IsNull() {
+		object["worktree"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Worktree.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode LiveAutoOptions.Worktree: %w", err)
+		}
+		object["worktree"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *LiveAutoOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode LiveAutoOptions: expected object")
+	}
+	var fields struct {
+		Worktree Presence[string] `json:"worktree"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode LiveAutoOptions: %w", err)
+	}
+	type wire LiveAutoOptions
+	var decoded wire
+	decoded.Worktree = fields.Worktree
+	*value = LiveAutoOptions(decoded)
+	return nil
+}
 
 // MachineListeningTcpRequest is the exact machine-listening-tcp wire payload.
 type MachineListeningTcpRequest struct {
@@ -24077,6 +24186,39 @@ func (value *NotifyOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// OfferLinkToPhoneRequest is the exact offer-link-to-phone wire payload.
+type OfferLinkToPhoneRequest struct {
+	TerminalID string `json:"terminal_id"`
+	URL        string `json:"url"`
+}
+
+func (value *OfferLinkToPhoneRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode OfferLinkToPhoneRequest: expected object")
+	}
+	var fields struct {
+		TerminalID *string `json:"terminal_id"`
+		URL        *string `json:"url"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode OfferLinkToPhoneRequest: %w", err)
+	}
+	type wire OfferLinkToPhoneRequest
+	var decoded wire
+	if fields.TerminalID == nil {
+		return fmt.Errorf("decode OfferLinkToPhoneRequest: required field terminal_id is missing or null")
+	}
+	decoded.TerminalID = *fields.TerminalID
+	if fields.URL == nil {
+		return fmt.Errorf("decode OfferLinkToPhoneRequest: required field url is missing or null")
+	}
+	decoded.URL = *fields.URL
+	*value = OfferLinkToPhoneRequest(decoded)
+	return nil
+}
+
+type OfferLinkToPhoneResult = PhoneLinkOfferResult
+
 // PageCredentialRequest is the exact page-credential wire payload.
 type PageCredentialRequest struct {
 	Page Presence[string] `json:"-"`
@@ -24631,6 +24773,99 @@ func (value *ProcessInfoRequest) UnmarshalJSON(data []byte) error {
 	}
 	decoded.Surface = *fields.Surface
 	*value = ProcessInfoRequest(decoded)
+	return nil
+}
+
+// ProgramResumeRecordsRequest is the exact program-resume-records wire payload.
+type ProgramResumeRecordsRequest struct {
+	TerminalID Presence[string] `json:"-"`
+}
+
+func (value ProgramResumeRecordsRequest) MarshalJSON() ([]byte, error) {
+	type wire ProgramResumeRecordsRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.TerminalID.IsAbsent() {
+		delete(object, "terminal_id")
+	} else if value.TerminalID.IsNull() {
+		object["terminal_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.TerminalID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ProgramResumeRecordsRequest.TerminalID: %w", err)
+		}
+		object["terminal_id"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ProgramResumeRecordsRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ProgramResumeRecordsRequest: expected object")
+	}
+	var fields struct {
+		TerminalID Presence[string] `json:"terminal_id"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ProgramResumeRecordsRequest: %w", err)
+	}
+	type wire ProgramResumeRecordsRequest
+	var decoded wire
+	decoded.TerminalID = fields.TerminalID
+	*value = ProgramResumeRecordsRequest(decoded)
+	return nil
+}
+
+type ProgramResumeRecordsOptions struct {
+	TerminalID Presence[string] `json:"-"`
+}
+
+func (value ProgramResumeRecordsOptions) MarshalJSON() ([]byte, error) {
+	type wire ProgramResumeRecordsOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.TerminalID.IsAbsent() {
+		delete(object, "terminal_id")
+	} else if value.TerminalID.IsNull() {
+		object["terminal_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.TerminalID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ProgramResumeRecordsOptions.TerminalID: %w", err)
+		}
+		object["terminal_id"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ProgramResumeRecordsOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ProgramResumeRecordsOptions: expected object")
+	}
+	var fields struct {
+		TerminalID Presence[string] `json:"terminal_id"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ProgramResumeRecordsOptions: %w", err)
+	}
+	type wire ProgramResumeRecordsOptions
+	var decoded wire
+	decoded.TerminalID = fields.TerminalID
+	*value = ProgramResumeRecordsOptions(decoded)
 	return nil
 }
 
@@ -25518,6 +25753,116 @@ func (value *ReattachViewOptions) UnmarshalJSON(data []byte) error {
 	var decoded wire
 	decoded.Counts = fields.Counts
 	*value = ReattachViewOptions(decoded)
+	return nil
+}
+
+// RecordNotificationDeliveryRequest is the exact record-notification-delivery wire payload.
+type RecordNotificationDeliveryRequest struct {
+	// shown or suppressed.
+	Desktop      string `json:"desktop"`
+	Notification uint64 `json:"notification"`
+	// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+	Reason Presence[string] `json:"-"`
+}
+
+func (value RecordNotificationDeliveryRequest) MarshalJSON() ([]byte, error) {
+	type wire RecordNotificationDeliveryRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Reason.IsAbsent() {
+		delete(object, "reason")
+	} else if value.Reason.IsNull() {
+		object["reason"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Reason.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode RecordNotificationDeliveryRequest.Reason: %w", err)
+		}
+		object["reason"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *RecordNotificationDeliveryRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: expected object")
+	}
+	var fields struct {
+		Desktop      *string          `json:"desktop"`
+		Notification *uint64          `json:"notification"`
+		Reason       Presence[string] `json:"reason"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: %w", err)
+	}
+	type wire RecordNotificationDeliveryRequest
+	var decoded wire
+	if fields.Desktop == nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: required field desktop is missing or null")
+	}
+	decoded.Desktop = *fields.Desktop
+	if fields.Notification == nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: required field notification is missing or null")
+	}
+	decoded.Notification = *fields.Notification
+	decoded.Reason = fields.Reason
+	*value = RecordNotificationDeliveryRequest(decoded)
+	return nil
+}
+
+type RecordNotificationDeliveryResult = JSONValue
+
+type RecordNotificationDeliveryOptions struct {
+	// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+	Reason Presence[string] `json:"-"`
+}
+
+func (value RecordNotificationDeliveryOptions) MarshalJSON() ([]byte, error) {
+	type wire RecordNotificationDeliveryOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Reason.IsAbsent() {
+		delete(object, "reason")
+	} else if value.Reason.IsNull() {
+		object["reason"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Reason.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode RecordNotificationDeliveryOptions.Reason: %w", err)
+		}
+		object["reason"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *RecordNotificationDeliveryOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode RecordNotificationDeliveryOptions: expected object")
+	}
+	var fields struct {
+		Reason Presence[string] `json:"reason"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryOptions: %w", err)
+	}
+	type wire RecordNotificationDeliveryOptions
+	var decoded wire
+	decoded.Reason = fields.Reason
+	*value = RecordNotificationDeliveryOptions(decoded)
 	return nil
 }
 
@@ -28749,7 +29094,8 @@ type SendKeyResult = EmptyResult
 
 // ServerStatsRequest is the exact server-stats wire payload.
 type ServerStatsRequest struct {
-	Include Presence[[]string] `json:"-"`
+	Include         Presence[[]string] `json:"-"`
+	RestoreProgress *bool              `json:"restore_progress,omitempty"`
 }
 
 func (value ServerStatsRequest) MarshalJSON() ([]byte, error) {
@@ -28782,7 +29128,8 @@ func (value *ServerStatsRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ServerStatsRequest: expected object")
 	}
 	var fields struct {
-		Include Presence[[]string] `json:"include"`
+		Include         Presence[[]string]        `json:"include"`
+		RestoreProgress optionalNonNullJSON[bool] `json:"restore_progress"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ServerStatsRequest: %w", err)
@@ -28790,12 +29137,19 @@ func (value *ServerStatsRequest) UnmarshalJSON(data []byte) error {
 	type wire ServerStatsRequest
 	var decoded wire
 	decoded.Include = fields.Include
+	if fields.RestoreProgress.null {
+		return fmt.Errorf("decode ServerStatsRequest: non-nullable field restore_progress is null")
+	}
+	if fields.RestoreProgress.set {
+		decoded.RestoreProgress = &fields.RestoreProgress.value
+	}
 	*value = ServerStatsRequest(decoded)
 	return nil
 }
 
 type ServerStatsOptions struct {
-	Include Presence[[]string] `json:"-"`
+	Include         Presence[[]string] `json:"-"`
+	RestoreProgress *bool              `json:"restore_progress,omitempty"`
 }
 
 func (value ServerStatsOptions) MarshalJSON() ([]byte, error) {
@@ -28828,7 +29182,8 @@ func (value *ServerStatsOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ServerStatsOptions: expected object")
 	}
 	var fields struct {
-		Include Presence[[]string] `json:"include"`
+		Include         Presence[[]string]        `json:"include"`
+		RestoreProgress optionalNonNullJSON[bool] `json:"restore_progress"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ServerStatsOptions: %w", err)
@@ -28836,6 +29191,12 @@ func (value *ServerStatsOptions) UnmarshalJSON(data []byte) error {
 	type wire ServerStatsOptions
 	var decoded wire
 	decoded.Include = fields.Include
+	if fields.RestoreProgress.null {
+		return fmt.Errorf("decode ServerStatsOptions: non-nullable field restore_progress is null")
+	}
+	if fields.RestoreProgress.set {
+		decoded.RestoreProgress = &fields.RestoreProgress.value
+	}
 	*value = ServerStatsOptions(decoded)
 	return nil
 }
@@ -36119,6 +36480,8 @@ func (value *UpdateBrowserProfileOptions) UnmarshalJSON(data []byte) error {
 
 // UpdateFrontendBrowserTabRequest is the exact update-frontend-browser-tab wire payload.
 type UpdateFrontendBrowserTabRequest struct {
+	// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
+	Engine     Presence[string] `json:"-"`
 	FaviconURL Presence[string] `json:"-"`
 	Owner      Presence[string] `json:"-"`
 	// Move the frontend browser tab to this browser profile; null clears its profile.
@@ -36137,6 +36500,18 @@ func (value UpdateFrontendBrowserTabRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.Engine.IsAbsent() {
+		delete(object, "engine")
+	} else if value.Engine.IsNull() {
+		object["engine"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Engine.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabRequest.Engine: %w", err)
+		}
+		object["engine"] = encodedField
 	}
 	if value.FaviconURL.IsAbsent() {
 		delete(object, "favicon_url")
@@ -36206,6 +36581,7 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode UpdateFrontendBrowserTabRequest: expected object")
 	}
 	var fields struct {
+		Engine     Presence[string] `json:"engine"`
 		FaviconURL Presence[string] `json:"favicon_url"`
 		Owner      Presence[string] `json:"owner"`
 		ProfileID  Presence[string] `json:"profile_id"`
@@ -36218,6 +36594,7 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 	}
 	type wire UpdateFrontendBrowserTabRequest
 	var decoded wire
+	decoded.Engine = fields.Engine
 	decoded.FaviconURL = fields.FaviconURL
 	decoded.Owner = fields.Owner
 	decoded.ProfileID = fields.ProfileID
@@ -36234,6 +36611,8 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 type UpdateFrontendBrowserTabResult = JSONValue
 
 type UpdateFrontendBrowserTabOptions struct {
+	// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
+	Engine     Presence[string] `json:"-"`
 	FaviconURL Presence[string] `json:"-"`
 	Owner      Presence[string] `json:"-"`
 	// Move the frontend browser tab to this browser profile; null clears its profile.
@@ -36251,6 +36630,18 @@ func (value UpdateFrontendBrowserTabOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.Engine.IsAbsent() {
+		delete(object, "engine")
+	} else if value.Engine.IsNull() {
+		object["engine"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Engine.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabOptions.Engine: %w", err)
+		}
+		object["engine"] = encodedField
 	}
 	if value.FaviconURL.IsAbsent() {
 		delete(object, "favicon_url")
@@ -36320,6 +36711,7 @@ func (value *UpdateFrontendBrowserTabOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode UpdateFrontendBrowserTabOptions: expected object")
 	}
 	var fields struct {
+		Engine     Presence[string] `json:"engine"`
 		FaviconURL Presence[string] `json:"favicon_url"`
 		Owner      Presence[string] `json:"owner"`
 		ProfileID  Presence[string] `json:"profile_id"`
@@ -36331,6 +36723,7 @@ func (value *UpdateFrontendBrowserTabOptions) UnmarshalJSON(data []byte) error {
 	}
 	type wire UpdateFrontendBrowserTabOptions
 	var decoded wire
+	decoded.Engine = fields.Engine
 	decoded.FaviconURL = fields.FaviconURL
 	decoded.Owner = fields.Owner
 	decoded.ProfileID = fields.ProfileID
@@ -37635,6 +38028,77 @@ func (value *URLOpenSubscribeRequest) UnmarshalJSON(data []byte) error {
 }
 
 type URLOpenSubscribeResult = GuestURLSubscribeResult
+
+// VaultEnvRequest is the exact vault-env wire payload.
+type VaultEnvRequest struct {
+	AccessToken    string                      `json:"access_token"`
+	Action         string                      `json:"action"`
+	Params         RequiredNullable[JSONValue] `json:"-"`
+	PlatformOrigin string                      `json:"platform_origin"`
+}
+
+func (value VaultEnvRequest) MarshalJSON() ([]byte, error) {
+	type wire VaultEnvRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if !value.Params.IsSet() {
+		return nil, fmt.Errorf("encode VaultEnvRequest: required nullable field params is missing")
+	}
+	if value.Params.IsNull() {
+		object["params"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Params.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode VaultEnvRequest.Params: %w", err)
+		}
+		object["params"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *VaultEnvRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode VaultEnvRequest: expected object")
+	}
+	var fields struct {
+		AccessToken    *string                     `json:"access_token"`
+		Action         *string                     `json:"action"`
+		Params         RequiredNullable[JSONValue] `json:"params"`
+		PlatformOrigin *string                     `json:"platform_origin"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode VaultEnvRequest: %w", err)
+	}
+	type wire VaultEnvRequest
+	var decoded wire
+	if fields.AccessToken == nil {
+		return fmt.Errorf("decode VaultEnvRequest: required field access_token is missing or null")
+	}
+	decoded.AccessToken = *fields.AccessToken
+	if fields.Action == nil {
+		return fmt.Errorf("decode VaultEnvRequest: required field action is missing or null")
+	}
+	decoded.Action = *fields.Action
+	if !fields.Params.IsSet() {
+		return fmt.Errorf("decode VaultEnvRequest: required field params is missing")
+	}
+	decoded.Params = fields.Params
+	if fields.PlatformOrigin == nil {
+		return fmt.Errorf("decode VaultEnvRequest: required field platform_origin is missing or null")
+	}
+	decoded.PlatformOrigin = *fields.PlatformOrigin
+	*value = VaultEnvRequest(decoded)
+	return nil
+}
+
+type VaultEnvResult = JSONValue
 
 // VTStateRequest is the exact vt-state wire payload.
 type VTStateRequest struct {
@@ -39476,6 +39940,18 @@ func (c *Client) ListWorkspaceGroups(ctx context.Context) (ListWorkspaceGroupsRe
 	return result, err
 }
 
+// LiveAuto sends live-auto. Protocol v12; authority local-admin.
+func (c *Client) LiveAuto(ctx context.Context, op string, options LiveAutoOptions) (LiveAutoResult, error) {
+	var result LiveAutoResult
+	params, err := mergeCommandParams(map[string]any{"op": op}, options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode live-auto parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["live-auto"], "live-auto", params, &result)
+	return result, err
+}
+
 // MachineListeningTcp sends machine-listening-tcp. Protocol v12; authority control.
 func (c *Client) MachineListeningTcp(ctx context.Context) (MachineListeningTcpResult, error) {
 	var result MachineListeningTcpResult
@@ -39877,6 +40353,13 @@ func (c *Client) Notify(ctx context.Context, title string, body string, options 
 	return result, err
 }
 
+// OfferLinkToPhone sends offer-link-to-phone. Protocol v12; authority local-admin.
+func (c *Client) OfferLinkToPhone(ctx context.Context, terminalID string, url string) (OfferLinkToPhoneResult, error) {
+	var result OfferLinkToPhoneResult
+	err := c.requestGenerated(ctx, commandMetadata["offer-link-to-phone"], "offer-link-to-phone", map[string]any{"terminal_id": terminalID, "url": url}, &result)
+	return result, err
+}
+
 // PageCredential sends page-credential. Protocol v12; authority local-admin.
 func (c *Client) PageCredential(ctx context.Context, options PageCredentialOptions) (PageCredentialResult, error) {
 	var result PageCredentialResult
@@ -39954,6 +40437,18 @@ func (c *Client) ProcessInfo(ctx context.Context, surface ID) (ProcessInfoResult
 	return result, err
 }
 
+// ProgramResumeRecords sends program-resume-records. Protocol v12; authority control.
+func (c *Client) ProgramResumeRecords(ctx context.Context, options ProgramResumeRecordsOptions) (ProgramResumeRecordsResult, error) {
+	var result ProgramResumeRecordsResult
+	params, err := commandMap(options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode program-resume-records parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["program-resume-records"], "program-resume-records", params, &result)
+	return result, err
+}
+
 // PutBlob sends put-blob. Protocol v12; authority control.
 func (c *Client) PutBlob(ctx context.Context, data string, mediaType string) (PutBlobResult, error) {
 	var result PutBlobResult
@@ -40020,6 +40515,18 @@ func (c *Client) ReattachView(ctx context.Context, surface ID, options ReattachV
 		return result, err
 	}
 	err = c.requestGenerated(ctx, commandMetadata["reattach-view"], "reattach-view", params, &result)
+	return result, err
+}
+
+// RecordNotificationDelivery sends record-notification-delivery. Protocol v12; authority control.
+func (c *Client) RecordNotificationDelivery(ctx context.Context, desktop string, notification uint64, options RecordNotificationDeliveryOptions) (RecordNotificationDeliveryResult, error) {
+	var result RecordNotificationDeliveryResult
+	params, err := mergeCommandParams(map[string]any{"desktop": desktop, "notification": notification}, options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode record-notification-delivery parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["record-notification-delivery"], "record-notification-delivery", params, &result)
 	return result, err
 }
 
@@ -41061,6 +41568,18 @@ func (c *Client) URLOpenClaim(ctx context.Context, requestID string) (URLOpenCla
 func (c *Client) URLOpenResult(ctx context.Context, opened bool, requestID string) (URLOpenResultResult, error) {
 	var result URLOpenResultResult
 	err := c.requestGenerated(ctx, commandMetadata["url-open-result"], "url-open-result", map[string]any{"opened": opened, "request_id": requestID}, &result)
+	return result, err
+}
+
+// VaultEnv sends vault-env. Protocol v12; authority local-admin.
+func (c *Client) VaultEnv(ctx context.Context, request VaultEnvRequest) (VaultEnvResult, error) {
+	var result VaultEnvResult
+	params, err := commandMap(request)
+	if err != nil {
+		err = fmt.Errorf("%w: encode vault-env parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["vault-env"], "vault-env", params, &result)
 	return result, err
 }
 

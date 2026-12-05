@@ -29,7 +29,8 @@
 //! `{"id":N,"result":..}` or `{"id":N,"error":{code,message,data}}`. Methods are a fixed list
 //! ([`METHODS`]). The Computer Use methods spawn no process and take no path or command;
 //! [`FILES_CALL`] reads and writes files and runs one command, under the hand's policy for a
-//! person's machine (`machine_files.rs` says what it may do).
+//! person's machine (`machine_files.rs` says what it may do). [`PORTS_LIST`] reads the
+//! listening port numbers and nothing else.
 //! Requests on one circuit run one at a time, in order; a caller that wants two at once opens two
 //! streams (each is one frame on the machine's kept circuit).
 
@@ -53,8 +54,14 @@ pub const COMPUTER_USE_CALL: &str = "computer_use_call";
 pub const COMPUTER_USE_STATE: &str = "computer_use_state";
 /// One file or command action here (`machine_files.rs`).
 pub const FILES_CALL: &str = "files_call";
+/// The TCP ports listening here, numbers only (`listening_ports.rs`); reads, never changes.
+pub const PORTS_LIST: &str = "ports_list";
+/// One send for a session here, carried directly while the team hub is down
+/// (`server/mesh_direct.rs`): answered only with `meshRelay.directSend` on here.
+pub const MESH_SEND: &str = crate::server::mesh_direct::METHOD;
 /// Every method the service answers.
-pub const METHODS: &[&str] = &[COMPUTER_USE_CALL, COMPUTER_USE_STATE, FILES_CALL];
+pub const METHODS: &[&str] =
+    &[COMPUTER_USE_CALL, COMPUTER_USE_STATE, FILES_CALL, MESH_SEND, PORTS_LIST];
 
 /// The longest request line: a tool's name and arguments, or one file's new text.
 const MAX_REQUEST_BYTES: usize = 16 << 20;
@@ -252,19 +259,32 @@ impl MachineCallGate for ConfiguredGate {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         // Defense in depth beside the carrier's handshake, as for a workspace circuit.
-        let Some(host) = hub.mesh_book_machine(from) else {
+        let Some(host) = hub.mesh_book_machine_fresh(from).await else {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
                 "this machine's hub book does not list the asking machine for its account yet; \
                  try again in a moment",
             ));
         };
-        granted(host.clone()).await?;
+        // With direct sends on here, a circuit opens without the control grant: its one
+        // request that needs none is a direct send (`MESH_SEND`), which checks the switch and
+        // the book again itself. Every other request still needs the grant, read below.
+        if !crate::server::mesh_direct::switch_on(&hub).await {
+            granted(host.clone()).await?;
+        }
         let (near, far) = tokio::io::duplex(PIPE_BYTES);
+        let weak = self.hub.clone();
+        let from = from.to_owned();
         // Ends when the circuit does: the carrier drops `near`, and the read sees the end.
         let serving = serve(far, move |method, params| {
             let machine = host.clone();
+            let weak = weak.clone();
+            let from = from.clone();
             async move {
+                if method == MESH_SEND {
+                    let hub = weak.upgrade().ok_or_else(|| refused("service.off", "stopping"))?;
+                    return crate::server::mesh_direct::run_from(&hub, &from, &params).await;
+                }
                 // The grant is read again for every request, so one taken back stops a circuit
                 // that was opened while it held.
                 granted(machine.clone())
@@ -275,6 +295,7 @@ impl MachineCallGate for ConfiguredGate {
                         crate::server::computer_use_relay::run_from(&machine, &params).await
                     }
                     FILES_CALL => crate::machine_files::run_from(&params).await,
+                    PORTS_LIST => crate::listening_ports::run_here().await,
                     _ => Ok(crate::server::computer_use_relay::state_here().await),
                 }
             }
@@ -284,6 +305,6 @@ impl MachineCallGate for ConfiguredGate {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "machine_call_service_tests.rs"]
 mod tests;

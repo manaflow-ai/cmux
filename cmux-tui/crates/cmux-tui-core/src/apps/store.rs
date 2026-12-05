@@ -28,13 +28,16 @@
 //! feat-cmux-next-apps-store; they move to the IR crate (with schemars) when
 //! it lands.
 
+use std::collections::HashMap;
+use std::sync::PoisonError;
+
 use cmux_json::JsonSet as _;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::catalog::Package;
 use super::mirror::{Origin, Record, SetOp, Source, Tier};
-use super::supervisor::{ApiError, Supervisor};
+use super::supervisor::{ApiError, Out, Supervisor};
 
 /// The App Store never lists itself.
 pub(super) const APP_STORE: &str = "cmux/app-store";
@@ -166,6 +169,13 @@ pub(crate) struct Listing {
     hide_only: bool,
     shelf: Shelf,
     install: Option<InstallState>,
+    /// The scopes the card shows as one value ([`super::mirror::Facts::scopes_digest`]): an
+    /// install from the list card or the detail card carries it back, and refuses when the app
+    /// asks for other scopes by then. An install without it gets the tier defaults.
+    scopes_digest: String,
+    /// One click installs it ([`super::mirror::Facts::installs_in_one_click`]); otherwise the App
+    /// Store shows the native consent sheet first.
+    one_click: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -313,6 +323,9 @@ struct ScopeRow {
     /// standard, sensitive, restricted or elevated (scope-classes.json).
     risk: &'static str,
     optional: bool,
+    /// A confirmed install grants it (`mirror::Facts::grants_on_install`): the consent card lists
+    /// only these, so what it names is what the app holds after Install.
+    granted_on_install: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -428,6 +441,7 @@ fn draws_new_tab(manifest: &Value) -> bool {
 
 pub(super) fn listing(package: &Package, record: Option<&Record>) -> Listing {
     let m = &package.manifest;
+    let facts = package.facts();
     let icon = match &m["icon"] {
         Value::String(path) => Some(IconRef::Asset(path.clone())),
         Value::Object(map) => {
@@ -454,6 +468,8 @@ pub(super) fn listing(package: &Package, record: Option<&Record>) -> Listing {
         hide_only: package.tier == Tier::FirstParty,
         shelf: Shelf::of(package),
         install: record.map(|r| state(r, Some(package))),
+        scopes_digest: facts.scopes_digest(),
+        one_click: facts.installs_in_one_click(),
     }
 }
 
@@ -464,6 +480,21 @@ fn annotate(inner: &super::supervisor::Inner, app: &str, state: Option<&mut Inst
         state.run_state = run_state;
         state.can_rollback = can_rollback;
         state.budget = Supervisor::budget_step_locked(inner, app).as_str();
+    }
+}
+
+/// A setting-backed entry's cmux setting (the manifest's `setting`, first-party only): its
+/// dotted key and its default. The entry's enabled switch is that setting (the App Store's Auto
+/// cleanup is `worktrees.autoCleanup`, read by acpmux before each automatic pass).
+fn setting_of(package: &Package) -> Option<(String, bool)> {
+    let setting = package.manifest.get("setting").filter(|_| package.tier == Tier::FirstParty)?;
+    Some((setting["key"].as_str()?.to_string(), setting["default"].as_bool().unwrap_or(true)))
+}
+
+/// Shows a setting-backed entry's switch as its setting says (`switches`).
+fn switch(switches: &HashMap<String, bool>, app: &str, state: Option<&mut InstallState>) {
+    if let (Some(state), Some(on)) = (state, switches.get(app)) {
+        state.enabled = *on;
     }
 }
 
@@ -560,7 +591,7 @@ impl Supervisor {
                 params(args).and_then(|p| self.store_install_deploy(client, p, origin))
             }
             "apps.uninstall" => {
-                params(args).and_then(|p| self.store_install(client, p, origin, false, false))
+                params(args).and_then(|p| self.store_install(client, p, origin, false, false, None))
             }
             "apps.rollback" => params(args).and_then(|p| self.rollback(p, origin)),
             "apps.resume" => params(args).and_then(|p| self.resume(p, origin)),
@@ -580,7 +611,8 @@ impl Supervisor {
             Some(cursor) => cursor.parse::<usize>().map_err(|_| bad_request("bad cursor"))?,
         };
         let limit = p.limit.map_or(DEFAULT_LIMIT, |l| l as usize).clamp(1, MAX_LIMIT);
-        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let switches = self.setting_switches();
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let rows: Vec<&Package> = inner
             .catalog
             .packages
@@ -604,6 +636,7 @@ impl Supervisor {
             .map(|package| {
                 let mut row = listing(package, inner.mirror.apps.get(&package.id));
                 annotate(&inner, &package.id, row.install.as_mut());
+                switch(&switches, &package.id, row.install.as_mut());
                 row
             })
             .collect();
@@ -619,7 +652,8 @@ impl Supervisor {
     }
 
     fn catalog_get(&self, p: CatalogGetParams) -> Result<AppDetail, ApiError> {
-        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let switches = self.setting_switches();
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let package = inner
             .catalog
             .packages
@@ -627,6 +661,7 @@ impl Supervisor {
             .filter(|package| package.id != APP_STORE)
             .ok_or_else(|| ApiError::new("apps.unknown", "no such app"))?;
         let mut scopes = Vec::new();
+        let facts = package.facts();
         for (field, optional) in [("scopes", false), ("optionalScopes", true)] {
             for (scope, reason) in package.manifest[field].as_object().into_iter().flatten() {
                 scopes.push(ScopeRow {
@@ -634,11 +669,13 @@ impl Supervisor {
                     reason: text(reason),
                     risk: risk(scope),
                     optional,
+                    granted_on_install: facts.grants_on_install(scope),
                 });
             }
         }
         let mut listing = listing(package, inner.mirror.apps.get(&p.app));
         annotate(&inner, &p.app, listing.install.as_mut());
+        switch(&switches, &p.app, listing.install.as_mut());
         let package = package.clone();
         // The catalog fragment and What's New are file reads: never under the supervisor lock.
         drop(inner);
@@ -657,7 +694,8 @@ impl Supervisor {
     fn installed_list(&self) -> InstalledListResult {
         // A file read and the community lock: before the supervisor lock.
         let updates = self.community_updates_cached();
-        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let switches = self.setting_switches();
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let apps = inner
             .mirror
             .apps
@@ -666,6 +704,7 @@ impl Supervisor {
             .map(|(app, record)| {
                 let mut row = installed_app(app, record, inner.catalog.packages.get(app));
                 annotate(&inner, app, Some(&mut row.state));
+                switch(&switches, app, Some(&mut row.state));
                 row.state.update = updates.get(app).map(|update| AvailableUpdate {
                     version: update.version.clone(),
                     commit: update.commit.clone(),
@@ -680,19 +719,59 @@ impl Supervisor {
     /// The app's state after a commit, as `set`, `install` and `uninstall`
     /// answer it.
     pub(super) fn set_result(&self, app: &str) -> Result<Value, ApiError> {
-        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let switches = self.setting_switches();
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let fallback = super::mirror::absent(Source::User, None);
         let record = inner.mirror.apps.get(app).unwrap_or(&fallback);
         let mut row = installed_app(app, record, inner.catalog.packages.get(app));
         annotate(&inner, app, Some(&mut row.state));
+        switch(&switches, app, Some(&mut row.state));
         row.instance = self.instance_json(app);
         let result = SetResult { revision: inner.mirror.revision, app: row };
         to_value(result)
     }
 
+    /// Each setting-backed entry's switch, from the settings owner (`OpRouter::setting_get`),
+    /// read outside the supervisor lock: the settings owner tells apps of its changes and must
+    /// never wait on this lock while one of these reads waits on it.
+    fn setting_switches(&self) -> HashMap<String, bool> {
+        let settings: Vec<(String, String, bool)> = {
+            let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            inner
+                .catalog
+                .packages
+                .values()
+                .filter_map(|package| {
+                    setting_of(package).map(|(key, on)| (package.id.clone(), key, on))
+                })
+                .collect()
+        };
+        settings
+            .into_iter()
+            .map(|(app, key, default)| {
+                let on = self.router.setting_get(&key).and_then(|v| v.as_bool()).unwrap_or(default);
+                (app, on)
+            })
+            .collect()
+    }
+
     fn store_set(&self, client: u64, p: SetParams, origin: Origin) -> Result<Value, ApiError> {
+        // A setting-backed entry's enabled switch is a cmux setting: only the person turns it,
+        // in both directions, like every enabled change (APPS-ENABLE-ORIGIN).
+        let setting = {
+            let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            inner.catalog.packages.get(&p.app).and_then(setting_of)
+        }
+        .zip(p.enabled)
+        .map(|((key, _), on)| (key, on));
+        if setting.is_some() && origin != Origin::User {
+            return Err(ApiError::new(
+                "apps.origin",
+                "this switch changes a cmux setting; it needs a user action",
+            ));
+        }
         let op = SetOp {
-            key: p.idempotency_key,
+            key: p.idempotency_key.clone(),
             app: p.app.clone(),
             origin,
             enabled: p.enabled,
@@ -700,7 +779,20 @@ impl Supervisor {
             sandboxed: p.sandboxed,
             ..SetOp::default()
         };
-        self.set(client, op)?;
+        let setting_backed = setting.is_some();
+        self.set_with_setting(client, op, setting)?;
+        if setting_backed {
+            // The record may not have changed (the setting was edited elsewhere): every page
+            // reads the entry again.
+            let revision =
+                self.inner.lock().unwrap_or_else(PoisonError::into_inner).mirror.revision;
+            self.emit(vec![Out::Broadcast(json!({
+                "event": "apps-changed",
+                "revision": revision,
+                "transaction": p.idempotency_key,
+                "app": p.app,
+            }))]);
+        }
         self.set_result(&p.app)
     }
 
@@ -711,13 +803,14 @@ impl Supervisor {
         origin: Origin,
         install: bool,
         grant_optional: bool,
+        scopes_digest: Option<String>,
     ) -> Result<Value, ApiError> {
         if origin != Origin::User {
             let verb = if install { "installing" } else { "removing" };
             return Err(ApiError::new("apps.origin", format!("{verb} an app needs a user action")));
         }
         let first_party = {
-            let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             inner
                 .catalog
                 .packages
@@ -736,6 +829,7 @@ impl Supervisor {
             origin,
             installed: Some(install),
             grant_optional: install && grant_optional,
+            scopes_digest: scopes_digest.filter(|_| install),
             ..SetOp::default()
         };
         self.set(client, op)?;
@@ -772,6 +866,8 @@ impl Supervisor {
             true,
             // The consent card listed the optional scopes too: grant them.
             p.grant_optional.unwrap_or(false),
+            // What the card showed: a different app now installs nothing.
+            p.scopes_digest.clone(),
         )?;
         if let Some((target, spec)) = checked {
             result.set("instance", self.deploy_start(&p.app, &key, target, spec));
@@ -781,46 +877,9 @@ impl Supervisor {
 }
 
 #[cfg(test)]
-mod new_tab_tests {
-    use serde_json::json;
-
-    /// The store offers Use as New Tab only for an app whose manifest implements `cmux.newtab/1`.
-    #[test]
-    fn only_a_newtab_implementation_draws_new_tab() {
-        let drawn = json!({ "implements": { "cmux.newtab/1": { "export": "renderNewTab" } } });
-        assert!(super::draws_new_tab(&drawn));
-        let other = json!({ "implements": { "cmux.section/1": { "export": "render" } } });
-        assert!(!super::draws_new_tab(&other));
-        assert!(!super::draws_new_tab(&json!({})));
-    }
-}
+#[path = "store_new_tab_tests.rs"]
+mod new_tab_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn kinds(widget: Value) -> Vec<(&'static str, String)> {
-        widget_contributions(&widget, "Clock")
-            .into_iter()
-            .map(|row| (row.kind, row.title))
-            .collect()
-    }
-
-    /// A widget shows up once per place it names, in both places when it
-    /// names none; a place cmux does not know is skipped, not an error.
-    #[test]
-    fn a_widget_shows_up_once_per_place() {
-        let clock = |kind| (kind, "Clock".to_string());
-        let sidebar = json!({ "options": { "places": ["sidebar"], "sizes": ["small"] } });
-        assert_eq!(kinds(sidebar), [clock("sidebarWidget")]);
-        assert_eq!(kinds(json!({})), [clock("newTab"), clock("sidebarWidget")]);
-        let titled = json!({
-            "title": { "en": "World Clock", "ja": "世界時計" },
-            "options": { "places": ["newtab", "sidebar", "newtab", "dock"] },
-        });
-        let world = |kind| (kind, "World Clock".to_string());
-        assert_eq!(kinds(titled), [world("newTab"), world("sidebarWidget")]);
-        assert!(kinds(Value::Null).is_empty());
-    }
-}
+#[path = "store_tests.rs"]
+mod tests;

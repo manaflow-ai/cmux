@@ -3,6 +3,8 @@
 //! or `{"ok":false,"error":...,"error_code":...}` with exit 1; bad usage exits 64. The app runs
 //! the process (its stdin carries any credential, never argv) and hands the output here.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -81,6 +83,10 @@ pub struct Answer {
     /// `link seed push`: how the folder reached the machine (copied, not cloned) and what stayed on
     /// this Mac, for the done toast; none when it cloned and left nothing ([`super::landed::read`]).
     pub landed: Option<super::landed::Landed>,
+    /// Where the run's time went, flat, in whole ms ([`phases`]): `link agent move`'s `phases` and
+    /// its `frozen_sync_phases` spans, `link seed pull`'s and `link seed push`'s `sync_phases` spans.
+    /// The app hands them to the place reducer for the step the run was (`Event::Phases`).
+    pub phases: BTreeMap<String, u64>,
 }
 
 impl Answer {
@@ -182,8 +188,36 @@ pub fn parse(output: &Output) -> (Answer, Option<Map<String, Value>>) {
         size_locked: object.get("size_locked").filter(|size| size.is_object()).cloned(),
         machine_title: string(&object, "machine_title"),
         landed: super::landed::read(&object),
+        phases: phases(&object),
     };
     (answer, Some(object))
+}
+
+/// An answer line's time split, flat: its `phases` (`{name: ms}`, `link agent move`'s steps) and the
+/// spans (`{"spans": {name: {"ms": N, "n": N}}}`, cmux-tui `link/spans.rs`) of its `frozen_sync_phases`
+/// and `sync_phases`, each span by its own name (`pull.read_here`, `git cat-file`, `rpc fs.read`). The
+/// probe reads them off the place view to say which part of a slow step was slow (2026-11-27: Bring
+/// Back's `carry` read 2684-6071 ms on production with nothing below it). A name in two maps sums.
+pub fn phases(object: &Map<String, Value>) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    let mut add = |name: &str, ms: Option<u64>| {
+        if let Some(ms) = ms {
+            *out.entry(name.to_owned()).or_insert(0) += ms;
+        }
+    };
+    if let Some(Value::Object(steps)) = object.get("phases") {
+        for (name, ms) in steps {
+            add(name, ms.as_u64());
+        }
+    }
+    for key in ["frozen_sync_phases", "sync_phases"] {
+        if let Some(Value::Object(spans)) = object.get(key).and_then(|split| split.get("spans")) {
+            for (name, span) in spans {
+                add(name, span.get("ms").and_then(Value::as_u64));
+            }
+        }
+    }
+    out
 }
 
 /// A first-pass copy's `left_on_mac` count, at the line's top or in its `copy` summary; None when nothing was left.
@@ -300,11 +334,16 @@ pub struct StartChatPlan {
     /// a person's own create direct, since a retry must take the first send's route.
     pub keeps_create_route: bool,
     pub environment_id: Option<String>,
+    pub ensured_environment: Option<String>,
     pub setup: Option<Setup>,
     /// `machine` was made for this send by this plan (the platform's workspace machine it created
     /// now): a start that can't go on after it deletes it, as it deletes one the app made for it.
     /// A machine it found, or a reserved warm one it bound, is never this send's to delete.
     pub made_for_send: bool,
+    /// The automatic pick reused `machine` (not one the person chose, nor one made for this
+    /// send): one that never connects (paused, stuck starting) is planned again without it, as
+    /// `unreachable`, so the send takes a new machine or another of the person's.
+    pub falls_back: bool,
 }
 
 /// The plan an answer names. An ok answer without its keys is no answer: a create or open
@@ -327,6 +366,10 @@ pub fn start_chat_plan(
         create_route: string(object, "create_route"),
         keeps_create_route: boolean(object, "create_routes").unwrap_or(false),
         environment_id: info.environment_id,
+        ensured_environment: object
+            .get("ensured")
+            .and_then(Value::as_object)
+            .and_then(|ensured| string(ensured, "selected_environment")),
         setup: info.setup,
         made_for_send: string(object, "machine").is_some()
             && object
@@ -334,6 +377,8 @@ pub fn start_chat_plan(
                 .and_then(Value::as_object)
                 .and_then(|ensured| boolean(ensured, "created"))
                 == Some(true),
+        falls_back: string(object, "machine").is_some()
+            && boolean(object, "falls_back").unwrap_or(false),
     };
     if answer.ok && (plan.create_key.is_empty() || plan.tab_key.is_empty()) {
         return (
@@ -453,6 +498,15 @@ pub enum Call {
         #[serde(default)]
         login: bool,
     },
+    /// `link agent preflight`: whether the machine would take the chat, asked before anything of
+    /// the move runs ([`super::target_ask`]).
+    AgentMovePreflight {
+        from: String,
+        surface: u64,
+        to: String,
+        #[serde(default)]
+        vm_kind: Option<String>,
+    },
     /// `link machine update`: `--to-bundled`, and with `--if-older` only onto an older build.
     MachineUpdate {
         socket: String,
@@ -504,12 +558,16 @@ pub enum Call {
         machine: String,
         #[serde(default)]
         workspace: Option<String>,
+        #[serde(default)]
+        provider: Option<String>,
     },
     StartChatCreateBegin {
         key: String,
         account: String,
         name: String,
         create_key: String,
+        #[serde(default)]
+        provider: Option<String>,
     },
     StartChatCreateSent {
         key: String,
@@ -727,6 +785,28 @@ pub fn invocation(call: &Call) -> Invocation {
             }
             plain(args)
         }
+        Call::AgentMovePreflight { from, surface, to, vm_kind } => {
+            let surface = surface.to_string();
+            let mut args = words(&[
+                "link",
+                "agent",
+                "preflight",
+                "--from-socket",
+                from,
+                "--surface",
+                &surface,
+                "--to-socket",
+                to,
+            ]);
+            if let Some(kind) = vm_kind {
+                args.extend(words(&["--vm-kind", kind]));
+            }
+            Invocation {
+                args,
+                timeout_seconds: Some(super::target_ask::TIMEOUT_SECONDS),
+                min_timeout_seconds: None,
+            }
+        }
         Call::MachineUpdate { socket, to_bundled, if_older } => {
             let mut args = words(&["link", "machine", "update", "--socket", socket]);
             if *to_bundled {
@@ -795,7 +875,7 @@ pub fn invocation(call: &Call) -> Invocation {
         Call::StartChatPlan { request } => {
             plain(words(&["link", "start-chat", "plan", "--request", request]))
         }
-        Call::StartChatPin { key, account, machine, workspace } => {
+        Call::StartChatPin { key, account, machine, workspace, provider } => {
             let mut args = words(&[
                 "link",
                 "start-chat",
@@ -810,21 +890,30 @@ pub fn invocation(call: &Call) -> Invocation {
             if let Some(workspace) = workspace {
                 args.extend(words(&["--workspace", workspace]));
             }
+            if let Some(provider) = provider {
+                args.extend(words(&["--provider", provider]));
+            }
             ledger(args)
         }
-        Call::StartChatCreateBegin { key, account, name, create_key } => ledger(words(&[
-            "link",
-            "start-chat",
-            "create-begin",
-            "--key",
-            key,
-            "--account",
-            account,
-            "--name",
-            name,
-            "--create-key",
-            create_key,
-        ])),
+        Call::StartChatCreateBegin { key, account, name, create_key, provider } => {
+            let mut args = words(&[
+                "link",
+                "start-chat",
+                "create-begin",
+                "--key",
+                key,
+                "--account",
+                account,
+                "--name",
+                name,
+                "--create-key",
+                create_key,
+            ]);
+            if let Some(provider) = provider {
+                args.extend(words(&["--provider", provider]));
+            }
+            ledger(args)
+        }
         Call::StartChatCreateSent { key, account, team, create_key, route } => {
             let mut args = words(&[
                 "link",
@@ -979,6 +1068,8 @@ pub enum Reading {
     StartChatPlan,
     StartChatCopy,
     StartChatTrust,
+    /// `link agent preflight`: the answer and its [`super::target_ask::Verdict`].
+    AgentMovePreflight,
     /// The answer object itself, else a bad answer's.
     Reservation,
 }
@@ -1011,6 +1102,14 @@ pub fn read(reading: Reading, output: &Output) -> Value {
             let trust = start_chat_trust(&answer, object.as_ref());
             reply.insert("answer".into(), to_value(&answer));
             reply.insert("trust".into(), to_value(&trust));
+        }
+        Reading::AgentMovePreflight => {
+            let verdict = super::target_ask::verdict(&answer, object.as_ref());
+            reply.insert("answer".into(), to_value(&answer));
+            if let Some(refusal) = verdict.refusal() {
+                reply.insert("refusal".into(), Value::String(refusal.to_owned()));
+            }
+            reply.insert("verdict".into(), to_value(&verdict));
         }
         Reading::Reservation => {
             reply.insert("answer".into(), to_value(&answer));

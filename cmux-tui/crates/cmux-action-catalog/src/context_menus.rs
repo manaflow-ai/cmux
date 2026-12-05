@@ -160,9 +160,11 @@ fn top_level(rows: &[Row]) -> Vec<Entry> {
 }
 
 /// A choices row that always ends with this action, so its submenu shows with no choices too:
-/// Move to Group lists the groups, then New Group.
+/// Move to Group lists the groups, then New Group; Add Tab to Group lists the tab groups it can
+/// join, then Add Tab to New Group, so a tab with no other group to join still opens it (Leo
+/// 2026-11-30, ask-19154153e8: "you cant group horizontal tabs. this seems like a miss").
 pub const CHOICE_TRAILERS: &[(&str, &str)] =
-    &[("moveWorkspaceToGroup", "workspace.moveToNewGroup")];
+    &[("moveWorkspaceToGroup", "workspace.moveToNewGroup"), ("tabGroup.addTab", "tabGroup.create")];
 
 /// The trailer of the choices row `id`, if it has one.
 pub fn choice_trailer(id: &str) -> Option<&'static str> {
@@ -228,6 +230,11 @@ pub struct Essentials {
     pub tail: &'static [&'static str],
     /// Top-level folders just above More: the menu's Copy ▸.
     pub before_more: &'static [Entry],
+    /// When set, More holds exactly these rows (those the menu places and does not show
+    /// elsewhere), flat, and every other row of the menu is left out (the palette and the CLI
+    /// keep them). The menu is then two levels at most: a top-level folder keeps
+    /// only its plain rows (#66977). `None` moves every other row into More, as before.
+    pub more: Option<&'static [Entry]>,
 }
 
 use Entry::{Action as A, Choices as C, Separator as S};
@@ -245,23 +252,28 @@ const COPY_FOLDER: &[Entry] = &[Entry::Folder("copy", Vec::new())];
 /// section (Lawrence 2026-10-14: "my groups UI is lost"); More never takes them.
 #[rustfmt::skip]
 pub const ESSENTIALS: &[(&str, Essentials)] = &[
-    // Move ▸ stays at the top level (u2418: "I need an option to … move a workspace to the top of
-    // a group"; under More it was not found). Send Message… (u5402) opens the Chief's chat about
-    // this workspace. Rename and the color row open the menu as its name field and swatches
-    // (Leo 2026-10-20: "like Chrome"). Archive sits in the closing section just above Close
-    // (#48536).
+    // #66977 ("pls fix ux", "too much stuff here": ~50 rows, More ▸ Options ▸ Notification Sound ▸):
+    // the everyday rows at the top, as Chrome's, Arc's and Linear's row menus: the name field and
+    // swatches, Pin, Mark as Read / Unread (#44931), New Workspace Below, Ask Chief About This…
+    // (u5402), the group rows (Lawrence 2026-10-14), Copy ▸, one flat More ([`WORKSPACE_MORE`]),
+    // then Archive and Close (#48536). Move ▸ read as a second Move beside Move to Group: Move to
+    // Space ▸ (shown only with a second Space) joins Move to Group, Move to New Window sits in More,
+    // and Duplicate to Space, Move to Window… and Merge Into… are in the palette.
     ("workspaceRow", Essentials {
-        top: &[A("renameWorkspace"), A("palette.toggleWorkspacePin"), C("palette.workspaceColor"),
-               A("workspace.newBelow"), A("home.messageAbout"), Entry::Folder("move", Vec::new())],
-        group: &[C("moveWorkspaceToGroup"), A("groupSelectedWorkspaces"), A("removeWorkspaceFromGroup")],
+        top: &[A("renameWorkspace"), A("palette.toggleWorkspacePin"),
+               A("palette.markWorkspaceRead"), A("palette.markWorkspaceUnread"), C("palette.workspaceColor"),
+               A("workspace.newBelow"), A("home.messageAbout")],
+        group: &[C("moveWorkspaceToGroup"), C("workspace.moveToSpace"), A("groupSelectedWorkspaces"),
+                 A("removeWorkspaceFromGroup")],
         close: &["workspace.toggleArchive", "closeWorkspace"],
         tail: &[],
         before_more: COPY_FOLDER,
+        more: Some(WORKSPACE_MORE),
     }),
     // New Tab to the Right and the group rows stay at the top (Lawrence 2026-10-14), then the
     // frequent tab actions (Leo 2026-10-23: keep the obviously useful rows), then Copy ▸ and More.
     ("tab", Essentials {
-        top: &[A("newTab.toRight"), A("tabGroup.create"), A("tabGroup.addTab"), A("tabGroup.removeTab"),
+        top: &[A("newTab.toRight"), A("tabGroup.create"), C("tabGroup.addTab"), A("tabGroup.removeTab"),
                S,
                A("reloadTab"), A("duplicateTab"),
                A("palette.toggleTabPin"), A("toggleTabAudioMute"),
@@ -270,6 +282,7 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
         close: &[],
         tail: &[],
         before_more: COPY_FOLDER,
+        more: None,
     }),
     // Split Left and Split Up sit in Split beside Split Right and Split Down (menu audit S1).
     ("pane", Essentials {
@@ -278,6 +291,7 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
         close: &["closePane"],
         tail: &[],
         before_more: COPY_FOLDER,
+        more: None,
     }),
 ];
 
@@ -296,7 +310,28 @@ pub const SELECTION_ESSENTIALS: &[(&str, Essentials)] = &[
         close: &["workspace.toggleArchive", "closeWorkspace", "palette.closeOtherWorkspaces", "palette.closeWorkspacesBelow"],
         tail: &["reopenClosedWorkspace"],
         before_more: &[],
+        more: Some(WORKSPACE_MORE),
     }),
+];
+
+/// The workspace menus' More (#66977, `ContextMenuEssentials.workspaceMore`): one flat list of
+/// the less frequent rows a person still reaches for on one workspace, then the few bulk rows
+/// Chrome's tab menu has and Archive Others. Every other row the menu used to carry is in the
+/// command palette only. A row hidden for the target does not show; separators collapse.
+#[rustfmt::skip]
+pub const WORKSPACE_MORE: &[Entry] = &[
+    // The header's No Color swatch (MenuIdentityHeader.clearActions takes this row out of More).
+    A("palette.resetWorkspaceColor"),
+    A("workspace.duplicate"), A("moveWorkspaceToNewWindow"), S,
+    A("workspace.setIcon"), A("editWorkspaceDescription"), A("palette.workspaceStatus"),
+    A("markWorkspaceDone"), S,
+    // Dismiss Highlight shows only while the row rings (SidebarContextMenus, cx-epgo); #67066 had left it out.
+    A("notifications.dismissHighlight"),
+    A("notifications.toggleWorkspaceMute"), A("workspace.toggleKeepAwake"), A("workspace.hibernate"), S,
+    A("reconnectWorkspace"), S,
+    A("palette.closeOtherWorkspaces"), A("palette.closeWorkspacesBelow"),
+    A("workspace.archiveOtherWorkspaces"), A("reopenClosedWorkspace"), S,
+    A("customize.open"),
 ];
 
 /// The most rows a folder inside More may have and still show as a section of More rather than a
@@ -304,13 +339,21 @@ pub const SELECTION_ESSENTIALS: &[(&str, Essentials)] = &[
 /// fits a laptop screen).
 pub const INLINE_FOLDER_LIMIT: usize = 8;
 
-/// A listed folder as the menu's own folder of that kind, with its rows; other rows as listed.
-fn generated(entry: &Entry, entries: &[Entry]) -> Option<Entry> {
+/// A listed folder as the menu's own folder of that kind, with its rows (`flat`: only its plain
+/// rows and separators, so it opens no submenu of its own); other rows as listed.
+fn generated(entry: &Entry, entries: &[Entry], flat: bool) -> Option<Entry> {
     let Entry::Folder(folder, _) = entry else { return Some(entry.clone()) };
-    entries.iter().find_map(|e| match e {
-        Entry::Folder(f, children) if f == folder => Some(Entry::Folder(f, children.clone())),
+    let children = entries.iter().find_map(|e| match e {
+        Entry::Folder(f, children) if f == folder => Some(children.clone()),
         _ => None,
-    })
+    })?;
+    if !flat {
+        return Some(Entry::Folder(folder, children));
+    }
+    let plain = collapsing_separators(
+        children.into_iter().filter(|e| matches!(e, Entry::Action(_) | Entry::Separator)).collect(),
+    );
+    (!plain.is_empty()).then_some(Entry::Folder(folder, plain))
 }
 
 /// More's top-level folders with at most [`INLINE_FOLDER_LIMIT`] rows as sections. Copy ▸ stays
@@ -362,13 +405,14 @@ fn apply(rows: &Essentials, entries: Vec<Entry>) -> Vec<Entry> {
     let keep = |entry: &Entry| {
         referenced_ids(std::slice::from_ref(entry)).iter().all(|id| placed.contains(id))
     };
+    let flat = rows.more.is_some();
     let top: Vec<Entry> =
-        rows.top.iter().filter_map(|e| generated(e, &entries)).filter(keep).collect();
+        rows.top.iter().filter_map(|e| generated(e, &entries, flat)).filter(keep).collect();
     let group: Vec<Entry> = rows.group.iter().filter(|e| keep(e)).cloned().collect();
     let close: Vec<&str> = rows.close.iter().copied().filter(|id| placed.contains(id)).collect();
     let tail: Vec<&str> = rows.tail.iter().copied().filter(|id| placed.contains(id)).collect();
     let before_more: Vec<Entry> =
-        rows.before_more.iter().filter_map(|e| generated(e, &entries)).filter(keep).collect();
+        rows.before_more.iter().filter_map(|e| generated(e, &entries, flat)).filter(keep).collect();
     // referenced_ids counts a choices row's trailer, so More drops New Group with Move to Group.
     let mut shown: HashSet<&str> = HashSet::new();
     for list in [&top, &group, &before_more] {
@@ -376,7 +420,13 @@ fn apply(rows: &Essentials, entries: Vec<Entry>) -> Vec<Entry> {
     }
     shown.extend(close.iter().copied());
     shown.extend(tail.iter().copied());
-    let rest = collapsing_separators(inlining_short_folders(removing(&shown, &entries)));
+    let rest = match rows.more {
+        Some(list) => {
+            let listed: Vec<Entry> = list.iter().filter(|e| keep(e)).cloned().collect();
+            collapsing_separators(removing(&shown, &listed))
+        }
+        None => collapsing_separators(inlining_short_folders(removing(&shown, &entries))),
+    };
     let more: Vec<Entry> =
         if rest.is_empty() { Vec::new() } else { vec![Entry::Folder("more", rest)] };
     let group_section: Vec<Entry> = if group.is_empty() {

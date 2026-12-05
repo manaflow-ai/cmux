@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// How long a request open on a link that broke on an unstored entry waits for the reattach
+/// (`Hub::reach_broken_link`) to bring its real answer before it is answered with the store's
+/// refusal: past the retry's 5 s backoff a few times, under the client's 30 s limit.
+const BROKEN_ANSWER_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
+
 impl Hub {
     // ------------------------------------------------------------- inbound
 
@@ -252,17 +257,34 @@ impl Hub {
                 // is answered first, as its stopped reader never will: a start waiting on its
                 // `initialize` holds the spawn lock that check takes (review 1 of #26059), unless a
                 // reattach replaced the link since (review 2).
-                Inbound::LinkBroken { agent } => {
+                Inbound::LinkBroken { agent, lost_lines } => {
                     let child =
                         session.child.lock().await.clone().filter(|c| c.generation == agent);
                     if let Some(child) = child.filter(|c| c.is_broken()) {
-                        // An entry from its host could not be stored: every request open on it is
-                        // answered now, with the store's refusal (`disk.full` on a full disk) or
-                        // the link's own error, never left to the client's limit. The next request
-                        // reattaches; the host keeps the entry for it.
-                        let full = self.store.durability().and_then(|d| (d.full)());
-                        let why = full.as_deref().unwrap_or(crate::agent::LINK_UNLOGGED);
-                        child.fail_pending_if_unheard_with(why).await;
+                        // An entry from its host could not be stored. Its open requests stay
+                        // open while `reach_broken_link` (below) reattaches: the replay brings
+                        // their real answers, so a turn the disk filled in ends as the agent ended
+                        // it once space returns (F20; H9: a full disk is a pause, not a failure).
+                        // A link still broken past `BROKEN_ANSWER_BOUND` answers them with the
+                        // store's refusal (`disk.full` on a full disk) or the link's own error,
+                        // never left to the client's 30 s limit (#51667).
+                        if lost_lines {
+                            // A writer that panicked may have dropped request lines (#54378): no
+                            // replay answers those, so every open request is answered now.
+                            let full = self.store.durability().and_then(|d| (d.full)());
+                            let why = full.as_deref().unwrap_or(crate::agent::LINK_UNLOGGED);
+                            child.fail_pending_if_unheard_with(why).await;
+                        }
+                        let (hub, c) = (self.clone(), child.clone());
+                        self.scope.spawn_named("broken-link-answer-bound", async move {
+                            tokio::time::sleep(BROKEN_ANSWER_BOUND).await;
+                            if !c.is_broken() || c.has_exited() {
+                                return;
+                            }
+                            let full = hub.store.durability().and_then(|d| (d.full)());
+                            let why = full.as_deref().unwrap_or(crate::agent::LINK_UNLOGGED);
+                            c.fail_pending_if_unheard_with(why).await;
+                        });
                     }
                     if self.full_access_managed_off() {
                         let child = session.child.lock().await.clone();
@@ -314,6 +336,8 @@ impl Hub {
                         if slot.as_ref().is_some_and(|c| c.pid != pid) {
                             continue;
                         }
+                        #[cfg(unix)]
+                        crate::agent::copilot_auth::remove_legacy_session(&session.id);
                         *slot = None;
                     }
                     self.cancel_pending_permissions(&session);
@@ -410,7 +434,6 @@ impl Hub {
         let mut mode_write = None;
         let mut reported_tools = None;
         let mut goal_write = false;
-        let mut mark_cleared = false;
         let mut breakdown_changed = false;
         let mut limits_changed = false;
         let mut retitled = false;
@@ -458,9 +481,13 @@ impl Hub {
                     if let Some(url) = url {
                         super::pull_requests::record_closed(&mut m, &url);
                         self.review_index.note_closed(&url);
+                        if !replayed {
+                            super::auto_settle::pr_changed(&url);
+                        }
                     }
                 }
                 super::touched::absorb(session, update, &mut m, replayed);
+                super::taint::absorb(update, &mut m, at);
                 super::lineage::note_tool_call(session, update);
             }
             "usage_update" => m.usage = Some(update.clone()),
@@ -470,20 +497,11 @@ impl Hub {
             }
             "available_commands_update" => m.available_commands = Some(update.clone().into()),
             "current_mode_update" => {
-                // A mode the harness moves to by itself is not cmux's: a full-access mark goes, so
-                // moving back to it later is not cmux's either (`trust_wait.rs`
-                // `full_access_by_cmux`). A narrower mark stays: it is the mode the person or a
-                // policy picked, which a harness that moves itself into full access does not
-                // erase, so its asks still go to the person (`full_access_allow`).
-                let reported = update.get("currentModeId").and_then(Value::as_str);
-                if m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
-                    && reported != m.mode_set_by_cmux.as_deref()
-                {
-                    m.mode_set_by_cmux = None;
-                    // Saved now, so a restart does not load the mark back.
-                    mark_cleared = true;
-                }
-                mode_write = update.get("currentModeId").cloned().map(ModeWrite::CurrentMode);
+                // Evaluated and applied atomically under `meta`'s lock in
+                // `write_mode_state_settling` (`ModeWrite::HarnessCurrentMode`), so synthetic
+                // stand-in echoes cannot race with `session/set_mode` or `replay_config`.
+                mode_write =
+                    update.get("currentModeId").cloned().map(ModeWrite::HarnessCurrentMode);
             }
             "config_option_update" => {
                 mode_write = update.get("configOptions").cloned().map(ModeWrite::ConfigOptions);
@@ -535,7 +553,7 @@ impl Hub {
                 // Claude Code's /context breakdown, sent after each turn (`claude_stdio`). It comes
                 // after the turn's own save, so it is saved here (below), or a restart loses it.
                 if let Some(breakdown) = update.pointer("/_meta/acpmux/contextBreakdown") {
-                    m.context_breakdown = Some(breakdown.clone());
+                    m.context_breakdown = Some(breakdown.clone().into());
                     breakdown_changed = true;
                 }
                 // The account's plan usage limits, merged by window (`claude_stdio`).
@@ -590,9 +608,6 @@ impl Hub {
         } else if settles {
             let _m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             settle_full_access_report(session);
-        }
-        if mark_cleared {
-            self.save_meta(session);
         }
     }
 }

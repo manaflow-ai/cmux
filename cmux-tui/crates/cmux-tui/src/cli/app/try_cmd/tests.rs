@@ -215,12 +215,33 @@ fn live_files(fixture: &Fixture, live: &Live) -> Vec<live::Wanted> {
 fn app_try_parse_reads_try_undo_status_and_dry_run() {
     assert_eq!(
         parse(&words(&["43455"])).unwrap(),
-        Command::Try { target: "43455".into(), dry_run: false, app: None }
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: false }
     );
     assert_eq!(
         parse(&words(&["--dry-run", "lane/app-try", "--app", "/A.app"])).unwrap(),
-        Command::Try { target: "lane/app-try".into(), dry_run: true, app: Some("/A.app".into()) }
+        Command::Try {
+            target: "lane/app-try".into(),
+            dry_run: true,
+            app: Some("/A.app".into()),
+            beside: true
+        }
     );
+    assert_eq!(
+        parse(&words(&["lane/app-try", "--in-place"])).unwrap(),
+        Command::Try { target: "lane/app-try".into(), dry_run: false, app: None, beside: false }
+    );
+    assert_eq!(
+        parse(&words(&["43455", "--beside"])).unwrap(),
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: true }
+    );
+    assert_eq!(
+        parse(&words(&["ours/next"])).unwrap(),
+        Command::Try { target: "ours/next".into(), dry_run: false, app: None, beside: true }
+    );
+    assert!(parse(&words(&["ours/next", "--in-place"])).is_err());
+    assert!(parse(&words(&["lane/x", "--beside", "--in-place"])).is_err());
+    assert!(parse(&words(&["status", "--beside"])).is_err());
+    assert!(parse(&words(&[".", "--in-place"])).is_err());
     assert_eq!(parse(&words(&["undo"])).unwrap(), Command::Undo { dry_run: false });
     assert_eq!(parse(&words(&["undo", "--dry-run"])).unwrap(), Command::Undo { dry_run: true });
     assert_eq!(parse(&words(&["status"])).unwrap(), Command::Status);
@@ -376,7 +397,7 @@ fn app_try_pr_with_a_copy_flag_is_the_pr_in_a_copy() {
     // A bare PR stays a try: its build first, the copy only when there is none (run_try).
     assert_eq!(
         parse(&words(&["43455"])).unwrap(),
-        Command::Try { target: "43455".into(), dry_run: false, app: None }
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: false }
     );
     assert_eq!(
         parse(&words(&["43455", "--stop"])).unwrap(),
@@ -2126,4 +2147,72 @@ fn app_build_undo_after_an_update_drops_the_kept_original() {
     assert_eq!(super::undo_app(&global, &store, &last, COMMIT, &app, false), 0);
     assert!(!original.exists());
     assert_eq!(store.last().unwrap()["action"], "undo");
+}
+
+/// The Team-signed set with a zstd copy beside each signed file (`cmux_tui_team_sign.py pack`).
+fn packed_team_set(fixture: &Fixture, packed: &dyn Fn(&[u8]) -> Vec<u8>) -> Value {
+    let root = fixture.base.strip_prefix("file://").unwrap();
+    let mut completion = team_set(fixture);
+    for (file, signed) in [("cmux", SIGNED_CMUX), ("cmux-app-host", SIGNED_HOST)] {
+        let dir = Path::new(root).join(format!("tree/{TREE}/team-signed/{}", sha(signed)));
+        let body = packed(signed);
+        fs::write(dir.join(format!("{file}.zst")), &body).unwrap();
+        completion["files"][file]["zst_size"] = json!(body.len());
+    }
+    completion
+}
+
+#[test]
+fn a_set_with_a_zstd_copy_is_read_from_it_unpacked_and_checked_as_it_arrives() {
+    let fixture = fixture();
+    let completion = packed_team_set(&fixture, &|body| zstd::bulk::compress(body, 3).unwrap());
+    let files = live_files(&fixture, &found(good_targets()));
+    let signed = live::team_signed(files, TREE, &completion, &fixture.base).unwrap();
+    let cmux = signed.iter().find(|wanted| wanted.file == "cmux").unwrap();
+    assert!(cmux.zst_size.is_some());
+    // The plain file is gone: only the zstd copy can give the bytes.
+    let plain = Path::new(cmux.fetch_url.as_ref().unwrap().strip_prefix("file://").unwrap());
+    fs::remove_file(plain).unwrap();
+    let fetched = fixture.store.fetch_all(&signed);
+    assert_eq!(fetched.len(), signed.len());
+    let blob = fetched
+        .iter()
+        .zip(&signed)
+        .find(|(_, wanted)| wanted.file == "cmux")
+        .and_then(|(result, _)| result.clone().unwrap())
+        .unwrap();
+    assert_eq!(fs::read(blob).unwrap(), SIGNED_CMUX);
+    // Files the build lacks come back absent, in their place.
+    for (result, wanted) in fetched.iter().zip(&signed) {
+        assert_eq!(result.as_ref().unwrap().is_some(), wanted.binary.is_some(), "{}", wanted.file);
+    }
+}
+
+#[test]
+fn a_zstd_copy_of_other_bytes_falls_back_to_the_plain_file() {
+    let fixture = fixture();
+    // Each copy unpacks to other bytes than the set names: the sha256 check refuses it.
+    let completion =
+        packed_team_set(&fixture, &|_| zstd::bulk::compress(b"other bytes entirely", 3).unwrap());
+    let files = live_files(&fixture, &found(good_targets()));
+    let signed = live::team_signed(files, TREE, &completion, &fixture.base).unwrap();
+    let cmux = signed.iter().find(|wanted| wanted.file == "cmux").unwrap();
+    let blob = fixture.store.fetch(cmux).unwrap().unwrap();
+    assert_eq!(fs::read(blob).unwrap(), SIGNED_CMUX);
+    // Not zstd at all: the same.
+    let completion = packed_team_set(&fixture, &|_| b"not a zstd frame".to_vec());
+    let files = live_files(&fixture, &found(good_targets()));
+    let signed = live::team_signed(files, TREE, &completion, &fixture.base).unwrap();
+    let host = signed.iter().find(|wanted| wanted.file == "cmux-app-host").unwrap();
+    let blob = fixture.store.fetch(host).unwrap().unwrap();
+    assert_eq!(fs::read(blob).unwrap(), SIGNED_HOST);
+}
+
+#[test]
+fn a_set_from_before_pack_names_no_zstd_copy() {
+    let fixture = fixture();
+    let completion = team_set(&fixture);
+    let files = live_files(&fixture, &found(good_targets()));
+    let signed = live::team_signed(files, TREE, &completion, &fixture.base).unwrap();
+    assert!(signed.iter().all(|wanted| wanted.zst_size.is_none()));
 }

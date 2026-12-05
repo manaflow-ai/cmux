@@ -113,11 +113,44 @@ fn push_or_fill(models: &mut Vec<Value>, entry: Value) {
     }
 }
 
-/// Whether `reported` lists `model`, by its id or one of its aliases.
+/// Whether `reported` lists `model`, by its id, one of its aliases, or a row labelled with its id
+/// ([`labelled`]).
 fn lists(reported: &[(String, String)], model: &HarnessModel) -> bool {
+    lists_by_id(reported, model) || labelled(reported, model).is_some()
+}
+
+fn lists_by_id(reported: &[(String, String)], model: &HarnessModel) -> bool {
     reported.iter().any(|(id, _)| {
         *id == model.id || model.aliases.as_ref().is_some_and(|aliases| aliases.contains(id))
     })
+}
+
+/// The id of the menu row that names `model` by its label alone: a CLI that runs a variant of a
+/// catalog model labels the row with that model's id (Gemini CLI 0.72 lists
+/// `gemini-3.1-pro-preview-customtools` as "gemini-3.1-pro-preview"). The row is that model,
+/// under the CLI's own id; None when the menu lists the model by id or alias (#74405).
+fn labelled<'a>(reported: &'a [(String, String)], model: &HarnessModel) -> Option<&'a str> {
+    if lists_by_id(reported, model) {
+        return None;
+    }
+    reported
+        .iter()
+        .find(|(id, name)| *name == model.id && *id != model.id)
+        .map(|(id, _)| id.as_str())
+}
+
+/// The catalog row of `model` for a harness: under the menu row's id when the menu names it by
+/// label ([`labelled`]), so picking it runs what the CLI runs, with the catalog id an alias (a
+/// saved `gemini-3.1-pro-preview` still finds the row).
+fn curated_row(model: &HarnessModel, catalog: &Catalog, reported: &[(String, String)]) -> Value {
+    let mut row = curated_json(model, catalog);
+    if let Some(id) = labelled(reported, model) {
+        let mut aliases = model.aliases.clone().unwrap_or_default();
+        aliases.push(model.id.clone());
+        row.set("id", json!(id));
+        row.set("aliases", json!(aliases));
+    }
+    row
 }
 
 /// Steps 2 and 3 of the module doc for one harness. `live`: `reported` is the
@@ -156,7 +189,7 @@ fn offered(
     let newer = if picks { newer_than_menu(curated, catalog, reported) } else { Vec::new() };
     for model in &curated.models {
         if !picks || lists(reported, model) || newer.contains(&model.id) {
-            out.push(curated_json(model, catalog));
+            out.push(curated_row(model, catalog, reported));
         }
     }
     // Claude Code's adapter reports its static aliases, which the curated list covers.
@@ -185,8 +218,10 @@ fn drop_disabled(models: &mut Vec<Value>, disabled: &[String]) {
 ///   each release): every catalog model released after every model its menu names.
 /// - Any other harness (Codex, whose `model/list` is what this account runs): a catalog model
 ///   released after the newest one its menu names of the same family (`models[ref].family`,
-///   gpt-sol): an older Codex that lists GPT-6.1 Sol gets GPT-6.2 Sol, and a family the account
-///   runs none of (an API-only release) stays out. Codex takes any id (`session/set_model`).
+///   gpt-sol) and release line ([`release_line`]): an older Codex that lists GPT-6.1 Sol gets
+///   GPT-6.2 Sol, and a family the account runs none of (an API-only release) or a later-dated
+///   variant of a listed release (GPT-6.1 Sol Healthcare) stays out. Codex takes any id
+///   (`session/set_model`).
 ///
 /// Empty when no menu model has a known release date (and family, for the second).
 fn newer_than_menu(
@@ -199,19 +234,23 @@ fn newer_than_menu(
     let released = |model: &HarnessModel| info(model).and_then(|i| i.release_date.clone());
     let family = |model: &HarnessModel| info(model).and_then(|i| i.family.clone());
     let listed = || curated.models.iter().filter(|m| lists(reported, m));
+    // A deprecated model never leads a menu: Gemini 4 Argon led Gemini CLI's ahead of its own
+    // choices (#74405). It still shows in the full list, under Legacy.
+    let current = |m: &&HarnessModel| m.status.as_deref() != Some("deprecated");
     if curated.runs_any_model == Some(true) {
         let Some(newest) = listed().filter_map(released).max() else { return Vec::new() };
         return curated
             .models
             .iter()
+            .filter(current)
             .filter(|m| !lists(reported, m) && released(m).is_some_and(|date| date > newest))
             .map(|m| m.id.clone())
             .collect();
     }
-    let mut newest = std::collections::BTreeMap::<String, String>::new();
+    let mut newest = std::collections::BTreeMap::<(String, String), String>::new();
     for model in listed() {
         if let (Some(family), Some(date)) = (family(model), released(model)) {
-            let slot = newest.entry(family).or_default();
+            let slot = newest.entry((family, release_line(&model.id))).or_default();
             if date > *slot {
                 *slot = date;
             }
@@ -220,13 +259,28 @@ fn newer_than_menu(
     curated
         .models
         .iter()
-        .filter(|m| m.status.as_deref() != Some("deprecated") && !lists(reported, m))
+        .filter(current)
+        .filter(|m| !lists(reported, m))
         .filter(|m| {
             let (Some(family), Some(date)) = (family(m), released(m)) else { return false };
-            newest.get(&family).is_some_and(|newest| date > *newest)
+            newest.get(&(family, release_line(&m.id))).is_some_and(|newest| date > *newest)
         })
         .map(|m| m.id.clone())
         .collect()
+}
+
+/// A model id without its version: "gpt-6.1-sol" and "gpt-6.2-sol" are both "gpt-sol". A newer
+/// release continues a line the menu lists, so a variant the feed files under the same family and
+/// dates later is not one: "gpt-6.1-sol-healthcare" (models.dev, 2026-11-24, family gpt-sol) is
+/// line "gpt-sol-healthcare", and an older Codex that lists GPT-6.1 Sol does not get it leading
+/// its menu as the newest Sol.
+fn release_line(id: &str) -> String {
+    let id = id.rsplit('/').next().unwrap_or(id);
+    let parts: Vec<&str> = id
+        .split('-')
+        .filter(|part| !part.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        .collect();
+    parts.join("-")
 }
 
 /// Preserve the harness's own picker order independently of the catalog's metadata order.
@@ -262,15 +316,6 @@ fn current(reported: &[(String, String)], live: Option<&[LiveModel]>) -> Vec<(St
     reported.iter().filter(|(id, _)| !upgraded(id)).cloned().collect()
 }
 
-/// Whether pickers leave out the profile `name` (`pickerHidden` on its `_acpmux/models` and
-/// `_acpmux/harnesses` rows): the discovered `cmux` profile, Claude Code on the cmux model
-/// router, is Claude's automatic fallback, not an agent to pick. It showed as a "Cmux" harness
-/// above Claude Code (user, 2026-10-28). The row stays, so a chat that failed over to it keeps
-/// its name, icon and models. A `cmux` profile the person wrote in their config is pickable.
-pub(super) fn picker_hidden(cfg: &crate::config::Config, name: &str) -> bool {
-    name == crate::config::CMUX_ROUTER_PROFILE && cfg.discovered.contains(name)
-}
-
 /// The harness-level catalog fields a picker shows.
 fn harness_catalog_json(curated: &CatalogHarness) -> Value {
     let mut v = json!({"id": curated.id, "name": curated.name, "brand": curated.brand, "families": curated.families, "modelSource": curated.model_source});
@@ -285,6 +330,8 @@ fn harness_catalog_json(curated: &CatalogHarness) -> Value {
 impl Hub {
     /// Every configured harness with the models known for it, and the catalog in use.
     pub async fn models_catalog(&self) -> Value {
+        // Someone reads the lists: kept lists' deferred probes may start (`wait_kept_list_probe`).
+        self.open_kept_list_probes();
         let cfg = self.config.read().await;
         let efforts = self.known_efforts.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let refused = self.refused_models.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -370,9 +417,6 @@ impl Hub {
             if let Some(reason) = probe_errors.get(name) {
                 entry.set("probeError", json!(reason));
             }
-            if picker_hidden(&cfg, name) {
-                entry.set("pickerHidden", json!(true));
-            }
             if let Some(curated) = &curated {
                 entry.set("catalog", harness_catalog_json(curated));
             }
@@ -407,6 +451,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "models_view_picker_models_tests.rs"]
 mod picker_models_tests;

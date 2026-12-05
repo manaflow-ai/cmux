@@ -1,14 +1,5 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
-import { createLink, type AnyRouter } from "@tanstack/react-router";
+import { memo, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { type AnyRouter, createLink } from "@tanstack/react-router";
 import { useSettingsState } from "../context";
 import { categoryRows, shownSidebarSections, type Category, type SidebarSection } from "../categories";
 import { settingsFileName } from "../format";
@@ -16,75 +7,33 @@ import { Icon } from "../icons";
 import type { SettingsState } from "../store";
 import { managedOf } from "../store";
 import { t, text } from "../strings";
-import { harnessesNeedAttention } from "../harnesses";
 import { isExperimentalCategory, useBetaChips } from "../betaChips";
 import { BetaChip } from "./BetaChip";
 import { followScrollEdges } from "../../../ui/scrollEdges";
 import { followStripWheel, revealInStrip } from "./sectionStrip";
 
-function badge(state: SettingsState, category: string): "warning" | "lock" | "update" | null {
+function badge(state: SettingsState, category: string): "warning" | "lock" | null {
   const keys = categoryRows(category).map((row) => row.key);
   if (keys.some((key) => state.diagnostics.has(key))) return "warning";
   if (keys.some((key) => managedOf(state, key) !== null)) return "lock";
-  if (category === "agents" && harnessesNeedAttention(state.harnesses)) return "update";
   return null;
 }
 
-/** In the app the host draws SF Symbols (`symbol-bold/<name>`, MenuSymbolImages); the gallery and tests
- * have no such route and keep the page's own drawings. */
-const hostSymbols = () => globalThis.location?.protocol === "cmux-page:";
-
-/** The host's bold drawing of a symbol (`symbol-bold/<name>`, MenuSymbolImages; Lucas 2026-11-11). */
-const symbolHref = (name: string) => `symbol-bold/${encodeURIComponent(encodeURIComponent(name))}`;
-
-/** Symbols whose page drawing reads better than the SF Symbol (Lucas 2026-11-11: he picked these
- * four from feat-cmux-next's sidebar); every other category keeps the host's bold symbol. */
-const PAGE_DRAWN: ReadonlySet<string> = new Set(["terminal", "bell", "keyboard", "contextualmenu.and.cursorarrow"]);
-
-/** The host-drawn icons loaded so far, kept so the browser keeps them decoded for the rows' masks. */
-const loadedSymbols: HTMLImageElement[] = [];
-/** True once ``preloadCategorySymbols`` loaded the icons: only then do the rows mask with them. */
-let symbolsLoaded = false;
-const symbolListeners = new Set<() => void>();
-const watchSymbols = (listener: () => void) => {
-  symbolListeners.add(listener);
-  return () => symbolListeners.delete(listener);
+/** Category-specific icon overrides so every sidebar entry has a distinct, crisp vector glyph. */
+const CATEGORY_ICON_OVERRIDES: Readonly<Record<string, string>> = {
+  developer: "key",
 };
 
-/**
- * Loads and decodes the host's drawing of each symbol the sidebar masks, so the page's first frame has
- * every icon (Lawrence 2026-11-15: "sometimes logos in settings doesnt load fast"). A mask's image is
- * fetched only when its row first paints: the sidebar showed with empty icon slots, then each icon popped
- * in. Worse, a parked spare drew its sidebar before its claim, when the host had no drawing to give: those
- * requests failed, WebKit kept the failures, and most rows of a page claimed from the pool never got an
- * icon. So the rows mask only with what this loaded, after the claim (mount.tsx), and the page's paint
- * report waits for it; a symbol the host cannot draw settles too.
- */
-export function preloadCategorySymbols(symbols: Iterable<string>): Promise<void> {
-  if (!hostSymbols()) return Promise.resolve();
-  const names = [...new Set(symbols)].filter((symbol) => !PAGE_DRAWN.has(symbol));
-  return Promise.all(
-    names.map((symbol) => {
-      const image = new Image();
-      loadedSymbols.push(image);
-      image.src = symbolHref(symbol);
-      return image.decode().catch(() => undefined);
-    }),
-  ).then(() => {
-    symbolsLoaded = true;
-    for (const listener of symbolListeners) listener();
-  });
+/** Preload hook kept for mount.tsx compatibility; sidebar icons now render inline vector SVGs
+ * directly with zero async image pop-in. */
+export function preloadCategorySymbols(_symbols: Iterable<string>): Promise<void> {
+  return Promise.resolve();
 }
 
-/** A category's icon: the real SF Symbol it names, the one the window sidebar and menus draw, bold,
- * as a template PNG masking a `currentColor` box, so it inks like the row's text (Lucas 2026-11-11:
- * the page's hand-drawn icons looked cheap beside Aside's and Codex's). */
-function CategoryIcon({ symbol }: { symbol: string }) {
-  const loaded = useSyncExternalStore(watchSymbols, () => symbolsLoaded);
-  if (!hostSymbols() || PAGE_DRAWN.has(symbol)) return <Icon name={symbol} />;
-  // Its slot keeps its size until the icon is loaded (no layout shift), empty rather than a filled box.
-  const style = loaded ? { maskImage: `url("${symbolHref(symbol)}")` } : { visibility: "hidden" as const };
-  return <span className="section-symbol" data-symbol={symbol} style={style} />;
+/** A category's icon: unified 16×16 1.4px vector stroke glyph (Codex / Aside / Linear craft),
+ * rendered inline in currentColor so every build and theme shows crisp icons on frame one. */
+function CategoryIcon({ categoryId, symbol }: { categoryId: string; symbol: string }) {
+  return <Icon name={CATEGORY_ICON_OVERRIDES[categoryId] ?? symbol} />;
 }
 
 const BADGE_TEXT = {
@@ -109,9 +58,16 @@ const SectionLink = createLink(function SectionAnchor({
  * agent CLI that is outdated or signed out (update). Each entry is a router link: hover or keyboard
  * focus preloads its section (the router's `defaultPreload: "intent"`), a click navigates.
  * `current` marks the shown category (null while searching); the link's own active match is exact,
- * so it never marks a section the page is not showing. The top level is six pages (one settings area,
- * David Beyer 2026-11-20: Settings felt overwhelming), each opening its categories while shown. */
-export function SectionList({ current, onSelect }: { current: string | null; onSelect: (section: string) => void }) {
+ * so it never marks a section the page is not showing. The last section, More, starts closed (one
+ * settings area, David Beyer 2026-11-20: Settings felt overwhelming), so the top level stays short;
+ * it opens on a click, and while one of its categories is shown. */
+export const SectionList = memo(function SectionList({
+  current,
+  onSelect,
+}: {
+  current: string | null;
+  onSelect: (section: string) => void;
+}) {
   const state = useSettingsState();
   const betaChips = useBetaChips();
   // A narrow pane's strip (sectionStrip.ts): its edges fade where categories are past them, a wheel
@@ -138,125 +94,105 @@ export function SectionList({ current, onSelect }: { current: string | null; onS
     const link = node?.querySelector<HTMLElement>(".section-link[aria-current]");
     if (node && link) revealInStrip(node, link);
   }, [current]);
-  const link = (category: Category, page?: { section: SidebarSection; open: boolean }) => {
+  const link = (category: Category) => {
     const mark = badge(state, category.id);
-    // A page's link is its first category's link under the page's title; `data-open` marks the
-    // shown page while another of its categories is shown.
-    const pageLink = page !== undefined;
     return (
-      <SectionLink<AnyRouter, string, string>
+      <SectionEntry
         key={category.id}
-        to="/settings/$section"
-        params={{ section: category.id }}
-        activeOptions={{ exact: true }}
-        activeProps={{}}
-        className={pageLink ? "section-link sidebar-page-link" : "section-link"}
-        draggable={false}
-        data-section-link={category.id}
-        data-sidebar-page={pageLink ? page.section.id : undefined}
-        data-open={pageLink && page.open ? "" : undefined}
+        category={category}
         currentPage={category.id === current}
-        onClick={() => onSelect(category.id)}
-      >
-        <span className="section-icon" data-category={category.id}>
-          <CategoryIcon symbol={category.symbol} />
-        </span>
-        <span className="section-name">
-          {pageLink && page.section.title ? text(page.section.title) : text(category.title)}
-        </span>
-        {betaChips && isExperimentalCategory(category.id) && <BetaChip />}
-        {mark && (
-          <span className={`badge badge-${mark}`} data-badge={mark}>
-            <Icon name={mark} />
-            <span className="visually-hidden">
-              {mark === "warning" ? t("settingsPage.problems", settingsFileName(state.host)) : t(BADGE_TEXT[mark])}
-            </span>
-          </span>
-        )}
-      </SectionLink>
+        beta={betaChips && isExperimentalCategory(category.id)}
+        mark={mark}
+        markLabel={
+          mark === "warning"
+            ? t("settingsPage.problems", settingsFileName(state.host))
+            : mark
+              ? t(BADGE_TEXT[mark])
+              : ""
+        }
+        onSelect={onSelect}
+      />
     );
   };
-  // Six pages (one settings area, findings G6; Leo 2026-11-22: "ay, fuck it we ball"): each section of
-  // the Swift `SettingsPageLayout.sidebarSections` export is one page link, its first category under
-  // the page's title; the shown page's other categories open under it, indented, the way a card's
-  // More Options does. A page of one category is just its link. A section the layout draws closed
-  // (collapsed) keeps its header button, and an untitled run its bare links.
+  // Each run of categories sits under its small header (Look and Feel, AI, ...), the layout the
+  // Swift `SettingsPageLayout.sidebarSections` exports; the lead run (General, Updates) has none.
   return (
     <nav ref={stripRef} className="section-list" aria-label={t("settingsPage.sections")}>
-      {shownSidebarSections(state.host?.dev_build === true).map(({ section, categories }) => {
-        const holdsCurrent = categories.some((category) => category.id === current);
-        if (section.collapsed) {
-          return (
-            <CollapsedSection key={section.id} section={section} holdsCurrent={holdsCurrent}>
-              {categories.map((category) => link(category))}
-            </CollapsedSection>
-          );
-        }
-        if (section.title && categories.length > 1) {
-          return (
-            <SidebarPage
-              key={section.id}
-              section={section}
-              holdsCurrent={holdsCurrent}
-              pageLink={link(categories[0]!, { section, open: holdsCurrent })}
-            >
-              {categories.slice(1).map((category) => link(category))}
-            </SidebarPage>
-          );
-        }
-        // A page of one category (Keyboard), or an untitled run: just its links.
-        return (
+      {shownSidebarSections(state.host?.dev_build === true).map(({ section, categories }) =>
+        section.collapsed ? (
+          <CollapsedSection
+            key={section.id}
+            section={section}
+            holdsCurrent={categories.some((category) => category.id === current)}
+          >
+            {categories.map(link)}
+          </CollapsedSection>
+        ) : (
           <div
             key={section.id}
-            className={section.title ? "sidebar-section sidebar-page" : "sidebar-section"}
+            className="sidebar-section"
             data-sidebar-section={section.id}
+            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a labelled group of sidebar links; a fieldset would bring its own box and form semantics
+            role="group"
+            aria-labelledby={section.title ? `sidebar-section-${section.id}` : undefined}
           >
-            {categories.map((category) => (section.title ? link(category, { section, open: false }) : link(category)))}
+            {section.title && (
+              <h3 className="sidebar-section-title" id={`sidebar-section-${section.id}`}>
+                {text(section.title)}
+              </h3>
+            )}
+            {categories.map(link)}
           </div>
-        );
-      })}
+        ),
+      )}
     </nav>
   );
-}
+});
 
-/**
- * One of the six pages: its link (its first category, under the section's title), then its other
- * categories, indented, open while one of the page's categories is shown. Closed, they are inert: no
- * Tab stop; a click on the page link opens its first category, which opens them.
- */
-function SidebarPage({
-  section,
-  holdsCurrent,
-  pageLink,
-  children,
+/** One category's link. A memo: a search's first key (and the key that ends it) unmarks the shown
+ * category, which drew all ~30 router links again for the one whose mark changed (each builds its
+ * location: Chromium profile, 2026-12-03). */
+const SectionEntry = memo(function SectionEntry({
+  category,
+  currentPage,
+  beta,
+  mark,
+  markLabel,
+  onSelect,
 }: {
-  section: SidebarSection;
-  holdsCurrent: boolean;
-  pageLink: ReactNode;
-  children: ReactNode;
+  category: Category;
+  currentPage: boolean;
+  beta: boolean;
+  mark: "warning" | "lock" | null;
+  markLabel: string;
+  onSelect: (section: string) => void;
 }) {
-  const id = useId();
   return (
-    <div
-      className="sidebar-section sidebar-page"
-      data-sidebar-section={section.id}
-      data-open={holdsCurrent ? "" : undefined}
+    <SectionLink<AnyRouter, string, string>
+      to="/settings/$section"
+      params={{ section: category.id }}
+      activeOptions={{ exact: true }}
+      activeProps={{}}
+      className="section-link"
+      draggable={false}
+      data-section-link={category.id}
+      currentPage={currentPage}
+      onClick={() => onSelect(category.id)}
     >
-      {pageLink}
-      <div
-        className="sidebar-more-links sidebar-page-children"
-        id={`${id}-links`}
-        data-open={holdsCurrent ? "" : undefined}
-        inert={!holdsCurrent}
-        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a labelled group of sidebar links; a fieldset would bring its own box and form semantics
-        role="group"
-        aria-label={section.title ? text(section.title) : undefined}
-      >
-        <div className="sidebar-more-rows">{children}</div>
-      </div>
-    </div>
+      <span className="section-icon" data-category={category.id}>
+        <CategoryIcon categoryId={category.id} symbol={category.symbol} />
+      </span>
+      <span className="section-name">{text(category.title)}</span>
+      {beta && <BetaChip />}
+      {mark && (
+        <span className={`badge badge-${mark}`} data-badge={mark}>
+          <Icon name={mark} />
+          <span className="visually-hidden">{markLabel}</span>
+        </span>
+      )}
+    </SectionLink>
   );
-}
+});
 
 /**
  * A section drawn closed (More): its header is a button with the count of its categories and a

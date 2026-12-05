@@ -34,7 +34,7 @@ const connected: PeerLink = { machine: MACHINE, link: "connected" };
 const connecting: PeerLink = { machine: MACHINE, link: "connecting" };
 const reconnecting: PeerLink = { machine: MACHINE, link: "connecting", reconnecting: true };
 const offline: PeerLink = { machine: MACHINE, link: "offline" };
-const longName: PeerLink = { machine: "gcp-codex-lane-12-us-central1-a", link: "offline" };
+const longName: PeerLink = { machine: "box-codex-lane-12-us-central1-a", link: "offline" };
 
 function Row({ link, look, before = false, quietMs = 0 }: Props) {
   return (
@@ -62,7 +62,7 @@ function Row({ link, look, before = false, quietMs = 0 }: Props) {
 }
 
 const states = { connected, connecting, reconnecting, offline } as const;
-const looks: MachineLinkLook[] = ["named", "words", "dot"];
+const looks: MachineLinkLook[] = ["bare", "named", "words", "dot"];
 const variants: Record<string, { note: string; props: Props }> = {
   before: {
     note: 'Before: 40 s into a dropped link, the only change is the model chip\'s "Unavailable", which reads as the model.',
@@ -73,7 +73,7 @@ const variants: Record<string, { note: string; props: Props }> = {
 for (const look of looks)
   for (const [state, link] of Object.entries(states))
     variants[`${look}-${state}`] = {
-      note: `${look === "named" ? "Shipped" : "Alternate"} look \`${look}\`, ${state}.`,
+      note: `${look === "bare" ? "Shipped (the composer, no dot: Leo 2026-12-01)" : look === "named" ? "Before (with the dot)" : "Alternate"} look \`${look}\`, ${state}.`,
       props: { link, look },
     };
 variants["named-long-name"] = {
@@ -81,12 +81,12 @@ variants["named-long-name"] = {
   props: { link: longName },
 };
 
-// Under LINK_DOWN_SAID_MS (afterDelay.ts) a link acpmux brings back on its own is not said (Leo,
+// Automatic connecting/reconnecting stays quiet at any duration. Under LINK_DOWN_SAID_MS (afterDelay.ts) a link acpmux brings back on its own is not said (Leo,
 // 2026-11-14: "i also want all our connectivity stuff to shut the fuck up"): the plain dot, no spinner,
 // no words, in every state that heals by itself.
 for (const [state, link] of Object.entries({ connecting, reconnecting, offline }))
   variants[`quiet-${state}`] = {
-    note: `${state}, down for less than 10 s: the plain dot; nothing is said yet.`,
+    note: `${state}, down for less than 10 s: the plain dot; no progress line.`,
     props: { link, quietMs: 3_600_000 },
   };
 

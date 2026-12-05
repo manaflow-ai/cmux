@@ -25,6 +25,8 @@ struct InProcess {
     refuse: Option<String>,
     /// The executable its workers watch (None: the test binary, never replaced).
     executable: Option<PathBuf>,
+    /// Where its workers draw the agent cursor (None: no cursor).
+    cursor: Option<Arc<dyn cmux_computer_use::cursor::CursorSink>>,
 }
 
 impl Launcher for InProcess {
@@ -36,9 +38,17 @@ impl Launcher for InProcess {
         let (in_r, in_w) = std::io::pipe().map_err(|e| e.to_string())?;
         let (out_r, out_w) = std::io::pipe().map_err(|e| e.to_string())?;
         let executable = self.executable.clone();
+        let cursor = self.cursor.clone();
+        let platform = move || {
+            let mut platform = fake()?;
+            if let Some(cursor) = cursor {
+                platform.cursor = cursor;
+            }
+            Ok(platform)
+        };
         let worker = std::thread::spawn(move || {
             let wait = Duration::from_secs(10);
-            worker::run_watching(BufReader::new(in_r), out_w, fake, wait, executable)
+            worker::run_watching(BufReader::new(in_r), out_w, platform, wait, executable)
         });
         Ok(WorkerProcess {
             input: Box::new(in_w),
@@ -126,6 +136,70 @@ fn endpoint_starts_the_worker_once_and_agents_reach_it() {
     .unwrap();
     assert_eq!(recv(&mut r)["result"]["is_error"], false);
     assert_eq!(f.host.status()["state"], "ready");
+}
+
+/// The cursor events a worker drew.
+#[derive(Default)]
+struct Drawn(Mutex<Vec<cmux_computer_use::cursor::CursorEvent>>);
+
+impl cmux_computer_use::cursor::CursorSink for Drawn {
+    fn show(&self, event: cmux_computer_use::cursor::CursorEvent) {
+        lock(&self.0).push(event);
+    }
+}
+
+impl Drawn {
+    fn hides(&self) -> Vec<String> {
+        lock(&self.0)
+            .iter()
+            .filter_map(|event| match event {
+                cmux_computer_use::cursor::CursorEvent::Hide { session } => Some(session.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+// #65900: a Release or NIGHTLY worker (the helper's) never heard an agent's turn end, so
+// its cursor stayed on screen after the agent was done.
+#[test]
+fn a_turn_end_hides_the_cursor_of_the_running_worker_and_never_starts_one() {
+    let drawn = Arc::new(Drawn::default());
+    let launcher = InProcess { cursor: Some(drawn.clone()), ..InProcess::default() };
+    let f = fixture("turnend", Mode::FullAccess, launcher);
+    // No worker runs: a turn end starts none.
+    assert_eq!(f.host.turn_ended("s", false).unwrap(), json!({"ended": []}));
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 0);
+
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    let (mut w, mut r) = agent(&endpoint);
+    // A click at a point glides the cursor there (a click by element is a background
+    // accessibility action that draws none); the screenshot gives the point its geometry.
+    let calls = [
+        ("screenshot", json!({"window_id": "1"})),
+        ("click", json!({"window_id": "1", "x": 10, "y": 100})),
+    ];
+    for (id, (name, arguments)) in calls.into_iter().enumerate() {
+        writeln!(
+            w,
+            "{}",
+            json!({"id": id, "method": "tools/call", "name": name, "session": "terminal:T1:42",
+            "arguments": arguments, "call_id": format!("c{id}")})
+        )
+        .unwrap();
+        assert_eq!(recv(&mut r)["result"]["is_error"], false, "{name}");
+    }
+    let moved = lock(&drawn.0)
+        .iter()
+        .any(|e| matches!(e, cmux_computer_use::cursor::CursorEvent::Move { .. }));
+    assert!(moved, "the click drew the cursor: {:?}", lock(&drawn.0));
+    assert!(drawn.hides().is_empty());
+
+    // The terminal's agent turn ended (the daemon's prefix form): its cursor hides.
+    let ended = f.host.turn_ended("terminal:T1:", true).unwrap();
+    assert_eq!(ended, json!({"ended": ["terminal:T1:42"]}));
+    assert_eq!(drawn.hides(), vec!["terminal:T1:42".to_string()]);
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -225,6 +299,38 @@ fn a_new_policy_reaches_the_running_worker() {
     assert_eq!(f.host.status()["config_source"], "app");
 }
 
+/// `cmux agent restart-computer-use-helper` on a Mac with no cmux Remote (NIGHTLY, 2026-11-22):
+/// the restart reached no worker, and the old one kept its stale grant answers until someone
+/// killed it. Now the daemon's own worker stops, is waited for, and a new one serves.
+#[test]
+fn restart_replaces_the_running_worker() {
+    let f = fixture("restart", Mode::FullAccess, InProcess::default());
+    let first = f.host.endpoint(ENDPOINT_WAIT);
+    assert_eq!(first["state"], "ready", "{first}");
+    let old = lock(&f.host.inner.link).clone().unwrap();
+    let answer = f.host.restart(ENDPOINT_WAIT);
+    assert_eq!(answer["restarted"], true, "{answer}");
+    assert_eq!(answer["state"], "ready", "{answer}");
+    assert_eq!(answer["previous"]["exited"], true, "{answer}");
+    assert_eq!(answer["previous"]["killed"], false, "{answer}");
+    assert!(answer.get("secret").is_none(), "{answer}");
+    assert!(*lock(&old.exited));
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 2);
+    // The new worker serves with a new secret.
+    let second = f.host.endpoint(ENDPOINT_WAIT);
+    assert_ne!(second["secret"], first["secret"]);
+    agent(&second);
+}
+
+#[test]
+fn restart_with_computer_use_off_starts_nothing() {
+    let f = fixture("restartoff", Mode::Off, InProcess::default());
+    let answer = f.host.restart(ENDPOINT_WAIT);
+    assert_eq!(answer["restarted"], false, "{answer}");
+    assert_eq!(answer["state"], "off", "{answer}");
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn an_updated_helper_takes_the_next_call_with_no_relaunch() {
     let exe = PathBuf::from(format!("/tmp/cuhexe{}", std::process::id()));
@@ -265,4 +371,135 @@ fn an_updated_helper_takes_the_next_call_with_no_relaunch() {
     .unwrap();
     assert_eq!(recv(&mut r)["result"]["is_error"], false);
     let _ = std::fs::remove_file(&exe);
+}
+
+// #66870: in a build with no cmux Remote (Release, NIGHTLY) the menu bar's Computer Use row
+// listed no agent, and its Stop and Show Window failed: the daemon's own worker sent no
+// activity, and `computer_use.session` never reached it.
+#[test]
+fn the_workers_activity_reaches_the_app_and_the_persons_stop_and_show_window_reach_the_worker() {
+    let f = fixture("activity", Mode::FullAccess, InProcess::default());
+    let (tx, rx) = mpsc::channel::<Value>();
+    let tx = Mutex::new(tx);
+    f.host.on_activity(Arc::new(move |payload| {
+        let _ = lock(&tx).send(payload);
+    }));
+    // No worker runs: nothing to control, and it starts none.
+    let refused = f.host.session_control("stop", "s", "Claude Code").unwrap_err();
+    assert_eq!(refused.0, "unavailable");
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 0);
+
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    let (mut w, mut r) = agent(&endpoint);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 1, "method": "tools/call", "name": "click", "session": "s", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    // The first event may come before the call named its app (a look first): the one that names it.
+    let until = |what: &str, done: &dyn Fn(&Value) -> bool| loop {
+        let event = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{what}"));
+        assert_eq!(event["event"], "computer-use-activity");
+        if done(&event) {
+            break event;
+        }
+    };
+    let event = until("an activity event with the app", &|e| e["sessions"][0]["app"].is_object());
+    let row = &event["sessions"][0];
+    assert_eq!(row["session"], "s", "{event}");
+    assert_eq!(row["label"], "Claude Code");
+    assert_eq!(row["app"]["id"], "com.apple.Safari");
+    assert!(row["last_action_ms"].as_i64().is_some());
+    assert_eq!(f.host.activity(), event["sessions"]);
+    assert_eq!(f.host.status()["activity"], event["sessions"]);
+
+    // Show Window: the agent's last window, raised.
+    let raised = f.host.session_control("raise_window", "s", "").unwrap();
+    assert_eq!(raised["raised"], true, "{raised}");
+    assert_eq!(raised["window"], "1");
+    // Stop: answered, the row says stopped, and the agent's next call is refused.
+    let stopped = f.host.session_control("stop", "s", "Claude Code").unwrap();
+    assert_eq!(stopped["stopped"], true);
+    until("the stopped row", &|e| e["sessions"][0]["stopped"] == true);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 2, "method": "tools/call", "name": "click", "session": "s",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c2"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["code"], cmux_computer_use::stop::STOPPED_CODE);
+    assert_eq!(f.host.session_control("pause", "s", "").unwrap_err().0, "bad_request");
+
+    // The worker goes away: its rows go with it.
+    lock(&f.host.inner.link).clone().unwrap().close();
+    until("the rows to clear", &|e| e["sessions"] == json!([]));
+}
+
+#[test]
+fn revoke_sessions_and_restart_clear_stopped_activity_and_idle_sessions_auto_expire() {
+    let f = fixture("activity_clear", Mode::FullAccess, InProcess::default());
+    let (tx, rx) = mpsc::channel::<Value>();
+    let tx = Mutex::new(tx);
+    f.host.on_activity(Arc::new(move |payload| {
+        let _ = lock(&tx).send(payload);
+    }));
+    let until = |what: &str, done: &dyn Fn(&Value) -> bool| loop {
+        let event = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{what}"));
+        assert_eq!(event["event"], "computer-use-activity");
+        if done(&event) {
+            break event;
+        }
+    };
+
+    // 1. Stop followed by revoke_sessions (Stop Computer Use) clears the stopped session.
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    let (mut w, mut r) = agent(&endpoint);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 1, "method": "tools/call", "name": "click", "session": "s1", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c1"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    until("s1 active", &|e| e["sessions"].as_array().is_some_and(|rows| !rows.is_empty()));
+    f.host.session_control("stop", "s1", "Claude Code").unwrap();
+    until("s1 stopped", &|e| e["sessions"][0]["stopped"] == true);
+    f.host.edit_approvals("revoke_sessions", "").unwrap();
+    until("revoke_sessions clears s1", &|e| e["sessions"] == json!([]));
+    assert_eq!(f.host.activity(), json!([]));
+
+    // 2. Restart clears any listed session even though `restart` takes `link` before closing it.
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 2, "method": "tools/call", "name": "click", "session": "s2", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c2"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    until("s2 active", &|e| e["sessions"][0]["session"] == "s2");
+    let restarted = f.host.restart(ENDPOINT_WAIT);
+    assert_eq!(restarted["restarted"], true);
+    until("restart clears s2", &|e| e["sessions"] == json!([]));
+
+    // 3. An un-ended session auto-expires on its timer without any further activity line.
+    f.host.inner.activity_forget_after_ms.store(80, Ordering::Relaxed);
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    let (mut w, mut r) = agent(&endpoint);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 3, "method": "tools/call", "name": "click", "session": "s3", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c3"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    until("s3 active", &|e| e["sessions"][0]["session"] == "s3");
+    until("s3 auto-expires", &|e| e["sessions"] == json!([]));
+    assert_eq!(f.host.activity(), json!([]));
 }

@@ -93,21 +93,12 @@ public nonisolated struct SidebarPullRequestItem: Hashable, Sendable, Codable {
     /// same on `enterpriseHost` (the user's `GH_HOST`). Anything else the summary carried (a peer's,
     /// a harness's) is never opened.
     public func isOpenable(enterpriseHost: String? = ProcessInfo.processInfo.environment["GH_HOST"]) -> Bool {
-        guard let parts = URLComponents(string: url), parts.scheme == "https", let host = parts.host?.lowercased(),
-              parts.user == nil, parts.password == nil, parts.port == nil, parts.query == nil, parts.fragment == nil,
-              host == "github.com" || (enterpriseHost.map { !$0.isEmpty && host == $0.lowercased() } ?? false)
-        else { return false }
-        let path = parts.path.split(separator: "/", omittingEmptySubsequences: false)
-        let plain = { (s: Substring) in !s.isEmpty && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) } }
-        return path.count == 5 && path[0].isEmpty && plain(path[1]) && plain(path[2]) && path[3] == "pull"
-            && !path[4].isEmpty && path[4].allSatisfy(\.isASCII) && path[4].allSatisfy(\.isNumber)
+        RustSessionTree.call(.init(op: "openable", url: url, enterpriseHost: enterpriseHost))?.openable ?? false
     }
 
     /// `owner/repo` of a `https://<host>/owner/repo/pull/N` URL; empty for another.
     public static func repository(of url: String) -> String {
-        let parts = url.split(separator: "/")
-        guard parts.count >= 6, parts[0] == "https:", parts[4] == "pull" else { return "" }
-        return "\(parts[2])/\(parts[3])"
+        RustSessionTree.call(.init(op: "repository", url: url))?.repository ?? ""
     }
 }
 
@@ -142,9 +133,11 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
     public var foldsDeep: Bool
     /// Sessions started by agents stay out of the list (`sidebar.showAgentSessions` off, the default; Leo 2026-11-25
     /// about the nested helper sessions: "idk who asked for those in teh sidebar. it's weird"): a workspace with a
-    /// parent draws no row, except one that needs the person (``SidebarAgentState/blocked``), one in `keeps` (the
-    /// selection: a session opened from Command-K, a notification or its parent chat's list shows while selected),
-    /// and the agent-started ancestors those draw under. The parent chat lists them (Session Info's Subagents).
+    /// parent draws no row, except one that needs the person (``SidebarAgentState/blocked``) and one in `keeps` (the
+    /// selection: a session opened from Command-K, a notification or its parent chat's list shows while selected).
+    /// Those draw as their own top-level rows, never nested under a parent (Leo 2026-11-27, of the sidebar: "the
+    /// subagent sessoins being hidden per workspace"): no ancestor comes back with them. The parent chat lists them
+    /// (Session Info's Subagents).
     public var hidesStarted: Bool
     /// The agent-started sessions that draw while `hidesStarted` hides the rest: the selected ones.
     public var keeps: Set<WorkspaceID>
@@ -199,14 +192,13 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
 
     /// The agent-started sessions `hidesStarted` leaves out of the list, as indices into `ids` (one list's workspaces,
     /// nil: a group or an item); none while it is off. `state` reads a row's state by index. A kept row (it needs the
-    /// person, or `keeps` holds it) keeps every agent-started ancestor of it in the list too, so it draws under them.
+    /// person, or `keeps` holds it) stays alone: its agent-started ancestors stay hidden, since it draws flat.
     public func hiddenStarted(_ ids: [WorkspaceID?], state: (Int) -> SidebarAgentState) -> Set<Int> {
         guard hidesStarted, !parents.isEmpty else { return [] }
         var kept: Set<WorkspaceID> = []
         for (index, id) in ids.enumerated() {
             guard let id, parents[id] != nil, keeps.contains(id) || Self.needsPerson(state(index)) else { continue }
-            var current: WorkspaceID? = id
-            while let next = current, parents[next] != nil, kept.insert(next).inserted { current = parents[next] }
+            kept.insert(id)
         }
         var hidden: Set<Int> = []
         for (index, id) in ids.enumerated() {
@@ -326,8 +318,8 @@ public final class SidebarSessionTree {
                          forKey: Self.lineageKey)
         }
     }
-    /// Every row's pull request badge, with the tree on or off.
-    public var pullRequests: [WorkspaceID: SidebarPullRequestBadge] = [:] { didSet { pullRequestsRevision &+= 1 } }
+    @ObservationIgnored public var fixtureParents: [WorkspaceID: WorkspaceID] = [:] // captures only (`pinningFixture`)
+    public var pullRequests: [WorkspaceID: SidebarPullRequestBadge] = [:] { didSet { pullRequestsRevision &+= 1 } } // with the tree on or off
     /// The parents the user folded (a chevron on the row), kept across launches.
     public private(set) var collapsed: Set<WorkspaceID> { didSet { shapeRevision &+= 1 } }
     /// The parents below the top level the user opened (they start folded), kept across launches.
@@ -373,9 +365,8 @@ public final class SidebarSessionTree {
     public var drawn: SidebarSessionTreeState? { drawn(keeping: []) }
 
     /// ``drawn`` with `selection` drawn too: while agent-started sessions hide (``showsStarted`` off), a selected one
-    /// (opened from Command-K, a notification, the needs-you tray or its parent chat's list) shows under its parent
-    /// until the selection moves on. Only selected sessions that have a parent change the answer, so selecting a
-    /// person's row lays nothing out again.
+    /// (Command-K, a notification, the needs-you tray, its parent chat's list) shows as its own row, and stays after
+    /// the selection moves on (`SidebarModel.keptStartedRows`). Only sessions with a parent change the answer.
     public func drawn(keeping selection: Set<WorkspaceID>) -> SidebarSessionTreeState? {
         let hides = !showsStarted
         return state.map { live in
@@ -388,50 +379,30 @@ public final class SidebarSessionTree {
     }
 
     /// Folds or opens the subtree under `id`. `folded`: whether its row draws it folded now (a
-    /// parent below the top level starts folded); nil reads the user's own fold. `keeping`: the rows
-    /// that are parents of subagents (a chat's subagents nest under its row, `SidebarSubagentStrip`),
-    /// whose folds stay though no session lists under them.
-    public func toggle(_ id: WorkspaceID, folded: Bool? = nil, keeping: Set<WorkspaceID> = []) {
-        if folded ?? collapsed.contains(id) {
-            collapsed.remove(id)
-            opened.insert(id)
-        } else {
-            collapsed.insert(id)
-            opened.remove(id)
-        }
-        save(keeping: keeping)
+    /// parent below the top level starts folded); nil reads the user's own fold.
+    public func toggle(_ id: WorkspaceID, folded: Bool? = nil) {
+        fold(.init(op: "toggle", id: id.rawValue, folded: folded))
     }
 
     /// Opens every fold above `id` (a selected session, or one the needs-you tray goes to) in each of `lists`
     /// (`hidesInFold`): only the parents it draws under there, so a parent in another list, or a cycle, opens nothing.
     public func reveal(_ id: WorkspaceID, lists: [(WorkspaceID) -> Bool]) {
-        guard let state else { return }
-        var folds = collapsed, opens = opened
-        for list in lists {
-            let ancestors = state.drawnAncestors(of: id, inList: list)
-            for (n, parent) in ancestors.enumerated() {
-                folds.remove(parent)
-                if n < ancestors.count - 1 { opens.insert(parent) } // a parent below the top level
-            }
-        }
-        guard folds != collapsed || opens != opened else { return }
-        (collapsed, opened) = (folds, opens)
-        save(pruning: false)
+        guard let parents = state?.parents else { return }
+        fold(.init(op: "reveal", id: id.rawValue, lists: lists.map { parents.values.filter($0).map(\.rawValue) }))
     }
 
-    /// Saves the folds, dropping each one that is no longer a parent in the live tree (a closed
-    /// workspace, or one whose sub-sessions ended), so the saved list never outgrows the tree. It
-    /// prunes only on the user's own fold while the tree has parents: before the first pass every
-    /// fold is kept, and `reveal` (which runs for the restored selection at launch, while the lanes
-    /// may still be loading) never prunes.
-    private func save(pruning: Bool = true, keeping: Set<WorkspaceID> = []) {
-        if pruning, let parents = state?.parents, !parents.isEmpty {
-            let live = Set(parents.values).union(keeping)
-            collapsed = collapsed.filter(live.contains)
-            opened = opened.filter(live.contains)
-        }
-        defaults.set(collapsed.map(\.rawValue).sorted(), forKey: Self.collapsedKey)
-        defaults.set(opened.map(\.rawValue).sorted(), forKey: Self.openedKey)
+    /// Asks Rust's `sidebar_session_tree` (`Folds::toggled`, `revealed`) for the folds after `request` and saves them. A
+    /// toggle drops each fold that is no longer a parent in the live tree (a closed workspace, or one whose sub-sessions
+    /// ended) once the tree has parents, so the saved list never outgrows it; `reveal` (which runs for the restored
+    /// selection at launch, while the lanes may still be loading) never prunes, and answers nil when nothing changes.
+    private func fold(_ request: RustSessionTree.Folds) {
+        var request = request
+        (request.collapsed, request.opened) = (collapsed.map(\.rawValue), opened.map(\.rawValue))
+        request.parents = state.map { Dictionary(uniqueKeysWithValues: $0.parents.map { ($0.key.rawValue, $0.value.rawValue) }) }
+        guard let folds = RustSessionTree.folds(request) else { return }
+        (collapsed, opened) = (Set(folds.collapsed.map(WorkspaceID.init)), Set(folds.opened.map(WorkspaceID.init)))
+        defaults.set(folds.collapsed.sorted(), forKey: Self.collapsedKey)
+        defaults.set(folds.opened.sorted(), forKey: Self.openedKey)
     }
 
     static let collapsedKey = "sidebar.sessionTree.collapsed"

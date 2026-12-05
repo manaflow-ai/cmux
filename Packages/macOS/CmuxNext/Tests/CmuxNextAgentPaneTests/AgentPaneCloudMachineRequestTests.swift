@@ -52,14 +52,15 @@ struct AgentPaneCloudMachineRequestTests {
         machines.list = {
             .init(signedIn: true, loaded: true, machines: [
                 .init(id: "vm-1", name: "build box", stage: "paused"),
-                .init(id: "vm-2", name: "gpu", stage: "ready"),
+                .init(id: "vm-2", name: "gpu", stage: "ready", cloudRegistryID: "registry-gpu"),
             ])
         }
         let reply = await AgentPaneCloudMachineRequest.list.reply(machines, gestures: gestures)
         let value = try #require(reply["value"] as? [String: Any])
         #expect(value["signedIn"] as? Bool == true && value["loaded"] as? Bool == true)
         let rows = try #require(value["machines"] as? [[String: String]])
-        #expect(rows == [["id": "vm-1", "name": "build box", "stage": "paused"], ["id": "vm-2", "name": "gpu", "stage": "ready"]])
+        #expect(rows == [["id": "vm-1", "name": "build box", "stage": "paused"],
+                         ["id": "vm-2", "name": "gpu", "stage": "ready", "cloudRegistryId": "registry-gpu"]])
         #expect(JSONSerialization.isValidJSONObject(reply))
         // Reading the list is not the person touching the page.
         let model = AgentPaneModel(host: NoHost())
@@ -298,23 +299,6 @@ struct AgentPaneCloudMachineRequestTests {
         machines.list = { .init(signedIn: false, loaded: false, machines: [], teams: [.init(id: "t0", name: "Personal", personal: true)]) }
         let out = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
         #expect(out["team"] == nil && out["teams"] == nil)
-    }
-
-    /// A picker's read re-reads the account's teams at most once per `teamsAge`, so a team the
-    /// account was removed from leaves the Cloud face without a relaunch.
-    @Test func aPickerReadReReadsTheTeamsAtMostOncePerAge() async {
-        let machines = AgentPaneCloudMachines()
-        let start = ContinuousClock.now
-        @MainActor final class Reads { var count = 0 }
-        let reads = Reads()
-        let read: @MainActor () async -> Void = { reads.count += 1 }
-        #expect(machines.readTeamsIfOld(now: start, read: read))
-        #expect(!machines.readTeamsIfOld(now: start.advanced(by: .seconds(30)), read: read))
-        #expect(machines.readTeamsIfOld(now: start.advanced(by: AgentPaneCloudMachines.teamsAge + .seconds(1)), read: read))
-        // A clock that went back (another instant's read) never holds the next read off.
-        #expect(machines.readTeamsIfOld(now: start, read: read))
-        for _ in 0..<50 where reads.count < 3 { await Task.yield() }
-        #expect(reads.count == 3)
     }
 
     private actor NoHost: AgentPaneHostProviding {

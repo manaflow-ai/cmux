@@ -1,9 +1,14 @@
+import AppKit
+import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAgentCursor
+import CmuxNextAgentPane
+import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextDaemon
+import CmuxNextDesign
 public import CmuxNextHomeEngine
 import CmuxNextHostedChief
 import CmuxNextMacScreen
@@ -16,7 +21,6 @@ public import CmuxNextRemoteView
 import CmuxNextRemoteViewSessions
 import CmuxNextSettings
 import Foundation
-import Observation
 import QuartzCore
 
 extension AppServices {
@@ -58,9 +62,7 @@ extension AppServices {
         let signedIn = cloud.isSignedIn
         context.remove([.signedIn, .signedOut, .cloudWorkspace])
         context.insert(signedIn ? .signedIn : .signedOut)
-        if signedIn, let machine = windows.active?.state.machineID, machines.session(machine) != nil {
-            context.insert(.cloudWorkspace)
-        }
+        if signedIn, let machine = windows.active?.state.machineID, machines.session(machine) != nil { context.insert(.cloudWorkspace) }
         #if DEBUG
         // `debug.cloud_machine_fixture`: a capture's Cloud machine header, with no session or sign-in.
         if debugFixtures.holdsCloudWorkspace { context.insert(.cloudWorkspace) }
@@ -96,18 +98,13 @@ extension AppServices {
         let cloud = cloud, machines = machines
         return Task { [weak self] in
             var account: (user: String, team: String)?
-            var routerUser: String??
             var leaseAccount = GitHubAppLease.Account()
             for await state in ObservationStream({ (cloud.isSignedIn, machines.cloud.count, cloud.auth.user?.id, cloud.auth.teamID, cloud.auth.managedTeamID != nil) }) {
                 guard let self else { return }
                 self.cloudContextDidChange()
+                if state.0, state.2 != nil { cloud.lastSeen.markReadyAtLaunch(for: cloud.account) } // the probe's launch mark (CloudLastSeenMachines.readyMark)
                 self.agentTabs.syncCloudAccountActions(services: self)
-                // The local model relay follows the signed-in user (ModelRouterLease).
                 let user = state.0 ? state.2 : nil
-                if routerUser != .some(user) {
-                    routerUser = .some(user)
-                    self.modelRouter?.accountChanged(user)
-                }
                 // The sign-in acpmux mints GitHub App tokens with (GitHubAppLease) follows the user
                 // and the active team (its cmux id), whose GitHub connection Cloud mints from.
                 let team = GitHubAppLease.backendTeam(stackProjectID: cloud.auth.configuration.stackProjectID,
@@ -129,9 +126,10 @@ extension AppServices {
 }
 
 extension AppServices {
-    /// What hostd's `surface` service streams: phone tabs `s<surface>` as streamed simulators (``SimulatorSurfaceSources``,
-    /// when SimulatorKit loads), the owner's Cloud desktops `c~<machine>~<team>` (``CloudDesktopSurfaceSources``), and
-    /// this Mac's displays `d~<display>` while Share This Mac is on (``MacDisplaySurfaceSources``), these two view only.
+    /// What hostd's `surface` service streams: phone tabs `s<surface>` as streamed simulators
+    /// (``SimulatorSurfaceSources``, when SimulatorKit loads) and the owner's Cloud desktops
+    /// `c~<machine>~<team>`, view only (``CloudDesktopSurfaceSources``), on any Mac.
+    /// (The 2026-11-22 host: no Mac displays for the phone.)
     func phoneSurfaceHosts() -> any MobileHostSurfaceHosting {
         let phoneTabs = SimulatorSurfaceSources.available(phones) ? SimulatorSurfaceSources(phones: phones) { [weak self] raw in
             guard let self, let tab = self.daemon.store.tab(surface: SurfaceID(rawValue: raw)),
@@ -140,9 +138,10 @@ extension AppServices {
             return .some((route ?? tab.pageRoute).flatMap { PhoneDeviceID($0) })
         } : nil
         // No Cloud desktop for the phone until it has a carrier route of its own (phoneCloudLinks says so).
-        let sources = PhoneSurfaceSources(phoneTabs: phoneTabs, macDisplays: MacDisplayCapture.surfaceSources { [weak self] in self?.macScreenPages.hubHost.isSharing ?? false })
-        return MobileHostSurfaceClosures(start: { try await sources.start(tab: $0, onExit: $1) }, stop: { await sources.stop(tab: $0) },
-                                         stopAll: { await sources.stopAll() }, streamsSimulators: phoneTabs != nil, streamsMacDisplays: true)
+        return MobileHostSurfaceClosures(start: { tab, onExit in
+            guard let phoneTabs else { throw SimulatorSurfaceSources.Failure.notPhoneTab }
+            return try await phoneTabs.start(tab: tab, onExit: onExit)
+        }, stop: { tab in await phoneTabs?.stop(tab: tab) }, stopAll: { await phoneTabs?.stopAll() }, streamsSimulators: phoneTabs != nil)
     }
 
     /// Forward the account's app-link Cloud machines to Rust hostd (asleep ones with no socket),
@@ -222,19 +221,91 @@ extension AppServices {
         return RemoteDesktopWatchFeed(name: name, transport: transport, agentActs: agentActs)
     }
 
-    /// Draws the branded agent cursor over a Chief's screen: a Linux screen capture does not include it.
+    /// Draws the shared agent cursor over a Chief's screen (a Linux screen capture does not include
+    /// it): it glides from point to point as Computer Use's cursor does.
     @MainActor
     func chiefComputerPointerPainter(chief: @escaping () -> String) -> (CALayer) -> (CGPoint?) -> Void {
         { layer in
-            let session = "chief-computer"
-            let host = AgentCursorLayerHost(hostLayer: layer, color: AgentCursorStack.sessionColor, label: { _ in chief() })
-            return { point in
-                guard let point else { return host.apply(.remove(session: session)) }
-                host.apply(.confine(session: session, bounds: layer.bounds))
-                host.apply(.place(session: session, point: point))
-            }
+            let track = AgentCursorPointerTrack(host: AgentCursorLayerHost(hostLayer: layer, label: { _ in chief() }),
+                                                session: "chief-computer")
+            return { track.show($0, in: layer.bounds) }
         }
     }
 }
 
 extension RemoteDesktopWatchFeed: HomeChiefComputerLiveFeed {}
+
+extension AppServices {
+    typealias ModelSignInOpened = @MainActor (String, @escaping @MainActor () -> Void) -> Void
+
+    func settingsClaudeLogin(beside anchor: @escaping @MainActor () -> NSView?,
+                             onOpened: @escaping ModelSignInOpened) -> SettingsCloudClaudeLogin {
+        let host = SettingsCloudClaudeLoginHost(
+            account: { [weak self] in
+                guard let cloud = self?.cloud, cloud.auth.isSignedIn, !cloud.isSigningOut else { return nil }
+                return cloud.account
+            },
+            caller: { [weak self] in self?.cloud.auth.platformUserID },
+            personal: { [weak self] in self?.accounts.agentKeys.isPersonal == true },
+            hasLoadedMachines: { [weak self] in self?.cloud.hasLoadedCurrentMachines == true },
+            machineIDs: { [weak self] in self?.cloud.listedMachineIDs ?? [] },
+            machine: { [weak self] id in
+                guard let self, let session = machines.session(id) else { return nil }
+                return settingsClaudeLink(session, beside: anchor, onOpened: onOpened)
+            },
+            refreshMachines: { [weak self] in await self?.cloud.refresh() ?? false },
+            createMachine: { [weak self] environment, name, check in
+                guard let self else { throw CancellationError() }
+                return try await createSettingsClaudeMachine(beside: anchor, environment: environment, name: name, checking: check, onOpened: onOpened)
+            })
+        return SettingsCloudClaudeLogin(host: host)
+    }
+
+    private func settingsClaudeLink(_ session: CloudMachineSession, beside anchor: @escaping @MainActor () -> NSView?,
+                                    onOpened: @escaping ModelSignInOpened) -> SettingsCloudClaudeMachineLink {
+        let daemon = session.daemon
+        let capability = DaemonCapability.agentSessionLoginSettings.rawValue
+        let supportsLogin: @MainActor @Sendable () -> Bool = { daemon.liveIdentity?.supports(capability) == true }
+        return SettingsCloudClaudeMachineLink(
+            candidate: .init(record: session.machine, status: session.effectiveStatus,
+                             linked: daemon.isLive, supportsLogin: supportsLogin()),
+            ownerLink: CloudMachineLinks(appLink: session.appLink).ownerLink,
+            endpoint: AgentTabRemoteHost.endpoint(on: daemon), linkHeld: { session.linkHeld() }, supportsLogin: supportsLogin,
+            connect: { [weak self] check in
+                guard let self else { throw CancellationError() }
+                try await CloudStartSession(services: self).connected(session, byPerson: true, checking: check,
+                                                                         failure: SettingsCloudClaudeLogin.startFailure)
+            },
+            openCallback: { [weak self] url, owner, scope in
+                await self?.chatSignIn.openSettings(url, daemon: daemon, from: anchor().flatMap { self?.linkOpener.source(containing: $0) },
+                                                    callbackPort: AgentPaneSignInPage.callbackPort(url), owner: owner, checking: scope, onOpened: onOpened) == true
+            }
+        )
+    }
+
+    private func createSettingsClaudeMachine(beside anchor: @escaping @MainActor () -> NSView?, environment: String?, name: String?,
+                                            checking check: @MainActor () throws -> Void,
+                                            onOpened: @escaping ModelSignInOpened) async throws -> SettingsCloudClaudeMachineLink? {
+        do {
+            var request = CloudMachineRequest()
+            request.environment = environment
+            let session = try await cloud.createMachine(name: name, startedByPerson: true, ownCreate: true, request: request, proceed: check)
+            return settingsClaudeLink(session, beside: anchor, onOpened: onOpened)
+        } catch CloudMachineCreateFlow.Failure.declined, CloudMachineCreateFlow.Failure.upgradeRequired(_), is CloudMachineCap.RunHere {
+            return nil
+        } catch let error where CloudMachineCap.refusal(error) != nil {
+            return nil
+        } catch {
+            guard let refusal = CloudMachineCreation.proRefusal(error),
+                  let window = anchor()?.window ?? windows.active?.window else { throw error }
+            try check()
+            let spec = CloudPresenter.planOfferSpec(refusal.message, plan: refusal.plan)
+            let answer = await CmuxDialogCenter.shared.present(spec, in: .window(window))
+            try check()
+            if answer.button == "confirm" {
+                _ = await paidPlanUpgrade().start(plan: refusal.plan, source: .cloudRefusal, fallback: refusal.upgradeURL)
+            }
+            return nil
+        }
+    }
+}

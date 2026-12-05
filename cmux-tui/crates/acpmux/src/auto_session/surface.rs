@@ -103,6 +103,12 @@ async fn set(hub: &Arc<Hub>, session: &Arc<Session>, params: &Value) -> Result<V
         // With no loop no chat has Auto on: off is how it is, on is not to be had.
         return if auto { Err(not_running()) } else { Ok(row_of(hub, session)) };
     };
+    // labs.autoCloud gate (AutoCloud not ready for launch): Auto on without keeping the chat in
+    // the Cloud is AutoCloud; Cloud (`keepInCloud: true`) stays.
+    let auto_cloud = auto && keep != Some(true) && !holder.on_machine();
+    if auto_cloud && !crate::placement::labs_auto_cloud_on() {
+        return Err(RpcError::invalid_params(crate::placement::LABS_AUTO_CLOUD_OFF));
+    }
     let row = holder.set_auto(&session.id, auto, keep).await?;
     Ok(json!({ "autoSession": row }))
 }
@@ -120,6 +126,10 @@ async fn set_mode(hub: &Arc<Hub>, session: &Arc<Session>, mode: Mode) -> Result<
         // With no loop no chat has Auto on: local is how it is, the others are not to be had.
         return if mode == Mode::Local { Ok(row_of(hub, session)) } else { Err(not_running()) };
     };
+    // labs.autoCloud gate (AutoCloud not ready for launch).
+    if mode == Mode::Auto && !holder.on_machine() && !crate::placement::labs_auto_cloud_on() {
+        return Err(RpcError::invalid_params(crate::placement::LABS_AUTO_CLOUD_OFF));
+    }
     let id = session.id.as_str();
     let row = match mode {
         Mode::Auto => holder.set_auto(id, true, Some(false)).await?,
@@ -142,12 +152,16 @@ async fn to_cloud(
     if hub.auto_record(session).is_some_and(|record| record.auto) {
         return holder.move_to(id, MoveTo::Cloud).await;
     }
-    holder.set_auto(id, true, Some(true)).await?;
+    // A registration not sent (no sign-in yet) answers why; the chat is then switched off again
+    // below, as for any move that did not happen.
+    let registered = holder.set_auto(id, true, Some(true)).await;
     // With no answer from the store the chat has Auto on and is not in the Cloud yet (the
     // record names no epoch). The store would refuse to move a chat it does not know, in words
     // that fit a chat the person never set to Cloud.
     let record = hub.auto_record(session).filter(|record| record.auto);
-    let moved = if record.is_some_and(|record| record.epoch == 0) {
+    let moved = if let Err(error) = registered {
+        Err(error)
+    } else if record.is_some_and(|record| record.epoch == 0) {
         Err(HolderHandle::cloud_did_not_answer())
     } else {
         holder.move_to(id, MoveTo::Cloud).await

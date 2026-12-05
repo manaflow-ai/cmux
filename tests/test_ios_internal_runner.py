@@ -15,6 +15,7 @@ import gzip
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,14 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import ios_internal_runner as picker  # noqa: E402
 import workflow_jobs  # noqa: E402
+
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 LABEL = "glaeda-runner-mini-ios-internal"
 WORKFLOW = ROOT / ".github" / "workflows" / "ios-internal-nightly.yml"
@@ -118,10 +127,10 @@ class Pick(unittest.TestCase):
             with contextlib.redirect_stdout(printed):
                 self.assertEqual(picker.main(env, read_runners=broken), 0)
             self.assertNotIn("token-like", printed.getvalue())
-            self.assertEqual(Path(out).read_text(), "dedicated=\nattempt=2\nfallback=[\"cmux-mac\",\"xcode-27.0\"]\n")
+            self.assertEqual(Path(out).read_text(), "dedicated=\nattempt=2\nfallback=[\"cmux-mac\",\"xcode-27.2\"]\n")
             Path(out).write_text("")
             self.assertEqual(picker.main(env, read_runners=lambda token, repo: [runner()]), 0)
-            self.assertEqual(Path(out).read_text(), f"dedicated={LABEL}\nattempt=2\nfallback=[\"cmux-mac\",\"xcode-27.0\"]\n")
+            self.assertEqual(Path(out).read_text(), f"dedicated={LABEL}\nattempt=2\nfallback=[\"cmux-mac\",\"xcode-27.2\"]\n")
 
 
 class SharedFirstLook(unittest.TestCase):
@@ -156,7 +165,7 @@ class SharedFirstLook(unittest.TestCase):
 
     def test_document_preserves_repository_only_scope_and_invalid_state_falls_back(self):
         output, _, pages = self.run_main(self.document(repository=False))
-        self.assertIn("archive runner: cmux-mac + xcode-27.0", output)
+        self.assertIn("archive runner: cmux-mac + xcode-27.2", output)
         pages.assert_not_called()
         for raw in ("", "invalid-base64"):
             with self.subTest(raw=raw):
@@ -183,20 +192,27 @@ class NoCarrierReroutes(unittest.TestCase):
         env = dict(GITHUB_REPOSITORY="manaflow-ai/cmux", CI_RUNNER_STATE=raw, FALLBACK_MAC=fallback)
         return picker.fleet_fallback(env)
 
-    def mac(self, status: str = "online", *labels: str) -> dict:
-        return {"status": status, "busy": True, "labels": [{"name": label} for label in labels]}
+    def mac(self, status: str = "online", *labels: str, busy: bool = True) -> dict:
+        return {"status": status, "busy": busy, "labels": [{"name": label} for label in labels]}
 
     def test_a_declared_xcode_label_no_online_runner_carries_takes_the_fallback(self) -> None:
         only_26 = census([self.mac("online", "glaeda-side-std-xcode-26.6", "xcode-26.6")])
         self.assertEqual(self.fallback(only_26)[0], self.FALLBACK)
-        offline_27 = census([self.mac("offline", "glaeda-side-std-xcode-27.0", "xcode-27.0")])
+        offline_27 = census([self.mac("offline", "glaeda-side-std-xcode-27.2", "xcode-27.2")])
         self.assertEqual(self.fallback(offline_27)[0], self.FALLBACK)
         self.assertIn("no online runner carries", self.fallback(offline_27)[1])
 
-    def test_a_live_carrier_keeps_the_fleet_label(self) -> None:
-        # Busy still counts: the job waits for a Mac that has Xcode 27, not for none.
-        live = census([self.mac("online", "cmux-mac", "xcode-27.0")])
-        self.assertEqual(self.fallback(live)[0], "")
+    def test_an_idle_carrier_keeps_the_fleet_label(self) -> None:
+        idle = census([self.mac("online", "cmux-mac", "xcode-27.2"),
+                       self.mac("online", "cmux-mac", "xcode-27.2", busy=False)])
+        self.assertEqual(self.fallback(idle)[0], "")
+
+    def test_a_fleet_with_every_carrier_busy_takes_the_fallback(self) -> None:
+        """Run 45936877784's archive queued 52+ min on a busy cmux-mac + xcode-27.0 (11-27, 82 runs queued); Leo
+        2026-11-27 wants merge to TestFlight in about 30 min."""
+        busy = census([self.mac("online", "cmux-mac", "xcode-27.2"), self.mac("online", "cmux-mac", "xcode-27.2")])
+        self.assertEqual(self.fallback(busy)[0], self.FALLBACK)
+        self.assertIn("is busy", self.fallback(busy)[1])
 
     def test_no_reading_or_no_fallback_keeps_the_fleet_label(self) -> None:
         self.assertEqual(self.fallback("")[0], "")
@@ -213,7 +229,7 @@ class NoCarrierReroutes(unittest.TestCase):
             self.assertEqual(Path(out).read_text(), f"dedicated=\nattempt=1\nfallback=[\"{self.FALLBACK}\"]\n")
 
     def test_the_checked_set_is_the_workflows_fleet_fallback(self) -> None:
-        self.assertIn("fromJSON(needs.pick-archive-runner.outputs.fallback)",
+        self.assertIn("fromJSON(needs.pick-archive-runner.outputs.fallback != '' && needs.pick-archive-runner.outputs.fallback",
                       WORKFLOW.read_text(encoding="utf-8"))
 
 
@@ -230,10 +246,10 @@ class Workflow(unittest.TestCase):
                       "needs.pick-archive-runner.outputs.dedicated != '' && "
                       "needs.pick-archive-runner.outputs.dedicated || ", runs_on)
         # The fallback must land on an Xcode 27 Mac: plain cmux-mac took 26.6-only Macs.
-        # ... unless no online runner carries xcode-27.0: then the picker's fallback (a Blacksmith Mac).
+        # ... unless no online runner carries xcode-27.2: then the picker's fallback (a Blacksmith Mac).
         self.assertTrue(runs_on.rstrip("} ").endswith(
-            "|| vars.CI_OVERFLOW_MAC || needs.pick-archive-runner.outputs.fallback != '' && "
-            "needs.pick-archive-runner.outputs.fallback || fromJSON('[\"cmux-mac\",\"xcode-27.0\"]')"), runs_on)
+            "|| vars.CI_OVERFLOW_MAC || fromJSON(needs.pick-archive-runner.outputs.fallback != '' && "
+            "needs.pick-archive-runner.outputs.fallback || '[\"cmux-mac\",\"xcode-27.2\"]')"), runs_on)
         self.assertEqual(jobs["pick-archive-runner"]["outputs"]["fallback"], "${{ steps.pick.outputs.fallback }}")
         self.assertEqual(archive["needs"], "pick-archive-runner")
         self.assertIn("!cancelled()", archive["if"])
@@ -249,8 +265,9 @@ class ArchiveSource(unittest.TestCase):
         patterns = archive["env"]["ARCHIVE_PATHS"]
         self.assertIn('git sparse-checkout set --no-cone --stdin <<< "$ARCHIVE_PATHS"', cold)
         self.assertIn("--filter=blob:none", cold)
-        self.assertIn("http.lowSpeedLimit=1024", cold)
-        self.assertIn("http.lowSpeedTime=45", cold)
+        # #61052 (Leo): every checkout fetch aborts at 1 B/s for 60 s, bounded and retried.
+        self.assertIn("http.lowSpeedLimit=1 ", cold)
+        self.assertIn("http.lowSpeedTime=60", cold)
         self.assertIn("for wait in 0 10 30 60 120", cold)
         self.assertIn("git checkout -q --force --detach \"$SHA\"", cold)
         with tempfile.TemporaryDirectory() as tmp:
@@ -264,9 +281,12 @@ class ArchiveSource(unittest.TestCase):
             input_file = "cmux-next-ios/App/Info.plist"
             catalog = "cmux-next-ios/verify/nested/example.xcstrings"
             media = "cmux-next-ios/verify/nested/recording.mp4"
-            build_dirs = ("Packages", "vendor/stack-auth-swift-sdk-prerelease", "AppIcon.icon", "cmux-tui",
-                          "schemas", "backend/catalog", "backend/packages", "plans/cmux-next", "skills", "mux", "samples")
-            build_inputs = [f"{directory}/input" for directory in build_dirs]
+            # The source step's own list (testflight-build.sh `paths=(...)`), read here rather than copied: #67207 added
+            # two files to it that a hand-kept copy lacked, and the step's `ls-files --error-unmatch` failed on them.
+            listed = re.search(r"^paths=\((.*?)\)", (ROOT / "cmux-next-ios/scripts/testflight-build.sh").read_text(),
+                               re.M | re.S)
+            build_inputs = [name if (ROOT / name).is_file() else f"{name}/input"
+                            for name in listed.group(1).split() if name != "cmux-next-ios"]
             for name in [input_file, catalog, media, "web/unrelated.bin", ".gitmodules", *build_inputs]:
                 path = seed / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -275,7 +295,7 @@ class ArchiveSource(unittest.TestCase):
             git(seed, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture")
             sha = git(seed, "rev-parse", "HEAD")
             mirror = root / "cmux.git"
-            git(root, "clone", "-q", "--bare", "seed", str(mirror))
+            git_fixture_env.clone_repo("seed", mirror, "--bare", cwd=root)
             marker = mirror / "glaeda-verified"
             output = root / "output"
             env = dict(os.environ, ARCHIVE_PATHS=patterns, SHA=sha, RUNNER_TEMP=tmp,
@@ -289,8 +309,15 @@ class ArchiveSource(unittest.TestCase):
             (mirror / "glaeda-repair-pending").touch()
             self.assertEqual(warm(), "")
             (mirror / "glaeda-repair-pending").unlink()
+            # #69216: a commit the mirror lacks takes its commit and trees from GitHub. When that fetch fails the
+            # step fails (it is continue-on-error) with no directory, so "Checkout the commit" takes over.
             env["SHA"] = "1" * 40
-            self.assertEqual(warm(), "")
+            env["GH_TOKEN"] = "unused"
+            output.write_text("")
+            miss = subprocess.run(["bash", "-c", kept], cwd=root, env=env, capture_output=True, text=True)
+            self.assertNotEqual(miss.returncode, 0, miss.stdout)
+            self.assertIn(f"could not fetch {env['SHA']} from GitHub", miss.stdout)
+            self.assertEqual(output.read_text().strip(), "")
             env["SHA"] = sha
             for mode in ("full", "sparse", "mirror"):
                 start = time.monotonic()

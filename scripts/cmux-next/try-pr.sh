@@ -20,8 +20,7 @@
 #   try-pr.sh PR --stop             quit and remove the PR's side instance and its dev server
 #
 # By default the PR opens in a side instance, "cmux PR #N" (side-instance.sh pr-N): a copy of APP
-# (default /Applications/cmux NEXT.app; a nightly, or a DEV build for rebuilds only: a DEV copy
-# cannot load a web overlay) with its own data, socket,
+# (default /Applications/cmux NEXT.app; a nightly or a DEV build) with its own data, socket,
 # daemon, settings and web overlay, so your app and its sessions are not touched. Like every cmux
 # build on the Mac, it shares two folders: agent-home (the folder a chat with no folder runs in)
 # and Chat Uploads. A rebuild opens the PR's own build
@@ -118,18 +117,18 @@ if [[ -n "$stop" ]]; then
 fi
 
 base_ref="${CMUX_TRY_PR_BASE:-feat-cmux-next}"
-git -C "$ROOT" fetch -q origin "refs/pull/$pr/head" "refs/heads/$base_ref"
+git -C "$ROOT" fetch --no-recurse-submodules -q origin "refs/pull/$pr/head" "refs/heads/$base_ref"
 head="$(git -C "$ROOT" rev-parse "FETCH_HEAD")"
 base="$(git -C "$ROOT" merge-base "$head" "origin/$base_ref")"
 
 result="$(python3 "$ROOT/scripts/cmux-next/live_apply.py" --repo "$ROOT" --json "$base" "$head")"
-verdict="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"])' <<<"$result")"
+verdict="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"])' < <(printf '%s\n' "$result"))"
 echo "#$pr at $head: $verdict"
 python3 -c '
 import json, sys
 for reason, paths in sorted(json.load(sys.stdin)["reasons"].items()):
     print("  " + reason + ": " + ", ".join(paths[:5]) + (" …" if len(paths) > 5 else ""))
-' <<<"$result"
+' < <(printf '%s\n' "$result")
 
 # The verdict above sorts the PR against its own base. A web-live verdict must also hold for the app
 # it patches: the PR's web UI can lean on Swift that came into the base after APP was built, and
@@ -157,7 +156,7 @@ if [[ ( "$verdict" == web-live || "$verdict" == strings ) && -f "$from/Contents/
     :
   elif git -C "$ROOT" merge-base --is-ancestor "$app_commit" "$base"; then
     against="$(python3 "$ROOT/scripts/cmux-next/live_apply.py" --repo "$ROOT" --json "$app_commit" "$head")"
-    again="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"])' <<<"$against")"
+    again="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["verdict"])' < <(printf '%s\n' "$against"))"
     if [[ "$again" != web-live && "$again" != strings && "$again" != no-app ]]; then
       echo "$verdict against its base, but $from was built at ${app_commit:0:12}, before it: from there the change is $again, so the PR's Swift side is not in that build. No live apply: the dev build instead"
       python3 -c '
@@ -165,7 +164,7 @@ import json, sys
 for kind, paths in sorted(json.load(sys.stdin)["files"].items()):
     if kind not in ("web-live", "strings", "no-app"):
         print("  " + kind + ": " + ", ".join(paths[:5]) + (" …" if len(paths) > 5 else ""))
-' <<<"$against"
+' < <(printf '%s\n' "$against")
       verdict=rebuild
     fi
   else
@@ -242,9 +241,9 @@ live_swift() {
   fi
   # Every CmuxNext module is patchable in a live code build (scripts/live-code/lib/xcodebuild-args.sh);
   # patch.py compiles each file with its own module's command.
-  bad="$(awk -F'\t' '$1 != "M" || $2 !~ /^Packages\/macOS\/CmuxNext\/Sources\/CmuxNext[A-Za-z0-9_]*\/.*\.swift$/ { print $NF }' <<<"$changed")"
+  bad="$(awk -F'\t' '$1 != "M" || $2 !~ /^Packages\/macOS\/CmuxNext\/Sources\/CmuxNext[A-Za-z0-9_]*\/.*\.swift$/ { print $NF }' < <(printf '%s\n' "$changed"))"
   if [[ -n "$bad" ]]; then
-    drop; echo "live code takes only edits to the CmuxNext modules' existing Swift files; not: $(tr '\n' ' ' <<<"$bad")"; return 1
+    drop; echo "live code takes only edits to the CmuxNext modules' existing Swift files; not: $(tr '\n' ' ' < <(printf '%s\n' "$bad"))"; return 1
   fi
   # Sorted again against the build's own commit (the PR's base may be newer or older).
   if ! tree_id="$(git -C "$src" write-tree)" ||
@@ -254,7 +253,7 @@ live_swift() {
   fi
   if [[ "$again" != swift-live ]]; then drop; echo "live code: on the build's commit the change is $again"; return 1; fi
   local files=() file
-  while IFS=$'\t' read -r _ file; do files+=("$file"); done <<<"$changed"
+  while IFS=$'\t' read -r _ file; do files+=("$file"); done < <(printf '%s\n' "$changed")
   if [[ -n "$here" ]]; then
     live_dir="${CMUX_LIVE_CODE_DIR:-$HOME/Library/Caches/cmux-next/live-code}"
   else
@@ -272,7 +271,7 @@ live_swift() {
   fi
   drop
   echo "$patch"
-  patch="$(sed -n 's/.*\/\(patch-[0-9]*-[0-9]*\.dylib\) .*/\1/p' <<<"$patch")"
+  patch="$(sed -n 's/.*\/\(patch-[0-9]*-[0-9]*\.dylib\) .*/\1/p' < <(printf '%s\n' "$patch"))"
   # CMUX_TRY_PR_LIVE_WAIT: seconds to wait for the app's answer (tests shorten it).
   local wait="${CMUX_TRY_PR_LIVE_WAIT:-30}"
   if line="$(await_line "$log" "$offset" "(applied ${patch}|${patch} refused)" "$wait")"; then
@@ -289,10 +288,6 @@ live_swift() {
 web_live() {
   if [[ -z "$here" ]]; then
     [[ -n "$dry" || -d "$from" ]] || { echo "no app at $from to copy (--from APP names another)" >&2; exit 1; }
-    # A DEV copy has its own bundle id, and the app reads web-dev.json only under DEV's own.
-    if [[ "$("$buddy" -c 'Print :CFBundleIdentifier' "$from/Contents/Info.plist" 2>/dev/null || true)" == com.cmuxterm.app.debug.next ]]; then
-      echo "a copy of cmux NEXT DEV cannot load the PR's web UI (it reads web-dev.json only under DEV's own bundle id): --from a nightly, or --here to patch your DEV" >&2; exit 1
-    fi
     open_side "$from"
     side_env
     # The side instance keeps the port it was given; a new one takes the first free port from
@@ -354,22 +349,19 @@ if out and web:
     web = False
 lines = lambda d: [k + ": " + ", ".join(v[:5]) + (" …" if len(v) > 5 else "") for k, v in sorted(d.items())]
 print(json.dumps({"why": lines(left), "left_out": lines(out), "web": web}))
-' <<<"$planned")"
-  why="$(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["why"]))' <<<"$sorted")"
-  if [[ -n "$why" ]]; then echo "daemon swap refused for $from:"; sed 's/^/  /' <<<"$why"; return 1; fi
+' < <(printf '%s\n' "$planned"))"
+  why="$(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["why"]))' < <(printf '%s\n' "$sorted"))"
+  if [[ -n "$why" ]]; then echo "daemon swap refused for $from:"; sed 's/^/  /' < <(printf '%s\n' "$why"); return 1; fi
   local left_out
-  left_out="$(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["left_out"]))' <<<"$sorted")"
-  if [[ -z "$binary" && "$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("published", False))' <<<"$planned")" != True ]]; then
+  left_out="$(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["left_out"]))' < <(printf '%s\n' "$sorted"))"
+  if [[ -z "$binary" && "$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("published", False))' < <(printf '%s\n' "$planned"))" != True ]]; then
     echo "the PR head's daemon is not published yet (CI publishes a same-repo PR's cmux-tui tree after its push)"
     return 2
   fi
+  # A daemon PR that also changes web UI: patched in after the daemon (below).
   local web=""
-  if [[ "$(python3 -c 'import json,sys; print(json.load(sys.stdin)["web"])' <<<"$sorted")" == True ]]; then
+  if [[ "$(python3 -c 'import json,sys; print(json.load(sys.stdin)["web"])' < <(printf '%s\n' "$sorted"))" == True ]]; then
     web=1
-  fi
-  # A copy of a DEV build cannot load a web overlay (see web_live): refused before anything changes.
-  if [[ -n "$web" && -z "$here" && "$("$buddy" -c 'Print :CFBundleIdentifier' "$from/Contents/Info.plist" 2>/dev/null || true)" == com.cmuxterm.app.debug.next ]]; then
-    echo "daemon swap: the PR changes web UI too, and a copy of cmux NEXT DEV cannot load it (--from a nightly, or --here)"; return 1
   fi
   if [[ -n "$here" ]]; then
     target="$from"
@@ -386,7 +378,7 @@ print(json.dumps({"why": lines(left), "left_out": lines(out), "web": web}))
   if [[ -n "$left_out" ]]; then
     # The app is behind the PR's base: it runs the PR's daemon, not the whole PR.
     echo "daemon only; Swift left out (merged into the base after ${from##*/} was built, it waits for the next nightly):"
-    sed 's/^/  /' <<<"$left_out"
+    sed 's/^/  /' < <(printf '%s\n' "$left_out")
   fi
   # live_rust runs as a condition, so set -e is off in it: each step's failure is checked.
   if [[ -z "$here" ]] && ! run "$side" launch "$name" ${front:+"$front"}; then
@@ -462,7 +454,7 @@ case "$verdict" in
     build_help="$([[ -n "$dry" ]] || "$ci" build --help 2>/dev/null || true)"
     if [[ -n "$dry" || "$build_help" == *--any-tag* ]]; then build+=(--any-tag); fi
     if [[ -n "$dry" ]]; then run "$ci" "${build[@]}"; if [[ "$rust_code" == 2 ]]; then echo "would wait for it and swap its bin/cmux into $target_name"; elif [[ -n "$here" ]]; then echo "would wait for it and print where it is"; else echo "would wait for it and open it as cmux PR #$pr"; fi; exit 0; fi
-    job="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$("$ci" "${build[@]}")")"
+    job="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' < <(printf '%s\n' "$("$ci" "${build[@]}")"))"
     echo "fleet job $job"
     # Done already means a build of this tree was ready: no build waited on.
     state="$("$ci" status "$job" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", ""))' 2>/dev/null || true)"

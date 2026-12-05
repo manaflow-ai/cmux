@@ -6,6 +6,7 @@
 mod facts;
 #[cfg(unix)]
 pub(super) mod machine_catalog;
+mod port;
 mod record;
 pub(super) use facts::ClientFacts;
 pub(super) use record::ClientRecord;
@@ -65,8 +66,9 @@ use std::time::Instant;
 
 /// First-attach announcement payload: (transport, name, kind).
 pub(super) type ClientAnnouncement = (String, Option<String>, Option<String>);
-/// Size-report update payload: (changed, name, kind, previous size).
-pub(crate) type ClientSizeUpdate = (bool, Option<String>, Option<String>, Option<(u16, u16)>);
+// The size-report payload lives with the sizing state below `server`, so `Mux` names no server
+// type for it.
+pub(crate) use crate::mux::ClientSizeUpdate;
 pub(super) const RETIRED_VIEW_LEASE_CAPACITY: usize = 1024;
 
 #[derive(Clone, Copy)]
@@ -321,6 +323,8 @@ pub(crate) struct ClientRegistry {
     /// owner (owner_keepers.rs).
     pub(super) frontend_seen: AtomicBool,
     pub(super) url_opens: url_open::URLRequests,
+    /// Who typed into each terminal last (`offer-link-to-phone`, phone_link.rs).
+    pub(super) last_inputs: super::phone_link::LastInputs,
     pub(crate) clipboard_reads: clipboard_read::ClipboardReads,
     /// Connection-scoped loopback streams (`loopback-forward-v1`).
     pub(super) loopback: loopback_forward::LoopbackForwarder,
@@ -333,18 +337,11 @@ pub(crate) struct ClientRegistry {
     #[cfg(unix)]
     pub(super) agent_sessions: agent_session_attach::AgentSessions,
     pub(crate) snapshot_viewers: terminal_snapshot::SnapshotViewers,
-    pub(super) apps: crate::apps::AppsSlot,
-    /// The local Tasks owner link of the routed `tasks` namespace (tasks_link.rs).
-    pub(crate) tasks: crate::tasks_link::TasksLink,
-    /// Script sessions by connection (`script-*`, crate::scripts).
-    pub(crate) scripts: crate::scripts::ScriptsSlot,
+    /// The mux's app supervisor slot (`Mux::apps`), shared so a leaving connection's app calls end with it.
+    pub(super) apps: Arc<crate::apps::AppsSlot>,
+    /// The mux's script sessions (`Mux::scripts`), shared so a leaving connection's scripts end with it.
+    pub(super) scripts: Arc<crate::scripts::ScriptsSlot>,
     pub(super) origin_clock: crate::request_origin::OriginClock,
-    pub(crate) browser_host: crate::browser_host::BrowserHostSupervisor,
-    pub(crate) remote_host: crate::remote_host::RemoteHostSupervisor,
-    /// Agent tickets and the agent share's auto-off (remote_host/agent_share.rs).
-    pub(crate) remote_agents: Arc<crate::remote_host::agent_share::AgentShare>,
-    /// The Linux and Windows Computer Use worker (computer_use_host.rs).
-    pub(crate) computer_use: crate::computer_use_host::ComputerUseHost,
     pub(super) app_trust: app_trust::AppTrust,
     /// The binary's page listener opener (`ws-listen-v1`).
     pub(super) page_listener: Mutex<Option<super::PageListenerOpener>>,
@@ -360,7 +357,8 @@ pub(crate) struct ClientRegistry {
     pub(super) state: crate::published::Published<ClientRegistryState, ClientFacts>,
     /// R-DAEMON-STATE stage S1 (`CMUX_TUI_RDS_INPUT`): the line and key paths read [`ClientFacts`] and the
     /// session's published routes instead of taking the registry and session locks.
-    pub(crate) input_lane: crate::rds_switch::InputLaneSwitch,
+    /// The mux's switch (`Mux::input_lane`), shared.
+    pub(super) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
     /// Who created each live incognito workspace (incognito_orphans.rs).
     pub(super) incognito_creators: super::incognito_orphans::IncognitoCreators,
 }
@@ -402,7 +400,12 @@ fn validate_resource_client_label(
 
 impl ClientRegistry {
     /// `input_lane` is the mux's stage S1 switch (R-DAEMON-STATE): on, the registry publishes [`ClientFacts`].
-    pub(crate) fn new(input_lane: crate::rds_switch::InputLaneSwitch) -> Self {
+    /// `apps` and `scripts` are the mux's slots: a connection that leaves ends its calls and scripts in them.
+    pub(crate) fn new(
+        input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
+        apps: Arc<crate::apps::AppsSlot>,
+        scripts: Arc<crate::scripts::ScriptsSlot>,
+    ) -> Self {
         let publishing = input_lane.on();
         Self {
             detach_waker: Mutex::new(None),
@@ -410,6 +413,7 @@ impl ClientRegistry {
             frontend_seen: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
             url_opens: url_open::URLRequests::default(),
+            last_inputs: Default::default(),
             clipboard_reads: Default::default(),
             loopback: loopback_forward::LoopbackForwarder::default(),
             #[cfg(unix)]
@@ -418,14 +422,9 @@ impl ClientRegistry {
             #[cfg(unix)]
             agent_sessions: agent_session_attach::AgentSessions::new(publishing),
             snapshot_viewers: Default::default(),
-            apps: crate::apps::AppsSlot::default(),
-            tasks: crate::tasks_link::TasksLink::default(),
-            scripts: crate::scripts::ScriptsSlot::default(),
+            apps,
+            scripts,
             origin_clock: Default::default(),
-            browser_host: Default::default(),
-            remote_host: Default::default(),
-            remote_agents: Default::default(),
-            computer_use: Default::default(),
             app_trust: app_trust::AppTrust::default(),
             page_listener: Mutex::new(None),
             resource_stream_admission: ResourceWorkerAdmission::counting(),
@@ -443,11 +442,6 @@ impl ClientRegistry {
             input_lane,
             incognito_creators: Default::default(),
         }
-    }
-
-    /// The daemon's app supervisor slot (`app-screens-v1` checks installs).
-    pub(crate) fn apps(&self) -> &crate::apps::AppsSlot {
-        &self.apps
     }
 
     pub(super) fn register(&self, transport: ClientTransport, writer: MessageWriter) -> u64 {
@@ -475,6 +469,7 @@ impl ClientRegistry {
             ClientRecord {
                 transport,
                 native_vm_kind: None,
+                owner_phone: None,
                 connected_at: Instant::now(),
                 name: None,
                 kind: None,
@@ -719,9 +714,9 @@ impl ClientRegistry {
             record.kind = Some(clamp_client_label(kind));
         }
         if let Some(capabilities) = capabilities {
-            // Binary frames only where every byte reaches the client as written: a local Unix
-            // socket. A WebSocket writes text messages and the remote entry's bridges cut lines.
-            let byte_clean = matches!(record.transport, ClientTransport::Unix);
+            let byte_clean = matches!(record.transport, ClientTransport::Unix)
+                && record.native_vm_kind.is_none()
+                && record.owner_phone.is_none();
             record.capabilities.extend(capabilities.into_iter().filter(|capability| {
                 (byte_clean && capability == super::ATTACH_FRAMES_CAPABILITY)
                     || capability == GUARDED_BROWSER_POINTER_CAPABILITY
@@ -778,6 +773,8 @@ impl ClientRegistry {
                     // `restart` on the daemon-shutdown notice (disconnect.rs).
                     || capability == super::DAEMON_SHUTDOWN_RESTART_CAPABILITY
                     || capability == "cloud-mobile-chat-v1"
+                    // A phone opens a link a program asks for (server/phone_link.rs).
+                    || capability == super::phone_link::CAPABILITY
             }));
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
         }
@@ -1185,6 +1182,10 @@ impl ClientRegistry {
                 .clients
                 .iter()
                 .map(|(client, record)| {
+                    // What it declared in `set-client-info` and the daemon kept, sorted:
+                    // e.g. whether a phone opted into `agent-cli-hybrid-v1`/`-v2`.
+                    let mut capabilities = record.capabilities.iter().collect::<Vec<_>>();
+                    capabilities.sort();
                     json!({
                         "client": client,
                         "transport": record.transport.as_str(),
@@ -1212,6 +1213,7 @@ impl ClientRegistry {
                             })
                         }).collect::<Vec<_>>(),
                         "self": *client == requesting_client,
+                        "capabilities": capabilities,
                     })
                 })
                 .collect::<Vec<_>>()
@@ -1227,6 +1229,9 @@ fn agent_session_presence(capability: &str) -> bool {
     {
         capability == agent_session_attach::AGENT_SESSION_PRESENCE_CAPABILITY
             || capability == agent_session_attach::AGENT_SESSION_SHARE_EVENTS_CAPABILITY
+            // The app hears a Cloud chat's host calls (agent_session_host_call.rs). Unlisted, its
+            // opt-in was dropped here and every call answered `host_call.no_app` (cmux#66086).
+            || capability == agent_session_attach::AGENT_SESSION_HOST_CALL_CAPABILITY
     }
     #[cfg(not(unix))]
     {

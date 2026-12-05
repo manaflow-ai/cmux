@@ -73,7 +73,9 @@ describe("cmux Cloud plans", () => {
     ]) {
       expect(page).toContain(`${name} ${price} /mo ${hours} hours of your machine a month 4 vCPUs, 16 GB memory`);
     }
-    expect(page).toContain("Then $0.08 an hour");
+    // Only Max sells hours past its pool; Plus and Pro pause or upgrade.
+    expect(page.match(/Then \$0\.08 an hour/g)).toHaveLength(1);
+    expect(page.match(/Then machines pause until next month unless you upgrade\./g)).toHaveLength(2);
     expect(page).toContain("Billed by the second, shown by the minute");
     expect(page).toContain("Model usage is not included.");
   });
@@ -83,6 +85,7 @@ describe("cmux Cloud plans", () => {
     expect(page).toContain("あなたのマシンを月 937.5 時間");
     expect(page).toContain("あなたのマシンを月 3,750 時間");
     expect(page).toContain("超えた分は 1 時間 $0.08");
+    expect(page).toContain("超えた分は翌月まで一時停止、またはアップグレード");
   });
 
   test("no internal words in the copy", async () => {
@@ -99,11 +102,11 @@ describe("agents kept running and hours", () => {
   test("the plan table prints each plan's count beside its hours", async () => {
     const html = await renderPage("en");
     const table = text(html.match(/<table[^>]*data-testid="cloud-plan-table"[\s\S]*?<\/table>/)?.[0] ?? "");
-    expect(table).toContain("cmux NEXT Plus $20 /mo 3 375");
-    expect(table).toContain("cmux NEXT Pro $50 /mo 5 937.5");
-    expect(table).toContain("cmux NEXT Max $200 /mo 50 3,750");
-    expect(text(html)).toContain("Every hour after is $0.08.");
-    expect(text(await renderPage("ja"))).toContain("超えた分は 1 時間 $0.08 です。");
+    expect(table).toContain("cmux NEXT Plus $20 /mo 8 375");
+    expect(table).toContain("cmux NEXT Pro $50 /mo 32 937.5");
+    expect(table).toContain("cmux NEXT Max $200 /mo 64 3,750");
+    expect(text(html)).toContain("On cmux NEXT Max every hour after is $0.08; Plus and Pro pause at their hours.");
+    expect(text(await renderPage("ja"))).toContain("cmux NEXT Max では超えた分は 1 時間 $0.08 です。");
   });
 });
 
@@ -123,7 +126,8 @@ describe("the comparison block prints only measured rows", () => {
 
   test("a row with no proof cannot print, even with copy", () => {
     locale = "en";
-    const t = translator("nextCloudPlans");
+    // The page passes getTranslations' t; the test's createTranslator is typed by namespace `never`.
+    const t = translator("nextCloudPlans") as unknown as Parameters<typeof CloudCompareBlock>[0]["t"];
     const unproven: CloudCompareRow[] = CLOUD_COMPARE_ROWS.map((row) => ({ ...row, proof: null }));
     expect(renderToString(<CloudCompareBlock t={t} rows={unproven} />)).toBe("");
     const one: CloudCompareRow[] = [

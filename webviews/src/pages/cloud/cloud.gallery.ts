@@ -199,18 +199,56 @@ const monthUsage: CloudUsage = {
   memory_gib_seconds: 1650.4 * 3600,
   stored_gib_seconds: 12.5 * 730 * 3600,
   usd: { vcpu: 18.57, memory: 23.93, stored: 1.25, total: 43.75 },
+  rates: { vcpu_hour_usd: 0.045, memory_gib_hour_usd: 0.0145, stored_gib_month_usd: 0.1 },
   payment_method: { attached: true, brand: "visa", last4: "4242" },
 };
+const { rates: _rates, ...unratedUsage } = monthUsage;
 const gapUsage: CloudUsage = {
   ...monthUsage,
   gaps: ["untracked_run"],
   payment_method: { attached: false },
 };
 
+// The plan's machine minutes as `cloud.usage.current` `plan` answers them (cmux-platform UsageCurrent.ts): Plus's
+// 90,000 minutes, a quarter released a week, $0.02 a vCPU-hour past them.
+const PLUS_MINUTES = 90_000;
+function allowanceAt(used: number, released = PLUS_MINUTES): NonNullable<CloudUsage["plan"]> {
+  const overage = Math.max(0, used - PLUS_MINUTES);
+  return {
+    plan_id: "next_plus",
+    kind: "monthly",
+    included_minutes: PLUS_MINUTES,
+    released_minutes: released,
+    next_release_at: released < PLUS_MINUTES ? Date.UTC(2026, 10, 29) : null,
+    used_minutes: used,
+    remaining_minutes: Math.max(0, PLUS_MINUTES - used),
+    percent: Math.floor((used * 100) / PLUS_MINUTES),
+    overage_minutes: overage,
+    overage_usd: Math.round((overage / 60) * 0.02 * 100) / 100,
+    overage_vcpu_hour_usd: 0.02,
+    ends_at: null,
+  };
+}
+const passAllowance: NonNullable<CloudUsage["plan"]> = {
+  plan_id: "next_intro",
+  kind: "pass",
+  included_minutes: 15_000,
+  released_minutes: 7_500,
+  next_release_at: Date.UTC(2026, 10, 29),
+  used_minutes: 4_210,
+  remaining_minutes: 10_790,
+  percent: 28,
+  overage_minutes: 0,
+  overage_usd: 0,
+  overage_vcpu_hour_usd: 0,
+  ends_at: Date.UTC(2026, 11, 13),
+};
+
 // The plan's pool (RFD 0081; cmux-platform PoolLimit.ts poolStanding): Plus's 375 hours of a 4 vCPU machine and
 // $0.02 a vCPU-hour past them, the standing for `hours` used and a `limit` in USD, computed like the platform does.
 const POOL_MINUTES = 375 * 4 * 60;
-function poolAt(hours: number, limit = 0): PoolStanding {
+function poolAt(hours: number, limit = 0, poolMinutes = POOL_MINUTES): PoolStanding {
+  const POOL_MINUTES = poolMinutes;
   const used = hours * 4 * 60;
   const past = Math.max(0, used - POOL_MINUTES);
   const overage = Math.floor((past / 60) * 0.02 * 1e6) / 1e6;
@@ -349,7 +387,7 @@ export default cloudPageEntry({
       snapshots,
     },
     "pool-under": {
-      note: "RFD 0081 spend limit (switch on): 41 of 375 hours used on Plus, limit $0, no warning.",
+      note: "RFD 0081 (switch on): 41 of 375 hours used on Plus, no warning. Plus sets no spend limit: it offers a larger plan.",
       planId: "next_plus",
       pool: poolAt(41),
       machines,
@@ -363,14 +401,14 @@ export default cloudPageEntry({
       snapshots,
     },
     "pool-overage": {
-      note: "RFD 0081: the pool is used up and machines run on the person's $10 limit: $3.20 spent, 125 hours bought.",
-      planId: "next_plus",
-      pool: poolAt(415, 10),
+      note: "RFD 0081: Max's pool is used up and machines run on the person's $10 limit: $3.20 spent, 125 hours bought.",
+      planId: "next_max",
+      pool: poolAt(3_790, 10, 3_750 * 4 * 60),
       machines,
       snapshots,
     },
     "pool-paused": {
-      note: "RFD 0081: the pool is used up at the default $0 limit: machines paused with memory kept, nothing deleted.",
+      note: "RFD 0081: Plus's pool is used up: machines paused with memory kept, nothing deleted; See plans offers a larger plan.",
       planId: "next_plus",
       pool: poolAt(375),
       machines: capPausedMachines,
@@ -558,7 +596,7 @@ export default cloudPageEntry({
       snapshots,
     },
     "usage-card": {
-      note: "This month's usage with its cost per meter (the server's dollars) and the card on file with Change.",
+      note: "This month's usage with each meter's list rate and its cost (the server's dollars), and the card on file with Change.",
       usage: monthUsage,
       machines,
       snapshots,
@@ -572,6 +610,36 @@ export default cloudPageEntry({
     "usage-live-mode": {
       note: "Live payments: no Test mode label.",
       usage: { ...monthUsage, stripe_mode: "live" },
+      machines,
+      snapshots,
+    },
+    "usage-no-rates": {
+      note: "A server that sends no rates yet: each line shows its amount and dollars only.",
+      usage: unratedUsage,
+      machines,
+      snapshots,
+    },
+    "usage-allowance": {
+      note: "Spend-limit switch on: Plus's machine minutes under This month: 24,756 of 90,000 used, 67,500 released so far.",
+      planId: "next_plus",
+      spendLimitSwitch: true,
+      usage: { ...monthUsage, plan: allowanceAt(24_756, 67_500) },
+      machines,
+      snapshots,
+    },
+    "usage-allowance-overage": {
+      note: "Past the plan: 0 left, and the minutes past it with what the graduated overage price bills ($1.20 for 60 vCPU-hours).",
+      planId: "next_plus",
+      spendLimitSwitch: true,
+      usage: { ...monthUsage, plan: allowanceAt(93_600) },
+      machines,
+      snapshots,
+    },
+    "usage-allowance-pass": {
+      note: "An intro pass: its minutes, the week's release and when the pass ends; a pass never bills past itself.",
+      planId: "next_intro",
+      spendLimitSwitch: true,
+      usage: { ...monthUsage, plan: passAllowance },
       machines,
       snapshots,
     },

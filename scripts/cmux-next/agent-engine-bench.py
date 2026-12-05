@@ -20,7 +20,9 @@ plain pixel wheel events (a smoothing tool such as Mos), read with the page's `t
 intervals and work, the wheel events wheelGlide.ts took as notches, and the page's own offset writes
 during the input. With `--activate` the app runs active and the
 report adds which window holds the keys once the chat is focused (a Chromium page is its own child
-window). Runs on a fleet mini, never a laptop:
+window). Every mode launches with in-tree pages off (CMUX_IN_TREE_PAGES=0, in_tree_mode.py): in Chromium the keys
+and scroll ticks go to the chat's page window, which exists only with them off (on by default); a mode whose app
+reports another mode is not measured. Runs on a fleet mini, never a laptop:
   agent-engine-bench.py --tag TAG --app BUNDLE [--modes own,page,chromium] [--chats 10] [--json FILE]
 """
 import argparse, glob, hashlib, json, math, os, signal, socket, statistics, subprocess, sys, tempfile, time
@@ -29,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_memory  # noqa: E402
 from bench_launch import LaunchError, launch_app, bundle_id, require_no_person_mac  # noqa: E402
 from state_wait import wait_until, wait_stable, StateWaitTimeout  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -402,6 +405,10 @@ def launch(mode, scratch):
         env["CMUX_NEXT_CEF_EXTRA_SWITCHES"] = opts.nolimit_switches  # read by DEBUG builds only (CEFSwitches)
     if not opts.activate:
         env["CMUX_NEXT_NO_ACTIVATE"] = "1"
+    # The chromium modes type and scroll through the chat's page window (debug.key / debug.mouse target page), which
+    # exists only with in-tree pages off, and they are on by default. apply() also sets this process's environment,
+    # which BenchApp passes to every later launch, so every mode keeps them off: one Chromium hosting for the comparison.
+    in_tree_mode.apply("off", env)
     log_path = os.path.join(opts.out, f"app-{TAG}-{mode}.log")
     if opts.open:
         # LaunchServices starts the app in the console user's GUI session, which a process
@@ -452,6 +459,9 @@ def run_mode(mode):
         os.remove(SOCKET)
     if not launch(mode, tempfile.mkdtemp(prefix=f"agent-engine-{mode}-")):
         return {"error": "the tagged app did not come up"}
+    in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+    if in_tree_problem:
+        return {"error": in_tree_problem}
     # sleep-ok: benchmark protocol, the fixed --settle s idle before each memory sample so runs compare
     time.sleep(opts.settle)
     result = {"baseline": memory("baseline", 0)}
@@ -466,7 +476,7 @@ def run_mode(mode):
     result["shots"] = screen_shots(mode)
     result["cadence"] = cadence()
     result["typing"] = typing()
-    print(mode, "typing", json.dumps({k: result["typing"].get(k) for k in ("keys", "to_listener", "to_work", "to_frame", "to_paint", "native_posts")}), flush=True)
+    print(mode, "typing", json.dumps({k: result["typing"].get(k) for k in ("keys", "to_listener", "to_before_input", "to_edited", "to_work", "to_frame", "to_paint", "native_posts")}), flush=True)
     print(mode, "cadence", json.dumps(result["cadence"]), flush=True)
     if opts.rate_arms:
         result["rate_arms"] = rate_arms(mode)
@@ -494,6 +504,7 @@ def run_mode(mode):
         "per_more_chat_mb": round((many - one) / max(1, opts.chats - 1), 1),
         "typing_to_frame": result["typing"].get("to_frame"), "typing_to_paint": result["typing"].get("to_paint"),
         "typing_to_listener": result["typing"].get("to_listener"), "typing_to_work": result["typing"].get("to_work"),
+        "typing_to_before_input": result["typing"].get("to_before_input"), "typing_to_edited": result["typing"].get("to_edited"),
         "session_composer_ms": result["session"].get("composer_ms"),
         "typing_keys": result["typing"].get("keys"), "focus": result["focus"],
         "frame_interval": (result.get("cadence") or {}).get("frames"),

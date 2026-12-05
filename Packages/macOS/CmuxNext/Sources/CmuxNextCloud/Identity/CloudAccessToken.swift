@@ -1,4 +1,3 @@
-import CmuxInstallAuthCore
 import CryptoKit
 public import Foundation
 
@@ -107,7 +106,7 @@ public struct CloudAccessToken: Sendable, Equatable {
 
     /// The backend team the platform's machine routes act in (join-token mint, credentials list, revoke, doctor):
     /// nil, the install's own (personal) team, where the app makes and lists its Cloud machines
-    /// (`CloudAPIClient.workerMachines`' `x-cmux-team`). Never the active Stack team: a Mac joined there sits in another
+    /// (`CloudDaemon.workerMachines`' `x-cmux-team`). Never the active Stack team: a Mac joined there sits in another
     /// team's mesh than the Cloud machines its ssh backup carrier dials, and its tunnel answers "no mesh"
     /// (cloud-carrier-ssh-failover, 2026-11-15T21:18Z: joined in the account's Stack sign-up team, while its machines
     /// and its mesh were in its personal team). A device restricted to a managed team uses only that team, only while
@@ -211,6 +210,25 @@ extension CloudAuth {
             return user?.id == stackUser ? token : nil
         } catch {
             return nil
+        }
+    }
+
+    /// `cmux auth token --machine-routes`'s mint (acpmux's Auto mode): a fresh token for
+    /// ``CloudAccessToken/machineRoutesTeam(activeStackTeam:managedStackTeam:stackProjectID:)``, the install's own team
+    /// where the app makes and lists this Mac's Cloud machines (a managed device: only its managed team). Auto's store
+    /// finds the person's Cloud machine in the token's team; with the active team it found none in an account whose
+    /// active team differs (chat-move readback, run 46827880157: `auto.no_machine`, the personal team held 18).
+    /// Throws only ``CloudAccessToken/Refusal``, naming the team it was for.
+    public func machineRoutesAccessToken(identity: MacInstallIdentity) async throws -> CloudAccessToken {
+        var team: String?
+        do {
+            team = try CloudAccessToken.machineRoutesTeam(activeStackTeam: activeTeam.id, managedStackTeam: managedTeamID,
+                                                          stackProjectID: configuration.stackProjectID)
+            return try await identity.accessToken(team: team)
+        } catch {
+            let failure = CloudAccessToken.failure(error)
+            if team == nil, let own = try? await identity.installToken() { team = MacInstallIdentity.team(ofToken: own) }
+            throw CloudAccessToken.Refusal(failure: failure, team: team)
         }
     }
 

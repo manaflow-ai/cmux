@@ -23,7 +23,8 @@ Then the upload leg (on a ref whose app has UploadProbe): a sparse file of about
 old 100 MiB cap, with marked pages at its start, middle and end, is streamed by the app's own
 `LinkUpload.upload(fileAt:)` over the paired link to the Mac's Chat Folder; it passes when the file
 lands in `<folder>/.cmux/attachments/phone-<session>/` with the same size and SHA-256 and the app's
-memory footprint grew by less than a fifth of the file (no whole-file Data).
+memory footprint grew by less than UPLOAD_FOOTPRINT_LIMIT (a fifth of the file, at least the link's
+64 MiB channel buffer plus 16 MiB: no whole-file Data).
 Once paired, the theme-file leg: the rig's cmux-next.json names a theme file (`<rig>/themes/pair-e2e.json`),
 the phone opens the Mac's terminal, and ten atomic saves alternating two terminal backgrounds are each
 timed from the save to the phone's `terminal theme of ... background #hex` log line (with the Mac's
@@ -61,13 +62,15 @@ phone from its DEBUG launch environment (CMUX_MOBILE_STACK_REFRESH_TOKEN, adopte
 session), the Mac from its own token store file, written before its launch. The refresh token is
 never printed, and is in no argv and no artifact.
 """
-import argparse, calendar, glob, hashlib, json, math, os, plistlib, pwd, re, secrets, shutil, socket, stat, statistics, subprocess, sys, threading, time
+import argparse, calendar, glob, hashlib, json, math, os, plistlib, pwd, random, re, secrets, shutil, signal, socket, stat, statistics, subprocess, sys, tempfile, threading, time, traceback
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
 sys.path.insert(0, os.path.join(ROOT, "scripts/cmux-next"))
 from tag_teardown import TagTeardown  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cmux_next_cloud_pair_proof import allowlist_public_cloud_artifact, read_proof, run_cloud_leg  # noqa: E402
+from cmux_next_pair_mac_order import mac_order_leg, mac_window_shot  # noqa: E402
+from cmux_next_pair_start_on_send import start_on_send_leg  # noqa: E402
 
 # Settings, whose `iphone` card (`cmux.settings.host.lists`) lists the Mac's device id, its phones and
 # their waiting requests (cmux-next-ios/scripts/review_mac.py status).
@@ -76,7 +79,25 @@ RIG_MAC_NAME = "0 e2e rig Mac"
 PAIRED = re.compile(r"phone (\w+) paired from the dev auto-approve")
 # The upload leg: past the old 100 MiB cap and not a multiple of LinkUpload's 192 KiB chunk.
 UPLOAD_BYTES = (150 << 20) + 12_345
+# Every launch into the shell says setup is done. The flag the rig writes before the first launch does not
+# last: a fresh install starts signed out, and AccountPreferences.settleSignedOut drops the live keys,
+# setupComplete with them, before the auto-login. Every later launch then sat on setup's intro page, and the
+# live-terminal, live-screens, live-attach, open-live and size-yield legs never reached a terminal or a chat
+# (2026-12-04, phone-pairing.log "setup plan: [intro, ...]" on every launch, base ebc7aaf2 and 985dd1e1).
+SETUP_DONE = ["-cmuxMobile.setupComplete", "YES"]
 UPLOAD_NAME = "cmux-upload-probe.bin"
+# The link holds up to 64 MiB of a channel's bytes before its sender waits (cmux-mobile-link
+# CHANNEL_BUFFER_BYTES), whatever the file's size: an upload that streams a chunk at a time may
+# still peak near that much. A whole-file read peaks at the file's size (150 MB here) or more.
+UPLOAD_LINK_BUFFER = 64 << 20
+UPLOAD_FOOTPRINT_SLACK = 16 << 20
+
+
+def upload_footprint_limit(size):
+    """The most the phone's footprint may grow while it streams `size` bytes: a fifth of the file, and
+    never less than the link's channel buffer plus slack (the 11-22 app's LinkUpload streams into that
+    buffer without its own bound and peaked at +30 MiB on 157 MB, a hair over a fifth; run 47089838351)."""
+    return max(size // 5, UPLOAD_LINK_BUFFER + UPLOAD_FOOTPRINT_SLACK)
 
 
 def redact(text):
@@ -96,6 +117,13 @@ def has_upload_probe():
     return os.path.exists(os.path.join(ROOT, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/UploadProbe.swift"))
 
 
+def run_attachment_leg(paired, attach, connect_runs, leg):
+    """Run an optional attachment leg and return its result for the final verdict."""
+    if paired and attach and not connect_runs:
+        return bool(leg())
+    return True
+
+
 def sparse_file(path, size):
     """`size` bytes that take no disk, with marked 4 KiB pages at the start, middle and end so a
     lost, shifted or zeroed chunk changes the hash."""
@@ -106,14 +134,49 @@ def sparse_file(path, size):
             f.write(bytes([mark]) * 4096)
 
 
-def mac_workspace(app, sock, home):
-    """A terminal workspace on the Mac, made by its bundled CLI (`cmux workspace create`, as
-    relaunch_restore_check does): "created <id8>, terminal <id8>", or why not."""
+def has_attach_leg():
+    """Whether this ref's app has the DEBUG demo step `live-attach` (DemoDriver.swift)."""
+    path = os.path.join(ROOT, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver.swift")
+    return os.path.exists(path) and '"live-attach"' in open(path).read()
+
+
+ATTACH_BYTES = 8 << 30  # sparse: takes no disk on the host; far more than the link moves before the cancel
+ATTACH_NAME = "cmux-attach-e2e.mov"
+ATTACH_LINE = re.compile(r"demo step: live-attach (\S+) ?(.*)")
+
+
+def mac_workspace(app, sock, home, session=None, rpc=None):
+    """A terminal workspace on the Mac: "created <id8>, terminal <id8> (how)", or why not.
+
+    First the app's own control socket, `action.run newTab` (New Workspace, with its terminal): the app's daemon
+    makes it, wherever its owner listens. The
+    CLI (`cmux workspace create`) guessed that socket and missed it: the app runs its owner with a per-build
+    CMUX_TUI_STATE_DIR and CMUX_TUI_RUNTIME_SCOPE (DaemonLauncher), so neither TEMP/cmux-tui-UID/SESSION.sock
+    nor /tmp's was there, and `daemon ensure` then started a second daemon the phone never saw (run
+    45624760704 attempt 2: ids came back, the phone found no terminal). The CLI stays as the fallback."""
+    def workspaces():
+        topo = (rpc("snapshot.get").get("topology") or {}) if rpc else {}
+        return [w for w in topo.get("workspaces") or [] if isinstance(w, dict)]
+
+    if rpc:
+        before = {w.get("id") for w in workspaces()}
+        # `newTab` is the catalog's New Workspace (cmd-N, cmux-action-catalog workspace.rs) and starts its
+        # terminal; `newSurface` only adds a tab to the current workspace, which on a fresh app is its home, and
+        # the phone files a `kind` "home" workspace under homeWorkspaces, never its Workspaces list (DaemonTree),
+        # so the demos found no terminal (run 45646323695). Only a new, non-home workspace counts.
+        asked = rpc("action.run", {"action": "newTab", "args": {"name": "pair-e2e"}}, timeout=60)
+        fresh = wait_for(lambda: next((w for w in workspaces()
+                                       if w.get("id") not in before and w.get("kind") != "home"), None), 30, every=1)
+        if fresh:
+            return f"created {str(fresh.get('id'))[:8]} ({len(workspaces())} in the app's topology; app newTab)"
+        why = redact(json.dumps(asked))[-200:]
+    else:
+        why = "no app socket"
+
     cli = os.path.join(app, "Contents/Resources/bin/cmux")
     env = {"HOME": home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_PATH": sock, "CMUX_QUIET": "1"}
     # The app starts its terminal daemon with TMPDIR set to the user's Darwin temp folder
-    # (DaemonLauncher.userTemporaryDirectory), so its socket is TEMP/cmux-tui-UID/SESSION.sock. Without the same
-    # TMPDIR the CLI looked under /tmp and found "no cmux session is running" (run 45551555308).
+    # (DaemonLauncher.userTemporaryDirectory); without the same TMPDIR the CLI looked under /tmp (run 45551555308).
     try:
         temp = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, timeout=10).stdout.strip()
@@ -122,17 +185,156 @@ def mac_workspace(app, sock, home):
     if temp:
         env["TMPDIR"] = temp
     try:
-        done = subprocess.run([cli, "--json", "--app-socket", sock, "workspace", "create", "--name", "pair-e2e"],
+        # The app names its home daemon session itself (snapshot.get topology.sessions, `session_name`).
+        named = ["--session", session] if session else []
+        done = subprocess.run([cli, "--json", "--app-socket", sock, *named, "workspace", "create", "--name", "pair-e2e"],
                               env=env, cwd=home, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
         lines = [line for line in done.stdout.splitlines() if line.strip()]
         made = json.loads(lines[-1]) if lines else {}
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-        return f"NOT created ({type(error).__name__})"
-    made = made.get("result", made) if isinstance(made, dict) else {}
+        return f"NOT created (app newTab: {why}; CLI {type(error).__name__})"
+    # Daemon verbs answer {"value": {...}}, agents verbs {"result": {...}} (relaunch_restore_check.unwrap).
+    if isinstance(made, dict):
+        made = next((made[k] for k in ("value", "result") if isinstance(made.get(k), dict)), made)
     ws, term = (made.get("workspace_id"), made.get("terminal_id")) if isinstance(made, dict) else (None, None)
     if not ws:
-        return f"NOT created (exit {done.returncode}: {redact((done.stderr or done.stdout).strip())[-200:]})"
-    return f"created {str(ws)[:8]}, terminal {str(term)[:8] if term else 'none'}"
+        return f"NOT created (app newTab: {why}; CLI exit {done.returncode}: {redact((done.stderr or done.stdout).strip())[-200:]})"
+    return f"created {str(ws)[:8]}, terminal {str(term)[:8] if term else 'none'} (CLI; app newTab: {why})"
+
+
+WEB_PANE = {
+    "open": re.compile(r"agent pane: transport\.open connection (\d+) on acpmux"),
+    "frame": re.compile(r"agent pane: first acpmux frame on connection (\d+) after (\d+) ms"),
+    "loaded": re.compile(r"agent pane: page loaded after (\d+) ms"),
+    "composer": re.compile(r"agent pane: composer drawn after (\d+) ms"),
+    "failed": re.compile(r"agent pane: (page failed: .*|no composer .*)$"),
+}
+
+
+def web_pane_leg(simctl, udid, bundle_id, ios_app, phone_env, phone_log, phone_shot, note):
+    """The Mac's React agent pane on the paired phone, against the rig Mac's real acpmux over the link
+    (DEBUG `-cmux-mobile-web-pane`: AgentPaneWebView full screen once acpmux is live). Passes on the
+    app's own lines: the page loaded from the app's bundled agent-pane/, a page connection opened an
+    acpmux channel, acpmux's first frame (the initialize reply) reached it, and the pane drew its composer."""
+    bundled = os.path.isfile(os.path.join(ios_app, "agent-pane", "index.html"))
+    note(f"- web pane: agent-pane/ {'bundled in the app' if bundled else 'NOT in the app (no bun on this host?)'}")
+    since = time.monotonic()
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-web-pane"] + SETUP_DONE,
+                   env=phone_env, check=True, capture_output=True)
+    seen = {}
+    for step in ("loaded", "open", "frame", "composer"):
+        hit = phone_log.wait_at(re.compile(WEB_PANE[step].pattern + "|" + WEB_PANE["failed"].pattern), 120, since=since)
+        if not hit or not WEB_PANE[step].search(hit[1].group(0)):
+            why = hit[1].group(0) if hit else f"no `{step}` line in 120 s"
+            note(f"- web pane: FAIL at {step}: {why}; {phone_shot('web-pane-fail')}")
+            return False
+        seen[step] = WEB_PANE[step].search(hit[1].group(0))
+    time.sleep(2)  # the transcript's first page lands after the composer
+    note(f"- web pane: PASSED: page loaded in {seen['loaded'].group(1)} ms, acpmux's first frame "
+         f"{seen['frame'].group(2)} ms after transport.open, composer drawn {seen['composer'].group(1)} ms after "
+         f"the load began; {phone_shot('web-pane')}")
+    return True
+
+
+def attach_leg(simctl,udid, bundle_id, phone_env, phone_log, phone_shot, work, note):
+    """A picked 8 GiB video in the paired Mac's first terminal composer (DEBUG demo `live-attach`)
+    shows progress on its tile while it uploads to the real Mac's hostd, then is removed mid-send
+    and text is sent at once. Screens at each step; passes on the app's own step lines. Link speed
+    is whatever the host gives (loopback-class): the leg does not shape it."""
+    data = subprocess.run(simctl + ["get_app_container", udid, bundle_id, "data"],
+                          check=True, capture_output=True, text=True).stdout.strip()
+    source = os.path.join(data, "tmp", ATTACH_NAME)
+    os.makedirs(os.path.dirname(source), exist_ok=True)
+    sparse_file(source, ATTACH_BYTES)
+    image_root = os.path.realpath(tempfile.mkdtemp(prefix="attachment-image-", dir=work))
+    for folder in ("picked", "sent"):
+        os.mkdir(os.path.join(image_root, folder))
+    since = time.monotonic()
+    try:
+        subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+        subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-attach",
+                                 "-CmuxMobileAttachE2EFile", source, "-CmuxMobileAttachE2ERoot", image_root] + SETUP_DONE,
+                       env=phone_env, check=True, capture_output=True)
+        seen = {}
+        image_receipt = None
+        for step, shot in (("tile", "attach-1-tile"), ("progress", "attach-2-progress"), ("progress-later", "attach-3-progress-later"),
+                           ("cancelled-and-sent", "attach-4-cancelled-typed"), ("image-ready", "attach-5-image-ready"),
+                           ("image-sent", "attach-6-image-sent"), ("shown", "attach-7-terminal")):
+            hit = phone_log.wait_at(re.compile(r"demo step: live-attach (%s|no \S+)\b ?(.*)" % re.escape(step)), 300, since=since)
+            if not hit:
+                note(f"- attach: FAIL, no `live-attach {step}` line in 300 s")
+                return False
+            if hit[1].group(1).startswith("no"):
+                note(f"- attach: FAIL, {hit[1].group(0)}")
+                phone_shot("attach-fail")
+                return False
+            seen[step] = hit[1].group(2)
+            note(f"- attach {step}: {seen[step]} -> {phone_shot(shot)}")
+            try:
+                if step == "image-ready":
+                    image_receipt = attachment_image_ready(image_root, seen[step])
+                    note(f"- attach received image: {json.dumps(image_receipt, sort_keys=True)}")
+                elif step == "image-sent":
+                    receipt = attachment_image_sent(image_root, seen[step], image_receipt)
+                    note(f"- attach received destination image: {json.dumps(receipt, sort_keys=True)}")
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                note(f"- attach: FAIL, receiving Mac image validation: {error}")
+                return False
+            since = hit[0]
+        sent = seen["cancelled-and-sent"]
+        ok = "attachments=0" in sent and "uploading=false" in sent and "composerFree=true" in sent and "text=sent" in sent
+        note(f"- attach: {'PASSED' if ok else 'FAIL'}: progress on the tile before the cancel ({seen['progress']!r}), "
+             f"removed mid-send, composer free at once: {sent}")
+        return ok
+    finally:
+        try:
+            os.unlink(source)
+        except OSError:
+            pass
+        shutil.rmtree(image_root)
+
+
+def attachment_image_receipt(directory, path, original, transferred):
+    """Read actual received bytes, refusing an old destination or an unoptimized image."""
+    directory, path = os.path.realpath(directory), os.path.realpath(path)
+    if os.path.commonpath([directory, path]) != directory or not os.path.isfile(path):
+        raise ValueError("image did not land in the expected destination")
+    size, digest = sha256(path)
+    if not 0 < size == transferred < original:
+        raise ValueError("received byte count must match the upload and be smaller than the original")
+    result = subprocess.run(["/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", path],
+                            capture_output=True, text=True, check=True, timeout=15)
+    dimensions = [int(value) for value in re.findall(r"pixel(?:Width|Height):\s*(\d+)", result.stdout)]
+    if len(dimensions) != 2 or not all(0 < value <= 2048 for value in dimensions):
+        raise ValueError("received image must decode with both dimensions at most 2048")
+    return {"bytes": size, "sha256": digest, "width": dimensions[0], "height": dimensions[1],
+            "original": original}
+
+
+def attachment_image_ready(root, event):
+    match = re.fullmatch(r"original=(\d+) payload=(\d+) confirmed=(\d+) sent=(\d+) path=(.+)", event)
+    if not match:
+        raise ValueError("missing image pretransfer receipt")
+    return attachment_image_receipt(os.path.join(root, "picked"), match[5], int(match[1]), int(match[2]))
+
+
+def attachment_image_sent(root, event, ready):
+    match = re.fullmatch(r"readback=image-[A-Fa-f0-9]+ original=(\d+) destination=(.+)", event)
+    destination = os.path.join(root, "sent")
+    if not match or match[2] != destination or ready is None or int(match[1]) != ready["original"]:
+        raise ValueError("missing terminal read-back at the new destination")
+    # The host places uploads below .cmux/attachments/phone-<session>, inside this rig-owned folder.
+    files = glob.glob(os.path.join(destination, "**", "*.jpg"), recursive=True)
+    # glob does not descend into .cmux on Python 3.9.
+    files += glob.glob(os.path.join(destination, ".cmux", "attachments", "**", "*.jpg"), recursive=True)
+    files = sorted(set(files))
+    if len(files) != 1:
+        raise ValueError("expected exactly one received image at the new destination")
+    receipt = attachment_image_receipt(destination, files[0], ready["original"], ready["bytes"])
+    if receipt != ready:
+        raise ValueError("destination change altered the optimized image")
+    return receipt
 
 
 def sha256(path):
@@ -142,6 +344,15 @@ def sha256(path):
             digest.update(chunk)
             total += len(chunk)
     return total, digest.hexdigest()
+
+
+def signin_is_shared():
+    """The step's agent session is a host's shared one, not the step's own: an ios-live slot run (host.sh's
+    _test-run sets CMUX_CI_STEP_KEY=ios-live-SLOT and CMUX_CI_SIGNIN_FILE to the host's signin/agent.json;
+    newer host.sh also CMUX_CI_SIGNIN_SHARED=1). Its teardown must not sign it out."""
+    if not os.environ.get("CMUX_CI_SIGNIN_FILE"):
+        return False
+    return os.environ.get("CMUX_CI_SIGNIN_SHARED") == "1" or os.environ.get("CMUX_CI_STEP_KEY", "").startswith("ios-live-")
 
 
 def signin_session():
@@ -296,6 +507,29 @@ class Stream:
                 self.proc.kill()
 
 
+def hold_pair(a, app, sock, tag, mac_bundle, mac_id, phone_id, note):
+    """The always-on pair's hold: STATE says the pair is up, then this waits while the Mac app runs. It returns when
+    the app exits (the caller's teardown runs and the pair's launchd agent starts a new hold, which pairs again);
+    SIGTERM ends it as SystemExit(0). STATE is removed on the way out, so a reader never sees a gone pair as up."""
+    state = {"schema": "ios-live.pair.v1", "mac_pid": app.pid, "socket": sock, "tag": tag, "mac_bundle": mac_bundle,
+             "mac_id": mac_id, "phone_id": phone_id, "phone_bundle": a.bundle_id, "udid": a.udid, "sims": a.sims,
+             "mac_app": a.mac_app, "paired_at": int(time.time()), "rig_pid": os.getpid()}
+    tmp = a.hold + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f, indent=1)
+    os.replace(tmp, a.hold)
+    note(f"- hold: pair up (Mac pid {app.pid}, phone {phone_id}); state in {a.hold}")
+    try:
+        while app.poll() is None:
+            time.sleep(2)
+        note(f"- hold: the Mac app exited ({app.returncode}); the pair's agent starts it again")
+    finally:
+        try:
+            os.remove(a.hold)
+        except OSError:
+            pass
+
+
 def wait_for(fn, seconds, every=1.0):
     """Bounded wait on the app's own state (no event reaches this script for it)."""
     deadline = time.monotonic() + seconds
@@ -317,7 +551,31 @@ def main():
     ap.add_argument("--upload-relay-only", action="store_true")
     ap.add_argument("--upload-block-udp", action="store_true")
     ap.add_argument("--upload-wait", type=int, default=300)
+    # The reconnect leg (flows.json reconnect-after-drop, cmux-next-ios-sim.sh's reconnect-drops=10,60): the Mac's
+    # link drops for each of these seconds; the phone must reattach by itself.
+    ap.add_argument("--reconnect-drops", default="")
+    ap.add_argument("--flaps", type=flap_spec, default=None,
+                    help="flip the link through a pf anchor (ask-7a463b923d): N flips, or "
+                         "duration:S,every:A-B (flips for S s, each block and each gap A..B s, jittered)")
+    # The screens leg (the commit's Pair-E2E-Screens: 1 trailer, ask-02dd2cc9ee): with the Mac linked, Home, Workspaces,
+    # the terminal, Chief and Chief's settings, each screenshotted, and none may say the Mac is offline.
+    ap.add_argument("--screens", action="store_true")
+    # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
+    ap.add_argument("--web-pane", action="store_true")
+    # The mac-order leg (cmux_next_pair_mac_order.py): only that leg after pairing: groups seeded on the Mac, its
+    # sidebar beside the phone's list, a live sidebar.move, group folds. Turned on by the commit's
+    # `Pair-E2E-Mac-Order: 1` trailer (below), since the step script and the controller's words are reviewed-only.
+    ap.add_argument("--mac-order", action="store_true")
+    # The start-on-send leg (cmux_next_pair_start_on_send.py): only that leg after pairing: the phone's first message
+    # in an agent tab the Mac opened and nobody sent in starts its chat, and the agent replies. On with the commit's
+    # `Pair-E2E-Start-On-Send: 1` trailer (below), as for mac-order.
+    ap.add_argument("--start-on-send", action="store_true")
+    # The always-on pair (scripts/ios-live pairs): pair, write STATE (JSON: the Mac app's pid, socket, tag and
+    # device id, the phone's bundle and udid), then hold both up until the Mac app exits or SIGTERM. No leg runs.
+    # The Mac is not signed out at the end: its session is the pair host's own, which the phone shares.
+    ap.add_argument("--hold", metavar="STATE", default="")
     a = ap.parse_args()
+    drops = [int(x) for x in a.reconnect_drops.split(",") if x.strip()]
     proof_path = os.environ.get("CMUX_IOS_CLOUD_PROOF_FILE")
     proof = read_proof(proof_path, artifact_root=a.out) if proof_path else None
     cloud_ok = proof is None
@@ -343,6 +601,7 @@ def main():
     account = dev_credential()
     email = account["email"]
     probe = has_upload_probe()
+    attach, attach_ok = has_attach_leg(), True
     # The upload leg's Mac folder: a Chat Folder (agents.chats.roots), which hostd shares
     # (CMUX_MOBILE_FILE_ROOTS), so an upload with it as `cwd` lands in its .cmux/attachments.
     upload_root = os.path.join(os.path.realpath(a.work), "pair-rig", "upload-root")
@@ -457,11 +716,43 @@ def main():
     # CMUX_PAIR_E2E_DISCOVERY=0 leaves it out (a ref before it).
     discovery = os.environ.get("CMUX_PAIR_E2E_DISCOVERY") != "0"
     connect_runs = connect_timeline_runs()
+    # The terminal bench (the commit's Pair-E2E-Terminal-Bench trailer): a measurement run, like connect_runs;
+    # the legs that restart, freeze or flap the Mac are left out so nothing else moves while it measures.
+    bench_profiles = [] if connect_runs else terminal_bench_profiles()
+    bench_ok = not bench_profiles
+    if bench_profiles:
+        note(f"- terminal bench: profiles {', '.join(bench_profiles)}, {terminal_bench_runs()} run(s) each "
+             f"(the commit's Pair-E2E-Terminal-Bench trailers); the other legs are skipped")
+        discovery, drops, a.flaps = False, [], None
     if connect_runs:
         note(f"- connect timeline: {connect_runs} runs per profile and launch; foreground after "
              f"{connect_timeline_aways()} s away, {connect_timeline_away_runs(connect_runs)} runs each "
              f"(the commit's Connect-Timeline-Runs / -Away / -Away-Runs)")
     ask_ok = restart_ok = not discovery
+    # The open-live leg (cmux-next-ios-sim.sh open-live): after pairing, one Claude chat on the Mac and
+    # N launches of the phone straight into it, timed to its latest output on screen. 0 leaves it out.
+    open_live_runs = 0 if bench_profiles else int(os.environ.get("CMUX_PAIR_E2E_OPEN_LIVE_RUNS") or 0)
+    live_ok = not open_live_runs
+    size_yield = (os.environ.get("CMUX_PAIR_E2E_SIZE_YIELD") == "1"
+                  or commit_trailer("Pair-E2E-Size-Yield") == "1")
+    size_yield_ok = not size_yield
+    reconnect_ok = not drops
+    flaps_ok = not a.flaps
+    # The commit's Pair-E2E-Screens: 1 trailer turns the leg on (cmux-next-ios-sim.sh and the controller's
+    # word allowlist are reviewed-only, so a trailer runs it with neither changed).
+    a.screens = a.screens or commit_trailer("Pair-E2E-Screens") == "1"
+    # The same for the mac-order leg: `Pair-E2E-Mac-Order: 1` on the commit under test.
+    a.mac_order = a.mac_order or commit_trailer("Pair-E2E-Mac-Order") == "1"
+    a.start_on_send = a.start_on_send or commit_trailer("Pair-E2E-Start-On-Send") == "1"
+    # A run of one leg after pairing: the theme, upload, attach, reconnect, flap and restart legs are the ordinary runs'.
+    one_leg = a.web_pane or a.mac_order or a.start_on_send
+    if a.hold:
+        # Only pairing: the hold below is the run. Every leg reads as passed and is skipped.
+        a.screens, probe, attach, discovery, drops, a.flaps, open_live_runs, connect_runs = (
+            False, False, False, False, [], None, 0, 0)
+        ask_ok = restart_ok = uploaded = live_ok = reconnect_ok = flaps_ok = True
+        signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
+    screens_ok = not a.screens
     keychain = RigKeychain(a.mac_app)
     try:
         note(f"- Keychain: {keychain.start()}")
@@ -535,7 +826,12 @@ def main():
             phone_env["SIMCTL_CHILD_CMUX_MOBILE_FOCUS_MAC"] = mac_id
             # A new tag's Mac opens with no workspace, so the phone's live-terminal and live-attach
             # demos found "no terminal" (run 45538405955): one terminal workspace for them to open.
-            note(f"- Mac terminal workspace: {mac_workspace(a.mac_app, sock, pwd.getpwuid(os.getuid()).pw_dir)}")
+            sessions = (rpc("snapshot.get").get("topology") or {}).get("sessions") or []
+            home_session = next((s.get("session_name") for s in sessions
+                                 if isinstance(s, dict) and s.get("home") is True), None)
+            note(f"- Mac terminal workspace: "
+                 f"{mac_workspace(a.mac_app, sock, pwd.getpwuid(os.getuid()).pw_dir, home_session, rpc)}"
+                 f" (home session {home_session or 'not reported'})")
 
         # ---- the phone ------------------------------------------------------
         # A new install, setup marked done (the account's preferences are the live keys until the
@@ -577,11 +873,45 @@ def main():
                  f"({took:.0f} s after the phone's launch, by the dev auto-approve: no Allow prompt, no seed); Mac lists "
                  f"{last.get('connectedPhones', 0)} connected phone(s){'' if connected else ' (none in 60 s)'}; "
                  f"phone {phone_shot('phone-paired')}; Mac {mac_shot('mac-pairing-paired')}")
+            if not paired:
+                note(f"- pairing, why: {phone_dial_evidence(os.path.join(a.out, 'phone-pairing.log'), url)}")
             phone_launch()
             phone_log.wait(re.compile(r"live data on"), 60)
             phone_settled()  # the Devices list loads from the service after live data starts
             note(f"- phone Settings > Devices after pairing: {phone_shot('phone-devices-paired')}")
-            if paired and connect_runs:
+            if paired and a.hold:
+                hold_pair(a, app, sock, tag, mac_bundle, mac_id, paired.group(1), note)
+            elif paired and a.web_pane:
+                # Only the web pane leg: the theme, upload, attach and restart legs are the ordinary runs'.
+                uploaded, attach_ok, restart_ok = True, True, True
+                theme_ok = web_pane_leg(simctl, a.udid, a.bundle_id, a.ios_app, phone_env, phone_log, phone_shot, note)
+            elif paired and a.start_on_send:
+                uploaded, attach_ok, restart_ok = True, True, True
+                try:
+                    theme_ok = start_on_send_leg(
+                        simctl=simctl, udid=a.udid, bundle_id=a.bundle_id, phone_env=phone_env, phone_log=phone_log,
+                        rpc=rpc, out=a.out, screens=screens, phone_shot=phone_shot, redact=redact, note=note,
+                        mac_shot=lambda path: (mac_window_shot(a.mac_app, sock, pwd.getpwuid(os.getuid()).pw_dir, path),
+                                               "screens/" + os.path.basename(path))[1])
+                except Exception as error:  # noqa: BLE001  the leg fails; the run still tears down
+                    theme_ok = False
+                    note(f"- start-on-send: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            elif paired and a.mac_order:
+                # Only the mac-order leg: the theme, upload, attach and restart legs are the ordinary runs'.
+                uploaded, attach_ok, restart_ok = True, True, True
+                theme_ok = mac_order_leg(simctl=simctl, udid=a.udid, bundle_id=a.bundle_id, phone_env=phone_env,
+                                         phone_log=phone_log, rpc=rpc, tag=tag, mac_app=a.mac_app, sock=sock,
+                                         home=pwd.getpwuid(os.getuid()).pw_dir, screens=screens, out=a.out,
+                                         work=a.work, note=note)
+            elif paired and bench_profiles:
+                theme_ok, uploaded, ask_ok, restart_ok = True, True, True, True
+                try:
+                    bench_ok = terminal_bench_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot,
+                                                  a.out, bench_profiles, note)
+                except Exception as error:  # noqa: BLE001
+                    bench_ok = False
+                    note(f"- terminal bench: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            elif paired and connect_runs:
                 # A measurement run (the commit's Connect-Timeline-Runs trailer): only the connect
                 # leg; the theme, upload and restart legs are left to the ordinary pair-e2e runs.
                 theme_ok, uploaded, ask_ok, restart_ok = True, True, True, True
@@ -594,17 +924,63 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     theme_ok = False
                     note(f"- theme-file repaint: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if paired and probe and not connect_runs:
+            if paired and a.screens:
+                screens_ok = screens_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, note)
+            if paired and probe and not connect_runs and not bench_profiles and not one_leg:
                 # The phone lists this Mac by the rig's device name (CMUX_NEXT_MOBILE_DEVICE_NAME), not the
                 # page's MacName: the probe waits for a link to that name (since 2026-10-29 it never matched).
                 uploaded, line = upload_leg(simctl, a.udid, a.bundle_id, phone_env, upload_root, RIG_MAC_NAME,
                                             size=a.upload_bytes, random_bytes=a.upload_random, wait=a.upload_wait,
                                             relay_only=a.upload_relay_only, block_udp=a.upload_block_udp)
                 note(f"- upload: {line}")
-            if discovery and paired and not connect_runs:  # last: it quits and restarts the Mac
+            # Connect-timeline runs measure only connection recovery. Keep the expensive 8 GiB
+            # attachment leg out of those runs; ordinary pair-e2e runs still exercise it.
+            attach_ok = attach_ok if one_leg else run_attachment_leg(
+                paired,
+                attach,
+                connect_runs or bench_profiles,
+                lambda: attach_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, a.work, note),
+            )
+            if drops and paired and not connect_runs and not one_leg:
+                try:
+                    reconnect_ok = reconnect_after_drop(app, drops, simctl, a.udid, a.out, status, phone_log,
+                                                        phone_shot, note)
+                except Exception as error:  # noqa: BLE001  the leg fails; the restart leg still runs
+                    reconnect_ok = False
+                    note(f"- reconnect after drop: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            if a.flaps and paired and not connect_runs and not one_leg:
+                def phone_link_launch(path):
+                    """The phone again, its link library logging handshakes to PATH (CMUX_MOBILE_LOG, stderr)."""
+                    subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
+                    subprocess.run(simctl + ["launch", f"--stderr={path}", a.udid, a.bundle_id,
+                                             "-cmux-mobile-settings-page", "devices"],
+                                   env=dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_LOG=FLAP_LINK_LOG),
+                                   check=True, capture_output=True)
+                try:
+                    flaps_ok = flap_leg(app, a.flaps, simctl, a.udid, a.bundle_id, a.out, status, phone_log,
+                                        phone_shot, note, phone_link_launch)
+                except Exception as error:  # noqa: BLE001  the leg fails; the restart leg still runs
+                    flaps_ok = False
+                    note(f"- flaps: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            if size_yield and paired:
+                try:
+                    size_yield_ok = size_yield_leg(simctl, a.udid, a.bundle_id, phone_env, rpc, a.out,
+                                                   phone_shot, note)
+                except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
+                    size_yield_ok = False
+                    note(f"- size-yield: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            if open_live_runs and paired:
+                try:
+                    live_ok = open_live_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc, a.out,
+                                            open_live_runs, note)
+                except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
+                    live_ok = False
+                    note(f"- open-live: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            if discovery and paired and not connect_runs and not one_leg:  # last: it quits and restarts the Mac
                 app, restart_ok = discovery_restart(app, exe, env, a.out, support, status, phone_log, streams,
                                                     phone_shot, note)
-        note(f"- scanner sheet: {scanner(a.udid, phone_shot)}")
+        if not a.hold:
+            note(f"- scanner sheet: {scanner(a.udid, phone_shot)}")
         if proof is not None:
             if not paired:
                 raise SystemExit("Cloud UI proof requires the real pairing to succeed")
@@ -614,6 +990,16 @@ def main():
                           shot=phone_shot, note=note)
             cloud_ok = True
     finally:
+        if app and app.poll() is None and (a.hold or signin_is_shared()):
+            # A held pair keeps its session: the next hold signs in with it again. So does a run on an
+            # ios-live slot: its session is the host's one agent session, which every slot's phone and the
+            # host's pairs use, and signing out revokes it for all of them (2026-12-04: a terminal bench
+            # run's teardown left cmux11s with REFRESH_TOKEN_NOT_FOUND).
+            app.terminate()
+            try:
+                app.wait(15)
+            except subprocess.TimeoutExpired:
+                app.kill()
         if app and app.poll() is None:
             # The app signs itself out first, so it deletes its own tokens wherever its store keeps them
             # (the data-protection Keychain, which `security` can't reach, or its file fallback).
@@ -642,7 +1028,12 @@ def main():
     if discovery:
         note(f"- discovery: Allow request {'PASS' if ask_ok else 'FAIL'}, restart with a split identity "
              f"{'PASS' if restart_ok else 'FAIL'}")
-    return 0 if paired and uploaded and theme_ok and cloud_ok and ask_ok and restart_ok else 1
+    if size_yield:
+        note(f"- size-yield: {'PASS' if size_yield_ok else 'FAIL'}")
+    if open_live_runs:
+        # open-live judges pairing and its own leg; the other legs are reported, not required.
+        return 0 if paired and live_ok else 1
+    return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok and screens_ok and flaps_ok and size_yield_ok and bench_ok else 1
 
 
 # The connect-timeline leg (RFD 0049's connect rows): the paired phone's own ConnectTimeline marks
@@ -722,7 +1113,7 @@ def connect_timeline_leg(simctl, udid, bundle_id, phone_env, phone_log, runs, ou
     profiles = [(p, a) for p, a in (("lan", []), ("relay", ["-" + "cmuxMobile.dev.relayOnly", "YES"]))
                 if p in connect_timeline_profiles()]
     for profile, args in profiles:
-        launch = simctl + ["launch", udid, bundle_id] + args
+        launch = simctl + ["launch", udid, bundle_id] + SETUP_DONE + args
         # Launch: a new process each run; the marks count from the process start.
         for run in range(1, runs + 1):
             subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
@@ -742,7 +1133,7 @@ def connect_timeline_leg(simctl, udid, bundle_id, phone_env, phone_log, runs, ou
                 subprocess.run(simctl + ["launch", udid, "com.apple.Preferences"], capture_output=True)
                 time.sleep(away)
                 since = time.monotonic()
-                subprocess.run(simctl + ["launch", udid, bundle_id], env=phone_env, capture_output=True)
+                subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=phone_env, capture_output=True)
                 marks, details, end = connect_attempt(phone_log, "foreground", since, CONNECT_FRESH)
                 rows.append({"profile": profile, "phase": "foreground", "away": away, "run": run, "end": end,
                              "marks": marks, "transport": details.get("dial_start", ""),
@@ -793,7 +1184,679 @@ def connect_timeline_leg(simctl, udid, bundle_id, phone_env, phone_log, runs, ou
     return ok
 
 
+# The terminal bench leg: the paired phone's DEBUG demo `terminal-bench`
+# (TerminalLatencyBench.swift, -CmuxMobileLatencyTrace) types into the Mac's first terminal and records every
+# hop's uptime (TerminalLatencyTrace.swift); this leg pulls Documents/termbench/result.json per profile and
+# pairs keys with echoes. A measurement run asks for it with trailers on the commit under test:
+#   Pair-E2E-Terminal-Bench: direct,turn,https      (profiles below, each optionally PROFILE/VARIANT, e.g.
+#                                                    direct/nohold; the other legs are skipped)
+#   Pair-E2E-Terminal-Bench-Runs: 3                 (runs per profile, 1-10; default 1)
+#   Pair-E2E-Terminal-Bench-Video: 1                (record the phone during each profile's first run only, so
+#                                                    the later runs' numbers carry no encoder load)
+TERMBENCH_PROFILES = {
+    "direct": [],
+    "turn": ["-" + "cmuxMobile.dev.relayOnly", "YES"],
+    "turn-tls": ["-" + "cmuxMobile.dev.blockUDP", "YES"],
+    "https": ["-" + "cmuxMobile.dev.forceRelay", "YES"],
+}
+# Variants: launch arguments the app already reads, for an A/B of one switch in one build.
+TERMBENCH_VARIANTS = {
+    "nohold": ["-CmuxMobileNoBurstHold"],  # TerminalViewController's pacer: no 3-8 ms burst hold before a feed
+}
+TERMBENCH_END = re.compile(r"demo step: terminal-bench (done|no |needs)(.*)")
+TERMBENCH_STAGES = ("drain", "written", "rx", "parsed", "main", "fed", "gparsed", "present")
+TERMBENCH_BOUND = 900  # seconds one run may take
+
+
+def terminal_bench_profiles():
+    """The commit's Pair-E2E-Terminal-Bench trailer: the profiles to run, in order ([]: the leg is off)."""
+    got = [p.strip() for p in commit_trailer("Pair-E2E-Terminal-Bench").split(",") if p.strip()]
+    return [p for p in got if p.partition("/")[0] in TERMBENCH_PROFILES
+            and (not p.partition("/")[2] or p.partition("/")[2] in TERMBENCH_VARIANTS)]
+
+
+def terminal_bench_args(profile):
+    """The launch arguments of PROFILE or PROFILE/VARIANT."""
+    name, _, variant = profile.partition("/")
+    return TERMBENCH_PROFILES[name] + TERMBENCH_VARIANTS.get(variant, [])
+
+
+def terminal_bench_runs():
+    got = commit_trailer("Pair-E2E-Terminal-Bench-Runs")
+    return int(got) if got.isdigit() and 1 <= int(got) <= 10 else 1
+
+
+def _pct(values, fraction):
+    return round(percentile(values, fraction), 2) if values else None
+
+
+def _stats(values):
+    """n, p50, p95, max of VALUES (ms), rounded."""
+    values = [v for v in values if v is not None]
+    return {"n": len(values), "p50": _pct(values, 0.5), "p95": _pct(values, 0.95),
+            "max": round(max(values), 2) if values else None}
+
+
+def _probe_times(events, stage, since, until):
+    """The uptime of each probe byte at STAGE within [since, until], one entry per byte, in order."""
+    out = []
+    for name, at, _bytes, probes, _marks in events:
+        if name == stage and since <= at <= until and probes:
+            out.extend([at] * probes)
+    return out
+
+
+def _times(events, stage, since=float("-inf"), until=float("inf")):
+    return [at for name, at, *_ in events if name == stage and since <= at <= until]
+
+
+def _first_at_or_after(times, at):
+    for t in times:
+        if t >= at:
+            return t
+    return None
+
+
+def _last_at_or_before(times, at):
+    best = None
+    for t in times:
+        if t > at:
+            break
+        best = t
+    return best
+
+
+def terminal_bench_keys(events, phase):
+    """Per key of an echo phase: {stage: ms since the key}. The k-th key's echo is the k-th probe byte at each
+    stage that carries bytes (drain, written, parsed, main, fed); rx is the last chunk received at or before
+    the echo was parsed, gparsed the first parse Ghostty finished after it was fed, present the first frame
+    presented after that. A key without an echo at some stage (a replay mixed in, a lost key) stops there."""
+    start, end, keys = phase["start"], phase["end"] + 5, phase["keys"]
+    probe = {s: _probe_times(events, s, start, end) for s in ("drain", "written", "parsed", "main", "fed")}
+    rx, gparsed, present = _times(events, "rx", start, end), _times(events, "gparsed", start, end), _times(events, "present", start, end)
+    rows = []
+    for k, key in enumerate(keys):
+        row = {}
+        for stage in ("drain", "written", "parsed", "main", "fed"):
+            if k < len(probe[stage]) and probe[stage][k] >= key:
+                row[stage] = probe[stage][k]
+        if "parsed" in row:
+            got = _last_at_or_before(rx, row["parsed"])
+            if got is not None and got >= row.get("written", key):
+                row["rx"] = got
+        if "fed" in row:
+            got = _first_at_or_after(gparsed, row["fed"])
+            if got is not None:
+                row["gparsed"] = got
+                shown = _first_at_or_after(present, got)
+                if shown is not None:
+                    row["present"] = shown
+        rows.append({stage: round((at - key) * 1000, 3) for stage, at in row.items()})
+    return rows
+
+
+def terminal_bench_hops(rows, pings):
+    """Each hop's ms (the previous stage to this one) and the total, over the keys that reached `present`."""
+    done = [r for r in rows if "present" in r]
+    hops, prev = {}, None
+    for stage in TERMBENCH_STAGES:
+        label = f"{prev or 'key'} -> {stage}"
+        hops[label] = _stats([r[stage] - (r[prev] if prev else 0) for r in done if stage in r and (prev is None or prev in r)])
+        prev = stage
+    hops["total key -> present"] = _stats([r["present"] for r in done])
+    rtt = statistics.median(pings) if pings else None
+    wire = [r["rx"] - r["written"] for r in done if "rx" in r and "written" in r]
+    if rtt is not None and wire:
+        hops["Mac and link beyond one ping (written -> rx minus ping p50)"] = _stats([w - rtt for w in wire])
+    return hops, len(done)
+
+
+def terminal_bench_frames(events, phase, epoch_offset):
+    """A marked phase (flood, redraw): frames the Mac printed and the phone presented. `mark -> fed` is from the
+    Mac printing a frame to its batch reaching Ghostty (one host, one clock: the simulator's uptime plus
+    epoch_offset is the Mac's wall clock); `mark -> present` from printing the newest frame parsed to the
+    frame presented that shows it."""
+    start, end = phase["start"], phase["end"]
+    fed_marks, parsed_marks = [], []
+    gparsed = _times(events, "gparsed", start, end)
+    for name, at, _bytes, _probes, marks in events:
+        if name == "fed" and start <= at <= end:
+            for mark in marks:
+                fed_marks.append((at, mark))
+    presents = _times(events, "present", start, end)
+    intervals = [(b - a) * 1000 for a, b in zip(presents, presents[1:])]
+    to_fed = [(at + epoch_offset) * 1000 - mark for at, mark in fed_marks]
+    to_present = []
+    for at, mark in fed_marks:
+        done = _first_at_or_after(gparsed, at)
+        shown = _first_at_or_after(presents, done) if done is not None else None
+        if shown is not None:
+            parsed_marks.append((shown, mark))
+    newest = {}
+    for shown, mark in parsed_marks:
+        newest[shown] = max(newest.get(shown, 0), mark)
+    to_present = [(shown + epoch_offset) * 1000 - mark for shown, mark in newest.items()]
+    main_bytes = sum(b for name, at, b, *_ in events if name == "main" and start <= at <= end)
+    marks = [m for _, m in fed_marks]
+    span = (max(marks) - min(marks)) / 1000 if len(marks) >= 2 else None
+    out = {
+        "frames_printed": len(marks), "frames_presented_distinct": len(newest), "presents": len(presents),
+        "present_interval_ms": _stats(intervals),
+        "long_gaps_over_50ms": sum(1 for i in intervals if i > 50),
+        "mark_to_fed_ms": _stats(to_fed), "mark_to_present_ms": _stats(to_present),
+        "bytes": main_bytes, "seconds": round(end - start, 3),
+    }
+    if span:
+        out["mac_print_span_s"] = round(span, 3)
+    if fed_marks:
+        first_mark = min(marks)
+        last = max(fed_marks, key=lambda p: p[1])
+        out["first_mark_to_last_fed_s"] = round((last[0] + epoch_offset) - first_mark / 1000, 3)
+        if out["first_mark_to_last_fed_s"] > 0:
+            out["mbit_per_s"] = round(main_bytes * 8 / 1e6 / out["first_mark_to_last_fed_s"], 1)
+    return out
+
+
+def terminal_bench_steps(events, phase):
+    """A pager phase: per key, ms to the first output on the main actor, its first frame, and the frame after the
+    last parse before the next key (settled)."""
+    keys = phase["keys"]
+    main, gparsed, present = _times(events, "main", phase["start"]), _times(events, "gparsed", phase["start"]), _times(events, "present", phase["start"])
+    rows = []
+    for k, key in enumerate(keys):
+        nxt = keys[k + 1] if k + 1 < len(keys) else phase["end"]
+        first = _first_at_or_after(main, key)
+        if first is None or first > nxt:
+            rows.append({})
+            continue
+        done = _first_at_or_after(gparsed, first)
+        shown = _first_at_or_after(present, done) if done is not None else None
+        last_parse = _last_at_or_before(gparsed, nxt)
+        settled = _first_at_or_after(present, last_parse) if last_parse is not None else None
+        row = {"main": (first - key) * 1000}
+        if shown is not None:
+            row["present"] = (shown - key) * 1000
+        if settled is not None:
+            row["settled"] = (settled - key) * 1000
+        rows.append(row)
+    return rows
+
+
+def terminal_bench_report(result):
+    """The bench's numbers from one result.json: attach, pings, echo hops per phase, frames, pager, reattach."""
+    events = result.get("events") or []
+    events.sort(key=lambda e: e[1])
+    offset = result.get("epoch_offset") or 0
+    pings = result.get("pings") or []
+    report = {"path": result.get("path"), "path_after": result.get("path_after"), "ping_ms": _stats(pings),
+              "events": len(events)}
+    if result.get("attached_at") and result.get("opened_at"):
+        report["attach_ms"] = round((result["attached_at"] - result["opened_at"]) * 1000, 1)
+        shown = _first_at_or_after(_times(events, "present"), result["attached_at"])
+        if shown is not None:
+            report["attach_to_first_present_ms"] = round((shown - result["opened_at"]) * 1000, 1)
+    phases = {}
+    reattach, resizes = [], []
+    for phase in result.get("phases") or []:
+        name = phase["name"]
+        if name in ("idle-echo", "flood"):
+            rows = terminal_bench_keys(events, phase)
+            hops, done = terminal_bench_hops(rows, pings)
+            phases[name] = {"keys": len(phase["keys"]), "echoed": done, "hops": hops}
+            if name == "flood":
+                phases[name]["frames"] = terminal_bench_frames(events, phase, offset)
+        elif name.startswith("redraw"):
+            phases[name] = {"frames": terminal_bench_frames(events, phase, offset)}
+        elif name.startswith("pager"):
+            rows = terminal_bench_steps(events, phase)
+            presents = _times(events, "present", phase["start"], phase["end"])
+            phases[name] = {
+                "keys": len(phase["keys"]),
+                "first_output_ms": _stats([r.get("main") for r in rows if r]),
+                "first_frame_ms": _stats([r.get("present") for r in rows if r]),
+                "settled_ms": _stats([r.get("settled") for r in rows if r]),
+                "present_interval_ms": _stats([(b - a) * 1000 for a, b in zip(presents, presents[1:])]),
+                "bytes": sum(b for n, at, b, *_ in events if n == "main" and phase["start"] <= at <= phase["end"]),
+            }
+            if name == "pager-hold" and phase["keys"]:
+                last_key = phase["keys"][-1]
+                last_present = _last_at_or_before(presents, phase["end"])
+                if last_present is not None and last_present > last_key:
+                    phases[name]["catch_up_after_last_key_ms"] = round((last_present - last_key) * 1000, 1)
+        elif name == "resize":
+            main = [(at, b) for n, at, b, *_ in events if n == "main" and phase["start"] <= at <= phase["end"]]
+            parsed = _last_at_or_before(_times(events, "gparsed", phase["start"], phase["end"]), phase["end"])
+            shown = _first_at_or_after(_times(events, "present", phase["start"]), parsed) if parsed is not None else None
+            rx = _times(events, "rx", phase["start"], phase["end"])
+            resizes.append({
+                "bytes": sum(b for _, b in main),
+                "first_rx_ms": (rx[0] - phase["start"]) * 1000 if rx else None,
+                "replay_on_main_ms": (main[-1][0] - phase["start"]) * 1000 if main else None,
+                "replay_parsed_ms": (parsed - phase["start"]) * 1000 if parsed is not None else None,
+                "first_present_after_ms": (shown - phase["start"]) * 1000 if shown is not None else None,
+            })
+        elif name == "reattach":
+            row = {}
+            if phase.get("attached"):
+                row["attached_ms"] = (phase["attached"] - phase["start"]) * 1000
+                shown = _first_at_or_after(_times(events, "present"), phase["attached"])
+                if shown is not None:
+                    row["first_present_ms"] = (shown - phase["start"]) * 1000
+                last = _last_at_or_before(_times(events, "gparsed", phase["start"], phase["end"]), phase["end"])
+                if last is not None:
+                    row["replay_parsed_ms"] = (last - phase["start"]) * 1000
+            row["bytes"] = sum(b for n, at, b, *_ in events if n == "main" and phase["start"] <= at <= phase["end"])
+            reattach.append(row)
+    if resizes:
+        phases["resize"] = {
+            "runs": len(resizes),
+            "bytes": _stats([r["bytes"] for r in resizes]),
+            "first_rx_ms": _stats([r["first_rx_ms"] for r in resizes]),
+            "replay_on_main_ms": _stats([r["replay_on_main_ms"] for r in resizes]),
+            "replay_parsed_ms": _stats([r["replay_parsed_ms"] for r in resizes]),
+            "present_after_replay_ms": _stats([r["first_present_after_ms"] for r in resizes]),
+        }
+    if reattach:
+        phases["reattach"] = {
+            "runs": len(reattach),
+            "attached_ms": _stats([r.get("attached_ms") for r in reattach]),
+            "first_present_ms": _stats([r.get("first_present_ms") for r in reattach]),
+            "replay_parsed_ms": _stats([r.get("replay_parsed_ms") for r in reattach]),
+            "bytes": _stats([r.get("bytes") for r in reattach]),
+        }
+    report["phases"] = phases
+    return report
+
+
+def terminal_bench_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot, out, profiles, note):
+    """Each profile's runs of the phone's `terminal-bench` demo; True when every run wrote its result."""
+    runs, video = terminal_bench_runs(), commit_trailer("Pair-E2E-Terminal-Bench-Video") == "1"
+    ok, reports = True, []
+    data = subprocess.run(simctl + ["get_app_container", udid, bundle_id, "data"],
+                          capture_output=True, text=True).stdout.strip()
+    result_path = os.path.join(data, "Documents/termbench/result.json") if data else None
+    note("")
+    note(f"### Terminal bench ({', '.join(profiles)}; {runs} run(s) each; video {'on' if video else 'off'})")
+    note("")
+    for profile in profiles:
+        for run in range(1, runs + 1):
+            subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+            if result_path and os.path.exists(result_path):
+                os.remove(result_path)
+            rec, clip = None, None
+            if video and run == 1:
+                clip = os.path.join(out, f"termbench-{profile.replace('/', '-')}-{run}.mp4")
+                rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", clip],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(2)  # recordVideo's first frame
+            since = time.monotonic()
+            try:
+                subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore",
+                                         "-cmux-mobile-demo", "terminal-bench", "-CmuxMobileLatencyTrace"]
+                               + SETUP_DONE + terminal_bench_args(profile),
+                               env=phone_env, check=True, capture_output=True)
+                hit = phone_log.wait_at(TERMBENCH_END, TERMBENCH_BOUND, since=since)
+            finally:
+                if rec:
+                    rec.send_signal(signal.SIGINT)  # recordVideo writes the file's index on SIGINT
+                    try:
+                        rec.wait(30)
+                    except subprocess.TimeoutExpired:
+                        rec.kill()
+            took = time.monotonic() - since
+            outcome = (hit[1].group(1) + hit[1].group(2)).strip() if hit else f"no end line in {TERMBENCH_BOUND} s"
+            shot = phone_shot(f"termbench-{profile.replace('/', '-')}-{run}")
+            if not (result_path and os.path.exists(result_path)):
+                ok = False
+                note(f"- terminal bench {profile} run {run}: NO result ({outcome}, {took:.0f} s); phone {shot}")
+                continue
+            kept = os.path.join(out, f"termbench-{profile.replace('/', '-')}-{run}.json")
+            shutil.copyfile(result_path, kept)
+            with open(kept) as f:
+                report = terminal_bench_report(json.load(f))
+            report.update({"profile": profile, "run": run, "seconds": round(took, 1)})
+            reports.append(report)
+            print("TERMBENCH " + json.dumps(report), flush=True)
+            note(f"- terminal bench {profile} run {run}: {report['path']} -> {report['path_after']}; "
+                 f"{report['events']} events in {took:.0f} s; phone {shot}"
+                 f"{'; video ' + os.path.basename(clip) if clip and os.path.exists(clip) else ''}")
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+    with open(os.path.join(out, "terminal-bench.json"), "w") as f:
+        json.dump(reports, f, indent=1)
+    terminal_bench_tables(reports, note)
+    return ok and bool(reports)
+
+
+def terminal_bench_tables(reports, note):
+    """SUMMARY.md tables: one row per profile and run."""
+    def cell(stats, key="p50"):
+        return "-" if not stats or stats.get(key) is None else f"{stats[key]:.1f}"
+
+    note("")
+    note("| profile | run | ping p50 | attach | idle echo p50 / p95 | echo under flood p50 / p95 | flood Mbit/s | "
+         "redraw presents (interval p50 / p95) | redraw mark->present p50 | pager first frame p50 | resize replay MB, parsed ms p50 | "
+         "reattach first frame p50 |")
+    note("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    for r in reports:
+        ph = r["phases"]
+        idle = ph.get("idle-echo", {}).get("hops", {}).get("total key -> present")
+        flood = ph.get("flood", {}).get("hops", {}).get("total key -> present")
+        redraw = ph.get("redraw", {}).get("frames", {})
+        note(f"| {r['profile']} | {r['run']} | {cell(r['ping_ms'])} | {r.get('attach_ms', '-')} | "
+             f"{cell(idle)} / {cell(idle, 'p95')} | {cell(flood)} / {cell(flood, 'p95')} | "
+             f"{ph.get('flood', {}).get('frames', {}).get('mbit_per_s', '-')} | "
+             f"{redraw.get('presents', '-')} ({cell(redraw.get('present_interval_ms'))} / {cell(redraw.get('present_interval_ms'), 'p95')}) | "
+             f"{cell(redraw.get('mark_to_present_ms'))} | {cell(ph.get('pager-step', {}).get('first_frame_ms'))} | "
+             f"{(ph.get('resize', {}).get('bytes') or {}).get('p50', 0) / 1e6:.1f}, "
+             f"{cell(ph.get('resize', {}).get('replay_parsed_ms'))} | "
+             f"{cell(ph.get('reattach', {}).get('first_present_ms'))} |")
+    for r in reports:
+        for name in ("idle-echo", "flood"):
+            hops = r["phases"].get(name, {}).get("hops")
+            if not hops:
+                continue
+            note("")
+            note(f"{r['profile']} run {r['run']}, {name} hops (ms; n = keys echoed on screen):")
+            note("")
+            note("| hop | n | p50 | p95 | max |")
+            note("| --- | --- | --- | --- | --- |")
+            for hop, st in hops.items():
+                note(f"| {hop} | {st['n']} | {cell(st)} | {cell(st, 'p95')} | {cell(st, 'max')} |")
+    note("")
+
+
 ASKS = re.compile(r"phone (\w+) asks to pair: (\w+)")
+LATEST_OUTPUT = re.compile(r"timing launch chat_latest_output_frame \((\d+)ms\)")
+TAB_ID = re.compile(r"^tab_[0-9a-f]{32}$")
+OPEN_LIVE_CHAT = re.compile(r"open-live chat (\S+) running (true|false)")
+
+
+def phone_dial_evidence(path, url):
+    """Why a phone that took the code never asked the Mac: the phone dials a code's Mac only once its
+    team's Macs list it (LiveCoordinator+PairInvite.swift, steerToInvite), so its `macs_loaded`
+    count and team lines say whether the Mac was ever in reach."""
+    try:
+        text = open(path, errors="replace").read()
+    except OSError:
+        return "no phone log"
+    loaded = re.findall(r"timing \w+ macs_loaded \+\d+ms \(\d+ms\) (\d+)", text)
+    teams = len(re.findall(r"team \S+ registered, (\d+) Macs", text))
+    other = "pairing code for a space this account is not in" in text
+    mac = re.search(r"[?&]mac=([0-9a-f-]+)", url or "")
+    return (f"phone macs_loaded counts {loaded or 'none logged'}; {teams} team registration line(s); "
+            f"{'the code names a space this account is not in; ' if other else ''}"
+            f"the code's Mac {mac.group(1)[:8] if mac else '?'}... is dialed only once that list holds it "
+            f"(0 Macs: the phone never dials, so hostd never gets a request and no Allow can answer it)")
+
+
+def _tab_link_id(tab):
+    """The tab's public resource id (`tab_` + 32 hex), the id a cmux link carries."""
+    value = tab.get("id")  # ControlTabInfo.json puts the public link target here.
+    return value if isinstance(value, str) and TAB_ID.fullmatch(value) else None
+
+
+def _conversation_tabs(snap):
+    top = snap.get("topology") or snap
+    for ws in top.get("workspaces") or []:
+        for screen in ws.get("screens") or [{"panes": ws.get("panes") or []}]:
+            for p in screen.get("panes") or []:
+                for t in p.get("tabs") or []:
+                    if t.get("kind") == "conversation":
+                        yield p, t
+
+
+def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs, note):
+    """One Claude chat on the paired Mac, then `runs` launches of the phone straight into it
+    (CMUX_MOBILE_OPEN_URL=cmux://tab/<id>, as a tapped link opens it), each timed from the process
+    start to `chat_latest_output_frame` (LaunchMarks: the transcript's first frame that shows its
+    rows while following its end, so the latest line). Two rows: the chat at rest (idle fixture),
+    then the same launches while the chat streams a long reply (duress: a stream running when the
+    app opens). The screen is recorded for the whole leg."""
+    def pane(action, **params):
+        r = rpc("debug.agent_pane", dict({k: v for k, v in params.items() if v is not None}, action=action), timeout=40)
+        if isinstance(r, dict) and isinstance(r.get("result"), str):
+            try:
+                r = dict(r, result=json.loads(r["result"]))
+            except ValueError:
+                pass
+        return r
+
+    before = {t.get("id") for _, t in _conversation_tabs(rpc("snapshot.get"))}
+    rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
+    opened = rpc("action.run", {"action": "palette.newAgentChat", "args": {}, "focus": True, "origin": "script"})
+    found = wait_for(lambda: next(((p, t) for p, t in _conversation_tabs(rpc("snapshot.get"))
+                                   if t.get("id") not in before), None), 30, every=1)
+    if not found:
+        note(f"- open-live: no new agent chat on the Mac in 30 s ({redact(json.dumps(opened))[:200]}) -> FAIL")
+        return False
+    chat_pane, tab = found
+    made = pane("new_chat", pane=chat_pane.get("id"), harness="claude")
+    # The reply is {"pane", "result"}: the page's chat state is under result.
+    state = wait_for(lambda: (lambda s: s if isinstance(s, dict) and "error" not in s and s.get("connection") else None)(
+        (pane("chat_state", pane=chat_pane.get("id")) or {}).get("result")), 60, every=1)
+    link_id = _tab_link_id(tab)
+    note(f"- open-live: Claude chat on the Mac, tab {'with a link id' if link_id else 'WITHOUT a tab_ link id'}; "
+         f"new_chat {redact(json.dumps(made))[:160]}; state {redact(json.dumps(state))[:200]}")
+    if not link_id:
+        return False
+    def chat():
+        r = pane("chat_state", pane=chat_pane.get("id"))
+        st = r.get("result") if isinstance(r, dict) and isinstance(r.get("result"), dict) else r
+        return st if isinstance(st, dict) else {}
+
+    def streaming(st):
+        return bool(st.get("isWorking")) or bool((st.get("lastAssistant") or {}).get("streaming"))
+
+    # The idle fixture is a chat at rest after one real reply: wait for that reply, not a fixed time.
+    first = pane("send_prompt", pane=chat_pane.get("id"), text="Reply with the single word ready.")
+    rest = wait_for(lambda: (lambda st: st if (st.get("lastAssistant") or {}).get("text") and not streaming(st)
+                             else None)(chat()), 120, every=1)
+    note(f"- open-live: first prompt {redact(json.dumps(first))[:160]}; reply "
+         f"{'at rest, ' + repr(((rest or {}).get('lastAssistant') or {}).get('text', '')[:40]) if rest else 'NOT at rest in 120 s'}")
+    if not rest:
+        return False
+    # The phone identifies the linked chat by its public tab ID or the Mac's session ID.
+    mine = {v for v in (link_id, rest.get("sessionId")) if isinstance(v, str) and v}
+
+    video = os.path.join(out, "open-live.mp4")
+    rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1)  # the recorder's first frame; it has no ready signal
+    env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link_id}")
+    long_prompt = "Count from 1 to 3000, one number per line, with no other text."
+    rows, ok = {}, True
+    try:
+        for row in ("idle fixture", "duress"):
+            samples, why = [], []
+            for i in range(runs):
+                if row == "duress" and not streaming(chat()):
+                    # Each duress launch opens onto a reply that is streaming now, not one sent earlier
+                    # that may have finished: a fresh long prompt whenever the last one is done.
+                    sent = pane("send_prompt", pane=chat_pane.get("id"), text=long_prompt)
+                    live = wait_for(lambda: streaming(chat()), 60, every=0.5)
+                    note(f"- open-live duress launch {i + 1}: long reply {'streaming' if live else 'NOT streaming in 60 s'} "
+                         f"({redact(json.dumps(sent))[:120]})")
+                subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+                time.sleep(2)
+                since = time.monotonic()
+                launched = subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True,
+                                          text=True, timeout=60)
+                pid_match = re.search(r":\s*(\d+)\s*$", launched.stdout or "")
+                pid = pid_match[1] if launched.returncode == 0 and pid_match else None
+                # `log stream` delivers lines late, so a line is this launch's only by the process id its
+                # chat line names; the mark is the first after that line (the old process is gone by then).
+                # No pid (the launch failed or printed none): nothing ties a line to this launch, so the
+                # sample is rejected at once rather than read from any chat line that arrives.
+                seen = phone_log.wait_at(re.compile(OPEN_LIVE_CHAT.pattern + rf" pid {pid}\b"), 60,
+                                         since=since) if pid else None
+                hit = phone_log.wait_at(LATEST_OUTPUT, 10, since=seen[0]) if seen else None
+                mac_streaming = streaming(chat()) if row == "duress" else None
+                shown = seen[1].group(1) if seen else None
+                running = seen[1].group(2) == "true" if seen else None
+                bad = (f"simctl launch failed or gave no pid (exit {launched.returncode}: "
+                       f"{redact((launched.stderr or launched.stdout or '').strip())[:80]})" if not pid else
+                       "no chat line from this launch in 60 s" if not seen else
+                       "no latest-output mark after its chat line" if not hit else
+                       f"showed chat {shown[:12]}, not the linked one" if shown not in mine else
+                       "the phone's chat was not running at its frame" if row == "duress" and not running else
+                       "the Mac's reply had finished by the frame" if row == "duress" and not mac_streaming else
+                       "the phone's chat was still running (not at rest)" if row == "idle fixture" and running else None)
+                samples.append(None if bad else int(hit[1].group(1)))
+                why.append(bad)
+            got = sorted(v for v in samples if v is not None)
+            rows[row] = {"samples_ms": samples, "rejected": why}
+            if len(got) == runs:
+                rows[row].update(p50_ms=percentile(got, 0.5), p95_ms=percentile(got, 0.95))
+                note(f"- open-live {row}: launch -> latest output line of the linked chat visible"
+                     f"{', its reply streaming on phone and Mac' if row == 'duress' else ', at rest'}, n={runs}: p50 "
+                     f"{rows[row]['p50_ms']:.0f} ms, p95 {rows[row]['p95_ms']:.0f} ms (samples {samples})")
+            else:
+                ok = False
+                note(f"- open-live {row}: {runs - len(got)} of {runs} launches not counted (samples {samples}; "
+                     f"why {[w for w in why if w]}) -> FAIL")
+    finally:
+        rec.send_signal(2)  # SIGINT ends the file cleanly
+        try:
+            rec.wait(30)
+        except subprocess.TimeoutExpired:
+            rec.kill()
+    with open(os.path.join(out, "open-live.json"), "w") as f:
+        json.dump({"runs": runs, "rows": rows, "mark": "chat_latest_output_frame",
+                   "duress": "each launch opens while the linked chat streams a long Claude reply "
+                             "(checked on the phone at its frame and on the Mac after it)"}, f, indent=1)
+    note("- open-live: video open-live.mp4, numbers open-live.json")
+    return ok
+
+
+# The size-yield leg (I17, Aziz 2026-12-03: "The Mac still shows the phone size despite me exiting the
+# workspace on phone a long while ago"): the paired phone opens the Mac's terminal straight from a link
+# (it claims its size, so the Mac's grid narrows to the phone's), then leaves it each way a person does:
+# back out to another workspace, the app to the background, the app killed. Each must give the Mac its
+# grid back within the size lease (8 s, plus the phone's 1 s release debounce and a margin). Last, the
+# phone stays on the terminal and the Mac's person focuses it and types: the Mac takes its grid back at
+# once (SIZE_YIELD_RECLAIM), however long the phone keeps its claim fresh. The Mac's
+# grid is the app's own topology (`snapshot.get` tab `columns`/`rows`), the phone's screen a simctl
+# capture. Asked for with the commit trailer `Pair-E2E-Size-Yield: 1` (or CMUX_PAIR_E2E_SIZE_YIELD=1).
+SIZE_YIELD_BOUND = 12.0  # seconds: the 8 s lease, the 1 s debounce, and the topology's own lag
+SIZE_YIELD_RECLAIM = 3.0  # seconds: the Mac's own input takes the grid back with the phone still on it
+SIZE_YIELD_PATHS = ("back-out", "background", "kill", "mac-types")
+
+
+def _terminal_tabs(snap):
+    top = snap.get("topology") or snap
+    for ws in top.get("workspaces") or []:
+        for screen in ws.get("screens") or [{"panes": ws.get("panes") or []}]:
+            for p in screen.get("panes") or []:
+                for t in p.get("tabs") or []:
+                    if t.get("kind") == "terminal":
+                        yield ws, t
+
+
+def size_yield_leg(simctl, udid, bundle_id, phone_env, rpc, out, phone_shot, note):
+    def found():
+        snap = rpc("snapshot.get")
+        return next(((ws, t) for ws, t in _terminal_tabs(snap)
+                     if ws.get("kind") != "home" and _tab_link_id(t) and t.get("columns")), None)
+
+    hit = wait_for(found, 30, every=1)
+    if not hit:
+        note("- size-yield: no terminal tab with a link id and a grid on the Mac -> FAIL")
+        return False
+    workspace, tab = hit
+    link = _tab_link_id(tab)
+    other = next((w for w in ((rpc("snapshot.get").get("topology") or {}).get("workspaces") or [])
+                  if w.get("id") != workspace.get("id")), None)
+
+    def grid():
+        snap = rpc("snapshot.get")
+        t = next((t for _, t in _terminal_tabs(snap) if _tab_link_id(t) == link), None)
+        return (t.get("columns"), t.get("rows")) if t else (None, None)
+
+    def mac_shot(name):
+        path = os.path.join(out, "screens", f"{name}.png")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        r = rpc("debug.window_snapshot", {"path": path}, timeout=60)
+        return f"screens/{name}.png" if isinstance(r, dict) and not r.get("error") else f"no Mac snapshot ({r})"
+
+    # Read the Mac's own grid with no phone on the terminal. The legs before this one leave the phone open on
+    # it (theme-file shows the live terminal), so the grid read then is the phone's claim: run after12
+    # (2026-12-04) read 53x37 here while the phone held 53x40 ("resize 53x40" in its log), and every path
+    # then waited for a grid narrower than the phone's own 53 columns, so the leg never timed a leave.
+    held = grid()
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+    time.sleep(SIZE_YIELD_BOUND)  # a closed phone gives the grid back within the lease
+    mac = grid()
+    note(f"- size-yield: the Mac's terminal at {mac[0]}x{mac[1]} with no phone on it "
+         f"({held[0]}x{held[1]} with the earlier legs' phone still open)")
+    video = os.path.join(out, "size-yield.mp4")
+    rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1)  # the recorder's first frame; it has no ready signal
+    rows, ok = [], True
+    env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link}")
+    try:
+        for path in SIZE_YIELD_PATHS:
+            subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+            back = wait_for(lambda: grid()[0] == mac[0] or None, 20, every=0.5)
+            subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
+            claimed = wait_for(lambda: (lambda g: g if g[0] and g[0] < mac[0] else None)(grid()), 60, every=0.5)
+            if not claimed:
+                note(f"- size-yield {path}: the phone never narrowed the Mac's grid in 60 s "
+                     f"(still {grid()}; Mac back before: {bool(back)}) -> FAIL")
+                ok = False
+                continue
+            shot_claimed = phone_shot(f"size-yield-{path}-1-claimed")
+            mac_claimed = mac_shot(f"size-yield-{path}-1-claimed-mac")
+            bound = SIZE_YIELD_BOUND
+            if path == "mac-types":
+                # The phone stays on the terminal, refreshing its claim; the Mac's person uses the tab.
+                time.sleep(SIZE_YIELD_BOUND)  # past the lease: the phone's claim must still hold
+                held = grid()
+                focus = rpc("action.run", {"action": "tab.focus", "origin": "script", "focus": True,
+                                           "target": f"tab:{tab.get('id')}", "args": {}}, timeout=60)
+                key = rpc("debug.key", {"key": "a"}, timeout=10)
+                how = (f"phone kept {held[0]}x{held[1]} for {SIZE_YIELD_BOUND:.0f} s; Mac focused the tab "
+                       f"({'ok' if isinstance(focus, dict) and not focus.get('error') else focus}) and typed "
+                       f"({'ok' if isinstance(key, dict) and not key.get('error') else key})")
+                bound = SIZE_YIELD_RECLAIM
+            elif path == "back-out":
+                target = f"cmux://workspace/{other.get('id')}" if other else None
+                done = subprocess.run(simctl + ["openurl", udid, target], capture_output=True, timeout=60) \
+                    if target else None
+                how = f"openurl another workspace (exit {done.returncode if done else 'none'})"
+            elif path == "background":
+                done = subprocess.run(simctl + ["launch", udid, "com.apple.Preferences"], capture_output=True,
+                                      timeout=60)
+                how = f"Settings app in front (exit {done.returncode})"
+            else:
+                done = subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+                how = f"app terminated (exit {done.returncode})"
+            left = time.monotonic()
+            restored = wait_for(lambda: grid()[0] == mac[0] or None, 30, every=0.25)
+            took = time.monotonic() - left
+            shot_after = phone_shot(f"size-yield-{path}-2-left")
+            mac_after = mac_shot(f"size-yield-{path}-2-left-mac")
+            passed = bool(restored) and took <= bound
+            ok &= passed
+            rows.append({"path": path, "how": how, "claimed": list(claimed), "mac": list(mac),
+                         "restored": bool(restored), "seconds": round(took, 2),
+                         "bound_s": bound, "shots": [shot_claimed, shot_after],
+                         "mac_shots": [mac_claimed, mac_after]})
+            note(f"- size-yield {path}: phone claimed {claimed[0]}x{claimed[1]}; {how}; the Mac's "
+                 f"{mac[0]} columns back {'in %.1f s' % took if restored else 'NOT in 30 s'} "
+                 f"(bound {bound:.0f} s) -> {'PASS' if passed else 'FAIL'}")
+    finally:
+        rec.send_signal(2)  # SIGINT ends the file cleanly
+        try:
+            rec.wait(30)
+        except subprocess.TimeoutExpired:
+            rec.kill()
+    with open(os.path.join(out, "size-yield.json"), "w") as f:
+        json.dump({"bound_s": SIZE_YIELD_BOUND, "rows": rows}, f, indent=1)
+    note("- size-yield: video size-yield.mp4, numbers size-yield.json")
+    return ok
+
+
 LINK_REFUSED = re.compile(r"mac_identity_changed|bad_mac_proof")
 
 
@@ -877,6 +1940,43 @@ def terminal_share(bmp_path, colors, tolerance=12):
     return [h / total for h in hits] if total else None
 
 
+SCREENS = ("home", "workspaces", "terminal", "chief", "chief-settings")
+SCREEN_LINE = re.compile(r"demo step: live-screens (%s|no \S+|end) ?(.*)" % "|".join(re.escape(n) for n in SCREENS))
+
+
+def screens_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot, note):
+    """With the Mac linked, every screen that says whether the Mac is there (DEBUG demo `live-screens`): Home,
+    Workspaces, the Mac's terminal, Chief and Chief's settings, a screenshot of each at its
+    `demo step: live-screens <name> <presence>` line. Passes when every screen came up with the one Mac state
+    (MacPresence) `up` (ask-02dd2cc9ee: "im also getting this in several screens despite my mac being connected")."""
+    since = time.monotonic()
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-screens"] + SETUP_DONE,
+                   env=phone_env, check=True, capture_output=True)
+    seen, missing = {}, []
+    while True:
+        hit = phone_log.wait_at(SCREEN_LINE, 240, since=since)
+        if not hit:
+            missing.append("timed out")
+            break
+        since, match = hit[0] + 1e-6, hit[1]
+        name, rest = match.group(1), match.group(2).strip()
+        if name == "end":
+            break
+        if name.startswith("no "):
+            missing.append(name)
+            if name == "no link":
+                break
+            continue
+        seen[name] = rest
+        note(f"- screens: {name} (Mac {rest or '?'}) {phone_shot('screens-' + name)}")
+    up = [n for n in SCREENS if seen.get(n) == "up"]
+    ok = len(up) == len(SCREENS)
+    note(f"- screens: {'PASS' if ok else 'FAIL'}, Mac up on {len(up)} of {len(SCREENS)}"
+         f"{'' if not missing else ' (' + ', '.join(missing) + ')'}")
+    return ok
+
+
 def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone_shot, rpc, screens, themes_dir,
                    support, out, note):
     """A theme file saved on the Mac repaints the paired iPhone's terminal (the `appearance` channel):
@@ -888,7 +1988,7 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
     ok = True
     since = time.monotonic()
     subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
-    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-terminal"],
+    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-terminal"] + SETUP_DONE,
                    env=phone_env, check=True, capture_output=True)
     shown = phone_log.wait_at(re.compile(r"demo step: live-terminal (shown|no \w+)"), 240, since=since)
     outcome = shown[1].group(1) if shown else "timed out"
@@ -964,16 +2064,29 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
     bad = [("a refused appearance.accent \"purple\"", theme_file_text({**looks[current], "appearance.accent": "purple"})),
            ("a half-written file", theme_file_text(looks[current])[:20])]
     results, fallback_ok, seen = [], True, set()
+    # The refusal toast is off by default since #57694 (Leo 2026-11-25: refusals show at their Settings
+    # row, not as a popup); this leg turns it on in its own tagged app (Debug Settings'
+    # settings.diagnosticToast) so the notice's text can be read, and puts the default back after.
+    # The tunable store registers on its first use (Debug Settings or `activate`); a set before it
+    # would not reach the toast's read.
+    rpc("debug.tunables", {"action": "activate"}, timeout=5)
+    toast_on = rpc("debug.tunables", {"action": "set", "key": "settings.diagnosticToast", "value": "untilClosed"}, timeout=5)
+    if not (isinstance(toast_on, dict) and toast_on.get("value") == "untilClosed"):
+        results.append(f"debug.tunables set settings.diagnosticToast answered {redact(json.dumps(toast_on))[:160]}")
     for what, text in bad:
         mark = time.monotonic()
         write_theme_file(themes_dir, text)
-        toasts, deadline = set(), time.monotonic() + THEME_FILE_HOLD
+        toasts, others, windows, deadline = set(), set(), 0, time.monotonic() + THEME_FILE_HOLD
         while time.monotonic() < deadline:
             reply = rpc("debug.toast", {}, timeout=5)
-            for window in (reply.get("windows") or []) if isinstance(reply, dict) else []:
+            found = (reply.get("windows") or []) if isinstance(reply, dict) else []
+            windows = max(windows, len(found))
+            for window in found:
                 for toast in window.get("toasts") or []:
                     if file_label in str(toast.get("message", "")):
                         toasts.add(str(toast.get("message")))
+                    else:
+                        others.add(str(toast.get("message", ""))[:120])
             time.sleep(0.5)
         moved = phone_log.wait_at(other, 0, since=mark)
         kept = moved is None
@@ -981,8 +2094,11 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
         seen |= toasts
         fallback_ok = fallback_ok and kept and bool(named)
         results.append(f"{what}: phone {'kept ' + good if kept else 'MOVED to ' + moved[1].group(0)[-7:]} for "
-                       f"{THEME_FILE_HOLD} s; Mac notice {('names it: ' + repr(named[0][:160])) if named else 'NAMES NO FILE'}")
+                       f"{THEME_FILE_HOLD} s; Mac notice {('names it: ' + repr(named[0][:160])) if named else 'NAMES NO FILE'}"
+                       # A miss says what the Mac showed instead: no window (a toast waits for a key window) or other toasts.
+                       + ("" if named else f" ({windows} window(s); other toasts {redact(str(sorted(others)[:3]))})"))
     write_theme_file(themes_dir, theme_file_text(looks[current]))  # the last good look again
+    rpc("debug.tunables", {"action": "set", "key": "settings.diagnosticToast", "value": None}, timeout=5)
     note(f"- theme-file fallback {'PASS' if fallback_ok else 'FAIL'}: " + "; ".join(results))
     return ok and fallback_ok
 
@@ -1058,6 +2174,391 @@ def discovery_restart(app, exe, env, out, support, status, phone_log, streams, p
     return restarted.proc, ok
 
 
+RECONNECT_BOUND = 30  # seconds after the link comes back that the phone may take to reattach
+
+
+def app_tree(pid):
+    """PID and its children (the Mac app and its cmux-mobile-host, which holds the phone's link)."""
+    rows = subprocess.run(["/bin/ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True).stdout.split("\n")
+    kids = [int(r.split()[0]) for r in rows if len(r.split()) == 2 and r.split()[1] == str(pid)]
+    return [pid] + kids
+
+
+def reconnect_after_drop(app, drops, simctl, udid, out, status, phone_log, phone_shot, note):
+    """cmux#56894's redial, on a phone: for each of DROPS seconds the paired Mac app and its children (hostd)
+    are frozen (SIGSTOP: every socket stays open and silent, as a dead Wi-Fi or a stalled relay looks to the
+    phone), then resumed. Nothing touches the phone. It passes when, within RECONNECT_BOUND s of the resume,
+    the Mac lists the phone connected again and, if the phone began a new dial during the drop, that dial
+    reached a fresh mark (CONNECT_FRESH). simctl records the phone's screen for the whole leg."""
+    video = os.path.join(out, "reconnect-after-drop.mp4")
+    rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", video],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)  # recordVideo's first frame
+    ok_all = True
+    try:
+        for seconds in drops:
+            before = wait_for(lambda: status().get("connectedPhones", 0) >= 1, 30, every=1)
+            pids = app_tree(app.pid)
+            t_drop = time.monotonic()
+            for pid in pids:
+                os.kill(pid, signal.SIGSTOP)  # this script's own Mac app and its children only
+            try:
+                time.sleep(seconds)
+            finally:
+                for pid in pids:
+                    try:
+                        os.kill(pid, signal.SIGCONT)
+                    except ProcessLookupError:
+                        pass
+            t_back = time.monotonic()
+
+            def reattached():
+                if status().get("connectedPhones", 0) < 1:
+                    return False
+                fresh = [m.group(1) for at, line in zip(list(phone_log.times), list(phone_log.lines))
+                         if at >= t_drop and (m := TIMING.search(line.rstrip())) and m.group(2) in CONNECT_FRESH]
+                started = {m.group(1) for at, line in zip(list(phone_log.times), list(phone_log.lines))
+                           if at >= t_drop and (m := TIMING.search(line.rstrip())) and m.group(2) == "dial_start"}
+                return not started or bool(started & set(fresh))
+
+            back = wait_for(reattached, RECONNECT_BOUND, every=0.5)
+            took = time.monotonic() - t_back
+            dials = sorted({m.group(1) for at, line in zip(list(phone_log.times), list(phone_log.lines))
+                            if at >= t_drop and (m := TIMING.search(line.rstrip())) and m.group(2) == "dial_start"})
+            ok = bool(back)
+            ok_all = ok_all and ok
+            note(f"- reconnect after a {seconds} s drop (Mac app + hostd SIGSTOP, pids {len(pids)}): connected before "
+                 f"{'yes' if before else 'NO'}; phone redials during/after: {', '.join(dials) or 'none (the link held)'}; "
+                 f"{'reattached %.1f s after the link came back' % took if ok else 'NOT reattached in %d s' % RECONNECT_BOUND}"
+                 f", no tap; phone {phone_shot(f'phone-after-drop-{seconds}s')} -> {'PASS' if ok else 'FAIL'}")
+    finally:
+        rec.send_signal(signal.SIGINT)  # recordVideo writes the file's index on SIGINT
+        try:
+            rec.wait(30)
+        except subprocess.TimeoutExpired:
+            rec.kill()
+    note(f"- reconnect recording: {os.path.basename(video) if os.path.exists(video) else 'none (recordVideo failed)'}")
+    return ok_all
+
+
+FLAP_ANCHOR = "com.apple/cmuxflap"  # the stock /etc/pf.conf evaluates anchor "com.apple/*"
+FLAP_DWELL = {"udp": 10, "dark": 8}  # seconds each flip keeps the link blocked
+FLAP_MODES = {"udp": "UDP blocked (Wi-Fi gone, TCP relay up)", "dark": "all blocked (short outage)"}
+# The phone's link library logs each handshake initiation it sends (new, repeated, resent) and each one
+# answered at debug (cmux-mobile-link dial/wireguard.rs); answers lost = sent - answered, #63296's terms.
+FLAP_LINK_LOG = "info,cmux_mobile_link::dial=debug"
+HS_SENT = re.compile(r"WireGuard (sends a handshake initiation|repeats an unanswered handshake initiation"
+                     r"|resends its handshake initiation)")
+HS_NEW = re.compile(r"WireGuard sends a handshake initiation")
+HS_ANSWERED = re.compile(r"WireGuard hears its handshake initiation answered")
+HS_TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z")
+
+
+def flap_spec(text):
+    """`--flaps`: N (1-99) flips, or duration:S,every:A-B (S s of flips, each block and gap A..B s)."""
+    if re.fullmatch(r"[1-9][0-9]?", text):
+        return {"count": int(text)}
+    m = re.fullmatch(r"duration:([1-9][0-9]{1,3}),every:([1-9][0-9]?)-([1-9][0-9]?)", text)
+    if not m or int(m.group(2)) > int(m.group(3)):
+        raise argparse.ArgumentTypeError(f"--flaps wants N or duration:S,every:A-B, got {text!r}")
+    return {"duration_s": int(m.group(1)), "every_s": [int(m.group(2)), int(m.group(3))],
+            "seed": secrets.randbelow(1 << 31)}
+
+
+def handshake_events(path):
+    """(wall time, "sent" | "new" | "answered") from the phone's link log, in order."""
+    events = []
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                m = HS_TIME.search(line[:40])
+                if not m:
+                    continue
+                at = calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + float(m.group(2) or 0)
+                if HS_SENT.search(line):
+                    events.append((at, "sent"))
+                    if HS_NEW.search(line):
+                        events.append((at, "new"))
+                elif HS_ANSWERED.search(line):
+                    events.append((at, "answered"))
+    except OSError:
+        pass
+    return events
+
+
+def handshake_count(events, start, end):
+    sent = sum(1 for at, k in events if start <= at < end and k == "sent")
+    answered = sum(1 for at, k in events if start <= at < end and k == "answered")
+    return {"sent": sent, "answered": answered, "lost": max(0, sent - answered)}
+
+
+def pf(*args, stdin=None):
+    """`sudo -n pfctl ARGS`: (exit code, stdout + stderr). Never prompts: no sudo is a NOT RUN, not a hang."""
+    try:
+        done = subprocess.run(["/usr/bin/sudo", "-n", "/sbin/pfctl", *args], input=stdin, capture_output=True,
+                              text=True, timeout=30, **({} if stdin is not None else {"stdin": subprocess.DEVNULL}))
+        return done.returncode, (done.stdout + done.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return 1, f"{type(error).__name__}: {error}"
+
+
+def phone_pid(simctl, udid, bundle_id):
+    """The simulator app's host pid (simulator processes are host processes), from the sim's launchctl."""
+    rows = subprocess.run(simctl + ["spawn", udid, "launchctl", "list"], capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, timeout=30).stdout.splitlines()
+    for row in rows:
+        parts = row.split()
+        if len(parts) >= 3 and f"UIKitApplication:{bundle_id}[" in parts[2] and parts[0].isdigit():
+            return int(parts[0])
+    return None
+
+
+def sockets(pids):
+    """lsof's internet sockets of PIDS: [(proto, local "ip:port", remote "ip:port" or "", state)]."""
+    if not pids:
+        return []
+    rows = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-p", ",".join(map(str, pids)), "-i"],
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30).stdout.splitlines()
+    found = []
+    for row in rows[1:]:
+        parts = row.split()
+        if len(parts) < 9 or parts[7] not in ("TCP", "UDP"):
+            continue
+        name = parts[8]
+        local, _, remote = name.partition("->")
+        state = parts[9].strip("()") if len(parts) > 9 else ""
+        found.append((parts[7].lower(), local, remote, state))
+    return found
+
+
+def split_host(addr):
+    host, _, port = addr.rpartition(":")
+    return host.strip("[]"), port
+
+
+def flap_targets(phone, hostd_pids):
+    """What one flip blocks: the phone's remote peers (relay, signaling, LAN; not loopback, not the tailnet,
+    which also carries this Mac's own fleet link) and the ports hostd listens on or sends UDP from (the
+    phone's direct path to the Mac, loopback included)."""
+    peers, ports = set(), set()
+    for proto, local, remote, state in sockets([phone] if phone else []):
+        if remote:
+            host, _ = split_host(remote)
+            first = host.split(".")
+            if host in ("127.0.0.1", "::1") or host.startswith("fe80") or (
+                    len(first) == 4 and first[0] == "100" and 64 <= int(first[1]) < 128):
+                continue
+            peers.add(host)
+    for proto, local, remote, state in sockets(hostd_pids):
+        _, port = split_host(local)
+        if port.isdigit() and (state == "LISTEN" or proto == "udp"):
+            ports.add((proto, int(port)))
+    return sorted(peers), sorted(ports)
+
+
+def flap_rules(mode, peers, ports):
+    """The anchor's rules for MODE: "udp" drops UDP to and from the peers and hostd's ports (DNS stays up),
+    "dark" drops TCP and UDP both."""
+    protos = "udp" if mode == "udp" else "{ tcp udp }"
+    rules = []
+    for host in peers:
+        fam = "inet6" if ":" in host else "inet"
+        rules.append(f"block drop quick {fam} proto {protos} from any to {host} port != 53")
+        rules.append(f"block drop quick {fam} proto {protos} from {host} port != 53 to any")
+    for port in sorted({p for _, p in ports}):
+        rules.append(f"block drop quick proto {protos} from any to any port {port}")
+        rules.append(f"block drop quick proto {protos} from any port {port} to any")
+    return "\n".join(rules) + "\n"
+
+
+def flap_leg(app, spec, simctl, udid, bundle_id, out, status, phone_log, phone_shot, note, relaunch):
+    """Leo's flapping Wi-Fi/cellular path, on the real client path (ask-7a463b923d): FLAPS flips, alternating
+    "udp" (UDP to the phone's peers and hostd's ports dropped: Wi-Fi gone, the TCP relay is what is left) and
+    "dark" (TCP and UDP dropped: a short outage), each held FLAP_DWELL s through the pf anchor FLAP_ANCHOR,
+    then lifted. Each row times lift -> the phone attached again, the reconnect leg's test (the Mac lists it
+    connected and any dial begun since the block reached a CONNECT_FRESH mark). The pf drop is real packet
+    loss on this host; the interface change is not (the simulator shares the Mac's network stack and never
+    sees a Wi-Fi -> cellular path change). Writes flaps.json; teardown always flushes the anchor and releases
+    the pf enable token. Without `sudo -n pfctl` it is NOT RUN, never a pass.
+
+    SPEC is {"count": N} (block FLAP_DWELL by mode, then wait for a settled link) or {"duration_s": S,
+    "every_s": [A, B]} (Leo's flapping path for S s: each block and each gap after it jittered in A..B s,
+    seeded; a reattach slower than its gap is still timed in full, the next block waits for it). Each row
+    also counts the phone's WireGuard handshake initiations sent and answered from block to reattach (the
+    phone relaunched with its link log on: RELAUNCH(path)); "N of M handshake answers lost" sums them."""
+    count, duration = spec.get("count"), spec.get("duration_s")
+    lo, hi = spec.get("every_s") or (0, 0)
+    rng = random.Random(spec.get("seed"))
+    report = {"flaps": spec, "anchor": FLAP_ANCHOR, "fault": "real: pf drops this host's packets; simulated: "
+              "the Wi-Fi -> cellular interface change (none in the simulator)", "rows": []}
+    path = os.path.join(out, "flaps.json")
+
+    def save():
+        with open(path, "w") as f:
+            json.dump(report, f, indent=2)
+
+    code, info = pf("-s", "info")
+    if code != 0:
+        report["not_run"] = f"sudo -n pfctl -s info exited {code}: {info[-300:]}"
+        save()
+        note(f"- flaps: NOT RUN (no root pf on this host: {redact(info)[-200:]})")
+        return False
+    code, main_rules = pf("-s", "rules")
+    if 'anchor "com.apple/*"' not in main_rules:
+        report["not_run"] = "the main pf ruleset does not evaluate com.apple/*: " + main_rules[-300:]
+        save()
+        note("- flaps: NOT RUN (pf's main ruleset has no com.apple/* anchor, a rule there would not apply)")
+        return False
+    link_log = os.path.join(out, "phone-link.log")
+    relaunch(link_log)
+    linked = wait_for(lambda: status().get("connectedPhones", 0) >= 1, 90, every=1)
+    note(f"- flaps: phone relaunched with its link log ({FLAP_LINK_LOG}), "
+         f"{'attached again' if linked else 'NOT attached in 90 s'}")
+    code, enabled = pf("-E")
+    token = next((line.split(":", 1)[1].strip() for line in enabled.splitlines() if line.startswith("Token")), None)
+    video = os.path.join(out, "flaps.mp4")
+    rec = None
+    if not duration:  # 30 min of video would outgrow the evidence zip
+        rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", video],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(2)
+    note(f"| flip | mode | dwell s | Mac saw phone drop | phone redials (transport) | escaped to | reattach s | "
+         f"handshake answers lost/sent | result |")
+    note("|---|---|---|---|---|---|---|---|---|")
+    leg_start = time.time()
+    end_at = time.monotonic() + duration if duration else None
+    i = 0
+    try:
+        while (time.monotonic() < end_at) if duration else (i < count):
+            i += 1
+            mode = "udp" if i % 2 == 1 else "dark"
+            if duration:
+                dwell, gap = round(rng.uniform(lo, hi), 2), round(rng.uniform(lo, hi), 2)
+                before = status().get("connectedPhones", 0) >= 1
+            else:
+                dwell, gap = FLAP_DWELL[mode], None
+                before = wait_for(lambda: status().get("connectedPhones", 0) >= 1, 30, every=1)
+                time.sleep(3)  # a settled link, not one still finishing the last flip's dial
+            hostd = app_tree(app.pid)[1:]
+            phone = phone_pid(simctl, udid, bundle_id)
+            peers, ports = flap_targets(phone, hostd)
+            rules = flap_rules(mode, peers, ports)
+            row = {"flip": i, "mode": mode, "dwell_s": dwell, "gap_s": gap, "connected_before": bool(before),
+                   "phone_pid": phone, "peers": peers, "hostd_ports": [f"{p}/{n}" for p, n in ports]}
+            if not peers and not ports:
+                row.update(result="NOT RUN", why="no phone peers and no hostd ports to block")
+                report["rows"].append(row)
+                note(f"| {i} | {mode} | - | - | - | - | - | - | NOT RUN (nothing to block) |")
+                time.sleep(1)
+                continue
+            code, loaded = pf("-a", FLAP_ANCHOR, "-f", "-", stdin=rules)
+            _, listed = pf("-a", FLAP_ANCHOR, "-s", "rules")
+            if code != 0 or "block drop" not in listed:
+                row.update(result="NOT RUN", why=f"anchor load exited {code}: {loaded[-200:]}")
+                report["rows"].append(row)
+                note(f"| {i} | {mode} | - | - | - | - | - | - | NOT RUN (anchor did not load) |")
+                time.sleep(1)
+                continue
+            for host in peers:  # pf keeps established states past a new rule; drop theirs
+                pf("-k", "0.0.0.0/0" if ":" not in host else "::/0", "-k", host)
+                pf("-k", host)
+            if ports:
+                pf("-k", "127.0.0.1", "-k", "127.0.0.1")
+            t_block, w_block = time.monotonic(), time.time()
+            seen_low = False
+            while time.monotonic() - t_block < dwell:
+                if status().get("connectedPhones", 0) < 1:
+                    seen_low = True
+                time.sleep(0.5)
+            pf("-a", FLAP_ANCHOR, "-F", "all")
+            t_back = time.monotonic()
+
+            def marks(step):
+                return [(m.group(1), m.group(4)) for at, line in zip(list(phone_log.times), list(phone_log.lines))
+                        if at >= t_block and (m := TIMING.search(line.rstrip())) and m.group(2) == step]
+
+            def reattached():
+                if status().get("connectedPhones", 0) < 1:
+                    return False
+                fresh = {a for step in CONNECT_FRESH for a, _ in marks(step)}
+                started = {a for a, _ in marks("dial_start")}
+                return not started or bool(started & fresh)
+
+            back = wait_for(reattached, RECONNECT_BOUND, every=0.25)
+            took = time.monotonic() - t_back
+            w_back = time.time()
+            if gap is not None and (rest := gap - took) > 0:
+                time.sleep(rest)  # the link stays up for its jittered gap; a slower reattach ate it
+            time.sleep(0.5)  # the log line of an answer at reattach reaches the file
+            hs = handshake_count(handshake_events(link_log), w_block, w_back)
+            dials = marks("dial_start")
+            after_peers, _ = flap_targets(phone_pid(simctl, udid, bundle_id), app_tree(app.pid)[1:])
+            escaped = sorted(set(after_peers) - set(peers))
+            held = not dials and not seen_low
+            ok = bool(back)
+            row.update(mac_saw_drop=seen_low, dials=[f"{a} {d}".strip() for a, d in dials], escaped_to=escaped,
+                       reattach_s=round(took, 2) if ok else None, held=held, handshakes=hs,
+                       gap_overrun=gap is not None and took > gap, result="PASS" if ok else "FAIL")
+            report["rows"].append(row)
+            save()
+            note(f"| {i} | {mode} | {dwell} | {'yes' if seen_low else 'no'} | "
+                 f"{'; '.join(f'{a} {d}'.strip()[:60] for a, d in dials) or 'none (link held)'} | "
+                 f"{', '.join(escaped) or '-'} | {'%.2f' % took if ok else '>%d' % RECONNECT_BOUND} | "
+                 f"{hs['lost']}/{hs['sent']} | "
+                 f"{'PASS' if ok else 'FAIL'}{' (held)' if held and ok else ''} |")
+    finally:
+        pf("-a", FLAP_ANCHOR, "-F", "all")
+        if token:
+            pf("-X", token)
+        if rec:
+            rec.send_signal(signal.SIGINT)
+            try:
+                rec.wait(30)
+            except subprocess.TimeoutExpired:
+                rec.kill()
+        _, left = pf("-a", FLAP_ANCHOR, "-s", "rules")
+        report["teardown"] = {"anchor_rules_left": left, "token_released": bool(token)}
+        save()
+    timed = [r["reattach_s"] for r in report["rows"] if r.get("reattach_s") is not None]
+    ran = [r for r in report["rows"] if r.get("result") in ("PASS", "FAIL")]
+    for scope, rows in (("all", ran), ("udp", [r for r in ran if r["mode"] == "udp"]),
+                        ("dark", [r for r in ran if r["mode"] == "dark"]),
+                        ("redialed", [r for r in ran if not r.get("held")])):
+        vals = [r["reattach_s"] for r in rows if r.get("reattach_s") is not None]
+        if vals:
+            report.setdefault("summary", {})[scope] = {"n": len(vals), "p50": round(percentile(vals, 0.5), 2),
+                                                        "p95": round(percentile(vals, 0.95), 2), "max": round(max(vals), 2),
+                                                        "fails": sum(1 for r in rows if r["result"] == "FAIL")}
+        if rows:
+            sent = sum(r["handshakes"]["sent"] for r in rows)
+            lost = sum(r["handshakes"]["lost"] for r in rows)
+            report.setdefault("summary", {}).setdefault(scope, {"n": 0}).update(
+                handshakes_sent=sent, handshake_answers_lost=lost)
+    events = handshake_events(link_log)
+    report["handshakes_leg"] = handshake_count(events, leg_start, time.time())
+    report["handshake_log"] = ("counted" if any(k == "new" for _, k in events) else
+                               "NOT MEASURED: no 'sends a handshake initiation' line in phone-link.log "
+                               "(a build before the counter, or the link log did not start)")
+    save()
+    hs_ok = report["handshake_log"] == "counted"
+    for scope, s in (report.get("summary") or {}).items():
+        lost = (f"; {s['handshake_answers_lost']} of {s['handshakes_sent']} handshake answers lost"
+                if hs_ok and "handshakes_sent" in s else "")
+        if "p50" in s:
+            note(f"- flaps {scope}: n {s['n']}, reattach p50 {s['p50']} s, p95 {s['p95']} s, max {s['max']} s, "
+                 f"fails {s['fails']}{lost}")
+        elif lost:
+            note(f"- flaps {scope}: none reattached{lost}")
+    leg = report["handshakes_leg"]
+    note("- flaps handshakes over the whole leg: " + (f"{leg['lost']} of {leg['sent']} handshake answers lost"
+         if hs_ok else report["handshake_log"]))
+    note(f"- flaps: {len(ran)}/{count or i} ran" + (f" over {duration} s, blocks and gaps {lo}-{hi} s "
+         f"(seed {spec['seed']}), {sum(1 for r in ran if r.get('gap_overrun'))} reattached past their gap"
+         if duration else "") + f", {len(timed)} reattached; flaps.json, "
+         f"{os.path.basename(video) if os.path.exists(video) else 'no recording'}")
+    return len(ran) == (count or len(ran)) and bool(ran) and all(r["result"] == "PASS" for r in ran)
+
+
 def random_file(path, size):
     """`size` random bytes (incompressible, as a video is), written 1 MiB at a time."""
     with open(path, "wb") as f:
@@ -1110,7 +2611,7 @@ def upload_leg(simctl, udid, bundle_id, phone_env, root, mac_name, size=UPLOAD_B
         "in <cwd>/.cmux/attachments/phone-<session>/": os.path.dirname(folder) == os.path.join(root, ".cmux", "attachments")
         and os.path.basename(folder).startswith("phone-"),
         "same size and SHA-256": os.path.isfile(stored) and sha256(stored) == want,
-        "footprint grew < 1/5 of the file": grew < size // 5,
+        f"footprint grew < {upload_footprint_limit(size) >> 20} MiB": grew < upload_footprint_limit(size),
     }
     failed = [name for name, ok in checks.items() if not ok]
     return not failed, (f"{'PASSED' if not failed else 'FAIL: ' + ', '.join(failed)}; {size:,} {'random' if random_bytes else 'sparse'} bytes"
@@ -1119,13 +2620,18 @@ def upload_leg(simctl, udid, bundle_id, phone_env, root, mac_name, size=UPLOAD_B
                         f"{result.get('footprintBefore', 0) >> 20} MiB before, +{grew >> 20} MiB at its peak")
 
 
+# A run's own tag: cmux-next-ios-sim.sh's step (`iospair-<sha8>-<pid>`, its PID in it) or an always-on pair's
+# (scripts/ios-live host.sh pair_tag, `livepair-<host>-<n>`: one per pair, built and held under that pair's drive lock).
+OWN_TAG = re.compile(r"iospair-[0-9a-f]+-\d+|livepair-[a-z0-9-]+-\d+")
+
+
 def step_tag(app):
-    """(bundle id, tag, LSEnvironment) of cmux-next-ios-sim.sh's own tagged Mac app. Its tag holds the
-    step's PID (`iospair-<sha8>-<pid>`), so every path named by the tag or bundle id is this run's."""
+    """(bundle id, tag, LSEnvironment) of the run's own tagged Mac app (OWN_TAG), so every path named by the tag or
+    bundle id is this run's."""
     info = plistlib.load(open(os.path.join(app, "Contents/Info.plist"), "rb"))
     ls_env = {k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()}
     bundle, tag = info.get("CFBundleIdentifier", ""), ls_env.get("CMUX_TAG", "")
-    if not re.fullmatch(r"iospair-[0-9a-f]+-\d+", tag) or not bundle.startswith("com.cmuxterm.app.debug."):
+    if not OWN_TAG.fullmatch(tag) or not bundle.startswith("com.cmuxterm.app.debug."):
         raise SystemExit(f"the Mac app is not this step's tagged build ({bundle!r}, CMUX_TAG {tag!r})")
     return bundle, tag, ls_env
 
@@ -1158,12 +2664,22 @@ def forget_tag(app):
         _forget_tag_files(app, bundle, tag, ls_env)
 
 
+def _reload_log_path(tag):
+    """reload.sh's log for TAG, as scripts/lib/reload-log-path.sh names it (a folder of this account's own). The
+    helper only prints a path (id, tr, sed), so it takes no time limit."""
+    try:
+        return subprocess.run([os.path.join(ROOT, "scripts/lib/reload-log-path.sh"), tag], capture_output=True,
+                              text=True, check=True, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""  # nothing to remove: the folder is this run's account's, and the next reload empties the log
+
+
 def _forget_tag_files(app, bundle, tag, ls_env):
     """forget_tag's files, folders and defaults domain (see there)."""
     slug = re.sub(r"[^a-z0-9]+", "-", bundle[len("com.cmuxterm.app.debug."):].lower()).strip("-")
     safe = re.sub(r"[^A-Za-z0-9.-]", "_", bundle)  # CrashReportWriter.safe
     homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
-    dirs, files = [], [f"/tmp/cmux-reload-{tag}.log", f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
+    dirs, files = [], [_reload_log_path(tag), f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
                        f"/tmp/cmux-next-irx-journal-{tag}.jsonl", f"/tmp/cmux-dev-{slug}-last-socket-path"]
     sock = ls_env.get("CMUX_SOCKET_PATH", "")
     if tag in os.path.basename(sock):
@@ -1224,9 +2740,13 @@ class RigKeychain:
 
     NO_DEFAULT = "A default keychain could not be found"
 
-    def __init__(self, app):
-        self.bundle, tag, _ = step_tag(app)
-        self.dir = os.path.join(os.path.dirname(os.path.realpath(app)), f"pair-rig-keychain-{tag}")
+    def __init__(self, app, bundle=None, label=None):
+        # The pair rig's tagged app names its own bundle and tag; another fleet step's app (the Cloud MVP
+        # readback's side copy, cloud-mvp-nightly-readback.py) passes its bundle id and a label.
+        if bundle is None:
+            bundle, label, _ = step_tag(app)
+        self.bundle = bundle
+        self.dir = os.path.join(os.path.dirname(os.path.realpath(app)), f"pair-rig-keychain-{label}")
         self.path = os.path.join(self.dir, "rig.keychain-db")
         self.state = os.path.join(self.dir, "state.json")
 
@@ -1499,4 +3019,22 @@ if __name__ == "__main__":
         for line in sys.stdin:
             sys.stdout.write(redact(line))
         sys.exit(0)
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit as stop:
+        # A reason given as text (SystemExit("...")) goes to stderr, which the simulator step's log can
+        # lose (aws-m4pro-4, step 39e3f0d5: exit 1 right after "- pairing:", no reason). Say it on stdout
+        # and in SUMMARY.md too, so a failed run names its cause.
+        if isinstance(stop.code, str):
+            line = f"- FAIL: {stop.code}"
+            print(line, flush=True)
+            if "--summary" in sys.argv[1:-1]:
+                try:
+                    with open(sys.argv[sys.argv.index("--summary") + 1], "a") as f:
+                        f.write(line + "\n")
+                except OSError:
+                    pass
+        raise
+    except Exception:
+        traceback.print_exc(file=sys.stdout)  # the same reason: a traceback on stderr alone can be lost
+        raise

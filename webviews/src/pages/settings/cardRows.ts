@@ -1,7 +1,7 @@
 // The schema rows each card draws itself, so SectionView can leave them out of their groups
 // without importing the card. The cards load on demand (components/cardModules.tsx); these keys
 // stay in the page's startup script, the card's code and art do not.
-import { useSettingsState } from "./context";
+import { useSettingsSelector } from "./context";
 import { DARK_KEY, DYNAMIC_KEY, LIGHT_KEY, LOCATION_KEY, SCHEDULE_KEY } from "./wallpaperSwitch";
 
 export const CHIEF_PET_ENABLED = "home.chiefPetEnabled";
@@ -73,7 +73,7 @@ export const BACKDROP_ROWS: ReadonlySet<string> = new Set([
 
 /** Whether the background picker draws (the host lists the art); its rows show in their group otherwise. */
 export function useBackdropsShown(): boolean {
-  return (useSettingsState().host?.backdrops ?? []).length > 0;
+  return useSettingsSelector((state) => (state.host?.backdrops ?? []).length > 0);
 }
 
 /** `appearance.machineColors`: a machine's color, keyed by its color key. The card draws it, not a map row. */
@@ -98,6 +98,9 @@ export const ROTATE_FAVORITES_KEY = "appearance.rotateFavoriteThemes";
 /** appearance.themeFile: the look from a file in the themes folder, drawn here as its setting row
  * after the Highlight Color (another App Theme key: its group would draw a second card for it). */
 export const THEME_FILE_KEY = "appearance.themeFile";
+/** appearance.mode: the app's Light, Dark or Match System (#58014), drawn here as its setting row first
+ * in the card (another App Theme key: its group would draw a second "App Theme" card for it). */
+export const APPEARANCE_MODE_KEY = "appearance.mode";
 /** customize.doctorNotice: the customization notices toggle, drawn here as its setting row after the
  * theme file (the App Theme group's last key: its group would draw a second card for it). */
 export const DOCTOR_NOTICE_KEY = "customize.doctorNotice";
@@ -115,6 +118,5 @@ export const SPACE_ROWS: ReadonlySet<string> = new Set([
 
 /** Whether the active window has a second space: until then no Settings page names spaces. */
 export function useSeveralSpaces(): boolean {
-  const { host } = useSettingsState();
-  return (host?.rooms?.length ?? 0) > 1;
+  return useSettingsSelector((state) => (state.host?.rooms?.length ?? 0) > 1);
 }

@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! The hub carrier and the node key lock (split out of `hub_carrier.rs`).
 
 use super::*;
@@ -12,6 +13,7 @@ fn joined_hub(home: &std::path::Path) -> Arc<crate::hub::Hub> {
         team_messaging: true,
         credential: Some("join".into()),
         control_from: Vec::new(),
+        direct_send: false,
     });
     let store = crate::store::open(&config.store, home).unwrap();
     crate::hub::Hub::new(config, store)
@@ -137,6 +139,7 @@ fn a_ticket_for_a_machine_the_hub_does_not_know_says_join_it() {
     assert!(said.contains("sign in to the cmux app") && said.contains("then retry"), "{said}");
     let refusal = crate::machine_routes::refusal_of(&said);
     assert_eq!(refusal["reason"], "machine.not_joined");
+    #[cfg(unix)]
     assert!(cmux_remote::provider::TERMINAL_REFUSALS.contains(&"machine.not_joined"));
 }
 

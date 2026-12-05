@@ -5,13 +5,10 @@ import Testing
 /// "Allow iPhone to connect?" came only after a relaunch of the Mac app, 10 minutes after the
 /// phone opened, because a refusal stood until someone tapped Retry).
 @Suite struct PairingRetryTests {
-    @Test func aMacThatWasNotReadyIsAskedAgainSoonThenEvery30SecondsThenWaitsForRetry() {
-        for code in ["unavailable", "timeout", "closed", "pairing", "busy"] {
-            let delays = (0..<12).map { LinkPairing.retryDelay(after: code, attempt: $0) }
-            // Before: every 30 s for as long as the link lived. Now about 2.5 min of tries, then
-            // the refusal stays up with Retry (a new link starts over).
-            #expect(delays == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), .seconds(30), .seconds(30), .seconds(30),
-                               nil, nil, nil, nil])
+    @Test func aMacThatWasNotReadyIsAskedAgainSoonThenEvery30Seconds() {
+        for code in ["unavailable", "closed", "pairing", "busy"] {
+            let delays = (0..<8).map { LinkPairing.retryDelay(after: code, attempt: $0) }
+            #expect(delays == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), .seconds(30), .seconds(30), .seconds(30)])
         }
     }
 
@@ -27,17 +24,20 @@ import Testing
         }
     }
 
-    @Test func aRateLimitedAskWaitsAMinuteAFewTimes() {
-        #expect(LinkPairing.retryDelay(after: "rate_limited", attempt: 0) == .seconds(60))
-        #expect(LinkPairing.retryDelay(after: "rate_limited", attempt: 2) == .seconds(60))
-        #expect(LinkPairing.retryDelay(after: "rate_limited", attempt: 3) == nil)
+    /// Nobody answered in the Mac's whole wait (30 minutes): the phone does not ask again on a
+    /// timer (2026-12-03: every ~2 minutes on a Mac Aziz was not using). It asks again when the
+    /// person opens that Mac, or on a new link.
+    @Test func anAskNobodyAnsweredIsNotRepeatedOnATimer() {
+        #expect(LinkPairing.retryDelay(after: "timeout", attempt: 0) == nil)
+        #expect(LinkPairing.retryDelay(after: "timeout", attempt: 5) == nil)
     }
 
-    /// Every automatic retry has a last try (no-hangs): the team load and the chats' bind.
-    @Test func teamStartAndChatsRebindStop() {
-        let team = (1...7).map { RetryBounds.teamStartDelay(afterFailures: $0) }
-        #expect(team == [.seconds(5), .seconds(10), .seconds(20), .seconds(40), .seconds(60), nil, nil])
-        let chats = (0..<7).map { RetryBounds.chatsRebindDelay(attempt: $0) }
-        #expect(chats == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), nil, nil])
+    /// The phone outlasts the Mac's 30-minute hold, so an Allow given late still lets it in at once.
+    @Test func thePhoneWaitsAsLongAsTheMacHoldsItsAsk() {
+        #expect(LinkPairing.defaultApprovalTimeout >= .seconds(30 * 60))
+    }
+
+    @Test func aRateLimitedAskWaitsAMinute() {
+        #expect(LinkPairing.retryDelay(after: "rate_limited", attempt: 0) == .seconds(60))
     }
 }

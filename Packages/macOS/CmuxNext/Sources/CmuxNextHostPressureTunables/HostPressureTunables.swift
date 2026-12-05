@@ -35,6 +35,20 @@ public nonisolated enum HostPressureIndicatorStyle: String, Sendable, CaseIterab
     }
 }
 
+/// The popover's pressure gauges (RFD 0182 B10): off (the default) or one of three design versions.
+public nonisolated enum HostPressureGaugeStyle: String, Sendable, CaseIterable, TunableChoice {
+    case off, bars, meters, compact
+
+    public var tunableTitle: String {
+        switch self {
+        case .off: "Off"
+        case .bars: "Bars with their numbers"
+        case .meters: "Segmented meters"
+        case .compact: "Compact chips"
+        }
+    }
+}
+
 /// Debug Settings of the host pressure indicator (DEV and NIGHTLY; Release and RC never activate
 /// the store, so they keep the defaults). English developer text, as every Debug Settings section.
 public nonisolated struct HostPressureTunables {
@@ -43,7 +57,7 @@ public nonisolated struct HostPressureTunables {
 
     /// Off (the default; Lawrence 2026-11-02: "get rid of host-pressure warning by default, can be enabled
     /// in cmd shift p tho"): no service, no timer, no reads. On (Debug Settings, or the palette's Show Host
-    /// Pressure Warning, `hostPressure.showWarning`): each seen window subscribes; one monitor reads every 15 s.
+    /// Pressure Warning, `hostPressure.showWarning`): each seen window subscribes; one monitor reads on events (a window coming into sight, memory pressure), never on a timer.
     public static let enabled = Tunable<Bool>.toggle(
         "hostPressure.enabled", section, "Show the host pressure indicator",
         help: "Off by default; the palette's Show Host Pressure Warning turns it on. On: a still gauge after the toolbar band when this Mac is busy or overloaded, with a popover of the load, acpmux's reasons and its busiest sessions. It reads the host every 15 seconds only while a window can be seen. Off: no indicator, no timer and no reads.",
@@ -65,5 +79,13 @@ public nonisolated struct HostPressureTunables {
         help: "Off by default. With the indicator on, at critical a banner names acpmux's reasons and offers Show Details. Off: the indicator only.",
         default: false, code: "HostPressureTunables.banner")
 
-    public static var all: [TunableDescriptor] { [enabled.descriptor, force.descriptor, style.descriptor, banner.descriptor] }
+    /// The pressure gauges, a new dev surface: off by default, and inert while off.
+    public static let gauges = Tunable<HostPressureGaugeStyle>.choice(
+        "hostPressure.gauges", section, "Pressure gauges",
+        help: "Off by default. With the indicator on, the popover shows one gauge per pressure the host reports (CPU, memory, and tokens, cache and Mac slots where acpmux has a reading), as bars, segmented meters or compact chips. Off: no gauges.",
+        default: .off, code: "HostPressureTunables.gauges")
+
+    public static var all: [TunableDescriptor] {
+        [enabled.descriptor, force.descriptor, style.descriptor, banner.descriptor, gauges.descriptor]
+    }
 }

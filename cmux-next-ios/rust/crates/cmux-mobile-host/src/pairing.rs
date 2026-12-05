@@ -45,8 +45,12 @@ use tokio::sync::watch;
 
 use crate::control::Event;
 
-/// How long a link waits for the user to answer the Mac's pairing prompt.
-pub const APPROVAL_WAIT: Duration = Duration::from_secs(120);
+/// How long a link waits for the user to answer the Mac's pairing prompt: long enough that the
+/// person gets to the Mac whenever they like, and the moment they press Allow the phone that asked
+/// is in, with nothing more to do on it. The Mac's prompt does not expire, so a shorter wait only
+/// made the phone ask again every couple of minutes (2026-12-03, Aziz's other Mac: `unpaired` on
+/// every channel about every 2 minutes while he used his first Mac).
+pub const APPROVAL_WAIT: Duration = Duration::from_secs(30 * 60);
 /// How long hostd waits for the phone's signature.
 const SIGNATURE_WAIT: Duration = Duration::from_secs(30);
 const DOMAIN: &str = "cmux-mobile-link-auth-v1";
@@ -212,16 +216,8 @@ pub struct Pairing {
     /// Notification replies already applied, over a link or from the mailbox
     /// (`mailbox.rs`): a reply that came both ways is applied once.
     pub spent_replies: Arc<crate::mailbox::SpentReplies>,
-    /// The highest settled mailbox `seq` per phone (`mailbox.rs`, `mailbox-cursor.json`).
-    pub mailbox_cursor: Arc<crate::mailbox::MailboxCursor>,
     /// What other machines did here (`activity.rs`).
     pub activity: Arc<crate::activity::Activity>,
-    /// The requests this hostd asked the app about and still waits on, which another of the
-    /// person's paired devices may answer (`pair_requests.rs`).
-    pub waiting: Arc<crate::pair_requests::Waiting>,
-    /// What this Mac last published to the relay cache, per surface (`relay_feed.rs`): the
-    /// `relay` heads a `catch-up` reply carries. Empty while the feed is off.
-    pub relay_heads: Arc<crate::relay_feed::RelayHeads>,
 }
 
 impl Pairing {
@@ -240,10 +236,7 @@ impl Pairing {
             identity: watch::channel(None).1,
             push_keys: Arc::new(crate::push_keys::PushKeys::memory()),
             spent_replies: Arc::new(crate::mailbox::SpentReplies::memory()),
-            mailbox_cursor: Arc::new(crate::mailbox::MailboxCursor::memory()),
             activity: Arc::new(crate::activity::Activity::memory()),
-            waiting: Arc::default(),
-            relay_heads: Arc::default(),
         }
     }
 
@@ -256,12 +249,6 @@ impl Pairing {
     /// With the store of applied notification replies.
     pub fn with_spent_replies(mut self, spent: Arc<crate::mailbox::SpentReplies>) -> Self {
         self.spent_replies = spent;
-        self
-    }
-
-    /// With the store of each phone's settled mailbox `seq`.
-    pub fn with_mailbox_cursor(mut self, cursor: Arc<crate::mailbox::MailboxCursor>) -> Self {
-        self.mailbox_cursor = cursor;
         self
     }
 
@@ -581,9 +568,6 @@ pub struct MacIdentity {
     /// mailbox replies are sealed to it.
     boxed: Arc<p256::SecretKey>,
     box_public: String,
-    /// The same identity scalar as an ECDSA key: the relay cache's source key
-    /// (`relay_feed.rs`), which the phone checks against the identity it pinned.
-    relay: Arc<p256::ecdsa::SigningKey>,
 }
 
 impl std::fmt::Debug for MacIdentity {
@@ -608,14 +592,7 @@ impl MacIdentity {
         .ok()?;
         let boxed = crate::seal::box_key(&private)?;
         let box_public = crate::seal::point_hex(&boxed.public_key());
-        let relay = p256::ecdsa::SigningKey::from_slice(&private).ok()?;
-        Some(Self {
-            pair: Arc::new(pair),
-            public: public_hex.to_owned(),
-            boxed: Arc::new(boxed),
-            box_public,
-            relay: Arc::new(relay),
-        })
+        Some(Self { pair: Arc::new(pair), public: public_hex.to_owned(), boxed: Arc::new(boxed), box_public })
     }
 
     /// A fresh key (tests, and a hostd that runs without the app).
@@ -637,11 +614,6 @@ impl MacIdentity {
     /// The box key (opens mailbox replies).
     pub fn box_secret(&self) -> &p256::SecretKey {
         &self.boxed
-    }
-
-    /// The identity key as the relay cache's source key: what `relay_feed.rs` seals with.
-    pub fn relay_key(&self) -> &p256::ecdsa::SigningKey {
-        &self.relay
     }
 
     /// Raw `r || s` over `message`, as hex.
@@ -675,76 +647,6 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 /// An app bundle id as a phone states it: 1 to 155 ASCII letters, digits, `.` and `-`.
 fn is_bundle_id(id: &str) -> bool {
     (1..=155).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-}
-
-/// An app build number as a phone states it (`appBuild`, its CFBundleVersion): 1 to 32 ASCII
-/// letters, digits, `.` and `-`.
-fn is_app_build(build: &str) -> bool {
-    (1..=32).contains(&build.len())
-        && build.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-}
-
-/// Which phone app a bundle id is (project.yml): the App Store's, TestFlight's (cmux INTERNAL),
-/// a cmux Dev try build's (`dev.cmux.mobile<tag>`), another, or `unknown` when none was sent.
-pub fn app_variant(bundle_id: Option<&str>) -> &'static str {
-    match bundle_id {
-        None => "unknown",
-        Some("com.cmux.app") => "appstore",
-        Some("dev.cmux.app.internal") => "testflight",
-        Some(id) if id == "dev.cmux.mobile" || id.starts_with("dev.cmux.mobile.") => "dev",
-        Some(_) => "other",
-    }
-}
-
-/// The phone app a device last stated in its `auth` args (a claim, kept in memory so the Mac
-/// can tell which build connected).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PhoneApp {
-    pub bundle_id: Option<String>,
-    pub build: Option<String>,
-    pub variant: &'static str,
-}
-
-impl PhoneApp {
-    /// From `auth` args: a malformed or absent field is None (older phones send no `appBuild`).
-    pub fn from_args(args: &Value) -> Self {
-        let text = |key: &str| args.get(key).and_then(Value::as_str);
-        let bundle_id = text("bundleId").filter(|id| is_bundle_id(id)).map(str::to_owned);
-        let build = text("appBuild").filter(|b| is_app_build(b)).map(str::to_owned);
-        let variant = app_variant(bundle_id.as_deref());
-        Self { bundle_id, build, variant }
-    }
-}
-
-fn phone_apps() -> &'static Mutex<HashMap<String, PhoneApp>> {
-    static APPS: std::sync::OnceLock<Mutex<HashMap<String, PhoneApp>>> = std::sync::OnceLock::new();
-    APPS.get_or_init(Default::default)
-}
-
-/// Records the phone app `phone` states in `auth` args, logs it once with the link's path, and
-/// returns it. A machine's `auth` is not recorded.
-pub fn note_phone_app(phone: &str, args: &Value, path: Option<&str>) -> Option<PhoneApp> {
-    if crate::peer::PeerKind::parse(args.get("kind").and_then(Value::as_str).unwrap_or_default())
-        .is_some_and(|kind| kind.is_machine())
-    {
-        return None;
-    }
-    let app = PhoneApp::from_args(args);
-    tracing::info!(
-        device = phone,
-        variant = app.variant,
-        bundle = app.bundle_id.as_deref().unwrap_or("-"),
-        build = app.build.as_deref().unwrap_or("-"),
-        path = path.unwrap_or("-"),
-        "phone app"
-    );
-    phone_apps().lock().expect("phone apps").insert(phone.to_owned(), app.clone());
-    Some(app)
-}
-
-/// The phone app `phone` last stated, if it opened `auth` since hostd started.
-pub fn phone_app(phone: &str) -> Option<PhoneApp> {
-    phone_apps().lock().expect("phone apps").get(phone).cloned()
 }
 
 fn new_nonce() -> Result<String, Refused> {
@@ -942,9 +844,6 @@ async fn authenticate(
         Err(_) => return Err(("unavailable", "the Mac app has not loaded its paired iPhones yet".into())),
     }
     let mut asked = false;
-    // Held while this `auth` waits for the answer, so another paired device may give it
-    // (`pair_requests.rs`); dropped however the wait ends.
-    let mut held = None;
     let result = tokio::time::timeout(APPROVAL_WAIT, async {
         loop {
             let current = trust.borrow_and_update().clone().unwrap_or_default();
@@ -987,14 +886,6 @@ async fn authenticate(
                     bundle_id: bundle_id.clone(),
                     kind,
                 });
-                held = Some(pairing.waiting.hold(crate::pair_requests::WaitingRequest {
-                    device_id: phone.to_owned(),
-                    name: name.clone(),
-                    kind,
-                    identity_key: identity_key.to_owned(),
-                    approval_key: approval_key.to_owned(),
-                    since: Instant::now(),
-                }));
                 send(sender, json!({"pending": true})).await;
             }
             if trust.changed().await.is_err() {
@@ -1003,7 +894,6 @@ async fn authenticate(
         }
     })
     .await;
-    drop(held);
     match result {
         Ok(Ok(())) => {
             if let Some(push_key) = push_key {
@@ -1048,47 +938,12 @@ async fn send(sender: &ChannelSender, value: Value) {
 mod tests {
     use super::*;
 
+    /// The Mac holds an unanswered ask long enough that the person reaches the Mac whenever they
+    /// like (its prompt never expires), so the phone is not asked again every couple of minutes
+    /// (2026-12-03), and a channel behind `auth` waits that long too.
     #[test]
-    fn a_phone_app_is_named_by_its_bundle_id_and_build() {
-        assert_eq!(app_variant(Some("com.cmux.app")), "appstore");
-        assert_eq!(app_variant(Some("dev.cmux.app.internal")), "testflight");
-        assert_eq!(app_variant(Some("dev.cmux.mobile")), "dev");
-        assert_eq!(app_variant(Some("dev.cmux.mobile.my-tag")), "dev");
-        assert_eq!(app_variant(Some("dev.cmux.mobilex")), "other");
-        assert_eq!(app_variant(None), "unknown");
-        let app = PhoneApp::from_args(
-            &json!({"kind": "phone", "bundleId": "dev.cmux.app.internal", "appBuild": "1234"}),
-        );
-        assert_eq!(
-            app,
-            PhoneApp {
-                bundle_id: Some("dev.cmux.app.internal".into()),
-                build: Some("1234".into()),
-                variant: "testflight"
-            }
-        );
-        // An older phone sends no build; a malformed field is dropped, never refused.
-        let old = PhoneApp::from_args(&json!({"kind": "phone", "bundleId": "com.cmux.app"}));
-        assert_eq!(old.build, None);
-        assert_eq!(old.variant, "appstore");
-        let odd = PhoneApp::from_args(&json!({"bundleId": "a b", "appBuild": "1 2"}));
-        assert_eq!(odd, PhoneApp { bundle_id: None, build: None, variant: "unknown" });
-        assert!(!is_app_build(&"1".repeat(33)));
-    }
-
-    #[test]
-    fn the_phone_app_is_recorded_per_device_and_a_machine_is_not() {
-        let phone = "phone-app-record-test";
-        let args = json!({"kind": "phone", "bundleId": "dev.cmux.mobile.tag", "appBuild": "77"});
-        let noted = note_phone_app(phone, &args, Some("direct")).unwrap();
-        assert_eq!(phone_app(phone), Some(noted));
-        assert_eq!(phone_app(phone).unwrap().variant, "dev");
-        // A later auth from the same device replaces it.
-        note_phone_app(phone, &json!({"kind": "phone", "bundleId": "com.cmux.app", "appBuild": "80"}), None);
-        assert_eq!(phone_app(phone).unwrap().build.as_deref(), Some("80"));
-        let machine = "machine-app-record-test";
-        assert_eq!(note_phone_app(machine, &json!({"kind": "mac", "bundleId": "com.cmux.app"}), None), None);
-        assert_eq!(phone_app(machine), None);
+    fn an_unanswered_ask_is_held_half_an_hour() {
+        assert!(APPROVAL_WAIT >= Duration::from_secs(30 * 60));
     }
 
     #[test]

@@ -14,6 +14,14 @@ from pathlib import Path
 
 import yaml
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-next-hot-verify.yml"
 DROP = "Drop a reused workspace's repository"
@@ -53,11 +61,11 @@ class HotVerifyMirrorSeedTest(unittest.TestCase):
             "/var/lib/cmux-git/cmux.git",
             'mirror="${CMUX_GIT_MIRROR:-/var/lib/cmux-git/cmux.git}/objects"',
             "objects/info/alternates",
-            "git fetch --no-tags --no-recurse-submodules --depth=1",
             "git config core.sparseCheckout true",
             "git checkout -q --detach \"$SHA\"",
         ):
             self.assertIn(expected, run)
+        self.assertRegex(run, r"\bgit(?:\s+-c\s+\S+)*\s+fetch --no-tags --no-recurse-submodules --depth=1\b")
         self.assertNotIn("--filter", run)
 
     def test_every_drop_step_seeds_the_mirror(self) -> None:
@@ -72,7 +80,10 @@ class HotVerifyMirrorSeedTest(unittest.TestCase):
     def test_plan_fetches_are_retried_with_a_low_speed_bound(self) -> None:
         doc = yaml.safe_load(WORKFLOW.read_text())
         plan = next(s for s in doc["jobs"]["plan"]["steps"] if s.get("name") == "Plan")["run"]
-        self.assertIn("http.lowSpeedTime=30", plan)
+        self.assertIn("http.lowSpeedLimit=1", plan)
+        self.assertIn("http.lowSpeedTime=60", plan)
+        self.assertIn("for try in 1 2 3", plan)
+        self.assertIn('timeout "$bound" git', plan)
         self.assertNotIn("timeout 600 git fetch -q --no-tags --filter=blob:none --shallow-since=\"$since\"", plan)
         self.assertNotIn('timeout 120 git fetch -q --no-tags --filter=blob:none --deepen=', plan)
 
@@ -94,7 +105,7 @@ class HotVerifyMirrorSeedTest(unittest.TestCase):
             git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c", cwd=src)
             sha = git("rev-parse", "HEAD", cwd=src)
             mirror = t / "cmux.git"
-            git("clone", "-q", "--bare", str(src), str(mirror))
+            git_fixture_env.clone_repo(src, mirror, "--bare")
             (mirror / "cmux-ready").write_text("")
             ws = t / "ws"
             (ws / ".git").mkdir(parents=True)  # a reused workspace's old repository

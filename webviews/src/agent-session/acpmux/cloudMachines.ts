@@ -8,13 +8,20 @@
 import { useSyncExternalStore } from "react";
 import { environmentReady, type Environment } from "./environments";
 import { postNative } from "./native";
-import { activeTeamFromReply, type ActiveTeamTag } from "./TeamTag";
+import { activeTeamFromReply, type ActiveTeamTag } from "./teamTagModel";
 import { cloudPlanFromReply, type CloudPlanView } from "./cloudPlans";
 
 /// One machine of the account: its id, name and `CloudMachineStage` name (`ready`, `paused`,
 /// `requesting`, `creating`, `booting`, `connecting`, `failed`). `evictAt` (epoch ms) is when a
 /// machine left paused for 30 days is deleted unless it resumes; absent when the server does not say.
-export type CloudMachine = { id: string; name: string; stage: string; evictAt?: number; size?: CloudMachineSize };
+export type CloudMachine = {
+  id: string;
+  name: string;
+  stage: string;
+  evictAt?: number;
+  size?: CloudMachineSize;
+  cloudRegistryId?: string;
+};
 /// A machine's size as its record says it (`cloudMachine.list` `size`): vCPUs, memory and disk, each
 /// absent when the record does not say. The composer's machine card names it (MachineCard.tsx).
 export type CloudMachineSize = { cpu?: number; memoryMb?: number; diskMb?: number };
@@ -87,7 +94,7 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
   if (value?.signedIn !== true || value.loaded !== true || !Array.isArray(value.machines)) return [];
   const machines: CloudMachine[] = [];
   for (const raw of value.machines.slice(0, MAX_ROWS)) {
-    const { id, name, stage, evictAt, size: rawSize } = (raw ?? {}) as Record<string, unknown>;
+    const { id, name, stage, evictAt, size: rawSize, cloudRegistryId } = (raw ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
     const size = cloudMachineSize(rawSize);
     machines.push({
@@ -96,9 +103,20 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
       stage,
       ...(typeof evictAt === "number" && Number.isFinite(evictAt) && evictAt > 0 ? { evictAt } : {}),
       ...(size ? { size } : {}),
+      ...(typeof cloudRegistryId === "string" && cloudRegistryId ? { cloudRegistryId } : {}),
     });
   }
   return machines;
+}
+
+/// When the server last answered the list a reply carries (`lastSeenAt`, epoch ms): set only while the
+/// app, on a cold start before its first fresh read lands (control plane slow or down), answers with
+/// the list it kept from the last launch (`complete: false`). A fresh reply has none.
+export function cloudLastSeenFromReply(reply: unknown): number | undefined {
+  const value = reply as { signedIn?: unknown; loaded?: unknown; lastSeenAt?: unknown } | null | undefined;
+  if (value?.signedIn !== true || value.loaded !== true) return undefined;
+  const at = value.lastSeenAt;
+  return typeof at === "number" && Number.isFinite(at) && at > 0 ? at : undefined;
 }
 
 export function cloudSignedInFromReply(reply: unknown): boolean | undefined {
@@ -237,6 +255,32 @@ function publishTeam(next: ActiveTeamTag | undefined): void {
   for (const listener of listeners) listener();
 }
 
+/// The account's teams as the team menu lists them (the reply's `teams`), the active one marked (the reply's `team`,
+/// by id where it names one, else by name): the composer's Cloud options pick a team from these. Kept only in memory.
+export type CloudTeamRow = { id: string; name: string; personal: boolean; active: boolean };
+let accountTeams: readonly CloudTeamRow[] = [];
+
+/// The reply's `teams` as rows, the active one marked; none for a reply without a list.
+export function cloudTeamsFromReply(team: unknown, teams: unknown): CloudTeamRow[] {
+  if (!Array.isArray(teams)) return [];
+  const active = (team ?? {}) as { id?: unknown; name?: unknown };
+  const activeId = typeof active.id === "string" && active.id ? active.id : undefined;
+  const activeName = typeof active.name === "string" ? active.name.trim() : undefined;
+  return teams.flatMap((row) => {
+    const { id, name, personal } = (row ?? {}) as { id?: unknown; name?: unknown; personal?: unknown };
+    if (typeof id !== "string" || !id || typeof name !== "string" || !name.trim()) return [];
+    const trimmed = name.trim();
+    const isActive = activeId ? id === activeId : activeName !== undefined && trimmed === activeName;
+    return [{ id, name: trimmed, personal: personal === true, active: isActive }];
+  });
+}
+
+function publishTeams(next: readonly CloudTeamRow[]): void {
+  if (JSON.stringify(next) === JSON.stringify(accountTeams)) return;
+  accountTeams = next;
+  for (const listener of listeners) listener();
+}
+
 /// The account's Cloud plan as the reply's `plan` says it (cloudPlans.ts): `unknown` until a reply names one, after
 /// a refused read, and for an older app's reply. Kept only in memory, from this page's own reply.
 const UNKNOWN_PLAN: CloudPlanView = { state: "unknown", id: null, maxSize: null };
@@ -245,6 +289,16 @@ let cloudPlan: CloudPlanView = UNKNOWN_PLAN;
 function publishPlan(next: CloudPlanView): void {
   if (next.state === cloudPlan.state && next.id === cloudPlan.id && next.maxSize === cloudPlan.maxSize) return;
   cloudPlan = next;
+  for (const listener of listeners) listener();
+}
+
+/// The kept list's age (cloudLastSeenFromReply): set while the page shows machines from the last launch,
+/// cleared by a fresh reply, a refused read and a team change.
+let lastSeenAt: number | undefined;
+
+function publishLastSeen(next: number | undefined): void {
+  if (next === lastSeenAt) return;
+  lastSeenAt = next;
   for (const listener of listeners) listener();
 }
 
@@ -291,23 +345,69 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         publishAccount(signedIn);
         const answer = reply as { team?: unknown; teams?: unknown } | null | undefined;
         publishTeam(signedIn ? activeTeamFromReply(answer?.team, answer?.teams) : undefined);
+        publishTeams(signedIn ? cloudTeamsFromReply(answer?.team, answer?.teams) : []);
         publishPlan(plan);
+        publishLastSeen(cloudLastSeenFromReply(reply));
         publish(list);
+        rereadUnknownPlan(call, signedIn === true && plan.state === "unknown");
       }
       return plan;
     },
     (error: unknown) => {
       if ((error as { code?: unknown } | null)?.code === "native.not_connected") return UNKNOWN_PLAN;
       if (current()) {
+        rereadUnknownPlan(call, false);
         keepSignedIn(undefined);
         publishAccount(undefined);
         publishTeam(undefined);
+        publishTeams([]);
         publishPlan(UNKNOWN_PLAN);
+        publishLastSeen(undefined);
         publish([]);
       }
       return UNKNOWN_PLAN;
     },
   );
+}
+
+/// Waits before each read again of a signed-in reply whose plan is `unknown`. The app answers `unknown` while it
+/// is still loading the account (a cold start's kept list, a list not loaded yet, a plan read that failed), and the
+/// New Tab page reads only once on mount: without these the AutoCloud gate (autoCloud.ts) stays shut all session.
+/// Past the last wait it keeps reading every PLAN_REREAD_STEADY_MS while the plan stays unknown: a plan read that
+/// fails for longer than a minute (RFD 0072 run B readback 46321542327) no longer hides Runs On for good.
+export const PLAN_REREAD_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
+export const PLAN_REREAD_STEADY_MS = 60_000;
+type PlanRereadSchedule = (run: () => void, ms: number) => () => void;
+const timerSchedule: PlanRereadSchedule = (run, ms) => {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+};
+let planRereadDelays: readonly number[] = PLAN_REREAD_MS;
+let planRereadSteady = PLAN_REREAD_STEADY_MS;
+let planRereadSchedule: PlanRereadSchedule = timerSchedule;
+let planRereads = 0;
+let cancelPendingReread: (() => void) | undefined;
+
+function cancelPlanReread(): void {
+  cancelPendingReread?.();
+  cancelPendingReread = undefined;
+}
+
+/// After a current reply: `unknown` while signed in schedules the next read (PLAN_REREAD_MS, then every
+/// PLAN_REREAD_STEADY_MS); any other answer stops and resets them. A team change or reset in between drops the pending read.
+function rereadUnknownPlan(call: Call, unknown: boolean): void {
+  cancelPlanReread();
+  if (!unknown) {
+    planRereads = 0;
+    return;
+  }
+  const wait = planRereadDelays[planRereads] ?? planRereadSteady;
+  planRereads += 1;
+  const asked = generation;
+  cancelPendingReread = planRereadSchedule(() => {
+    cancelPendingReread = undefined;
+    if (asked === generation) void refreshCloudMachines(call);
+  }, wait);
 }
 
 /// The read the page's other reads wait on (`inFlight`), until it lands.
@@ -331,6 +431,9 @@ export function followCloudTeamChange(call: Call = postNative, target: EventTarg
   const changed = () => {
     generation += 1;
     inFlight = undefined;
+    cancelPlanReread();
+    planRereads = 0;
+    publishLastSeen(undefined);
     void refreshCloudMachines(call);
   };
   target.addEventListener(CLOUD_TEAM_CHANGE_EVENT, changed);
@@ -363,6 +466,26 @@ export function runCloudMachine(machine: CloudMachine, call: Call = postNative):
     );
 }
 
+/// What a fresh read said of a kept row's machine (freshCloudMachine): listed (act on it as listed), the
+/// app still answering the kept list (cmux Cloud unreachable: nothing is done), or no longer listed.
+export type FreshCloudPick = { state: "fresh"; machine: CloudMachine } | { state: "unreachable" } | { state: "gone" };
+
+/// A pick of a row from the kept list (lastSeenAt set) never acts on it: one fresh read first
+/// (`{fresh: true}`: the app waits for the server rather than answering the kept list again), then
+/// the machine as that read lists it.
+export async function freshCloudMachine(machine: CloudMachine, call: Call = postNative): Promise<FreshCloudPick> {
+  await readCloudPlanFresh(call);
+  if (lastSeenAt !== undefined) return { state: "unreachable" };
+  const listed = machines.find((candidate) => candidate.id === machine.id);
+  return listed ? { state: "fresh", machine: listed } : { state: "gone" };
+}
+
+/// Retry over the kept list: one fresh read, resolved once the app answered it (the server's list, or the
+/// kept one again when cmux Cloud is still unreachable).
+export async function retryCloudMachines(call: Call = postNative): Promise<void> {
+  await readCloudPlanFresh(call);
+}
+
 /// After a pause or resume the app runs the action in the background and its list catches up
 /// when the action's own list read lands (a resume may take as long as a machine's start, up to
 /// 16 minutes): the list is read at these waits (ms) after the pick, from every second to every
@@ -388,12 +511,23 @@ export async function readUntilMoved(
   }
 }
 
+export function cloudMachineForRegistry(registryId: string | undefined): CloudMachine | undefined {
+  if (!registryId) return undefined;
+  const matches = machines.filter((machine) => machine.cloudRegistryId === registryId);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function useCloudMachines(): readonly CloudMachine[] {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
 export function useCloudSignedIn(): boolean | undefined {
   return useSyncExternalStore(subscribe, accountSnapshot, accountSnapshot);
+}
+
+/// When the server last answered the list shown, while it is the one kept from the last launch.
+export function useCloudLastSeenAt(): number | undefined {
+  return useSyncExternalStore(subscribe, lastSeenSnapshot, lastSeenSnapshot);
 }
 
 /// The account state shown in capture diagnostics. This is deliberately read-only and mirrors the
@@ -412,9 +546,16 @@ const snapshot = () => machines;
 export function setCloudMachinesForTest(next: readonly CloudMachine[]): void {
   generation += 1;
   inFlight = undefined;
+  resetPlanRereadForTest();
   keepSignedIn(undefined);
   publishAccount(undefined);
+  publishLastSeen(undefined);
   publish(next);
+}
+
+/// Tests: the list as the kept one from the last launch, last answered at `at`.
+export function setCloudLastSeenForTest(at: number | undefined): void {
+  publishLastSeen(at);
 }
 
 /// Tests may seed the account state independently of the machine rows.
@@ -423,6 +564,9 @@ export function setCloudMachinesForTestAccount(next: boolean | undefined): void 
 }
 
 const accountSnapshot = () => accountSignedIn;
+const lastSeenSnapshot = () => lastSeenAt;
+/// The kept list's age as last read (the pick guard, tests).
+export const currentCloudLastSeenAt = lastSeenSnapshot;
 const teamSnapshot = () => activeTeam;
 /// The team as last read (tests and capture diagnostics).
 export const currentCloudTeam = teamSnapshot;
@@ -437,7 +581,30 @@ export function useCloudPlan(): CloudPlanView {
 
 /// Tests: the plan as if the app's reply named it.
 export function setCloudPlanForTest(next: CloudPlanView = UNKNOWN_PLAN): void {
+  cancelPlanReread();
+  planRereads = 0;
   publishPlan(next);
+}
+
+/// Tests: drops a pending plan read again and its count; `schedule` (default: timers) replaces how the next read
+/// waits until the next call, so a test fires it itself.
+export function resetPlanRereadForTest(schedule: PlanRereadSchedule = timerSchedule): void {
+  cancelPlanReread();
+  planRereads = 0;
+  planRereadDelays = PLAN_REREAD_MS;
+  planRereadSteady = PLAN_REREAD_STEADY_MS;
+  planRereadSchedule = schedule;
+}
+
+const teamsSnapshot = () => accountTeams;
+/// The account's teams as last read, the active one marked (the composer's Cloud options).
+export function useCloudTeams(): readonly CloudTeamRow[] {
+  return useSyncExternalStore(subscribe, teamsSnapshot, teamsSnapshot);
+}
+
+/// Tests: the team list as if the app's reply named it.
+export function setCloudTeamsForTest(next: readonly CloudTeamRow[]): void {
+  publishTeams(next);
 }
 
 /// Tests: the team as if the app's reply named it.
@@ -449,6 +616,8 @@ export function setCloudTeamForTest(next: ActiveTeamTag | undefined): void {
 export function reloadKeptCloudAccountForTest(): void {
   generation += 1;
   inFlight = undefined;
+  resetPlanRereadForTest();
   publishAccount(readKeptSignedIn());
+  publishLastSeen(undefined);
   publish([]);
 }

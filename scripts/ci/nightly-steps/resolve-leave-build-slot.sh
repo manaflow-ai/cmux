@@ -27,8 +27,8 @@
 # this commit unless nightly-next already moved (nightly-steps/slot-left-retry.sh). That retry waits for the promotion
 # in resolve (this script without IN_SLOT, off the signing Mac) and leaves to it, or builds this commit after
 # YIELD_MINUTES. The loop's last retry (LOOP_RETRY 2) has no retry after it, so at the slot it asks the tick and builds.
-# It builds too when no commit after its own has a published tree (newer_marked, below): the tick promotes only those
-# (or the tip, tree-pending), so leaving would only bring this commit back two retries later.
+# It builds too when no commit after its own has a published tree and a passing Release compile (newer_marked, below):
+# the tick promotes only those (or the tip, tree-pending), so leaving would only bring this commit back two retries later.
 # Every gh call here is bounded (timeout.sh) and never waits through a rate limit (GH_BUDGET_WAIT_MAX_SECONDS=0): a
 # refused or slow read is unknown, which keeps the slot and builds, as before.
 # Env: TIP_SHA, REPOSITORY, GH_TOKEN; LOOP_RETRY (nightly_next_loop_retry); SUPERSEDE_SKIP (vars.NIGHTLY_NEXT_SUPERSEDE_SKIP,
@@ -66,12 +66,21 @@ minutes_since() { python3 -c 'import datetime as d,sys; print(int((d.datetime.no
 minutes_between() { python3 -c 'import datetime as d,sys; t=lambda v: d.datetime.fromisoformat(v.replace("Z","+00:00")); print(int((t(sys.argv[2])-t(sys.argv[1])).total_seconds()//60))' "$1" "$2" 2>/dev/null; }
 stale=""
 if [[ -n "${IN_SLOT:-}" ]]; then
-  # The wait at the slot: since this run's resolve job ended (nightly-next-one queued then). A retry's age was
-  # already counted before the slot; here only the slot wait counts, so a run admitted at once builds at once.
-  if ended="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
-      --jq '.jobs[] | select(.name == "resolve-nightly-cmux-tui-client") | .completed_at' 2>/dev/null)" \
-    && waited="$(minutes_since "$ended")" && (( waited >= ${YIELD_STALE_MINUTES:-5} )); then
-    stale="a run that waited $waited min at nightly-next-one's push slot"
+  # The wait at the slot: from this run's resolve job's end (nightly-next-one queued then) to nightly-next-one's
+  # start (the group admitted it and a runner took it). A retry's age was already counted before the slot; here only
+  # the slot wait counts, so a run admitted at once builds at once. Not up to now: the job's own runner set-up and
+  # checkout are not a wait behind another build. Retry 46215755555 of b9665b95 (2026-11-29) was admitted at once at
+  # 02:33:47 on cmux15, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" at 02:44 and left the free
+  # Mac; with its own retry counted as building, main's tick promoted nothing and no build started until 02:55.
+  # With no start time in the answer (an older reading), it counts to now as before.
+  if slot="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
+      --jq '[(.jobs[] | select(.name == "resolve-nightly-cmux-tui-client") | .completed_at), (.jobs[] | select(.name == "nightly-next-one" and .started_at != null) | .started_at)] | join(" ")' 2>/dev/null)"; then
+    read -r ended admitted _ < <(printf '%s\n' "$slot") || true
+    waited=""
+    if [[ -n "${admitted:-}" ]]; then waited="$(minutes_between "$ended" "$admitted" || true)"; else waited="$(minutes_since "${ended:-}" || true)"; fi
+    if [[ "$waited" =~ ^-?[0-9]+$ ]] && (( waited >= ${YIELD_STALE_MINUTES:-5} )); then
+      stale="a run that waited $waited min at nightly-next-one's push slot"
+    fi
   fi
 elif [[ -n "${LOOP_RETRY:-}" ]]; then
   stale="a loop retry of $TIP_SHA"
@@ -93,16 +102,61 @@ fi
 # budget). Main's tick promotes only such commits (or the tip, tree-pending), so with none of them a run that leaves
 # the slot comes back to build its own commit: run 44935705074 of c3ddff (2026-11-21) left at 18:40 with nothing
 # marked, its two retries yielded 6 min each (one failed on another Mac) and built c3ddff at 19:03, 24 min after the
-# slot was free. Prints "marked <sha>" for the first marked one, "none" when every read came back not marked;
-# anything else (a compare or marker read failure, more than NEWER_CHECK_MAX commits, the NEWER_CHECK_SECONDS bound)
-# prints nothing, and the run leaves as before.
+# slot was free. A marked commit counts only with the tick's precheck too (prechecked, below): the tick refuses a
+# marked commit with no passing Release compile, so leaving for it frees the Mac for nothing. 2026-12-01: baa7ead8
+# left the free signing Mac at 06:19 and again at 06:53 for marked commits whose compile verdicts were "superseded"
+# with no pass yet; the tick promoted nothing newer, retry 2 built baa7ead8 from 07:00, and the feed sat 144 min
+# behind. Prints "marked <sha>" for the first marked, prechecked one, "none" when every read came back clean and none
+# is both; anything else (a compare or marker read failure, more than NEWER_CHECK_MAX commits, the
+# NEWER_CHECK_SECONDS bound) prints nothing, and the run leaves as before.
+# prechecked <sha> <seconds>: 0 when main's tick's precheck (request-nightly-next.sh precheck) would pass it: the build
+# fleet's Release compile verdict (one public read, no API budget) is pass, its superseding push's is, the service
+# does not answer (the tick promotes unprechecked then), or the precheck is off. 1 for fail, pending or no verdict.
+prechecked() {
+  [[ "${NIGHTLY_NEXT_PRECHECK:-1}" != 0 ]] || return 0
+  local word by
+  word="$(verdict "$1" "$2")"
+  if [[ "$word" == superseded:* ]]; then
+    by="${word#superseded:}"
+    word="$(verdict "$by" "$2")"
+  fi
+  [[ "$word" == pass || "$word" == down ]]
+}
+verdict() { # <sha> <seconds>: the read request-nightly-next.sh fleet_verdict makes (same URL, user agent and fields)
+  local body code
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || { echo none; return 0; }
+  body="$(curl -sS -A 'cmux-ci-fleet-compile-result/1' -w '\n%{http_code}' --connect-timeout 10 --max-time "$2" \
+    "${CMUX_NIGHTLY_NEXT_PRECHECK_RESULTS:-https://gh-events.cmux.com/compile-checks/v1}/$1?repo=${REPOSITORY/\//%2F}" \
+    2>/dev/null)" || { echo down; return 0; }
+  code="${body##*$'\n'}"
+  case "$code" in
+    200) python3 -I -c '
+import json, sys
+try:
+    r = json.loads(sys.argv[1])
+except ValueError:
+    print("none"); sys.exit()
+ok = isinstance(r, dict) and r.get("sha") == sys.argv[2] and r.get("repo") == sys.argv[3] \
+    and r.get("recipe_version") == 2 and r.get("configuration") == "release-onone"
+by = (r.get("superseded_by") or "") if ok else ""
+if ok and r.get("state") == "pass":
+    print("pass")
+elif ok and r.get("state") == "superseded" and len(by) == 40 and all(c in "0123456789abcdef" for c in by):
+    print("superseded:" + by)
+else:
+    print("none")
+' "${body%$'\n'*}" "$1" "$REPOSITORY" 2>/dev/null || echo none ;;
+    404|429|503) echo none ;;
+    *) echo down ;;
+  esac
+}
 newer_marked() {
   local marker="$here/../../cmux-next/tree-commit-marker.sh" shas sha rc deadline left
   [[ -f "$marker" ]] || return 0
   shas="$(gh_bounded api "repos/$REPOSITORY/compare/$TIP_SHA...$tip" \
     --jq 'select(.status == "ahead" and .ahead_by == (.commits | length)) | .commits[].sha' 2>/dev/null)" || return 0
   [[ -n "$shas" ]] || return 0
-  (( $(wc -l <<<"$shas") <= ${NEWER_CHECK_MAX:-60} )) || return 0
+  (( $(wc -l < <(printf '%s\n' "$shas")) <= ${NEWER_CHECK_MAX:-60} )) || return 0
   deadline=$(( $(date -u +%s) + ${NEWER_CHECK_SECONDS:-90} ))
   # Newest first: the tick promotes the newest buildable commit, and markers are written for a window from the tip.
   while IFS= read -r sha; do
@@ -113,11 +167,16 @@ newer_marked() {
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 0
     rc=0; bash "$here/../timeout.sh" "$left" bash "$marker" check "$sha" >/dev/null 2>&1 || rc=$?
     case "$rc" in
-      0) echo "marked $sha"; return 0 ;;
+      0)
+        left=$(( deadline - $(date -u +%s) ))
+        (( left > 0 )) || return 0
+        (( left <= ${GH_CALL_SECONDS:-30} )) || left=${GH_CALL_SECONDS:-30}
+        if prechecked "$sha" "$left"; then echo "marked $sha"; return 0; fi
+        echo "marked ${sha:0:12} is not prechecked (no passing Release compile): the tick would refuse it" >&2 ;;
       1) ;;
       *) return 0 ;;
     esac
-  done < <(awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' <<<"$shas")
+  done < <(awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' < <(printf '%s\n' "$shas"))
   # A last read that ended past the bound is not a clean answer: leave as before.
   (( $(date -u +%s) <= deadline )) || return 0
   echo none

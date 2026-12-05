@@ -273,7 +273,7 @@ impl Hub {
                 .map(|(index, c)| { let race = &race; async move {
                     let result = if recover {
                         self.race_child(parent, race, &c.id).map(|child| {
-                            let after = child.meta().last_seq.saturating_sub(512);
+                            let after = child.read_meta(|m| m.last_seq).saturating_sub(512);
                             let events = self.events(&child.id, after, 512).unwrap_or_default();
                             let turn = recovered_turn(&child, &events);
                             if !recovery_prompt_accepted(turn.as_deref(), child.queued() != 0, &events) {
@@ -412,7 +412,7 @@ impl Hub {
             }
         };
         if race.reviewer_turn_id.is_none() {
-            let after = reviewer.meta().last_seq.saturating_sub(512);
+            let after = reviewer.read_meta(|m| m.last_seq).saturating_sub(512);
             let events = self.events(&reviewer.id, after, 512).unwrap_or_default();
             if let Some(turn_id) = recovered_turn(&reviewer, &events) {
                 self.race_update(parent, id, |r| r.reviewer_turn_id = Some(turn_id))?;
@@ -921,6 +921,6 @@ async fn wait_transition(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "races_tests.rs"]
 mod tests;

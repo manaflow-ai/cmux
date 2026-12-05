@@ -203,6 +203,8 @@ pub struct Minted {
     refresh_at: Instant,
     /// `<platform>/mcp`.
     pub mcp_url: String,
+    /// The platform origin the token goes to.
+    pub origin: String,
 }
 
 impl std::fmt::Debug for Minted {
@@ -214,9 +216,7 @@ impl std::fmt::Debug for Minted {
 /// The person-facing reason a mint gave no token, from the CLI's error `code`.
 pub fn refusal_text(code: Option<&str>) -> String {
     match code {
-        Some("not_signed_in") => {
-            "Not signed in to cmux: sign in in the cmux app, then try again.".to_owned()
-        }
+        Some("not_signed_in") => "Not signed in to cmux: sign in in the cmux app.".to_owned(),
         Some("no_team") => "No cmux team is chosen: choose one in the cmux app.".to_owned(),
         Some("app.unreachable" | "app.not_found" | "socket.unreachable" | "socket.no_app") => {
             "The cmux app is not reachable from this chat, so it cannot sign the request."
@@ -270,15 +270,14 @@ pub fn parse_minted(stdout: &[u8], origin: Option<&str>, now: Instant) -> Result
         .filter(|s| s.is_finite() && *s >= 0.0)
         .map_or(Duration::from_secs(600), |s| Duration::from_secs_f64(s.min(86_400.0)));
     let refresh_at = now + lifetime.saturating_sub(REFRESH_EARLY);
-    Ok(Minted { token, refresh_at, mcp_url: format!("{origin}/mcp") })
+    Ok(Minted { token, refresh_at, mcp_url: format!("{origin}/mcp"), origin })
 }
 
 /// The signed-in person's token and the platform origin that issued it, minted by the app
 /// (`cmux auth token` through [`CMUX_BIN_ENV`]): `install_share.rs` sends the person's choice
 /// with it. The same rules as this server's: only to its issuer's platform, never stored.
 pub async fn person_token() -> Result<(Arc<Zeroizing<String>>, String), String> {
-    let cmux =
-        std::env::var_os(CMUX_BIN_ENV).filter(|v| !v.is_empty()).unwrap_or_else(|| "cmux".into());
+    let cmux = crate::login_env::cmux_cli();
     let minted = mint(&cmux, None).await?;
     let origin = minted.mcp_url.strip_suffix("/mcp").unwrap_or(&minted.mcp_url).to_owned();
     Ok((minted.token, origin))
@@ -292,6 +291,19 @@ fn error_code(stderr: &[u8]) -> Option<String> {
         .or_else(|| value.pointer("/error/code"))
         .and_then(Value::as_str)
         .map(str::to_owned)
+}
+
+/// The cmux platform origin of the app's signed-in person: the platform of the API that issued
+/// the token `cmux` (the CLI) mints now. The token itself is dropped (wiped) here. Err: the
+/// person-facing reason (not signed in, no app, a sign-in for no known platform).
+pub(crate) async fn signed_in_platform(cmux: &std::ffi::OsStr) -> Result<String, String> {
+    mint(cmux, None).await.map(|minted| minted.origin).map_err(|e| {
+        if e.contains("no hosted MCP") {
+            "This cmux sign-in is for a cmux Cloud with no model router.".to_owned()
+        } else {
+            e
+        }
+    })
 }
 
 /// Run `cmux --json auth token` and read its answer.
@@ -415,6 +427,10 @@ pub struct Bridge {
     /// The hosted server initialized for the held token.
     ready: bool,
     session: Option<String>,
+    /// The chat's chosen hosted MCP servers (`hosted_mcp_select.rs`), `None` for all of them.
+    selection: Option<crate::hosted_mcp_select::Selection>,
+    /// The tool names the last filtered `tools/list` kept, while a [`Self::selection`] is set.
+    allowed: Option<std::collections::HashSet<String>>,
 }
 
 impl Bridge {
@@ -429,7 +445,19 @@ impl Bridge {
             cloud: None,
             ready: false,
             session: None,
+            selection: None,
+            allowed: None,
         })
+    }
+
+    /// Only the tools of the chat's chosen hosted MCP servers (`hosted_mcp_select.rs`).
+    pub fn with_selection(
+        mut self,
+        selection: Option<crate::hosted_mcp_select::Selection>,
+    ) -> Self {
+        self.selection = selection;
+        self.allowed = None;
+        self
     }
 
     /// A bridge that sends every message over the Cloud agent socket at `socket`.
@@ -441,15 +469,42 @@ impl Bridge {
 
     /// From this process's env, or the chat's where the daemon's gateway serves it
     /// ([`crate::tool_env`]): the Cloud agent socket on a cmux Cloud machine, else (`CMUX_BIN`,
-    /// else `cmux` on PATH) to mint the person's token.
+    /// else the app's bundled CLI, else `cmux` on PATH) to mint the person's token.
     pub fn from_env() -> Result<Self, String> {
-        if let Some(socket) = cloud_socket() {
-            return Self::cloud(socket);
+        let selection = crate::hosted_mcp_select::Selection::parse(
+            crate::tool_env::var(crate::hosted_mcp_select::SESSION_SERVERS_ENV).as_deref(),
+        );
+        let bridge = if let Some(socket) = cloud_socket() {
+            Self::cloud(socket)?
+        } else {
+            let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var(CMUX_BIN_ENV));
+            Self::new(cmux, crate::tool_env::var(ORIGIN_ENV))?
+        };
+        Ok(bridge.with_selection(selection))
+    }
+
+    /// The forwarded reply to `message`, narrowed to the chat's chosen servers: a listing keeps
+    /// only their tools, and a call to any other tool is refused without reaching the platform.
+    async fn forward_selected(&mut self, message: &Value) -> Result<Value, String> {
+        let Some(selection) = self.selection.clone() else { return self.forward(message).await };
+        if message["method"] == "tools/call" {
+            if self.allowed.is_none() {
+                let list =
+                    json!({"jsonrpc": "2.0", "id": "cmux-hosted-select", "method": "tools/list"});
+                let mut listed = self.forward(&list).await?;
+                self.allowed = Some(selection.filter_reply(&mut listed));
+            }
+            let name = message.pointer("/params/name").and_then(Value::as_str).unwrap_or_default();
+            if !self.allowed.as_ref().is_some_and(|a| a.contains(name)) {
+                return Err(format!("{name} is not one of the MCP servers chosen for this chat"));
+            }
+            return self.forward(message).await;
         }
-        let cmux = crate::tool_env::var(CMUX_BIN_ENV)
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "cmux".into());
-        Self::new(cmux.into(), crate::tool_env::var(ORIGIN_ENV))
+        let mut reply = self.forward(message).await?;
+        if reply.get("result").is_some() {
+            self.allowed = Some(selection.filter_reply(&mut reply));
+        }
+        Ok(reply)
     }
 
     async fn token(&mut self, fresh: bool) -> Result<(Arc<Zeroizing<String>>, String), String> {
@@ -618,7 +673,7 @@ impl Bridge {
                 "instructions": INSTRUCTIONS,
             })),
             "ping" => ok(json!({})),
-            "tools/list" | "tools/call" => match self.forward(message).await {
+            "tools/list" | "tools/call" => match self.forward_selected(message).await {
                 // The hosted server's own answer, under the agent's id.
                 Ok(mut reply) => {
                     if let Some(fields) = reply.as_object_mut() {
@@ -683,6 +738,6 @@ pub async fn run() -> anyhow::Result<()> {
 }
 
 // The tests fake the `cmux` CLI with a shell script.
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "hosted_mcp_tests.rs"]
 mod tests;

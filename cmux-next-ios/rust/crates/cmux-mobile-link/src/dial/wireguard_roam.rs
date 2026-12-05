@@ -40,8 +40,6 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 
 use super::*;
-use crate::dial::portmap;
-use crate::dial::turn::LateTurn;
 
 /// Overlay UDP port of the roaming messages, next to the link's 7420.
 pub const ROAM_PORT: u16 = 7421;
@@ -57,15 +55,6 @@ const ANNOUNCE_RESENDS: [Duration; 5] = [
 /// The most endpoints one announcement may carry.
 const MAX_ENDPOINTS: usize = 16;
 
-/// Metered addresses one message carries.
-const MAX_METERED: usize = 4;
-
-/// How often this side's metered addresses go again.
-const METERED_RESEND: Duration = Duration::from_secs(5);
-
-/// Times an empty `metered` list goes again after the first.
-const METERED_CLEARED_RESENDS: usize = 2;
-
 /// Changes the roaming side makes to its [`HybridUnderlay`].
 pub(super) enum Control {
     /// This side's network changed: carry the session on `socket`, ask
@@ -77,10 +66,6 @@ pub(super) enum Control {
         reflexive: mpsc::UnboundedSender<SocketAddr>,
         timeline: Timeline,
     },
-    /// Ask `stun` for the current socket's reflexive address and send what
-    /// they answer to `reflexive` (an answer that went out with its host
-    /// endpoints only, [`Session::gather_after_answer`]).
-    Gather { stun: Vec<SocketAddr>, reflexive: mpsc::UnboundedSender<SocketAddr> },
     /// A TURN allocation on the new network (or replacing a dead one).
     Turn(TurnCarrier),
     /// The peer announced new endpoints.
@@ -96,27 +81,10 @@ pub(super) enum Control {
     Reached { from: Option<SocketAddr>, via_turn: bool },
     /// Debug and tests: the socket's network is gone.
     Blackhole,
-    /// Debug and tests: the network goes dark (`true`: nothing this side
-    /// sends leaves and nothing arrives, on its socket or its TURN
-    /// allocation) or comes back on the same socket and addresses
-    /// (`false`), with no roam: an elevator, a tunnel, a dead cell. A
-    /// second socket ([`Control::Secondary`]) is on another interface and
-    /// stays up: Wi-Fi dies, cell lives.
-    Dark(bool),
     /// Debug and tests: the TURN allocation's stream to its server dies.
     KillTurn,
-    /// Take a socket on the second interface (cell beside Wi-Fi), or drop it.
-    Secondary(Option<super::multipath::SecondarySocket>),
-    /// The second interface became the primary one: carry the session on
-    /// its warm socket.
-    Promote,
-    /// The peer's addresses on its metered interface (its `metered` roam
-    /// message; none: it has no second interface now).
-    PeerMetered(Vec<String>),
     /// A joined relay socket: one more carrier, beside UDP and TURN.
-    /// `pending`: send the pending handshake initiation through it at once
-    /// (both sides dial the relay first, so no reassert follows the join).
-    Relay { carrier: super::RelayCarrier, pending: bool },
+    Relay(super::RelayCarrier),
     /// Debug and tests: the relay socket dies, as a proxy that resets it.
     KillRelay,
 }
@@ -127,53 +95,10 @@ pub(super) struct RelayPlan {
     pub endpoint: super::super::relay::RelayEndpoint,
     /// Join at once: one side said it has no other path.
     pub now: bool,
-    /// Join as the tunnel starts: both sides offered `relay: "first"`, so the
-    /// relay rides beside the direct race instead of joining 3 s later.
-    pub first: bool,
     /// This device's relay ticket for the session, as the service stamped it
     /// on a signal to this device (`relayTicket`); `None` from a service that
     /// stamps none, whose join is then refused.
     pub ticket: Option<String>,
-    /// A join this side started before the peer's answer, on the ticket the
-    /// service sent at once (`wg-ticket`, PROTOCOL.md "Early relay ticket");
-    /// the first join takes it instead of starting its own.
-    pub early: Option<EarlyJoin>,
-}
-
-/// A relay join already under way, taken once.
-pub(super) type EarlyJoin = Arc<
-    Mutex<
-        Option<
-            tokio::task::JoinHandle<
-                Result<super::super::relay::RelayCarrier, super::super::relay::RelayFailure>,
-            >,
-        >,
-    >,
->;
-
-/// The early join's carrier when one was started, else a join now.
-async fn join_or_take(
-    plan: &RelayPlan,
-    session_id: &str,
-    peer: &str,
-) -> Result<super::super::relay::RelayCarrier, super::super::relay::RelayFailure> {
-    let early = plan.early.as_ref().and_then(|slot| lock(slot).take());
-    if let Some(handle) = early {
-        match handle.await {
-            Ok(joined) => return joined,
-            Err(e) => {
-                tracing::debug!(session = session_id, error = %e, "the early relay join ended; joining again");
-            }
-        }
-    }
-    super::super::relay::RelayRung {
-        endpoint: &plan.endpoint,
-        session_id,
-        peer_device: peer,
-        ticket: plan.ticket.as_deref(),
-    }
-    .join()
-    .await
 }
 
 /// How long after the tunnel starts, or this side's network changes, a
@@ -221,13 +146,8 @@ pub(super) struct RelayShared {
     confirmed_elsewhere: AtomicBool,
     /// The held carrier's view of the peer's socket.
     peer_online: Mutex<Option<watch::Receiver<bool>>>,
-    /// The newest joined carrier's text side for relay-held sends (RFD 0142
-    /// R8): a new join replaces it, so a hold route follows the redials.
-    hold_port: watch::Sender<Option<super::super::relay::HoldPort>>,
     state: Mutex<RelayClock>,
     asked: tokio::sync::Notify,
-    /// Something authenticated ([`Self::heard`]).
-    heard_now: tokio::sync::Notify,
 }
 
 #[derive(Debug)]
@@ -298,7 +218,6 @@ impl Default for RelayShared {
             on_relay: AtomicBool::new(true),
             confirmed_elsewhere: AtomicBool::new(false),
             peer_online: Mutex::new(None),
-            hold_port: watch::Sender::new(None),
             state: Mutex::new(RelayClock {
                 lost: None,
                 since: Instant::now(),
@@ -309,7 +228,6 @@ impl Default for RelayShared {
                 allocated: None,
             }),
             asked: tokio::sync::Notify::new(),
-            heard_now: tokio::sync::Notify::new(),
         }
     }
 }
@@ -380,22 +298,6 @@ impl RelayShared {
 
     pub(super) fn heard(&self, at: Instant) {
         lock(&self.state).heard = Some(at);
-        self.heard_now.notify_waiters();
-    }
-
-    /// Wait until something authenticates after `at`, or `limit` passes.
-    async fn until_heard_after(&self, at: Instant, limit: Duration) -> bool {
-        let deadline = tokio::time::Instant::now() + limit;
-        loop {
-            let mut heard = std::pin::pin!(self.heard_now.notified());
-            heard.as_mut().enable();
-            if self.heard_after(at) {
-                return true;
-            }
-            if tokio::time::timeout_at(deadline, heard).await.is_err() {
-                return self.heard_after(at);
-            }
-        }
     }
 
     fn roamed(&self) {
@@ -467,12 +369,7 @@ impl RelayShared {
         }
         match clock.heard {
             None if now.duration_since(clock.since) >= RELAY_AFTER => Some("nothing reached the peer"),
-            Some(heard)
-                if dialer
-                    && !super::paths::app_backgrounded()
-                    && heard >= clock.since
-                    && now.duration_since(heard) >= RELAY_SILENT =>
-            {
+            Some(heard) if dialer && heard >= clock.since && now.duration_since(heard) >= RELAY_SILENT => {
                 Some("the link fell silent")
             }
             _ => None,
@@ -480,37 +377,13 @@ impl RelayShared {
     }
 }
 
-/// The peer's mapped endpoints as an announcement names them: only those it
-/// also lists as endpoints, and its protocol only when this build knows the
-/// word.
-fn peer_mapped_of(endpoints: &[String], mapped: &[String], mapped_by: Option<&str>) -> portmap::PeerMapped {
-    let addresses: Vec<SocketAddr> = mapped
-        .iter()
-        .filter(|text| endpoints.contains(text))
-        .take(MAX_MAPPED)
-        .filter_map(|text| text.parse().ok())
-        .collect();
-    let protocol = if addresses.is_empty() { None } else { mapped_by.and_then(portmap::protocol_word) };
-    portmap::PeerMapped { addresses, protocol }
-}
-
 /// Relayed addresses one announcement carries (a phone has one TURN
 /// allocation), so the message stays within one tunnel datagram.
 const MAX_RELAYED: usize = 2;
 
-/// Mapped addresses one announcement carries (one per session socket).
-const MAX_MAPPED: usize = 2;
-
 /// This side's endpoints to announce, which of them are its TURN relayed
-/// addresses, which of those ride TCP or TLS, and which endpoint its router
-/// mapped (and by which protocol).
-struct Announcement {
-    endpoints: Vec<String>,
-    relayed: Vec<String>,
-    relayed_tls: Vec<String>,
-    mapped: Vec<String>,
-    mapped_by: Option<String>,
-}
+/// addresses, and which of those ride TCP or TLS.
+type Announcement = (Vec<String>, Vec<String>, Vec<String>);
 
 /// Waits before each new try to replace a dead TURN allocation.
 const TURN_RETRIES: [Duration; 5] = [
@@ -560,25 +433,9 @@ enum RoamMessage {
         /// Which of `relayed` ride TCP or TLS to their server.
         #[serde(rename = "relayedTls", default, skip_serializing_if = "Vec::is_empty")]
         relayed_tls: Vec<String>,
-        /// Which of `endpoints` this side's router mapped for it
-        /// ([`super::super::portmap`]); absent from older peers, which offer
-        /// none, and ignored by them.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        mapped: Vec<String>,
-        /// Which protocol mapped them (`pcp`, `nat-pmp` or `upnp`).
-        #[serde(rename = "mappedBy", default, skip_serializing_if = "Option::is_none")]
-        mapped_by: Option<String>,
     },
     Ack {
         generation: u64,
-    },
-    /// This side's addresses on its metered interface (cell beside Wi-Fi,
-    /// protocol version 3; an older peer logs it as unreadable and goes on):
-    /// the peer keeps them out of its path selector and sends a copy of its
-    /// keystrokes and echo there. Empty: no second interface now.
-    Metered {
-        #[serde(default)]
-        addresses: Vec<String>,
     },
     /// "Your datagrams reach me" (protocol version 2; an older peer logs it
     /// as unreadable and goes on): they arrived from `from` (the sender's
@@ -611,10 +468,6 @@ pub(super) struct SessionParts {
     pub keeps_turn: bool,
     /// Fires when the current TURN allocation's stream dies.
     pub turn_dead: Option<watch::Receiver<bool>>,
-    /// The underlay's current plain-UDP destination.
-    pub route_to: Arc<watch::Sender<Option<SocketAddr>>>,
-    /// The peer's protocol version (`version` in its `wg-*`).
-    pub peer_version: u32,
     /// cmux's relay for this session, when both sides offered it.
     pub relay: Option<RelayPlan>,
     pub relay_shared: Arc<RelayShared>,
@@ -648,10 +501,9 @@ pub(super) struct Session {
     inject: mpsc::UnboundedSender<RoamMessage>,
     injected: Mutex<Option<mpsc::UnboundedReceiver<RoamMessage>>>,
     /// Asks the control task to send its latest announcement through
-    /// signaling again: `false` for a new signaling socket, `true` to nudge
-    /// a peer whose route went quiet ([`Self::nudge_peer`]).
-    resignal: mpsc::UnboundedSender<bool>,
-    resignals: Mutex<Option<mpsc::UnboundedReceiver<bool>>>,
+    /// signaling again (a new signaling socket).
+    resignal: mpsc::UnboundedSender<()>,
+    resignals: Mutex<Option<mpsc::UnboundedReceiver<()>>>,
     follow: Mutex<Option<JoinHandle<()>>>,
     announce: Mutex<Option<mpsc::UnboundedSender<Announcement>>>,
     control_task: Mutex<Option<JoinHandle<()>>>,
@@ -664,27 +516,6 @@ pub(super) struct Session {
     /// stale).
     roams: std::sync::atomic::AtomicU64,
     closed: AtomicBool,
-    route_to: Arc<watch::Sender<Option<SocketAddr>>>,
-    /// The peer takes a second socket's datagrams and the `metered` message
-    /// (protocol version [`super::multipath::MULTIPATH_VERSION`]).
-    multipath: bool,
-    /// The interface the underlay's second socket is bound to.
-    secondary: Mutex<Option<String>>,
-    /// The second socket's reflexive address (`None`: gone), for the control
-    /// task to announce as metered.
-    metered: Mutex<Option<mpsc::UnboundedSender<Option<SocketAddr>>>>,
-    metered_rx: Mutex<Option<mpsc::UnboundedReceiver<Option<SocketAddr>>>>,
-    /// This side's router mapping of the current socket's port (a Mac with
-    /// a mapper, [`portmap::install`]); replaced on a roam, dropped (and so
-    /// deleted at the router) with the session.
-    mapping: Mutex<Option<JoinHandle<()>>>,
-    /// The mapped endpoint now offered, and the protocol that mapped it.
-    own_mapped: Mutex<Option<(String, &'static str)>>,
-    /// The mapped endpoint was among the endpoints already (STUN found the
-    /// same address), so it stays when the mapping goes.
-    mapped_was_offered: Mutex<bool>,
-    /// The peer's endpoints it labeled mapped (the phone's `link_stat`).
-    peer_mapped: Arc<Mutex<portmap::PeerMapped>>,
     relay: Option<RelayPlan>,
     relay_shared: Arc<RelayShared>,
     relay_watch: Mutex<Option<JoinHandle<()>>>,
@@ -700,24 +531,6 @@ fn registry() -> &'static Mutex<Vec<Weak<Session>>> {
 }
 
 /// Every live session of this process.
-/// Give every live session the second socket [`super::multipath`] wants
-/// now, or take it away (WIP: the underlay side lands next).
-/// Bring every live session's second socket in line with the interfaces,
-/// the person's setting and the app's state ([`super::multipath`]).
-pub(super) fn apply_multipath_to_live_sessions() {
-    let interfaces = super::multipath::interfaces();
-    let wanted = super::multipath::secondary_interface(
-        &interfaces,
-        super::multipath::cellular_assist(),
-        super::app_backgrounded(),
-    );
-    let primary =
-        interfaces.iter().find(|interface| interface.primary).map(|interface| interface.name.as_str());
-    for session in live() {
-        session.apply_multipath(wanted.as_ref(), primary);
-    }
-}
-
 fn live() -> Vec<Arc<Session>> {
     let mut sessions = lock(registry());
     sessions.retain(|weak| weak.strong_count() > 0);
@@ -733,7 +546,6 @@ impl Session {
         let turn_dead = parts.turn_dead;
         let (inject, injected) = mpsc::unbounded_channel();
         let (resignal, resignals) = mpsc::unbounded_channel();
-        let (metered, metered_rx) = mpsc::unbounded_channel();
         let session = Arc::new(Self {
             session_id: parts.session_id,
             peer: parts.peer,
@@ -762,15 +574,6 @@ impl Session {
             path_epoch: Arc::new(watch::channel(0).0),
             roams: std::sync::atomic::AtomicU64::new(0),
             closed: AtomicBool::new(false),
-            route_to: parts.route_to,
-            multipath: parts.peer_version >= super::multipath::MULTIPATH_VERSION,
-            secondary: Mutex::new(None),
-            metered: Mutex::new(Some(metered)),
-            metered_rx: Mutex::new(Some(metered_rx)),
-            mapping: Mutex::new(None),
-            own_mapped: Mutex::new(None),
-            mapped_was_offered: Mutex::new(false),
-            peer_mapped: Arc::new(Mutex::new(portmap::PeerMapped::default())),
             relay: parts.relay,
             relay_shared: parts.relay_shared,
             relay_watch: Mutex::new(None),
@@ -783,56 +586,7 @@ impl Session {
         if let Some(dead) = turn_dead {
             session.monitor_turn(dead);
         }
-        let interfaces = super::multipath::interfaces();
-        let wanted = super::multipath::secondary_interface(
-            &interfaces,
-            super::multipath::cellular_assist(),
-            super::app_backgrounded(),
-        );
-        session.apply_multipath(wanted.as_ref(), None);
         session
-    }
-
-    /// Give the underlay a socket on `wanted` (none: drop it), or move the
-    /// session onto it once its interface is the `primary` one.
-    fn apply_multipath(&self, wanted: Option<&super::multipath::NetInterface>, primary: Option<&str>) {
-        // The dialing side (the phone) takes the second socket; the answering
-        // side copies to the phone's metered address instead.
-        if !self.multipath || !self.dialer || self.closed.load(Ordering::Relaxed) {
-            return;
-        }
-        let mut current = lock(&self.secondary);
-        if current.is_some() && current.as_deref() == primary {
-            tracing::debug!(interface = ?current, "the second interface is the primary one now");
-            *current = None;
-            let _ = self.control.send(Control::Promote);
-            return;
-        }
-        let wanted_name = wanted.map(|interface| interface.name.as_str());
-        if current.as_deref() == wanted_name {
-            return;
-        }
-        let metered = lock(&self.metered).clone().unwrap_or_else(|| mpsc::unbounded_channel().0);
-        let Some(interface) = wanted else {
-            *current = None;
-            let _ = self.control.send(Control::Secondary(None));
-            let _ = metered.send(None);
-            return;
-        };
-        match super::multipath::bind_udp_on(&interface.name) {
-            Ok(socket) => {
-                *current = Some(interface.name.clone());
-                let _ = self.control.send(Control::Secondary(Some(super::multipath::SecondarySocket {
-                    socket,
-                    interface: interface.name.clone(),
-                    stun: lock(&self.stun).clone(),
-                    reflexive: metered,
-                })));
-            }
-            Err(error) => {
-                tracing::debug!(%error, interface = interface.name, "no socket on the second interface");
-            }
-        }
     }
 
     /// When the current TURN allocation's stream to its server dies, take a
@@ -858,47 +612,19 @@ impl Session {
         why: &'static str,
         start: impl std::future::Future<Output = bool> + Send + 'static,
     ) {
-        self.retry_turn_after(why, start, LateTurn::default());
-    }
-
-    /// [`Self::retry_turn`], also taking a grant from `late` (allocations
-    /// that ran past their bound) as soon as one lands: a grant the server
-    /// made seconds ago is not thrown away for a new allocation's round trips.
-    fn retry_turn_after(
-        self: &Arc<Self>,
-        why: &'static str,
-        start: impl std::future::Future<Output = bool> + Send + 'static,
-        late: LateTurn,
-    ) {
         let weak = Arc::downgrade(self);
-        let since = self.roams.load(Ordering::Relaxed);
         let task = tokio::spawn(async move {
             if !start.await {
                 return;
             }
             for wait in TURN_RETRIES {
-                let landed = tokio::select! {
-                    () = tokio::time::sleep(wait) => None,
-                    Some(turn) = late.landed() => Some(turn),
-                };
+                tokio::time::sleep(wait).await;
                 let Some(session) = weak.upgrade() else { return };
                 if session.closed.load(Ordering::Relaxed) {
                     return;
                 }
-                if let Some(turn) = landed {
-                    tracing::info!(session = session.session_id, "a late TURN grant landed; taking it");
-                    session.take_turn(since, turn).await;
-                    return;
-                }
                 tracing::info!(session = session.session_id, "{why}");
-                if session.replace_turn(since, &late).await {
-                    return;
-                }
-            }
-            if let Some(turn) = late.landed().await {
-                let Some(session) = weak.upgrade() else { return };
-                if !session.closed.load(Ordering::Relaxed) {
-                    session.take_turn(since, turn).await;
+                if session.replace_turn().await {
                     return;
                 }
             }
@@ -995,7 +721,7 @@ impl Session {
         self.options.timeline.mark("wg_silent_turn_tls");
         self.stream_only.store(true, Ordering::Relaxed);
         self.keeps_turn.store(true, Ordering::Relaxed);
-        if self.replace_turn(self.roams.load(Ordering::Relaxed), &LateTurn::default()).await {
+        if self.replace_turn().await {
             Escalated::Allocated
         } else {
             self.retry_turn("no TURN over TLS for a silent tunnel; taking one", async { true });
@@ -1004,35 +730,18 @@ impl Session {
     }
 
     /// Take a new TURN allocation on the current network and tell the peer
-    /// its address; `false` when none could be had. A grant landing in
-    /// `late` meanwhile (from the roam numbered `since`) is taken instead.
-    async fn replace_turn(self: &Arc<Self>, since: u64, late: &LateTurn) -> bool {
+    /// its address; `false` when none could be had.
+    async fn replace_turn(self: &Arc<Self>) -> bool {
         // Allocate before taking the roam lock: a roam meanwhile must not wait
         // seconds for an allocation that belongs to the old network.
         let roams = self.roams.load(Ordering::Relaxed);
         let options = self.allocation_options();
-        let (turn, roams) = tokio::select! {
-            Some(turn) = late.landed() => (turn, since),
-            turn = TurnCarrier::allocate_keeping(&options, late) => match turn {
-                Some(turn) => (turn, roams),
-                None => return false,
-            },
-        };
-        self.take_turn(roams, turn).await
-    }
-
-    /// Install `turn`, allocated while the roam count was `roams`, and tell
-    /// the peer its address. A later roam's network makes it stale: it is
-    /// dropped (released).
-    async fn take_turn(self: &Arc<Self>, roams: u64, turn: TurnCarrier) -> bool {
+        let Some(turn) = TurnCarrier::allocate(&options).await else { return false };
         let _one_at_a_time = self.roaming.lock().await;
         if self.roams.load(Ordering::Relaxed) != roams || self.closed.load(Ordering::Relaxed) {
             // A roam took its own allocation on the new network, or started
             // its own retry.
             return true;
-        }
-        if let Some(timeline) = lock(&self.last_roam).as_ref() {
-            timeline.mark("turn_retry_allocated");
         }
         let Ok(net) = self.net() else { return true };
         let (old, _) = lock(&self.relayed).clone();
@@ -1046,94 +755,9 @@ impl Session {
         true
     }
 
-    /// The answer went out with this side's host endpoints only
-    /// ([`answer_trickles`]): learn the reflexive address of the tunnel's
-    /// socket now, take a TURN allocation if the network looks to drop UDP
-    /// (as the answer's own gather would have), and announce the endpoints
-    /// to the peer, inside the tunnel and through signaling. The same
-    /// clock as the answer's gather ([`StunClock`]) bounds it.
-    pub(super) fn gather_after_answer(self: &Arc<Self>, port: u16, timeline: Timeline) {
-        let session = Arc::clone(self);
-        tokio::spawn(async move { session.trickle(port, timeline).await });
-    }
-
-    async fn trickle(self: &Arc<Self>, port: u16, timeline: Timeline) {
-        // This gather started with the tunnel's relay clock: the relay waits
-        // for the TURN allocation it may take.
-        let mut gather = self.relay_shared.gathering_turn();
-        let roams = self.roams.load(Ordering::Relaxed);
-        let stun = self.stun_servers().await;
-        let asked = stun.len();
-        let (reflexive_tx, mut reflexive_rx) = mpsc::unbounded_channel();
-        if asked > 0 && self.control.send(Control::Gather { stun, reflexive: reflexive_tx }).is_err() {
-            return;
-        }
-        let (stun_side, turn_side) = stun_turn_link();
-        let reflexive = async {
-            let mut clock = StunClock::new(asked > 0, Some(stun_side));
-            let mut found: Vec<SocketAddr> = Vec::new();
-            while found.len() < asked {
-                let Some(address) = clock.next(reflexive_rx.recv()).await else { break };
-                if !found.contains(&address) {
-                    found.push(address);
-                }
-                clock.answered();
-            }
-            found
-        };
-        let late = LateTurn::default();
-        let (reflexive, allocated) =
-            tokio::join!(reflexive, turn_beside_keeping(&self.options, false, turn_side, Some(&late)));
-        if let Some(refusal) = &allocated.refusal {
-            tracing::warn!(%refusal, "this Mac's proxy refused TURN over TLS; a phone may not reach it");
-        }
-        let turn = allocated.carrier;
-        let blocked = asked > 0 && reflexive.is_empty();
-        // A STUN answer came after all: the early allocation is dropped
-        // (released) unused.
-        let turn = if blocked { turn } else { None };
-        let turn_missed = missed_turn(blocked, turn.as_ref(), &self.options);
-        let _one_at_a_time = self.roaming.lock().await;
-        if self.roams.load(Ordering::Relaxed) != roams || self.closed.load(Ordering::Relaxed) {
-            // A roam gathered on its own socket meanwhile.
-            return;
-        }
-        let Ok(net) = self.net() else { return };
-        if blocked {
-            // As for an answer whose gather found UDP blocked: this Mac keeps
-            // a TURN allocation through roams and dead streams.
-            self.keeps_turn.store(true, Ordering::Relaxed);
-        }
-        let mut endpoints = lock(&self.endpoints).clone();
-        let known = endpoints.len();
-        for text in offered(reflexive.iter().copied(), &self.options) {
-            if !endpoints.contains(&text) {
-                endpoints.push(text);
-            }
-        }
-        let (mut relayed, mut relayed_tls) = (Vec::new(), Vec::new());
-        if let Some(turn) = turn {
-            timeline.mark(if turn.transport.is_stream() { "turn_tls_allocated" } else { "turn_allocated" });
-            endpoints.push(turn.relayed.to_string());
-            (relayed, relayed_tls) = relayed_of(Some(&turn));
-            self.install_turn(turn, (relayed.clone(), relayed_tls.clone()));
-            let _ = net.refresh().await;
-            gather.allocated();
-        } else if turn_missed {
-            self.retry_turn_after("no TURN allocation at answer; taking one", async { true }, late);
-        }
-        if endpoints.len() != known {
-            self.announce(endpoints, relayed, relayed_tls);
-        }
-        timeline.mark("endpoints_trickled");
-        tracing::debug!(session = self.session_id, port, timings = %timeline.summary(), "WireGuard answer gathered");
-    }
-
     /// Hand `turn` to the underlay and watch its stream.
     fn install_turn(self: &Arc<Self>, turn: TurnCarrier, relayed: (Vec<String>, Vec<String>)) {
-        // UDP too: its allocation dies when its server stops answering
-        // (`TurnCarrier::check_server`).
-        let dead = Some(turn.dead());
+        let dead = turn.transport.is_stream().then(|| turn.dead());
         *lock(&self.relayed) = relayed;
         if self.control.send(Control::Turn(turn)).is_err() {
             return;
@@ -1158,15 +782,6 @@ impl Session {
         lock(&self.signaling).clone()
     }
 
-    /// The signaling socket this session follows now.
-    pub(super) fn signaling_client(&self) -> SignalingClient {
-        self.signaling()
-    }
-
-    pub(super) fn id(&self) -> &str {
-        &self.session_id
-    }
-
     /// Watch `events` for the peer's `bye`, replacing the subscription of
     /// an earlier signaling socket.
     pub(super) fn follow(&self, mut events: mpsc::UnboundedReceiver<SessionEvent>) {
@@ -1177,15 +792,7 @@ impl Session {
             loop {
                 match events.recv().await {
                     Some(SessionEvent::Signal(SignalEnvelope {
-                        payload:
-                            SignalPayload::WgEndpoints {
-                                generation,
-                                endpoints,
-                                relayed,
-                                relayed_tls,
-                                mapped,
-                                mapped_by,
-                            },
+                        payload: SignalPayload::WgEndpoints { generation, endpoints, relayed, relayed_tls },
                         ..
                     })) => {
                         let _ = inject.send(RoamMessage::Endpoints {
@@ -1193,8 +800,6 @@ impl Session {
                             endpoints,
                             relayed,
                             relayed_tls,
-                            mapped,
-                            mapped_by,
                         });
                     }
                     Some(SessionEvent::Signal(SignalEnvelope {
@@ -1234,7 +839,6 @@ impl Session {
         let reach = lock(&self.reach).take().unwrap_or_else(|| mpsc::unbounded_channel().1);
         let injected = lock(&self.injected).take().unwrap_or_else(|| mpsc::unbounded_channel().1);
         let resignal = lock(&self.resignals).take().unwrap_or_else(|| mpsc::unbounded_channel().1);
-        let metered = lock(&self.metered_rx).take().unwrap_or_else(|| mpsc::unbounded_channel().1);
         let task = tokio::spawn(run_control(
             socket,
             peer,
@@ -1245,8 +849,6 @@ impl Session {
                 reach,
                 injected,
                 resignal,
-                metered,
-                peer_mapped: Arc::clone(&self.peer_mapped),
                 signal: SignalTarget {
                     dialer: self.dialer,
                     signaling: Arc::clone(&self.signaling),
@@ -1274,10 +876,6 @@ impl Session {
         if let Some(task) = lock(&self.turn_monitor).take() {
             task.abort();
         }
-        // Dropping the mapping deletes it at the router.
-        if let Some(task) = lock(&self.mapping).take() {
-            task.abort();
-        }
         if let Some(task) = lock(&self.relay_watch).take() {
             task.abort();
         }
@@ -1297,109 +895,13 @@ impl Session {
     /// the network changed, so the peer resends what it sent lately).
     /// `relayed`: which of `endpoints` are this side's TURN relayed
     /// addresses; `relayed_tls`: which of those ride TCP or TLS.
-    /// The mapped endpoint (if any, and still among `endpoints`) is labeled
-    /// so.
-    /// Announce this side's endpoints again as they stand (after a relay
-    /// join), even when none is new.
-    async fn reannounce(&self) {
-        let _one_at_a_time = self.roaming.lock().await;
-        let endpoints = lock(&self.endpoints).clone();
-        if endpoints.is_empty() || self.closed.load(Ordering::Relaxed) {
-            return;
-        }
-        let (relayed, relayed_tls) = lock(&self.relayed).clone();
-        tracing::debug!(
-            session = self.session_id,
-            count = endpoints.len(),
-            "endpoints go through cmux's relay"
-        );
-        self.announce(endpoints, relayed, relayed_tls);
-    }
-
     fn announce(&self, endpoints: Vec<String>, relayed: Vec<String>, relayed_tls: Vec<String>) {
         if !endpoints.is_empty() {
             lock(&self.endpoints).clone_from(&endpoints);
         }
-        let (mapped, mapped_by) = match lock(&self.own_mapped).as_ref() {
-            Some((address, protocol)) if endpoints.contains(address) => {
-                (vec![address.clone()], Some((*protocol).to_owned()))
-            }
-            _ => (Vec::new(), None),
-        };
         if let Some(tx) = lock(&self.announce).as_ref() {
-            let _ = tx.send(Announcement { endpoints, relayed, relayed_tls, mapped, mapped_by });
+            let _ = tx.send((endpoints, relayed, relayed_tls));
         }
-    }
-
-    /// Ask this process's mapper ([`portmap::install`], a Mac host) to map
-    /// `port`, the session socket's, in the background, and offer the
-    /// mapped address to the peer once (and each time) the router gives
-    /// one. Nothing waits for it. A roam replaces it with its new socket's.
-    pub(super) fn map_port(self: &Arc<Self>, port: u16) {
-        if self.dialer || no_plain_udp(&self.options) {
-            return;
-        }
-        let Some(mapper) = portmap::mapper() else { return };
-        let weak = Arc::downgrade(self);
-        let roams = self.roams.load(Ordering::Relaxed);
-        let task = tokio::spawn(async move {
-            let Some(mapping) = mapper.map(port).await else {
-                tracing::debug!(port, "no port mapping on this network");
-                return;
-            };
-            let portmap::PortMapping { protocol, mut external, lease: _lease } = mapping;
-            loop {
-                let address = *external.borrow_and_update();
-                let Some(session) = weak.upgrade() else { return };
-                if !session.offer_mapped(roams, address.map(|address| (address, protocol))).await {
-                    return;
-                }
-                drop(session);
-                if external.changed().await.is_err() {
-                    // The mapper gave up on it: stop offering it.
-                    if let Some(session) = weak.upgrade() {
-                        session.offer_mapped(roams, None).await;
-                    }
-                    return;
-                }
-            }
-        });
-        if let Some(old) = lock(&self.mapping).replace(task) {
-            old.abort();
-        }
-    }
-
-    /// Offer `mapped` (or stop offering the old mapped endpoint) to the peer,
-    /// unless the session roamed since `roams` (a new socket, a new mapping)
-    /// or closed: then `false`.
-    async fn offer_mapped(&self, roams: u64, mapped: Option<(SocketAddr, &'static str)>) -> bool {
-        let _one_at_a_time = self.roaming.lock().await;
-        if self.roams.load(Ordering::Relaxed) != roams || self.closed.load(Ordering::Relaxed) {
-            return false;
-        }
-        let mapped = mapped.map(|(address, protocol)| (address.to_string(), protocol));
-        let old = std::mem::replace(&mut *lock(&self.own_mapped), mapped.clone());
-        if old == mapped {
-            return true;
-        }
-        let mut endpoints = lock(&self.endpoints).clone();
-        if let Some((old, _)) = &old
-            && !*lock(&self.mapped_was_offered)
-        {
-            // Only the mapping offered it (not STUN as well).
-            endpoints.retain(|endpoint| endpoint != old);
-        }
-        if let Some((address, protocol)) = &mapped {
-            tracing::info!(session = self.session_id, %address, protocol, "offering the router's mapped endpoint");
-            // A NAT that keeps the port maps to the reflexive address STUN found.
-            *lock(&self.mapped_was_offered) = endpoints.contains(address);
-            if !endpoints.contains(address) {
-                endpoints.push(address.clone());
-            }
-        }
-        let (relayed, relayed_tls) = lock(&self.relayed).clone();
-        self.announce(endpoints, relayed, relayed_tls);
-        true
     }
 
     async fn stun_servers(&self) -> Vec<SocketAddr> {
@@ -1421,17 +923,6 @@ impl Session {
         let timeline = Timeline::new();
         timeline.mark("network_changed");
         *lock(&self.last_roam) = Some(timeline.clone());
-        // The old socket's mapping is of no use on the new socket (or network).
-        if let Some(task) = lock(&self.mapping).take() {
-            task.abort();
-        }
-        if let Some((old, _)) = lock(&self.own_mapped).take()
-            && !std::mem::take(&mut *lock(&self.mapped_was_offered))
-        {
-            // Only the mapping offered it (not STUN as well).
-            lock(&self.endpoints).retain(|endpoint| *endpoint != old);
-        }
-        *lock(&self.mapped_was_offered) = false;
         let Ok(net) = self.net() else { return timeline };
         let socket = match bind_udp() {
             Ok(socket) => socket,
@@ -1460,23 +951,9 @@ impl Session {
         self.path_epoch.send_modify(|epoch| *epoch += 1);
         let mut endpoints = host_endpoints(port, &self.options);
         self.announce(offered(endpoints.iter().copied(), &self.options), Vec::new(), Vec::new());
-        // On the transport the new network allows: UDP, else TLS. The
-        // allocation is installed and announced the moment it comes back,
-        // not after the STUN wait below: on a network whose STUN is silent
-        // (its one request lost) that wait is 1.5 s with no path at all.
+        // On the transport the new network allows: UDP, else TLS.
         let mut keeps_turn = self.keeps_turn.load(Ordering::Relaxed);
-        let host = endpoints.clone();
-        // Allocations that run past their bound stay here: a miss below
-        // takes the first grant that lands instead of asking again.
-        let late = LateTurn::default();
-        let turn = async {
-            let turn =
-                if keeps_turn { TurnCarrier::allocate_keeping(&self.options, &late).await } else { None };
-            match turn {
-                Some(turn) => Some(self.take_roam_turn(turn, &net, &host, &timeline).await),
-                None => None,
-            }
-        };
+        let turn = async { if keeps_turn { TurnCarrier::allocate(&self.options).await } else { None } };
         let reflexive = async {
             let mut deadline = Instant::now() + STUN_WAIT;
             let mut found = Vec::new();
@@ -1493,32 +970,32 @@ impl Session {
             }
             found
         };
-        let (mut taken, reflexive) = tokio::join!(turn, reflexive);
-        if taken.is_none() && !keeps_turn && asked > 0 && reflexive.is_empty() {
+        let (mut turn, reflexive) = tokio::join!(turn, reflexive);
+        if turn.is_none() && !keeps_turn && asked > 0 && reflexive.is_empty() {
             // A Mac roamed onto a network that answers no STUN (it drops
             // UDP): from now on it keeps a TURN allocation, and keeps asking
             // below when this one misses.
             keeps_turn = true;
             self.keeps_turn.store(true, Ordering::Relaxed);
-            if let Some(turn) = TurnCarrier::allocate_keeping(&self.options, &late).await {
-                taken = Some(self.take_roam_turn(turn, &net, &host, &timeline).await);
-            }
+            turn = TurnCarrier::allocate(&self.options).await;
         }
-        let mut known = endpoints.len();
+        let known = endpoints.len();
         for address in reflexive {
             if !endpoints.contains(&address) {
                 endpoints.push(address);
             }
         }
         let (mut relayed, mut relayed_tls) = (Vec::new(), Vec::new());
-        if let Some((address, taken_relayed, taken_relayed_tls)) = taken {
-            // The host endpoints and this went out already: announce again
-            // only when STUN added reflexive ones.
-            if endpoints.len() == known {
-                known += 1;
-            }
-            endpoints.push(address);
-            (relayed, relayed_tls) = (taken_relayed, taken_relayed_tls);
+        if let Some(turn) = turn {
+            timeline.mark(if turn.transport.is_stream() {
+                "roam_turn_tls_allocated"
+            } else {
+                "roam_turn_allocated"
+            });
+            endpoints.push(turn.relayed);
+            (relayed, relayed_tls) = relayed_of(Some(&turn));
+            self.install_turn(turn, (relayed.clone(), relayed_tls.clone()));
+            let _ = net.refresh().await;
             gather.allocated();
         } else {
             // The old network's relayed address is dead: stop offering it
@@ -1528,7 +1005,7 @@ impl Session {
             if missed_turn(keeps_turn, None, &self.options) {
                 // The new network's TURN server did not answer in time: keep
                 // asking (this also replaces a retry started on the old one).
-                self.retry_turn_after("roam took no TURN allocation; taking one", async { true }, late);
+                self.retry_turn("roam took no TURN allocation; taking one", async { true });
             }
         }
         if endpoints.len() != known {
@@ -1536,44 +1013,7 @@ impl Session {
         }
         timeline.mark("roam_gathered");
         tracing::info!(session = self.session_id, timings = %timeline.summary(), "WireGuard roamed");
-        // After the roam counted itself: the mapping belongs to this socket.
-        self.map_port(port);
         timeline
-    }
-
-    /// Install a roam's TURN allocation and announce its relayed address
-    /// beside `host` (the roam's host endpoints) at once. Returns the
-    /// relayed address and which announced addresses are relayed.
-    async fn take_roam_turn(
-        self: &Arc<Self>,
-        turn: TurnCarrier,
-        net: &WgNet,
-        host: &[SocketAddr],
-        timeline: &Timeline,
-    ) -> (SocketAddr, Vec<String>, Vec<String>) {
-        timeline.mark(if turn.transport.is_stream() {
-            "roam_turn_tls_allocated"
-        } else {
-            "roam_turn_allocated"
-        });
-        let address = turn.relayed;
-        let (relayed, relayed_tls) = relayed_of(Some(&turn));
-        self.install_turn(turn, (relayed.clone(), relayed_tls.clone()));
-        let _ = net.refresh().await;
-        let mut endpoints = host.to_vec();
-        endpoints.push(address);
-        self.announce(offered(endpoints, &self.options), relayed.clone(), relayed_tls.clone());
-        (address, relayed, relayed_tls)
-    }
-
-    /// Our route to the peer went quiet: send the peer our latest endpoint
-    /// announcement again through signaling (generation 0 with none yet).
-    /// Already applied there, it is only acknowledged, inside the tunnel,
-    /// which is the point: the peer sends on its route to us, and that
-    /// starts its silence watch (and, on its TURN allocation, the server
-    /// check) without waiting for its next probe.
-    pub(super) fn nudge_peer(&self) {
-        let _ = self.resignal.send(true);
     }
 
     fn rehome_onto(&self, client: &SignalingClient) {
@@ -1581,25 +1021,14 @@ impl Session {
         old.unsubscribe(&self.session_id);
         self.follow(client.subscribe(&self.session_id));
         // An announcement sent while the old socket was dead is sent again.
-        let _ = self.resignal.send(false);
+        let _ = self.resignal.send(());
         tracing::debug!(session = self.session_id, "WireGuard session moved to a new signaling socket");
     }
 }
 
 async fn send_message(socket: &WgDatagramSocket, peer: SocketAddr, message: &RoamMessage) {
     let bytes = serde_json::to_vec(message).expect("roam message serializes");
-    // An endpoint announcement keeps Ultra Mode's repair: it is what a roam
-    // on a lossy network waits for. `reach`, `ack` and `metered` are
-    // repeated by their senders and nothing answers them, so each goes as
-    // one liveness datagram: no floor parity (which cost a lone `reach` as
-    // much again, 12 a minute on an idle link) and no silence watch armed.
-    let result = match message {
-        RoamMessage::Endpoints { .. } => socket.send_to(&bytes, peer, Priority::Interactive).await,
-        RoamMessage::Ack { .. } | RoamMessage::Metered { .. } | RoamMessage::Reach { .. } => {
-            socket.send_liveness(&bytes, peer, true).await
-        }
-    };
-    if let Err(error) = result {
+    if let Err(error) = socket.send_to(&bytes, peer, Priority::Interactive).await {
         tracing::debug!(%error, "roam message not sent");
     }
 }
@@ -1624,14 +1053,11 @@ struct SignalTarget {
 
 impl SignalTarget {
     fn send(&self, message: &RoamMessage) {
-        let RoamMessage::Endpoints { generation, endpoints, relayed, relayed_tls, mapped, mapped_by } =
-            message.clone()
-        else {
+        let RoamMessage::Endpoints { generation, endpoints, relayed, relayed_tls } = message.clone() else {
             return;
         };
         let client = lock(&self.signaling).clone();
-        let payload =
-            SignalPayload::WgEndpoints { generation, endpoints, relayed, relayed_tls, mapped, mapped_by };
+        let payload = SignalPayload::WgEndpoints { generation, endpoints, relayed, relayed_tls };
         if let Err(error) = client.send_signal(&self.peer, &self.session_id, payload) {
             tracing::debug!(%error, "endpoint announcement not sent through signaling");
         }
@@ -1644,11 +1070,7 @@ struct ControlChannels {
     announce: mpsc::UnboundedReceiver<Announcement>,
     reach: mpsc::UnboundedReceiver<(SocketAddr, Carrier)>,
     injected: mpsc::UnboundedReceiver<RoamMessage>,
-    resignal: mpsc::UnboundedReceiver<bool>,
-    /// The reflexive address of this side's second socket (`None`: gone).
-    metered: mpsc::UnboundedReceiver<Option<SocketAddr>>,
-    /// Where the peer's mapped endpoints are kept (for `link_stat`).
-    peer_mapped: Arc<Mutex<portmap::PeerMapped>>,
+    resignal: mpsc::UnboundedReceiver<()>,
     signal: SignalTarget,
 }
 
@@ -1663,20 +1085,7 @@ async fn run_control(
     channels: ControlChannels,
     path_epoch: Arc<watch::Sender<u64>>,
 ) {
-    let ControlChannels {
-        mut announce,
-        mut reach,
-        mut injected,
-        mut resignal,
-        mut metered,
-        peer_mapped,
-        signal,
-    } = channels;
-    // This side's metered addresses, sent again every METERED_RESEND while
-    // there are any (the message has no acknowledgment).
-    let mut own_metered: Vec<String> = Vec::new();
-    let mut metered_at: Option<Instant> = None;
-    let mut cleared_left = 0usize;
+    let ControlChannels { mut announce, mut reach, mut injected, mut resignal, signal } = channels;
     // The latest announcement, for a resend through a new signaling socket.
     let mut latest: Option<RoamMessage> = None;
     let mut generation = 0u64;
@@ -1697,27 +1106,7 @@ async fn run_control(
                 None => std::future::pending().await,
             }
         };
-        let metered_resend = async {
-            match metered_at {
-                Some(at) => tokio::time::sleep_until(at).await,
-                None => std::future::pending().await,
-            }
-        };
         tokio::select! {
-            Some(address) = metered.recv() => {
-                own_metered = address.map(|addr| vec![addr.to_string()]).unwrap_or_default();
-                cleared_left = METERED_CLEARED_RESENDS;
-                send_message(&socket, peer, &RoamMessage::Metered { addresses: own_metered.clone() }).await;
-                metered_at = Some(Instant::now() + METERED_RESEND);
-            }
-            () = metered_resend => {
-                send_message(&socket, peer, &RoamMessage::Metered { addresses: own_metered.clone() }).await;
-                // An empty list goes a few times more, then stops.
-                if own_metered.is_empty() {
-                    cleared_left = cleared_left.saturating_sub(1);
-                }
-                metered_at = (!own_metered.is_empty() || cleared_left > 0).then(|| Instant::now() + METERED_RESEND);
-            }
             Some((from, carrier)) = reach.recv() => {
                 let via = match carrier {
                     Carrier::Turn => "turn",
@@ -1728,15 +1117,12 @@ async fn run_control(
                 send_message(&socket, peer, &message).await;
             }
             endpoints = announce.recv() => {
-                let Some(Announcement { mut endpoints, relayed, relayed_tls, mapped, mapped_by }) = endpoints
-                else {
-                    return;
-                };
+                let Some((mut endpoints, relayed, relayed_tls)) = endpoints else { return };
                 // Past the limit, drop plain endpoints from the end first: a long
-                // list never loses the relayed or mapped ones, and the order (the
-                // first endpoint tells the peer the network changed) stays.
+                // list never loses the relayed ones, and the order (the first
+                // endpoint tells the peer the network changed) stays.
                 while endpoints.len() > MAX_ENDPOINTS {
-                    match endpoints.iter().rposition(|text| !relayed.contains(text) && !mapped.contains(text)) {
+                    match endpoints.iter().rposition(|text| !relayed.contains(text)) {
                         Some(index) => {
                             endpoints.remove(index);
                         }
@@ -1747,11 +1133,7 @@ async fn run_control(
                 let relayed: Vec<String> =
                     relayed.into_iter().filter(|text| endpoints.contains(text)).take(MAX_RELAYED).collect();
                 let relayed_tls = relayed_tls.into_iter().filter(|text| relayed.contains(text)).collect();
-                let mapped: Vec<String> =
-                    mapped.into_iter().filter(|text| endpoints.contains(text)).take(MAX_MAPPED).collect();
-                let mapped_by = mapped_by.filter(|_| !mapped.is_empty());
-                let message =
-                    RoamMessage::Endpoints { generation, endpoints, relayed, relayed_tls, mapped, mapped_by };
+                let message = RoamMessage::Endpoints { generation, endpoints, relayed, relayed_tls };
                 send_message(&socket, peer, &message).await;
                 // Also through signaling: the peer may not receive anything
                 // from this side's new address yet.
@@ -1771,20 +1153,9 @@ async fn run_control(
                     pending = None;
                 }
             }
-            Some(nudge) = resignal.recv() => {
-                match &latest {
-                    Some(message) => signal.send(message),
-                    // Nothing announced yet: generation 0, which every peer
-                    // has applied, so it only acknowledges it.
-                    None if nudge => signal.send(&RoamMessage::Endpoints {
-                        generation: 0,
-                        endpoints: Vec::new(),
-                        relayed: Vec::new(),
-                        relayed_tls: Vec::new(),
-                        mapped: Vec::new(),
-                        mapped_by: None,
-                    }),
-                    None => {}
+            Some(()) = resignal.recv() => {
+                if let Some(message) = &latest {
+                    signal.send(message);
                 }
             }
             received = async {
@@ -1812,14 +1183,7 @@ async fn run_control(
                             return;
                         }
                     }
-                    Ok(RoamMessage::Endpoints {
-                        generation: theirs,
-                        endpoints,
-                        relayed,
-                        relayed_tls,
-                        mapped,
-                        mapped_by,
-                    }) => {
+                    Ok(RoamMessage::Endpoints { generation: theirs, endpoints, relayed, relayed_tls }) => {
                         send_message(&socket, peer, &RoamMessage::Ack { generation: theirs }).await;
                         if theirs <= applied {
                             continue;
@@ -1836,9 +1200,6 @@ async fn run_control(
                         }
                         let relayed: Vec<String> = relayed.into_iter().filter(|text| endpoints.contains(text)).take(MAX_RELAYED).collect();
                         let relayed_tls = relayed_tls.into_iter().filter(|text| relayed.contains(text)).collect();
-                        if !endpoints.is_empty() {
-                            *lock(&peer_mapped) = peer_mapped_of(&endpoints, &mapped, mapped_by.as_deref());
-                        }
                         if control.send(Control::PeerEndpoints { endpoints, relayed, relayed_tls }).is_err() {
                             return;
                         }
@@ -1847,21 +1208,10 @@ async fn run_control(
                             path_epoch.send_modify(|epoch| *epoch += 1);
                         }
                         // Send at once, so the spray opens this side's NAT
-                        // toward the peer's new address (even while parked:
-                        // the peer that says it moved is awake).
+                        // toward the peer's new address.
                         let current = lock(&net).clone();
                         if let Some(net) = current {
-                            let _ = net.reach_moved_peer().await;
-                        }
-                    }
-                    Ok(RoamMessage::Metered { addresses }) => {
-                        let addresses: Vec<String> = addresses
-                            .into_iter()
-                            .filter(|text| text.parse::<SocketAddr>().is_ok())
-                            .take(MAX_METERED)
-                            .collect();
-                        if control.send(Control::PeerMetered(addresses)).is_err() {
-                            return;
+                            let _ = net.refresh().await;
                         }
                     }
                     Ok(RoamMessage::Ack { generation: acked }) => {
@@ -1883,20 +1233,10 @@ async fn run_control(
 /// `roam_turn_allocated`, `roam_gathered`), which keep filling in after
 /// this returns.
 pub async fn network_changed() -> Vec<(String, Timeline)> {
-    // The new network's proxy (and whether it inspects TLS) is asked afresh.
-    crate::egress::network_changed();
     let sessions = live();
     let roams =
         sessions.iter().map(|session| async move { (session.session_id.clone(), session.roam().await) });
     futures_util::future::join_all(roams).await
-}
-
-/// Where each live session's plain UDP goes now (sessions on this side's
-/// own TURN allocation, or with no route yet, name none). The Mac's network
-/// watch reads it to tell a change on an interface a session uses from one
-/// on an interface none does (`cmux-mobile-host` netwatch).
-pub fn route_destinations() -> Vec<SocketAddr> {
-    live().iter().filter_map(|session| *session.route_to.borrow()).collect()
 }
 
 /// Move the sessions on `client`'s device that run on another (dead or
@@ -1905,12 +1245,7 @@ pub fn rehome(client: &SignalingClient) -> usize {
     let mut moved = 0;
     for session in live() {
         let current = session.signaling();
-        // A local hub socket and a Worker socket of one device are two
-        // routes, not a replacement: each keeps its own sessions.
-        if current.device_id() == client.device_id()
-            && !current.same_socket(client)
-            && current.is_local() == client.is_local()
-        {
+        if current.device_id() == client.device_id() && !current.same_socket(client) {
             session.rehome_onto(client);
             moved += 1;
         }
@@ -1920,22 +1255,7 @@ pub fn rehome(client: &SignalingClient) -> usize {
 
 /// The marks of session `session_id`'s latest roam.
 pub fn roam_timeline(session_id: &str) -> Option<Timeline> {
-    // Both sides of a session run in one process in tests: the side that roamed.
-    live().into_iter().filter(|s| s.session_id == session_id).find_map(|s| lock(&s.last_roam).clone())
-}
-
-/// The phone is back from the background with a parked link: move its
-/// session onto a fresh socket, as a network change would. iOS may have
-/// reclaimed the old socket while the app was suspended, and the carrier's
-/// NAT has likely dropped its mapping. The reassertion (a keepalive on a
-/// session under 120 s old, else one handshake initiation) goes out at once;
-/// the rest of the roam (STUN, a TURN allocation) fills in after.
-pub fn resume_session(session_id: &str) {
-    if let Some(session) = find(session_id, true) {
-        tokio::spawn(async move {
-            session.roam().await;
-        });
-    }
+    live().into_iter().find(|s| s.session_id == session_id).and_then(|s| lock(&s.last_roam).clone())
 }
 
 /// Test support: roam one side of one session (both sides of a test run in
@@ -1944,16 +1264,6 @@ pub fn resume_session(session_id: &str) {
 pub async fn roam_session(session_id: &str, dialer: bool) -> Option<Timeline> {
     let session = find(session_id, dialer)?;
     Some(session.roam().await)
-}
-
-/// How a dialer's session uses its peer's router mapping now: the protocol
-/// that mapped the peer's offered endpoint, and whether the plain-UDP route
-/// goes to it (`link_stat` `portmap`). `None`: no such session, or the peer
-/// offered no mapped endpoint.
-pub fn portmap_use(session_id: &str) -> Option<portmap::PortmapUse> {
-    let session = find(session_id, true)?;
-    let route = *session.route_to.borrow();
-    lock(&session.peer_mapped).use_by(route)
 }
 
 /// Test support: the endpoints one side of `session_id` last told its peer.
@@ -1978,21 +1288,6 @@ pub fn simulate_network_loss(session_id: Option<&str>, dialer: bool) -> usize {
     hit
 }
 
-/// Debug and tests: one side's network (of `session_id`, or of every
-/// session) goes dark or comes back on the same socket and addresses, with
-/// no OS network event ([`Control::Dark`]). Returns how many sessions it hit.
-#[doc(hidden)]
-pub fn simulate_blackout(session_id: Option<&str>, dialer: bool, dark: bool) -> usize {
-    let mut hit = 0;
-    for session in live() {
-        if session.dialer == dialer && session_id.is_none_or(|id| id == session.session_id) {
-            let _ = session.control.send(Control::Dark(dark));
-            hit += 1;
-        }
-    }
-    hit
-}
-
 /// Debug and tests: the TCP or TLS stream of one side's TURN allocation
 /// (of `session_id`, or of every session) dies, as when a middlebox resets
 /// it. The session takes a new allocation. Returns how many sessions it hit.
@@ -2011,22 +1306,12 @@ pub fn relay_held(session_id: &str, dialer: bool) -> Option<bool> {
     find(session_id, dialer).map(|s| s.relay_shared.held())
 }
 
-/// The relay-held send queue's socket for a live session (RFD 0142 R8): the
-/// newest joined relay carrier's [`HoldPort`](super::super::relay::HoldPort),
-/// as it changes (`None` before the first join). `None` without the session.
-pub fn relay_hold_port(
-    session_id: &str,
-    dialer: bool,
-) -> Option<watch::Receiver<Option<super::super::relay::HoldPort>>> {
-    find(session_id, dialer).map(|s| s.relay_shared.hold_port.subscribe())
-}
-
 /// Join cmux's relay whenever this session needs it ([`RelayShared::due`]),
 /// until the session ends. A side that joins on its own (not because the
 /// peer asked or said it would) asks the peer to join too.
 async fn run_relay_watch(session: Weak<Session>) {
     let Some(first) = session.upgrade() else { return };
-    let mut join_now = first.relay.as_ref().is_some_and(|plan| plan.now || plan.first);
+    let mut join_now = first.relay.as_ref().is_some_and(|plan| plan.now);
     let shared = Arc::clone(&first.relay_shared);
     drop(first);
     let mut failures = 0usize;
@@ -2063,20 +1348,10 @@ async fn run_relay_watch(session: Weak<Session>) {
             peer_away_since = None;
         }
         let reason = if join_now && !shared.held() {
-            Some(if session.relay.as_ref().is_some_and(|plan| plan.now) {
-                "one side has no other path"
-            } else {
-                "both sides dial the relay first"
-            })
+            Some("one side has no other path")
         } else {
             shared.due(session.dialer)
         };
-        // This attempt is the dial's relay-first cold join: both sides join
-        // on their own clocks as the dial starts. Every later join (a retry,
-        // a rejoin after the relay was left, a socket that died) is recovery
-        // and asks the peer and reasserts like any other join.
-        let cold =
-            join_now && !shared.held() && session.relay.as_ref().is_some_and(|plan| plan.first && !plan.now);
         // Once: a retry waits for `due` like any later join.
         join_now = false;
         let Some(reason) = reason else { continue };
@@ -2088,7 +1363,14 @@ async fn run_relay_watch(session: Weak<Session>) {
         let decided = Instant::now();
         tracing::info!(session = session.session_id, reason, "WireGuard joins cmux's relay");
         let host = plan.endpoint.host();
-        match join_or_take(&plan, &session.session_id, &session.peer).await {
+        match super::super::relay::RelayCarrier::join(
+            &plan.endpoint,
+            &session.session_id,
+            &session.peer,
+            plan.ticket.as_deref(),
+        )
+        .await
+        {
             Ok(carrier) => {
                 failures = 0;
                 // The peer was heard while the join ran (a slow handshake, not a
@@ -2108,8 +1390,7 @@ async fn run_relay_watch(session: Weak<Session>) {
                     shared.sticky.store(true, Ordering::Relaxed);
                 }
                 *lock(&shared.peer_online) = Some(carrier.peer_online_watch());
-                shared.hold_port.send_replace(Some(carrier.hold_port()));
-                if session.control.send(Control::Relay { carrier, pending: cold }).is_err() {
+                if session.control.send(Control::Relay(carrier)).is_err() {
                     return;
                 }
                 shared.set_held(true);
@@ -2120,46 +1401,12 @@ async fn run_relay_watch(session: Weak<Session>) {
                 // and two handshake initiations that cross in lockstep each overwrite the
                 // other side's pending one (boringtun keeps one handshake state), so
                 // every response is refused and their fixed repeat schedule keeps them in
-                // step until the dial times out. Not when both dial the relay first: the
-                // dialer's pending initiation just went through it (a new one would void
-                // a direct answer in flight), and its repeats find the Mac once it joins.
-                if !cold {
-                    reassert_on_relay(&session, &shared).await;
-                }
-                // Disco over the relay (ledger 13h): the peer may know none of
-                // this side's direct endpoints (a signaling path that dropped
-                // them, a peer that met this one on the relay), so they go to
-                // it again through the tunnel. Its upgrade probes then find the
-                // LAN path. The message is the roam announcement older peers
-                // already take. A side that dials the relay first joins as its
-                // dial starts, before the tunnel is up, so an announcement then
-                // has no tunnel to ride: it goes once something authenticates,
-                // however long the dial takes, until the session ends.
-                if cold {
-                    let weak = Arc::downgrade(&session);
-                    let shared = Arc::clone(&shared);
-                    let joined = Instant::now();
-                    tokio::spawn(async move {
-                        loop {
-                            let heard = shared.until_heard_after(joined, RELAY_DISCO_WAIT).await;
-                            let Some(session) = weak.upgrade() else { return };
-                            if session.closed.load(Ordering::Relaxed) {
-                                return;
-                            }
-                            if heard {
-                                session.reannounce().await;
-                                return;
-                            }
-                        }
-                    });
-                } else {
-                    session.reannounce().await;
-                }
+                // step until the dial times out.
+                reassert_on_relay(&session, &shared).await;
                 // The peer joins too unless it already does (it asked, or it said it
                 // has no other path). A plan exists only when the peer offered the
                 // relay, so `wg-relay` never reaches a build that does not know it.
-                // Nor on the relay-first cold join: the peer joins on its own clock.
-                if !asked && !plan.now && !cold {
+                if !asked && !plan.now {
                     let _ = session.signaling().send_signal(
                         &session.peer,
                         &session.session_id,
@@ -2202,11 +1449,6 @@ async fn run_relay_watch(session: Weak<Session>) {
 /// reasserts on a relay it just joined ([`reassert_on_relay`]).
 const ANSWER_REASSERT_JITTER: std::ops::Range<u64> = 300..900;
 
-/// How often a relay-first join's pending endpoint announcement (disco over
-/// the relay) checks that its session is still alive while it waits for the
-/// tunnel to authenticate.
-const RELAY_DISCO_WAIT: Duration = Duration::from_secs(10);
-
 /// Send a handshake (or keepalive) through the relay this side just joined.
 async fn reassert_on_relay(session: &Arc<Session>, shared: &Arc<RelayShared>) {
     if !session.dialer {
@@ -2240,109 +1482,6 @@ pub fn simulate_turn_loss(session_id: Option<&str>, dialer: bool) -> usize {
 mod tests {
     use super::*;
 
-    /// An answer-side session with `endpoints`, no tunnel (`net` none), and
-    /// its announcements collected.
-    async fn offering(
-        signaling: &crate::testing::FakeSignaling,
-        endpoints: &[&str],
-    ) -> (Arc<Session>, mpsc::UnboundedReceiver<Announcement>) {
-        let client = SignalingClient::connect(&signaling.base_url, "user:alice", "team", "mac")
-            .await
-            .expect("signaling");
-        let session = Session::register(SessionParts {
-            session_id: uuid::Uuid::new_v4().to_string(),
-            peer: "phone".into(),
-            dialer: false,
-            peer_ip: Ipv4Addr::new(10, 64, 0, 2),
-            signaling: Arc::new(Mutex::new(client)),
-            net: Arc::new(Mutex::new(None)),
-            control: mpsc::unbounded_channel().0,
-            reach: mpsc::unbounded_channel().1,
-            options: DialOptions::default(),
-            stun: Vec::new(),
-            endpoints: endpoints.iter().map(|e| (*e).to_owned()).collect(),
-            relayed: (Vec::new(), Vec::new()),
-            keeps_turn: false,
-            turn_dead: None,
-            route_to: Arc::new(watch::channel(None).0),
-            peer_version: super::super::WG_VERSION,
-            relay: None,
-            relay_shared: Arc::new(RelayShared::default()),
-        });
-        let (tx, rx) = mpsc::unbounded_channel();
-        *lock(&session.announce) = Some(tx);
-        (session, rx)
-    }
-
-    fn sent(rx: &mut mpsc::UnboundedReceiver<Announcement>) -> (Vec<String>, Vec<String>, Option<String>) {
-        let a = rx.try_recv().expect("an announcement");
-        (a.endpoints, a.mapped, a.mapped_by)
-    }
-
-    fn strings(all: &[&str]) -> Vec<String> {
-        all.iter().map(|e| (*e).to_owned()).collect()
-    }
-
-    /// The mapped endpoint's lifecycle on the answer side: offered labeled,
-    /// replaced when the router's address changes, withdrawn when the
-    /// mapping lapses, kept when STUN found it too, and dropped by a roam,
-    /// after which the old socket's mapping can no longer offer anything.
-    #[tokio::test]
-    async fn the_mapped_endpoint_is_offered_replaced_withdrawn_and_dropped_on_roam() {
-        let signaling = crate::testing::FakeSignaling::start(crate::testing::FakeOptions::default()).await;
-        let lan = "192.168.1.20:51000";
-        let (session, mut rx) = offering(&signaling, &[lan]).await;
-        let mapped: SocketAddr = "203.0.113.7:40000".parse().unwrap();
-        let moved: SocketAddr = "203.0.113.7:40001".parse().unwrap();
-
-        assert!(session.offer_mapped(0, Some((mapped, "pcp"))).await);
-        assert_eq!(
-            sent(&mut rx),
-            (strings(&[lan, "203.0.113.7:40000"]), strings(&["203.0.113.7:40000"]), Some("pcp".into()))
-        );
-        // The same address again: nothing new to say.
-        assert!(session.offer_mapped(0, Some((mapped, "pcp"))).await);
-        assert!(rx.try_recv().is_err());
-        // The router renewed it on another port: the old one goes.
-        assert!(session.offer_mapped(0, Some((moved, "pcp"))).await);
-        assert_eq!(
-            sent(&mut rx),
-            (strings(&[lan, "203.0.113.7:40001"]), strings(&["203.0.113.7:40001"]), Some("pcp".into()))
-        );
-        // It lapsed: withdrawn, unlabeled.
-        assert!(session.offer_mapped(0, None).await);
-        assert_eq!(sent(&mut rx), (strings(&[lan]), Vec::new(), None));
-
-        // STUN found the same address: labeled while mapped, kept after.
-        let stun = "203.0.113.9:51000";
-        lock(&session.endpoints).push(stun.to_owned());
-        assert!(session.offer_mapped(0, Some((stun.parse().unwrap(), "nat-pmp"))).await);
-        assert_eq!(sent(&mut rx), (strings(&[lan, stun]), strings(&[stun]), Some("nat-pmp".into())));
-        assert!(session.offer_mapped(0, None).await);
-        assert_eq!(sent(&mut rx), (strings(&[lan, stun]), Vec::new(), None));
-
-        // A roam drops a mapping-only endpoint (and keeps a STUN one), and
-        // the old socket's mapping, from before the roam, offers nothing.
-        assert!(session.offer_mapped(0, Some((mapped, "upnp"))).await);
-        let _ = sent(&mut rx);
-        let _ = session.roam().await;
-        assert_eq!(*lock(&session.endpoints), strings(&[lan, stun]));
-        assert!(lock(&session.own_mapped).is_none());
-        assert!(!*lock(&session.mapped_was_offered));
-        assert!(!session.offer_mapped(0, Some((moved, "upnp"))).await, "a stale mapping is not offered");
-        assert!(rx.try_recv().is_err());
-        // The new socket's mapping (after the roam) is.
-        assert!(session.offer_mapped(1, Some((moved, "upnp"))).await);
-        assert_eq!(sent(&mut rx).1, strings(&["203.0.113.7:40001"]));
-        // A roam while the mapped endpoint is the one STUN found keeps it.
-        assert!(session.offer_mapped(1, Some((stun.parse().unwrap(), "pcp"))).await);
-        let _ = sent(&mut rx);
-        let _ = session.roam().await;
-        assert!(lock(&session.endpoints).contains(&stun.to_owned()), "the STUN endpoint stays");
-        assert!(!lock(&session.endpoints).contains(&"203.0.113.7:40001".to_owned()));
-        session.close();
-    }
-
     #[test]
     fn roam_messages_are_small_json() {
         let message = RoamMessage::Endpoints {
@@ -2350,8 +1489,6 @@ mod tests {
             endpoints: vec!["203.0.113.7:40000".into()],
             relayed: Vec::new(),
             relayed_tls: Vec::new(),
-            mapped: Vec::new(),
-            mapped_by: None,
         };
         let text = serde_json::to_string(&message).unwrap();
         assert_eq!(text, r#"{"t":"endpoints","generation":3,"endpoints":["203.0.113.7:40000"]}"#);
@@ -2361,8 +1498,6 @@ mod tests {
             endpoints: vec!["[2001:db8::1234:5678:9abc:def0]:65535".into(); MAX_ENDPOINTS],
             relayed: vec!["[2001:db8::1234:5678:9abc:def0]:65535".into(); MAX_RELAYED],
             relayed_tls: vec!["[2001:db8::1234:5678:9abc:def0]:65535".into(); MAX_RELAYED],
-            mapped: vec!["[2001:db8::1234:5678:9abc:def0]:65535".into(); MAX_MAPPED],
-            mapped_by: Some("nat-pmp".into()),
         };
         // Fits one datagram of the 1280-byte tunnel.
         assert!(serde_json::to_vec(&many).unwrap().len() <= 1232);
@@ -2379,93 +1514,6 @@ mod tests {
             serde_json::from_str::<RoamMessage>(r#"{"t":"reach"}"#).unwrap(),
             RoamMessage::Reach { from: None, via: None }
         );
-    }
-
-    /// Protocol version 3's `metered` message, old against new both ways: a
-    /// version-2 peer's messages all still parse, a `metered` one is new
-    /// JSON a version-2 peer reads as unreadable and skips (its loop logs
-    /// it and goes on), and only a version-3 peer gets a second socket.
-    #[test]
-    fn metered_messages_old_and_new() {
-        let metered = RoamMessage::Metered { addresses: vec!["198.51.100.4:61000".into()] };
-        let text = serde_json::to_string(&metered).unwrap();
-        assert_eq!(text, r#"{"t":"metered","addresses":["198.51.100.4:61000"]}"#);
-        assert_eq!(serde_json::from_str::<RoamMessage>(&text).unwrap(), metered);
-        assert_eq!(
-            serde_json::from_str::<RoamMessage>(r#"{"t":"metered"}"#).unwrap(),
-            RoamMessage::Metered { addresses: Vec::new() }
-        );
-        // What a version-2 side sends parses the same here.
-        let old = r#"{"t":"endpoints","generation":3,"endpoints":["203.0.113.7:40000"]}"#;
-        assert!(matches!(serde_json::from_str::<RoamMessage>(old).unwrap(), RoamMessage::Endpoints { .. }));
-        // A version-2 side's enum, which lacks `metered`, refuses it (and
-        // `run_control` there only logs an unreadable message).
-        #[derive(Debug, Deserialize)]
-        #[serde(tag = "t", rename_all = "kebab-case")]
-        #[allow(dead_code)]
-        enum V2 {
-            Endpoints { generation: u64, endpoints: Vec<String> },
-            Ack { generation: u64 },
-            Reach { from: Option<String>, via: Option<String> },
-        }
-        assert!(serde_json::from_str::<V2>(&text).is_err());
-        assert!(serde_json::from_str::<V2>(old).is_ok());
-        let many = RoamMessage::Metered {
-            addresses: vec!["[2001:db8::1234:5678:9abc:def0]:65535".into(); MAX_METERED],
-        };
-        assert!(serde_json::to_vec(&many).unwrap().len() <= 1232);
-        const {
-            assert!(super::super::WG_VERSION >= super::super::multipath::MULTIPATH_VERSION);
-            assert!(2 < super::super::multipath::MULTIPATH_VERSION, "a version-2 peer gets no second socket");
-        };
-    }
-
-    /// PROTOCOL.md "Mapped endpoints": a mapped endpoint is a plain endpoint
-    /// plus a label, so a phone that predates it still dials it, and a new
-    /// phone reads an old Mac's announcement as "nothing mapped".
-    #[test]
-    fn mapped_label_is_backward_compatible_both_ways() {
-        // New Mac -> old phone: the old message type (no `mapped` fields)
-        // still decodes and keeps the mapped address among its endpoints.
-        #[derive(serde::Deserialize, Debug)]
-        #[serde(tag = "t", rename_all = "kebab-case")]
-        enum OldRoam {
-            Endpoints {
-                generation: u64,
-                endpoints: Vec<String>,
-                #[serde(default)]
-                relayed: Vec<String>,
-            },
-        }
-        let new = RoamMessage::Endpoints {
-            generation: 4,
-            endpoints: vec!["192.168.1.9:40000".into(), "203.0.113.7:41000".into()],
-            relayed: Vec::new(),
-            relayed_tls: Vec::new(),
-            mapped: vec!["203.0.113.7:41000".into()],
-            mapped_by: Some("pcp".into()),
-        };
-        let text = serde_json::to_string(&new).unwrap();
-        assert!(text.contains(r#""mapped":["203.0.113.7:41000"],"mappedBy":"pcp""#), "{text}");
-        let OldRoam::Endpoints { generation, endpoints, relayed } = serde_json::from_str(&text).unwrap();
-        assert_eq!((generation, relayed.len()), (4, 0));
-        assert!(endpoints.contains(&"203.0.113.7:41000".to_owned()));
-        // Old Mac -> new phone: no label, nothing mapped.
-        let old = r#"{"t":"endpoints","generation":2,"endpoints":["203.0.113.7:40000"]}"#;
-        let RoamMessage::Endpoints { endpoints, mapped, mapped_by, .. } = serde_json::from_str(old).unwrap()
-        else {
-            panic!("not endpoints")
-        };
-        assert!(mapped.is_empty() && mapped_by.is_none());
-        assert_eq!(peer_mapped_of(&endpoints, &mapped, mapped_by.as_deref()), portmap::PeerMapped::default());
-        // A label naming no endpoint, or a protocol this build does not know.
-        let peer = peer_mapped_of(
-            &["203.0.113.7:41000".to_owned()],
-            &["203.0.113.7:41000".to_owned(), "198.51.100.1:1".to_owned()],
-            Some("future-proto"),
-        );
-        assert_eq!(peer.addresses, vec!["203.0.113.7:41000".parse::<SocketAddr>().unwrap()]);
-        assert_eq!(peer.protocol, None);
     }
 
     /// A relay clock whose tunnel started `ago`, with nothing heard.

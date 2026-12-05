@@ -12,11 +12,19 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("hot_verify_under_test", ROOT / "scripts/cmux-next/hot-verify.py")
@@ -75,6 +83,17 @@ class PlanWebRoutes(unittest.TestCase):
 
     def test_docs_only_change_plans_no_layer(self) -> None:
         self.assertEqual(self.plan(["docs/notes.md"], [])["layers"], [])
+
+    def test_router_loads_on_a_python_with_no_tomllib(self) -> None:
+        """`cmux app try` runs hot-verify.py on the Mac's own python3 (3.9 on macOS), which has no tomllib: the
+        router's top-level `import tomllib` failed every try (team-dev-build-swap, hq#30355's row,
+        ModuleNotFoundError at web_subareas.py:15). The router still routes; acpmux's crates just go unread."""
+        with mock.patch.dict(sys.modules, {"tomllib": None, "hot_verify_web_subareas": None}):
+            sys.modules.pop("hot_verify_web_subareas")
+            self.assertEqual(hv.webview_routed(ROOT, [SCHEMA, RUST, "docs/x.md"]), [SCHEMA])
+            router = sys.modules["hot_verify_web_subareas"]
+            self.assertIsNone(router.tomllib)
+            self.assertIsNone(router.acpmux_build_crates.__wrapped__(str(ROOT)))
 
 
 if __name__ == "__main__":

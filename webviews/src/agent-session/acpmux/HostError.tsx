@@ -1,19 +1,19 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { Notice } from "../../ui/Notice";
 import { Clock } from "../../ui/Typography";
 import { type HostRestoring, hostRecoveryLine } from "./hostRetry";
+import { noteHostLine } from "./flickerLog";
 import { useNow } from "./subagents/subagentGroupModel";
 import { useT } from "./i18n";
 import { waitedText } from "./hostErrorModel";
-import { useDotSaysRecovery } from "./composerStatusStore";
 import { Icon } from "./icons/Icon";
 import "./conversation/cardFit.css";
 
-/// A chat acpmux would not start (a folder harness without its Enable or Trust): the reason above
-/// the composer as the shared notice (ui/Notice.tsx), with its own `hint` (null: none) and button
-/// (`action`, the label for `onRetry`); without both it has no button. With its own action it is a
-/// warning that waits for that step. It never has a plain Retry: asking again without the step gets
-/// the same refusal, and the start runs again by itself once the step is done (Leo, 2026-11-22).
+/// A chat acpmux would not start (a folder harness without its Enable or Trust): the reason shows above
+/// the composer as the shared notice (ui/Notice.tsx) with its own `hint` (null: none) and button
+/// (`action`, the label for `onRetry`); without both, no button. A warning that waits for that step,
+/// never a plain Retry: asking again gets the same refusal, and the start reruns itself once the step
+/// is done (Leo, 2026-11-22).
 export function HostError({
   message,
   retrying,
@@ -43,23 +43,33 @@ export function HostError({
   );
 }
 
-/// Why the host could not hand the pane acpmux, once that is a failure (hostRetry.ts
-/// `hostErrorShows`: a refusal at once, a recovery only past its deadline, a chat's machine that is
-/// not reachable only once it is really gone). One plain line, never red, with one small action and
-/// no recovery steps: the pane keeps retrying on its own and the prompt stays in the composer (Leo,
-/// 2026-10-29: "GOD THESE FUCKING RECOVERY STEPS ARE SO FUCKING RETARDED"). acpmux's own words (a
-/// code, link state, a command to run) are never the line: they are `detail`, shown only when the
-/// person opens Details (hostLine.ts, Leo 2026-10-30: "that's not the fucking right time to be
-/// showing that kind of fucking message"). The action is Restart acpmux when another binary's daemon
-/// holds this app's socket (`onRestart`, in flight while `restarting`), else Retry, which asks again
-/// now (`retrying` while it waits on the attempt in flight).
+/// Why the host could not hand the pane acpmux, once it is a failure (hostRetry.ts `hostErrorShows`).
+/// One plain line, never red, one small action, no recovery steps: the pane retries by itself and the
+/// prompt stays in the composer (Leo, 2026-10-29: "GOD THESE FUCKING RECOVERY STEPS ARE SO FUCKING RETARDED").
+/// acpmux's own words (code, link state, command) are `detail`, shown only in Details (hostLine.ts, Leo
+/// 2026-10-30: "that's not the fucking right time to be showing that kind of fucking message"). The action
+/// is Restart acpmux when another binary's daemon holds this app's socket (`onRestart`, `restarting`
+/// while in flight), else Retry (`retrying` while an attempt is in flight).
 ///
-/// While the pane asks again by itself (`selfRetrying`: every failure but one asking again cannot
-/// change, such as a machine that is rebooting or an agent service that is starting), the line is
-/// only "Reconnecting…": no Retry, no Details, no reassurance under it, since nothing waits on the
-/// person and the chat comes back by itself (Leo, 2026-11-12: "the recovery needs to be a lot better
-/// and it shouldn't talk so much bullshit"; "try what? no, it should just automatically do stuff").
-/// Only a failure asking again cannot clear keeps its message and its one action.
+/// While the pane retries by itself (`selfRetrying`), the line is only "Reconnecting…": no Retry, no
+/// Details (Leo, 2026-11-12: "the recovery needs to be a lot better and it shouldn't talk so much bullshit";
+/// "try what? no, it should just automatically do stuff"). Only a failure asking again cannot clear keeps
+/// its message and action.
+/// Records the host line `line` in the flicker ring while on screen: `shown` on mount, `cleared` with its
+/// duration on unmount (flickerLog.ts `host-line`). The gallery and tests record nothing.
+function useHostLineLog(line: string): void {
+  useEffect(() => {
+    const shown = Date.now();
+    noteHostLine(line, "shown");
+    return () => noteHostLine(line, "cleared", Date.now() - shown);
+  }, [line]);
+}
+
+function HostLineLog({ line }: { line: string }) {
+  useHostLineLog(line);
+  return null;
+}
+
 export function HostUnavailableLine({
   message,
   detail,
@@ -80,16 +90,16 @@ export function HostUnavailableLine({
   const t = useT();
   const [open, setOpen] = useState(false);
   const detailId = useId();
-  // The pane gets its chat back by itself: nothing shows (Leo, 2026-11-24: "all the connecting...
-  // indicators ... nah let's not do that. let's just keep optimistically connecting"). Past the
-  // self-retry bound (hostRetry.ts SELF_RETRY_SAID_MS) the failure is said with its action.
+  // The pane recovers by itself: nothing shows (Leo, 2026-11-24: "all the connecting...
+  // indicators ... nah let's not do that. let's just keep optimistically connecting"). Past
+  // hostRetry.ts SELF_RETRY_SAID_MS the failure is said with its action.
   if (selfRetrying && !onRestart) return null;
   const restartLabel = t(restarting ? "host.restarting" : "host.restart");
   const retryLabel = t(retrying ? "host.retryQueued" : "host.retry");
-  // Its own width decides the layout (cardFit.css): a narrow pane puts the buttons under the reason,
-  // and a narrower one shows Restart and Retry as their icons.
+  // Its own width decides the layout (cardFit.css): narrow puts buttons under the reason, narrower shows icons.
   return (
     <div className="acpmux-host-line-group cv-fit" role="alert">
+      <HostLineLog line="unavailable" />
       <div className="acpmux-host-line cv-fit-row">
         <p
           className="acpmux-host-line-message cv-fit-text selectable"
@@ -113,10 +123,10 @@ export function HostUnavailableLine({
             </button>
           ) : (
             onRetry && (
-              // retry-prompt-ok: only a failure asking again by itself cannot clear reaches here (`selfRetrying`
-              // false): a chat too large to open ("Update cmux to open this chat, then Retry"), or a refusal that
-              // waits on the person (acpmux missing or stopped, an untrusted folder). Its Retry sends `ready`, which
-              // starts a stopped agent service; the pane's own asks never do (App.tsx `retryNow`).
+              // retry-prompt-ok: only a failure that asking again cannot clear reaches here, and App.tsx passes
+              // `onRetry` only for a chat too large to open or a chat's machine the person brings back. The app's
+              // own agent service has no Retry: the pane asks again itself and starts a stopped one
+              // (paneSnapshot.ts `startOnAsk`; cmux#60478, a brief forwarded as Leo's, unverified).
               <button type="button" title={retryLabel} aria-label={retryLabel} onClick={onRetry} disabled={retrying}>
                 <Icon name="action.retry" size={12} />
                 <span className="cv-fit-label">{retryLabel}</span>
@@ -166,11 +176,12 @@ export function ConnectionChip({
   variant = "chip",
 }: {
   kind: "reconnecting" | "restoring";
-  /// The chip's words: the line's own, which a dot keeps as its label and tooltip.
+  /// The chip's words; a dot keeps them as label and tooltip.
   words: ReactNode;
   variant?: ConnectionChipVariant;
 }) {
   const label = typeof words === "string" ? words : undefined;
+  useHostLineLog(kind);
   return (
     <output
       className="acpmux-host-chip"
@@ -186,9 +197,9 @@ export function ConnectionChip({
   );
 }
 
-/// Where the pane's host line lives: a zero-height box above the composer that is in the dock in every
-/// state, so what it holds (a chip, a Restart acpmux or Retry line) is positioned over the transcript's
-/// end instead of taking a row of its own and pushing the messages up (styles.css `.acpmux-host-slot`).
+/// The pane's host line slot: a zero-height box above the composer, always in the dock, so its content
+/// (chip, Restart acpmux or Retry line) sits over the transcript's end instead of pushing messages up
+/// (styles.css `.acpmux-host-slot`).
 export function HostLineSlot({ children }: { children?: ReactNode }) {
   return (
     <div className="acpmux-host-slot" data-host-slot>
@@ -197,11 +208,9 @@ export function HostLineSlot({ children }: { children?: ReactNode }) {
   );
 }
 
-/// The quiet line while the pane gets its chat back on its own (hostRetry.ts `hostRecoveryLine`):
-/// "Restoring sessions… m:ss" while the host says acpmux restores its chats, "Reconnecting…" while
-/// a lost connection comes back, as a ConnectionChip (out of flow). No button and no card: nothing
-/// waits on the person. Otherwise
-/// (`otherwise`) the host's other line, if any.
+/// The quiet line while the pane recovers by itself (hostRetry.ts `hostRecoveryLine`): "Restoring
+/// sessions… m:ss" while acpmux restores its chats, "Reconnecting…" while a lost connection returns,
+/// as an out-of-flow ConnectionChip. No button or card. Otherwise `otherwise`, the host's other line.
 export function HostRecoveringLine({
   linkDown,
   restoring,
@@ -218,21 +227,17 @@ export function HostRecoveringLine({
   /// The pane already says a failure (`hostErrorSaid`): "Reconnecting…" leaves the line to it.
   failureShown?: boolean;
   otherwise?: ReactNode;
-  /// A fixed clock for the gallery and tests; the pane passes none and the restore's time counts each second.
+  /// A fixed clock for the gallery and tests; the pane passes none.
   now?: number;
 }) {
   const t = useT();
-  // The composer's status dot, once mounted, says this recovery instead (ComposerStatusDot.tsx), so
-  // the words never draw over the transcript (Leo, 2026-11-22); the line still yields to `otherwise`.
-  const dotSays = useDotSaysRecovery();
-  // Only the restore's m:ss needs the clock; "Reconnecting…" is state, not time.
-  const ticking = useNow(fixedNow === undefined && !dotSays && linkDown === true && restoring !== undefined);
+  // Only the restore's m:ss needs the clock.
+  const ticking = useNow(fixedNow === undefined && linkDown === true && restoring !== undefined);
   const line = hostRecoveryLine({ linkDown, restoring, failureShown, now: fixedNow ?? ticking });
-  // A lost connection coming back shows nothing: the transcript and the composer stay live and a
-  // prompt sent meanwhile goes once it is back (Leo, 2026-11-24: "let's just keep optimistically
-  // connecting and reinforcing the connection"). Only a restore acpmux reports keeps its chip, and
-  // the composer's status dot says even that once it is mounted.
-  if (!line || dotSays || line.kind !== "restoring") return otherwise;
+  // A returning connection shows nothing: the composer stays live and a prompt sent meanwhile goes once
+  // back (Leo, 2026-11-24: "let's just keep optimistically connecting and reinforcing the connection").
+  // Only an acpmux-reported restore keeps its chip.
+  if (!line || line.kind !== "restoring") return otherwise;
   return (
     <ConnectionChip
       kind="restoring"
@@ -246,9 +251,8 @@ export function HostRecoveringLine({
 const SLOT = "\u0000";
 
 /// A line's words with its ticking `m:ss` in the shared clock (ui/Typography.tsx `Clock`): tabular
-/// figures in a box as wide as the widest time of its shape, so a tick never moves what follows the
-/// time (proportional figures would jiggle the line each second). `text` is the
-/// translation with `SLOT` where the time goes.
+/// figures in a box as wide as the widest time, so a tick never shifts what follows. `text` has `SLOT`
+/// where the time goes.
 function ClockedWords({ text, time }: { text: string; time: string }) {
   const [before, after = ""] = text.split(SLOT);
   return (

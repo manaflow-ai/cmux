@@ -6,7 +6,7 @@ import CmuxNextDesign
 @MainActor
 final class MacScreenText: NSTextField, MacScreenInked {
     private let ink: KeyPath<MacScreenColors, NSColor>
-    private let wraps: Bool
+    let wraps: Bool
 
     init(_ text: String, font: NSFont, ink: KeyPath<MacScreenColors, NSColor> = \.primary, wraps: Bool = false,
          alignment: NSTextAlignment = .natural, width: CGFloat? = nil) {
@@ -74,9 +74,12 @@ final class MacScreenText: NSTextField, MacScreenInked {
 final class MacScreenGlyph: NSImageView, MacScreenInked {
     private let ink: KeyPath<MacScreenColors, NSColor>
     private var pointSize: CGFloat
+    /// The SF Symbol it draws.
+    let symbol: String
 
     init(_ symbol: String, font: NSFont, ink: KeyPath<MacScreenColors, NSColor> = \.secondary, width: CGFloat? = nil) {
         self.ink = ink
+        self.symbol = symbol
         pointSize = font.pointSize
         super.init(frame: .zero)
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)

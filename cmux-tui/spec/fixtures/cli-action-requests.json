@@ -1,5 +1,5 @@
 {
-  "about": "action.run requests as the cmux CLI's own encoder builds them (cmux-tui cli/tests/action_argument_contract.rs writes this; CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui --lib action_argument_contract rewrites it). The app's ArgumentActionContractTests validate each against its catalog.",
+  "about": "action.run requests as the cmux CLI's own encoder builds them (cmux-tui cli/tests/action_argument_contract.rs writes this; CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui-lib --lib action_argument_contract rewrites it). The app's ArgumentActionContractTests validate each against its catalog.",
   "requests": [
     {
       "params": {
@@ -380,6 +380,17 @@
         "wait": true
       },
       "source": "cmux workspace merge-into --into workspace:contract-1"
+    },
+    {
+      "params": {
+        "action": "pane move-to-workspace",
+        "args": {
+          "workspace": "workspace:contract-1"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux pane move-to-workspace --workspace workspace:contract-1"
     },
     {
       "params": {
@@ -786,13 +797,14 @@
         "action": "file open",
         "args": {
           "asText": true,
+          "machine": "machine:contract-1",
           "path": "/tmp/contract",
           "where": "tab"
         },
         "cli": true,
         "wait": true
       },
-      "source": "cmux file open --path /tmp/contract --where tab --as-text"
+      "source": "cmux file open --path /tmp/contract --where tab --as-text --machine machine:contract-1"
     },
     {
       "params": {
@@ -2274,6 +2286,18 @@
     },
     {
       "params": {
+        "action": "agent deliver-secrets",
+        "args": {
+          "names": "/tmp/contract",
+          "repo": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux agent deliver-secrets --names /tmp/contract --repo /tmp/contract"
+    },
+    {
+      "params": {
         "action": "share chat",
         "args": {
           "role": "talk",
@@ -2390,6 +2414,17 @@
     },
     {
       "params": {
+        "action": "harness disable",
+        "args": {
+          "id": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux harness disable --id /tmp/contract"
+    },
+    {
+      "params": {
         "action": "agent restore-harness",
         "args": {
           "backup": "/tmp/contract"
@@ -2420,13 +2455,14 @@
           "machineConfig": "/tmp/contract",
           "name": "/tmp/contract",
           "persistent": true,
+          "provider": "/tmp/contract",
           "repo": "/tmp/contract",
           "size": "/tmp/contract"
         },
         "cli": true,
         "wait": true
       },
-      "source": "cmux cloud new-machine --name /tmp/contract --size /tmp/contract --persistent --bootstrap /tmp/contract --bootstrap-script /tmp/contract --machine-config /tmp/contract --repo /tmp/contract --environment /tmp/contract"
+      "source": "cmux cloud new-machine --provider /tmp/contract --name /tmp/contract --size /tmp/contract --persistent --bootstrap /tmp/contract --bootstrap-script /tmp/contract --machine-config /tmp/contract --repo /tmp/contract --environment /tmp/contract"
     },
     {
       "params": {
@@ -2838,6 +2874,17 @@
     },
     {
       "params": {
+        "action": "accounts create-team",
+        "args": {
+          "name": "/tmp/contract"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux accounts create-team --name /tmp/contract"
+    },
+    {
+      "params": {
         "action": "accounts reauth",
         "args": {
           "provider": "codex"
@@ -2846,29 +2893,6 @@
         "wait": true
       },
       "source": "cmux accounts reauth --provider codex"
-    },
-    {
-      "params": {
-        "action": "accounts connect",
-        "args": {
-          "provider": "codex"
-        },
-        "cli": true,
-        "wait": true
-      },
-      "source": "cmux accounts connect --provider codex"
-    },
-    {
-      "params": {
-        "action": "accounts remove",
-        "args": {
-          "account": "/tmp/contract",
-          "confirm": true
-        },
-        "cli": true,
-        "wait": true
-      },
-      "source": "cmux accounts remove --account /tmp/contract --confirm"
     },
     {
       "params": {
@@ -3013,6 +3037,7 @@
         "action": "cloud start-session",
         "args": {
           "agent": "/tmp/contract",
+          "connection": "/tmp/contract",
           "cwd": "/tmp/contract",
           "fromFolder": "/tmp/contract",
           "model": "/tmp/contract",
@@ -3021,7 +3046,7 @@
         "cli": true,
         "wait": true
       },
-      "source": "cmux cloud start-session --agent /tmp/contract --name /tmp/contract --cwd /tmp/contract --from-folder /tmp/contract --model /tmp/contract"
+      "source": "cmux cloud start-session --agent /tmp/contract --name /tmp/contract --cwd /tmp/contract --from-folder /tmp/contract --model /tmp/contract --connection /tmp/contract"
     },
     {
       "params": {

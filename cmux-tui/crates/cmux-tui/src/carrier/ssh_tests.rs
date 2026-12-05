@@ -636,6 +636,52 @@ async fn a_permanent_ssh_endpoint_refusal_drops_the_route_for_the_dial() {
     assert_eq!(fresh.get(), None);
 }
 
+/// A source whose ssh-endpoint answers `mesh_pending` for its first
+/// `pending` asks, then a live carrier key.
+struct MeshPending {
+    pending: usize,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl CarrierSource for MeshPending {
+    async fn fetch(&self, _: &str, _: Option<&[u8; 32]>) -> Result<CarrierAnswer, SourceError> {
+        Err(SourceError::fatal("not here"))
+    }
+
+    async fn ssh_endpoint(&self, _: &str, _: &str) -> Result<SshEndpoint, SourceError> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) < self.pending {
+            let body = json!({"ok": false, "error": {"code": "cloud.machine.ssh_mesh_pending"}});
+            return read_ssh_endpoint(503, &body, super::now_unix());
+        }
+        endpoints("10.20.0.7", super::now_unix() + 900).endpoint.clone()
+    }
+}
+
+/// ssh-endpoint's `mesh_pending` (the VM's mesh access rules do not admit
+/// devices yet) is asked again inside one authorization's bound, and a key
+/// admitted then authorizes; one still pending at the bound says so.
+#[tokio::test(start_paused = true)]
+async fn a_mesh_pending_key_is_asked_again_within_the_authorization_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let (full, _hub) = setup(dir.path(), true);
+    let with_ssh = answer(Some(candidate()));
+    let source = Arc::new(MeshPending { pending: 3, calls: AtomicUsize::new(0) });
+    let refusal = SshRefusal::default();
+    let route = ssh_route(&full, &with_ssh, MACHINE, source.clone(), far(), &refusal).unwrap();
+    route.authorize().await.unwrap();
+    assert_eq!(source.calls.load(Ordering::SeqCst), 4, "3 pending, then admitted");
+    assert_eq!(refusal.get(), None, "pending is never a refusal for good");
+
+    let never = Arc::new(MeshPending { pending: usize::MAX, calls: AtomicUsize::new(0) });
+    let route = ssh_route(&full, &with_ssh, MACHINE, never.clone(), far(), &refusal).unwrap();
+    let error = route.authorize().await.unwrap_err();
+    assert!(error.to_string().contains("cloud.machine.ssh_mesh_pending for "), "{error}");
+    assert!(ConnectionError::Provider(error).is_retryable_carrier_failure());
+    assert!(never.calls.load(Ordering::SeqCst) > 1);
+    assert_eq!(refusal.get(), None);
+}
+
 /// The routes' cache hands a route's group back while it is open, and once
 /// the connection closed it (moving the session off it), connects a fresh
 /// one: no route resumes on a closed group.
@@ -761,6 +807,115 @@ async fn a_killed_route_fails_its_links_and_the_reconnect_goes_on_without_it() {
     // The kill is of that carrier only: ssh's own route stays.
     assert_eq!(routes.kill(super::super::fault::Route::Ssh).await, 1);
     assert!(routes.connect(1, ssh_request(&route), AuthKind::Grant).await.is_err());
+}
+
+/// A source whose ssh-endpoint answers `mesh_pending` until `admit_at` (a fresh VM's mesh
+/// access rules, cmux-platform#2780), then a live carrier key; counts its asks.
+struct AdmittedAt {
+    admit_at: Instant,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl CarrierSource for AdmittedAt {
+    async fn fetch(&self, _: &str, _: Option<&[u8; 32]>) -> Result<CarrierAnswer, SourceError> {
+        Err(SourceError::fatal("not here"))
+    }
+
+    async fn ssh_endpoint(&self, _: &str, _: &str) -> Result<SshEndpoint, SourceError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if Instant::now() < self.admit_at {
+            let body = json!({"ok": false, "error": {"code": "cloud.machine.ssh_mesh_pending"}});
+            return read_ssh_endpoint(503, &body, super::now_unix());
+        }
+        endpoints("10.20.0.7", super::now_unix() + 900).endpoint.clone()
+    }
+}
+
+/// cloud-carrier-ssh-failover on Nightly b38d70c9: the first event over ssh came 25978 ms after
+/// the drill killed the relay. The VM's mesh did not admit the carrier key for its first ~25 s;
+/// the pre-warm made one bounded ask and gave up, so the failover asked from zero after the kill
+/// and waited out the mesh. Now the pre-warm keeps asking until the key holds, the session is
+/// ready for ssh before the drill's turn, and after the relay's kill the session connects ssh
+/// and its link's authorization asks nothing: well under 2 s.
+#[tokio::test(start_paused = true)]
+async fn a_killed_relay_moves_to_ssh_in_under_2_s_once_the_prewarm_outlasts_a_pending_mesh() {
+    let dir = tempfile::tempdir().unwrap();
+    let (full, _hub) = setup(dir.path(), true);
+    let with_ssh = answer(Some(candidate()));
+    let source = Arc::new(AdmittedAt {
+        admit_at: Instant::now() + Duration::from_secs(25),
+        calls: AtomicUsize::new(0),
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let route =
+        ssh_route(&full, &with_ssh, MACHINE, source.clone(), deadline, &SshRefusal::default())
+            .unwrap();
+    let relay_group = CachedGroup::killable(Arc::new(QuietGroup), true);
+    let current = Arc::new(CurrentRoute::default());
+    current.set("relay:0");
+    let set = carrier_routes(&with_ssh, relay(), Some(route.clone()));
+    let routes =
+        CarrierRoutes::new(set, 0, relay_group.clone(), SessionId([7; 16]), current.clone());
+
+    // The session is up on the relay: one pre-warm, while the mesh is still pending.
+    route.prewarm();
+    let started = Instant::now();
+    routes.ssh_ready(started + Duration::from_secs(90)).await.unwrap();
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_secs(25), "ready only once admitted: {waited:?}");
+    assert!(waited < Duration::from_secs(25 + 9), "asked again soon after: {waited:?}");
+    assert!(route.is_authorized());
+    let asks = source.calls.load(Ordering::SeqCst);
+    assert!(asks > 1, "the pre-warm asked past its first answer");
+
+    // The drill's kill, then the session's resume onto ssh.
+    let kill = Instant::now();
+    assert_eq!(routes.kill(super::super::fault::Route::Relay).await, 1);
+    let Err(refused) = routes.connect(0, ssh_request(&route), AuthKind::Grant).await else {
+        panic!("the killed relay connected again")
+    };
+    assert!(refused.to_string().contains("killed"), "{refused}");
+    routes.connect(1, ssh_request(&route), AuthKind::Grant).await.unwrap();
+    route.authorize().await.unwrap();
+    let resumed = kill.elapsed();
+    assert!(resumed < Duration::from_secs(2), "{resumed:?}");
+    assert_eq!(current.get(), "ssh:0");
+    assert_eq!(
+        source.calls.load(Ordering::SeqCst),
+        asks,
+        "the failover asked the platform nothing"
+    );
+}
+
+/// A session with no ssh route is ready for the drill at once; one whose key the platform
+/// never grants says so at its bound.
+#[tokio::test(start_paused = true)]
+async fn ssh_ready_ends_at_once_without_ssh_and_at_its_bound_when_never_admitted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (full, _hub) = setup(dir.path(), true);
+    let with_ssh = answer(Some(candidate()));
+    let alone = carrier_routes(&with_ssh, relay(), None);
+    let group = CachedGroup::killable(Arc::new(QuietGroup), true);
+    let current = Arc::new(CurrentRoute::default());
+    let routes = CarrierRoutes::new(alone, 0, group, SessionId([7; 16]), current.clone());
+    let started = Instant::now();
+    routes.ssh_ready(started + Duration::from_secs(5)).await.unwrap();
+    assert_eq!(started.elapsed(), Duration::ZERO);
+
+    let never = Arc::new(AdmittedAt {
+        admit_at: Instant::now() + Duration::from_secs(3600),
+        calls: AtomicUsize::new(0),
+    });
+    let route = ssh_route(&full, &with_ssh, MACHINE, never, far(), &SshRefusal::default()).unwrap();
+    let set = carrier_routes(&with_ssh, relay(), Some(route.clone()));
+    let group = CachedGroup::killable(Arc::new(QuietGroup), true);
+    let routes = CarrierRoutes::new(set, 0, group, SessionId([7; 16]), current);
+    route.prewarm();
+    let started = Instant::now();
+    let error = routes.ssh_ready(started + Duration::from_secs(5)).await.unwrap_err();
+    assert!(error.contains("not authorized within 5000 ms"), "{error}");
+    assert_eq!(started.elapsed(), Duration::from_secs(5));
 }
 
 /// The relay failing while the first mux stream opens: the session's reconnect moves it to ssh before the first
@@ -922,7 +1077,35 @@ fn a_failed_routes_line_says_why_in_fixed_codes_only() {
     // A quoted stderr tail (even one holding `; ` or a marker) is its own field.
     let said = "x; ssh stderr: \"a; carrier ssh key: b\"; relay: timed out";
     assert_eq!(why_codes(said).as_deref(), Some("other,timeout"));
+    // ...but the tunnel hop it names is the code, not ssh's own exit 255
+    // (07:25Z Nightly failover row: why=ssh_exit_255 while the stderr said
+    // socks reply 0x06).
+    let hop = "the ssh link ended (ssh exit 255); ssh stderr: \"Error: link transport failed: \
+               wireguard hub /h/tunnel.sock: socks reply 0x06 (TTL expired): TCP connect timed \
+               out after the WireGuard handshake (CONNECT to [fd00::7]:22)\"; relay: timed out";
+    assert_eq!(why_codes(hop).as_deref(), Some("wg_connect_timeout,timeout"));
+    let no_handshake = "the ssh link ended (ssh exit 255); ssh stderr: \"socks reply 0x04 (host \
+                        unreachable): no WireGuard handshake with the VM\"";
+    assert_eq!(why_codes(no_handshake).as_deref(), Some("wg_no_handshake"));
+    let banner = "the ssh link ended (ssh exit 255); ssh stderr: \"Connection timed out during \
+                  banner exchange\"";
+    assert_eq!(why_codes(banner).as_deref(), Some("exit_255"));
+    let cut = "the ssh link ended (ssh exit 255); ssh stderr: \"socks reply 0x06 (TTL expired): \
+               TCP connect timed out after the WireGuard\"";
+    assert_eq!(why_codes(cut).as_deref(), Some("wg_connect_timeout"));
     assert_eq!(why_codes("  "), None);
+    // A key the mesh does not admit yet (cmux-platform#2780) is its own code,
+    // not a 503 or the hop's timeout.
+    let pending = "carrier ssh key: cmux-platform answered 503 cloud.machine.ssh_mesh_pending \
+                   for 10000 ms; relay: timed out";
+    assert_eq!(why_codes(pending).as_deref(), Some("ssh_mesh_pending,timeout"));
+    assert_eq!(
+        super::super::contract::detail_code(
+            "cmux-platform answered 503 cloud.machine.ssh_mesh_pending"
+        )
+        .as_deref(),
+        Some("ssh_mesh_pending")
+    );
     // Which of ssh-endpoint's refusals dropped the route, or failed the key:
     // the platform's status and fixed code, never other text.
     assert_eq!(

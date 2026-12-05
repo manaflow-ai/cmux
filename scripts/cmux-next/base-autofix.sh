@@ -13,7 +13,7 @@
 #   - SDK wire layers: every language binding's generated files from
 #     cmux-tui/spec/sdk-schema.json (cmux-tui/bindings/codegen/generate.py; with --sdk);
 #   - the daemon capability export: plans/cmux-next/daemon-capabilities.json from
-#     DaemonEndpoint.swift (scripts/cmux-next/check-daemon-capabilities-fresh.py; with --capabilities);
+#     cmux-tui/spec/gui-capabilities.json (scripts/cmux-next/check-daemon-capabilities-fresh.py; with --capabilities);
 #   - the docs shortcuts: web/data/cmux-shortcuts.generated.json from the
 #     committed action catalog export (web/scripts/export-docs-shortcuts.ts;
 #     with --docs-shortcuts);
@@ -55,14 +55,33 @@
 #     lock stale through a path dependency: eb4f3eb1d94 (a direct push) changed
 #     cmux-tui/Cargo.toml, and cmux-app-ffi's lock failed --locked on every pull
 #     request until #40883. Only Cargo.lock files are written.
+#   - the daemon ABI surface: cmux-tui/spec/api-compat.surface.json, refreshed with --sdk
+#     by api-compat-check --write only when breaks have rules and the fixtures pass.
+#     Frozen surfaces are skipped; a failed check keeps the incoming surface.
 #   - the acpmux protocol IR and ABI surface: cmux-tui/crates/acpmux/spec/acpmux-protocol.json and
 #     acpmux-abi.surface.json, written by acpmux's own protocol tests with ACPMUX_PROTOCOL_BLESS=1
 #     (with --acpmux-ir). The surface is written only when every ABI break has a rule in
 #     acpmux-abi.compat.json; when the tests still fail both files are put back and the run reports it.
+#   - the CLI request fixture: cmux-tui/spec/fixtures/cli-action-requests.json, the action.run requests the CLI
+#     encodes for each CLI action in plans/cmux-next/action-surfaces.json, written by cmux-tui's own contract test
+#     with CMUX_UPDATE_CLI_ACTION_REQUESTS=1 (with --cli-requests). The app's ArgumentActionContractTests read it.
+#   - the phone's app-level API contract: cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json and
+#     phone-api.surface.json, written by cmux-mobile-host's phone_api_contract test with CMUX_UPDATE_PHONE_API=1
+#     (with --phone-api), after the SDK schema and acpmux IR it reads. A break with no rule in
+#     phone-api.compat.json fails the test; both files are then put back and the run reports it.
 #   - the iPhone app's uniffi Swift bindings: rewrites
 #     cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift from
 #     cmux-mobile-link-ffi (scripts/ios-ffi-bindings.sh, a host cargo build; with --ios-ffi).
 #     Only that file is written.
+#   - the published settings keys: adds a regenerated settings schema's new rows to
+#     schemas/settings/published-keys.txt with cmux-config's own writer
+#     (CMUX_PUBLISHED_KEYS_WRITE=1 cargo test -p cmux-config --test published_keys).
+#     Only that file is written.
+#   - --cargo-only: the cargo repairs alone (the locks, the daemon ABI surface, the acpmux IR, the phone API contract
+#     and the iPhone FFI bindings, as their flags ask), with none of the reports every run makes. The workflow's
+#     read-only cargo-repairs job runs them so on a pool runner whose cargo target is kept warm
+#     (scripts/ci/pool-warm-target.sh) and hands the autofix job a patch (base-autofix-repair.sh CARGO_REPAIRS_DIR);
+#     --no-api-compat then leaves the daemon ABI surface to that patch while --sdk still regenerates the bindings.
 #   - undeclared pull request jobs: each job no router declares its inputs to is
 #     recorded as runs-always in scripts/ci/job-inputs-always.json
 #     (scripts/ci/job_inputs.py fix; with --job-inputs). Only that file is written.
@@ -83,10 +102,10 @@
 # Prints one line per change ("fixed: ..."), skip ("skipped (frozen): ...") or
 # repair left to a person ("left: ...").
 #
-# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--ios-ffi] [--job-inputs] [--no-fmt] REPO
+# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO
 set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 ios_ffi=0 job_inputs=0 fmt=1
+generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 cli_requests=0 phone_api=0 ios_ffi=0 job_inputs=0 fmt=1 cargo_only=0 api_compat=
 while (( $# > 1 )); do
   case "$1" in
     --generated) generated="$2"; shift 2 ;;
@@ -104,14 +123,21 @@ while (( $# > 1 )); do
     --webviews-fmt-patch) webviews_patch="$2"; shift 2 ;;
     --locks) locks=1; shift ;;
     --acpmux-ir) acpmux_ir=1; shift ;;
+    --cli-requests) cli_requests=1; shift ;;
+    --phone-api) phone_api=1; shift ;;
     --ios-ffi) ios_ffi=1; shift ;;
     --job-inputs) job_inputs=1; shift ;;
     --no-fmt) fmt=0; shift ;;
-    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--ios-ffi] [--job-inputs] [--no-fmt] REPO" >&2; exit 2 ;;
+    --cargo-only) cargo_only=1; shift ;;
+    --api-compat) api_compat=1; shift ;;
+    --no-api-compat) api_compat=0; shift ;;
+    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO" >&2; exit 2 ;;
   esac
 done
-repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--ios-ffi] [--job-inputs] [--no-fmt] REPO}" && pwd)"
+repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO}" && pwd)"
 frozen_list="$script_dir/base-autofix-frozen.txt"
+# The daemon ABI surface follows --sdk unless --api-compat or --no-api-compat says otherwise.
+[[ -n "$api_compat" ]] || api_compat=$sdk
 
 frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a path
   local pattern hit=1
@@ -123,6 +149,20 @@ frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a pat
     fi
   done < "$frozen_list"
   return "$hit"
+}
+
+# A repair's cargo build or test, bounded by CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S seconds (0 or unset: no limit).
+# The base autofix sets it (base-autofix-repair.sh): on its JIT runner nothing is warm, and run 46301641807 spent 32
+# minutes compiling acpmux's tests cold for a bless that then failed, with the job's commit and push still ahead. Past
+# the budget the step fails like any other, so its files are put back and it is left; the line it adds to the step's
+# log names the budget for the left: message.
+cargo_step() {
+  local budget="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-0}" status=0
+  [[ "$budget" =~ ^[0-9]+$ ]] || budget=0
+  if ((budget == 0)); then cargo "$@"; return; fi
+  timeout --kill-after=30 "$budget" cargo "$@" || status=$?
+  if ((status == 124 || status == 137)); then echo "error: cargo $1 ran past its ${budget}s budget (no warm build)"; fi
+  return "$status"
 }
 
 # 1. Generated files.
@@ -276,7 +316,7 @@ if (( sdk )); then
       else
         echo "fixed: regenerated $rel"
       fi
-    done <<<"$changed"
+    done < <(printf '%s\n' "$changed")
   fi
 fi
 
@@ -327,7 +367,7 @@ if (( docs_shortcuts )) && [[ -f "$repo/web/scripts/export-next-docs.ts" ]]; the
       else
         echo "fixed: regenerated $rel"
       fi
-    done <<<"$changed"
+    done < <(printf '%s\n' "$changed")
   fi
 fi
 
@@ -339,7 +379,7 @@ fi
 # current reference is left as it is. The run has bun when this run regenerated exports
 # (cmux-next-base-autofix.yml's Setup Bun step).
 settings_reference=web/data/next-docs/settings-reference.generated.json
-if (( !docs_shortcuts )) && [[ -f "$repo/web/scripts/export-next-docs.ts" && -f "$repo/schemas/settings/settings-schema.json" ]]; then
+if (( !docs_shortcuts && !cargo_only )) && [[ -f "$repo/web/scripts/export-next-docs.ts" && -f "$repo/schemas/settings/settings-schema.json" ]]; then
   if (( unverified_settings )); then
     echo "left: $settings_reference (waits for the settings exports; their Mac job did not regenerate them)"
   elif ! command -v bun >/dev/null 2>&1; then
@@ -362,7 +402,9 @@ fi
 app_host_gen=cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts
 if (( app_host )) && [[ -f "$repo/$app_host_gen" ]]; then
   (cd "$repo" && bun "$app_host_gen" >/dev/null)
-  changed="$(git -C "$repo" status --porcelain -- cmux-tui/crates/cmux-app-host/generated | cut -c4-)"
+  # generated/ and schema/merged/ (the merged op index and digests the generator's --check also compares):
+  # collecting only generated/ dropped schema/merged's rewrite and left app platform red on base (run 46172899166).
+  changed="$(git -C "$repo" status --porcelain --untracked-files=all -- cmux-tui/crates/cmux-app-host/generated cmux-tui/crates/cmux-app-host/schema/merged | cut -c4-)"
   if [[ -n "$changed" ]]; then
     while IFS= read -r rel; do
       if frozen "$rel"; then
@@ -371,7 +413,7 @@ if (( app_host )) && [[ -f "$repo/$app_host_gen" ]]; then
       else
         echo "fixed: regenerated $rel"
       fi
-    done <<<"$changed"
+    done < <(printf '%s\n' "$changed")
   fi
   # The copies the app bundles (sync-app-runtime.sh): app platform checks them against generated/,
   # and a regeneration without them left it red on base (f2a158b55281, f7fd559f9).
@@ -387,7 +429,7 @@ if (( app_host )) && [[ -f "$repo/$app_host_gen" ]]; then
         else
           echo "fixed: synced $rel"
         fi
-      done <<<"$changed"
+      done < <(printf '%s\n' "$changed")
     fi
   fi
 fi
@@ -395,7 +437,9 @@ fi
 # 1e3. The defaults snapshot, from the action and settings exports
 # (scripts/ci/defaults_guard.py snapshot).
 defaults_snapshot=schemas/defaults/cmux-next.json
-if (( unverified_exports || unverified_settings )); then
+if (( cargo_only )); then
+  :
+elif (( unverified_exports || unverified_settings )); then
   waits=()
   (( unverified_exports )) && waits+=("action")
   (( unverified_settings )) && waits+=("settings")
@@ -478,7 +522,7 @@ if (( cloud_clients )) && [[ -f "$repo/$protocol/scripts/export-rust-client.ts" 
     else
       echo "fixed: regenerated $rel"
     fi
-  done <<<"$(sort -u <<<"$changed")"
+  done < <(printf '%s\n' "$(sort -u < <(printf '%s\n' "$changed"))")
 fi
 
 # 1h. Webviews formatting and the inspector page, from the read-only job's patch.
@@ -515,13 +559,14 @@ if [[ -n "$webviews_patch" && -s "$webviews_patch" ]]; then
 fi
 
 # 2. cmux-tui tree inputs: reported only; a person adds them by hand.
-missing="$(python3 -I "$script_dir/../ci/check_cmux_tui_tree_inputs.py" --root "$repo" 2>&1 >/dev/null | grep -E '^(blob|tree) ' || true)"
+missing=""
+(( cargo_only )) || missing="$(python3 -I "$script_dir/../ci/check_cmux_tui_tree_inputs.py" --root "$repo" 2>&1 >/dev/null | grep -E '^(blob|tree) ' || true)"
 while IFS= read -r entry; do
   [[ -n "$entry" ]] && echo "left: cmux-tui tree input $entry (add it to scripts/cmux-next/cmux-tui-tree-inputs.txt by hand)"
-done <<<"$missing"
+done < <(printf '%s\n' "$missing")
 
 # 3. The app FFI pin (reported only: Package.swift is frozen).
-if [[ -f "$repo/Packages/macOS/CmuxNext/Package.swift" && -x "$repo/scripts/cmux-next/check-app-ffi-pin.sh" ]]; then
+if (( !cargo_only )) && [[ -f "$repo/Packages/macOS/CmuxNext/Package.swift" && -x "$repo/scripts/cmux-next/check-app-ffi-pin.sh" ]]; then
   if ! (cd "$repo" && scripts/cmux-next/check-app-ffi-pin.sh >/dev/null 2>&1); then
     if frozen Packages/macOS/CmuxNext/Package.swift; then
       echo "skipped (frozen): Packages/macOS/CmuxNext/Package.swift (stale app FFI pin; the app-ffi-repin pull request carries it)"
@@ -564,6 +609,32 @@ if (( locks )); then
   fi
 fi
 
+# 5c. The daemon ABI surface follows the same SDK schema as the bindings. Run after lock repair,
+# using the checker's write mode: it refuses uncovered breaks and invalid compatibility fixtures.
+# Keep the incoming bytes on failure, including an earlier repair or an uncommitted edit.
+if (( api_compat )) && [[ -f "$repo/cmux-tui/crates/cmux-api-compat/Cargo.toml" ]]; then
+  daemon_surface=cmux-tui/spec/api-compat.surface.json
+  if frozen "$daemon_surface"; then
+    echo "skipped (frozen): $daemon_surface"
+  elif ! command -v cargo >/dev/null 2>&1; then
+    echo "left: $daemon_surface not refreshed (no cargo on PATH)"
+  elif [[ ! -f "$repo/$daemon_surface" ]]; then
+    echo "left: $daemon_surface missing (the compatibility baseline must exist before refresh)"
+  else
+    abi_before="$(mktemp)" abi_log="$(mktemp)"
+    cp "$repo/$daemon_surface" "$abi_before"
+    if (cd "$repo/cmux-tui" && cargo_step run --locked -p cmux-api-compat --bin api-compat-check -- --write >"$abi_log" 2>&1); then
+      if ! cmp -s "$abi_before" "$repo/$daemon_surface"; then
+        echo "fixed: refreshed $daemon_surface"
+      fi
+    else
+      cp "$abi_before" "$repo/$daemon_surface"
+      echo "left: $daemon_surface not refreshed (api-compat-check refused; check spec/api-compat.json and spec/api-compat-fixtures.json): $(grep -m1 -E 'api-compat-check:|^error' "$abi_log" || tail -n 1 "$abi_log")"
+    fi
+    rm -f "$abi_before" "$abi_log"
+  fi
+fi
+
 # 5b. The acpmux protocol IR and its ABI surface, after the locks the test builds with. Both are derived from acpmux's
 # protocol registry, and the PR tier skips the check (scripts/ci/affected-jobs.json pull_request_skip), so a change
 # that registers a method leaves them stale on feat-cmux-next until someone blesses them by hand: #56240 and #57905
@@ -578,7 +649,7 @@ if (( acpmux_ir )) && [[ -f "$repo/cmux-tui/crates/acpmux/Cargo.toml" ]]; then
     echo "left: $acpmux_spec not blessed (no cargo on PATH)"
   else
     ir_log="$(mktemp)"
-    if (cd "$repo/cmux-tui" && ACPMUX_PROTOCOL_BLESS=1 cargo test --locked -p acpmux --lib -- protocol:: >"$ir_log" 2>&1); then
+    if (cd "$repo/cmux-tui" && ACPMUX_PROTOCOL_BLESS=1 cargo_step test --locked -p acpmux --lib -- protocol:: >"$ir_log" 2>&1); then
       for rel in "${acpmux_ir_files[@]}"; do
         git -C "$repo" diff --quiet -- "$rel" 2>/dev/null && continue
         if frozen "$rel"; then
@@ -590,9 +661,117 @@ if (( acpmux_ir )) && [[ -f "$repo/cmux-tui/crates/acpmux/Cargo.toml" ]]; then
       done
     else
       git -C "$repo" checkout --quiet -- "${acpmux_ir_files[@]}" 2>/dev/null || true
-      echo "left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 (an ABI break needs a rule in $acpmux_spec/acpmux-abi.compat.json first): $(grep -m1 -E 'panicked at|^error' "$ir_log" || tail -n 1 "$ir_log")"
+      if ! grep -q 'panicked at' "$ir_log" && ! grep -q '^error: cargo .* ran past its [0-9]*s budget' "$ir_log" \
+        && grep -q '^error: could not compile' "$ir_log"; then
+        # A test library that never built is not an ABI break, and the one-line report hid why: run 46301641807
+        # (2026-11-29) said "could not compile `acpmux` (lib test)" with no rustc error, while its base built
+        # clean; the runner had lost contact with GitHub and its rustc was killed. The errors (or the signal)
+        # go to the job log, and the report says which it was.
+        awk '/^error(\[E[0-9]+\])?: /{show=1} show{print} /^$/{show=0}' "$ir_log" | head -n 200 >&2
+        if grep -qE '^error\[E[0-9]+\]' "$ir_log"; then
+          echo "left: acpmux lib test does not build, so $acpmux_spec was not blessed (see the job log): $(grep -m1 -E '^error\[E[0-9]+\]' "$ir_log")"
+        else
+          echo "left: acpmux lib test build stopped with no compile error, so $acpmux_spec was not blessed (killed or starved runner; the next run blesses it): $(grep -m1 -E 'signal: [0-9]+' "$ir_log" || grep -m1 '^error: could not compile' "$ir_log")"
+        fi
+      else
+        echo "left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 (an ABI break needs a rule in $acpmux_spec/acpmux-abi.compat.json first): $(grep -m1 -E 'panicked at|ran past its [0-9]+s budget' "$ir_log" || grep -m1 '^error' "$ir_log" || tail -n 1 "$ir_log")"
+      fi
     fi
     rm -f "$ir_log"
+  fi
+fi
+
+# 5b1. The CLI request fixture, from the action export the CLI encodes its requests by. The base autofix regenerates
+# that export on a Mac (--generated) and lands it; this repair sees the landed export on the next run's tree, whose
+# areas name it. 0ed36ace9d18 regenerated the export after #61161 dropped accounts.connect and accounts.remove, nothing
+# rewrote the fixture, and ArgumentActionContractTests and `the_cli_request_fixture_is_what_the_cli_encodes` stayed
+# red on feat-cmux-next. The test's writer only reads the export and the CLI's own grammar: no break to judge.
+if (( cli_requests )) && [[ -f "$repo/cmux-tui/crates/cmux-tui-lib/Cargo.toml" ]]; then
+  cli_requests_file=cmux-tui/spec/fixtures/cli-action-requests.json
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "left: $cli_requests_file not rewritten (no cargo on PATH)"
+  else
+    cli_log="$(mktemp)"
+    if (cd "$repo/cmux-tui" && CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo_step test --locked -p cmux-tui-lib --lib \
+      action_argument_contract::the_cli_request_fixture_is_what_the_cli_encodes >"$cli_log" 2>&1); then
+      if ! git -C "$repo" diff --quiet -- "$cli_requests_file"; then
+        if frozen "$cli_requests_file"; then
+          git -C "$repo" checkout --quiet -- "$cli_requests_file"
+          echo "skipped (frozen): $cli_requests_file (stale; CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui-lib --lib action_argument_contract in cmux-tui)"
+        else
+          echo "fixed: regenerated $cli_requests_file"
+        fi
+      fi
+    else
+      git -C "$repo" checkout --quiet -- "$cli_requests_file" 2>/dev/null || true
+      echo "left: $cli_requests_file not rewritten (the contract test did not run; see the job log): $(grep -m1 -E 'panicked at|^error' "$cli_log" || tail -n 1 "$cli_log")"
+    fi
+    rm -f "$cli_log"
+  fi
+fi
+
+# 5b2. The phone's app-level API contract, after the SDK schema (1d) and the acpmux IR (5b) it is built from, and
+# hostd's allow lists (cmux-mobile-host). The pull request tier skips rust-workspaces on a head its previous head
+# proved (scripts/ci/head_tier.py), so #54186 changed the acpmux protocol, never ran phone_api_contract and left
+# phone-api.json stale on feat-cmux-next: every later cmux-next-ios/rust run failed on it until someone regenerated it
+# by hand. The test writes the surface only when every break has a rule in phone-api.compat.json
+# (cmux_api_compat::json_schema::check_files), so an uncovered break is never written: when the test still fails,
+# both files are put back and the break is left to a person.
+if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml" ]]; then
+  phone_api_dir=cmux-next-ios/rust/crates/cmux-mobile-api
+  phone_api_files=("$phone_api_dir/phone-api.json" "$phone_api_dir/phone-api.surface.json")
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "left: $phone_api_dir/phone-api.json not regenerated (no cargo on PATH)"
+  else
+    phone_log="$(mktemp)"
+    if (cd "$repo/cmux-next-ios/rust" && CMUX_UPDATE_PHONE_API=1 cargo_step test --locked -p cmux-mobile-host --test phone_api_contract >"$phone_log" 2>&1); then
+      for rel in "${phone_api_files[@]}"; do
+        git -C "$repo" diff --quiet -- "$rel" 2>/dev/null && continue
+        if frozen "$rel"; then
+          git -C "$repo" checkout --quiet -- "$rel"
+          echo "skipped (frozen): $rel (stale; CMUX_UPDATE_PHONE_API=1 cargo test -p cmux-mobile-host --test phone_api_contract in cmux-next-ios/rust)"
+        else
+          echo "fixed: regenerated $rel"
+        fi
+      done
+    else
+      git -C "$repo" checkout --quiet -- "${phone_api_files[@]}" 2>/dev/null || true
+      echo "left: phone_api_contract fails with CMUX_UPDATE_PHONE_API=1 (a break needs a rule in $phone_api_dir/phone-api.compat.json first): $(grep -m1 -E 'panicked at|^error' "$phone_log" || tail -n 1 "$phone_log")"
+    fi
+    rm -f "$phone_log"
+  fi
+fi
+
+# 5c. The published settings keys (schemas/settings/published-keys.txt), after a regenerated settings schema. The
+# record only grows: cmux-config's published_keys test fails on a schema row it does not list, and its writer
+# (CMUX_PUBLISHED_KEYS_WRITE=1) adds the live rows and keeps every key it had. The base autofix copied a schema with
+# new rows in, never the record, and the workflow's schema gate refused the whole repair after its half-hour
+# regeneration: on 11-27 from 02:00Z every base tip failed `autofix feat-cmux-next` that way (run 45924857630,
+# 11 new keys), as with the 37 keys #59554 recorded by hand. A removed row still fails that test (it needs a
+# retired-keys.json entry), and the gate still runs it.
+published_keys=schemas/settings/published-keys.txt
+if [[ -f "$repo/cmux-tui/crates/cmux-config/tests/published_keys.rs" && -f "$repo/$published_keys" ]] \
+  && ! git -C "$repo" diff --quiet HEAD -- schemas/settings/settings-schema.json 2>/dev/null; then
+  if (( unverified_settings )); then
+    echo "left: $published_keys (waits for the settings exports; their Mac job did not regenerate them)"
+  elif ! command -v cargo >/dev/null 2>&1; then
+    echo "left: $published_keys not checked (no cargo on PATH)"
+  else
+    keys_log="$(mktemp)"
+    if (cd "$repo/cmux-tui" && CMUX_PUBLISHED_KEYS_WRITE=1 cargo_step test --locked -p cmux-config --test published_keys >"$keys_log" 2>&1); then
+      if ! git -C "$repo" diff --quiet -- "$published_keys"; then
+        if frozen "$published_keys"; then
+          git -C "$repo" checkout --quiet -- "$published_keys"
+          echo "skipped (frozen): $published_keys (stale; CMUX_PUBLISHED_KEYS_WRITE=1 cargo test -p cmux-config --test published_keys in cmux-tui)"
+        else
+          echo "fixed: recorded the regenerated settings schema's new keys in $published_keys"
+        fi
+      fi
+    else
+      git -C "$repo" checkout --quiet -- "$published_keys" 2>/dev/null || true
+      echo "left: $published_keys not written (the published_keys writer failed): $(grep -m1 -E 'panicked at|^error' "$keys_log" || tail -n 1 "$keys_log")"
+    fi
+    rm -f "$keys_log"
   fi
 fi
 
@@ -609,7 +788,7 @@ if (( ios_ffi )) && [[ -f "$repo/scripts/ios-ffi-bindings.sh" ]]; then
   else
     ffi_log="$(mktemp)"
     if out="$(bash "$repo/scripts/ios-ffi-bindings.sh" 2>"$ffi_log")"; then
-      grep '^fixed: ' <<<"$out" || true
+      grep '^fixed: ' < <(printf '%s\n' "$out") || true
     else
       echo "left: scripts/ios-ffi-bindings.sh failed: $(tail -n 1 "$ffi_log")"
     fi
@@ -623,9 +802,9 @@ fi
 # routers ourselves."
 if (( job_inputs )) && [[ -f "$script_dir/../ci/job_inputs.py" ]]; then
   if out="$(python3 -I "$script_dir/../ci/job_inputs.py" --root "$repo" fix 2>&1)"; then
-    sed -n 's/^added: \(.*\)/fixed: recorded \1 as runs-always in scripts\/ci\/job-inputs-always.json/p; s/^dropped: \(.*\)/fixed: dropped \1 from scripts\/ci\/job-inputs-always.json/p' <<<"$out"
+    sed -n 's/^added: \(.*\)/fixed: recorded \1 as runs-always in scripts\/ci\/job-inputs-always.json/p; s/^dropped: \(.*\)/fixed: dropped \1 from scripts\/ci\/job-inputs-always.json/p' < <(printf '%s\n' "$out")
   else
-    echo "left: job_inputs.py fix failed: $(tail -n 1 <<<"$out")"
+    echo "left: job_inputs.py fix failed: $(tail -n 1 < <(printf '%s\n' "$out"))"
   fi
 fi
 exit 0

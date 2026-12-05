@@ -5,6 +5,10 @@
 //! nobody runs; otherwise the chat's holder gives it (`give.rs`). When this laptop is that
 //! holder it starts the give from the store's answer, without waiting for its next renewal.
 //!
+//! A Cloud machine that runs the chat may ask too, for the chat's own agent: home to the laptop
+//! that stands by, or to the Cloud (a chat it holds is there: that keeps it there). It gives the
+//! chat home the same way, from the store's answer.
+//!
 //! A chat set to this machine only is moved home first. Auto goes off for it once it is here,
 //! this machine has stored a copy of its own and has taken the chat's Cloud inbox: the store
 //! refuses earlier, while the Cloud has something this machine has not, and closing the chat
@@ -48,8 +52,11 @@ fn auto_is_off(to: MoveTo) -> RpcError {
     refused(MoveRefusal::Off.as_str(), false, text)
 }
 
+/// A request this computer could not send the store for want of a cmux sign-in.
+pub(super) const SIGNED_OUT: &str = "auto.signed_out";
+
 /// Why the store did not take a move `to`, for the person.
-fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
+pub(super) fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
     let stays = "It stays where it is.";
     let (reason, why) = match (error.move_refusal(), error.code()) {
         (Some(MoveRefusal::Off), _) => return auto_is_off(to),
@@ -71,7 +78,24 @@ fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
         (None, None) if error.status().is_some() => {
             ("auto.refused", format!("the Cloud refused ({error})"))
         }
-        (None, None) => ("auto.unreachable", "the Cloud did not answer; try again".to_owned()),
+        // Not sent: this computer had no cmux sign-in to send it with (the app had not signed
+        // in yet, or is signed out). The person's to fix, not the network's.
+        (None, None) if error.sign_in_problem().is_some() => (
+            SIGNED_OUT,
+            "cmux is not signed in on this computer yet; sign in, then try again".to_owned(),
+        ),
+        (None, None) => {
+            // Why no answer came (no network, a timeout), when it is known.
+            let detail = match error {
+                AutoCloudError::Transport { message, .. } if !message.trim().is_empty() => {
+                    format!(" ({})", message.trim())
+                }
+                _ => String::new(),
+            };
+            // retry-prompt-ok: a move copies the chat to or from a Cloud machine; the refusal is
+            // retryable, so the app's move card offers Retry and the person chooses.
+            ("auto.unreachable", format!("the Cloud did not answer{detail}; try again"))
+        }
     };
     let text = format!("This chat was not moved to {}: {why}. {stays}", place(to));
     refused(reason, error.retryable(), text)
@@ -81,9 +105,17 @@ impl<C: AutoCloud + 'static> Loop<C> {
     /// `_acpmux/auto_session/move`: asks the store to move the chat `to`. `leave`: the chat is
     /// set to this machine only, and the move home is its first step.
     pub(super) fn move_chat(&mut self, id: &str, to: MoveTo, leave: bool, reply: Reply) {
+        // A Cloud machine moves only a chat it runs: home, or to the Cloud, where it is already,
+        // which keeps it there. The store takes both from the chat's holder, for the agent of a
+        // chat that runs here.
         if self.side != Side::Laptop {
-            let refusal = "a chat is moved from the person's own devices";
-            return answer(Some(reply), Err(RpcError::invalid_params(refusal)));
+            if leave {
+                let refusal = "a chat is set to one machine only from the person's own devices";
+                return answer(Some(reply), Err(RpcError::invalid_params(refusal)));
+            }
+            if to == MoveTo::Cloud && self.chats.get(id).is_some_and(|t| auto(&t.chat)) {
+                return self.keep(id, Some(true), Some(reply));
+            }
         }
         if self.hub.auto_session(id).is_none() {
             return answer(Some(reply), Err(RpcError::not_found(format!("no session {id}"))));
@@ -93,6 +125,8 @@ impl<C: AutoCloud + 'static> Loop<C> {
         }
         let request = match to {
             MoveTo::Cloud => MoveRequest::cloud(),
+            // From a Cloud machine: to the laptop that stands by.
+            MoveTo::Local if self.side != Side::Laptop => MoveRequest::local(),
             // To this laptop, not to whichever of the person's laptops renewed last.
             MoveTo::Local => MoveRequest::laptop(self.ctx.me.clone()),
         };
@@ -104,7 +138,13 @@ impl<C: AutoCloud + 'static> Loop<C> {
     /// switched off, answered by the store. A chat the Cloud has is moved home first; the
     /// request is answered once the store took the move, and Auto goes off when the chat is
     /// here ([`Self::leave_when_home`]).
+    ///
+    /// On a Cloud machine the chat is moved home to the laptop that stands by, where it runs as
+    /// an Auto chat: "this machine only" is the laptop's to note, once the chat is there.
     pub(super) async fn go_local(&mut self, id: &str, reply: Reply) {
+        if self.side != Side::Laptop {
+            return self.move_chat(id, MoveTo::Local, false, reply);
+        }
         let state = self.chats.get(id).map(|tracked| tracked.chat.state);
         match state {
             Some(State::Standby { .. }) => self.move_chat(id, MoveTo::Local, true, reply),
@@ -135,8 +175,8 @@ impl<C: AutoCloud + 'static> Loop<C> {
         }
     }
 
-    /// The store answered a move. Its view is the chat's newest; a laptop that holds the chat
-    /// starts the give now, and one the store just gave a parked chat to asks for it now.
+    /// The store answered a move. Its view is the chat's newest; a laptop or a Cloud machine
+    /// that holds the chat starts the give now, and a laptop the store just gave a parked chat to asks for it now.
     pub(super) async fn moved(
         &mut self,
         id: &str,
@@ -166,7 +206,7 @@ impl<C: AutoCloud + 'static> Loop<C> {
         if error.is_none() {
             let state = self.chats.get(id).map(|tracked| tracked.chat.state);
             match (state, wish) {
-                (Some(State::Holding { .. }), Some((to, at))) => {
+                (Some(State::Holding { .. } | State::Serving { .. }), Some((to, at))) => {
                     self.step(id, Event::Wished { to, at: Some(at) }).await;
                 }
                 (Some(State::Standby { .. }), _) if mine => self.step(id, Event::Wake).await,
@@ -231,7 +271,7 @@ impl HolderHandle {
     /// the chat is an Auto chat (its registration got no answer): the words of a move the
     /// Cloud did not answer, which can be asked again.
     pub(crate) fn cloud_did_not_answer() -> RpcError {
-        let silent = AutoCloudError::transport("the Cloud did not answer in time");
+        let silent = AutoCloudError::transport("");
         move_error(&silent, MoveTo::Cloud)
     }
 }
@@ -251,54 +291,6 @@ impl<C: AutoCloud + 'static> Ctx<C> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn refusal(code: &str) -> AutoCloudError {
-        AutoCloudError::http(409, code, "refused")
-    }
-
-    /// The error's `data.reason`.
-    fn reason(error: &RpcError) -> Option<&str> {
-        error.data.as_ref()?.get("reason")?.as_str()
-    }
-
-    #[test]
-    fn a_refused_move_reads_as_one_plain_sentence_with_the_stores_code() {
-        let cases = [
-            ("auto.no_machine", MoveTo::Cloud, "there is no Cloud machine"),
-            ("auto.no_laptop", MoveTo::Local, "this computer is not ready"),
-            ("auto.not_copied", MoveTo::Cloud, "does not have a copy"),
-        ];
-        for (code, to, words) in cases {
-            let error = move_error(&refusal(code), to);
-            assert!(error.message.starts_with("This chat was not moved to "), "{}", error.message);
-            assert!(error.message.contains(words), "{}", error.message);
-            assert!(error.message.ends_with("It stays where it is."), "{}", error.message);
-            assert_eq!(reason(&error), Some(code));
-            for word in ["lease", "epoch", "give", "wish", "auto."] {
-                assert!(!error.message.contains(word), "{}", error.message);
-            }
-        }
-        let off = move_error(&refusal("auto.off"), MoveTo::Cloud);
-        assert!(off.message.contains("runs on this computer only"), "{}", off.message);
-        let silent = move_error(&AutoCloudError::transport("no network"), MoveTo::Local);
-        assert!(silent.message.contains("did not answer"), "{}", silent.message);
-        assert_eq!(reason(&silent), Some("auto.unreachable"));
-    }
-
-    #[test]
-    fn a_chat_the_cloud_has_not_answered_for_is_not_moved_and_can_be_asked_again() {
-        let error = HolderHandle::cloud_did_not_answer();
-        assert_eq!(
-            error.message,
-            "This chat was not moved to the Cloud: the Cloud did not answer; try again. It stays \
-             where it is."
-        );
-        assert_eq!(reason(&error), Some("auto.unreachable"));
-        let retryable = error.data.as_ref().and_then(|data| data.get("retryable"));
-        assert_eq!(retryable, Some(&json!(true)));
-        assert!(!error.message.contains("Set it to Auto or Cloud"), "{}", error.message);
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "moves_tests.rs"]
+mod tests;

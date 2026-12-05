@@ -14,7 +14,7 @@ public import Foundation
 /// Review: the protocol/origin lead (ad349). Changing the list needs that review.
 ///
 /// The tables (`requests`, `notifications`, the scope tables, `gestureRules`, `settingMethods`,
-/// `knownParams`, `replyShapes`) are generated from cmux-tui/crates/cmux-agent-pane-policy/policy.json
+/// `knownParams`, `replyShapedMethods`) are generated from cmux-tui/crates/cmux-agent-pane-policy/policy.json
 /// at every build (AgentPanePolicyPlugin, scripts/cmux-next/gen-agent-pane-policy-swift.py): edit them there.
 nonisolated enum AcpmuxPaneMethods {
     /// The first frame of every connection, and only the first.
@@ -198,20 +198,6 @@ nonisolated enum AcpmuxPaneMethods {
         params["prompt"] = blocks
         object["params"] = params
         return object
-    }
-
-    /// What a session/set_mode or session/set_config_option asks for: set_mode is the `mode`
-    /// option. `value` is nil when it is not a string (the daemon then gives no `asks`).
-    static func requestedSetting(_ object: [String: Any]?) -> (sessionId: String?, configId: String, value: String?)? {
-        guard let object, let params = object["params"] as? [String: Any] else { return nil }
-        switch object["method"] as? String {
-        case "session/set_mode":
-            return (params["sessionId"] as? String, "mode", params["modeId"] as? String)
-        case "session/set_config_option":
-            return (params["sessionId"] as? String, params["configId"] as? String ?? "", params["value"] as? String)
-        default:
-            return nil
-        }
     }
 
     /// A frame's method and raw JSON-RPC id, for a refusal.

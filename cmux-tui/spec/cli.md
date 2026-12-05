@@ -331,16 +331,28 @@ Detached startup is deferred until cmux has explicit supervisor ownership,
 readiness, log, PID/state, crash, and stop contracts.
 The owner binds its local socket before it restores its session (registry,
 terminal host adoption). While it restores, the socket accepts connections
-and holds them unanswered; when the restore ends, every held connection is
-served by the normal protocol handler. `identify` then reports
-`lifecycle_ready: false` until the owner finishes startup. `daemon stop` waits
+and answers an `identify` with `restore_progress: true` at once:
+`lifecycle_ready: false`, empty `registry_id` and `generation`, and
+`restore`: `phase` (`registry_open`, `schema`,
+`migrations`, `integrity`, `snapshot`, `agent_roster`, `mux_build`,
+`browsers`, `host_adoption`, `reconcile`, `finish`), `done` and `total` (null
+when the phase does not count; `agent_roster` counts journal rows),
+`elapsed_ms` and `last_advance_ms` (when the restore last moved, in ms since it
+began: a restore that hangs keeps it while `elapsed_ms` grows). A
+`server-stats` with `restore_progress: true` fails with `server.restoring`
+and the same `restore` in `error_details`. A connection's first other
+request (an `identify` without the flag included) is held unanswered; when the restore ends,
+every held connection is served by the normal protocol handler, from that
+request on. `identify` then reports `lifecycle_ready: false` until the owner
+finishes startup. `server ensure --restore-progress` adds the owner's
+`restore` to its progress lines when the owner reports one. `daemon stop` waits
 for a restoring owner, through both phases, and then stops it: up to
 `--restore-wait-seconds` (1 to 3600, default 120, the bound `server ensure`
 gives a restore). While it waits it prints a progress line on stderr after the
 first second and then every 5 s (with `--json`, one JSON object per line:
-`progress: "restoring"`, `session`, `phase` (`restoring`: the owner holds the
-connection unanswered; `starting`: it restored and reports
-`lifecycle_ready: false`), `pid` when known, `waited_ms`, `message`). Past the
+`progress: "restoring"`, `session`, `phase` (`restoring`: the owner restores
+its session (it reports its `restore`, or an older owner holds the connection
+unanswered); `starting`: it restored and reports `lifecycle_ready: false`), `pid` when known, `waited_ms`, `message`). Past the
 bound it fails with `server.stop_restoring` (exit 3, retryable; `details`:
 `reason`, `phase`, `pid`, `waited_ms`, and `retry`, the stop command with a
 longer wait, also named in the message) and leaves the owner running. Other
@@ -735,6 +747,7 @@ machine list
 machine <selector> show
 machine <selector> session list
 machine <selector> session <selector> open
+machine request --vcpu N [--mem GIB] [--fanout K] [--kind linux|mac|gpu] --for "why" [--until DONE|2h] [--json]
 
 session list
 session <selector> open|show|snapshot|events|ping|shutdown
@@ -770,7 +783,7 @@ agent message release <message-id> --recipient <agent> --approve|--decline
 agent message unsend <message-id> [--recipient <agent>]
 agent inbox [<agent>] [--state <state>] [--limit <n>] [--ack]
 agent report --terminal <selector> --state working|blocked|idle|ended|unknown --source <source>
-agent hook emit --source <provider> --event <native-event> [--terminal <id>]
+agent hook emit --source <provider> --event <native-event> [--terminal <id>] [--deadline-ms <n>]
 agent hook install|uninstall|status [provider...]
 
 agent ls [--all] [--json]
@@ -834,7 +847,7 @@ terminal <selector> send --text <message|-> [--wait idle|prompt|none] [--pattern
 terminal <selector> run [--pattern <regex>] [--timeout <d>] [--force] -- <command...>
 terminal <selector> state read
 terminal <selector> history read|clear
-terminal <selector> output read [--after <offset>] [--max-bytes <n>]
+terminal <selector> output read [--after <offset>|end] [--max-bytes <n>]
 terminal <selector> process show|wait
 terminal <selector> viewport scroll
 
@@ -961,10 +974,16 @@ builds serve both, so a probe can check a Nightly's banners from outside the app
 
 `terminal <selector> output read` returns a bounded plain-text window of the
 terminal's journaled output stream: `{text, start_offset, next_offset,
-complete}`. Offsets are `terminal.output` stream byte offsets; pass a previous
-`next_offset` as `--after` to resume exactly, and omit it to read from the
-earliest still-retained byte. `complete` is false when `--max-bytes` (default
-262144, maximum 4194304) truncated the window. The command works on live
+end_offset, complete}`. Offsets are `terminal.output` stream byte offsets; pass a previous
+`next_offset` as `--after` to resume exactly, `--after end` to read only output
+printed from now on, and omit it to read from the
+earliest still-retained byte (offset 0 when the whole stream is kept, near the
+end when only the in-memory tail is). `complete` means nothing more to read
+now, never that the terminal ended: it is false when `--max-bytes` (default
+262144, maximum 4194304, larger is refused as usage.invalid) or the
+projection's history budget cut the window (a shorter page; go on from
+`next_offset`), or when `gap` is true (a host reconnect lost earlier bytes).
+`next_offset` equal to `end_offset` is caught up. The command works on live
 terminals and on exited ones under both exit policies; after exit, reads
 before the durable exit snapshot's coverage answer with the snapshot's screen
 projection (`start_offset` 0), so the read never needs unbounded record
@@ -1108,7 +1127,8 @@ status and line counts, adds patches only with `--patch` (each cut at
 `--max-patch-bytes`, 262144 by default, and marked `patch_truncated`; each
 hunk keeps `--context-lines` unchanged lines around it, 3 by default), lists at
 most `--max-files` (500) files with the rest counted in `files_omitted`, and
-counts at most 200 untracked files, reporting the rest as `untracked_skipped`.
+counts the lines of untracked text files up to 16 MiB of them per read, in
+path order, reporting the files past it as `untracked_uncounted`.
 `--after-path` (`after_path`) lists the files after a path, so the reply's
 `next_path` reads the next page. With `--patch` and exactly one file path,
 `--patch-offset` (`patch_offset`, a decimal byte offset; start at 0) returns a
@@ -1120,6 +1140,9 @@ one `git worktree create` recorded for the current branch
 (`branch.<branch>.cmuxBase`) while it still names a commit, else origin's
 default branch, else `origin/main`, `origin/master`, `main` or `master`. In a
 linked worktree `git status` adds `worktree.main_root`, its main checkout.
+While a merge, rebase, cherry-pick or revert is stopped partway in the
+checkout, `git status` adds `in_progress` (`merge`, `rebase`, `cherry-pick` or
+`revert`), read from the checkout's own git directory with no extra run.
 `git fingerprint` (`git.fingerprint`, capability `git-fingerprint-v1`) prints
 64 hex digits that stay equal while the scope's `git diff` stays equal, for a
 view that asks often if its diff is still current. It runs no patch: the

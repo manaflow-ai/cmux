@@ -2,6 +2,14 @@
 # scripts/ci/test_execution_registry.py says how the registry is split and read.
 
 [[test]]
+path = "tests/test_check_bridge_on_main.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_check_concurrency_app_opens.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_check_concurrency_caller_isolated.py"
 lane = "linux-guard"
 
@@ -31,6 +39,10 @@ path = "tests/test_check_paths.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_pool_whole_baseline.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_check_removed_ui.py"
 lane = "linux-guard"
 
@@ -49,6 +61,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Pins scripts
 
 [[test]]
 path = "tests/test_check_toast_targets.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_check_ui_shell_scenes.py"
 lane = "linux-guard"
 
 [[test]]

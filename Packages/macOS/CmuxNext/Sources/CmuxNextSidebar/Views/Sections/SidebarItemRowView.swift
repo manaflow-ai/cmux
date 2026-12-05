@@ -58,6 +58,7 @@ class SidebarItemRowView: NSView {
     var isPinned: (() -> Bool?)?
     var onUnpin: (() -> Void)?
     var hoverUnpin: SidebarIconButton?
+    var pinToggle: SidebarPinToggle? // the leading pin's own Unpin (`SidebarItemRowView+PinToggle`)
     /// A double-click on a pinned workspace's row renames it in place (`SidebarItemRowView+Rename`).
     var onRename: (() -> Void)?
     /// The inline rename's editor draws over the title, which stays hidden until it ends.
@@ -87,7 +88,7 @@ class SidebarItemRowView: NSView {
             lhs.key == rhs.key && lhs.initial == rhs.initial && lhs.side == rhs.side && lhs.favicon === rhs.favicon
         }
     }
-    private let pin = DecorativeImageView() // a pinned row's leading pin; Pinned's header names it
+    let pin = DecorativeImageView() // a pinned row's leading pin; Pinned's header names it
     /// The leading icon column's box of the row's first glyph (the pin on a pinned row, else its own icon), in row
     /// coordinates; `.zero` for a text-only row or a look without a leading column (tests).
     private(set) var leadingColumnFrame: CGRect = .zero
@@ -114,7 +115,7 @@ class SidebarItemRowView: NSView {
             if info.workspace != nil { needsLayout = true }
         }
     }
-    private var pointerHover: PointerHover?
+    private(set) var pointerHover: PointerHover?
     private(set) var isPressed = false { didSet { if isPressed != oldValue { pointerChanged() } } }
     /// A menu opened from this row is open. The profile control's (the whole pill is that control): the pill holds
     /// the selected step (between hover and pressed) until the menu closes. A workspace tile's hover more button's: the
@@ -176,6 +177,16 @@ class SidebarItemRowView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// The row's glyphs, title, badges and status only draw: a press on any of them is the row's, so it reaches the
+    /// row's `mouseDown` and the row's first-click answer (cmux#65795: a press on the Chief row's title or house icon
+    /// went to a view that refused the first mouse, and only made the window key). Hover and edit buttons keep theirs.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard let hit, hit !== self else { return hit }
+        let drawn: [NSView] = [pin, icon, title, badge, rowBadge, avatarView, activity]
+        return drawn.contains(where: { hit.isDescendant(of: $0) }) ? self : hit
+    }
+
     func configure(_ info: SidebarItemInfo, style: Style) {
         guard info != self.info || style != self.style else { return }
         // A selection change paints at once (SIDEBAR-SELECTION-NO-TRAVEL-ANIMATION).
@@ -222,7 +233,8 @@ class SidebarItemRowView: NSView {
                 : wells ? ((info.favicon == nil ? info.color.map(SidebarStyle.color) : nil) ?? rest).cgColor : nil
             title.textColor = SidebarStyle.titleInk
             icon.alphaValue = SidebarStyle.glyphOpacity
-            pin.alphaValue = SidebarStyle.glyphOpacity
+            pinToggle?.markRestAlpha = SidebarStyle.glyphOpacity
+            pin.alphaValue = pinToggle?.markAlpha ?? SidebarStyle.glyphOpacity
             // An icon is secondary at rest and full strength under the pointer
             // or keyboard focus (the footer's avatar and gear).
             let strong = (style == .icon || showsAvatar) && (isHovered || isPressed || showsMenu || showsKeyFocus)
@@ -261,7 +273,7 @@ class SidebarItemRowView: NSView {
                 return info.isActive || style == .tile ? Palette.pressedFill : Palette.selectionFill
             }
             // In the multi-selection (Shift- or Cmd-click), as a selected list row draws.
-            if info.isSecondarySelected, !isPressed { return Palette.secondarySelectionFill }
+            if let fill = !isPressed && info.isSecondarySelected ? Palette.secondarySelectionFill : renameFill { return fill }
             guard style == .tile else { return ChromeHover.fillColor(state) }
             return ChromeHover.fillColor(state, rest: Palette.hoverFill)
         }
@@ -294,8 +306,9 @@ class SidebarItemRowView: NSView {
         // One icon column for every row (Lawrence 2026-10-28, "home and pinned are not aligned"; #38061): a band row's
         // glyph and a pinned row's pin start their ink on the icon column's leading edge, the row inset (its inset plus
         // the pill inset) where text-only titles start (Lawrence 2026-11-09), and a title after that glyph starts at the
-        // one text column (`SidebarStyle.leadingTextX`). A pinned row leads as its list row does, with no pin (Leo
-        // 2026-11-23, ask c-b5d3e0efb6); `info.leadingPin` stays off for it, so the pin branches below draw nothing.
+        // one text column (`SidebarStyle.leadingTextX`). Every pinned row draws its pin in that column, and its own icon or color
+        // dot, when it has one, in the next column (`SidebarPinnedRowLeading.pinThenIcon`, #42431, #63247). The Debug
+        // `ownIcon` look draws that icon in the pin's place instead.
         let columns = bandColumns(in: b)
         // A missing workspace (its fallback glyph, dimmed) keeps its pin: the glyph is not the workspace's own icon.
         let showsPin = info.leadingPin && (bare && !showsSwatchDot || info.isMissing || !SidebarStyle.pinnedRowLeadsWithOwnIcon)
@@ -325,6 +338,7 @@ class SidebarItemRowView: NSView {
             : bare && !showsSwatchDot ? .zero : iconFrame
         pin.isHidden = !showsPin
         pin.frame = pinFrame
+        layoutPinToggle(over: pinFrame, shows: showsPin && !isRenaming)
         // Icon-only items keep their pill around the glyph (a full-width fill reads
         // as a selected row); the profile avatar's pill and click fill its square.
         let pillFrame = style.isIconOnly ? (showsAvatar ? b : iconFrame)
@@ -499,15 +513,6 @@ class SidebarItemRowView: NSView {
         }
         return NSRect(x: snap(SidebarStyle.bandGlyphX(leading: leading, ink: ink)), y: snap(height / 2 - ink.midY), width: side, height: side)
     }
-
-    /// The pin's drawn ink in the row's coordinates; nil without a pin (tests).
-    var pinInkFrame: CGRect? {
-        guard !pin.isHidden, let image = pin.image, let ink = SidebarGlyphInk.shared.box(of: image, glyph: Self.pinGlyph) else { return nil }
-        return Self.drawnInk(ink, image: image, in: pin.frame)
-    }
-
-    /// The pin's square in the row's coordinates; nil without a pin (tests): Home's glyph square (`SidebarStyle.pinGlyphSide`).
-    var pinSquareFrame: CGRect? { pin.isHidden || pin.image == nil ? nil : pin.frame }
 
     /// The ink in the row's leading icon column (tests): the pin, else a color dot, else the item's glyph (Home's, a
     /// band row's, or, in the Debug `SidebarPinnedRowLeading.ownIcon` look, a pinned workspace's own icon in the pin's place).

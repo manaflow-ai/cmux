@@ -43,6 +43,17 @@ pub trait Machines: Send + Sync + 'static {
     ) -> impl Future<Output = Result<String, String>> + Send;
     /// Delete a fork this placement made. Deleting one that is already gone is not an error.
     fn delete(&self, machine: &str) -> impl Future<Output = Result<(), String>> + Send;
+    /// [`Machines::fork`] at a ladder size (`sm` .. `2xl`), never smaller than `machine`: a run VM
+    /// at its predicted shape (RFD 0144 piece 8). A backend without sizes forks at the source's.
+    fn fork_sized(
+        &self,
+        machine: &str,
+        client_key: &str,
+        size: Option<&str>,
+    ) -> impl Future<Output = Result<String, String>> + Send {
+        let _ = size;
+        self.fork(machine, client_key)
+    }
 }
 
 /// Runs the sub-agent on a fork and brings its result back.
@@ -133,10 +144,10 @@ impl Outcome {
     }
 }
 
-/// How a `start_session` sub-agent starts, read before anything starts: on a fork only when the
-/// AutoCloud key is on, this daemon runs on a Cloud machine with an id, and the sub-agent works
-/// (it asked for a worktree: it edits files or runs commands). A read-only one, or any start with
-/// the key off, starts as today.
+/// How a `start_session` sub-agent starts, read before anything starts: always as today, on this
+/// machine. A harness on a fork would need the person's login on a work VM (RFD 0144; cmuxterm-hq
+/// docs/findings/2026-11-29-autocloud-subscription-login-terms.md), so [`StartPlan::Fork`] is
+/// never planned; [`place`] stays for a sub-agent that needs no login on the fork.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartPlan {
     /// Today's start on this machine; nothing of this module runs.
@@ -146,10 +157,11 @@ pub enum StartPlan {
 }
 
 pub fn start_plan(on: bool, working: bool, machine: Option<&str>) -> StartPlan {
-    match machine.map(str::trim).filter(|m| !m.is_empty()) {
-        Some(machine) if on && working => StartPlan::Fork { machine: machine.to_owned() },
-        _ => StartPlan::Today,
-    }
+    // A sub-agent's harness never starts on a fork: a fork is a work VM, and a work VM never
+    // holds a harness login ([`super::work_vm_login`]). The harness starts here, on the agent VM
+    // that holds the person's own login, and its heavy commands go to run VMs (`run_vm.rs`).
+    let _ = (on, working, machine);
+    StartPlan::Today
 }
 
 /// This daemon's Cloud machine id (`CMUX_VM_ID`, the Cloud image sets it), when it runs on one.
@@ -204,17 +216,73 @@ impl CloudMachines {
 }
 
 #[cfg(unix)]
-impl Machines for CloudMachines {
-    async fn fork(&self, machine: &str, client_key: &str) -> Result<String, String> {
+impl CloudMachines {
+    /// One `POST /v1/read {op, params: {}}` as the owner (`owner.op`): the op's value, or why not.
+    async fn read_op(&self, op: &str) -> Result<Value, String> {
         let mut request = self.request.clone();
-        request.call = "machine.fork".into();
-        request.args = serde_json::json!({"machine": machine, "clientKey": client_key, "visibility": "private"})
+        request.call = "owner.op".into();
+        request.args = serde_json::json!({"route": "read", "body": {"op": op, "params": {}}})
             .as_object()
             .cloned()
             .unwrap_or_default();
         let answer = cmux_cloud_api::perform(&request, zeroize::Zeroizing::new(Vec::new()))
             .await
-            .map_err(|f| Self::failure(&f, &request))?;
+            .map_err(|f| format!("{op}: {}", Self::failure(&f, &request)))?;
+        let reply = answer.get("reply").unwrap_or(&Value::Null);
+        match reply.get("value") {
+            Some(value) if reply.get("ok") != Some(&Value::Bool(false)) => Ok(value.clone()),
+            _ => Err(format!(
+                "{op}: HTTP {} {}",
+                answer.get("status").and_then(Value::as_u64).unwrap_or_default(),
+                reply.pointer("/error/message").and_then(Value::as_str).unwrap_or("no value"),
+            )),
+        }
+    }
+}
+
+/// The tier gate's reads (`tier_gate.rs`): the person's plan and machines.
+#[cfg(unix)]
+impl super::tier_gate::Fleet for CloudMachines {
+    async fn read(&self) -> Result<(Value, Value), String> {
+        let plan = self.read_op("cloud.plan.get").await?;
+        let list = self.read_op("cloud.machine.list").await?;
+        Ok((plan, list))
+    }
+}
+
+// Windows has no CloudMachines (cmux-cloud-api is unix-only); `on_start` takes its no-fork arm there.
+#[cfg(unix)]
+impl Machines for CloudMachines {
+    async fn fork(&self, machine: &str, client_key: &str) -> Result<String, String> {
+        self.fork_sized(machine, client_key, None).await
+    }
+
+    async fn fork_sized(
+        &self,
+        machine: &str,
+        client_key: &str,
+        size: Option<&str>,
+    ) -> Result<String, String> {
+        let mut request = self.request.clone();
+        request.call = "machine.fork".into();
+        let mut args = serde_json::json!({"machine": machine, "clientKey": client_key, "visibility": "private"})
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        if let Some(size) = size {
+            args.insert("size".into(), Value::from(size));
+        }
+        request.args = args;
+        // The exact route in every refusal: run 46172370728 read only "the Cloud API answered
+        // HTTP 404", which cannot tell a stale owner-API route (pre-#64491) from a wrong id.
+        let url = format!(
+            "{}/v1/machines/{machine}/fork",
+            cmux_cloud_client::backend::platform_for(&request.api, |k| std::env::var(k).ok())
+        );
+        let answer =
+            cmux_cloud_api::perform(&request, zeroize::Zeroizing::new(Vec::new())).await.map_err(
+                |f| format!("POST {url} (machine {machine}): {}", Self::failure(&f, &request)),
+            )?;
         answer
             .get("id")
             .and_then(Value::as_str)
@@ -546,6 +614,11 @@ async fn place_on<M: Machines, R: SubRun>(
         model: opts.model.clone(),
         sync_patch,
     };
+    crate::fork_spec::log(
+        &crate::fork_spec::ForkSpec::preset(crate::fork_spec::Preset::SubVm),
+        machine,
+        fork.id(),
+    );
     let ran = runner.run(fork.id(), &task).await;
     let fork_id = fork.id().to_owned();
     let ran = match ran {
@@ -582,7 +655,7 @@ async fn place_on<M: Machines, R: SubRun>(
     }
 }
 
-fn git(
+pub(super) fn git(
     dir: &Path,
     index: Option<&Path>,
     args: &[&str],
@@ -622,7 +695,10 @@ fn git(
 
 /// A private index file for one snapshot or capture, so the checkout's own index (what the agent
 /// staged) is never touched. Seeded from HEAD's tree, or empty on an unborn branch.
-fn scratch_index(checkout: &Path, base: Option<&str>) -> Result<tempfile::TempPath, String> {
+pub(super) fn scratch_index(
+    checkout: &Path,
+    base: Option<&str>,
+) -> Result<tempfile::TempPath, String> {
     let dir = git(checkout, None, &["rev-parse", "--absolute-git-dir"], None)?;
     let dir = PathBuf::from(String::from_utf8_lossy(&dir).trim());
     let file = tempfile::Builder::new()
@@ -697,6 +773,6 @@ fn scope() -> &'static cmux_scope::Scope {
 }
 
 // Forks are git checkouts whose executable bits the tests compare: unix only.
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "sub_fork_tests.rs"]
 pub(crate) mod tests;

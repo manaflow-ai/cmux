@@ -61,6 +61,13 @@ pub(crate) const RETRY_DELAYS_SECS: &[u64] = &[2, 5, 10, 30, 60, 120, 300, 600, 
 /// shouldn't time out just bc of load").
 pub(crate) const RETRY_FOR_MS: u64 = KEEP_SETTLED_MS;
 
+/// The longest wait between two attempts of a message once [`RETRY_DELAYS_SECS`] run out: the
+/// wait doubles up to this and stays there. A message queued during an outage of the hub or a
+/// link that no gate or peer wake covers is tried again at most this long after the outage
+/// ends, not up to twice the outage later (a fleet host held 32 notices 27 to 329 minutes on
+/// 2026-11-28/29 behind 1, 2 and 4 hour waits).
+pub(crate) const RETRY_TAIL_CAP_SECS: u64 = 30 * 60;
+
 /// How long a delivery a peer took stays open for that peer's journal to show it
 /// (`Delivery::open_on_peer`), from when it was handed over: 30 days, past any machine that is
 /// off for a while. Past it the delivery fails, with [`OPEN_LAPSED`] as its error, so its sender
@@ -145,6 +152,24 @@ pub struct Delivery {
     /// well. Cleared when the hub refuses it outright (`server/outbox.rs` `relay_attempt`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_post: Option<crate::mesh::OutMessage>,
+    /// No post of [`Self::relay_post`] can be at the hub: every one so far failed before it left
+    /// this daemon (`HubError::never_reached`), and it is saved false before any post that might
+    /// not. Only then may a copy go to its machine directly (`server/mesh_direct.rs`). False for a
+    /// record saved before the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub relay_unreached: bool,
+    /// A direct copy may have reached its machine (`server/mesh_direct.rs`): saved before it goes,
+    /// and from then on only the direct path tries it again, under the same key, which the far
+    /// daemon runs once; the hub is never posted it. Cleared when the direct attempt provably
+    /// did not run it (no circuit, or the far daemon refused before it ran).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct_maybe: bool,
+    /// The hub answered `mesh.unknown_recipient` and the send relay, which lists its target, was
+    /// handed it (`server/outbox_broker.rs`): saved before the relay runs, cleared when the relay
+    /// provably sent nothing. Set, it may have been delivered, so it is never sent again. False
+    /// for a record saved before the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broker_maybe: bool,
     /// Delivered to a peer's session, and not yet seen in that peer's journal after a later
     /// link: the machine may have lost it with its disk (a session moved to a fresh machine,
     /// a VM back on an older snapshot). Every link of the peer that comes up gives back its
@@ -225,6 +250,12 @@ fn is_zero_u32(n: &u32) -> bool {
     *n == 0
 }
 
+/// `request`'s `_meta.acpmux.KEY`, read without the allocations of [`Value::pointer`], which
+/// every delivery paid on every change (2026-11-28, 63% of the hot thread on a control plane).
+fn acpmux_meta<'a>(request: &'a Value, key: &str) -> Option<&'a Value> {
+    request.get("_meta")?.get("acpmux")?.get(key)
+}
+
 impl Delivery {
     /// Whether it is the record of a message this daemon posted to the mesh hub, a team one or
     /// a direct `HOST/NAME` send (`record_mesh_origin`): bookkeeping, never a delivery.
@@ -239,11 +270,31 @@ impl Delivery {
     }
 
     pub fn prompt_id(&self) -> &str {
-        self.request.pointer("/_meta/acpmux/promptId").and_then(Value::as_str).unwrap_or_default()
+        acpmux_meta(&self.request, "promptId").and_then(Value::as_str).unwrap_or_default()
     }
 
     pub fn projection_only(&self) -> bool {
-        self.request.pointer("/_meta/acpmux/forwardProjection").is_some()
+        acpmux_meta(&self.request, "forwardProjection").is_some()
+    }
+
+    /// When a sweep of [`Book::changed`] can next change it: it lapses open on its peer, or
+    /// ages out settled. `u64::MAX`: never on its own (it waits; only a change moves it).
+    fn sweep_due(&self) -> u64 {
+        if self.open_on_peer {
+            self.created_at.saturating_add(OPEN_ON_PEER_FOR_MS)
+        } else if self.settled() {
+            let keep = if self.is_team_receipt() { 7 * KEEP_SETTLED_MS } else { KEEP_SETTLED_MS };
+            self.updated_at.saturating_add(keep)
+        } else {
+            u64::MAX
+        }
+    }
+
+    /// A message (not a projection intent, which keeps its own schedule) past [`RETRY_FOR_MS`]
+    /// since it was handed over: it is never sent again (`server/outbox.rs` `expired`), and a
+    /// failed one stays failed (`hub/watches.rs` `drain`).
+    pub fn past_retry_window(&self, now: u64) -> bool {
+        !self.projection_only() && now >= self.created_at.saturating_add(RETRY_FOR_MS)
     }
 
     /// Open on its peer past [`OPEN_ON_PEER_FOR_MS`].
@@ -403,6 +454,9 @@ pub struct OutboxState {
     /// (`server/outbox.rs` `redeliver_open`): the next link goes on after it, so none waits
     /// behind the others for good.
     pub(crate) redelivered_to: StdMutex<HashMap<String, (u64, String)>>,
+    /// Until when a send's name check skips the team hub's address book, after a read of it did
+    /// not answer in time (`server/send_check.rs` `read_book`).
+    pub(crate) book_quiet_until: StdMutex<Option<tokio::time::Instant>>,
     /// [`Self::unsettled`]'s last count: what `status` shows while a writer holds the book.
     unsettled_seen: std::sync::atomic::AtomicUsize,
     /// [`Self::stats`]'s last answer, for while a writer holds the book.
@@ -429,6 +483,14 @@ struct Book {
     dirty: BTreeSet<String>,
     /// The counters every change here moves (`outbox_stats.rs`).
     stats: super::outbox_stats::Counters,
+    /// The soonest any delivery can lapse or age out ([`Delivery::sweep_due`]): until then a
+    /// change does not walk every delivery for that. 0: the next change sweeps.
+    sweep_at: u64,
+    /// Changes left before a settled class can pass its count bound (`outbox_cap.rs`): a
+    /// change settles at most the one delivery it touched, so none can before this many.
+    cap_room: usize,
+    /// Whole walks of the deliveries for the bounds in this launch (`stress/outbox.rs`).
+    sweeps: u64,
 }
 
 /// Distinct destinations and pins of unfinished messages. Both keep a link alive when a
@@ -502,6 +564,14 @@ impl OutboxState {
         let mut book = self.book();
         book.pending_targets = None;
         book.deliveries.extend(saved.deliveries);
+        // Every delivery read in: the next change sweeps them all.
+        (book.sweep_at, book.cap_room) = (0, 0);
+        // A file over the bounds is rewritten within them now, not at the first change a day on.
+        let trimmed = book.cap_settled() > 0;
+        if trimmed {
+            // The cut goes to `outbox.json` itself, not a journal line (a drop is not a change a journal can say).
+            self.disk.lock().unwrap_or_else(|e| e.into_inner()).snapshot_next = true;
+        }
         book.stats = super::outbox_stats::read(path, crate::store::now_ms());
         // Attachments come back from beside the file; ones no waiting delivery names go.
         let dir = attachments_dir(path);
@@ -524,7 +594,7 @@ impl OutboxState {
         let pending = book.deliveries.values().filter(|d| !d.settled()).cloned().collect();
         // A journal left over is folded into the snapshot now, so the files read alone by an
         // older daemon hold everything.
-        if saved.journal_bytes > 0 {
+        if saved.journal_bytes > 0 || trimmed {
             let change = book.changed();
             drop(book);
             self.save(change);
@@ -556,6 +626,12 @@ impl OutboxState {
         self.save(change);
     }
 
+    /// Whole walks of the deliveries for the bounds in this launch (`stress/outbox.rs`).
+    #[cfg(test)]
+    pub(crate) fn sweeps(&self) -> u64 {
+        self.book().sweeps
+    }
+
     fn book(&self) -> std::sync::MutexGuard<'_, Book> {
         self.deliveries.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -585,7 +661,7 @@ impl OutboxState {
     /// (not kept means not sent), and a later write never puts it on disk.
     pub fn add(&self, delivery: Delivery) -> anyhow::Result<Delivery> {
         let (delivery, change, added) = self.add_scoped(delivery, false);
-        self.save_or_take_out(change, added.then_some(delivery.id.as_str()))?;
+        self.save_or_take_out(change, added.then_some(delivery.id.as_str()), true)?;
         if added {
             self.book().stats.note_queued();
         }
@@ -603,7 +679,7 @@ impl OutboxState {
     /// write fails: no later retry can recreate its intent after a restart.
     pub fn remember_forward(&self, delivery: Delivery) -> anyhow::Result<Delivery> {
         let (delivery, change, _) = self.add_scoped(delivery, true);
-        self.save_checked(change)?;
+        self.save_or_take_out(change, None, true)?;
         self.changed.notify_waiters();
         Ok(delivery)
     }
@@ -618,7 +694,7 @@ impl OutboxState {
             !d.is_team_receipt()
                 && d.prompt_id() == prompt_id
                 && d.target == delivery.target
-                && d.request.pointer("/_meta/acpmux/forwardProjection").is_some() == scoped
+                && d.projection_only() == scoped
                 && (!scoped
                     || (d.caller == delivery.caller
                         && projected_message(d) == projected_message(&delivery)))
@@ -630,7 +706,7 @@ impl OutboxState {
         }
         book.deliveries.insert(delivery.id.clone(), delivery.clone());
         book.dirty.insert(delivery.id.clone());
-        let change = book.changed();
+        let change = book.changed_one(&delivery.id);
         (delivery, change, true)
     }
 
@@ -764,6 +840,9 @@ impl OutboxState {
             resends: 0,
             resent_at: 0,
             relay_post: None,
+            relay_unreached: false,
+            direct_maybe: false,
+            broker_maybe: false,
             open_on_peer: false,
             pin: None,
             proof: None,
@@ -772,8 +851,8 @@ impl OutboxState {
             created_at: now,
             updated_at: now,
         });
+        let change = book.changed_one(&key);
         book.dirty.insert(key);
-        let change = book.changed();
         drop(book);
         self.save(change);
         let in_memory = self.path.lock().unwrap_or_else(|e| e.into_inner()).is_none();
@@ -828,9 +907,25 @@ impl OutboxState {
     }
 
     pub fn open_on_peers(&self) -> Vec<Delivery> {
+        self.open_on_peers_where(|_| true)
+    }
+
+    /// The open deliveries `keep` takes, oldest first. `keep` runs under the book's lock, before
+    /// any clone: a reader that wants a few (`open_delivery::proofs_past`, one peer's pinned
+    /// proofs) copies those, not every open delivery's proof records while writers wait.
+    pub(crate) fn open_on_peers_where(&self, keep: impl Fn(&Delivery) -> bool) -> Vec<Delivery> {
         let book = self.book();
-        let mut out: Vec<Delivery> =
-            book.deliveries.values().filter(|d| d.open_on_peer).cloned().collect();
+        let mut out: Vec<Delivery> = book
+            .deliveries
+            .values()
+            .filter(|d| d.open_on_peer && keep(d))
+            .inspect(|_| {
+                #[cfg(test)]
+                OPEN_CLONES.with(|c| c.set(c.get() + 1));
+            })
+            .cloned()
+            .collect();
+        drop(book);
         out.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
         out
     }
@@ -877,7 +972,7 @@ impl OutboxState {
             let _ = failed.send(d.clone());
         }
         book.dirty.insert(id.to_owned());
-        Some((book.changed(), ran))
+        Some((book.changed_one(id), ran))
     }
 
     /// [`Outbox::update`], answering whether the change is on disk, and waiting for that: a
@@ -922,14 +1017,19 @@ impl OutboxState {
     }
 
     fn save_checked(&self, change: u64) -> anyhow::Result<()> {
-        self.save_or_take_out(change, None)
+        self.save_or_take_out(change, None, false)
     }
 
     /// [`Self::save_checked`], and when the write fails, delivery `added` is taken out of the
     /// book before the next write can start: no later write puts on disk what its sender was
     /// told is not kept. Every add that shared the failed write fails too, as `saved` did not
     /// advance; each tries the write again itself.
-    fn save_or_take_out(&self, change: u64, added: Option<&str>) -> anyhow::Result<()> {
+    fn save_or_take_out(
+        &self,
+        change: u64,
+        added: Option<&str>,
+        hold_when_full: bool,
+    ) -> anyhow::Result<()> {
         let Some(path) = self.path.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
             return Ok(());
         };
@@ -977,7 +1077,7 @@ impl OutboxState {
         // readable after the snapshot they follow. The write and its sync run off the runtime's
         // workers (RFD 0124 R6): a stalled or full disk holds the callers that wait for this
         // change's durability, never a worker that serves other requests.
-        let written = crate::qos::off_worker(|| -> anyhow::Result<()> {
+        let mut write = |lines: &[u8]| -> anyhow::Result<()> {
             #[cfg(test)]
             if let Some((started, go_on)) =
                 self.stall.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -999,7 +1099,7 @@ impl OutboxState {
                     use std::io::Write;
                     let appended = crate::store::open_private_append(&journal).and_then(|mut f| {
                         let start = f.metadata()?.len();
-                        let written = f.write_all(&lines).and_then(|()| {
+                        let written = f.write_all(lines).and_then(|()| {
                             #[cfg(test)]
                             crate::config::startup_seams::sync(&journal);
                             #[cfg(debug_assertions)]
@@ -1028,7 +1128,7 @@ impl OutboxState {
                 } else {
                     // A new journal: written whole and renamed in, its folder synced, so a power
                     // loss never drops the file a change was answered from.
-                    let fresh = [disk.header.as_slice(), &lines].concat();
+                    let fresh = [disk.header.as_slice(), lines].concat();
                     crate::config::write_atomic(&journal, &fresh)?;
                     disk.torn = false;
                     disk.written += disk.header.len() as u64;
@@ -1038,10 +1138,10 @@ impl OutboxState {
                 disk.journal += lines.len() as u64;
                 disk.written += lines.len() as u64;
             }
-            if let Some(whole) = whole {
+            if let Some(whole) = whole.as_ref() {
                 // Once this change's lines are synced it is on disk: a snapshot that fails then
                 // only waits for a later try, after another snapshot's worth of journal.
-                if let Err(e) = crate::config::write_atomic(&path, &whole) {
+                if let Err(e) = crate::config::write_atomic(&path, whole) {
                     if !disk.journal_open {
                         return Err(e);
                     }
@@ -1054,7 +1154,7 @@ impl OutboxState {
                 }
                 disk.snapshot_retry_at = 0;
                 disk.snapshot = whole.len() as u64;
-                disk.header = header_for(&whole);
+                disk.header = header_for(whole);
                 disk.written += whole.len() as u64;
                 disk.snapshot_next = false;
                 disk.journal = 0;
@@ -1072,12 +1172,23 @@ impl OutboxState {
                 }
             }
             Ok(())
-        });
+        };
+        let written = crate::qos::off_worker(|| write(&lines));
         // Failed writes never advance saved. A retry of the same in-memory intent
         // must try the write again before it can report success.
         if let Err(e) = written {
             let mut book = self.book();
             book.dirty.extend(dirty);
+            // A full disk does not stop a send (RFD 0124 R6): the delivery stays in the book,
+            // marked dirty, and every later save writes it once there is room (`saved` did not
+            // advance). Only a crash while the disk is still full loses it; the sender is told
+            // it is queued, as it is.
+            if hold_when_full && crate::recovery::is_out_of_space(&e) {
+                tracing::warn!(
+                    "outbox: the disk is full ({e:#}): holding in memory until it writes"
+                );
+                return Ok(());
+            }
             if let Some(id) = added {
                 book.deliveries.remove(id);
                 book.pending_targets = None;
@@ -1217,40 +1328,6 @@ fn read_saved(path: &Path) -> Saved {
     }
 }
 
-impl Book {
-    /// Counts a change and drops what settled long ago; returns the change's number.
-    fn changed(&mut self) -> u64 {
-        self.pending_targets = None;
-        let now = crate::store::now_ms();
-        for d in self.deliveries.values_mut().filter(|d| d.open_lapsed(now)) {
-            tracing::warn!(delivery = %d.id, target = %d.target, "an open delivery lapsed; failed");
-            let before = (d.state, d.attempts);
-            d.fail_open(OPEN_LAPSED.to_owned());
-            self.stats.note_change(
-                before,
-                d.state,
-                d.attempts,
-                d.created_at,
-                d.error.as_deref(),
-                now,
-            );
-            crate::attach::strip(&mut d.request);
-            d.updated_at = now;
-            // The journal gets its failed state too, not only the next snapshot.
-            self.dirty.insert(d.id.clone());
-        }
-        self.deliveries.retain(|_, d| {
-            // Team bodies/receipts live at the hub for seven days; retain their origin
-            // for that entire lifetime, including owner sends with no caller session.
-            let keep = if d.is_team_receipt() { 7 * KEEP_SETTLED_MS } else { KEEP_SETTLED_MS };
-            // Open on its peer is not settled for this: kept until it closes or lapses.
-            !d.settled() || d.open_on_peer || now.saturating_sub(d.updated_at) < keep
-        });
-        self.changes += 1;
-        self.changes
-    }
-}
-
 /// The folder beside `outbox.json` (at `path`) that keeps waiting deliveries' attachments.
 fn attachments_dir(path: &Path) -> PathBuf {
     path.with_file_name("outbox-attachments")
@@ -1349,667 +1426,25 @@ fn projected_message(d: &Delivery) -> Option<&Value> {
     d.request.pointer("/_meta/acpmux/forwardProjection/messageId")
 }
 
+#[path = "outbox_cap.rs"]
+mod cap;
+#[path = "outbox_fail.rs"]
+mod fail;
+#[path = "outbox_sweep.rs"]
+mod sweep;
 #[cfg(test)]
+pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
+
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "outbox_model_tests.rs"]
 mod model_tests;
 
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "outbox_tests.rs"]
+mod tests;
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn delivery(n: usize) -> Delivery {
-        let now = crate::store::now_ms();
-        Delivery {
-            id: format!("d-{n}"),
-            target: "lane".into(),
-            request: json!({"sessionId": "lane", "_meta": {"acpmux": {"promptId": format!("p-{n}")}}}),
-            caller: None,
-            unproven_caller: None,
-            not_terminal: false,
-            state: State::Queued,
-            attempts: 0,
-            never_sent: false,
-            resends: 0,
-            resent_at: 0,
-            relay_post: None,
-            open_on_peer: false,
-            pin: None,
-            proof: None,
-            error: None,
-            accepted: None,
-            created_at: now,
-            updated_at: now,
-        }
-    }
-
-    /// cmuxterm-hq#17418: a message queued behind another to the same session waits in the
-    /// outbox until that one settles (delivered or failed), never as an error to its sender; one
-    /// naming a delivery this outbox does not hold, or itself, goes at once.
-    #[test]
-    fn a_delivery_after_another_waits_until_that_one_settles() {
-        let outbox = Outbox::default();
-        outbox.add(delivery(1)).unwrap();
-        let mut second = delivery(2);
-        second.request["_meta"]["acpmux"][AFTER_KEY] = json!("d-1");
-        outbox.add(second).unwrap();
-        let second = outbox.get("d-2").unwrap();
-        assert_eq!(second.waits_behind(&outbox).as_deref(), Some("d-1"));
-        outbox.update("d-1", |d| d.state = State::Delivered);
-        assert_eq!(second.waits_behind(&outbox), None);
-        outbox.update("d-1", |d| d.state = State::Failed);
-        assert_eq!(second.waits_behind(&outbox), None);
-        let mut stray = delivery(3);
-        stray.request["_meta"]["acpmux"][AFTER_KEY] = json!("mesh:elsewhere");
-        assert_eq!(stray.waits_behind(&outbox), None);
-        stray.request["_meta"]["acpmux"][AFTER_KEY] = json!("d-3");
-        assert_eq!(stray.waits_behind(&outbox), None);
-    }
-
-    /// An open delivery past [`OPEN_ON_PEER_FOR_MS`] is not dropped: it fails, saying why, and
-    /// its sender's status names the reason.
-    #[test]
-    fn an_open_delivery_past_its_bound_fails_visibly() {
-        let outbox = Outbox::default();
-        let mut d = delivery(1);
-        (d.state, d.open_on_peer) = (State::Delivered, true);
-        d.created_at -= OPEN_ON_PEER_FOR_MS;
-        outbox.add(d).unwrap();
-        outbox.add(delivery(2)).unwrap();
-        outbox.update("d-2", |d| d.attempts += 1);
-        let lapsed = outbox.get("d-1").expect("an open delivery past its bound went unseen");
-        assert_eq!((lapsed.state, lapsed.open_on_peer), (State::Failed, false));
-        assert_eq!(lapsed.status()["reason"], "open_lapsed");
-        assert!(outbox.open_on_peers().is_empty());
-    }
-
-    #[test]
-    fn list_is_newest_first_by_sender_without_bookkeeping() {
-        let outbox = Outbox::default();
-        for n in 0..4 {
-            let mut d = delivery(n);
-            d.created_at = n as u64;
-            d.caller = Some(if n % 2 == 0 { "s-even" } else { "s-odd" }.into());
-            outbox.add(d).unwrap();
-        }
-        let mut intent = delivery(9);
-        intent.request["_meta"]["acpmux"]["forwardProjection"] = json!({"text": "x"});
-        intent.state = State::Held;
-        outbox.add(intent).unwrap();
-        let ids = |(v, _): (Vec<Delivery>, usize)| v.into_iter().map(|d| d.id).collect::<Vec<_>>();
-        assert_eq!(ids(outbox.list(None, 10)), ["d-3", "d-2", "d-1", "d-0"]);
-        assert_eq!(ids(outbox.list(Some("s-even"), 10)), ["d-2", "d-0"]);
-        assert_eq!(ids(outbox.list(None, 1)), ["d-3"]);
-        // A waiting one is never cut for a newer settled one, and the count is of all of them.
-        for n in 1..4 {
-            outbox.update(&format!("d-{n}"), |d| d.state = State::Delivered);
-        }
-        assert_eq!(outbox.list(None, 1).1, 1);
-        assert_eq!(ids(outbox.list(None, 1)), ["d-0"]);
-    }
-
-    #[test]
-    fn forward_intents_do_not_alias_other_senders_targets_or_queued_deliveries() {
-        let outbox = Outbox::default();
-        outbox.add(delivery(1)).unwrap();
-        let mut intent = delivery(1);
-        intent.id = "intent-1".into();
-        intent.caller = Some("sender".into());
-        intent.request["_meta"]["acpmux"]["forwardProjection"] = json!({"text": "hello"});
-        assert_eq!(outbox.remember_forward(intent.clone()).unwrap().id, "intent-1");
-        intent.id = "unused-retry-id".into();
-        assert_eq!(outbox.remember_forward(intent.clone()).unwrap().id, "intent-1");
-        intent.target = "another-target".into();
-        intent.id = "intent-2".into();
-        assert_eq!(outbox.remember_forward(intent.clone()).unwrap().id, "intent-2");
-        intent.caller = Some("another-sender".into());
-        intent.id = "intent-3".into();
-        assert_eq!(outbox.remember_forward(intent.clone()).unwrap().id, "intent-3");
-        // A `send_queue` retry of the same prompt id is another message: its own intent, so a
-        // restart reads the receiver's journal for the retry's delivery id too.
-        intent.request["_meta"]["acpmux"]["forwardProjection"]["messageId"] = json!("delivery-1");
-        intent.id = "intent-4".into();
-        assert_eq!(outbox.remember_forward(intent.clone()).unwrap().id, "intent-4");
-        intent.id = "unused-retry-id".into();
-        assert_eq!(outbox.remember_forward(intent).unwrap().id, "intent-4");
-        assert_eq!(outbox.add(delivery(1)).unwrap().id, "d-1");
-    }
-
-    /// A queued send's prompt id is a key for one message to one target, as the target's own
-    /// prompt ledger keys it (`Hub::prompt_with`): the same prompt id to another target is a
-    /// message of its own and is delivered too. Before, `add` answered it with the first
-    /// message's delivery (`delivered`, to the first target), and the second never went.
-    #[test]
-    fn a_queued_send_with_a_reused_prompt_id_to_another_target_is_its_own() {
-        let outbox = Outbox::default();
-        let first = delivery(1);
-        assert_eq!(outbox.add(first.clone()).unwrap().id, "d-1");
-        // The same message again (a CLI retry): the first delivery.
-        let mut again = first.clone();
-        again.id = "retry".into();
-        assert_eq!(outbox.add(again).unwrap().id, "d-1");
-        // The same prompt id to another target: its own delivery.
-        let mut other = first.clone();
-        other.id = "d-2".into();
-        other.target = "other".into();
-        other.request["sessionId"] = json!("other");
-        assert_eq!(outbox.add(other.clone()).unwrap().id, "d-2");
-        other.id = "retry-2".into();
-        assert_eq!(outbox.add(other).unwrap().id, "d-2");
-        assert_eq!(outbox.unsettled(), 2);
-    }
-
-    #[test]
-    fn provisional_duplicate_does_not_consume_acceptance_hooks() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let accepts = PeerAccepts::default();
-        let seen = std::sync::Arc::new(AtomicUsize::new(0));
-        let provisional = std::sync::Arc::new(AtomicUsize::new(0));
-        for _ in 0..2 {
-            let provisional = provisional.clone();
-            let seen = seen.clone();
-            accepts.wait(
-                "peer",
-                "target",
-                "p1",
-                Box::new(move |_| {
-                    seen.fetch_add(1, Ordering::SeqCst);
-                }),
-                std::sync::Arc::new(move |_| {
-                    provisional.fetch_add(1, Ordering::SeqCst);
-                }),
-            );
-        }
-        accepts.accepted(
-            "peer",
-            &json!({"sessionId": "target", "promptId": "p1", "duplicate": true, "turnId": null}),
-        );
-        assert_eq!(seen.load(Ordering::SeqCst), 0);
-        assert_eq!(provisional.load(Ordering::SeqCst), 2);
-        accepts.accepted("peer", &json!({"sessionId": "target", "promptId": "p1", "turnId": "t1"}));
-        assert_eq!(seen.load(Ordering::SeqCst), 2);
-
-        // A retry registered after the original acknowledgement still hears its
-        // provisional acknowledgement while the original turn remains busy.
-        let seen_late = seen.clone();
-        let provisional_late = provisional.clone();
-        let token = accepts.wait(
-            "peer",
-            "target",
-            "p1",
-            Box::new(move |_| {
-                seen_late.fetch_add(1, Ordering::SeqCst);
-            }),
-            std::sync::Arc::new(move |_| {
-                provisional_late.fetch_add(1, Ordering::SeqCst);
-            }),
-        );
-        accepts.accepted(
-            "peer",
-            &json!({"sessionId": "target", "promptId": "p1", "duplicate": true, "turnId": null}),
-        );
-        assert_eq!(provisional.load(Ordering::SeqCst), 3);
-        assert_eq!(seen.load(Ordering::SeqCst), 2);
-        accepts.forget("peer", "target", "p1", token);
-        assert!(accepts.hooks.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn peer_acceptance_is_scoped_to_its_target_session() {
-        let accepts = PeerAccepts::default();
-        let seen = std::sync::Arc::new(StdMutex::new(Vec::new()));
-        for target in ["a", "b"] {
-            let seen = seen.clone();
-            accepts.wait(
-                "peer",
-                target,
-                "same-prompt",
-                Box::new(move |_| {
-                    seen.lock().unwrap().push(target);
-                }),
-                std::sync::Arc::new(|_| {}),
-            );
-        }
-        accepts.accepted(
-            "peer",
-            &json!({"sessionId": "a", "promptId": "same-prompt", "turnId": "t-a"}),
-        );
-        assert_eq!(*seen.lock().unwrap(), vec!["a"]);
-        // An unrelated peer also cannot consume the second target's hook.
-        accepts.accepted(
-            "other-peer",
-            &json!({"sessionId": "b", "promptId": "same-prompt", "turnId": "t-b"}),
-        );
-        assert_eq!(*seen.lock().unwrap(), vec!["a"]);
-        accepts.accepted(
-            "peer",
-            &json!({"sessionId": "b", "promptId": "same-prompt", "turnId": "t-b"}),
-        );
-        assert_eq!(*seen.lock().unwrap(), vec!["a", "b"]);
-    }
-
-    /// Sends from many tasks at once share writes, and the file still holds every one of them
-    /// when each `add` returns: a restart delivers all of them.
-    #[test]
-    fn concurrent_adds_are_all_on_disk_when_they_return() {
-        let dir = std::env::temp_dir().join(format!("acpmux-outbox-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("outbox.json");
-        let outbox = std::sync::Arc::new(Outbox::default());
-        assert!(outbox.open(&path).is_empty());
-        let threads: Vec<_> = (0..64)
-            .map(|n| {
-                let outbox = outbox.clone();
-                let path = path.clone();
-                std::thread::spawn(move || {
-                    outbox.add(delivery(n)).unwrap();
-                    // What a restart would read right now holds this one.
-                    let saved = read_saved(&path).deliveries;
-                    assert!(saved.contains_key(&format!("d-{n}")), "d-{n} not on disk");
-                })
-            })
-            .collect();
-        for t in threads {
-            t.join().unwrap();
-        }
-        let _ = outbox.update_saved("d-3", |d| d.state = State::Delivered);
-        let restarted = Outbox::default();
-        let pending = restarted.open(&path);
-        assert_eq!(pending.len(), 63);
-        assert_eq!(restarted.get("d-3").map(|d| d.state), Some(State::Delivered));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// RFD 0124 R6: a write stalled on the disk holds only the caller that waits for its own
-    /// durability. On a runtime with one worker, a read of the outbox still answers while it
-    /// stalls; before, the write and its sync ran on the worker and nothing else ran.
-    #[test]
-    fn a_stalled_write_never_holds_a_runtime_worker() {
-        let dir = std::env::temp_dir().join(format!("acpmux-outbox-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("outbox.json");
-        let outbox = std::sync::Arc::new(Outbox::default());
-        assert!(outbox.open(&path).is_empty());
-        outbox.add(delivery(0)).unwrap();
-        let (started_tx, started) = std::sync::mpsc::channel();
-        let (go_on, go_on_rx) = std::sync::mpsc::channel();
-        *outbox.stall.lock().unwrap() = Some((started_tx, go_on_rx));
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let writer = {
-                let outbox = outbox.clone();
-                tokio::spawn(async move { outbox.update_saved("d-0", |d| d.attempts += 1) })
-            };
-            started.recv_timeout(std::time::Duration::from_secs(10)).expect("the write started");
-            let reader = {
-                let outbox = outbox.clone();
-                tokio::spawn(async move { outbox.get("d-0").map(|d| d.attempts) })
-            };
-            let read = tokio::time::timeout(std::time::Duration::from_secs(5), reader)
-                .await
-                .expect("a read answers while the write stalls")
-                .unwrap();
-            assert_eq!(read, Some(1), "the change is in memory before it is on disk");
-            assert!(!writer.is_finished(), "the writer waits for its own durability");
-            go_on.send(()).unwrap();
-            assert!(writer.await.unwrap(), "the write went on and was saved");
-        });
-        assert_eq!(read_saved(&path).deliveries.get("d-0").map(|d| d.attempts), Some(1));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// An add whose write fails is not kept: the sender is told so, and neither this daemon nor
-    /// a restart delivers it. Nor does a later write that succeeds bring it back.
-    #[test]
-    fn an_add_whose_write_fails_is_not_kept() {
-        let dir = std::env::temp_dir().join(format!("acpmux-outbox-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // A regular file where the folder should be fails the write, also for root.
-        let blocked = dir.join("blocked");
-        std::fs::write(&blocked, b"block").unwrap();
-        let path = blocked.join("outbox.json");
-        let outbox = std::sync::Arc::new(Outbox::default());
-        outbox.open(&path);
-        assert!(outbox.add(delivery(1)).is_err());
-        assert!(outbox.get("d-1").is_none(), "a delivery not on disk is still in memory");
-        // Adds that share one failed write all fail, the same prompt id again among them.
-        let held = outbox.disk.lock().unwrap();
-        let adds: Vec<_> = [2, 3, 2]
-            .into_iter()
-            .enumerate()
-            .map(|(n, d)| {
-                let outbox = outbox.clone();
-                let mut d = delivery(d);
-                d.id = format!("d-{n}-again");
-                std::thread::spawn(move || outbox.add(d).is_err())
-            })
-            .collect();
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        drop(held);
-        for add in adds {
-            assert!(add.join().unwrap(), "an add that shared a failed write answered as kept");
-        }
-        assert_eq!(outbox.list(None, 10).0.len(), 0, "a delivery not on disk is still in memory");
-        std::fs::remove_file(&blocked).unwrap();
-        std::fs::create_dir(&blocked).unwrap();
-        outbox.add(delivery(4)).unwrap();
-        let restarted = Outbox::default();
-        let pending: Vec<_> = restarted.open(&path).into_iter().map(|d| d.id).collect();
-        assert_eq!(pending, ["d-4"]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A retry of a prompt whose first add is still writing answers only once the file holds it.
-    #[test]
-    fn a_duplicate_add_returns_once_the_first_is_on_disk() {
-        let dir = std::env::temp_dir().join(format!("acpmux-outbox-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("outbox.json");
-        let outbox = std::sync::Arc::new(Outbox::default());
-        outbox.open(&path);
-        // Hold the write lock as a slow write would, then add: the delivery is in memory only.
-        let held = outbox.disk.lock().unwrap();
-        let first = {
-            let outbox = outbox.clone();
-            std::thread::spawn(move || outbox.add(delivery(1)).unwrap())
-        };
-        while outbox.get("d-1").is_none() {
-            std::thread::yield_now();
-        }
-        let retry = {
-            let outbox = outbox.clone();
-            let path = path.clone();
-            std::thread::spawn(move || {
-                let again = outbox.add(delivery(1)).unwrap();
-                (again.id, read_saved(&path).deliveries.contains_key("d-1"))
-            })
-        };
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        assert!(!retry.is_finished(), "the retry answered before the first add was on disk");
-        drop(held);
-        first.join().unwrap();
-        assert_eq!(retry.join().unwrap(), ("d-1".to_owned(), true));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    fn temp_outbox() -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("acpmux-outbox-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("outbox.json");
-        (dir, path)
-    }
-
-    /// A delivery the size of an average one in a day's real outbox (5.2 MB for 2,512).
-    fn sized(n: usize, state: State) -> Delivery {
-        let mut d = delivery(n);
-        d.request["prompt"] = json!([{"type": "text", "text": "x".repeat(1800)}]);
-        d.state = state;
-        d
-    }
-
-    /// The bytes each of 2,000 changes writes (a send's life, four changes each) with `kept`
-    /// delivered deliveries already in the outbox, for each size in `sizes`, after checking every
-    /// one reads back after a restart and that each change writes under a tenth of what the
-    /// whole-file rewrite did (the snapshot's size; `kept` 10 aside, whose snapshot is tiny).
-    fn bytes_per_change(sizes: [usize; 2]) -> [u64; 2] {
-        sizes.map(|kept| {
-            let (dir, path) = temp_outbox();
-            let all: BTreeMap<String, Delivery> =
-                (0..kept).map(|n| sized(n, State::Delivered)).map(|d| (d.id.clone(), d)).collect();
-            let before = serde_json::to_vec(&all).unwrap().len() as u64;
-            std::fs::write(&path, serde_json::to_vec(&all).unwrap()).unwrap();
-            let outbox = Outbox::default();
-            outbox.open(&path);
-            let start = outbox.disk.lock().unwrap().written;
-            let changes = 2_000;
-            for n in 0..changes / 4 {
-                // A send's life: queued, delivering, attempted again, delivered.
-                let id = format!("d-{}", kept + n);
-                outbox.add(sized(kept + n, State::Queued)).unwrap();
-                let _ = outbox.update_saved(&id, |d| d.state = State::Delivering);
-                let _ = outbox.update_saved(&id, |d| d.attempts += 1);
-                let _ = outbox.update_saved(&id, |d| d.state = State::Delivered);
-            }
-            let after = (outbox.disk.lock().unwrap().written - start) / changes as u64;
-            eprintln!("kept {kept}: before {before} B per change, after {after} B per change");
-            // Everything comes back after a restart, from the snapshot and the journal.
-            let restarted = Outbox::default();
-            assert!(restarted.open(&path).is_empty());
-            assert_eq!(restarted.list(None, usize::MAX).0.len(), kept + changes / 4);
-            assert_eq!(restarted.get(&format!("d-{kept}")).unwrap().attempts, 1);
-            assert!(before > 10 * after || kept == 10);
-            let _ = std::fs::remove_dir_all(&dir);
-            after
-        })
-    }
-
-    /// cmuxterm-hq#8660 (hang-watch `6159015094`): the bytes a change writes do not grow with
-    /// the deliveries kept. Small is 10 kept, large 2,500 (a day of a busy machine, 5 MB);
-    /// "before" is what the whole-file rewrite wrote for each change, the snapshot's size. A
-    /// count of bytes, so it holds at any size: a change that rewrote the file, or compacted it
-    /// more often as it grew, writes more at 2,500 as it would at 25,000. The full ten days,
-    /// `a_change_writes_the_same_bytes_with_25000_deliveries_kept`, runs on its own.
-    #[test]
-    fn a_change_writes_the_same_bytes_with_ten_or_2500_deliveries_kept() {
-        let [small, large] = bytes_per_change([10, 2_500]);
-        assert!(
-            large * 10 <= small * 12,
-            "large {large} B per change is over 1.2x small {small} B"
-        );
-    }
-
-    /// The same at 25,000 kept (ten days of a busy machine, 52 MB), the size hang-watch saw. A
-    /// debug build took 86 s alone on an idle 8-core CI runner and ran past nextest's 120 s hang
-    /// guard beside other work (3 of 3 loaded lib runs), so it is a check for its own run:
-    /// `cargo test -p acpmux --lib hub::outbox::tests::a_change_writes_the_same_bytes_with_25000_deliveries_kept -- --ignored --exact --test-threads=1 --nocapture`.
-    /// The default run keeps `a_change_writes_the_same_bytes_with_ten_or_2500_deliveries_kept`.
-    #[test]
-    #[ignore = "own run, one test at a time: 52 MB through a debug build, past the hang guard under load"]
-    fn a_change_writes_the_same_bytes_with_25000_deliveries_kept() {
-        let [small, large] = bytes_per_change([10, 25_000]);
-        assert!(
-            large * 10 <= small * 12,
-            "large {large} B per change is over 1.2x small {small} B"
-        );
-    }
-
-    /// A torn last line (a crash or a full disk mid-append) costs only that line; the rest of the
-    /// journal is read, and the open folds it into a fresh snapshot.
-    #[test]
-    fn a_torn_journal_line_is_skipped_and_the_open_compacts() {
-        let (dir, path) = temp_outbox();
-        let outbox = Outbox::default();
-        outbox.open(&path);
-        for n in 0..3 {
-            outbox.add(delivery(n)).unwrap();
-        }
-        let _ = outbox.update_saved("d-1", |d| d.state = State::Delivered);
-        let journal = journal_path(&path);
-        let mut torn = std::fs::read(&journal).unwrap();
-        assert!(!torn.is_empty(), "small changes go to the journal");
-        torn.extend_from_slice(br#"{"id":"d-9","tar"#);
-        std::fs::write(&journal, torn).unwrap();
-        let restarted = Outbox::default();
-        let pending = restarted.open(&path);
-        assert_eq!(pending.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["d-0", "d-2"]);
-        assert_eq!(restarted.get("d-1").unwrap().state, State::Delivered);
-        let bytes = std::fs::read(&path).unwrap();
-        assert_eq!(std::fs::read(&journal).unwrap(), header_for(&bytes), "the open compacts");
-        let snapshot: BTreeMap<String, Delivery> = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(snapshot.len(), 3, "the snapshot alone holds everything for an older daemon");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A torn tail stays fenced off when the snapshot meant to replace it fails (a full disk):
-    /// the next change's line starts after a newline and is read after a restart.
-    #[test]
-    fn a_torn_tail_and_a_failed_snapshot_lose_no_later_change() {
-        let (dir, path) = temp_outbox();
-        let outbox = Outbox::default();
-        outbox.open(&path);
-        outbox.add(delivery(0)).unwrap();
-        let journal = journal_path(&path);
-        let mut torn = std::fs::read(&journal).unwrap();
-        torn.extend_from_slice(br#"{"id":"d-9","tar"#);
-        std::fs::write(&journal, torn).unwrap();
-        {
-            let mut disk = outbox.disk.lock().unwrap();
-            disk.torn = true;
-            disk.snapshot_next = true;
-        }
-        // The snapshot fails: a folder that is not empty is in its place.
-        std::fs::create_dir_all(path.join("occupied")).unwrap();
-        outbox.compact();
-        assert!(outbox.disk.lock().unwrap().torn, "the fence outlives a failed snapshot");
-        outbox.add(delivery(1)).unwrap();
-        std::fs::remove_dir_all(&path).unwrap();
-        let restarted = Outbox::default();
-        let ids: Vec<String> = restarted.open(&path).into_iter().map(|d| d.id).collect();
-        assert_eq!(ids, ["d-0", "d-1"]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A snapshot that cannot be read at open is set aside, so a journal started against no
-    /// snapshot never sits beside it to be ignored once it reads again.
-    #[test]
-    fn an_unreadable_snapshot_is_set_aside() {
-        let (dir, path) = temp_outbox();
-        std::fs::create_dir_all(path.join("unreadable")).unwrap();
-        let outbox = Outbox::default();
-        outbox.open(&path);
-        outbox.add(delivery(0)).unwrap();
-        assert!(path.with_extension("json.unreadable").exists());
-        let restarted = Outbox::default();
-        assert_eq!(restarted.open(&path).len(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A change's lines reach the journal before any snapshot of it: a snapshot that fails (or
-    /// a crash before the journal is cut) still finds the change in the journal, and since the
-    /// journal's last line for each id is the snapshot's own state, a replay over a newer
-    /// snapshot is never older.
-    #[test]
-    fn a_change_is_journaled_before_its_snapshot() {
-        let (dir, path) = temp_outbox();
-        let outbox = Outbox::default();
-        outbox.open(&path);
-        outbox.add(delivery(0)).unwrap();
-        // The snapshot's rename fails: a folder that is not empty is in its place.
-        std::fs::create_dir_all(path.join("occupied")).unwrap();
-        outbox.disk.lock().unwrap().snapshot_next = true;
-        let _ = outbox.update_saved("d-0", |d| d.state = State::Delivered);
-        // The change is on disk in the journal, so it is saved; the snapshot waits for a later
-        // try, not the next change.
-        assert_eq!(outbox.disk.lock().unwrap().saved, outbox.book().changes);
-        assert!(!outbox.disk.lock().unwrap().snapshot_next);
-        let tries = outbox.disk.lock().unwrap().snapshot_retry_at;
-        assert!(tries >= COMPACT_FLOOR);
-        let journal = String::from_utf8(std::fs::read(journal_path(&path)).unwrap()).unwrap();
-        let last: Delivery = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
-        assert_eq!(last.state, State::Delivered);
-        std::fs::remove_dir_all(&path).unwrap();
-        let restarted = Outbox::default();
-        assert!(restarted.open(&path).is_empty());
-        assert_eq!(restarted.get("d-0").unwrap().state, State::Delivered);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// An older daemon reads and rewrites `outbox.json` alone. The journal it left behind names
-    /// the snapshot before that, so a newer daemon started after it never replays it over the
-    /// older daemon's newer states: nothing goes back to waiting and is sent again.
-    #[test]
-    fn a_journal_beside_another_snapshot_is_not_read() {
-        let (dir, path) = temp_outbox();
-        let outbox = Outbox::default();
-        outbox.open(&path);
-        outbox.add(delivery(0)).unwrap();
-        let _ = outbox.update_saved("d-0", |d| d.state = State::Delivering);
-        assert!(!read_saved(&path).deliveries["d-0"].settled());
-        // The older daemon: delivers it and rewrites the snapshot, leaving the journal.
-        let mut older = read_saved(&path).deliveries;
-        older.get_mut("d-0").unwrap().state = State::Delivered;
-        std::fs::write(&path, serde_json::to_vec(&older).unwrap()).unwrap();
-        let restarted = Outbox::default();
-        assert!(restarted.open(&path).is_empty(), "nothing resumes to be sent again");
-        assert_eq!(restarted.get("d-0").unwrap().state, State::Delivered);
-        // And a change after it starts a journal for this snapshot.
-        restarted.add(delivery(1)).unwrap();
-        let again = Outbox::default();
-        assert_eq!(again.open(&path).len(), 1);
-        assert_eq!(again.get("d-0").unwrap().state, State::Delivered);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// At shutdown the journal is folded in: `outbox.json` alone then holds every change, for
-    /// whichever daemon starts next.
-    #[test]
-    fn compact_leaves_the_snapshot_holding_everything() {
-        let (dir, path) = temp_outbox();
-        let outbox = Outbox::default();
-        outbox.open(&path);
-        outbox.add(delivery(0)).unwrap();
-        outbox.update("d-0", |d| d.state = State::Delivered);
-        outbox.add(delivery(1)).unwrap();
-        outbox.compact();
-        let bytes = std::fs::read(&path).unwrap();
-        let snapshot: BTreeMap<String, Delivery> = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(snapshot["d-0"].state, State::Delivered);
-        assert!(snapshot.contains_key("d-1"));
-        assert_eq!(std::fs::read(journal_path(&path)).unwrap(), header_for(&bytes));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A waiting delivery's attachments are kept once beside `outbox.json`, which never holds
-    /// their bytes; a restart reads them back, and ones nothing names go.
-    #[test]
-    fn attachments_are_kept_beside_the_file_and_come_back_after_a_restart() {
-        let dir = std::env::temp_dir().join(format!("acpmux-outbox-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("outbox.json");
-        let block = crate::attach::block("shot.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
-        let data = block["data"].as_str().unwrap().to_owned();
-        let request = json!({"sessionId": "lane", "prompt": [block],
-                             "_meta": {"acpmux": {"promptId": "p1"}}});
-        let d = Delivery {
-            id: "d1".into(),
-            target: "lane".into(),
-            request,
-            caller: None,
-            unproven_caller: None,
-            not_terminal: false,
-            state: State::Queued,
-            attempts: 0,
-            never_sent: false,
-            resends: 0,
-            resent_at: 0,
-            relay_post: None,
-            open_on_peer: false,
-            pin: None,
-            proof: None,
-            error: None,
-            accepted: None,
-            created_at: 0,
-            updated_at: crate::store::now_ms(),
-        };
-        let outbox = Outbox::default();
-        outbox.open(&path);
-        let kept = outbox.attachments_path(&d).unwrap();
-        keep_attachments(&kept, &d.request).unwrap();
-        let orphan = kept.with_file_name("gone.json");
-        std::fs::write(&orphan, b"{}").unwrap();
-        outbox.add(d).unwrap();
-        let journal = std::fs::read_to_string(journal_path(&path)).unwrap_or_default();
-        assert!(read_saved(&path).deliveries.contains_key("d1"));
-        assert!(!std::fs::read_to_string(&path).unwrap_or_default().contains(&data));
-        assert!(!journal.contains(&data));
-        assert_eq!(outbox.get("d1").unwrap().request["prompt"][0]["data"], data);
-        let restarted = Outbox::default();
-        let pending = restarted.open(&path);
-        assert_eq!(pending[0].request["prompt"][0]["data"], data);
-        assert!(kept.exists() && !orphan.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
+thread_local! {
+    /// Tests only: open deliveries [`Outbox::open_on_peers_where`] cloned on this thread.
+    pub(crate) static OPEN_CLONES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }

@@ -5,8 +5,8 @@
 
 use cmux_cloud_machine::record::{self, Machine, Operation, Status};
 use cmux_cloud_machine::{
-    cap, changes, error, github, harness_copy, limits, list_facts, models, preview, push, reads,
-    rules, vm_host,
+    cap, changes, error, github, github_setup, harness_copy, limits, list_facts, models, preview,
+    push, reads, rules, vm_host,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -114,6 +114,19 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             json!({"holds": rules::holds_connect(&request.machine, request.origin, request.app_link)})
         }
+        b"cloud_machine_saved_chat_next" => {
+            let reads: cmux_cloud_machine::saved_chat::Reads = read(request)?;
+            json!(cmux_cloud_machine::saved_chat::next(&reads))
+        }
+        b"cloud_machine_resume_dial" => {
+            #[derive(Deserialize)]
+            struct Request {
+                machine: Machine,
+                waiting: bool,
+            }
+            let request: Request = read(request)?;
+            json!(rules::resume_dial(&request.machine, request.waiting))
+        }
         b"cloud_machine_kept_for_pin" => {
             #[derive(Deserialize)]
             struct Request {
@@ -139,9 +152,12 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             struct Request {
                 taken: Vec<String>,
                 candidates: Vec<String>,
+                /// The chat's folder on this Mac, when the machine is made for a chat.
+                #[serde(default)]
+                folder: Option<String>,
             }
-            let request: Request = read(request)?;
-            json!({"name": rules::default_name(&request.taken, &request.candidates)})
+            let Request { taken, candidates, folder } = read(request)?;
+            json!({"name": rules::default_name_for(&taken, &candidates, folder.as_deref())})
         }
         // The Pause, Resume and Kill overlay: each answers the new state.
         b"cloud_machine_changes_begin" => {
@@ -421,6 +437,61 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             json!({"path": github::path(&request.team)})
         }
+        // Set Up GitHub on This Machine: the Mac's git identity checked, the exec's one script,
+        // and the machine's answer read (outcome, fallback reason and `action.run`'s result).
+        b"cloud_model_github_setup_validate" => {
+            let request: github_setup::GitIdentity = read(request)?;
+            match github_setup::validated(&request) {
+                Ok(identity) => json!({"identity": identity}),
+                Err(github_setup::Unsafe) => json!({"refused": "unsafe"}),
+            }
+        }
+        b"cloud_model_github_setup_command" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                identity: github_setup::GitIdentity,
+                #[serde(default)]
+                app: bool,
+            }
+            let request: Request = read(request)?;
+            json!({
+                "command": github_setup::command(&request.identity, request.app),
+                "timeoutMs": github_setup::TIMEOUT_MS,
+            })
+        }
+        // A refusal of the exec while the machine is still coming up: the wait before Set Up asks
+        // again, or null to give up (`github_setup::retry_after_ms`).
+        b"cloud_model_github_setup_retry" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                code: String,
+                attempt: u32,
+                elapsed_ms: u64,
+            }
+            let request: Request = read(request)?;
+            let wait =
+                github_setup::retry_after_ms(&request.code, request.attempt, request.elapsed_ms);
+            json!({"retryAfterMs": wait})
+        }
+        b"cloud_model_github_setup_read" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                exit_code: i64,
+                #[serde(default)]
+                stdout: String,
+                app: github_setup::App,
+                #[serde(default)]
+                identity: github_setup::GitIdentity,
+            }
+            let request: Request = read(request)?;
+            let outcome = github_setup::parse(request.exit_code, &request.stdout);
+            let fallback = github_setup::fallback(request.app, &outcome);
+            let fields = github_setup::fields(&outcome, &request.identity, fallback);
+            json!({"outcome": outcome, "ok": outcome.ok(), "fallback": fallback, "fields": fields})
+        }
         b"cloud_model_harness_copy_current" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
@@ -480,6 +551,13 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             }
             let request: Request = read(request)?;
             json!({"stale": vm_host::stale(request.known, request.failed_age_ms)})
+        }
+        // The machine list a team last answered, kept for a cold start (`cloud_last_seen`).
+        b"cloud_machine_last_seen_save" => crate::cloud_last_seen::save(&read(request)?),
+        b"cloud_machine_last_seen_load" => crate::cloud_last_seen::load(&read(request)?),
+        b"cloud_machine_last_seen_forget" => crate::cloud_last_seen::forget(&read(request)?),
+        b"cloud_machine_last_seen_refresh_due" => {
+            crate::cloud_last_seen::refresh_due(&read(request)?)
         }
         _ => return Err(ERR_INVALID),
     };

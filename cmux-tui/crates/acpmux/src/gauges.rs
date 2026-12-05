@@ -96,6 +96,7 @@ impl Gauges {
             "uptimeMs": millis(self.born.elapsed()),
             "startup": phases,
             "memory": memory(),
+            "coldRehydrates": cold_rehydrates().status(),
             "peerLists": peer_lists().status(),
             "peerNotices": peer_notices().status(),
             "recordWrites": record_writes().status(),
@@ -104,6 +105,8 @@ impl Gauges {
             "links": links().status(),
             "workerLag": worker_lag().status(),
             "carrier": carrier::global().status(),
+            "hookAnswers": hook_answers().status(),
+            "promptLegs": prompt_legs().status(),
         })
     }
 }
@@ -169,6 +172,51 @@ pub struct PeerNotices {
     pub snapshot_reads: AtomicU64,
     /// Loaded copies unloaded to keep the store's memory bound (`Store::trim_memory`).
     pub snapshot_unloads: AtomicU64,
+    /// Copies a bound took before they were written (`Store::trim_kept`, `Store::trim_memory`):
+    /// each one is counted here, and the log tells them once a minute.
+    pub snapshot_bound_evictions: AtomicU64,
+    /// Where a run of changed rows (`hub/peers/changes.rs`) spends its time, by stage: each
+    /// notice's wait in its shard's queue, then per run the rows built before the writer lock,
+    /// the wait for that lock, its hold, and the announcements after it. A fan-out round whose
+    /// last reply grows with its send order is one of these queues (sessions-2000-attached).
+    pub stages: NoticeStages,
+}
+
+/// [`PeerNotices::stages`]: one ring per stage, and the runs' count and rows.
+#[derive(Default)]
+pub struct NoticeStages {
+    /// The notice loop's waits on a full shard queue (every other shard waits with it).
+    pub dispatch_blocked: Latencies,
+    pub shard_wait: Latencies,
+    pub build: Latencies,
+    pub lock_wait: Latencies,
+    pub lock_hold: Latencies,
+    pub announce: Latencies,
+    pub run: Latencies,
+    pub runs: AtomicU64,
+    pub run_rows: AtomicU64,
+}
+
+impl NoticeStages {
+    /// A run of `rows` changed rows was applied.
+    pub fn ran(&self, rows: usize) {
+        self.runs.fetch_add(1, Ordering::Relaxed);
+        self.run_rows.fetch_add(rows as u64, Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "dispatchBlocked": self.dispatch_blocked.status(),
+            "shardWait": self.shard_wait.status(),
+            "build": self.build.status(),
+            "lockWait": self.lock_wait.status(),
+            "lockHold": self.lock_hold.status(),
+            "announce": self.announce.status(),
+            "run": self.run.status(),
+            "runs": self.runs.load(Ordering::Relaxed),
+            "runRows": self.run_rows.load(Ordering::Relaxed),
+        })
+    }
 }
 
 const KINDS_KEPT: usize = 64;
@@ -219,6 +267,8 @@ impl PeerNotices {
             "kindsMs": kinds.iter().map(|(k, (_, us))| (k.clone(), us / 1000)).collect::<std::collections::BTreeMap<_, _>>(),
             "snapshotReads": self.snapshot_reads.load(Ordering::Relaxed),
             "snapshotUnloads": self.snapshot_unloads.load(Ordering::Relaxed),
+            "snapshotBoundEvictions": self.snapshot_bound_evictions.load(Ordering::Relaxed),
+            "stages": self.stages.status(),
         })
     }
 }
@@ -238,6 +288,9 @@ pub struct PeerLists {
     bytes: AtomicU64,
     peak_lists: AtomicU64,
     peak_bytes: AtomicU64,
+    /// Whole lists a newer list of the same peer replaced before the hub applied them
+    /// (`peer_notice_outbox.rs`), since the daemon started.
+    superseded: AtomicU64,
 }
 
 impl PeerLists {
@@ -256,8 +309,16 @@ impl PeerLists {
         let _ = self.bytes.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less(bytes));
     }
 
+    /// A waiting list of `bytes` was replaced by a newer one of its peer: it is no longer
+    /// waiting, and is never applied.
+    pub fn superseded(&self, bytes: u64) {
+        self.taken(bytes);
+        self.superseded.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn status(&self) -> Value {
         json!({
+            "superseded": self.superseded.load(Ordering::Relaxed),
             "lists": self.lists.load(Ordering::Relaxed),
             "bytes": self.bytes.load(Ordering::Relaxed),
             "peakLists": self.peak_lists.load(Ordering::Relaxed),
@@ -377,7 +438,7 @@ impl Latencies {
         }
     }
 
-    /// `{count, window, p50Ms, p95Ms, maxMs}`: `count` is every sample taken, `window` how many
+    /// `{count, window, p50Ms, p95Ms, p99Ms, maxMs}`: `count` is every sample taken, `window` how many
     /// of the latest the quantiles cover (at most [`LATENCY_RING`]); the quantiles are
     /// nearest-rank over that window, null before the first sample.
     pub fn status(&self) -> Value {
@@ -400,8 +461,46 @@ impl Latencies {
             "window": window,
             "p50Ms": rank(0.50),
             "p95Ms": rank(0.95),
+            "p99Ms": rank(0.99),
             "maxMs": sorted.last().map(|&m| ms(m)),
         })
+    }
+}
+
+/// `gauges.hookAnswers`: the hook callbacks Claude Code asks acpmux itself to answer
+/// (`claude_stdio/hook_callback.rs`): each answer's wall time, and `misses`, the answers that hit
+/// their deadline and went out as the hook's safe default instead. A miss is a "hook didn't
+/// answer in time" notice acpmux kept from the person.
+pub fn hook_answers() -> &'static HookAnswers {
+    static ANSWERS: OnceLock<HookAnswers> = OnceLock::new();
+    ANSWERS.get_or_init(HookAnswers::default)
+}
+
+#[derive(Default)]
+pub struct HookAnswers {
+    latency: Latencies,
+    misses: AtomicU64,
+}
+
+impl HookAnswers {
+    pub fn answered(&self, took: Duration) {
+        self.latency.record(took);
+    }
+
+    pub fn missed(&self) {
+        self.misses.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn misses(&self) -> u64 {
+        self.misses.load(Ordering::Relaxed)
+    }
+
+    fn status(&self) -> Value {
+        let mut status = self.latency.status();
+        if let Some(fields) = status.as_object_mut() {
+            fields.insert("misses".into(), json!(self.misses()));
+        }
+        status
     }
 }
 
@@ -411,6 +510,81 @@ impl Latencies {
 pub fn attach_latency() -> &'static Latencies {
     static RING: OnceLock<Latencies> = OnceLock::new();
     RING.get_or_init(Latencies::default)
+}
+
+/// `gauges.promptLegs`: where one `session/prompt` spends its time on this daemon, by leg
+/// (sessions-2000-attached: a fan-out round's latency grows with its send order, and the
+/// controller's notice stages are under 1 ms, so the queue is on the prompt's way out).
+/// From the request's read on its connection: `serveWait` to its handler's start; from there
+/// `toForward` to a peer forward's start, `toAdmitted` to the host's admitted run, `toTurnStarted`
+/// to its `turn_started` record, `toAgent` to the hand-off to the agent. On a forward:
+/// `linkIn`, its wait to enter the link's queue; `linkWrite`, queued to written on the socket;
+/// `linkNoticeBlock`, the link task's wait to hand an inbound notice on (it writes nothing then).
+#[derive(Default)]
+pub struct PromptLegs {
+    pub serve_wait: Latencies,
+    pub to_forward: Latencies,
+    pub to_admitted: Latencies,
+    pub to_turn_started: Latencies,
+    pub to_agent: Latencies,
+    pub link_in: Latencies,
+    pub link_write: Latencies,
+    /// Prompt frames queued on a link and not yet written, by (peer, request key).
+    queued: Mutex<std::collections::HashMap<(String, String), Instant>>,
+    queued_n: AtomicUsize,
+}
+
+impl PromptLegs {
+    /// A prompt's frame `key` entered `peer`'s link queue.
+    pub fn queued(&self, peer: &str, key: &str) {
+        let mut q = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        // Bounded: a link that never writes them keeps at most this many.
+        if q.len() < 65_536 {
+            q.insert((peer.to_owned(), key.to_owned()), Instant::now());
+            self.queued_n.store(q.len(), Ordering::Relaxed);
+        }
+    }
+
+    /// The frame `key` was written on `peer`'s link.
+    pub fn written(&self, peer: &str, key: &str) {
+        if self.queued_n.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let mut q = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = q.remove(&(peer.to_owned(), key.to_owned())) {
+            self.link_write.record(at.elapsed());
+        }
+        self.queued_n.store(q.len(), Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "serveWait": self.serve_wait.status(),
+            "toForward": self.to_forward.status(),
+            "toAdmitted": self.to_admitted.status(),
+            "toTurnStarted": self.to_turn_started.status(),
+            "toAgent": self.to_agent.status(),
+            "linkIn": self.link_in.status(),
+            "linkWrite": self.link_write.status(),
+        })
+    }
+}
+
+pub fn prompt_legs() -> &'static PromptLegs {
+    static LEGS: OnceLock<PromptLegs> = OnceLock::new();
+    LEGS.get_or_init(PromptLegs::default)
+}
+
+tokio::task_local! {
+    /// When this task's `session/prompt` was read on its connection ([`PromptLegs`]).
+    pub static PROMPT_READ: Option<Instant>;
+}
+
+/// Records `ring` as the time since this task's prompt was read, when it serves one.
+pub fn prompt_leg(ring: fn(&PromptLegs) -> &Latencies) {
+    if let Ok(Some(read)) = PROMPT_READ.try_with(|read| *read) {
+        ring(prompt_legs()).record(read.elapsed());
+    }
 }
 
 /// A request that opens a chat's view, timed in [`attach_latency`].
@@ -468,12 +642,12 @@ impl FanoutClock {
     }
 
     /// One connection's fan-out task queued the event; the last one records the sample.
-    pub fn taken(&self) {
-        self.taken_into(fanout_latency());
+    /// Returns whether it was the last one (the event's rows can go: `EventRow::release`).
+    pub fn taken(&self) -> bool {
+        self.taken_into(fanout_latency())
     }
 
     /// Connections' fan-out tasks yet to take the event.
-    #[cfg(test)]
     pub fn owed(&self) -> usize {
         self.left.load(Ordering::Acquire)
     }
@@ -483,14 +657,16 @@ impl FanoutClock {
         self.sent_ns.load(Ordering::Relaxed) > 0
     }
 
-    fn taken_into(&self, ring: &Latencies) {
+    fn taken_into(&self, ring: &Latencies) -> bool {
         let less = |left: usize| left.checked_sub(1);
         if self.left.fetch_update(Ordering::AcqRel, Ordering::Acquire, less) == Ok(1) {
             let sent = Duration::from_nanos(self.sent_ns.load(Ordering::Relaxed));
             if !sent.is_zero() {
                 ring.record(global().born.elapsed().saturating_sub(sent));
             }
+            return true;
         }
+        false
     }
 }
 
@@ -551,18 +727,26 @@ pub fn overloaded(load: Option<f64>, cores: usize) -> bool {
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(not(unix))]
-fn host_overloaded() -> bool {
+pub(crate) fn host_overloaded() -> bool {
     false
+}
+
+/// This host's cores, read once: `available_parallelism` walks the cgroup's `cpu.max` files up
+/// to the root on Linux (a file open per level), too dear for a check a timer runs.
+#[cfg(unix)]
+fn host_cores() -> usize {
+    static CORES: OnceLock<usize> = OnceLock::new();
+    *CORES
+        .get_or_init(|| std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
 }
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(unix)]
-fn host_overloaded() -> bool {
+pub(crate) fn host_overloaded() -> bool {
     let mut load = [0f64; 1];
     // SAFETY: `load` holds the one sample asked for.
     let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    overloaded(got.then_some(load[0]), cores)
+    overloaded(got.then_some(load[0]), host_cores())
 }
 
 /// The span `gauges.workerLag` summarizes, in seconds.
@@ -714,13 +898,19 @@ async fn canary_from(
             tokio::time::sleep(period).await;
             asked.elapsed().saturating_sub(period)
         };
+        // The workers' busy time is read at the wake, before this task's own work below: the
+        // load probe a late wake runs cost 3 ms of cgroup reads on Linux (8 file opens for
+        // `available_parallelism`), read as the runtime working, so a late wake kept the canary
+        // at 10 ms for good and an idle daemon woke about 60 times a second (fs-agent-lane-12,
+        // 2026-11-27).
+        let worked = busy().saturating_sub(busy_before);
         ring.record(late);
         ring.period_ms
             .store(u64::try_from(period.as_millis()).unwrap_or(u64::MAX), Ordering::Relaxed);
         // The load is read only for a wake late enough to count (a sysctl, not every wake).
         let judged =
             if late > CANARY_TIMER_SLACK { canary_late(late, host_overloaded()) } else { late };
-        (period, quiet) = canary_next(period, judged, busy().saturating_sub(busy_before), quiet);
+        (period, quiet) = canary_next(period, judged, worked, quiet);
     }
 }
 
@@ -734,7 +924,9 @@ async fn canary_from(
 /// Why not a wake with no timer at all, from tokio's `on_thread_unpark` hook: that wake is put in
 /// the waking worker's own LIFO slot, which no other worker takes, so a task that blocks that
 /// worker also holds the canary and its lag is never seen; and every other wake would cost the
-/// canary one more. The 4 s look stays, off the runtime: 0.25 thread wakes a second, no worker.
+/// canary one more. The 4 s look stays, off the runtime and only while a worker is awake: with
+/// every worker parked it sleeps until the runtime's unpark hook ([`runtime_unparked`]) says one
+/// woke, so an idle daemon's watch wakes no thread at all.
 struct IdleWatch {
     state: Mutex<WatchState>,
     changed: std::sync::Condvar,
@@ -758,6 +950,7 @@ impl Drop for IdleWatchGuard {
     fn drop(&mut self) {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner).stopped = true;
         self.0.changed.notify_all();
+        wake_resting_watch();
     }
 }
 
@@ -825,9 +1018,66 @@ impl IdleWatch {
                     u64::try_from(CANARY_IDLE_PERIOD.as_millis()).unwrap_or(u64::MAX),
                     Ordering::Relaxed,
                 );
+                // Every worker asleep: none runs a task that could block it, so there is nothing
+                // to look at until one wakes. The look every `every` woke an idle daemon 0.25
+                // times a second (cmux20-bench 2026-12-02); it now waits for the runtime's next
+                // unpark, then looks `every` later as before.
+                drop(state);
+                Self::rest(metrics);
+                last_busy = busy();
+                state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             }
         }
     }
+
+    /// Sleeps while every worker of the runtime is parked, until one unparks (at most
+    /// [`WATCH_REST_BOUND`]). Without the hook (a runtime built elsewhere) it does not sleep.
+    fn rest(metrics: &tokio::runtime::RuntimeMetrics) {
+        if !WATCH_HOOKED.load(Ordering::Relaxed) {
+            return;
+        }
+        let turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // Set before the look: an unpark after it ends the sleep.
+        WATCH_RESTING.store(true, Ordering::SeqCst);
+        if workers_running(metrics) {
+            WATCH_RESTING.store(false, Ordering::SeqCst);
+            return;
+        }
+        let _turn = WATCH_REST
+            .1
+            .wait_timeout_while(turn, WATCH_REST_BOUND, |_| WATCH_RESTING.load(Ordering::SeqCst))
+            .unwrap_or_else(PoisonError::into_inner);
+        WATCH_RESTING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The canary's watch sleeps on a runtime whose workers all sleep ([`IdleWatch::rest`]); the first
+/// worker that unparks ends the sleep ([`runtime_unparked`]).
+static WATCH_RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set at the first unpark the hook sees: only a runtime that runs the hook may rest the watch.
+static WATCH_HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WATCH_REST: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
+/// The longest the watch rests before it looks again, in case a runtime's hook is not this one.
+const WATCH_REST_BOUND: Duration = Duration::from_secs(600);
+
+/// The runtime's unpark hook (`cli/entry.rs`, beside `runtime_stall::unparked`): a worker woke, so
+/// a resting canary watch looks again. One atomic load per unpark otherwise.
+pub(crate) fn runtime_unparked() {
+    if !WATCH_HOOKED.load(Ordering::Relaxed) {
+        WATCH_HOOKED.store(true, Ordering::Relaxed);
+    }
+    if WATCH_RESTING.load(Ordering::SeqCst) {
+        let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+        WATCH_RESTING.store(false, Ordering::SeqCst);
+        WATCH_REST.1.notify_all();
+    }
+}
+
+/// Ends a resting watch's sleep (its canary is gone).
+fn wake_resting_watch() {
+    let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+    WATCH_RESTING.store(false, Ordering::SeqCst);
+    WATCH_REST.1.notify_all();
 }
 
 /// Whether any worker of the runtime is unparked now: tokio counts each park and each unpark of a
@@ -841,6 +1091,7 @@ pub fn daemon_status() -> Value {
     let mut status = global().status();
     if let Some(fields) = status.as_object_mut() {
         fields.insert("queues".into(), crate::server::queue_gauge::status());
+        fields.insert("log".into(), crate::log_repeats::status());
     }
     status
 }
@@ -853,6 +1104,48 @@ pub fn memory() -> Value {
         "peakRssBytes": peak_rss_bytes(),
         "closedRows": closed_rows().status(),
     })
+}
+
+/// The cold archive's churn (`hub/cold_archive.rs` `Recent`): chats brought back from their
+/// archive, how many the hub remembers as brought back lately and its bound, the ones it let go
+/// to stay under it, and the archives the automatic passes held back for a chat brought back
+/// lately, since the daemon started.
+pub fn cold_rehydrates() -> &'static ColdRehydratesGauge {
+    static COLD: OnceLock<ColdRehydratesGauge> = OnceLock::new();
+    COLD.get_or_init(ColdRehydratesGauge::default)
+}
+
+#[derive(Default)]
+pub struct ColdRehydratesGauge {
+    rehydrates: AtomicU64,
+    recent: AtomicU64,
+    cap: AtomicU64,
+    evicted: AtomicU64,
+    held_back: AtomicU64,
+}
+
+impl ColdRehydratesGauge {
+    pub fn rehydrated(&self, recent: usize, cap: usize, evicted: u64) {
+        let n = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
+        self.rehydrates.fetch_add(1, Ordering::Relaxed);
+        self.recent.store(n(recent), Ordering::Relaxed);
+        self.cap.store(n(cap), Ordering::Relaxed);
+        self.evicted.fetch_add(evicted, Ordering::Relaxed);
+    }
+
+    pub fn held_back(&self, chats: u64) {
+        self.held_back.fetch_add(chats, Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "rehydrates": self.rehydrates.load(Ordering::Relaxed),
+            "recent": self.recent.load(Ordering::Relaxed),
+            "cap": self.cap.load(Ordering::Relaxed),
+            "evicted": self.evicted.load(Ordering::Relaxed),
+            "heldBack": self.held_back.load(Ordering::Relaxed),
+        })
+    }
 }
 
 /// The closed rows' cached bytes (`hub/closed_rows.rs`): the forms kept, their bytes, their
@@ -941,363 +1234,6 @@ fn peak_rss_bytes() -> Option<u64> {
     None
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_phase_reports_its_length_and_a_mark_only_its_first_time() {
-        let gauges: &'static Gauges = Box::leak(Box::new(Gauges::new()));
-        {
-            let _phase = gauges.phase("store load");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        gauges.mark("socket ready");
-        gauges.mark("socket ready");
-        let status = gauges.status();
-        let phases = status["startup"].as_array().unwrap();
-        assert_eq!(phases.len(), 2, "{status}");
-        assert_eq!(phases[0]["name"], "store load");
-        assert!(phases[0]["ms"].as_u64().unwrap() >= 5, "{status}");
-        assert_eq!(phases[1]["name"], "socket ready");
-        assert_eq!(phases[1]["ms"], 0);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        assert!(status["memory"]["rssBytes"].as_u64().unwrap() > 0, "{status}");
-        assert!(status["attach"].get("p95Ms").is_some(), "{status}");
-        assert!(status["fanout"].get("p95Ms").is_some(), "{status}");
-    }
-
-    #[test]
-    fn a_held_count_goes_back_down_when_dropped_and_never_below_zero() {
-        static COUNT: AtomicU64 = AtomicU64::new(0);
-        let a = Held::on(&COUNT);
-        let b = Held::on(&COUNT);
-        assert_eq!(COUNT.load(Ordering::Relaxed), 2);
-        drop(a);
-        assert_eq!(COUNT.load(Ordering::Relaxed), 1);
-        COUNT.store(0, Ordering::Relaxed);
-        drop(b);
-        assert_eq!(COUNT.load(Ordering::Relaxed), 0);
-        assert!(global().status()["links"].get("linkRedials").is_some());
-    }
-
-    #[test]
-    fn a_lag_counts_its_events_as_dropped_and_one_resync() {
-        let before = fanout_status();
-        fanout_lagged(7);
-        let after = fanout_status();
-        let grew = |field: &str| after[field].as_u64().unwrap() - before[field].as_u64().unwrap();
-        // Other tests in this process may lag too: at least this one's.
-        assert!(grew("dropped") >= 7, "{before} {after}");
-        assert!(grew("resyncs") >= 1, "{before} {after}");
-    }
-
-    #[test]
-    fn an_empty_ring_reports_no_quantiles() {
-        let status = Latencies::default().status();
-        let none = json!({"count": 0, "window": 0, "p50Ms": null, "p95Ms": null, "maxMs": null});
-        assert_eq!(status, none);
-    }
-
-    #[test]
-    fn the_ring_reports_nearest_rank_quantiles_of_its_window() {
-        let ring = Latencies::default();
-        // 1..=100 ms, shuffled by a stride coprime to 100.
-        for i in 0..100u64 {
-            ring.record(Duration::from_millis((i * 37) % 100 + 1));
-        }
-        let status = ring.status();
-        assert_eq!(status["count"], 100);
-        assert_eq!(status["window"], 100);
-        assert_eq!(status["p50Ms"], 50.0);
-        assert_eq!(status["p95Ms"], 95.0);
-        assert_eq!(status["maxMs"], 100.0);
-    }
-
-    #[test]
-    fn the_ring_keeps_only_its_last_samples() {
-        let ring = Latencies::default();
-        // A slow start the ring has since overwritten, then a whole ring of 2 ms.
-        for _ in 0..10 {
-            ring.record(Duration::from_secs(9));
-        }
-        for _ in 0..LATENCY_RING {
-            ring.record(Duration::from_millis(2));
-        }
-        let status = ring.status();
-        assert_eq!(status["count"], (LATENCY_RING + 10) as u64);
-        assert_eq!(status["window"], LATENCY_RING);
-        assert_eq!(status["p95Ms"], 2.0);
-        assert_eq!(status["maxMs"], 2.0);
-    }
-
-    #[test]
-    fn a_sample_is_whole_microseconds_and_saturates() {
-        let ring = Latencies::default();
-        ring.record(Duration::from_micros(1500));
-        assert_eq!(ring.status()["p50Ms"], 1.5);
-        ring.record(Duration::from_secs(u64::MAX / 4));
-        assert_eq!(ring.status()["maxMs"], f64::from(u32::MAX) / 1000.0);
-    }
-
-    #[test]
-    fn a_fanout_records_once_when_its_last_connection_takes_it() {
-        let ring = Latencies::default();
-        let clock = FanoutClock::default();
-        clock.arm(3);
-        clock.taken_into(&ring);
-        clock.taken_into(&ring);
-        assert_eq!(ring.status()["count"], 0);
-        clock.taken_into(&ring);
-        assert_eq!(ring.status()["count"], 1);
-        // A task that subscribed after the send takes it too: no second sample, no wrap.
-        clock.taken_into(&ring);
-        assert_eq!(ring.status()["count"], 1);
-        // An event built but never sent records nothing.
-        FanoutClock::default().taken_into(&ring);
-        assert_eq!(ring.status()["count"], 1);
-    }
-
-    #[test]
-    fn an_empty_worker_lag_reports_no_quantiles() {
-        let status = WorkerLag::default().summary_at(0);
-        assert_eq!(status["samples"], 0, "{status}");
-        assert_eq!(status["p50Ms"], Value::Null, "{status}");
-        assert_eq!(status["p99Ms"], Value::Null, "{status}");
-        assert_eq!(status["maxMs"], Value::Null, "{status}");
-        assert_eq!(status["periodMs"], 10);
-        assert_eq!(status["windowS"], 60);
-    }
-
-    #[test]
-    fn worker_lag_reports_nearest_rank_quantiles_of_its_last_minute() {
-        let ring = WorkerLag::default();
-        // A 900 ms stall 61 s before the read: out of the window.
-        ring.record_at(39, Duration::from_millis(900));
-        // 1..=200 ms over the last minute, shuffled by a stride coprime to 200.
-        for i in 0..200u64 {
-            ring.record_at(41 + i % 60, Duration::from_millis((i * 37) % 200 + 1));
-        }
-        let status = ring.summary_at(100);
-        assert_eq!(status["samples"], 200, "{status}");
-        assert_eq!(status["p50Ms"], 100.0, "{status}");
-        assert_eq!(status["p99Ms"], 198.0, "{status}");
-        assert_eq!(status["maxMs"], 200.0, "{status}");
-        // A minute later every one of them has aged out.
-        assert_eq!(ring.summary_at(160)["samples"], 0);
-        // The edge: a sample taken at second 41 is in a read at 100, not at 101.
-        assert_eq!(ring.summary_at(101)["samples"], 200 - 4, "{}", ring.summary_at(101));
-    }
-
-    #[test]
-    fn worker_lag_memory_is_fixed_and_keeps_only_its_last_samples() {
-        let ring = WorkerLag::default();
-        for _ in 0..10 {
-            ring.record_at(5, Duration::from_secs(9));
-        }
-        for _ in 0..WORKER_LAG_RING {
-            ring.record_at(5, Duration::from_micros(1500));
-        }
-        let status = ring.summary_at(5);
-        assert_eq!(status["samples"], WORKER_LAG_RING, "{status}");
-        assert_eq!(status["maxMs"], 1.5, "{status}");
-        ring.record_at(5, Duration::from_secs(u64::MAX / 4));
-        assert_eq!(ring.summary_at(5)["maxMs"], f64::from(u32::MAX) / 1000.0);
-    }
-
-    /// The canary on a one-worker runtime for `run`, with a task that blocks that worker for
-    /// `block` (a `std` sleep, as a `std` lock or a blocking read would) after 50 ms.
-    fn canary_max_ms(block: Option<Duration>, run: Duration) -> f64 {
-        let ring: &'static WorkerLag = Box::leak(Box::default());
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_time()
-            .build()
-            .unwrap();
-        runtime.spawn(worker_lag_canary(ring));
-        runtime.block_on(async {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            if let Some(block) = block {
-                runtime_spawn_blocker(block);
-            }
-            tokio::time::sleep(run).await;
-        });
-        runtime.shutdown_background();
-        let status = ring.status();
-        assert!(status["samples"].as_u64().unwrap() > 5, "{status}");
-        status["maxMs"].as_f64().unwrap()
-    }
-
-    fn runtime_spawn_blocker(block: Duration) {
-        tokio::spawn(async move { std::thread::sleep(block) });
-    }
-
-    /// A busy Mac wakes every timer late (35-68 ms on a 10-160 ms sleep during a build on
-    /// cmux-lawrence, 2026-11-24): read as a block, that kept the canary at 100 wakes a second in
-    /// every daemon exactly when CPU was scarce. On an overloaded host a late wake with idle
-    /// workers is the host's, not this daemon's: it keeps the canary backed off. Busy workers
-    /// (a real block shows there) still snap it back, overloaded or not.
-    #[test]
-    fn a_late_wake_on_an_overloaded_host_keeps_the_canary_backed_off() {
-        let ms = Duration::from_millis;
-        let quiet = Duration::from_secs(60);
-        // Past the idle sleep's allowance (10 ms plus 2% of 4 s).
-        let late = |overloaded| canary_late(ms(150), overloaded);
-        assert_eq!(
-            canary_next(CANARY_IDLE_PERIOD, late(true), Duration::ZERO, quiet).0,
-            CANARY_IDLE_PERIOD
-        );
-        assert_eq!(
-            canary_next(CANARY_IDLE_PERIOD, late(false), Duration::ZERO, quiet),
-            (CANARY_PERIOD, Duration::ZERO),
-            "on a free host a late wake is still a block"
-        );
-        assert_eq!(
-            canary_next(CANARY_IDLE_PERIOD, late(true), ms(200), quiet),
-            (CANARY_PERIOD, Duration::ZERO),
-            "busy workers are a block on any host"
-        );
-        // Two quiet minutes on an overloaded host cost what they cost on a free one.
-        let (mut period, mut quiet, mut wakes) = (CANARY_PERIOD, Duration::ZERO, 0);
-        while quiet < Duration::from_secs(120) && wakes < 20_000 {
-            (period, quiet) = canary_next(period, canary_late(ms(68), true), Duration::ZERO, quiet);
-            wakes += 1;
-        }
-        assert!(wakes < 150, "{wakes} wakes in two quiet minutes on an overloaded host");
-    }
-
-    #[test]
-    fn host_overload_reads_the_load_average_against_the_cores() {
-        assert!(!overloaded(Some(3.9), 4));
-        assert!(overloaded(Some(4.0), 4));
-        assert!(!overloaded(None, 4), "an unreadable load is no overload");
-    }
-
-    /// macOS wakes a tokio sleep late with no work at all: on a 12-worker runtime, a 10 ms sleep came
-    /// back 3.7 ms late (p50) and sleeps of 10-160 ms up to 6.7 ms late (cmux-lawrence, 2026-11-24). Read
-    /// as a block, every 10 ms wake reset the quiet span, so the canary never backed off and each
-    /// acpmux daemon woke about 150 times a second at idle (cmux20-bench, step 7289b85b).
-    #[test]
-    fn the_canary_backs_off_through_macos_timer_slack() {
-        let ms = Duration::from_millis;
-        let (mut period, mut quiet, mut wakes) = (CANARY_PERIOD, Duration::ZERO, 0);
-        while quiet < Duration::from_secs(120) && wakes < 20_000 {
-            let late = if period <= ms(160) { ms(7) } else { ms(4) };
-            (period, quiet) = canary_next(period, late, Duration::ZERO, quiet);
-            wakes += 1;
-        }
-        assert_eq!(period, CANARY_IDLE_PERIOD, "never backed off: {wakes} wakes");
-        assert!(wakes < 150, "{wakes} wakes in two quiet minutes");
-        // A block well past the slack still snaps it back.
-        assert_eq!(
-            canary_next(CANARY_IDLE_PERIOD, ms(200), Duration::ZERO, quiet),
-            (CANARY_PERIOD, Duration::ZERO)
-        );
-        assert_eq!(
-            canary_next(CANARY_PERIOD, ms(15), Duration::ZERO, quiet),
-            (CANARY_PERIOD, Duration::ZERO)
-        );
-    }
-
-    #[test]
-    fn the_canary_backs_off_only_after_a_quiet_second_and_snaps_back_on_work() {
-        let ms = Duration::from_millis;
-        let mut period = CANARY_PERIOD;
-        let mut quiet = Duration::ZERO;
-        let mut wakes = 0;
-        // Quiet: 10 ms wakes for the first second, then doubling to the idle period.
-        while quiet < Duration::from_secs(120) {
-            (period, quiet) = canary_next(period, Duration::ZERO, Duration::from_micros(20), quiet);
-            wakes += 1;
-            if quiet < CANARY_QUIET_BEFORE_BACKOFF {
-                assert_eq!(period, CANARY_PERIOD, "backed off after {quiet:?} of quiet");
-            }
-        }
-        assert_eq!(period, CANARY_IDLE_PERIOD);
-        // Two minutes of quiet cost about 100 + 9 + 29 wakes, not 12,000.
-        assert!(wakes < 150, "{wakes} wakes in two quiet minutes");
-        // A coalesced idle timer (40 ms late on a 4 s sleep) is not a block.
-        let (next, _) = canary_next(CANARY_IDLE_PERIOD, ms(40), Duration::ZERO, quiet);
-        assert_eq!(next, CANARY_IDLE_PERIOD);
-        // A late wake or busy workers put it back at 10 ms with no quiet left.
-        assert_eq!(
-            canary_next(CANARY_IDLE_PERIOD, ms(200), Duration::ZERO, quiet),
-            (CANARY_PERIOD, Duration::ZERO)
-        );
-        assert_eq!(
-            canary_next(CANARY_IDLE_PERIOD, Duration::ZERO, ms(50), quiet),
-            (CANARY_PERIOD, Duration::ZERO)
-        );
-        // Steady work keeps it at 10 ms.
-        assert_eq!(
-            canary_next(CANARY_PERIOD, Duration::ZERO, ms(1), Duration::ZERO).0,
-            CANARY_PERIOD
-        );
-    }
-
-    /// A backed-off canary on a runtime of `workers` that starts quiet, its watch looking every
-    /// 50 ms: each worker's park/unpark count before and after `run` (with a task blocking one
-    /// worker for `block` 100 ms in), and the ring's status.
-    fn idle_canary(
-        workers: usize,
-        block: Option<Duration>,
-        run: Duration,
-    ) -> (Vec<u64>, Vec<u64>, Value) {
-        let ring: &'static WorkerLag = Box::leak(Box::default());
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(workers)
-            .enable_time()
-            .build()
-            .unwrap();
-        let quiet = (CANARY_IDLE_PERIOD, Duration::from_secs(60));
-        runtime.spawn(canary_from(ring, quiet, Duration::from_millis(50)));
-        std::thread::sleep(Duration::from_millis(200));
-        let metrics = runtime.metrics();
-        let counts =
-            || (0..workers).map(|w| metrics.worker_park_unpark_count(w)).collect::<Vec<_>>();
-        let before = counts();
-        if let Some(block) = block {
-            std::thread::sleep(Duration::from_millis(100));
-            runtime.spawn(async move { std::thread::sleep(block) });
-        }
-        std::thread::sleep(run);
-        let after = counts();
-        runtime.shutdown_background();
-        (before, after, ring.status())
-    }
-
-    /// An idle daemon's canary woke a runtime worker every 4 s, so the idle test saw the runtime's
-    /// pool run in every 10 s window (`tests/daemon_idle.rs`). Backed off, it wakes no worker: its
-    /// watch thread reads the metrics and still records a sample per look.
-    #[test]
-    fn a_backed_off_canary_wakes_no_runtime_worker() {
-        let (before, after, status) = idle_canary(2, None, Duration::from_millis(1000));
-        assert_eq!(before, after, "a worker woke on a quiet runtime: {status}");
-        assert!(status["samples"].as_u64().unwrap() >= 5, "the watch recorded no look: {status}");
-        assert_eq!(status["maxMs"], 0.0, "{status}");
-        assert_eq!(status["periodMs"], CANARY_IDLE_PERIOD.as_millis() as u64, "{status}");
-    }
-
-    /// A worker blocked while the canary is backed off: the watch sees it awake and wakes the
-    /// canary, whose lag is how long the runtime took to poll it (the rest of the block).
-    #[test]
-    fn a_worker_blocked_at_idle_shows_in_the_worker_lag_max() {
-        let (_, _, status) =
-            idle_canary(1, Some(Duration::from_millis(300)), Duration::from_millis(600));
-        let max = status["maxMs"].as_f64().unwrap();
-        assert!(max >= 150.0, "the canary saw at most {max} ms behind a 300 ms block: {status}");
-    }
-
-    #[test]
-    fn a_blocked_worker_shows_in_the_worker_lag_max() {
-        let max = canary_max_ms(Some(Duration::from_millis(200)), Duration::from_millis(400));
-        assert!(max >= 150.0, "the canary woke at most {max} ms late behind a 200 ms block");
-    }
-
-    #[test]
-    fn an_idle_worker_keeps_the_worker_lag_small() {
-        let max = canary_max_ms(None, Duration::from_millis(400));
-        // Timer granularity is 1 ms; the bound leaves a loaded CI host room.
-        assert!(max < 100.0, "the canary woke {max} ms late on an idle runtime");
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "gauges_tests.rs"]
+mod tests;

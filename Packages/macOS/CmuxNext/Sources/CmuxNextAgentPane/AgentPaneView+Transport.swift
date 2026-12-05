@@ -150,7 +150,10 @@ extension AgentPaneView {
                 // whose main thread is stuck never completes it, and the pacer holds its one push in
                 // flight (AgentPaneFramePacer `inFlight`): no second push, tighter than the unacked
                 // bounds the page host needs (``AgentPaneTransport/Limits/maximumUnackedBytes``).
-                self.webView.evaluateJavaScript(event.script) { _, _ in done() }
+                // One fixed body with the push as its argument: a new script text a push grew the web
+                // process for good (RFD 0062). The completion, like evaluateJavaScript's, comes once it ran.
+                self.webView.callAsyncJavaScript(AgentPaneTransportEvent.receiveBody, arguments: ["event": event.object],
+                                                 in: nil, in: .page) { _ in done() }
             }
         }
     }
@@ -196,9 +199,9 @@ extension AgentPaneView {
         case .keyDown:
             // A repeat (held or posted) ends the Set Up press: Send on a repeat never opens setup.
             if event.isARepeat { return model.transport.gestures.repeatedKey() }
-            guard (window.firstResponder as? NSView)?.isDescendant(of: webView) == true, showsForInput else { return }
+            guard let wk = webKitViewIfLoaded, (window.firstResponder as? NSView)?.isDescendant(of: wk) == true, showsForInput else { return }
         default:
-            guard webView.bounds.contains(webView.convert(event.locationInWindow, from: nil)), showsForInput,
+            guard let wk = webKitViewIfLoaded, wk.bounds.contains(wk.convert(event.locationInWindow, from: nil)), showsForInput,
                   ownsClick(at: event.locationInWindow, in: window) else { return }
         }
         if !model.hostTouch.marked { model.hostTouch.mark(by: event) } // `showsForInput` above: a parked page has the pane's frame too, and gets no input

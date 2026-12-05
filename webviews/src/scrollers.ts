@@ -1,79 +1,60 @@
-// SCROLLBARS-THIN (was SCROLLBARS-FOLLOW-MACOS): every scrollbar in cmux is thin and shows only
-// while its element scrolls, whatever the macOS "Show scroll bars" setting (Leo 2026-10-12: "never a
+// SCROLLBARS-THIN: every scrollbar is thin and shows only while its element scrolls, whatever the macOS "Show scroll bars" setting (Leo 2026-10-12: "never a
 // permanent gray track").
 //
-// Native page scrolling (`overflow: auto`) draws WebKit's overlay scrollers for "Automatically" and
-// "When scrolling", which already look that way. For "Always" WebKit draws a legacy bar with a gray
-// track; the host tells the page (the shared web theme, WebTheme.swift, sets
-// `data-scrollers="overlay" | "legacy"` on <html>) and `SCROLLER_ROOT_CSS` below draws a thin themed
-// thumb instead, on no track, shown while the element scrolls (`data-cmux-scrolling`, set by
-// `installScrollingMarks` or `markScrolling`) or while it is dragged. That rule is the only
-// scrollbar styling: pages never style the scrollbar themselves (`scrollbar-width`,
-// `scrollbar-color`, `::-webkit-scrollbar`) and never use `overflow: scroll`;
-// scripts/cmux-next/check-scrollbars.sh enforces that.
+// "Automatically"/"When scrolling" already give WebKit overlay scrollers. For "Always" WebKit draws a legacy bar with a gray track; the host sets `data-scrollers="overlay" | "legacy"` on <html> (WebTheme.swift) and `SCROLLER_ROOT_CSS` draws a thin themed thumb on no track, shown while the element scrolls (`data-cmux-scrolling`, set by `installScrollingMarks` or `markScrolling`) or is dragged. Pages never style scrollbars themselves (`scrollbar-width`, `scrollbar-color`, `::-webkit-scrollbar`) or use `overflow: scroll`; scripts/cmux-next/check-scrollbars.sh enforces that.
 //
-// The agent chat's transcript and composer draw a shown scroller (`SHOWN_SCROLLER_ATTRIBUTE`): its
-// lane always reserved, its thumb faded in while it scrolls and out at rest under the scrollbar fade
-// (`SCROLLER_FADE_ATTRIBUTE`, on in the agent pane since Lawrence 2026-10-23, msg 11494: "auto-fades
-// away"). The composer's also carries `MINIMAL_SCROLLER_ATTRIBUTE`: its track inset clear of the
-// box's corner and controls, and no thumb while its box settles (Leo 2026-11-22: "the thumb only
+// The agent chat's transcript and composer draw a shown scroller (`SHOWN_SCROLLER_ATTRIBUTE`): lane always reserved, thumb fading in while it scrolls and out at rest under `SCROLLER_FADE_ATTRIBUTE` (Lawrence 2026-10-23, msg 11494: "auto-fades away"). The composer's also carries `MINIMAL_SCROLLER_ATTRIBUTE`: track inset clear of the box's corner and controls, no thumb while its box settles (Leo 2026-11-22: "the thumb only
 // appears when it's relevant INSTEAD OF ALWAYS SHOWING UP").
 //
 // Hover never shows a thumb (Leo 2026-11-22: "when hovering your mouse to the sidebar, do you want
 // to see the thumb? claude code, you dont see it... unless you scroll first. hovering only doesnt
-// show."). A thumb shows only while its element scrolls plus `SCROLLING_HIDE_MS`, or while it is
-// dragged, or where it is drawn at rest by design (a shown or sideways scroller without the fade). A thumb that is shown may stay and widen while the pointer is over its
-// scrollbar lane (`NEAR_ATTRIBUTE`, `installScrollerProximity`), so it is easy to grab; a hidden one
-// stays hidden there. The lane is exactly where the engine takes a press on the scrollbar, so the
-// thumb widens where a press grabs it and nowhere else (Lawrence 2026-11-20, msg 42498: "it is
+// show."). A thumb shows only while scrolling plus `SCROLLING_HIDE_MS`, while dragged, or where drawn at rest by design. A shown thumb stays and widens while the pointer is over its scrollbar lane (`NEAR_ATTRIBUTE`, `installScrollerProximity`); a hidden one stays hidden. The lane is exactly where the engine takes a press, so the thumb widens only where a press grabs it (Lawrence 2026-11-20, msg 42498: "it is
 // possible for me to hover close, and for the width to change, but after i mousedown and drag, it
 // fails to scroll").
 //
-// A resize handle (`RESIZE_HANDLE_ATTRIBUTE`) always beats a scrollbar lane it overlaps: the pointer
-// over one never marks a scroller near, and the handle stacks above the lane, so a press anywhere
-// across its band resizes and never grabs a thumb.
+// A resize handle (`RESIZE_HANDLE_ATTRIBUTE`) always beats an overlapping scrollbar lane: the pointer over it never marks a scroller near, and the handle stacks above the lane.
 //
-// Libraries that draw their own scrollers (Monaco; the @pierre/diffs code rows and the
-// @pierre/trees list show theirs on hover) follow the same rule: hidden at rest and while the
-// pointer only hovers, shown while the element scrolls.
+// Libraries with their own scrollers (Monaco, @pierre/diffs, @pierre/trees) follow the same rule: hidden at rest and on hover, shown while scrolling.
 
 export type ScrollerStyle = "overlay" | "legacy";
 
-/** The attribute a scrolling element carries until `SCROLLING_HIDE_MS` after its last scroll. */
+/** On a scrolling element until `SCROLLING_HIDE_MS` after its last scroll. */
 export const SCROLLING_ATTRIBUTE = "data-cmux-scrolling";
-/** On a scrolling element whose scrollbar is hidden, so it needs no reveal or fade timer. */
+/** On a scrolling element with a hidden scrollbar: no reveal or fade timer. */
 export const HIDDEN_SCROLLER_ATTRIBUTE = "data-cmux-hidden-scroller";
 /** How long a scroller stays after the last scroll step (AppKit's overlay fade starts about here). */
 export const SCROLLING_HIDE_MS = 800;
 
 /**
- * On a scroller whose thin thumb stays drawn the whole time its content overflows, whatever the
- * macOS setting: the agent chat's transcript (Leo 2026-10-21: "SCROLLBAR IT SHOULD SHOW").
- * The rules come after the legacy ones in `SCROLLER_ROOT_CSS`, and their `:root` prefix outranks
- * them. The thumb never shows, hides and shows again as rows arrive or the view follows them. Its
- * lane is always there (`overflow-y: scroll`, on no track; no thumb is drawn while the content
- * fits), so the content never reflows as it starts to overflow. Its ink is
- * `--cmux-shown-scroller-ink`: under `SCROLLER_FADE_ATTRIBUTE` it is none at rest and full while
- * the element scrolls, and `followShownScrollerFade` fades it between the two.
+ * On a scroller whose thin thumb stays drawn whenever content overflows, whatever the macOS
+ * setting: the agent chat's transcript (Leo 2026-10-21: "SCROLLBAR IT SHOULD SHOW").
+ * Its rules follow the legacy ones in `SCROLLER_ROOT_CSS`; the `:root` prefix outranks them. The lane is always reserved (`overflow-y: scroll`, no track, no thumb when content fits), so nothing reflows. Ink is `--cmux-shown-scroller-ink`: under `SCROLLER_FADE_ATTRIBUTE` none at rest, full while scrolling, stepped by `followShownScrollerFade`.
  */
 export const SHOWN_SCROLLER_ATTRIBUTE = "data-cmux-shown-scroller";
-/** On `<html>` when shown scrollers fade out at rest instead (the agent pane sets it whenever its
-    host pushes a theme, acpmux paneTheme.ts `applyPaneTheme`). */
+/** On `<html>` when shown scrollers fade out at rest (set by the agent pane on each host theme push, acpmux paneTheme.ts `applyPaneTheme`). */
 export const SCROLLER_FADE_ATTRIBUTE = "data-cmux-scroller-fade";
-/** A shown scroller's full ink, in percent of the text color (`--cmux-scroller-thumb`'s). */
+/** A shown scroller's full ink, percent of the text color (`--cmux-scroller-thumb`'s). */
 const SHOWN_INK = 38;
-/** A shown scroller's ink while the pointer is near its bar (`--cmux-scroller-thumb-near`'s). */
+/** A shown scroller's ink with the pointer near its bar (`--cmux-scroller-thumb-near`'s). */
 const SHOWN_NEAR_INK = 55;
-/// A fade out runs a third longer than its duration property (the host's, after ui.animationSpeed,
-/// Reduce Motion and animations off, so 0 stays 0): the pane's 180 ms move is 240 ms, the motion
-/// scale's longest step, so the thumb is seen to fade (Leo 2026-10-29).
+/// A fade out runs a third longer than its duration property (already after ui.animationSpeed,
+/// Reduce Motion; 0 stays 0): the pane's 180 ms becomes 240 ms, so the fade is seen (Leo 2026-10-29).
 const FADE_OUT_STRETCH = 4 / 3;
+/// Under Reduce Motion the host zeroes only its move step and keeps its crossfades (theme.ts
+/// applyAgentTheme): a fade out then runs this many fade-in steps (120 ms in: 240 ms out), so the
+/// thumb still fades instead of vanishing. With animations off the fade in is 0 too, and so is this.
+const REDUCED_FADE_OUT_STEPS = 2;
+
+/** The fade out's duration in ms (`--cmux-scroller-fade-out`, stretched), or under Reduce Motion
+    the crossfade's (`REDUCED_FADE_OUT_STEPS` of `--cmux-scroller-fade-in`). */
+function fadeOutMs(element: Element): number {
+  const out = durationMs(element, "--cmux-scroller-fade-out");
+  if (out > 0) return out * FADE_OUT_STRETCH;
+  return durationMs(element, "--cmux-scroller-fade-in") * REDUCED_FADE_OUT_STEPS;
+}
 
 /**
- * The custom properties a scroller's thumb is drawn from: its ink (`property`, percent) in full and
- * near the pointer, and how far it has gone to its near look (`nearProperty`, 0 to 1: its border
- * goes from 2 px to `--cmux-scroller-near-border`, and a sideways thumb's colour toward
- * `--cmux-scroller-thumb-near`).
+ * The custom properties a thumb is drawn from: ink (`property`, percent) in full and near, and progress to the near look (`nearProperty`, 0 to 1: border 2 px to `--cmux-scroller-near-border`, sideways colour toward `--cmux-scroller-thumb-near`).
  */
 export type ScrollerInk = { property: string; full: number; near: number; nearProperty: string };
 
@@ -86,11 +67,9 @@ export const SHOWN_INK_PROPERTIES: ScrollerInk = {
 };
 
 /**
- * A sideways scroller's thumb ink (a wide table's, a Shell block's): percent of the thumb's color.
- * `followShownScrollerFade(box, SIDEWAYS_INK)` steps it so the thumb fades in and out under the
- * scrollbar fade instead of showing and hiding in one frame (user 2026-11-08: "this table thing
- * needs better animation on appear/disappear"). Near the pointer its colour goes toward the near
- * colour (`--cmux-sideways-near`).
+ * A sideways scroller's thumb ink (wide table, Shell block), percent of thumb colour.
+ * `followShownScrollerFade(box, SIDEWAYS_INK)` fades it instead of switching in one frame (user 2026-11-08: "this table thing
+ * needs better animation on appear/disappear"). Near the pointer its colour moves toward `--cmux-sideways-near`.
  */
 export const SIDEWAYS_INK: ScrollerInk = {
   property: "--cmux-sideways-ink",
@@ -100,14 +79,11 @@ export const SIDEWAYS_INK: ScrollerInk = {
 };
 
 /**
- * How a thumb takes the pointer coming near its bar (`NEAR_ATTRIBUTE`). `fade`: it fades to the near
- * ink and widens over the fade's duration, and back as the pointer leaves. `thin`: the same fade,
- * staying as thin as it scrolls. `instant`: the near look in one frame, as before (the stylesheet's
- * near rule).
+ * How a thumb takes the pointer near its bar (`NEAR_ATTRIBUTE`). `fade`: fades to near ink and widens over the fade duration, and back. `thin`: same fade, staying as thin as when scrolling. `instant`: near look in one frame (the stylesheet's near rule).
  */
 export type ScrollerNearMotion = "fade" | "thin" | "instant";
 
-/** A duration custom property's value in ms (`120ms`, `0.18s`); 0 when it is unset or not one. */
+/** A duration custom property's value in ms (`120ms`, `0.18s`); 0 if unset or invalid. */
 function durationMs(element: Element, property: string): number {
   const value = element.ownerDocument.defaultView?.getComputedStyle(element).getPropertyValue(property).trim() ?? "";
   const match = /^(\d*\.?\d+)(ms|s)$/.exec(value);
@@ -116,15 +92,7 @@ function durationMs(element: Element, property: string): number {
 }
 
 /**
- * Under `SCROLLER_FADE_ATTRIBUTE`, fades `element`'s shown thumb in when it starts scrolling and out
- * once it stops (`SCROLLING_ATTRIBUTE`); with or without it, to its near look while the pointer is
- * near its bar and back (`NEAR_ATTRIBUTE`); over `--cmux-scroller-fade-in` and
- * `--cmux-scroller-fade-out` (0 or unset: at once). The ink and the near share step once per frame
- * from script: WebKit restyles a scrollbar's parts only when its element's style is resolved again,
- * never on a CSS transition's steps, so a transition there showed the thumb and hid it with nothing
- * between. Between fades the stylesheet's values apply. Before, the near look was the stylesheet's
- * alone: the thumb came in wide at 55% the frame the pointer reached the bar, from nothing at rest,
- * and went the frame it left (Leo 2026-11-20: "the thumb needs to look better when i do stuff").
+ * Fades `element`'s shown thumb in on scroll and out after (`SCROLLING_ATTRIBUTE`, under `SCROLLER_FADE_ATTRIBUTE`), and to its near look while the pointer is near and back (`NEAR_ATTRIBUTE`), over `--cmux-scroller-fade-in`/`--cmux-scroller-fade-out` (0 or unset: at once). Ink and near step once per frame from script: WebKit restyles scrollbar parts only when the element's style is re-resolved, never on CSS transition steps. Between fades the stylesheet applies (Leo 2026-11-20: "the thumb needs to look better when i do stuff").
  * Returns the stop function.
  */
 export function followShownScrollerFade(
@@ -134,8 +102,7 @@ export function followShownScrollerFade(
 ): () => void {
   const { property: INK_PROPERTY, nearProperty: NEAR_PROPERTY, full } = ink;
   const view = element.ownerDocument.defaultView;
-  // A view that draws no frames (a test page made without them, or one that stubs only
-  // requestAnimationFrame: the stop function cancels a frame) runs no fade.
+  // A view with no frames (stubs only requestAnimationFrame, say) runs no fade.
   if (
     !view?.MutationObserver ||
     typeof view.requestAnimationFrame !== "function" ||
@@ -143,12 +110,11 @@ export function followShownScrollerFade(
   )
     return () => {};
   const root = element.ownerDocument.documentElement;
-  // The thin look keeps the scrolling border near the pointer too: on the shown thumb's own
-  // property, since the shared one is inherited by every scroller inside (sideways blocks, cards).
+  // The thin look keeps the scrolling border near the pointer, on the shown thumb's own
+  // property: the shared one is inherited by every inner scroller.
   if (nearMotion === "thin") element.style.setProperty("--cmux-shown-scroller-near-border", "2px");
   type Look = { ink: number; near: number };
-  /// The look the stylesheet gives `element` now: none at rest under the fade, else full, and the
-  /// near look while the pointer is near.
+  /// The stylesheet's current look for `element`: none at rest under the fade, else full, near look while near.
   const resting = (): Look => {
     if (element.hasAttribute(NEAR_ATTRIBUTE)) return { ink: ink.near, near: 1 };
     return {
@@ -168,31 +134,24 @@ export function followShownScrollerFade(
   };
   const fade = () => {
     const to = resting();
-    // Every scroll step marks the element again: a fade already headed there runs on.
+    // Each scroll step re-marks the element; a fade already headed there runs on.
     if (to.ink === target.ink && to.near === target.near) return;
-    // `instant` takes the near look and leaves it at once, as before; inline ink from a scroll
-    // fade would beat the stylesheet's near look.
+    // `instant` switches at once; inline ink from a scroll fade would beat the stylesheet's near look.
     if (nearMotion === "instant" && (to.near === 1 || target.near === 1)) return settle();
     target = to;
     const from = drawn;
-    // In when the ink rises (at the same ink, when the thumb widens), else out.
+    // In when ink rises (or the thumb widens), else out.
     const rising = to.ink !== from.ink ? to.ink > from.ink : to.near > from.near;
-    const ms = rising
-      ? durationMs(element, "--cmux-scroller-fade-in")
-      : durationMs(element, "--cmux-scroller-fade-out") * FADE_OUT_STRETCH;
+    const ms = rising ? durationMs(element, "--cmux-scroller-fade-in") : fadeOutMs(element);
     view.cancelAnimationFrame(frame);
     if (ms <= 0) return settle();
-    // The fade's clock is the frames' own: a frame's time can run on a clock other than
-    // performance.now (a page whose animations are slowed or paused through the inspector), and a
-    // start read from performance.now then left the fade at its first step for good.
+    // Use the frames' own clock: frame time can differ from performance.now (inspector-slowed animations), which left the fade stuck at its first step.
     let start: number | undefined;
     const step = (now: number) => {
       start ??= now;
       const t = Math.min(1, Math.max(0, (now - start) / ms));
       if (t >= 1) return settle();
-      // A fade in eases out, as the pane's other fades (--agent-ease-out). A fade out eases in and
-      // out: eased out, three quarters of the ink went in the first half and the thumb read as
-      // vanishing at once (Leo 2026-10-29: "the scroll thumb should fade instead of disappearing
+      // Fade in eases out like the pane's other fades (--agent-ease-out). Fade out eases in-out: eased out, most ink went in the first half and the thumb seemed to vanish (Leo 2026-10-29: "the scroll thumb should fade instead of disappearing
       // instantly").
       const eased = rising ? 1 - (1 - t) * (1 - t) : t * t * (3 - 2 * t);
       drawn = { ink: from.ink + (to.ink - from.ink) * eased, near: from.near + (to.near - from.near) * eased };
@@ -214,7 +173,7 @@ export function followShownScrollerFade(
   };
 }
 
-/** The host's answer; a page without a host (tests, the dev server) gets overlay. */
+/** The host's answer; a page without a host (tests, dev server) gets overlay. */
 export function scrollerStyle(root: Element | null = globalThis.document?.documentElement ?? null): ScrollerStyle {
   return root?.getAttribute("data-scrollers") === "legacy" ? "legacy" : "overlay";
 }
@@ -246,7 +205,7 @@ const defaultTimers: ScrollTimers = {
 
 const pending = new WeakMap<Element, unknown>();
 
-/** Marks `element` as scrolling now; the mark clears `SCROLLING_HIDE_MS` after the last call. */
+/** Marks `element` scrolling now; clears `SCROLLING_HIDE_MS` after the last call. */
 export function markScrolling(element: Element, timers: ScrollTimers = defaultTimers): void {
   const previous = pending.get(element);
   if (previous !== undefined) timers.clear(previous);
@@ -255,8 +214,7 @@ export function markScrolling(element: Element, timers: ScrollTimers = defaultTi
     element.removeAttribute(SCROLLING_ATTRIBUTE);
     return;
   }
-  // Set once per scroll, not on every step: each set is a DOM change that restyles the scroller and
-  // wakes every observer of the mark (Session Info's body took one per frame while it scrolled).
+  // Set once per scroll: each set restyles the scroller and wakes every observer (Session Info's body took one per frame).
   if (!element.hasAttribute(SCROLLING_ATTRIBUTE)) element.setAttribute(SCROLLING_ATTRIBUTE, "");
   pending.set(
     element,
@@ -279,8 +237,7 @@ function scrolls(element: Element, dx: number, dy: number): boolean {
 }
 
 /**
- * The element a wheel event scrolls: the first element on its composed path (shadow roots
- * included, so library code rows count) that overflows on the wheel's axis.
+ * The element a wheel event scrolls: the first on its composed path (through shadow roots) that overflows on the wheel's axis.
  */
 export function wheelTarget(event: Pick<WheelEvent, "composedPath" | "deltaX" | "deltaY">): Element | null {
   for (const node of event.composedPath()) {
@@ -293,24 +250,21 @@ export function wheelTarget(event: Pick<WheelEvent, "composedPath" | "deltaX" | 
 
 const installed = new WeakSet<Document>();
 
-/** The user's last wheel, key or button in a document: when (ms, `now()`), what it was aimed at
-    (`path`: its composed path, innermost first, across shadow roots), and the key, for a key. */
+/** The user's last wheel, key or button in a document: time (ms, `now()`), target, `path` (composed, innermost first), and `key` for a key. */
 export type UserInput = { at: number; target: EventTarget | null; path?: readonly EventTarget[]; key?: string };
 
 /** The user's last input in each document. */
 const lastUserInput = new WeakMap<Document, UserInput>();
 
-/** The element that scrolled last in each document (<html> for the page's own scroller). */
+/** The last-scrolled element per document (<html> for the page's own scroller). */
 const lastScrolled = new WeakMap<Document, Element>();
 
-/** The element that scrolled last in `document`, however it scrolled, or null before any scroll
-    (or before `installScrollingMarks`). A reload keeps its position (pages/shared/pageHealth.ts). */
+/** The element that scrolled last in `document`, however it scrolled; null before any scroll or `installScrollingMarks`. A reload keeps its position (pages/shared/pageHealth.ts). */
 export function lastScrolledElement(document: Document): Element | null {
   return lastScrolled.get(document) ?? null;
 }
 
-/** Keys that scroll whatever the page scrolls by keyboard, wherever focus is (outside a text field).
-    "Spacebar" is an older engine's name for " ". */
+/** Keys that scroll the page wherever focus is (outside a text field). "Spacebar" is an older engine's " ". */
 const SCROLLING_KEYS = new Set([
   "PageUp",
   "PageDown",
@@ -329,8 +283,7 @@ function editable(node: Node): boolean {
   return element.tagName === "INPUT" || element.tagName === "TEXTAREA" || element.isContentEditable === true;
 }
 
-/** Whether a key pressed on `node` is the control's own and scrolls nothing: Space on a button
-    presses it (a Send button sends), and a select takes the arrows. */
+/** Whether a key on `node` is the control's own and scrolls nothing: Space presses a button, a select takes arrows. */
 function control(node: Node, key: string): boolean {
   const element = node as HTMLElement;
   if (element.tagName === "SELECT") return true;
@@ -339,30 +292,20 @@ function control(node: Node, key: string): boolean {
   );
 }
 
-/** Whether `input` can have scrolled `element`: it was aimed inside it, or it is a scrolling key
-    pressed outside a text field. A key or button aimed elsewhere (Enter in a composer, a click on
-    Send) leaves the page to scroll it, and that is the page's scroll. */
+/** Whether `input` can have scrolled `element`: aimed inside it, or a scrolling key outside a text field. A key or button aimed elsewhere (Enter in a composer, click on Send) leaves scrolling to the page. */
 function reaches(input: UserInput, element: Element): boolean {
   const target = (input.path?.[0] ?? input.target) as Node | null;
   if (!target || typeof target.nodeType !== "number") return true;
-  // Content in a shadow root is not contained by the scroller around its host: its host, further
-  // out on the composed path, is.
+  // Shadow-root content isn't contained by the scroller around its host; the host, further out on the composed path, is.
   for (const node of input.path ?? [target])
     if ((node as Node).nodeType === 1 && element.contains(node as Node)) return true;
-  // Tab moves focus, from a text field too, and the page scrolls the newly focused item into view.
+  // Tab moves focus, even from a text field, and the page scrolls the new item into view.
   if (input.key === "Tab") return true;
   return input.key !== undefined && SCROLLING_KEYS.has(input.key) && !editable(target) && !control(target, input.key);
 }
 
 /**
- * Whether a scroll event on `element` is the user's. Right after a wheel, key or button (within
- * `SCROLLING_HIDE_MS`), it is when that input could have scrolled it (`reaches`): a send's scroll
- * after an Enter in the composer or a click on Send is the page's, and must not flash the thumb
- * (Leo 2026-11-07: "the thumb scroll sidebar thing, like, kind of flashes for a second"). With no
- * input that recent, it is on an ordinary scroller (a scroll by the track or a scroller of its own),
- * and never on a scroller whose thumb is shown or fades by script (`SHOWN_SCROLLER_ATTRIBUTE`,
- * `MINIMAL_SCROLLER_ATTRIBUTE`): that is the page following new rows or the caret, which must not
- * flash the thumb (Leo 2026-10-21: it never flashes as rows arrive).
+ * Whether a scroll on `element` is the user's. Within `SCROLLING_HIDE_MS` of a wheel, key or button: when that input could have scrolled it (`reaches`); a send's scroll after Enter or a click on Send is the page's and must not flash the thumb (Leo 2026-11-07: "the thumb scroll sidebar thing, like, kind of flashes for a second"). Otherwise: yes on an ordinary scroller, never on one whose thumb is shown or fades by script (`SHOWN_SCROLLER_ATTRIBUTE`, `MINIMAL_SCROLLER_ATTRIBUTE`), where it is the page following rows or the caret (Leo 2026-10-21: it never flashes as rows arrive).
  */
 export function isUserScroll(element: Element, lastInput: UserInput | undefined, now: number): boolean {
   if (lastInput !== undefined && now - lastInput.at <= SCROLLING_HIDE_MS) return reaches(lastInput, element);
@@ -370,10 +313,7 @@ export function isUserScroll(element: Element, lastInput: UserInput | undefined,
 }
 
 /**
- * Marks the element each wheel event scrolls, and every element that scrolls however it does
- * (keys, a click on the track, find, code), the page's own scroller as <html> (passive capture
- * listeners, one each per document: scroll events do not bubble and do not cross shadow roots,
- * wheel events do). Idempotent.
+ * Marks each element a wheel scrolls, and every element that scrolls any way (keys, track click, find, code), <html> for the page's own scroller. Passive capture listeners, one each per document: scroll events neither bubble nor cross shadow roots; wheel events do. Idempotent.
  */
 export function installScrollingMarks(document: Document, timers: ScrollTimers = defaultTimers): void {
   if (installed.has(document)) return;
@@ -402,7 +342,7 @@ export function installScrollingMarks(document: Document, timers: ScrollTimers =
       const target = event.target;
       if (target === document) lastScrolled.set(document, document.documentElement);
       else if (target && "setAttribute" in target) lastScrolled.set(document, target as Element);
-      // The page's own scroller is <html>, and it answers to the same rule as every other.
+      // The page's own scroller is <html>, under the same rule.
       if (target === document) {
         if (isUserScroll(document.documentElement, lastUserInput.get(document), now()))
           markScrolling(document.documentElement, timers);
@@ -417,31 +357,19 @@ export function installScrollingMarks(document: Document, timers: ScrollTimers =
   );
 }
 
-/** On a scroller whose thumb is shown (`thumbShown`) while the pointer is over its scrollbar lane
-    (`scrollbarLane`): the thumb stays and widens, as a macOS overlay scroller does (Lawrence
-    2026-10-23, msg 11494: "grows bigger on near-hover so it's easier to grab"), exactly where a
-    press grabs it (Lawrence 2026-11-20, msg 42498). Never set on a hidden thumb: hover alone shows
-    nothing (Leo 2026-11-22). */
+/** On a shown thumb (`thumbShown`) while the pointer is over its scrollbar lane (`scrollbarLane`): it stays and widens like a macOS overlay scroller (Lawrence
+2026-10-23, msg 11494: "grows bigger on near-hover so it's easier to grab"), exactly where a press grabs it (Lawrence 2026-11-20, msg 42498). Never set on a hidden thumb (Leo 2026-11-22). */
 export const NEAR_ATTRIBUTE = "data-cmux-scroller-near";
 
 /**
- * On every resize handle and splitter band (SplitEdge's edge, Session Info's edge, the model
- * menu's grips, the composer hat's rim, Home's divider, the diff viewer's files edge, a Markdown
- * table's column grip). The one marker for "resize handle": `RESIZE_HANDLE_SELECTOR` in script,
- * `RESIZE_HANDLE_CSS` in style. Spread `RESIZE_HANDLE_PROPS` on the handle's element.
+ * On every resize handle and splitter band (SplitEdge, Session Info's edge, model menu grips, composer hat rim, Home's divider, diff viewer files edge, Markdown table column grip). The one marker: `RESIZE_HANDLE_SELECTOR` in script, `RESIZE_HANDLE_CSS` in style. Spread `RESIZE_HANDLE_PROPS` on the element.
  */
 export const RESIZE_HANDLE_ATTRIBUTE = "data-cmux-resize-handle";
 export const RESIZE_HANDLE_SELECTOR = `[${RESIZE_HANDLE_ATTRIBUTE}]`;
 export const RESIZE_HANDLE_PROPS = { [RESIZE_HANDLE_ATTRIBUTE]: "" } as const;
 
 /**
- * Handle beats scrollbar: a resize handle stacks one layer above raised content
- * (`--cmux-resize-handle-layer`), so where its band overlaps a scroller's lane the handle is what the
- * engine hit-tests and a press at any x across the band resizes, never grabs the thumb. A handle
- * must never be `pointer-events: none` while it is shown (its drawn line, an `::after`, may be). The
- * `:root` prefix outranks a component's own `z-index` on the handle's class; an id rule (the diff
- * viewer's files edge, z-index 3) keeps its higher layer. Anything meant to sit over a handle (the
- * hat's tuck over the rim) takes `calc(var(--cmux-resize-handle-layer) + 1)`.
+ * Handle beats scrollbar: a handle stacks one layer above raised content (`--cmux-resize-handle-layer`), so over a scroller's lane the engine hit-tests the handle and a press anywhere across the band resizes. A shown handle must never be `pointer-events: none` (its `::after` line may be). The `:root` prefix outranks a component's `z-index` on the handle's class; an id rule (diff viewer files edge, z-index 3) keeps its higher layer. Things over a handle (the hat's tuck over the rim) take `calc(var(--cmux-resize-handle-layer) + 1)`.
  */
 export const RESIZE_HANDLE_CSS = `
 :root {
@@ -452,16 +380,16 @@ export const RESIZE_HANDLE_CSS = `
 }
 `;
 
-/** Whether `node` is a resize handle (a pointer event's path holds every element it is inside). */
+/** Whether `node` is a resize handle (an event's path holds every element it is inside). */
 function inResizeHandle(node: EventTarget): boolean {
   const element = node as Element;
   return typeof element.matches === "function" && element.matches(RESIZE_HANDLE_SELECTOR);
 }
 
 /**
- * Whether `element`'s thumb is drawn now, so the pointer near its lane may hold and widen it: it is
- * scrolling (`SCROLLING_ATTRIBUTE`), or it is drawn at rest by design (a shown or sideways scroller,
- * the composer's minimal one included unless it is settling, while the page has no scrollbar fade).
+ * Whether `element`'s thumb is drawn now, so the pointer near its lane may hold and widen it: it
+ * is scrolling (`SCROLLING_ATTRIBUTE`) or drawn at rest by design (a shown or sideways scroller,
+ * the composer's minimal one unless settling, while the page has no scrollbar fade).
  */
 export function thumbShown(element: Element): boolean {
   if (element.hasAttribute(SCROLLING_ATTRIBUTE)) return true;
@@ -483,9 +411,8 @@ function borders(element: Element): Box {
 }
 
 /**
- * How thick `element`'s own scrollbar is on `axis` (`y`: the vertical bar's width, `x`: the
- * sideways bar's height), in px: the lane the engine draws it in and takes presses on. 0 for an
- * overlay scrollbar, which takes no layout and widens and hit-tests itself.
+ * Thickness in px of `element`'s own scrollbar on `axis` (`y`: width, `x`: height): the lane the
+ * engine draws and hit-tests. 0 for an overlay scrollbar, which takes no layout.
  */
 export function scrollbarLane(element: Element, axis: "x" | "y"): number {
   const document = element.ownerDocument;
@@ -504,64 +431,93 @@ export function scrollbarLane(element: Element, axis: "x" | "y"): number {
   );
 }
 
-/** Whether a point at `x`, `y` is over the sideways bar of a box whose inside (its border box less
-    its borders) is `rect`: its bottom `lane` px. Half-open, so a pixel row is in or out. */
+/** Whether `x`, `y` is over the sideways bar of a box whose inside is `rect`: its bottom `lane` px. Half-open. */
 export function nearBottomEdge(rect: Box, x: number, y: number, lane: number): boolean {
   return lane > 0 && y < rect.bottom && y >= rect.bottom - lane && x >= rect.left && x < rect.right;
 }
 
-/** Whether a point at `x`, `y` is over the vertical bar of a box whose inside is `rect`: its
-    trailing `lane` px. Half-open, so a pixel column is in or out. */
+/** Whether `x`, `y` is over the vertical bar of a box whose inside is `rect`: its trailing `lane` px. Half-open. */
 export function nearTrailingEdge(rect: Box, x: number, y: number, lane: number): boolean {
   return lane > 0 && x < rect.right && x >= rect.right - lane && y >= rect.top && y < rect.bottom;
 }
 
+// The computed overflow first: it needs only style, while scrollHeight and clientHeight lay the page
+// out. Under a streaming transcript that layout was a forced one every frame for each element on the
+// pointer's path (Leo: "we should be abel to get a buttry 120hz even when shit's going terribly");
+// most elements are not scrollers and now cost no layout at all.
 function overflows(element: Element, axis: "x" | "y"): boolean {
-  const past =
-    axis === "y" ? element.scrollHeight > element.clientHeight : element.scrollWidth > element.clientWidth + 0.5;
-  if (!past) return false;
   const style = element.ownerDocument.defaultView?.getComputedStyle(element);
   if (!style) return false;
   const value = axis === "y" ? style.overflowY : style.overflowX;
   const root = element === element.ownerDocument.documentElement;
-  return root ? value !== "hidden" && value !== "clip" : ["auto", "scroll", "overlay"].includes(value);
+  const scrolls = root ? value !== "hidden" && value !== "clip" : ["auto", "scroll", "overlay"].includes(value);
+  if (!scrolls) return false;
+  return axis === "y" ? element.scrollHeight > element.clientHeight : element.scrollWidth > element.clientWidth + 0.5;
 }
 
 /**
- * The scroller the pointer is near: the first element on `path` (the pointer event's composed path,
- * innermost first, shadow roots included, so a diff's code rows count) that scrolls vertically with
- * the pointer over its vertical bar's lane, or sideways with the pointer over its sideways bar's lane
- * (`scrollbarLane`); the page's own scroller as <html>, whose edges are the viewport's. None while
- * the pointer is over a resize handle (`RESIZE_HANDLE_ATTRIBUTE`): the handle takes that press, so
- * no thumb widens or lights under it.
+ * The scroller the pointer is near: the first element on `path` (composed path, innermost first,
+ * shadow roots included, so a diff's code rows count) whose vertical or sideways bar lane
+ * (`scrollbarLane`) holds the pointer; the page's scroller is <html>. None over a resize handle
+ * (`RESIZE_HANDLE_ATTRIBUTE`), which takes that press.
  */
 export function nearScroller(path: readonly EventTarget[], x: number, y: number): Element | null {
   if (path.some(inResizeHandle)) return null;
-  for (const node of path) {
-    const element = node as Element;
-    if (typeof element.getBoundingClientRect !== "function" || typeof element.scrollHeight !== "number") continue;
-    const vertical = overflows(element, "y");
-    const sideways = overflows(element, "x");
-    if (!vertical && !sideways) continue;
-    const view = element.ownerDocument.defaultView;
-    let inside: Box;
-    if (element === element.ownerDocument.documentElement && view) {
-      inside = { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight };
-    } else {
-      const rect = element.getBoundingClientRect();
-      const border = borders(element);
-      inside = {
-        left: rect.left + border.left,
-        right: rect.right - border.right,
-        top: rect.top + border.top,
-        bottom: rect.bottom - border.bottom,
-      };
-    }
-    if (
-      (vertical && nearTrailingEdge(inside, x, y, scrollbarLane(element, "y"))) ||
-      (sideways && nearBottomEdge(inside, x, y, scrollbarLane(element, "x")))
-    )
-      return element;
+  for (const node of path) if (laneHolds(node, x, y)) return node as Element;
+  return null;
+}
+
+/** Whether `node` is a scroller whose vertical or sideways bar lane holds `x`, `y` (one step of `nearScroller`). */
+function laneHolds(node: EventTarget, x: number, y: number): boolean {
+  const element = node as Element;
+  if (typeof element.getBoundingClientRect !== "function" || typeof element.scrollHeight !== "number") return false;
+  const vertical = overflows(element, "y");
+  const sideways = overflows(element, "x");
+  if (!vertical && !sideways) return false;
+  const view = element.ownerDocument.defaultView;
+  let inside: Box;
+  if (element === element.ownerDocument.documentElement && view) {
+    inside = { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight };
+  } else {
+    const rect = element.getBoundingClientRect();
+    const border = borders(element);
+    inside = {
+      left: rect.left + border.left,
+      right: rect.right - border.right,
+      top: rect.top + border.top,
+      bottom: rect.bottom - border.bottom,
+    };
+  }
+  return (
+    (vertical && nearTrailingEdge(inside, x, y, scrollbarLane(element, "y"))) ||
+    (sideways && nearBottomEdge(inside, x, y, scrollbarLane(element, "x")))
+  );
+}
+
+/**
+ * `nearScroller`'s answer when it is one `markable` accepts, else null, reading only what decides
+ * that: each markable element on `path` first (innermost first), and the elements inside it only
+ * once its lane holds the pointer (one of theirs that does too comes first in `nearScroller`, so
+ * the answer is none). Under a hover sweep over a streaming transcript the pointer's path is a few
+ * dozen elements and one markable scroller; reading each one's computed style every frame was the
+ * largest single script cost of a hover frame (Leo, paraphrased: hovering and scrolling the rail should stay
+ * smooth at 120 Hz even under heavy load).
+ */
+export function nearMarkable(
+  path: readonly EventTarget[],
+  x: number,
+  y: number,
+  markable: (element: Element) => boolean,
+): Element | null {
+  const isMarkable = (node: EventTarget) =>
+    typeof (node as Element).hasAttribute === "function" && markable(node as Element);
+  if (!path.some(isMarkable) || path.some(inResizeHandle)) return null;
+  for (let index = 0; index < path.length; index++) {
+    const node = path[index];
+    if (!isMarkable(node) || !laneHolds(node, x, y)) continue;
+    for (let inner = 0; inner < index; inner++)
+      if (!isMarkable(path[inner]) && laneHolds(path[inner], x, y)) return null;
+    return node as Element;
   }
   return null;
 }
@@ -569,20 +525,17 @@ export function nearScroller(path: readonly EventTarget[], x: number, y: number)
 const proximityInstalled = new WeakSet<Document>();
 
 /**
- * Keeps `NEAR_ATTRIBUTE` on the scroller the pointer is near (at most one per document) while its
- * thumb is shown (`thumbShown`): a pointer that comes near a hidden thumb marks nothing, and one that
- * stays near a marked scroller holds it after it stops scrolling, until the pointer leaves the lane.
- * Read on pointer moves and again on every wheel and scroll (the pointer resting on a lane while the
- * element scrolls under it), from passive capture listeners, one each per document, coalesced to a
- * frame. Idempotent.
+ * Keeps `NEAR_ATTRIBUTE` on the scroller the pointer is near (one per document) while its thumb
+ * is shown (`thumbShown`): near a hidden thumb marks nothing; near a marked scroller holds it
+ * until the pointer leaves the lane. Read on pointer moves, wheel and scroll (passive capture
+ * listeners, coalesced to a frame). Idempotent.
  */
 export function installScrollerProximity(document: Document): void {
   const view = document.defaultView;
   if (proximityInstalled.has(document) || !view) return;
   proximityInstalled.add(document);
   let marked: Element | null = null;
-  // The last move's path and point: a path read after its event has dispatched is empty. Kept, so a
-  // scroll under a resting pointer is read against it.
+  // Last move's path and point (a path read after dispatch is empty), so a scroll under a resting pointer is read against it.
   let pointer: { path: EventTarget[]; x: number; y: number } | null = null;
   // While a button is down (a thumb drag, a selection) the marked scroller stays.
   let held = false;
@@ -593,15 +546,33 @@ export function installScrollerProximity(document: Document): void {
     marked = next;
     marked?.setAttribute(NEAR_ATTRIBUTE, "");
   };
+  // Read after the frame renders, from a task that frame posts, not in the frame callback: a frame
+  // callback runs before the frame's own style and layout, so under a streaming transcript (a scroll
+  // and new rows every frame) each read recalculated the page's style from script, 177 times in a
+  // 4 s hover sweep at 120 records a second. After rendering the reads find it clean. The mark
+  // lands one frame later, which a widening thumb does not show. Without MessageChannel, in the frame.
+  const afterFrame = (run: () => void) => {
+    const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
+    if (typeof Channel !== "function") return run();
+    const channel = new Channel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      run();
+    };
+    channel.port2.postMessage(null);
+  };
+  const near = () => {
+    frame = 0;
+    if (held || !pointer) return;
+    // Only a marked scroller or one whose thumb shows can be marked (hover alone never shows a
+    // hidden thumb; a marked one holds), so only those, and what lies inside one the pointer is
+    // near, are read: with neither on the path the answer is none, from attributes alone.
+    mark(nearMarkable(pointer.path, pointer.x, pointer.y, (element) => element === marked || thumbShown(element)));
+  };
   const read = () => {
     if (frame || held || !pointer) return;
-    frame = view.requestAnimationFrame(() => {
-      frame = 0;
-      if (held || !pointer) return;
-      const near = nearScroller(pointer.path, pointer.x, pointer.y);
-      // Hover alone never shows a hidden thumb; a marked one holds while the pointer stays.
-      mark(near && (near === marked || thumbShown(near)) ? near : null);
-    });
+    // Nonzero from the request until the read: one read per frame however many events.
+    frame = view.requestAnimationFrame(() => afterFrame(near));
   };
   document.addEventListener(
     "pointermove",
@@ -614,8 +585,7 @@ export function installScrollerProximity(document: Document): void {
     },
     { capture: true, passive: true },
   );
-  // After installScrollingMarks' listeners (installScrollers installs those first), so the
-  // scrolling mark is set by the frame this reads in.
+  // After installScrollingMarks' listeners (installScrollers installs them first), so the scrolling mark is set by this frame.
   for (const type of ["wheel", "scroll"]) document.addEventListener(type, read, { capture: true, passive: true });
   const leave = () => {
     pointer = null;
@@ -626,9 +596,8 @@ export function installScrollerProximity(document: Document): void {
 }
 
 /**
- * Monaco's scrollbar options for a style. Monaco reveals its slider while the pointer is over the
- * editor; `MONACO_SCROLLER_CSS` hides it then for overlay. Its overview ruler border and cursor
- * mark read as a scrollbar track at rest, so both are off.
+ * Monaco's scrollbar options. Monaco reveals its slider on editor hover; `MONACO_SCROLLER_CSS`
+ * hides it for overlay. Its overview ruler border and cursor mark look like a track, so both are off.
  */
 export function monacoScrollerOptions(_style: ScrollerStyle): {
   scrollbar: { vertical: "auto" | "visible"; horizontal: "auto" | "visible"; useShadows: boolean };
@@ -643,8 +612,7 @@ export function monacoScrollerOptions(_style: ScrollerStyle): {
   };
 }
 
-/** On a Monaco editor while the pointer is on its scrollbar and the slider was shown by a scroll:
-    the slider stays until the pointer leaves, as `NEAR_ATTRIBUTE` holds the other scrollers'. */
+/** On a Monaco editor while the pointer is on its scrollbar and a scroll showed the slider: it stays until the pointer leaves, like `NEAR_ATTRIBUTE`. */
 export const MONACO_HELD_ATTRIBUTE = "data-cmux-monaco-held";
 
 const MONACO_BAR = ".monaco-scrollable-element > .scrollbar";
@@ -679,9 +647,8 @@ export function installMonacoThumbHold(document: Document): void {
 }
 
 /**
- * Monaco's slider shows only while the editor scrolls (the page marks the editor's node
- * with `markScrolling` on every scroll change) or while it is dragged; never for a pointer that
- * only hovers the editor or its scrollbar (Leo 2026-11-22: "hovering only doesnt show").
+ * Monaco's slider shows only while the editor scrolls (`markScrolling`) or is dragged, never on
+ * hover (Leo 2026-11-22: "hovering only doesnt show").
  */
 export const MONACO_SCROLLER_CSS = `
 .monaco-editor:not([${SCROLLING_ATTRIBUTE}]):not([${MONACO_HELD_ATTRIBUTE}]) .monaco-scrollable-element > .scrollbar > .slider:not(.active) {
@@ -705,20 +672,19 @@ export const MONACO_SCROLLER_CSS = `
  */
 export const SIDEWAYS_ATTRIBUTE = "data-cmux-sideways";
 
-/** The thumb's color: the root rule's, or its value where the root rules are not installed. */
+/** The thumb's color: the root rule's, or a fallback where root rules are not installed. */
 const SIDEWAYS_THUMB = "var(--cmux-scroller-thumb, color-mix(in srgb, currentColor 38%, transparent))";
 /** Its colour near the pointer. */
 const SIDEWAYS_NEAR_THUMB = "var(--cmux-scroller-thumb-near, color-mix(in srgb, currentColor 55%, transparent))";
 
 /**
- * Appended to every @pierre/diffs `unsafeCSS`. The library's code rows have a custom horizontal
- * scrollbar whose thumb shows on hover; the first rule below overrides that hover (it must stay, or
- * hover alone would show the thumb), so it shows only while the row scrolls
- * (`--cmux-scroller-rest` is unset: nothing at rest), except in a transcript block whose rows run
- * past its edge (`SIDEWAYS_ATTRIBUTE`), where it stays, in the same color while it scrolls, unless
- * the page's scrollbar fade sets `--cmux-sideways-rest` (it inherits into Pierre's shadow root:
- * `SIDEWAYS_SCROLLER_CSS`). Near the pointer it widens and darkens: through the rest color, which
- * the library's own hover rule reads, since that rule outranks a plain near selector.
+ * Appended to every @pierre/diffs `unsafeCSS`. The library's code rows show a horizontal thumb on
+ * hover; the first rule overrides that (it must stay, or hover would show it), so it shows only
+ * while the row scrolls (`--cmux-scroller-rest` unset: nothing at rest). In a transcript block
+ * whose rows run past its edge (`SIDEWAYS_ATTRIBUTE`) it stays at rest, unless the scrollbar fade
+ * sets `--cmux-sideways-rest` (inherits into Pierre's shadow root: `SIDEWAYS_SCROLLER_CSS`). Near
+ * the pointer it widens and darkens via the rest color, which the library's hover rule reads
+ * (that rule outranks a plain near selector).
  */
 export const PIERRE_DIFFS_SCROLLER_CSS = `
 [data-code]::-webkit-scrollbar-thumb,
@@ -745,19 +711,17 @@ export const PIERRE_DIFFS_SCROLLER_CSS = `
 `;
 
 /**
- * On a transcript block's own sideways box (a Shell block's or a call output's body) from the
- * moment it is made (its JSX), as `SIDEWAYS_SCROLLER_CSS` is installed with the page's other
- * scroller rules: the engine picks a scroller's kind (overlay or styled) when it makes it, and
- * WebKit keeps that kind when the style changes later.
+ * On a transcript block's own sideways box (Shell body, call output) from creation (its JSX):
+ * the engine picks a scroller's kind (overlay or styled) when it makes it, and WebKit keeps it
+ * when the style changes later, so `SIDEWAYS_SCROLLER_CSS` must be installed with the page's other rules.
  */
 export const SIDEWAYS_SCROLLER_ATTRIBUTE = "data-cmux-sideways-scroller";
 
 /**
- * The page side of `SIDEWAYS_ATTRIBUTE`: such a box's scrollbar is a thin thumb on no track, drawn
- * whenever it has one (an `overflow: auto` box has one only while its lines run past it), at rest
- * too, or under the scrollbar fade only while it scrolls (and wide while the pointer is near its
- * shown thumb). `--cmux-sideways-lane` is its lane's height while it has one. The `:root` prefix outranks
- * the "Always" rule's hidden thumb (`SCROLLER_ROOT_CSS`).
+ * The page side of `SIDEWAYS_ATTRIBUTE`: a thin thumb on no track, drawn whenever the box has one
+ * (`overflow: auto`: only while lines run past it), at rest too; under the scrollbar fade only
+ * while scrolling, wide near a shown thumb. `--cmux-sideways-lane` is the lane height. The `:root`
+ * prefix outranks the "Always" rule's hidden thumb (`SCROLLER_ROOT_CSS`).
  */
 export const SIDEWAYS_SCROLLER_CSS = `
 :root [${SIDEWAYS_SCROLLER_ATTRIBUTE}][${SIDEWAYS_ATTRIBUTE}] {
@@ -806,7 +770,7 @@ export const SIDEWAYS_SCROLLER_CSS = `
 }
 `;
 
-/** Installs `SIDEWAYS_SCROLLER_CSS` once per document: with the others (`installScrollers`), or by `watchSideways` on a page without them. */
+/** Installs `SIDEWAYS_SCROLLER_CSS` once per document: via `installScrollers`, or `watchSideways` on a page without them. */
 export function installSidewaysScrollers(document: Document): void {
   if (document.getElementById("cmux-sideways-scrollers")) return;
   const style = document.createElement("style");
@@ -815,8 +779,7 @@ export function installSidewaysScrollers(document: Document): void {
   (document.head ?? document.documentElement).appendChild(style);
 }
 
-/** Appended to every @pierre/trees `unsafeCSS`: the same rule for the tree's list. Its `:hover`
-    selector overrides the library's own hover reveal; it shows nothing. */
+/** Appended to every @pierre/trees `unsafeCSS`: the same rule for the tree's list. Its `:hover` selector overrides the library's hover reveal. */
 export const PIERRE_TREES_SCROLLER_CSS = `
 [data-file-tree-virtualized-scroll='true'],
 [data-file-tree-virtualized-scroll='true']:hover {
@@ -828,10 +791,10 @@ export const PIERRE_TREES_SCROLLER_CSS = `
 `;
 
 /**
- * The one scrollbar style, for "Always" (WebKit draws overlay scrollers otherwise): a thin thumb in
- * the theme's text color (`--cmux-scroller-thumb`), on no track, hidden at rest and shown while the
- * element scrolls or while its thumb is dragged; a pointer over it shows nothing (Leo 2026-11-22),
- * and near a shown thumb it widens (`NEAR_ATTRIBUTE`).
+ * The one scrollbar style, for "Always" (WebKit draws overlay scrollers otherwise): a thin thumb
+ * in the theme's text color (`--cmux-scroller-thumb`) on no track, hidden at rest, shown while
+ * scrolling or dragged; hover shows nothing (Leo 2026-11-22); near a shown thumb it widens
+ * (`NEAR_ATTRIBUTE`).
  */
 export const SCROLLER_ROOT_CSS = `
 :root {
@@ -908,15 +871,13 @@ html[data-scrollers="legacy"][${NEAR_ATTRIBUTE}] > body::-webkit-scrollbar-thumb
 }
 `;
 
-/** The attribute of a scrollable card (hover cards, the update card's popover): the shared
-    super-thin card scroller and the edge fades below. Add it to the card's scroll container and
-    call `installScrollEdges` on it. */
+/** Marks a scrollable card (hover cards, the update popover): the shared thin card scroller and edge fades. Put it on the scroll container and call `installScrollEdges`. */
 export const CARD_SCROLL_ATTRIBUTE = "data-cmux-card-scroll";
-/** On a card scroller while content lies above its top edge or below its bottom edge. */
+/** On a card scroller while content lies above its top or below its bottom edge. */
 export const MORE_ABOVE_ATTRIBUTE = "data-cmux-more-above";
 export const MORE_BELOW_ATTRIBUTE = "data-cmux-more-below";
 
-/** Which edges of a scroller have content past them (a half pixel of slack for zoomed pages). */
+/** Which edges of a scroller have content past them (half pixel slack for zoom). */
 export function scrollEdges(box: { scrollTop: number; clientHeight: number; scrollHeight: number }): {
   above: boolean;
   below: boolean;
@@ -927,14 +888,12 @@ export function scrollEdges(box: { scrollTop: number; clientHeight: number; scro
   };
 }
 
-/** On a sideways scroller (a wide table, an unwrapped code box) while content lies past its left
-    edge (it was scrolled) or its right edge. The stylesheet fades that edge out with a mask, so the
-    fade takes whatever background the box sits on, light or dark (user 2026-11-07: "markdown
-    missing fade now"). */
+/** On a sideways scroller while content lies past its left or right edge. A mask fades that edge, so the fade suits any background (user 2026-11-07: "markdown
+missing fade now"). */
 export const MORE_LEFT_ATTRIBUTE = "data-more-left";
 export const MORE_RIGHT_ATTRIBUTE = "data-more-right";
 
-/** Which side edges of a scroller have content past them (a half pixel of slack for zoomed pages). */
+/** Which side edges of a scroller have content past them (half pixel slack for zoom). */
 export function sidewaysEdges(box: { scrollLeft: number; clientWidth: number; scrollWidth: number }): {
   left: boolean;
   right: boolean;
@@ -945,7 +904,7 @@ export function sidewaysEdges(box: { scrollLeft: number; clientWidth: number; sc
   };
 }
 
-/** Sets `MORE_LEFT_ATTRIBUTE` and `MORE_RIGHT_ATTRIBUTE` on `box` from where it is scrolled now. */
+/** Sets `MORE_LEFT_ATTRIBUTE` and `MORE_RIGHT_ATTRIBUTE` on `box` from its scroll position. */
 export function markSidewaysEdges(box: Element): void {
   const edges = sidewaysEdges(box);
   if (box.hasAttribute(MORE_LEFT_ATTRIBUTE) !== edges.left) box.toggleAttribute(MORE_LEFT_ATTRIBUTE, edges.left);
@@ -953,10 +912,9 @@ export function markSidewaysEdges(box: Element): void {
 }
 
 /**
- * Keeps `MORE_ABOVE_ATTRIBUTE` and `MORE_BELOW_ATTRIBUTE` on `element` current: now, on every
- * scroll and whenever it or its content changes size. The fades they turn on have no transition:
- * they show and hide at once, so Reduce Motion and the Motion setting have nothing to still.
- * Returns the stop function.
+ * Keeps `MORE_ABOVE_ATTRIBUTE` and `MORE_BELOW_ATTRIBUTE` on `element` current: now, on scroll and
+ * on size changes of it or its content. The fades have no transition, so Reduce Motion has
+ * nothing to still. Returns the stop function.
  */
 export function installScrollEdges(element: HTMLElement): () => void {
   const update = () => {
@@ -979,10 +937,9 @@ export function installScrollEdges(element: HTMLElement): () => void {
 }
 
 /**
- * The card scroller (every scrollable card, 2026-10-20): a 3 px thumb on no track, hidden at rest
- * and shown while the card scrolls or its thumb is dragged (never on hover), whatever the macOS setting
- * (the native twin is ThinScroller.swift). An edge with more content past it fades out over
- * `--cmux-card-fade`; the scroller's own column never fades.
+ * The card scroller (2026-10-20): a 3 px thumb on no track, hidden at rest, shown while scrolling
+ * or dragged (never hover), whatever the macOS setting (native twin: ThinScroller.swift). An edge
+ * with content past it fades over `--cmux-card-fade`; the scroller's own column never fades.
  */
 export const CARD_SCROLLER_CSS = `
 [${CARD_SCROLL_ATTRIBUTE}] {
@@ -1035,33 +992,27 @@ export const CARD_SCROLLER_CSS = `
 }
 `;
 
-/** On a shown scroller (`SHOWN_SCROLLER_ATTRIBUTE`) whose track is inset at its ends and whose thumb
-    stays clear while its box settles (the agent chat's composer). See `MINIMAL_SCROLLER_CSS`. */
+/** On a shown scroller (`SHOWN_SCROLLER_ATTRIBUTE`) with a track inset at its ends and a thumb clear while its box settles (the agent composer). See `MINIMAL_SCROLLER_CSS`. */
 export const MINIMAL_SCROLLER_ATTRIBUTE = "data-cmux-minimal-scroller";
 
-/** On a minimal scroller whose box is moving to a height its content fits (the composer's field
-    growing by a line, composer/fieldGrowth.ts): mid-move the content is taller than the box, yet
-    nothing will be left to scroll, so no thumb is drawn. See `MINIMAL_SCROLLER_CSS`. */
+/** On a minimal scroller whose box is moving to a height its content fits (composer/fieldGrowth.ts): mid-move content is taller than the box but nothing will scroll, so no thumb is drawn. See `MINIMAL_SCROLLER_CSS`. */
 export const SETTLING_SCROLLER_ATTRIBUTE = "data-cmux-scroller-settling";
 
 /**
- * The composer's additions to a shown scroller (the element carries both attributes; the lane, ink,
- * scroll fade and near look are `SHOWN_SCROLLER_ATTRIBUTE`'s, `followShownScrollerFade`). Its thumb
- * shows only while it scrolls or the pointer is near its lane, then fades, as Claude desktop's does
- * (Leo 2026-11-22: "the thumb only appears when it's relevant INSTEAD OF ALWAYS SHOWING UP
- * LIKE ..."); before, it stayed drawn the whole time the draft overflowed (Leo
- * 2026-10-21, superseded).
+ * The composer's additions to a shown scroller (the element carries both attributes; lane, ink,
+ * scroll fade and near look come from `SHOWN_SCROLLER_ATTRIBUTE`, `followShownScrollerFade`). The
+ * thumb shows only while scrolling or with the pointer near its lane, then fades, like Claude
+ * desktop (Leo 2026-11-22: "the thumb only appears when it's relevant INSTEAD OF ALWAYS SHOWING UP
+ * LIKE ..."); it formerly stayed drawn while the draft overflowed (Leo 2026-10-21, superseded).
  *
- * The track stops `--cmux-minimal-scroller-inset` short of each end, clear of a rounded corner;
- * `--cmux-minimal-scroller-inset-end`, when set, replaces it at the bottom end (the composer's
- * track ends above its button row, composerLocation.css).
+ * The track stops `--cmux-minimal-scroller-inset` short of each end, clear of rounded corners;
+ * `--cmux-minimal-scroller-inset-end`, if set, replaces it at the bottom (above the button row,
+ * composerLocation.css).
  *
- * While its box moves to a height the content fits (`SETTLING_SCROLLER_ATTRIBUTE`), the content
- * overflows only until the move lands, so the thumb stays clear even if the move scrolls it (Leo
- * 2026-11-08: "when we have the composer grow a bit if it's not long enough to actually be
- * scrollable stop showing a flash of the thumb scrollbar"). Only the thumb's ink goes: the lane,
- * the overflow and the text's width stay, so nothing rewraps or moves when the move lands. Comes
- * after `SCROLLER_ROOT_CSS`, so at equal specificity it beats the shown thumb's scrolling ink.
+ * While the box moves to a height the content fits (`SETTLING_SCROLLER_ATTRIBUTE`) the thumb
+ * stays clear (Leo 2026-11-08: "when we have the composer grow a bit if it's not long enough to actually be
+ * scrollable stop showing a flash of the thumb scrollbar"). Only the ink goes; lane, overflow and
+ * text width stay, so nothing rewraps. Comes after `SCROLLER_ROOT_CSS` so it beats the scrolling ink at equal specificity.
  */
 export const MINIMAL_SCROLLER_CSS = `
 :root [${MINIMAL_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-track {
@@ -1075,14 +1026,28 @@ export const MINIMAL_SCROLLER_CSS = `
 }
 `;
 
-/** Installs the root rules, the card and minimal scrollers, the Monaco rule, the resize handles'
-    layer, the wheel marks and the pointer-near marks once per document. */
+/** On a scroller whose track stops short of its ends: `--cmux-inset-scroller-start` below the top (clear of a sticky header) and `--cmux-inset-scroller-end` above the bottom (clear of a rounded corner; the edited-files card). Only a drawn scrollbar has a track ("Show scroll bars: Always", `data-scrollers="legacy"`); WebKit's overlay one keeps its own. */
+export const INSET_SCROLLER_ATTRIBUTE = "data-cmux-inset-scroller";
+
+export const INSET_SCROLLER_CSS = `
+html[data-scrollers="legacy"] [${INSET_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-track {
+  margin-top: var(--cmux-inset-scroller-start, 0px);
+  margin-bottom: var(--cmux-inset-scroller-end, 0px);
+}
+`;
+
+/** Installs once per document: root rules, card, minimal and inset scrollers, Monaco rule, resize handles' layer, wheel marks, pointer-near marks. */
 export function installScrollers(document: Document, timers: ScrollTimers = defaultTimers): void {
   if (!document.getElementById("cmux-scrollers")) {
     const style = document.createElement("style");
     style.id = "cmux-scrollers";
     style.textContent =
-      SCROLLER_ROOT_CSS + CARD_SCROLLER_CSS + MINIMAL_SCROLLER_CSS + MONACO_SCROLLER_CSS + RESIZE_HANDLE_CSS;
+      SCROLLER_ROOT_CSS +
+      CARD_SCROLLER_CSS +
+      MINIMAL_SCROLLER_CSS +
+      INSET_SCROLLER_CSS +
+      MONACO_SCROLLER_CSS +
+      RESIZE_HANDLE_CSS;
     (document.head ?? document.documentElement).appendChild(style);
   }
   installSidewaysScrollers(document);

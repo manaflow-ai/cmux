@@ -198,6 +198,10 @@ public nonisolated struct PageNativeOp {
     public static let popupShow = "cmux.app.popup.show"
     public static let popupUpdate = "cmux.app.popup.update"
     public static let popupHide = "cmux.app.popup.hide"
+    /// Built in for every page (RFD 0207): `{surfaces, zoom}`, the boxes of the floating surfaces the
+    /// page marks `data-host-glass` (webviews ui/glass/hostGlass.ts); the page view draws the App's
+    /// own glass under each (``PageHostGlassLayer``). Answers `{drawn}`.
+    public static let hostGlass = "cmux.app.glass"
     /// Stream every page may subscribe to: the popup's `pick`, `highlight` and `dismiss`.
     public static let pagePopup = "cmux.page.popup"
     /// Built in for every page: a right-click menu (`ui/ContextMenu.tsx`) shown as a standard macOS
@@ -287,6 +291,8 @@ public extension PageDescriptor {
                   "computerUse.approval.forget", "computerUse.approval.set",
                   // Settings › Import's cards (CmuxNextImportCards): a card's button, and Import from Browser.
                   "import.card", "importFromBrowser",
+                  // Settings › Accounts › Billing: Manage Billing (portal) and Choose Plan / Upgrade (checkout).
+                  "billing.openPortal", "palette.pro.upgrade",
                   // A search no setting matches: Ask cmux to do this opens the Customize chat with the words.
                   "customize.open"])
             .union(settingsSectionActions),
@@ -346,12 +352,6 @@ public extension PageDescriptor {
     static let siteSettings = PageDescriptor(id: "cmux.site-settings", resource: "site-settings", namespaces: ["cmux.site-settings."])
     static let siteData = PageDescriptor(id: "cmux.site-data", resource: "site-data", namespaces: ["cmux.site-data."])
     static let certificate = PageDescriptor(id: "cmux.certificate", resource: "certificate", namespaces: ["cmux.certificate."])
-    /// The browser's Import Cookies card (webviews/src/pages/cookie-import, its owner CmuxNextBrowser's
-    /// BrowserCookieImportCard through BrowserChromeWebHost), inside the card's native glass on the
-    /// window's overlay. `cmux.cookie-import.state` brings the card's lines; the page sends the
-    /// person's answer and its size. It takes the first click: the card's window is never key.
-    static let cookieImport = PageDescriptor(id: "cmux.cookie-import", resource: "cookie-import", namespaces: ["cmux.cookie-import."],
-                                             acceptsFirstMouse: true)
 
     /// Where the nightly publishes each build's reel (`ReleaseMediaStore.reelBase`): the changelog
     /// page's `media-src`, a folder, so nothing else on that host plays.
@@ -380,9 +380,9 @@ public extension PageDescriptor {
         id: "cmux.history", resource: "history", namespaces: ["cmux.history."],
         nativeOps: [PageNativeOp.actionRun, PageNativeOp.clipboardWrite], actions: ["history.open"])
 
-    /// The Feed page (plans/cmux-next/feed-page.md): the app shows only Chief Home's pinned
-    /// Needs you (`#/needs-you`); the Inbox tab (`#/inbox`) and the right sidebar's Feed
-    /// (`#/list`) have no entry point now. Its `cmux.feed.` ops go to the daemon's feed
+    /// The Feed page (plans/cmux-next/feed-page.md): Chief Home's pinned Needs you
+    /// (`#/needs-you`) and, with `experiments.feed` on, the Feed top page (`#/inbox`, its
+    /// sidebar item and `feed.show`); the right sidebar's Feed (`#/list`) has no entry point now. Its `cmux.feed.` ops go to the daemon's feed
     /// client; it opens an item and runs a GitHub action through the host's actions, and Add
     /// Connection opens Settings > Notifications at `feed.github.enabled` (`openSettings`). In
     /// Chief, `cmux.settings.hub.` draws and answers the integrations hub's approvals

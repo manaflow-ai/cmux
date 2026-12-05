@@ -44,7 +44,7 @@ impl Mux {
         }
         drop(sizing);
         self.publish_size_states();
-        self.control_clients.forget_surface_attach_epoch(surface);
+        self.clients.forget_surface_attach_epoch(surface);
         drop(lifecycle);
         // After the sizing lifecycle lock: the feed lock comes before the
         // registry and state locks, never after another lock.
@@ -114,7 +114,7 @@ impl Mux {
         // An in-flight maintenance tick must not delay the rest of shutdown.
         self.stop_journal_maintenance();
         self.stop_output_cleanup();
-        self.shutdown_feed_client();
+        (crate::server_hooks::server_hooks().shutdown_feed_client)(self);
         #[cfg(unix)]
         self.stop_agent_chat_notices();
         #[cfg(unix)]
@@ -175,12 +175,18 @@ impl Mux {
     /// leases go first: this owner keeps listening until it exits, so no new
     /// owner binds the socket before it is removed here.
     pub fn release_ownership(&self, socket_path: &Path) {
-        {
-            let mut registry = self.workspace_registry.lock().unwrap_or_else(|e| e.into_inner());
-            drop(registry.lease.take());
-            drop(registry.session_guard.take());
-        }
-        crate::server::cleanup(socket_path);
+        self.release_session();
+        (crate::server_hooks::server_hooks().cleanup)(socket_path);
+    }
+
+    /// Frees the session for the next owner: the writer lease, then the
+    /// session guard a new owner takes first. A worker thread or job can
+    /// still hold this daemon for a moment after `shutdown`; the session
+    /// is free whoever holds it.
+    pub fn release_session(&self) {
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(|e| e.into_inner());
+        drop(registry.lease.take());
+        drop(registry.session_guard.take());
     }
 
     /// Stop the terminal readers and the journal writer; with
@@ -350,7 +356,7 @@ impl Mux {
                 anyhow::bail!("daemon generation changed; identify again");
             }
         }
-        self.control_clients.begin_daemon_handoff(requesting_client, request.force)?;
+        self.clients.begin_daemon_handoff(requesting_client, request.force)?;
         Ok(actual_identity)
     }
 
@@ -359,24 +365,24 @@ impl Mux {
         requesting_client: u64,
         acknowledge: impl FnOnce() -> std::io::Result<()>,
     ) -> anyhow::Result<()> {
-        self.control_clients.commit_daemon_handoff_after_ack(requesting_client, acknowledge)
+        self.clients.commit_daemon_handoff_after_ack(requesting_client, Box::new(acknowledge))
     }
 
     pub(crate) fn daemon_handoff_in_progress(&self) -> bool {
-        self.control_clients.daemon_handoff_in_progress()
+        self.clients.daemon_handoff_in_progress()
     }
 
     /// The handoff was acknowledged to its requester; it can no longer be
     /// cancelled.
     pub(crate) fn daemon_handoff_committed(&self) -> bool {
-        self.control_clients.daemon_handoff_committed()
+        self.clients.daemon_handoff_committed()
     }
 
     /// Releases `requesting_client`'s pending handoff, and with it the
     /// idle-stop fence an idle stop raised (server/stop_if_idle.rs). Never
     /// called with the workspace registry locked.
     pub fn cancel_daemon_handoff(&self, requesting_client: u64) {
-        if self.control_clients.cancel_daemon_handoff(requesting_client) {
+        if self.clients.cancel_daemon_handoff(requesting_client) {
             self.settle_idle_stop_fence();
         }
     }
@@ -391,7 +397,7 @@ impl Mux {
     pub(crate) fn settle_idle_stop_fence(&self) {
         let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(owner) = registry.idle_stop_fence_owner() else { return };
-        if self.control_clients.daemon_handoff_held_by(owner) {
+        if self.clients.daemon_handoff_held_by(owner) {
             return;
         }
         if let Err(error) = registry.set_idle_stop_fence(None) {

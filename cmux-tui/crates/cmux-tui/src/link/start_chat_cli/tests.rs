@@ -10,10 +10,13 @@ use super::ledger::{LIMIT, Ledger, Send, WORKSPACE_LIMIT};
 use super::pick::{self, Candidate, Destination};
 use super::trust::{level_at, trusted_at};
 use super::{
-    Ensure, Flags, Keys, Lease, StartCopy, ensure_answer, github_repo, import, made_no_machine,
-    origin_url, percent_segment, pin, plan, plan_with, refused, remote_name, setup_state,
-    too_broad, valid_environment, valid_key, valid_repo, valid_workspace,
+    Ensure, Flags, Keys, Lease, StartCopy, ensure_answer, ensured_in_environment, github_repo,
+    import, made_no_machine, origin_url, percent_segment, pin, plan, plan_with, refused,
+    remote_name, setup_state, too_broad, valid_environment, valid_key, valid_repo, valid_workspace,
 };
+
+#[path = "cloud_options_tests.rs"]
+mod cloud_options;
 
 const ME: &str = "user-leo";
 const TEAMMATE: &str = "user-austin";
@@ -54,6 +57,25 @@ fn a_lost_create_answer_keeps_its_name_team_and_pending_create_before_a_workspac
 }
 
 #[test]
+fn a_settings_retry_pins_the_signed_in_machine_from_the_current_list() {
+    let scratch = scratch();
+    let path = ledger_in(scratch.path());
+    let key = key();
+    assert_eq!(pin(&path, &key, ACCOUNT, "vm-a", None)["ok"], true);
+    let mut request = json!({
+        "key": key, "account": ACCOUNT, "machine": "vm-b", "loaded": true,
+        "machines": [{"id": "vm-a"}, {"id": "vm-b"}]
+    });
+    let retry = plan(&path, &request.to_string());
+    assert_eq!(retry["machine"], "vm-b");
+    assert!(retry["ensured"].is_null(), "an existing VM must not be deleted on failure");
+    request["machines"] = json!([{"id": "vm-a"}]);
+    let missing = plan(&path, &request.to_string());
+    assert_eq!(missing["ok"], false);
+    assert_eq!(missing["error_code"], "not_found");
+}
+
+#[test]
 fn a_definitive_create_refusal_rotates_only_that_attempt_and_allows_a_fresh_pick() {
     let scratch = scratch();
     let path = ledger_in(scratch.path());
@@ -91,11 +113,11 @@ fn a_definitive_create_refusal_rotates_only_that_attempt_and_allows_a_fresh_pick
     assert_eq!(plan(&path, &request)["create_key"], new_key);
     assert_eq!(plan(&path, &request)["create_sent"], true);
     assert_eq!(super::create_refused(&path, &key, ACCOUNT, new_key)["ok"], true);
-    // The person's own machine, the workspace's, is reused: the fresh pick goes there.
+    // The person's own machine, even the workspace's, is never reused: the fresh pick makes a new one.
     Ledger::update(&path, |pins| pins.bind("ws-1", ACCOUNT, "other")).expect("bind");
     let request = json!({"key": key, "account": ACCOUNT, "workspace": "ws-1", "loaded": true,
         "user": ME, "machines": [{"id": "other", "title": "cloud-chats", "created_by": ME, "status": "running"}]}).to_string();
-    assert_eq!(plan(&path, &request)["machine"], "other");
+    assert_eq!(plan(&path, &request)["machine"], Value::Null);
 }
 
 /// The server keeps a create's key per caller: the person's session (direct) and the Mac's
@@ -207,8 +229,8 @@ fn a_stranded_start_deletes_its_machine_only_when_no_other_send_took_it() {
     assert_eq!(pin(&path, &first, ACCOUNT, "vm-new", Some("ws-1"))["ok"], true);
     assert_eq!(
         plan(&path, &on(&key()))["machine"],
-        "vm-new",
-        "a new start reuses the person's machine"
+        Value::Null,
+        "a new start makes its own machine"
     );
     assert_eq!(pin(&path, &second, ACCOUNT, "vm-new", Some("ws-1"))["ok"], true);
     assert_eq!(plan(&path, &on(&second))["machine"], "vm-new");
@@ -217,9 +239,21 @@ fn a_stranded_start_deletes_its_machine_only_when_no_other_send_took_it() {
         super::strand(&path, &first, ACCOUNT, "vm-new"),
         json!({"ok": true, "delete": false})
     );
+    assert_eq!(
+        plan(&path, &on(&second))["machine"],
+        "vm-new",
+        "the pinned retry keeps its machine"
+    );
+    // Released, not deleted: it is still the person's running machine, but a fresh send makes its own.
+    assert_eq!(
+        plan(&path, &on(&key()))["machine"],
+        Value::Null,
+        "a fresh send never reuses the person's machine"
+    );
     // The second fails for good too, after a third was pinned to it: still shared.
     let third = key();
     assert_eq!(pin(&path, &third, ACCOUNT, "vm-new", Some("ws-1"))["ok"], true);
+    assert_eq!(plan(&path, &on(&third))["machine"], "vm-new");
     assert_eq!(super::strand(&path, &second, ACCOUNT, "vm-new")["delete"], false);
 
     // Alone on its machine: the strand deletes it, and the workspace's next send never finds it.
@@ -265,19 +299,18 @@ fn key() -> String {
     format!("0000000A-0000-4000-8000-{:012X}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
-fn scratch() -> tempfile::TempDir {
+pub(super) fn scratch() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir")
 }
 
-fn ledger_in(dir: &Path) -> PathBuf {
+pub(super) fn ledger_in(dir: &Path) -> PathBuf {
     dir.join("cloud-start-chat").join("destinations.json")
 }
 
 /// Leo, 2026-10-31: "1 workspace per vm for now". `pick::destination` alone
 /// never hands a new workspace a listed machine: not a teammate's, not this
 /// person's free one or one named for chats, not one paused by the idle
-/// timer, not a lane VM. Reusing the person's own machine is `pick::reuse`'s,
-/// after it (cmux#51731).
+/// timer, not a lane VM. No later step reuses one either: a new send makes a new machine.
 #[test]
 fn a_free_machine_of_mine_is_not_reused_for_a_new_workspace() {
     let listed = [
@@ -291,15 +324,18 @@ fn a_free_machine_of_mine_is_not_reused_for_a_new_workspace() {
     ];
     let mut pins = Ledger::default();
     pins.record("vm-free", &send(&key()));
-    assert_eq!(pick::destination(&send(&key()), &mut pins, &listed, &[], true), Destination::New);
+    assert_eq!(
+        pick::destination(&send(&key()), &mut pins, &listed, &[], true, None),
+        Destination::New
+    );
     assert_eq!(pins.workspace_machine("ws-new", ACCOUNT), None);
 }
 
 #[test]
 fn a_new_machine_for_chats_gets_a_free_name() {
-    assert_eq!(pick::new_machine_name(["fs-lane-1"]), "cloud-chats");
-    assert_eq!(pick::new_machine_name(["Cloud-Chats", "cloud-chats-2"]), "cloud-chats-3");
-    assert_eq!(pick::new_machine_name([" cloud-chats "]), "cloud-chats-2");
+    assert_eq!(pick::new_machine_name(["fs-lane-1"], None), "cloud-chats");
+    assert_eq!(pick::new_machine_name(["Cloud-Chats", "cloud-chats-2"], None), "cloud-chats-3");
+    assert_eq!(pick::new_machine_name([" cloud-chats "], None), "cloud-chats-2");
 }
 
 /// #28845: the first try took vm-a; then vm-a dropped its link and the list's
@@ -310,20 +346,23 @@ fn a_retry_of_the_same_send_stays_on_its_first_trys_machine() {
     let mut pins = Ledger::default();
     let key = key();
     let first = [machine("vm-a", "spare-a"), machine("vm-b", "spare-b")];
-    assert_eq!(pick::destination(&send(&key), &mut pins, &first, &[], true), Destination::New);
+    assert_eq!(
+        pick::destination(&send(&key), &mut pins, &first, &[], true, None),
+        Destination::New
+    );
     // The App made vm-a for it and pinned it.
     pins.record("vm-a", &send(&key));
     let later = [machine("vm-b", "spare-b"), machine("vm-a", "spare-a")];
     assert_eq!(
-        pick::destination(&send(&key), &mut pins, &later, &[], true),
+        pick::destination(&send(&key), &mut pins, &later, &[], true, None),
         Destination::Machine("vm-a".into())
     );
     assert_eq!(
-        pick::destination(&send(&key.to_lowercase()), &mut pins, &later, &[], false),
+        pick::destination(&send(&key.to_lowercase()), &mut pins, &later, &[], false, None),
         Destination::Machine("vm-a".into())
     );
     assert_eq!(
-        pick::destination(&send(&self::key()), &mut pins, &later, &[], true),
+        pick::destination(&send(&self::key()), &mut pins, &later, &[], true, None),
         Destination::New
     );
 }
@@ -334,12 +373,12 @@ fn a_retry_whose_machine_is_gone_picks_afresh_and_a_retry_of_a_new_machine_stays
     let key = key();
     pins.record("vm-gone", &send(&key));
     let now = [machine("vm-b", "spare-b")];
-    assert_eq!(pick::destination(&send(&key), &mut pins, &now, &[], true), Destination::New);
+    assert_eq!(pick::destination(&send(&key), &mut pins, &now, &[], true, None), Destination::New);
     assert_eq!(pins.machine(&send(&key)), None);
     // A machine made for the first try (the list is not loaded yet) is kept for its retry.
     pins.record("vm-new", &send(&key));
     assert_eq!(
-        pick::destination(&send(&key), &mut pins, &now, &[], false),
+        pick::destination(&send(&key), &mut pins, &now, &[], false, None),
         Destination::Machine("vm-new".into())
     );
 }
@@ -428,12 +467,12 @@ fn plan_pins_a_machine_that_exists_and_names_a_new_one_otherwise() {
     let retry = json!({"key": key.to_uppercase(), "account": ACCOUNT, "user": ME, "loaded": false, "machines": []});
     assert_eq!(plan(&path, &retry.to_string())["machine"], json!("vm-new"));
 
-    // The person's own machine is reused, even by a send from no workspace.
+    // The person's own free machine is never reused, even by a send from no workspace.
     let free = json!({"key": self::key(), "account": ACCOUNT, "user": ME, "loaded": true, "machines": [
         {"id": "vm-free", "title": "spare", "created_by": ME, "status": "running", "connected": true, "chats": 0},
     ]});
     let answer = plan(&path, &free.to_string());
-    assert_eq!(answer["machine"], json!("vm-free"), "{answer}");
+    assert_eq!(answer["machine"], Value::Null, "{answer}");
     assert_eq!(plan(&path, "{")["error_code"], json!("bad_request"));
     assert_eq!(
         plan(&path, &json!({"key": "nope"}).to_string())["error_code"],
@@ -442,23 +481,57 @@ fn plan_pins_a_machine_that_exists_and_names_a_new_one_otherwise() {
 }
 
 #[test]
-fn a_copied_folder_keeps_move_to_clouds_name_under_the_sends_place() {
-    // The name `CloudMoveFolder.remoteName` gives: the folder's name and 24 bits of FNV-1a.
-    assert_eq!(remote_name("/Users/me/src/paint"), "paint");
-    assert_eq!(remote_name("/"), "folder");
+fn an_explicit_provider_never_reuses_the_default_machine() {
+    for provider in ["gcp", "own-host", "freestyle"] {
+        let dir = scratch();
+        let path = ledger_in(dir.path());
+        let request = json!({"key": key(), "account": ACCOUNT, "user": ME, "loaded": true,
+        "provider": provider, "machines": [{"id": "vm-free", "title": "cloud-chats", "created_by": ME,
+        "status": "running", "connected": true}]})
+    .to_string();
+        let answer = plan(&path, &request);
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(answer["machine"], Value::Null, "explicit provider must cold-create");
+    }
+}
+
+#[test]
+fn an_unknown_provider_is_rejected_before_selection() {
+    let dir = scratch();
+    let path = ledger_in(dir.path());
+    let answer = plan(
+        &path,
+        &json!({"key": key(), "account": ACCOUNT, "provider": "hetzner", "machines": []})
+            .to_string(),
+    );
+    assert_eq!(answer["error_code"], "bad_request");
+}
+
+#[test]
+fn a_copied_folder_keeps_its_basename_under_the_sends_unique_place() {
+    let paint = remote_name("/Users/me/src/paint");
+    assert_eq!(paint, "paint");
+    let folder = remote_name("/");
+    assert_eq!(folder, "folder");
+    assert_eq!(remote_name("/tmp/.."), "folder");
+    assert_eq!(remote_name("/tmp/."), "folder");
+    for basename in ["a".repeat(255), "é".repeat(127)] {
+        let remote = remote_name(&format!("/tmp/{basename}"));
+        assert_eq!(remote, basename);
+    }
     let copy = copy_of("/Users/me/src/paint", "web/app");
     let place = copy.fresh_place();
     let send = format!("chats/{}/", copy.key.to_lowercase());
     assert!(place.starts_with(&send) && place.len() == send.len() + 8, "{place}");
     assert_ne!(copy.fresh_place(), place, "each copy gets a folder of its own");
     let (folder, chat) = copy.remote("/home/cmux/work", &place);
-    assert_eq!(folder, format!("/home/cmux/work/{place}/paint"));
-    assert_eq!(chat, format!("/home/cmux/work/{place}/paint/web/app"));
+    assert_eq!(folder, format!("/home/cmux/work/{place}/{paint}"));
+    assert_eq!(chat, format!("/home/cmux/work/{place}/{paint}/web/app"));
     let top = StartCopy { subpath: String::new(), ..copy };
-    assert_eq!(top.remote("/root/work/", &place).1, format!("/root/work/{place}/paint"));
+    assert_eq!(top.remote("/root/work/", &place).1, format!("/root/work/{place}/{paint}"));
 }
 
-fn copy_of(local: &str, subpath: &str) -> StartCopy {
+pub(super) fn copy_of(local: &str, subpath: &str) -> StartCopy {
     StartCopy {
         key: key(),
         account: ACCOUNT.into(),
@@ -498,7 +571,8 @@ fn a_copy_tries_the_next_work_root_only_when_the_first_is_not_the_machines_home(
     // Both roots were tried with the same folder of the send's own.
     let place = seen.borrow()[1].strip_prefix("/root/work/").unwrap().to_string();
     assert_eq!(seen.borrow()[0], format!("/home/cmux/work/{place}"));
-    let place = place.strip_suffix("/paint").unwrap();
+    let suffix = format!("/{}", remote_name(&copy.local));
+    let place = place.strip_suffix(&suffix).unwrap();
     assert_eq!(answer["chat"], json!(copy.remote("/root/work", place).1));
 
     // Another failure stops at once, with its code (the App's outdated-machine retry reads it).
@@ -536,6 +610,35 @@ fn a_retry_after_a_finished_copy_never_copies_again() {
     let elsewhere = StartCopy { machine: "vm-b".into(), ..copy }.run(&path, &push);
     assert_eq!(elsewhere["copied"], json!(true));
     assert_eq!(*count.borrow(), 2);
+}
+
+#[test]
+fn a_projected_chat_opens_at_the_selected_subpath_and_retries_at_the_same_path() {
+    for subpath in ["", "web/app"] {
+        let dir = scratch();
+        let path = ledger_in(dir.path());
+        let copy = copy_of("/Users/me/src/paint", subpath);
+        let first = copy.run(&path, &|_: &Path, _: &Path, _: &str| {
+            Ok(super::pushed_fields(&json!({
+                "mode": "projected", "projected": {"name": "chat-key"},
+                "chat": "chat-key", "folder": "wrong", "copied": false,
+            })))
+        });
+        assert_eq!(first["ok"], true, "{first}");
+        assert_eq!(first["mode"], "projected");
+        assert_eq!(first["projected"]["name"], "chat-key");
+        assert_eq!(first["copied"], true, "the first preparation is complete, not cached");
+        let folder = first["folder"].as_str().unwrap();
+        let expected =
+            if subpath.is_empty() { folder.to_string() } else { format!("{folder}/{subpath}") };
+        assert_eq!(first["chat"], expected);
+        let retry = copy.run(&path, &|_: &Path, _: &Path, _: &str| {
+            panic!("a prepared projection must not be replaced on retry")
+        });
+        assert_eq!(retry["chat"], first["chat"]);
+        assert_eq!(retry["folder"], first["folder"]);
+        assert_eq!(retry["copied"], false);
+    }
 }
 
 /// A seed that answered at the chat's head is the send's copy: the chat opens in that
@@ -804,7 +907,10 @@ fn a_send_is_kept_under_the_account_it_began_in() {
     let in_b = Send::new(&key, TEAM_B);
     let listed = [machine("vm-a", "spare-a"), machine("vm-b", "spare-b")];
     assert_eq!(pins.machine(&in_b), None);
-    assert_eq!(pick::destination(&in_b, &mut pins, &listed[1..], &[], true), Destination::New);
+    assert_eq!(
+        pick::destination(&in_b, &mut pins, &listed[1..], &[], true, None),
+        Destination::New
+    );
     pins.record("vm-b", &in_b);
     assert_eq!(pins.machine(&send(&key)).as_deref(), Some("vm-a"));
     assert_eq!(pins.machine(&in_b).as_deref(), Some("vm-b"));
@@ -814,11 +920,11 @@ fn a_send_is_kept_under_the_account_it_began_in() {
     let only_a = [machine("vm-a", "spare-a")];
     pins.bind("ws-a", ACCOUNT, "vm-a");
     assert_eq!(
-        pick::destination(&send(&self::key()), &mut pins, &only_a, &[], true),
+        pick::destination(&send(&self::key()), &mut pins, &only_a, &[], true, None),
         Destination::New
     );
     assert_eq!(
-        pick::destination(&Send::new(&self::key(), TEAM_B), &mut pins, &only_a, &[], true),
+        pick::destination(&Send::new(&self::key(), TEAM_B), &mut pins, &only_a, &[], true, None),
         Destination::New
     );
     assert_eq!(pins.workspace_machine("ws-a", TEAM_B), None);
@@ -835,10 +941,13 @@ fn a_pin_to_a_machine_made_since_the_list_was_read_is_kept() {
     let listed = [machine("vm-free", "spare")];
     let stored = ["vm-new".to_string()];
     assert_eq!(
-        pick::destination(&send(&key), &mut pins, &listed, &stored, true),
+        pick::destination(&send(&key), &mut pins, &listed, &stored, true, None),
         Destination::Machine("vm-new".into())
     );
-    assert_eq!(pick::destination(&send(&key), &mut pins, &listed, &[], true), Destination::New);
+    assert_eq!(
+        pick::destination(&send(&key), &mut pins, &listed, &[], true, None),
+        Destination::New
+    );
     assert_eq!(pins.machine(&send(&key)), None);
 }
 
@@ -854,13 +963,15 @@ fn plan_and_pin_need_the_account_the_send_began_in() {
         json!({"key": key, "account": account, "user": ME, "loaded": true, "machines": machines})
             .to_string()
     };
-    assert_eq!(plan(&path, &request(json!(ACCOUNT)))["machine"], json!("vm-free"));
+    assert_eq!(plan(&path, &request(json!(ACCOUNT)))["machine"], Value::Null);
     assert_eq!(pin(&path, &key, ACCOUNT, "vm-free", None)["ok"], json!(true));
-    // The same send in another team is another send: its pin is not this one's (it reuses
-    // the person's machine the App lists for that team).
+    // The same send in another team is another send: its pin is not this one's (it makes its own).
     let other = plan(&path, &request(json!("user-leo/team-b")));
-    assert_eq!(other["machine"], json!("vm-free"), "{other}");
-    assert_eq!(other["create_key"], Value::Null, "{other}");
+    assert_eq!(other["machine"], Value::Null, "{other}");
+    // Every answer carries the send's own keys (`moves::cli` refuses one without them), lowercased
+    // by `Keys::of`; the App reads them back from the plan, never rebuilds them from its UUID.
+    let create_key = format!("cloud-start-chat-{}", key.to_lowercase());
+    assert_eq!(other["create_key"], json!(create_key), "{other}");
     let retry =
         json!({"key": key, "account": ACCOUNT, "user": ME, "loaded": false, "machines": []});
     assert_eq!(plan(&path, &retry.to_string())["machine"], json!("vm-free"));
@@ -1094,13 +1205,12 @@ fn the_sends_the_app_kept_before_carry_over_once() {
 
 /// `pick::destination` alone never hands a new send a machine: a Mac workspace's later sends
 /// never take the machine an earlier send made, busy, paused or not yet listed. Only a retry of a
-/// send stays on its first try's machine. Reusing the person's open machine is `pick::reuse`'s
-/// separate step in `plan` (two_cloud_chats_share_one_machine).
+/// send stays on its first try's machine (every_new_cloud_chat_gets_its_own_machine).
 #[test]
 fn destination_alone_gives_a_new_send_no_machine_even_in_a_workspace_that_has_one() {
     let mut pins = Ledger::default();
     let to = |pins: &mut Ledger, listed: &[Candidate], loaded: bool| {
-        pick::destination(&send(&key()), pins, listed, &[], loaded)
+        pick::destination(&send(&key()), pins, listed, &[], loaded, None)
     };
     assert_eq!(to(&mut pins, &[], true), Destination::New);
     // The App made vm-a and pinned it to the workspace (`pin --workspace`).
@@ -1118,12 +1228,11 @@ fn destination_alone_gives_a_new_send_no_machine_even_in_a_workspace_that_has_on
     assert_eq!(pins.workspace_machine("ws-b", ACCOUNT).as_deref(), Some("vm-b"));
 }
 
-/// The user, 2026-11-24, on a machine list of cloud-chats … cloud-chats-7: "i should be making a
-/// new machine every time i press enter on the chat?" Two Cloud chats share one machine: the
-/// second plan reuses the machine the first made (open, or paused: the start resumes it), and a
-/// retry of the first send still answers its machine.
+/// The user, 2026-11-29: "never reuse any machines ... always make new ones". Every new Cloud chat
+/// plans a new machine, whatever the person already has (open, paused, made by an earlier send of
+/// the same workspace); only a retry of the same send stays on the machine its first try took.
 #[test]
-fn two_cloud_chats_share_one_machine() {
+fn every_new_cloud_chat_gets_its_own_machine() {
     let dir = scratch();
     let path = ledger_in(dir.path());
     let request = |key: &str, machines: &Value, loaded: bool| {
@@ -1144,41 +1253,77 @@ fn two_cloud_chats_share_one_machine() {
     ]);
     let next = plan(&path, &request(&second, &listed, true));
     assert_eq!(next["ok"], json!(true), "{next}");
-    assert_eq!(next["machine"], json!("vm-a"), "{next}");
-    assert_eq!(next["new_name"], Value::Null, "{next}");
-    // A third chat, its machine paused: the same machine (the start resumes it), never a new one.
+    assert_eq!(next["machine"], Value::Null, "{next}");
+    assert_eq!(next["new_name"], json!("cloud-chats-2"), "{next}");
+    // Paused, or several of the person's open ones: still a new machine.
     let paused = json!([
         {"id": "vm-a", "title": "cloud-chats", "created_by": ME, "status": "paused", "connected": false},
     ]);
-    assert_eq!(plan(&path, &request(&key(), &paused, true))["machine"], json!("vm-a"));
-    // An open machine of the person's goes before a paused one; a teammate's, a fleet VM and a
-    // failed one never.
+    assert_eq!(plan(&path, &request(&key(), &paused, true))["machine"], Value::Null);
     let several = json!([
         {"id": "vm-paused", "title": "cloud-chats-2", "created_by": ME, "status": "paused"},
-        {"id": "vm-mate", "title": "cloud-chats-3", "created_by": TEAMMATE, "status": "running", "connected": true},
-        {"id": "vm-fleet", "title": "fs-lane-1", "created_by": ME, "status": "running", "connected": true},
-        {"id": "vm-failed", "title": "cloud-chats-4", "created_by": ME, "status": "failed", "connected": true},
-        {"id": "vm-open", "title": "auto-demo", "created_by": ME, "status": "running"},
+        {"id": "vm-open", "title": "auto-demo", "created_by": ME, "status": "running", "connected": true},
     ]);
-    assert_eq!(plan(&path, &request(&key(), &several, true))["machine"], json!("vm-open"));
-    let none_mine = json!([
-        {"id": "vm-mate", "title": "cloud-chats", "created_by": TEAMMATE, "status": "running", "connected": true},
-        {"id": "vm-fleet", "title": "fs-lane-1", "created_by": ME, "status": "running", "connected": true},
-    ]);
-    let fresh = plan(&path, &request(&key(), &none_mine, true));
+    let fresh = plan(&path, &request(&key(), &several, true));
     assert_eq!(fresh["machine"], Value::Null, "{fresh}");
-    assert_eq!(fresh["new_name"], json!("cloud-chats-2"), "{fresh}");
-    // A send that asks for what the open machine may not be makes a new one: a Cloud image of its
-    // own (the Environment picker), or a size above the chat size.
-    for asks in [json!({"environment": "env_0123456789abcdef01234567"}), json!({"size": "lg"})] {
-        let mut body: Value = serde_json::from_str(&request(&key(), &listed, true)).unwrap();
-        body.as_object_mut().unwrap().extend(asks.as_object().unwrap().clone());
-        let own = plan(&path, &body.to_string());
-        assert_eq!(own["machine"], Value::Null, "{asks}: {own}");
-    }
+    assert_eq!(fresh["new_name"], json!("cloud-chats"), "{fresh}");
     // A retry of the first send stays on its machine.
     assert_eq!(plan(&path, &request(&first, &listed, true))["machine"], json!("vm-a"));
     assert_eq!(plan(&path, &request(&first, &json!([]), false))["machine"], json!("vm-a"));
+}
+
+/// Production GUI environments probe, run 46120614401: the automatic path's first Cloud chat reused the
+/// person's paused `probe-link-connect`, which never came up. A new send never takes another machine of
+/// the person's now, so it plans a new one; a machine pinned to the send that can't connect is dropped
+/// for a new one. A machine the person named, or one made for this send, never falls back.
+#[test]
+fn a_new_send_never_lands_on_a_stuck_machine_of_the_persons() {
+    let dir = scratch();
+    let path = ledger_in(dir.path());
+    let request = |key: &str, machines: &Value, extra: Value| {
+        let mut body = json!({"key": key, "account": ACCOUNT, "workspace": "ws-a", "user": ME,
+            "loaded": true, "machines": machines});
+        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        body.to_string()
+    };
+    let paused = json!([
+        {"id": "vm-stuck", "title": "probe-link-connect", "created_by": ME, "status": "paused"},
+        {"id": "vm-chats", "title": "cloud-chats", "created_by": TEAMMATE, "status": "running", "connected": true},
+    ]);
+    let send = key();
+    let first = plan(&path, &request(&send, &paused, json!({})));
+    assert_eq!(first["ok"], json!(true), "{first}");
+    assert_eq!(first["machine"], Value::Null, "{first}");
+    assert_eq!(first["new_name"], json!("cloud-chats-2"), "{first}");
+    // A send pinned to a machine that didn't connect (a repick, say) is planned again without it.
+    let repicked = key();
+    assert_eq!(pin(&path, &repicked, ACCOUNT, "vm-stuck", Some("ws-c"))["ok"], json!(true));
+    let again = plan(&path, &request(&repicked, &paused, json!({"unreachable": ["vm-stuck"]})));
+    assert_eq!(again["machine"], Value::Null, "{again}");
+    let kept = Ledger::update(&path, |pins| pins.clone()).unwrap();
+    assert_eq!(kept.machine(&self::send(&repicked)), None);
+    // A machine the person named stays theirs: no fallback, and `unreachable` doesn't move it.
+    let named = key();
+    let chosen = plan(
+        &path,
+        &request(&named, &paused, json!({"machine": "vm-stuck", "unreachable": ["vm-stuck"]})),
+    );
+    assert_eq!(chosen["machine"], json!("vm-stuck"), "{chosen}");
+    assert_eq!(chosen["falls_back"], json!(false), "{chosen}");
+    // A machine made for this send keeps its pin (its own start bounds and replaces it): no fallback.
+    let made = key();
+    let planned = plan(&path, &request(&made, &json!([]), json!({})));
+    assert_eq!(planned["machine"], Value::Null, "{planned}");
+    assert_eq!(
+        super::create_begin(&path, &made, ACCOUNT, "cloud-chats", &Keys::of(&made).create)["ok"],
+        json!(true)
+    );
+    assert_eq!(pin(&path, &made, ACCOUNT, "vm-made", Some("ws-b"))["ok"], json!(true));
+    let listed =
+        json!([{"id": "vm-made", "title": "cloud-chats", "created_by": ME, "status": "starting"}]);
+    let retry = plan(&path, &request(&made, &listed, json!({"unreachable": ["vm-made"]})));
+    assert_eq!(retry["machine"], json!("vm-made"), "{retry}");
+    assert_eq!(retry["falls_back"], json!(false), "{retry}");
 }
 
 /// A machine one workspace has is never given to another: not by a plan, and
@@ -1189,7 +1334,10 @@ fn a_machine_bound_to_one_workspace_is_not_taken_by_another() {
     let mut pins = Ledger::default();
     assert!(pick::claim(&mut pins, "ws-a", ACCOUNT, "vm-a"));
     let listed = [machine("vm-a", "cloud-chats")];
-    assert_eq!(pick::destination(&send(&key()), &mut pins, &listed, &[], true), Destination::New);
+    assert_eq!(
+        pick::destination(&send(&key()), &mut pins, &listed, &[], true, None),
+        Destination::New
+    );
     assert!(!pick::claim(&mut pins, "ws-b", ACCOUNT, "vm-a"));
     assert_eq!(pins.workspace_machine("ws-b", ACCOUNT), None);
     // The same workspace may claim it again; another account's workspace of that id is apart.
@@ -1217,7 +1365,7 @@ fn a_retry_stays_on_its_first_trys_machine_even_after_its_workspace_moved_on() {
     pins.bind("ws-a", ACCOUNT, "vm-b");
     let listed = [machine("vm-a", "a"), machine("vm-b", "b")];
     assert_eq!(
-        pick::destination(&send(&first), &mut pins, &listed, &[], true),
+        pick::destination(&send(&first), &mut pins, &listed, &[], true, None),
         Destination::Machine("vm-a".into())
     );
 }
@@ -1243,10 +1391,10 @@ fn plan_and_pin_keep_a_retrys_machine_across_a_relaunch() {
         {"id": "vm-free", "title": "spare", "created_by": ME, "status": "running", "connected": true, "chats": 0},
         {"id": "vm-a", "title": "cloud-chats", "created_by": ME, "status": "running", "connected": true, "chats": 1},
     ]);
-    // A new send in ws-a reuses ws-a's vm-a; one in ws-b reuses the machine sent to last (vm-a).
-    assert_eq!(plan(&path, &request(&key(), "ws-a", &listed))["machine"], json!("vm-a"));
+    // A new send in ws-a or ws-b makes its own machine, never ws-a's vm-a.
+    assert_eq!(plan(&path, &request(&key(), "ws-a", &listed))["machine"], Value::Null);
     let second = key();
-    assert_eq!(plan(&path, &request(&second, "ws-b", &listed))["machine"], json!("vm-a"));
+    assert_eq!(plan(&path, &request(&second, "ws-b", &listed))["machine"], Value::Null);
     assert_eq!(pin(&path, &second, ACCOUNT, "vm-b", Some("ws-b"))["ok"], json!(true));
     // After a relaunch, each send's retry stays on its own machine.
     let relaunched = Ledger::update(&path, |pins| pins.clone()).unwrap();
@@ -1262,12 +1410,12 @@ fn plan_and_pin_keep_a_retrys_machine_across_a_relaunch() {
     let raced = Ledger::update(&path, |pins| pins.clone()).unwrap();
     assert_eq!(raced.workspace_machine("ws-a", ACCOUNT).as_deref(), Some("vm-a"));
     assert_eq!(raced.machine(&send(&racing)).as_deref(), Some("vm-race"));
-    // vm-a fails: a retry of the first send whose machine is gone from the list picks afresh,
-    // the person's other machine.
+    // vm-a fails: a retry of the first send whose machine is gone from the list makes a new one,
+    // never the person's other machine.
     let failed = json!([
         {"id": "vm-other", "title": "spare", "created_by": ME, "status": "running", "connected": true},
     ]);
-    assert_eq!(plan(&path, &request(&first, "ws-a", &failed))["machine"], json!("vm-other"));
+    assert_eq!(plan(&path, &request(&first, "ws-a", &failed))["machine"], Value::Null);
 
     // A ledger written before workspaces (the sends' list alone) still reads.
     let older = scratch();
@@ -1334,8 +1482,8 @@ fn a_repick_moves_a_sends_retry_to_the_picked_machine() {
     ]);
     let request = json!({"key": send_key, "account": ACCOUNT, "workspace": "ws-a", "user": ME, "loaded": true, "machines": machines})
         .to_string();
-    // A first send reuses the person's open machine (pick.rs: never a fleet VM such as sr2-*).
-    assert_eq!(plan(&path, &request)["machine"], json!("vm-zesty"));
+    // A first send makes its own machine, never the person's open one.
+    assert_eq!(plan(&path, &request)["machine"], Value::Null);
     let (from, to) = ("vm-sr2", "vm-zesty");
     assert_eq!(pin(&path, &send_key, ACCOUNT, from, Some("ws-a"))["ok"], json!(true));
     // The first try's copy finished there.
@@ -2365,16 +2513,21 @@ fn a_projection_goes_first_and_only_a_folder_not_projected_is_seeded_or_copied()
     // Projected: the seed or copy never runs.
     let projected = json!({"mode": "projected", "projected": {"name": "chat-k"}});
     let answer = super::projected_or(
-        || Some(Ok(projected.clone())),
+        || Ok(projected.clone()),
         || panic!("a projected folder is never seeded or copied too"),
     );
     assert_eq!(answer, Ok(projected));
 
     // Not projected (off, a machine without projection-v1, or projecting failed): the
     // head-first seed or held copy runs, and its answer or failure is the push's.
+    // A projection that failed is never silent: its first error line rides on the answer.
     let ran = std::cell::Cell::new(false);
+    let fell = crate::link::sync_cli::project::Fallback {
+        code: "projection.failed",
+        why: "the machine did not mount the manifest".into(),
+    };
     let answer = super::projected_or(
-        || None,
+        || Err(Some(fell.clone())),
         || {
             ran.set(true);
             Err(anyhow::anyhow!("the machine went away"))
@@ -2383,4 +2536,112 @@ fn a_projection_goes_first_and_only_a_folder_not_projected_is_seeded_or_copied()
     assert!(ran.get(), "a folder not projected is seeded or copied");
     let failure = answer.unwrap_err();
     assert_eq!(failure["ok"], json!(false), "{failure}");
+    assert_eq!(failure["projection_fallback"]["code"], json!("projection.failed"), "{failure}");
+
+    // Projection off is a choice, not a fallback: the copy's answer carries none.
+    let answer =
+        super::projected_or(|| Err(None), || Err(anyhow::anyhow!("the machine went away")));
+    assert!(answer.unwrap_err().get("projection_fallback").is_none());
+}
+
+#[test]
+fn claude_plans_keep_the_explicit_machine_and_environment() {
+    let dir = scratch();
+    let path = ledger_in(dir.path());
+    let mut request = json!({
+        "key": key(), "account": ACCOUNT, "loaded": true, "environment": ENV, "claude_machine_login": true,
+        "machines": [
+            {"id": "vm_a", "claude_ready": true, "environment": "env_fedcba9876543210fedcba98"},
+            {"id": "vm_b", "claude_ready": true, "environment": ENV},
+            {"id": "vm_c", "claude_ready": true},
+            {"id": "vm_d", "environment": ENV}
+        ],
+    });
+    assert_eq!(plan(&path, &request.to_string())["machine"], Value::Null);
+    request["machine"] = json!("vm_d");
+    assert_eq!(plan(&path, &request.to_string())["machine"], "vm_d");
+    request["machine"] = json!("vm_a");
+    assert_eq!(plan(&path, &request.to_string())["error_code"], "environment_mismatch");
+    request["machine"] = Value::Null;
+    assert_eq!(
+        plan(&path, &request.to_string())["machine"],
+        "vm_d",
+        "the send's retry keeps its pin"
+    );
+    request["environment"] = json!("env_fedcba9876543210fedcba98");
+    assert_eq!(plan(&path, &request.to_string())["error_code"], "environment_mismatch");
+    request["key"] = json!(key());
+    request["machines"] = json!([{"id": "vm_c", "claude_ready": true}]);
+    assert_eq!(plan(&path, &request.to_string())["machine"], Value::Null);
+}
+
+#[test]
+fn an_explicit_machine_requires_environment_proof_before_it_can_be_pinned() {
+    let dir = scratch();
+    let path = ledger_in(dir.path());
+    let mut request = json!({
+        "key": key(), "account": ACCOUNT, "loaded": true, "environment": ENV,
+        "machine": "vm_a", "machines": [{"id": "vm_a"}]
+    });
+    assert_eq!(plan(&path, &request.to_string())["error_code"], "environment_mismatch");
+    request["machines"] = json!([{"id": "vm_a", "environment": ENV}]);
+    assert_eq!(plan(&path, &request.to_string())["machine"], "vm_a");
+    request["machine"] = Value::Null;
+    assert_eq!(plan(&path, &request.to_string())["machine"], "vm_a");
+    request["machines"] = json!([]);
+    request["stored"] = json!(["vm_a"]);
+    assert_eq!(plan(&path, &request.to_string())["machine"], "vm_a");
+    request["machines"] = json!([{"id": "vm_a", "environment": "env_fedcba9876543210fedcba98"}]);
+    assert_eq!(plan(&path, &request.to_string())["error_code"], "environment_mismatch");
+}
+
+#[test]
+fn a_cloud_route_keeps_the_default_plan_even_if_a_machine_has_a_claude_login() {
+    let dir = scratch();
+    let path = ledger_in(dir.path());
+    let mut request = json!({
+        "key": key(), "account": ACCOUNT, "loaded": true, "claude_machine_login": false,
+        "machines": [{"id": "vm_signed_in", "title": "cloud-chats", "claude_ready": true}],
+    });
+    let gateway = plan(&path, &request.to_string());
+    assert_eq!(gateway["ok"], true, "{gateway}");
+    assert_eq!(gateway["machine"], Value::Null, "{gateway}");
+    assert_eq!(gateway["new_name"], "cloud-chats-2", "{gateway}");
+
+    request["key"] = json!(key());
+    request["claude_machine_login"] = json!(true);
+    let own = plan(&path, &request.to_string());
+    assert_eq!(
+        own["machine"],
+        Value::Null,
+        "a Claude login on a machine never makes it reused: {own}"
+    );
+}
+
+#[test]
+fn an_existing_binding_needs_environment_proof_before_it_can_receive_a_send() {
+    let derived = "denv_0123456789abcdef01234567";
+    let mut line = json!({"environment_id": derived, "created": false});
+    assert!(!ensured_in_environment(&line, ENV));
+    assert!(ensured_in_environment(&line, derived));
+    line["created"] = json!(true);
+    assert!(ensured_in_environment(&line, ENV));
+    line["environment_id"] = Value::Null;
+    assert!(!ensured_in_environment(&line, ENV));
+}
+
+#[test]
+fn an_automatic_claude_send_makes_a_new_machine_and_a_named_one_must_hold_the_folder() {
+    let dir = scratch();
+    let path = ledger_in(dir.path());
+    let mut request = json!({
+        "key": key(), "account": ACCOUNT, "loaded": true, "size": "md", "environment": ENV, "claude_machine_login": true,
+        "machines": [
+            {"id": "vm_a", "claude_ready": true, "environment": ENV, "disk_mb": 4096},
+            {"id": "vm_b", "claude_ready": true, "environment": ENV, "disk_mb": 131072}
+        ]
+    });
+    assert_eq!(plan(&path, &request.to_string())["machine"], Value::Null);
+    request["machine"] = json!("vm_a");
+    assert_eq!(plan(&path, &request.to_string())["fallback_code"], "machine.too_small");
 }

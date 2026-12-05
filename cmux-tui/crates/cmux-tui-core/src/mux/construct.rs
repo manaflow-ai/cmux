@@ -147,6 +147,8 @@ impl Mux {
         provider_workspace: ProviderWorkspaceState,
         #[cfg_attr(not(test), allow(unused_variables))] test_surface_runtime: bool,
     ) -> anyhow::Result<Arc<Self>> {
+        use crate::restore_progress::{RestorePhase, enter};
+        enter(RestorePhase::Snapshot);
         // Continues the registry open's laps: the owner logs them (startup_timings).
         let mut timings = registry.take_open_timings();
         // Warm the pages the adoption's terminal ends write while the restore
@@ -183,6 +185,7 @@ impl Mux {
             rebuild: agent_roster_rebuild,
             unmarked_from: agent_roster_unmarked_from,
         } = agent_roster_restore::restore_agent_roster(&registry)?;
+        enter(RestorePhase::MuxBuild);
         let feed_local = Mutex::new(registry.open_feed_local()?);
         let presentation = registry.presentation_snapshot()?;
         let journal_producers = registry.journal_producer_manifests()?;
@@ -213,8 +216,10 @@ impl Mux {
         // One stage S1 switch for the mux (R-DAEMON-STATE): on, the values a person's key reads are published (the
         // state's routes, the client registry's facts, the link peers, the host proxy authors) and the surface
         // admission budget reserves with atomics.
-        let input_lane = crate::rds_switch::InputLaneSwitch::from_env();
+        let input_lane = Arc::new(crate::rds_switch::InputLaneSwitch::from_env());
         let lane_on = input_lane.on();
+        let apps = Arc::<crate::apps::AppsSlot>::default();
+        let scripts = Arc::<crate::scripts::ScriptsSlot>::default();
         // Opened before the struct build so that the open has its own entry.
         let opening = Instant::now();
         let committed_snapshots = crate::resource_api::CommittedSnapshots::open(
@@ -292,6 +297,7 @@ impl Mux {
             #[cfg(test)]
             terminal_create_after_terminal_reservation: Mutex::new(None),
             pending_terminal_hosts: Mutex::new(HashMap::new()),
+            program_resume: Mutex::new(Default::default()),
             reserved_in_process_terminals: Mutex::new(HashMap::new()),
             #[cfg(test)]
             viewport_split_after_spawn: Mutex::new(None),
@@ -463,7 +469,19 @@ impl Mux {
             exit_settles: Arc::default(),
             terminal_respawns: terminal_respawn::TerminalRespawns::from_env(),
             daemon_shutdown_waker: Mutex::new(None),
-            control_clients: crate::server::ClientRegistry::new(input_lane),
+            clients: (crate::server_hooks::server_hooks().new_clients)(
+                Arc::clone(&input_lane),
+                Arc::clone(&apps),
+                Arc::clone(&scripts),
+            ),
+            apps,
+            tasks: Default::default(),
+            scripts,
+            browser_host: Default::default(),
+            remote_host: Default::default(),
+            remote_agents: Default::default(),
+            computer_use: Default::default(),
+            input_lane,
             tree_reply_flight: Default::default(),
             workspace_delta: Default::default(),
             #[cfg(unix)]
@@ -494,7 +512,7 @@ impl Mux {
             shell_runs: crate::shell_runs::ShellRuns::default(),
             history: crate::history_ops::HistoryHost::default(),
             surface_operation_admission: Arc::new(
-                crate::server::ServerSurfaceOperationAdmission::new(lane_on),
+                crate::worker_admission::ServerSurfaceOperationAdmission::new(lane_on),
             ),
             pairing: PairingBroker::new(),
             #[cfg(test)]
@@ -504,6 +522,13 @@ impl Mux {
         mux.exit_settles.bind(Arc::downgrade(&mux));
         if let Some(from_version) = agent_roster_unmarked_from {
             mux.agent_roster_worker.unmarked_from.store(from_version, Ordering::Release);
+        }
+        // A migrated roster is stale before its owner takes any of its work:
+        // the replay of its tail below reconciles projections only from a
+        // roster that is not, and a short replay can finish before the
+        // rebuild starts.
+        if agent_roster_rebuild {
+            mux.agent_roster_worker.stale.store(true, Ordering::Release);
         }
         // The agent roster's one owner: every fold and snapshot save runs there.
         mux.start_agent_roster_worker()?;
@@ -521,6 +546,12 @@ impl Mux {
                         .with(|gate| gate.borrow_mut().take());
             }
             mux.continue_agent_roster_replay(replay);
+            #[cfg(test)]
+            if let Some(seam) = agent_roster_restore::AFTER_REPLAY_SCHEDULED_FOR_TEST
+                .with(|seam| seam.borrow_mut().take())
+            {
+                seam(&mux);
+            }
         }
         // A stale roster (a reducer version bump) is served now and rebuilt
         // from the whole journal in the owner while the daemon serves.
@@ -546,9 +577,11 @@ impl Mux {
         crate::journal_ingress::start(&mux, journal_ingress_receiver)?;
         mux.output_store.start(&mux, &mut parts)?;
         timings.absorb(parts, "mux.build");
+        enter(RestorePhase::Browsers);
         mux.materialize_interrupted_resource_workspaces()?;
         mux.materialize_restored_browsers(&contents)?;
         timings.lap("restore.browsers");
+        enter(RestorePhase::HostAdoption);
         // Set before adoption: a host that adopts on its own thread names its
         // surfaces from here (finish_terminal_adoption).
         mux.restored_tab_names.lock().unwrap_or_else(PoisonError::into_inner).extend(
@@ -557,6 +590,7 @@ impl Mux {
         #[cfg(any(unix, windows))]
         mux.adopt_terminal_hosts()?;
         timings.lap("terminal.adopt_hosts");
+        enter(RestorePhase::Reconcile);
         {
             let mut state = mux.state.lock().unwrap();
             state.rebuild_resource_indexes();
@@ -589,6 +623,7 @@ impl Mux {
             std::thread::sleep(Duration::from_millis(25));
         }
         timings.lap("restore.reconcile");
+        enter(RestorePhase::Finish);
         mux.close_ephemeral_workspaces()?;
         timings.lap("workspace.close_ephemeral");
         // cx-6so.49: host losses whose respawn an earlier owner never ran

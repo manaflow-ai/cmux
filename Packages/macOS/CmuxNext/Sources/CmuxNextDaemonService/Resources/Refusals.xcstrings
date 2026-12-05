@@ -36062,6 +36062,269 @@
           }
         }
       }
+    },
+    "handlers.refusal.agentRemoteStart.personalConnectionOnTeamVm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal connections run only on your own Cloud machine."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعمل الاتصالات الشخصية على جهاز Cloud الخاص بك فقط."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lične veze rade samo na vašem vlastitom Cloud računaru."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personlige forbindelser kører kun på din egen Cloud-maskine."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persönliche Verbindungen laufen nur auf deiner eigenen Cloud-Maschine."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las conexiones personales solo funcionan en tu propia máquina de Cloud."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les connexions personnelles fonctionnent uniquement sur votre propre machine Cloud."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le connessioni personali funzionano solo sulla tua macchina Cloud."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人用接続は自分の Cloud マシンでのみ使えます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការតភ្ជាប់ផ្ទាល់ខ្លួនដំណើរការតែលើម៉ាស៊ីន Cloud របស់អ្នកប៉ុណ្ណោះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "개인 연결은 자신의 Cloud 머신에서만 사용할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personlige tilkoblinger virker bare på din egen Cloud-maskin."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Połączenia osobiste działają tylko na Twojej maszynie Cloud."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conexões pessoais só funcionam na sua própria máquina na Cloud."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Личные подключения работают только на вашей машине Cloud."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การเชื่อมต่อส่วนบุคคลใช้ได้เฉพาะบนเครื่อง Cloud ของคุณเอง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kişisel bağlantılar yalnızca kendi Cloud makinenizde çalışır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Особисті підключення працюють лише на вашій власній машині Cloud."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kết nối cá nhân chỉ chạy trên máy Cloud của chính bạn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人连接仅能在你自己的 Cloud 机器上运行。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人連線只能在你自己的 Cloud 機器上運行。"
+          }
+        }
+      }
+    },
+    "handlers.refusal.updateAppForDaemon": {
+      "comment": "The running background service is newer than this app and no longer speaks its protocol (DaemonError.appTooOld).",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "خدمة cmux في الخلفية أحدث من هذا التطبيق. حدّث cmux لإعادة الاتصال."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pozadinski servis za cmux je noviji od ove aplikacije. Ažurirajte cmux da se ponovo povežete."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux’ baggrundstjeneste er nyere end denne app. Opdater cmux for at oprette forbindelse igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Der Hintergrunddienst von cmux ist neuer als diese App. Aktualisiere cmux, um die Verbindung wiederherzustellen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux’s background service is newer than this app. Update cmux to reconnect."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "El servicio en segundo plano de cmux es más reciente que esta app. Actualiza cmux para volver a conectarte."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le service d’arrière-plan de cmux est plus récent que cette app. Mettez cmux à jour pour vous reconnecter."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Il servizio in background di cmux è più recente di questa app. Aggiorna cmux per riconnetterti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux のバックグラウンドサービスはこのアプリより新しいバージョンです。再接続するには cmux をアップデートしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "សេវាផ្ទៃខាងក្រោយរបស់ cmux ថ្មីជាងកម្មវិធីនេះ។ ធ្វើបច្ចុប្បន្នភាព cmux ដើម្បីភ្ជាប់ឡើងវិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 백그라운드 서비스가 이 앱보다 최신입니다. 다시 연결하려면 cmux를 업데이트하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bakgrunnstjenesten til cmux er nyere enn denne appen. Oppdater cmux for å koble til igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Usługa działająca w tle cmux jest nowsza niż ta aplikacja. Zaktualizuj cmux, aby połączyć się ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O serviço em segundo plano do cmux é mais recente que este app. Atualize o cmux para reconectar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Фоновая служба cmux новее этого приложения. Обновите cmux, чтобы переподключиться."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "บริการเบื้องหลังของ cmux ใหม่กว่าแอปนี้ อัปเดต cmux เพื่อเชื่อมต่ออีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux arka plan hizmeti bu uygulamadan daha yeni. Yeniden bağlanmak için cmux’u güncelleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Фонова служба cmux новіша за цю програму. Оновіть cmux, щоб підключитися знову."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dịch vụ nền của cmux mới hơn ứng dụng này. Hãy cập nhật cmux để kết nối lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 的后台服务比此应用更新。请更新 cmux 以重新连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 的背景服務比此 App 更新。請更新 cmux 以重新連線。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

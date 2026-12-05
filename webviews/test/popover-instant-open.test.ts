@@ -215,7 +215,6 @@ const ENTRANCES: Record<string, { count: number; what: string }> = {
     count: 3,
     what: "a paused chat's card, its one-line form above a missing chat's kept rows, and its resume spinner into a slot already there (afterDelay.ts)",
   },
-  "src/agent-session/acpmux/CloudResumeDesigns.tsx": { count: 1, what: "the gallery's slow-resume note designs" },
   "src/agent-session/acpmux/ComposerQueue.tsx": { count: 1, what: "the held prompt's waking line" },
   "src/agent-session/acpmux/DictationListening.tsx": {
     count: 1,
@@ -226,13 +225,14 @@ const ENTRANCES: Record<string, { count: number; what: string }> = {
   "src/agent-session/acpmux/MissingChat.tsx": { count: 1, what: "a banner at the top of the chat" },
   "src/agent-session/acpmux/PeerCopyBanner.tsx": { count: 3, what: "a banner at the top of the chat" },
   "src/agent-session/acpmux/WatchBanner.tsx": { count: 1, what: "a banner at the top of the chat" },
+  "src/agent-session/acpmux/autoSession/AutoSessionBanner.tsx": { count: 2, what: "a banner at the top of the chat" },
   "src/agent-session/acpmux/conversation/ArtifactPanel.tsx": { count: 1, what: "the artifact side panel" },
   "src/agent-session/acpmux/conversation/PromptCoachCard.tsx": {
     count: 1,
     what: "a prompt coach card arriving under a turn",
   },
   "src/agent-session/acpmux/pane/PaneBody.tsx": { count: 1, what: "the hand-off error line under the header" },
-  "src/agent-session/acpmux/session-info/useSessionInfo.tsx": { count: 1, what: "the Session Info side panel" },
+  "src/agent-session/acpmux/session-info/SessionInfoPresence.tsx": { count: 1, what: "the Session Info side panel" },
   "src/agent-session/acpmux/session-info/TasksSection.tsx": { count: 1, what: "an arriving task row" },
   "src/agent-session/acpmux/summary/SummaryCard.tsx": { count: 1, what: "the summary side panel" },
   "src/agent-session/acpmux/summary/SummaryTasks.tsx": { count: 1, what: "an arriving task row" },
@@ -250,8 +250,8 @@ const entranceCalls = (source: string) => source.match(/\bdata-enter\b["']?\s*[=
 /// keyframes are built.
 const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
   "src/agent-session/acpmux/VirtualTranscript.tsx": {
-    count: 6,
-    what: "a cold-opened chat's transcript fades in; a bottom tool fold moves the transcript as one stack, holds the rows under the opened line and cuts what rises at it (#32943); the rows ride the composer field's growth spring and slide by the room a change above them took",
+    count: 7,
+    what: "a cold-opened chat's transcript fades in; a bottom tool fold moves the transcript as one stack, holds the rows under the opened line and cuts what rises at it (#32943); the rows ride the composer field's growth spring and slide by the room a change above them took, and by the held room under a running turn's last row as it is given back (#70390)",
   },
   "src/agent-session/acpmux/composer/fieldGrowth.ts": {
     count: 2,
@@ -267,8 +267,27 @@ const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
   },
   "src/agent-session/acpmux/changes/treeMotionDom.ts": { count: 4, what: "the changes tree's rows move and tint" },
   "src/agent-session/acpmux/changes/treeTitles.ts": { count: 2, what: "a long tree title's marquee" },
-  "src/agent-session/acpmux/conversation/PromptText.tsx": { count: 3, what: "a prompt bubble resizes" },
-  "src/agent-session/acpmux/conversation/fold.ts": { count: 3, what: "a transcript block folds" },
+  "src/agent-session/acpmux/conversation/fold.ts": { count: 2, what: "a transcript block folds" },
+  "src/agent-session/acpmux/conversation/motionTransaction.ts": {
+    count: 1,
+    what: "one motion for the thread when several movers shift its rows at once",
+  },
+  "src/agent-session/acpmux/conversation/rowFlip.ts": {
+    count: 1,
+    what: "the transcript rows under a toggled disclosure play from where they were drawn to their new place; rows, never a menu",
+  },
+  "src/agent-session/acpmux/conversation/unpopMorph.ts": {
+    count: 2,
+    what: "a queued prompt taken back plays its send in reverse into the field",
+  },
+  "src/agent-session/acpmux/header/TopRightLayouts.tsx": {
+    count: 2,
+    what: "the gallery's top-right header layouts: a control's ghost moves to its new place, its row slides",
+  },
+  "src/agent-session/acpmux/newChatEntrance.ts": {
+    count: 1,
+    what: "a new chat's hero, lists and composer rise into place",
+  },
   "src/agent-session/acpmux/conversation/pinnedLiveLine.ts": {
     count: 2,
     what: "the live line let go of its pin plays home, and the rows over it are clipped on the same clock",
@@ -294,12 +313,16 @@ const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
     what: "a prompt sent while scrolled up arcs over the composer and tucks behind it",
   },
   "src/agent-session/acpmux/conversation/turnEndFold.ts": {
-    count: 2,
+    count: 4,
     what: "a turn's end folds its work in one motion: the rows that stay slide to their place, copies of the rows it took away fade where they were",
   },
   "src/agent-session/acpmux/conversation/tailGlide.ts": {
     count: 2,
     what: "the rows under a change in a running turn (the live line, a steer, the footer) glide to their new place, and the row above one that glides down shows its new part as the room opens (a clip on the same clock); transcript rows, never a menu",
+  },
+  "src/agent-session/acpmux/conversation/compoundPlay.ts": {
+    count: 1,
+    what: "the compound motion scenarios' composer field eases its height (the gallery and its browser harness); transcript rows, never a menu",
   },
   "src/agent-session/acpmux/conversation/turnFold.ts": {
     count: 2,
@@ -315,7 +338,7 @@ const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
     what: "Session Info Show more / Show less grow and close in place; a scrolled list's first row slides to its place on close",
   },
   "src/agent-session/acpmux/newtab/listMotion.ts": { count: 1, what: "New Tab rows move to their new place" },
-  "src/agent-session/acpmux/subagents/trayMotion.tsx": {
+  "src/agent-session/acpmux/subagents/trayGlide.ts": {
     count: 1,
     what: "the hat's +N more and time gliding to their new place in the row",
   },
@@ -332,6 +355,10 @@ const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
   "src/ui/motion/TextRoll.tsx": {
     count: 1,
     what: "a live one-line label's cell eases its width from the old words' to the new ones' as they roll",
+  },
+  "src/ui/hoverMarquee.ts": {
+    count: 2,
+    what: "a cut name in a row scrolls left on hover and springs back on leave (#66414); a row's text, never a popup",
   },
   "src/ui/noticeMorph.ts": {
     count: 1,

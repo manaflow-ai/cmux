@@ -18,13 +18,17 @@ written, and nightly-next-guard.py keeps the drill inside its folder.
       the live feed holds fewer than two Nightly-ring items: then a real pull
       of N would have nothing to serve, which is what the drill is there to find.
   receipt publish --bad B --kept B --at ISO8601 --run-id ID --attempt N --run-url URL --out FILE
+  receipt order --existing FILE --publish-run-id ID --publish-attempt N --ordered-at ISO8601 --out FILE
   receipt pull --existing FILE --publish-run-id ID --publish-attempt N --ordered-at ISO8601
                [--served-at ISO8601] --outcome served|failed --run-id ID --attempt N --run-url URL --out FILE
   receipt check --existing FILE --now ISO8601 [--max-age-s S]
       receipt.json, beside the drill appcast, is what the cmuxterm-hq probe
       reads (goals/release-rollback-drilled.md). Publish writes it with the
       pull fields empty, so a week whose pull fails leaves a receipt saying so,
-      never last week's. Pull adds the pull fields to a published receipt.
+      never last week's. Order stamps pull_ordered_at on the published receipt
+      before the pull starts (outcome stays published), so a reader sees the
+      order the moment it is given, not once the pull is served. Pull adds the
+      rest of the pull fields to a published receipt.
       Check refuses (exit 1) a receipt that is not a fresh, unpulled publish,
       and prints {"bad", "kept", "publish_run_id", "publish_attempt"} for the
       pull to take. Pull refuses a receipt whose publish run or attempt is not
@@ -146,8 +150,7 @@ def check_receipt(receipt: dict, now: str, max_age_s: int = MAX_AGE_S) -> dict:
             "publish_run_id": str(publish.get("run_id", "")), "publish_attempt": str(publish.get("run_attempt", ""))}
 
 
-def pull_receipt(receipt: dict, publish_run_id: str, publish_attempt: str, ordered_at: str, served_at: str,
-                 outcome: str, run: dict) -> dict:
+def same_publish(receipt: dict, publish_run_id: str, publish_attempt: str) -> None:
     if receipt.get("schema") != SCHEMA or receipt.get("outcome") != "published":
         raise Refused(f"receipt outcome {receipt.get('outcome')!r} is not a published drill")
     publish = receipt.get("publish") or {}
@@ -155,6 +158,22 @@ def pull_receipt(receipt: dict, publish_run_id: str, publish_attempt: str, order
     if got != (publish_run_id, publish_attempt):
         raise Refused(f"receipt is publish run {got[0]} attempt {got[1]}, not the {publish_run_id} attempt "
                       f"{publish_attempt} this pull checked: another publish replaced it")
+
+
+def order_receipt(receipt: dict, publish_run_id: str, publish_attempt: str, ordered_at: str) -> dict:
+    """The published receipt with pull_ordered_at stamped, written before the pull starts."""
+    same_publish(receipt, publish_run_id, publish_attempt)
+    if receipt.get("pull_ordered_at"):
+        raise Refused(f"receipt pull was already ordered at {receipt['pull_ordered_at']}")
+    parse_at(ordered_at)
+    return {**receipt, "pull_ordered_at": ordered_at}
+
+
+def pull_receipt(receipt: dict, publish_run_id: str, publish_attempt: str, ordered_at: str, served_at: str,
+                 outcome: str, run: dict) -> dict:
+    same_publish(receipt, publish_run_id, publish_attempt)
+    if receipt.get("pull_ordered_at") not in ("", None, ordered_at):
+        raise Refused(f"receipt pull was ordered at {receipt['pull_ordered_at']}, not {ordered_at}: another pull")
     if outcome not in ("served", "failed"):
         raise Refused(f"outcome {outcome!r} is not served or failed")
     ordered = parse_at(ordered_at)
@@ -207,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True)
     r = sub.add_parser("receipt")
     rs = r.add_subparsers(dest="mode", required=True)
-    for name in ("publish", "pull"):
+    for name in ("publish", "order", "pull"):
         m = rs.add_parser(name)
         m.add_argument("--run-id", required=True)
         m.add_argument("--attempt", required=True)
@@ -217,6 +236,11 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--bad", required=True)
     rp.add_argument("--kept", required=True)
     rp.add_argument("--at", required=True)
+    ro = rs.choices["order"]
+    ro.add_argument("--existing", required=True)
+    ro.add_argument("--publish-run-id", required=True)
+    ro.add_argument("--publish-attempt", required=True)
+    ro.add_argument("--ordered-at", required=True)
     rq = rs.choices["pull"]
     rq.add_argument("--existing", required=True)
     rq.add_argument("--publish-run-id", required=True)
@@ -252,6 +276,9 @@ def main(argv: list[str] | None = None) -> int:
             run = run_fields(args.run_id, args.attempt, args.run_url)
             if args.mode == "publish":
                 value = publish_receipt(args.bad, args.kept, args.at, run)
+            elif args.mode == "order":
+                value = order_receipt(read_json(args.existing), args.publish_run_id, args.publish_attempt,
+                                      args.ordered_at)
             else:
                 value = pull_receipt(read_json(args.existing), args.publish_run_id, args.publish_attempt,
                                      args.ordered_at, args.served_at, args.outcome, run)

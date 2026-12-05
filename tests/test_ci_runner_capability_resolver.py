@@ -346,15 +346,15 @@ class TheResolverStartsAnywhere(unittest.TestCase):
         # else Blacksmith, as overflow only (Leo, 2026-11-19: "stop ... relying
         # on it"; 2026-11-21 11:44Z: this job queued on Blacksmith 4 vCPU on
         # attempt 1 beside 1,311 idle owned runners).
-        trusted = ('contains(fromJSON(\'["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]\'), '
-                   'vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || \'blacksmith-4vcpu-ubuntu-2404\'')
+        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to (scripts/ci/one_linux_label.py).
+        # #68244 retired the Blacksmith overflow: a re-run takes the owned fleet label, a fork pull request hosted Ubuntu.
         for name, job in jobs.items():
             with self.subTest(job=name):
                 self.assertEqual(
                     workflow_jobs.runs_on_cells(job),
-                    ['${{ github.repository_owner != \'manaflow-ai\' && \'ubuntu-24.04\' || github.run_attempt == 1 '
-                     '&& !(github.event_name == \'pull_request\' && github.event.pull_request.head.repo.full_name '
-                     '!= github.repository) && \'cmux-linux\' || ' + trusted + ' }}'],
+                    ['${{ github.repository_owner != \'manaflow-ai\' && \'ubuntu-24.04\' || github.event_name == '
+                     '\'pull_request\' && github.event.pull_request.head.repo.full_name != github.repository && '
+                     '\'ubuntu-24.04\' || github.run_attempt == 1 && \'cmux-linux\' || \'cmux-fleet-linux-x64\' }}'],
                 )
 
     def test_the_resolver_takes_owned_runners_first_and_blacksmith_only_as_overflow(self):
@@ -384,10 +384,12 @@ class TheResolverStartsAnywhere(unittest.TestCase):
         self.assertEqual(route(), "cmux-linux")
         self.assertEqual(route(event="push", head=""), "cmux-linux")
         self.assertEqual(route(event="workflow_dispatch", head=""), "cmux-linux")
-        self.assertEqual(route(attempt=2), "blacksmith-4vcpu-ubuntu-2404")
-        self.assertEqual(route(attempt=2, trusted="blacksmith-2vcpu-ubuntu-2404"), "blacksmith-2vcpu-ubuntu-2404")
-        self.assertEqual(route(head="contributor/cmux"), "blacksmith-4vcpu-ubuntu-2404")
-        self.assertEqual(route(head="contributor/cmux", trusted="cmux-linux"), "blacksmith-4vcpu-ubuntu-2404")
+        self.assertEqual(route(attempt=2), "cmux-fleet-linux-x64")
+        # The CI_TRUSTED_RUNNER picker is frozen to its label: the variable no longer moves the route.
+        self.assertEqual(route(attempt=2, trusted="cmux-linux"), "cmux-fleet-linux-x64")
+        # A fork pull request never takes an owned runner, on any attempt.
+        self.assertEqual(route(head="contributor/cmux"), "ubuntu-24.04")
+        self.assertEqual(route(head="contributor/cmux", attempt=2, trusted="cmux-linux"), "ubuntu-24.04")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

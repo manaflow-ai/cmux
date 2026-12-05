@@ -40,7 +40,7 @@
   --cmux-scroller-fade-out: var(--agent-motion-move);
   /* Its lane is always reserved (scrollers.ts), so it comes out of the right padding: the
      draft keeps the same width, and never rewraps, whether or not it overflows. */
-  padding-right: max(0px, calc(16px * var(--cmux-interface-scale, 1) - var(--cmux-scroller-size, 8px)));
+  padding-right: max(0px, calc(var(--ds-space-fixed-4) * var(--cmux-interface-scale, 1) - var(--cmux-scroller-size, 8px)));
 }
 .acpmux-md-field[data-fade-top] {
   --acpmux-md-fade-top: var(--acpmux-md-fade-band);
@@ -129,6 +129,12 @@
   display: flex;
   align-items: center;
 }
+/* The chat snapshot's prompt field (chatSnapshot/skeleton.ts) holds text and waits over the live prompt
+   for its editor: the live placeholder under it hides, or the two drew over each other while typing
+   (https://github.com/manaflow-ai/cmux/issues/66496). */
+:root[data-cmux-snapshot-typed] .acpmux-composer-prompt .acpmux-md-placeholder {
+  visibility: hidden;
+}
 .acpmux-md-placeholder-text {
   min-width: 0;
   overflow: hidden;
@@ -136,7 +142,7 @@
 }
 .acpmux-md-placeholder .ui-key-hint {
   flex: none;
-  margin-left: 8px;
+  margin-left: var(--ds-space-fixed-2);
 }
 .acpmux-md {
   min-height: var(--text-content--line-height);
@@ -447,7 +453,7 @@
   position: absolute;
   inset: 0 var(--acpmux-inline-room-after) 0 var(--acpmux-inline-room-before);
   border-radius: inherit;
-  background: color-mix(
+  background: color-mix( /* chat-surface-allow: the host text selection colour, a role */
     in srgb,
     var(--cmux-text-selection, color-mix(in srgb, var(--cmux-accent, CanvasText) 28%, transparent)) 55%,
     transparent
@@ -478,10 +484,10 @@
 }
 /* A file placed in the text: its name on the chip, as the strip's link chip has it. */
 .acpmux-md-inline-chip[data-kind="file"] {
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   max-width: 180px;
   height: 28px;
-  padding: 0 24px 0 8px;
+  padding: 0 var(--ds-space-fixed-5) 0 var(--ds-space-fixed-2);
   color: var(--agent-text);
   font-size: inherit;
 }
@@ -498,18 +504,63 @@
   width: calc(var(--cmux-control-height, 24px) * 2 * var(--acpmux-video-ratio, 1));
   min-width: 0;
 }
-/* An image, a PDF, a video or a file: the strip's own chip (composerAttachments.css). A thumbnail or
-   a video's poster is as tall as two control rows so it sits in a line of text; an image that could
-   not be drawn keeps the strip's tile, which has room for its note, Retry and ×. */
+/* An image, a PDF, a video or a file: the strip's own chip (composerAttachments.css). A video's
+   poster is as tall as two control rows so it sits in a line of text; an image that could not be
+   drawn keeps the strip's tile, which has room for its note, Retry and ×. */
 .acpmux-md-inline-chip[data-chip="strip"] .acpmux-attachment-image:not(.acpmux-attachment-image-failed) {
   --acpmux-attach-height: calc(var(--cmux-control-height, 24px) * 2);
+}
+/* An image in the text is a picture of all of it, as Messages draws one in its field: its own shape
+   (imageWork.ts thumbRatio, 0.4:1 to 4:1), at most --acpmux-inline-image-height tall and
+   --acpmux-inline-image-width wide, so a wide screenshot is a whole wide strip and a tall one a
+   whole narrow one, never a two-line crop of its middle. Its height comes from its width bound and
+   its shape (--acpmux-thumb-ratio, set on the picture and on a loading chip), so its box is final
+   before it decodes. `contain`: a shape not known yet letterboxes the picture, never crops it. */
+.acpmux-md-inline-chip {
+  --acpmux-inline-image-height: 120px; /* imageWork.ts INLINE_THUMB_HEIGHT */
+  --acpmux-inline-image-width: 320px;
+}
+.acpmux-md-inline-chip[data-chip="strip"]
+  .acpmux-attachment-image:not(.acpmux-attachment-image-failed, .acpmux-attachment-pending, [data-video-shape]) {
+  --acpmux-thumb-width: auto;
+  width: auto;
+  height: auto;
+}
+.acpmux-md-inline-chip[data-chip="strip"]
+  .acpmux-attachment-image:not(.acpmux-attachment-image-failed, [data-video-shape])
+  img:not(.acpmux-attachment-instant) {
+  min-width: 0;
+  max-width: var(--acpmux-inline-image-width);
+  height: min(
+    var(--acpmux-inline-image-height),
+    calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
+  );
+  object-fit: contain;
+}
+/* An image in the text whose picture is still on its way (attachmentIntake.tsx `data-glyph`): its
+   glyph in the box the picture lands in, a square until its shape is known. */
+.acpmux-md-inline-chip[data-chip="strip"] .acpmux-attachment-image[data-glyph] {
+  max-width: var(--acpmux-inline-image-width);
+  height: min(
+    var(--acpmux-inline-image-height),
+    calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
+  );
+  aspect-ratio: var(--acpmux-thumb-ratio, 1);
+}
+/* A loading image in the text whose header gave its shape: the box its picture lands in. */
+.acpmux-md .acpmux-md-inline-chip[data-state="loading"][data-sized] {
+  max-width: var(--acpmux-inline-image-width);
+  height: min(
+    var(--acpmux-inline-image-height),
+    calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
+  );
 }
 /* A text file's page card in the text: as tall as a thumbnail there, two lines over its label. */
 .acpmux-md-inline-chip[data-chip="strip"] .acpmux-text-card {
   --acpmux-attach-height: calc(var(--cmux-control-height, 24px) * 2);
 }
 .acpmux-md-inline-chip[data-chip="strip"] .acpmux-text-card .acpmux-attachment-pasted-open {
-  padding-top: 4px;
+  padding-top: var(--ds-space-fixed-1);
 }
 .acpmux-md-inline-chip[data-chip="strip"] {
   min-width: 0;
@@ -521,7 +572,7 @@
 }
 /* A huge paste's name: a click puts its text back in the prompt. */
 .acpmux-md-inline-retry:not(.acpmux-attachment-retry) {
-  padding: 0 8px;
+  padding: 0 var(--ds-space-fixed-2);
   border: 0;
   background: none;
   color: var(--agent-text);
@@ -572,8 +623,8 @@
 }
 /* A failed tile in the text: its kind's glyph and the strip's small retry button side by side. */
 .acpmux-md-inline-chip[data-state="failed"] {
-  gap: 4px;
-  padding-right: 16px;
+  gap: var(--ds-space-fixed-1);
+  padding-right: var(--ds-space-fixed-4);
 }
 .acpmux-md-inline-remove {
   position: absolute;
@@ -599,7 +650,7 @@
   opacity: 1;
 }
 .acpmux-md-inline-remove:hover {
-  background: color-mix(in srgb, var(--agent-text) 82%, var(--acpmux-base, Canvas));
+  background: color-mix(in srgb, var(--agent-text) 82%, var(--acpmux-base, Canvas)); /* chat-surface-allow: an inverted ink badge, a mark not a level */
 }
 .acpmux-md-inline-remove:focus-visible {
   outline: 1.5px solid var(--agent-text);

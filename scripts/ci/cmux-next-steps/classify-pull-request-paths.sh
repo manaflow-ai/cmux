@@ -13,6 +13,11 @@ if [[ "$EVENT_NAME" == pull_request ]]; then
     echo "::warning::could not read the pull request labels; routing on the event's labels (${EVENT_LABELS:-none})"
     labels="$EVENT_LABELS"
   }
+  # full-ci into feat-cmux-next is one-shot (head_tier.py): only its own labeled event runs the full tier.
+  if [[ "${CI_FULL_CI_ONE_SHOT:-1}" != 0 && "${PR_BASE_REF:-}" == feat-cmux-next ]] &&
+    ! [[ "${EVENT_ACTION:-}" == labeled && "${EVENT_LABEL:-}" == full-ci ]]; then
+    labels="$(tr ',' '\n' < <(printf '%s\n' "$labels") | grep -vx full-ci | paste -sd, -)" || labels=""
+  fi
 else
   : > "$changed"
 fi
@@ -77,6 +82,39 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
     echo "error: tip_swift_suite runs on refs/heads/feat-cmux-next, got $GITHUB_REF" >&2
     exit 1
   }
+  # main's dispatcher names the suites whose test files changed since the last tip verdict (tip_priority_suites).
+  # They run first, as a pull request's changed suites do (swift-test's SWIFT_PRIORITY_FILTER), so a new test runs
+  # in the first minutes even when the broad pass spills its later shards. The filter takes each name as a whole
+  # part of a test's ID (`Target.Suite/test()`, as `swift test list` prints it), whichever file of the suite holds
+  # the test. At most 40 names (the router's MAX_PRIORITY_SUITES: a longer regex stalls swift-testing's filter);
+  # anything else is no priority pass, never a refusal.
+  priority="" kept="" cut=0
+  names_re='^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*){0,39}$'
+  if [[ "${TIP_PRIORITY_SUITES:-}" =~ $names_re ]]; then
+    IFS=, read -ra names < <(printf '%s\n' "$TIP_PRIORITY_SUITES")
+    for name in "${names[@]}"; do
+      # The broad pass (swift-test-package-tests.sh) skips these, and the swift-test job runs them after it in
+      # steps of their own (cmux-next.yml's "Run CloudBringBack cases in fresh processes", "Run the commit-boundary
+      # audit in its own process", "Run CLI parity tests" and "Run state-resource regressions";
+      # swift-test-fleet-step.sh on the fleet route), never in one process with other suites
+      # (swift-test-cloud-bring-back.sh runs each CloudBringBack case in a fresh one). The dispatcher leaves them
+      # out, and the control target's suites, by path.
+      case "$name" in
+        BranchStateResourcesTests | CLISurfaceParityTests | CloudBringBackTests | CommitBoundaryAppKitTests) continue ;;
+      esac
+      # The fleet step takes an env value of at most 1024 bytes (cmux-ci's ciStepMaxEnvValue); the filter's
+      # brackets add 10. A suite left out still runs in the broad pass.
+      candidate="${kept:+$kept|}$name"
+      if (( ${#candidate} + 10 > 1024 )); then cut=$((cut + 1)); continue; fi
+      kept="$candidate"
+    done
+    [[ -z "$kept" ]] || priority="[./](${kept})[./]"
+    (( cut == 0 )) ||
+      echo "::warning title=tip_priority_suites cut::$cut suite(s) left out to keep the filter within 1024 bytes; they run in the broad pass"
+  elif [[ -n "${TIP_PRIORITY_SUITES:-}" ]]; then
+    shown="${TIP_PRIORITY_SUITES:0:200}"
+    echo "::warning title=tip_priority_suites ignored::not up to 40 comma-separated suite names: ${shown//[^A-Za-z0-9_,]/?}"
+  fi
   {
     echo 'native=false'
     echo 'swift_canary=false'
@@ -89,7 +127,7 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
     echo 'daemon=false'
     echo 'full=false'
     echo 'swift_filter='
-    echo 'swift_priority_filter='
+    echo "swift_priority_filter=$priority"
     echo 'swift_targets=all'
   } >> "$GITHUB_OUTPUT"
   {
@@ -100,6 +138,7 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
     echo '| swift | true (every target) |'
     echo
     echo '- scheduled tip Swift suite: every CmuxNext Swift target on the feat-cmux-next tip.'
+    [[ -z "$priority" ]] || echo "- first, the suites changed since the last tip verdict: ${kept//|/, }"
   } >> "$GITHUB_STEP_SUMMARY"
 elif [[ "$EVENT_NAME" == workflow_dispatch && "$BASE_TIER" == true ]]; then
   # cmux-next-base-tier-kick.yml, at most once every 15 minutes: the base Mac tier a
@@ -196,6 +235,10 @@ else
       --summary "$GITHUB_STEP_SUMMARY" || true
   fi
 fi
+# The route's own native and mac_release, before the cheap tier and the PR fast tier below turn them off: the land
+# head's app compile reads them (app_compile_land, last block).
+route_native="$(grep -E '^native=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2- || true)"
+route_mac_release="$(grep -E '^mac_release=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2- || true)"
 # A draft head, a ready head without ready-to-land (the land rule), or a base merge into a PR idle 24 h runs
 # the cheap tier: no Mac tier, and no cargo fast tier (set again after its route below; a later line of an
 # output wins). scripts/ci/head_tier.py decides.
@@ -270,4 +313,15 @@ fi
 # cargo fast tier too; the ready-to-land label runs it at the head handed to land.
 if [[ "$head_tier" == cheap || "$head_tier" == none ]]; then
   echo "fast_tier_cargo=false" >> "$GITHUB_OUTPUT"
+fi
+# The land head's app compile (docs/ci/cmux-next-workflow-notes/2026-11-26-one-hop-verdict.md: the build fleet's
+# app compile "moves to the head handed to land"). It never did: on a ready-to-land head the cheap tier
+# (CI_LAND_FULL_PER_PR=0) and the PR fast tier above both write native=false and mac_release=false, and
+# app-compile-fleet reads both, so a landing head that changed the app compiled nowhere before the merge. cmux#54956
+# (CmuxNextCloudUI using CmuxNextCloudStart with no package dependency or import) landed so, and feat-cmux-next's app
+# compile stayed red until a fix forward. A ready-to-land head whose route reached the app compile keeps it here.
+if [[ "$EVENT_NAME" == pull_request && "${PR_BASE_REF:-}" == feat-cmux-next && ",$labels," == *,ready-to-land,* \
+  && "${route_native:-}" == true && "${route_mac_release:-}" == true ]]; then
+  echo "app_compile_land=true" >> "$GITHUB_OUTPUT"
+  echo "- land head: the build fleet's app compile runs here (the route reached native and mac_release), so a missing target dependency or import is caught before the merge." >> "$GITHUB_STEP_SUMMARY"
 fi

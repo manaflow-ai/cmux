@@ -68,6 +68,10 @@ pub struct AttachParams {
     /// Answer from the chat's settled view first (`settled-attach-v1`,
     /// `server/requests/settled_attach.rs`): a read, falling back to a plain page.
     pub settled: Option<bool>,
+    /// The hold of a chat whose rows come from the row store (`attach-hold-v1`,
+    /// `server/requests.rs` `hold_attach_filter`): no page and no log read, only the exact
+    /// page-state `kinds` streamed live; needs `eventStream: true`.
+    pub hold: Option<bool>,
     pub kinds: Option<EventKinds>,
     /// Send every matching record as `_acpmux/event`; else the agent's
     /// updates arrive as ACP `session/update` and acpmux's own as
@@ -178,6 +182,13 @@ pub struct EventsParams {
     /// delivered, so an answer ahead of the records queued before it reads a healthy stream as
     /// stalled (`server/outbound.rs` `reply_lane`). Default false: a tool call's read goes ahead.
     pub in_order: Option<bool>,
+    /// A window of the chat's newest turns (1 to 200): the records from the prompt that opened
+    /// the `turns`-th newest turn on, read without walking the rest of the log
+    /// (`Hub::turn_window`). `limit` and `maxBytes` still bound it. Cannot combine with
+    /// `sinceSeen`, `afterSeq`, `beforeSeq` or `promptIndex`.
+    pub turns: Option<u64>,
+    /// With `turns`: the window before the one whose reply gave this cursor (opaque).
+    pub cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -196,6 +207,13 @@ pub struct EventsResult {
     /// The cutover used by sinceSeen, null on a first visit. Absent from ordinary pages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seen_seq: Option<u64>,
+    /// With `turns`: how many turns the window starts at (fewer than asked: the chat has no more).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turns: Option<u64>,
+    /// With `turns`: the cursor of the window before this one; null when this one reaches the
+    /// log's start. Sent back as `cursor` with `turns`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]

@@ -40,6 +40,8 @@ extension ScreenContentView {
         // frame's step, as `travelLeft` is for the panes (New Column moves only the camera).
         if MotionTrace.isEnabled { MotionTrace.sample("layout.camera", Double(abs(scroll.target - scroll.value))) }
         applyPresentation()
+        // A transition settling (a split's, a sidebar's) moved in this frame: its commit is the settle so far.
+        if moving { noteTimedMotion() }
         if moving, let window { drawAhead(MotionClock.forWindow(window).nextFrameInterval, policy: policy) }
         // The key resize's spring landed (the hosts laid their content out at rest in this pass): the next motion
         // resizes content live again unless another key press holds it.
@@ -248,7 +250,7 @@ extension ScreenContentView {
                 // frames come from an empty viewport, and laying every pane out there broke Auto Layout
                 // constraints in each one (4.77 s for moveWorkspaceToNewWindow in STRESS); the window's
                 // layout pass lays them out once the root has its size.
-                if laysOutNow, placed.width >= 1, placed.height >= 1 { host.layoutSubtreeIfNeeded() }
+                if laysOutNow, placed.width >= 1, placed.height >= 1 { ResizeStepTimes.live("pane_layout", in: window) { host.layoutSubtreeIfNeeded() } }
                 changed = true
             } else if host.frame.origin != placed.origin {
                 // A pane that only moves (the strip camera, a column opening beside it) keeps its

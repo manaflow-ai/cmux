@@ -1,6 +1,6 @@
 ---
 name: cmux-chat
-description: "How a cmux chat shows your work: side sessions and offered sessions, links to other sessions, the closing recap, and editing cmux itself live. Load it once per chat, with your first reads, when a task may start or suggest another session, or will change files."
+description: "How a cmux chat shows your work: side and offered sessions, session links, the closing recap, editing cmux live. Load with your first reads when a task may start a session or change files."
 ---
 
 # Working in a cmux chat
@@ -54,8 +54,9 @@ short recap, the last thing you write:
 - the one decision the person must make next, if any, as a single question.
 
 Skip it for a short answer or plain conversation. Do not restate the plan or the diff.
-When the cmux tools list `acpmux_wrap_up`, pass the recap to it (it draws the box under
-your answer) instead of also writing it in prose.
+Write the recap in your answer: the chat does not draw a wrap-up's recap. When the cmux tools
+list `acpmux_wrap_up` and a decision waits on the person, pass the question to it as `ask` (it
+draws the question box under your answer).
 
 ## Asking for a connection
 

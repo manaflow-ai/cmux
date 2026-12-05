@@ -103,7 +103,7 @@ finish() {
   echo "=== feat-parity-check summary (mode $mode${workspace:+, root $workspace})"
   printf '%-36s %-16s %s\n' step result seconds
   for row in ${step_rows[@]+"${step_rows[@]}"}; do
-    IFS=$'\t' read -r a b c <<<"$row"
+    IFS=$'\t' read -r a b c < <(printf '%s\n' "$row")
     printf '%-36s %-16s %s\n' "$a" "$b" "$c"
   done
   if [[ "$first_rc" -ne 0 ]]; then
@@ -165,7 +165,7 @@ if j is None:
     raise SystemExit(1)
 print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
 ' "$plan" "$workspace")" || { echo "error: $workspace is not a run = true root of .github/rust-workspaces.toml" >&2; exit 2; }
-  IFS=$'\t' read -r uses_ghostty apt <<<"$needs"
+  IFS=$'\t' read -r uses_ghostty apt < <(printf '%s\n' "$needs")
   # Its own target dir per root, inside the checkout: a warm slot keeps .build between steps.
   CARGO_TARGET_DIR="$root/.build/rust-workspace-target/${workspace//\//__}"
   export CARGO_TARGET_DIR
@@ -316,10 +316,10 @@ required_base() { # BASE: fetch it when the checkout lacks it, then print the me
   # The exact commit first. A remote that refuses a fetch by SHA, or history too shallow to reach the base, gets
   # the base branch's tip and then the whole history (2026-11-20: cmux#46751 and #45681 failed with "base: cannot
   # fetch" and `fatal: bad object`, exit 128, after the single fetch of the SHA).
-  have_base || git -C "$root" fetch --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "$base" || true
-  have_base || git -C "$root" fetch --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" || true
+  have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "$base" || true
+  have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" || true
   if ! have_base && [[ "$shallow" == true ]]; then
-    git -C "$root" fetch --quiet --no-tags --unshallow "$remote" || true
+    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" || true
   fi
   if ! have_base; then
     # No verdict (exit 3, setup): the pool poster requeues a setup fault on the same head, where exit 1 is the
@@ -335,9 +335,9 @@ required_base() { # BASE: fetch it when the checkout lacks it, then print the me
   head="$(git -C "$root" rev-parse HEAD)"
   merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
   if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
-    git -C "$root" fetch --quiet --no-tags --deepen=200 "$remote" "$head" || true
+    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --deepen=200 "$remote" "$head" || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
-    git -C "$root" fetch --quiet --no-tags --unshallow "$remote" "$head" || true
+    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" "$head" || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
   fi
   echo "base: HEAD and $base share no history here; comparing with $base itself" >&2
@@ -395,6 +395,14 @@ if [[ "$mode" == clippy-changed ]]; then
     finish
   fi
   export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline
+  # No incremental compile, as cmux-tui-rust-check.sh's channel roll (#56014). sccache 0.17 refuses every
+  # incremental unit, so each workspace crate was checked from nothing in both clippy runs: on 2026-11-26 the step
+  # logged "680 hits, 2 misses, 916 not cacheable (incremental workspace crates, ...)", and of 38 sampled pool steps
+  # 25 began with a just-created slot (2.1 GiB kept: a fresh worker has no warm target to be incremental against),
+  # 5.3 min mean in clippy and 3.1 in the ratchet of a 15 min step. Without it a workspace crate this change does not
+  # reach comes from the shared cache, as the registry crates already do; the lint flags, targets and verdict are the
+  # same. head-check sets it too: the two share this target, and a different setting would recheck it all.
+  export CARGO_INCREMENTAL=0
   step "clippy-changed self-test" python3 .github/scripts/test_cmux_tui_clippy_changed.py
   tools="$(mktemp -d)"
   cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py "$tools/"
@@ -411,12 +419,22 @@ if [[ "$mode" == clippy-changed ]]; then
   # A cold step (no free slot) builds it in its own checkout as before, and the worker removes it with the checkout.
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
   echo "cargo target: $CARGO_TARGET_DIR"
+  # A cold target (a just-created slot or a per-job checkout) starts from the base's build, written only by
+  # cmux-tui-clippy-seed.yml on feat-cmux-next; a reused slot is left alone, a miss builds cold as before.
+  step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
+  # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml): a member the base already fails to compile and this
+  # change does not touch is not linted (or ratchet-judged) again, so a base red no longer costs the whole run first.
+  step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
+  if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
+  # The clippy step writes this when every error it found is in a file the change does not touch (a base red).
+  export CMUX_CLIPPY_BASE_RED_FILE="$tools/clippy-base-red"
   step "cargo clippy --all-targets on changed cmux-tui packages" python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base"
   clippy_rc=$last_rc
+  unset CMUX_CLIPPY_BASE_RED_FILE
   host_identity() {
     local changed log rc=0
     if changed="$(git diff --no-renames --name-only "$base" HEAD)" \
-        && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host <<<"$changed"; then
+        && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host < <(printf '%s\n' "$changed"); then
       echo "No Cloud host test input changed; skipping identity tests."
       return 0
     fi
@@ -430,13 +448,18 @@ if [[ "$mode" == clippy-changed ]]; then
   # would lint HEAD and then the base again (a red HEAD lints both) for no verdict: 2026-11-24, in 38 sampled red
   # clippy-changed steps the ratchet after a red clippy step took 12,393 of 28,504 s (43%), and 17 of them ended
   # "the clippy run did not finish successfully" anyway (goal ci-runner-min-per-day-250k). It runs once the
-  # change compiles.
-  if [[ "$clippy_rc" -ne 0 ]]; then
+  # change compiles. A red whose every error is in a file the change does not touch (the base's) still runs it: the
+  # ratchet still checks production lib and bin targets: a base red in test code must not let a change's
+  # own panic sites land unjudged
+  # (2026-11-26: 18 counts over the baseline came in that way while a cmux-tui-core lib test failed to compile on the
+  # base; #55916, #57780, #54990, #59113 and #44357 merged with this step skipped).
+  if [[ "$clippy_rc" -ne 0 && ! -s "$tools/clippy-base-red" ]]; then
     echo "=== step Rust panic ratchet on changed cmux-tui packages: not run (the clippy step is red, exit $clippy_rc: fix its errors first)"
     step_rows+=("Rust panic ratchet on changed cmux-tui packages"$'\t'"skip (clippy red)"$'\t'"0")
   else
     step "Rust panic ratchet on changed cmux-tui packages" python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --panic-ratchet "$root/.build/panic-clippy.jsonl" --compare-base
   fi
+  unset CMUX_CLIPPY_BASE_VERDICT
   finish
 fi
 if [[ "$mode" == head-check ]]; then
@@ -444,7 +467,8 @@ if [[ "$mode" == head-check ]]; then
   # cmux-app-ffi Cargo.lock, each green on its own base). Setup failures are no verdict (3), never a red head.
   base="$(required_base "$workspace")" || exit 3
   echo "base: $base"
-  export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline
+  # Not incremental, as clippy-changed (whose warm target this shares): sccache serves the unchanged crates.
+  export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline CARGO_INCREMENTAL=0
   ghostty_next || exit 3
   if ! command -v zig >/dev/null 2>&1; then ./scripts/install-zig-ci.sh || exit 3; fi
   use_pinned_cargo "$root/cmux-tui" || exit 3

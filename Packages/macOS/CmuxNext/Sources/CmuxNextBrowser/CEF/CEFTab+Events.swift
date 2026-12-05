@@ -31,6 +31,7 @@ extension CEFTab {
             } else if !loading, state.isLoading, let navigation {
                 machine.apply(.finished(navigation))
             }
+            withdrawsAdoptedAddress(loading: loading, visible: visible)
             (loadingStopped, chromiumLoading) = (!loading, loading)
             if !hasDocument { host.lifecycleTrace.record(id, "cef-loading \(loading)") } // the ready-for-keys signals (lead on STATUS 8457)
             if !loading {
@@ -56,12 +57,14 @@ extension CEFTab {
             if let title = titleBeforeCommit { machine.apply(.titleChanged(title)) }
             clearTitleBeforeCommit()
             committedURL = URL(string: url)
+            adoptedAddress = nil
+            adoptedCommitCheck?.cancel()
+            adoptedCommitCheck = nil
             if firstCommittedURL == nil { firstCommittedURL = committedURL } // the tab's first page: was it opened for a sign-in (BrowserExternalApps.openOwn)
             // A new document: the one before is gone. Its own first paint may have come first, if this is the load's first commit.
             (documentLoaded, documentPainted, committedIsErrorPage) = (false, paintBeforeCommit && !committedThisLoad, false)
             (paintBeforeCommit, committedThisLoad) = (false, true)
             refusesDownloadsUntilGesture = false // a document committed: its own downloads ask its gate
-            if documentPainted { removeStandIn() } // its first paint came before the commit
             paintAsk?.cancel() // an answer about the document before is not this one's
             paintAsk = nil
             if !hasDocument { host.lifecycleTrace.record(id, "cef-commit real=\(PageBackground.isRealPage(committedURL)) painted=\(documentPainted)") }
@@ -89,7 +92,7 @@ extension CEFTab {
         case .loadError(_, let code, let text, let url, let chromiumInterstitial):
             clearTitleBeforeCommit()
             let error = Self.loadError(code: code, text: text, url: url, chromiumInterstitial: chromiumInterstitial)
-            if !error.isBenignInterruption { (documentLoaded, committedIsErrorPage) = (true, true); removeStandIn() } // an error page; an aborted load (replaced) is none
+            if !error.isBenignInterruption { (documentLoaded, committedIsErrorPage) = (true, true) } // an error page; an aborted load (replaced) is none
             if !hasDocument { host.lifecycleTrace.record(id, "cef-load-error code=\(code) page=\(!error.isBenignInterruption)") }
             documentMayTakeKeys()
             guard let navigation else { return }
@@ -136,7 +139,7 @@ extension CEFTab {
             emit(.close)
         case .navigationReroute(_, let url, _): if let url = URL(string: url) { emit(.rerouteStore(url)) }
         case .localFileHandoff(_, let url): if let url = URL(string: url) { emit(.openLocalFile(url)) }
-        case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, engine: engineKind, userGesture: userGesture, firstPage: firstCommittedURL ?? committedURL, requestedPage: firstRequestedURL, close: { [weak self] in self?.closeAfterHandoff() }, ask: enqueuePrompt) }
+        case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, engine: engineKind, userGesture: userGesture, firstPage: firstCommittedURL ?? committedURL, requestedPage: firstRequestedURL, tab: ObjectIdentifier(self), close: { [weak self] in self?.closeAfterHandoff() }, ask: enqueuePrompt) }
         case .keyUnhandled(_, let keyCode, let shift):
             if keyCode == 0x1B {
                 emit(.unhandledEscape)
@@ -152,6 +155,7 @@ extension CEFTab {
         case .permissionPrompt, .permissionDismissed, .passwordPrompt: CEFPermissionPrompts(tab: self).handle(event)
         case .authPrompt(_, let token, let host, let realm, let isSecure): CEFHTTPAuthPrompts(tab: self).ask(token: token, host: host, realm: realm, isSecure: isSecure)
         case .beforeUnloadDismissed: beforeUnloadDismissed()
+        case .jsDialogDismissed: jsDialogsDismissed()
         case .devToolsMessage(_, let json):
             agentRelay.deliver(json)
         case .statusMessage(_, let text):
@@ -276,6 +280,13 @@ extension CEFTab {
     public func devTools(method: String, params: [String: any Sendable], timeout: Duration = .seconds(5)) async throws -> String {
         guard let browserID, !isClosed else { throw BrowserTabError.closed }
         return try await runtime.devTools(browserID, method: method, payload: params, timeout: timeout)
+    }
+
+    /// Calls `declaration` with `texts` in the page's main world without a DevTools envelope
+    /// (``CEFRuntime/pageCall(_:declaration:texts:timeout:)``): false when it could not be sent that way.
+    public func pageCall(declaration: String, texts: [String]) async throws -> Bool {
+        guard let browserID, !isClosed else { throw BrowserTabError.closed }
+        return try await runtime.pageCall(browserID, declaration: declaration, texts: texts)
     }
 
     /// ``devTools(method:params:timeout:)`` sent now, in this tab's call order, with its answer awaited later: calls

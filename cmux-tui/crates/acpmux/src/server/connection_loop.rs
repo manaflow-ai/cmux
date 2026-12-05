@@ -28,6 +28,10 @@ pub(super) async fn serve_connection_from(
     }
     // Counted while it is served: a daemon with none stops once unused (`daemon/unused_exit.rs`).
     let client = crate::daemon::unused_exit::client();
+    // The owner app relaunched (an update): the daemon follows it again (`owner_exit.rs`).
+    if let SocketPeer::Pid(pid) = socket_peer {
+        crate::owner_exit::adopt_if_relaunched(pid);
+    }
     let raw_text = !peer_text::masks(origin);
     let (out, gate) = outbound::start(&hub.scope, hub.store.durability(), out);
     // The upload worker's answers (`upload_frames.rs`) go into the same queue: it holds no sender
@@ -78,11 +82,14 @@ pub(super) async fn serve_connection_from(
         watch_tools: AtomicBool::new(false),
         peer_row_batches: AtomicBool::new(false),
         client_features: Default::default(),
+        abi_down: Default::default(),
         chunk_deltas: Default::default(),
         session_delta: AtomicBool::new(false),
         sent_rows: StdMutex::default(),
         omit_time_breakdown: AtomicBool::new(false),
         rows_left_out: AtomicU64::new(0),
+        page_hidden: AtomicBool::new(false),
+        list_hidden_at: AtomicU64::new(0),
         watch_inventory: StdMutex::new(false),
         peer,
         socket_peer,
@@ -96,6 +103,7 @@ pub(super) async fn serve_connection_from(
         prove_calls: std::sync::atomic::AtomicU32::new(0),
         caller: std::sync::OnceLock::new(),
         unproven_caller: std::sync::OnceLock::new(),
+        peer_machine: std::sync::OnceLock::new(),
         declared: std::sync::OnceLock::new(),
         peer_leases: StdMutex::new(Some(Vec::new())),
         ephemeral: StdMutex::new(Some(Vec::new())),
@@ -103,6 +111,8 @@ pub(super) async fn serve_connection_from(
         preparation_cancels: StdMutex::new(HashMap::new()),
         media: crate::hub::media_handles::Handles::default(),
         remote_media: media_forward::RemoteMedia::default(),
+        outgoing_presence: Default::default(),
+        incoming_presence: Default::default(),
         client_requests: Default::default(),
         in_flight: in_flight::InFlight::counted(hub.requests_in_flight.clone()),
         chat_windows: Default::default(),
@@ -123,6 +133,8 @@ pub(super) async fn serve_connection_from(
     // A peer daemon's link mirrors the list and reads it again only when it links again: its
     // list notices are never left out (`outbound.rs`). Named again at its `initialize`.
     conn.out.describe(format!("{} {}", origin_usage_key(origin), conn.id), origin != Origin::Peer);
+    // A phone or browser reads over the network: a slow link is never cut as a stalled reader.
+    conn.out.set_network(origin.web_class());
     tracing::debug!(conn = %conn.id, "client connected");
 
     let mut fan = fanout::start(hub.clone(), conn.clone(), flushes);
@@ -214,6 +226,9 @@ pub(super) async fn serve_connection_from(
                 );
             }
             Message::Request { id, method: m, mut params } => {
+                if m == method::MUX_SHUTDOWN {
+                    tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: read");
+                }
                 // Every request its caller sent, refused ones too (`caller_stats.rs`); an
                 // `initialize` once it named the client, below.
                 if m != method::INITIALIZE {
@@ -223,6 +238,8 @@ pub(super) async fn serve_connection_from(
                         line_bytes,
                     );
                 }
+                // A prompt's legs are timed from its read (`gauges.promptLegs`).
+                let prompt_read = (m == method::SESSION_PROMPT).then(std::time::Instant::now);
                 // An open of a chat's view is timed from here to its reply (`gauges.attach`).
                 let attach_from = crate::gauges::opens_a_chat(&m).then(std::time::Instant::now);
                 // Once a local connection has been admitted as a trigger
@@ -344,15 +361,31 @@ pub(super) async fn serve_connection_from(
                     let cancel =
                         std::mem::replace(&mut ticket.cancel, tokio::sync::oneshot::channel().1);
                     let claim = ticket.claim();
+                    if let Some(read) = prompt_read {
+                        crate::gauges::prompt_legs().serve_wait.record(read.elapsed());
+                    }
                     let serve = async {
                         let stage = crate::hub::RequestStage::Dispatch;
                         hub.request_hold(stage, &m, &id).await;
                         list_reply::scope(id.clone(), &m, claim, route).await
                     };
                     let serve = tracing::Instrument::instrument(serve, rpc_span);
+                    let serve = crate::gauges::PROMPT_READ.scope(prompt_read, serve);
+                    // Handler time per method, for `acpmux daemon stats` (`caller_stats.rs`).
+                    let busy = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+                    let serve = crate::caller_stats::polled(serve, &busy);
+                    let handler_from = std::time::Instant::now();
                     // A cancel of its copy on another connection stops it too (`dual_requests.rs`).
                     let also = first.as_mut().and_then(dual_requests::First::take_stop);
                     let served = crate::request_cancel::until_either(cancel, also, serve).await;
+                    crate::caller_stats::global().observe_handler(
+                        &conn.stats_caller(),
+                        &m,
+                        std::time::Duration::from_micros(
+                            busy.load(std::sync::atomic::Ordering::Relaxed),
+                        ),
+                        handler_from.elapsed(),
+                    );
                     // Cancelled: the cancel answered it, and a copy sent on another path gets
                     // that answer too (`dual_requests.rs`).
                     let Some((result, sent)) = served.filter(|_| conn.in_flight.finish(&ticket))
@@ -436,6 +469,16 @@ pub(super) async fn serve_connection_from(
                     }
                     let error = crate::request_cancel::cancelled_error();
                     conn.send_replying(&Message::err(id.clone(), error), Some(&cancelled));
+                }
+            }
+            // Page-level visibility hint from the host (`_acpmux/view {visible}` notification):
+            // pauses pushing other chats' list updates while hidden and sends one catch-up on show.
+            Message::Notification { method: m, params } if m == method::MUX_VIEW => {
+                if let Some(params) = params.as_ref()
+                    && crate::author::author(params).ok().flatten().is_none()
+                    && let Some(visible) = params.get("visible").and_then(Value::as_bool)
+                {
+                    view::set_page_visible(&hub, &conn, visible);
                 }
             }
             // A `_acpmux/v2` notification not in a frame line's form is no frame (`link_v2.rs`).
@@ -563,6 +606,7 @@ pub(super) async fn serve_connection_from(
     conn.interest.forget();
     conn.media.close_all();
     conn.remote_media.close_all();
+    conn.outgoing_presence.close(&hub);
     view::release_all(&hub, &conn);
     // Leases first: ending one is cheap and synchronous, while the ephemeral
     // release awaits each session's kill. A leased peer must not keep

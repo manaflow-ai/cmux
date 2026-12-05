@@ -1,5 +1,27 @@
 use super::*;
 
+/// A creation lease another holder keeps (a stuck producer) holds a probe only until the
+/// caller's deadline, for all ancestors together, and the error says it decided nothing.
+/// Before, each ancestor's wait took a fixed 30 s past any deadline.
+#[test]
+fn a_held_creation_lease_ends_the_probe_at_the_callers_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    // A description of its own, as another process has: flock excludes the probe's.
+    let held = open(&creation_lock_path(&repo), true).unwrap();
+    let _held = try_take(held, Kind::Exclusive).unwrap().expect("the lease is free");
+    let started = Instant::now();
+    let result = probe_within(&repo, started + Duration::from_millis(200));
+    let took = started.elapsed();
+    let Err(error) = result else { panic!("the held lease ends the probe") };
+    assert!(lock_wait_elapsed(&error), "a wait that ran out, not a verdict: {error}");
+    assert!(took < Duration::from_secs(2), "the probe took {took:?} past its 200 ms");
+    let started = Instant::now();
+    let error = wait_ready(&repo, Duration::from_millis(200)).unwrap_err();
+    assert!(lock_wait_elapsed(&error));
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
 /// The window review F1 (cmux#38084, 8843ee22f76) found: the reader saw the marker locked,
 /// then the producer failed and dropped both locks. The head lock is free now, but the
 /// producer never marked its head, so the folder is not past its head.
@@ -162,4 +184,64 @@ fn a_partial_sync_reads_ready_with_its_note_until_a_whole_sync_completes_it() {
     assert!(matches!(probe(&repo).unwrap(), Probe::Ready(_)));
     assert_eq!(partial(&repo), None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A head sync whose process died before its extend (a Cloud machine paused, its daemon
+/// restarted) left the marker at `0`: every turn in that chat was refused "repository sync did
+/// not complete" for good. Mounted whole again, the folder is marked ready; a live producer's
+/// sync, a ready marker and a folder with no sync are left alone.
+#[test]
+fn an_ended_head_sync_is_marked_ready_by_the_whole_remount() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+
+    // No sync ever ran: nothing is made beside the folder.
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Nothing);
+    assert!(!marker(&repo).unwrap().exists());
+
+    // A head sync that ended before its extend.
+    let mut sync = Sync::begin(&repo).unwrap();
+    sync.head_ready();
+    drop(sync);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Marked);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Ready(_)));
+    // Ready already: nothing to do.
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Nothing);
+
+    // A live producer keeps its sync.
+    // A live producer (an old daemon still draining in a handover) keeps its sync, and once it
+    // ends short of ready the whole remount's next ask marks the folder.
+    let live = Sync::begin(&repo).unwrap();
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Held);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Syncing));
+    drop(live);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Marked);
+}
+
+/// A probe leases every folder of a path, and the path itself unless it is a regular file: no
+/// producer begins at a file. Each tool call's probe made one lease file per file it named.
+#[test]
+fn a_probe_leases_no_file_only_its_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let full = root.join("full");
+    std::fs::create_dir(&full).unwrap();
+    let file = full.join("lib.rs");
+    std::fs::write(&file, "fn main() {}").unwrap();
+    let absent = full.join("new.rs");
+    let lease = |path: &Path| creation_lock_path(path);
+    for path in [&full, &file, &absent] {
+        let _ = std::fs::remove_file(lease(path));
+    }
+    for path in [&file, &absent] {
+        assert!(matches!(probe(path).unwrap(), Probe::Ready(_)));
+    }
+    assert!(!lease(&file).exists(), "a regular file gets no lease");
+    assert!(lease(&full).exists(), "its folder is leased: a sync may begin on a folder with files");
+    assert!(lease(&absent).exists(), "a path not there yet is leased: a producer may begin there");
+    for path in [&full, &absent] {
+        let _ = std::fs::remove_file(lease(path));
+    }
 }

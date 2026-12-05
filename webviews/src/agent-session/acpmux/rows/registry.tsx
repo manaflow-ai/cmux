@@ -20,6 +20,8 @@ import { BtwAside } from "../aside/BtwAside";
 import { OFFER_RESULT } from "../offer/offersShown";
 import { STARTED_SESSIONS } from "../started/startedSessions";
 import { PLAN_BUILD_KIND } from "../planBuild/planBuild";
+import { HOOK_RUN } from "../conversation/hookRun";
+import { HookRunRow } from "./HookRunRow";
 import { type NativeRegistry } from "./rowProps";
 import { MessageRow } from "./MessageRow";
 import { QueuedMessageRow } from "./QueuedMessageRow";
@@ -38,6 +40,7 @@ import { SummaryRow } from "./SummaryRow";
 import { BackgroundTaskRow } from "./BackgroundTaskRow";
 import { CompactionRow } from "./CompactionRow";
 import { FailoverRow } from "./FailoverRow";
+import { MovedRow } from "./MovedRow";
 import { ReadOnlyRecapRow, ReadOnlySinceRow, RecapRow, SinceRow } from "./RecapRow";
 import { MemoryOfferRow } from "./MemoryOfferRow";
 import { MEMORY_OFFER } from "../conversation/memoryInbox";
@@ -68,6 +71,7 @@ import { PlanBuildRow } from "./PlanBuildRow";
 import { ReadOnlyPermissionRow } from "./ReadOnlyPermissionRow";
 import { ReadOnlyQueuedMessageRow } from "./ReadOnlyQueuedMessageRow";
 import { ReadOnlyAgentPairRow } from "./ReadOnlyAgentPairRow";
+import { NoRow } from "./NoRow";
 
 export const defaultRegistry: NativeRegistry = {
   btw: ({ row }) => {
@@ -92,12 +96,14 @@ export const defaultRegistry: NativeRegistry = {
   backgroundTask: BackgroundTaskRow,
   compaction: CompactionRow,
   failover: FailoverRow,
+  moved: MovedRow,
   recap: RecapRow,
   [SINCE_DIVIDER]: SinceRow,
   [MEMORY_OFFER]: MemoryOfferRow,
   [PROMPT_COACH]: PromptCoachRow,
   [PRESET_APPROVAL]: PresetApprovalRow,
   policyUnenforced: PolicyUnenforcedRow,
+  [HOOK_RUN]: HookRunRow,
   agentPair: AgentPairRow,
   sessionStart: SessionStartRow,
   sessionOffer: SessionOfferRow,
@@ -126,8 +132,6 @@ export const defaultRegistry: NativeRegistry = {
 /// line (the guest page says who answers it); another agent's waiting message as its received line;
 /// a paused agent pair without Resume. Suggested tasks, started chats, a turn's local page and its
 /// render frame are the owner's own and draw nothing.
-const NoRow = () => null;
-
 export const readOnlyRegistry: NativeRegistry = {
   ...defaultRegistry,
   permission: ReadOnlyPermissionRow,

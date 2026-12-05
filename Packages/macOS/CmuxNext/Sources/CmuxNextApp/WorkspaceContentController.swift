@@ -94,7 +94,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         parkedSerial = serial
         isParked = true
         isOffScreen = true
-        attentionObservation?.cancel()
+        attentionObservation?.cancel(); layoutView.dropAttentionHold() // parked before it showed: its pending release does nothing
         setDrawsNothing(true)
         paneSpare.isWanted = false // a spare made stays hidden in this hidden workspace: a switch moves no view out of the window
     }
@@ -105,7 +105,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// (`PaneController.resume`), and the attention rings are read now and followed again.
     func unpark() {
         isParked = false
-        layoutModel.holdsAttentionUntilShown = true; AfterFrameCommit().run { [weak self] in self?.refillPaneSpare(); self?.layoutModel.holdsAttentionUntilShown = false; self?.layoutView.syncWithModel() } // after the switch's frame; its rings draw (and a read one blinks) then, in this pass (cmux#46908)
+        layoutView.holdAttention(); AfterFrameCommit().run { [weak self] in self?.refillPaneSpare() } // its rings draw (and a read one blinks) once the window shows it (cmux#46908, cmux#59901)
         comeOnScreen()
         setDrawsNothing(false)
         observeAttention()
@@ -141,10 +141,11 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     func didShow() {
         sendTopology()
         layoutView.syncWithModel()
+        repairIfEmpty() // a new empty workspace opens its composer once a window shows it
     }
 
     /// `parked`: mounted beside the shown workspace (`sidebar.multiView`), so its first apply sends the window no topology.
-    init(workspace: WorkspaceModel, daemon: DaemonService, services: AppServices, state: WindowState, parked: Bool = false) {
+    init(workspace: WorkspaceModel, daemon: DaemonService, services: AppServices, state: WindowState, parked: Bool = false, parentThemeScope: ThemeScope? = nil) {
         self.workspace = workspace
         isParked = parked
         isGuestView = services.windows.registry.value.isGuest(workspace.id, in: state.id)
@@ -174,7 +175,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
             }
             return try await fallbackCreate(key)
         }
-        themeScope.root(contentView)
+        themeScope.root(contentView); if let parentThemeScope { themeScope.setParent(parentThemeScope) }; services.themes.contentDidShow(self)
         contentView.backgroundMenu = { [weak services, weak self] in
             self.flatMap { services?.registry.makeContextMenu(for: .windowBackground, target: ActionTargetRef(kind: .workspace, id: $0.workspace.id)).themeRows(in: $0.themeScope.fullStrength) }
         }
@@ -343,11 +344,9 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         return moved
     }
 
-    /// A workspace with no pane shows its title; Return creates the first
-    /// terminal and focuses it when the daemon reports the surface. One that
-    /// is settling (its first terminal on the way, or closing) shows nothing
-    /// so the title does not flash before the tab strip and terminal land, or
-    /// before the workspace closes.
+    /// A workspace with no pane shows the blank empty page; Return creates the first tab and focuses it when the
+    /// daemon reports the surface. One that is settling (its first tab on the way, or closing) shows nothing, so
+    /// nothing flashes before the tab strip lands or the workspace closes.
     private func updateEmptyState() {
         let isEmpty = layoutModel.screens.allSatisfy { $0.panes.isEmpty }
         let shows = isEmpty && !(workspace.key.map { emptyWorkspaceRepair.isSettling($0) } ?? false)
@@ -368,9 +367,10 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         }
     }
 
-    /// A lost terminal gets one replacement, focused when it lands.
+    /// A lost terminal gets one replacement, focused when it lands. A new empty workspace a window shows opens the New
+    /// Tab composer on this Mac, what Return opens there; another machine's keeps the blank page (cx-k21v).
     private func repairIfEmpty() {
-        emptyWorkspaceRepair.check(workspace) { [weak self] surface in
+        emptyWorkspaceRepair.check(workspace, opensFirstTab: contentView.window != nil && !contentView.isHiddenOrHasHiddenAncestor && services.agentTabs.opensFirstPage(on: daemon)) { [weak self] surface in
             guard let self else { return }
             self.expectFocus(on: surface)
             self.applyCurrent()
@@ -437,6 +437,13 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         guard let content = panes[pane]?.currentContent else { return false }
         if case .agent = content { return true }
         return false
+    }
+
+    /// The frame-timing log's `surface` and blank signal (`TransitionFrameLog`): the shown content's kind and whether it presented.
+    func transitionSurface(for pane: LayoutPaneID) -> (kind: String, presented: Bool)? {
+        guard let content = panes[pane]?.currentContent else { return nil }
+        if case .terminal(let entry) = content { return ("terminal", entry.session.showsContent) }
+        return (PaneController.kind(of: content), PaneController.pageVisibility(of: content)?.isVisible ?? true)
     }
 
     func releaseContentView(_ view: NSView, for pane: LayoutPaneID) {

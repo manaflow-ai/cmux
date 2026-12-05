@@ -15,7 +15,6 @@ export type CmuxCommand = SlashCommand & {
     | "passThrough"
     | "import"
     | "continue"
-    | "fork"
     | "btw"
     | "side"
     | "status"
@@ -98,12 +97,16 @@ export const CMUX_COMMANDS: readonly CmuxCommand[] = [
     source: "cmux",
     action: "continue",
   },
+  // `/fork` is `/side` by another name (cmux#65863): the same action, so the `/` menu lists both
+  // whenever it lists either and both fork the chat into a side chat beside it, in every harness
+  // and place. Its own action once had its own menu gate (canFork and a finished turn), which hid
+  // it ("No matching commands") in Cloud chats and idle chats where /side still showed.
   {
     name: "fork",
     description: "",
-    descriptionKey: "composer.slashFork",
+    descriptionKey: "composer.slashSide",
     source: "cmux",
-    action: "fork",
+    action: "side",
   },
   {
     name: "btw",
@@ -280,11 +283,14 @@ export function continueTargets<T extends HarnessTarget>(
 /// family too, since a switch forks the chat in place rather than handing it off (Leo 2026-11-11:
 /// "across any and all conditions of workspaces/folders/models/provides/harnesses").
 export function switchTargets<T extends HarnessTarget>(
-  catalog: readonly (T & { pickable?: boolean; unavailable?: string })[],
+  catalog: readonly (T & { pickable?: boolean; unavailable?: string; probeFailed?: boolean })[],
   currentHarness: string | undefined,
 ): T[] {
   if (!currentHarness) return [];
-  return catalog.filter((target) => target.id !== currentHarness && target.pickable !== false && !target.unavailable);
+  return catalog.filter(
+    (target) =>
+      target.id !== currentHarness && target.pickable !== false && (!target.unavailable || target.probeFailed === true),
+  );
 }
 
 /** Resolves the target typed after `/continue` by id or its visible catalog name. */
@@ -321,8 +327,9 @@ export function composerCommand(
 }
 
 /// The commands that take `--on here|cloud` before their arguments (commandPlace.ts): the ones that
-/// start a chat. `/side` and `/cd` start theirs in Cloud; `/fork` and `/continue` say why they can't.
-export const PLACED_ACTIONS: ReadonlySet<CmuxCommand["action"]> = new Set(["side", "cd", "fork", "continue"]);
+/// start a chat. `/side` (and `/fork`, its other name) and `/cd` start theirs in Cloud; `/continue`
+/// says why it can't.
+export const PLACED_ACTIONS: ReadonlySet<CmuxCommand["action"]> = new Set(["side", "cd", "continue"]);
 
 /** The same refusal policy is used before either composer dispatches a command. */
 export function cmuxCommandRefusal(
@@ -330,11 +337,14 @@ export function cmuxCommandRefusal(
   typedArgs: string | undefined,
   state: {
     summary: boolean;
-    forkable: boolean;
-    /// Why `/side` cannot fork the chat now (`sideChatRefusal`), undefined when it can: unlike `/fork`,
+    /// Why `/side` (or `/fork`) cannot fork the chat now (`sideChatRefusal`), undefined when it can:
     /// a working chat forks as it is now and its own turn goes on (#38042).
     sideFork?: "unavailable" | "nothingYet";
     sideAvailable: boolean;
+    /// Where no side chat opens beside this one (Quick Chat's panel, a chat on a peer Mac), whether
+    /// `/side` and `/fork` fork it into a new chat tab instead, as Fork Conversation does: acpmux
+    /// serves the fork and the chat is working or has a finished turn.
+    tabForkable?: boolean;
     canContinue: boolean;
     sideSessions: boolean;
     session: boolean;
@@ -359,7 +369,7 @@ export function cmuxCommandRefusal(
   if (placed?.place === "cloud" && !state.inCloud) {
     // `/cd --on cloud`: a chat with no turn yet picks the folder and Cloud in this composer; a
     // started one opens New Cloud Chat in the folder. `/side --on cloud` opens New Cloud Chat with the
-    // prompt: a new chat, not a fork. /fork and /continue take this chat with them.
+    // prompt: a new chat, not a fork. /continue takes this chat with it.
     if (command.action === "cd") {
       if (state.newTab) return "composer.cmuxCdNewTab";
       if (state.session && !state.cloudStart) return "composer.cmuxUnavailable";
@@ -395,12 +405,11 @@ export function cmuxCommandRefusal(
       return !args?.trim() || cdFolder(args, state.cwd, state.inCloud) ? undefined : "composer.cmuxCdPath";
     case "side":
       // `/side <prompt>` sends the prompt to the side chat; the chat itself gets nothing.
-      if (!state.sideAvailable) return "composer.cmuxSideUnavailable";
+      // No side chat here: a bare one forks into a new tab where acpmux serves that; a prompt has no
+      // side chat to go to.
+      if (!state.sideAvailable) return state.tabForkable && !args?.trim() ? undefined : "composer.cmuxSideUnavailable";
       if (state.sideFork === "nothingYet") return "notice.forkNothingYet";
       return state.sideFork ? "composer.cmuxForkBusy" : undefined;
-    case "fork":
-      if (args?.trim()) return "composer.cmuxForkArgs";
-      return state.forkable ? undefined : "composer.cmuxForkBusy";
     case "continue":
       if (args?.trim() && !resolveHarnessTarget(args, state.targets)) return "composer.cmuxContinueUnknown";
       return state.canContinue ? undefined : "composer.cmuxContinueBusy";

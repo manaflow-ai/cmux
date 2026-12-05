@@ -25,7 +25,9 @@
 //!   it is `offline` and reconnects on use, instead of logging in to a machine nobody reads.
 //!
 //! A peer this daemon lends its GitHub login (`githubBroker`) is dialed at start and kept, as
-//! before: that peer asks over this link, and only over it. A leased peer (`peer_lease.rs`) and
+//! before: that peer asks over this link, and only over it. A dedicated agent VM (`vmBoundary`)
+//! too: this daemon reads its chats ahead into copies (`hub/peer_snapshot/warm.rs`), and
+//! `session move --from-snapshot` starts them from those copies when that VM dies (RFD 0167 row 4). A leased peer (`peer_lease.rs`) and
 //! one a test builds keep the old rule too: dialed at once, kept while it answers.
 
 use super::Peer;
@@ -39,6 +41,10 @@ use tokio::time::Instant;
 /// How long a link may go unused before it closes. Past the ssh master's own linger
 /// (`peer_ssh_master.rs`, where it lands), the next use logs in again; inside it, it does not.
 pub(crate) const IDLE_CLOSE_AFTER: Duration = Duration::from_secs(15 * 60);
+
+/// How long a ready link goes unused, with nothing waiting on it, before it pings at its quiet
+/// pace (`LinkTimings::quiet_ping_every`, `Peer::link_quiet`).
+pub(crate) const QUIET_AFTER: Duration = Duration::from_secs(10);
 
 /// The link notifications that are a chat's activity: a working chat keeps its link.
 const ACTIVITY: &[&str] = &[
@@ -185,9 +191,13 @@ impl Peer {
     }
 
     /// Whether this peer's link closes, or stops redialing, once unused: a saved peer's does,
-    /// unless this daemon lends it its GitHub login (that peer asks over this link alone).
+    /// unless this daemon lends it its GitHub login (that peer asks over this link alone) or its
+    /// config names it a dedicated agent VM (`vmBoundary`): this daemon keeps that peer's copies
+    /// (`hub/peer_snapshot/warm.rs` `keeps_copies`), read over this link alone, and a move from a
+    /// copy is how its chats outlive its death. Left undialed it held none: a host killed under
+    /// 20 chats moved 0 of them (fleet-recovery-bench, 2026-11-27, `copies_at_kill` 0).
     fn closes_idle(&self) -> bool {
-        self.wanted.demand.closes_idle && !self.github_broker()
+        self.wanted.demand.closes_idle && !self.github_broker() && !self.vm_boundary()
     }
 
     /// Whether the peer has gone unused for [`IDLE_CLOSE_AFTER`] with nothing keeping it: no
@@ -198,6 +208,42 @@ impl Peer {
             && !self.in_use()
             && self.unused_for() >= IDLE_CLOSE_AFTER
             && !self.wanted.demand.keeper.get().is_some_and(|keeps| keeps(self))
+    }
+
+    /// Whether the ready link may ping at its quiet pace (`LinkTimings::quiet_ping_every`): unused
+    /// for [`QUIET_AFTER`], no ask, request, prompt or delivery waiting on it, no chat of it
+    /// attached (the [`Keeper`]'s rule, or any mark without one), and nothing queued to send or
+    /// being answered. Asked on each pong, so a link that turns busy is back on `ping_every` at
+    /// its next one at the latest; a request or a frame on it puts it back at once (`serve`).
+    pub(super) fn link_quiet(&self) -> bool {
+        if !self.link().is_ready()
+            || self.in_use()
+            || self.unused_for() < QUIET_AFTER
+            || !self.on_wire.lock_or_recover().is_empty()
+            || self.answering.busy(Instant::now())
+            || self.out.capacity() != self.out.max_capacity()
+        {
+            return false;
+        }
+        match self.wanted.demand.keeper.get() {
+            Some(keeps) => !keeps(self),
+            None => self.attached.lock_or_recover().is_empty(),
+        }
+    }
+
+    /// On a pong that answered every ping (`settled`: no replacement or wake check running),
+    /// how much longer than `ping_every` the next ping waits: `quiet_ping_every - ping_every`
+    /// when the link is quiet ([`Self::link_quiet`]) and that pace, plus the round trip `rtt`,
+    /// stays inside `peer_paths::DOUBT_AFTER` (the path is not doubted for a ping it skipped).
+    ///
+    /// `serve` takes the rest off every silence it measures, so once the ping goes out the link
+    /// is checked exactly as a busy one: a quiet link that dies is found the rest later (1.5 s
+    /// at the defaults), a link in use at the same instant as before. A request on a resting
+    /// link sends its ping at once, and any frame but a pong ends the rest.
+    pub(super) fn quiet_rest(&self, rtt: Option<Duration>, settled: bool) -> Option<Duration> {
+        let every = self.timings.quiet_ping_every?;
+        let quiet = settled && rtt? + every < crate::peer_paths::DOUBT_AFTER && self.link_quiet();
+        quiet.then(|| every.saturating_sub(self.timings.ping_every))
     }
 
     /// Whether the ready link has gone unused for [`IDLE_CLOSE_AFTER`] and closes now
@@ -276,6 +322,6 @@ impl Peer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_demand_tests.rs"]
 mod tests;

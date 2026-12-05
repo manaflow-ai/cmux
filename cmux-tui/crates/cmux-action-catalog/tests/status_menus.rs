@@ -3,8 +3,8 @@
 
 use cmux_action_catalog::ffi::call;
 use cmux_action_catalog::status_menus::{
-    CHAT_LIMIT, COMPUTER_USE_SESSION_LIMIT, MENU_BAR_ACTION_IDS, Strings, menu_bar_items,
-    profile_menu,
+    CHAT_LIMIT, COMPUTER_USE_SESSION_LIMIT, MENU_BAR_ACTION_IDS, NAME_LIMIT, Strings,
+    menu_bar_items, profile_menu, truncate_middle,
 };
 use serde_json::{Value, json};
 
@@ -206,7 +206,7 @@ fn computer_use_then_unread_then_running_on_top() {
     let menu = items(state);
     let ids = ids(&menu);
     assert_eq!(
-        ids[..16],
+        ids[..17],
         [
             "computerUse:Calculator",
             "-",
@@ -214,7 +214,7 @@ fn computer_use_then_unread_then_running_on_top() {
             "chat:c1",
             "chat:c2",
             "-",
-            "header:Running",
+            "header:Active",
             "chat:c1",
             "chat:c2",
             "chat:c3",
@@ -224,14 +224,18 @@ fn computer_use_then_unread_then_running_on_top() {
             "chat:c7",
             "chat:c8",
             "search.chats",
+            "palette.newAgentChat",
         ]
     );
-    assert_eq!((ids[16].as_str(), ids[17].as_str()), ("-", "palette.auth.signIn"));
+    assert_eq!((ids[17].as_str(), ids[18].as_str()), ("-", "palette.auth.signIn"));
     assert_eq!(
         menu[15],
         json!({ "action": { "id": "search.chats", "title": "More…", "symbol": "ellipsis" } })
     );
-    assert_eq!(menu[3], json!({ "chat": { "id": "c1", "title": "Chat 1", "harness": "codex" } }));
+    assert_eq!(
+        menu[3],
+        json!({ "chat": { "id": "c1", "title": "Chat 1", "name": "Chat 1", "harness": "codex", "detail": "codex" } })
+    );
     assert_eq!(menu[0]["computerUse"]["bundleID"], "com.apple.calculator");
     let sub = submenu(&menu[0]);
     assert_eq!(
@@ -484,4 +488,177 @@ fn c_abi_round_trip() {
     assert_eq!(text, r#"{"text":"a"}"#);
     // SAFETY: exactly what the call wrote, freed once.
     unsafe { cmux_action_catalog_reply_free(reply, len) };
+}
+
+/// Signed out on a dev build: the line under Sign In names the backend it signs in to (cmux#46930;
+/// Leo: "why is the stuff so weird to log in to dev builds?"); signed in, no such line. The Swift
+/// `MenuBarMenuSpecTests.signInNamesItsBackend` case, row for row.
+#[test]
+fn sign_in_names_its_backend() {
+    let line = "Signs in to Development backend · dev-abc.cmux.dev";
+    let signed_out = ids(&items(json!({ "signInBackend": line })));
+    assert_eq!(
+        signed_out[..3],
+        ["palette.auth.signIn".to_owned(), format!("info:{line}"), "-".to_owned()]
+    );
+    let signed_in = ids(&items(json!({ "account": { "lines": ["Ada"] }, "signInBackend": line })));
+    assert!(!signed_in.contains(&format!("info:{line}")));
+}
+
+/// `computerUse.floatingPreview` (prototype; `floatingPreviewRowShowsOrHidesThePanel`): on, the
+/// Computer Use submenu shows or hides the floating panel, before Agent Activity, with or without a
+/// session; off (no `floatingPreview`), no row.
+#[test]
+fn floating_preview_row_shows_or_hides_the_panel() {
+    let sub = |computer_use: Value| submenu(&items(json!({ "computerUse": computer_use }))[0]);
+    let idle = sub(json!({ "sessions": [], "floatingPreview": false }));
+    assert_eq!(
+        ids(&idle),
+        [
+            "command:computerUseFloatingPreview(\"true\")",
+            "agentActivity.open",
+            "palette.computerUse.setup",
+        ]
+    );
+    assert_eq!(
+        idle[0],
+        json!({ "command": { "command": "computerUseFloatingPreview", "target": "true",
+                             "title": "Show Floating Preview", "symbol": "pip" } })
+    );
+    let running =
+        sub(json!({ "sessions": [{ "id": "s1", "appName": "Notes" }], "floatingPreview": true }));
+    let tail = ids(&running);
+    assert_eq!(
+        tail[tail.len() - 2..],
+        ["command:computerUseFloatingPreview(\"false\")", "agentActivity.open"]
+    );
+    assert_eq!(
+        running[running.len() - 2],
+        json!({ "command": { "command": "computerUseFloatingPreview", "target": "false",
+                             "title": "Hide Floating Preview", "symbol": "pip.remove" } })
+    );
+    let off = sub(json!({ "sessions": [{ "id": "s1" }] }));
+    assert!(!ids(&off).iter().any(|id| id.contains("FloatingPreview")));
+}
+
+// MARK: - Chat rows (Leo, 2026-12-01: "we need to be able to actually surface the names of the
+// chats and/or workspaces")
+
+fn chat_row(chat: Value) -> Value {
+    let menu = items(json!({ "unread": { "shown": [chat], "more": 0 } }));
+    menu.into_iter().find(|row| row.get("chat").is_some()).expect("a chat row")["chat"].clone()
+}
+
+/// A named chat leads with its name and workspace; the agent, state and place are the second line.
+#[test]
+fn chat_row_leads_with_name_and_workspace() {
+    let row = chat_row(json!({
+        "id": "c1", "title": "fix-login", "harness": "claude", "harnessName": "Claude Code",
+        "workspace": "acme-web", "state": "input", "at": 1_700_000_000.0,
+    }));
+    assert_eq!(row["title"], "fix-login · acme-web");
+    assert_eq!(row["name"], "fix-login");
+    assert_eq!(row["detail"], "Claude Code · Waiting on you · This Mac");
+    assert_eq!(row["harness"], "claude");
+    assert_eq!(row["at"], 1_700_000_000.0);
+}
+
+/// Each state reads as the person thinks of it, and the place says this Mac, another machine or Cloud.
+#[test]
+fn chat_row_states_and_places() {
+    let detail = |state: &str, place: Value| {
+        let mut chat = json!({ "id": "c", "title": "t", "harnessName": "Codex", "state": state });
+        for (key, value) in place.as_object().unwrap() {
+            chat[key] = value.clone();
+        }
+        chat_row(chat)["detail"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(detail("working", json!({})), "Codex · Working · This Mac");
+    assert_eq!(detail("idle", json!({})), "Codex · Done · This Mac");
+    assert_eq!(detail("failed", json!({})), "Codex · Errored · This Mac");
+    assert_eq!(detail("lost", json!({})), "Codex · Errored · This Mac");
+    assert_eq!(detail("working", json!({ "cloud": true })), "Codex · Working · Cloud");
+    assert_eq!(detail("input", json!({ "machine": "studio" })), "Codex · Waiting on you · studio");
+}
+
+/// A chat with no name of its own (none, or only the agent's) shows its workspace, then its folder,
+/// then Untitled Chat: never the agent's name alone.
+#[test]
+fn chat_row_without_a_name_falls_back_to_the_workspace() {
+    for title in ["", "  ", "Claude Code", "claude", "Codex", "Agent"] {
+        let row = chat_row(json!({
+            "id": "c", "title": title, "harness": "claude", "harnessName": "Claude Code",
+            "workspace": "acme-web", "project": "cmux",
+        }));
+        assert_eq!(row["title"], "acme-web", "title {title:?}");
+    }
+    let folder =
+        chat_row(json!({ "id": "c", "title": "codex", "harness": "codex", "project": "cmux" }));
+    assert_eq!(folder["title"], "cmux");
+    let nothing = chat_row(json!({ "id": "c", "title": "", "harness": "codex" }));
+    assert_eq!(nothing["title"], "Untitled Chat");
+    // A name that is its workspace's is not said twice.
+    let same = chat_row(json!({ "id": "c", "title": "acme-web", "workspace": "acme-web" }));
+    assert_eq!(same["title"], "acme-web");
+}
+
+/// A long name loses its middle, so its start and end both stay; so does a long workspace.
+#[test]
+fn long_names_truncate_in_the_middle() {
+    let long = "fix-the-login-redirect-loop-on-safari-when-the-cookie-expires-retry";
+    let cut = truncate_middle(long, NAME_LIMIT);
+    assert_eq!(cut.chars().count(), NAME_LIMIT);
+    assert!(cut.starts_with("fix-the-login-redire"), "{cut}");
+    assert!(cut.ends_with("expires-retry"), "{cut}");
+    assert!(cut.contains('…'));
+    assert_eq!(truncate_middle("short", NAME_LIMIT), "short");
+    // Characters, not bytes: a name in Japanese cuts on a character.
+    let japanese =
+        "ログインのリダイレクトループを直してクッキーの期限切れを再試行する長い名前の作業";
+    assert_eq!(truncate_middle(japanese, 10).chars().count(), 10);
+    let row = chat_row(
+        json!({ "id": "c", "title": long, "workspace": "a-very-long-workspace-name-for-the-team-project" }),
+    );
+    let title = row["title"].as_str().unwrap();
+    assert!(title.contains("…"), "{title}");
+    assert!(title.contains(" · "), "{title}");
+    assert_eq!(row["name"], long, "the tooltip keeps the whole name");
+}
+
+/// 0 chats: no section. 1: its header, the row and New Agent Chat. 50: the newest 8, More… and New
+/// Agent Chat; the list is sorted newest first whatever order it came in.
+#[test]
+fn zero_one_and_fifty_chats() {
+    let none = ids(&items(json!({ "running": { "shown": [], "more": 0 } })));
+    assert!(!none.iter().any(|id| id.starts_with("header:") || id.starts_with("chat:")));
+    assert!(!none.contains(&"palette.newAgentChat".to_owned()));
+
+    let one = ids(&items(json!({ "running": { "shown": [
+        { "id": "a", "title": "one", "state": "working", "at": 5.0 }
+    ], "more": 0 } })));
+    assert_eq!(one[..4], ["header:Active", "chat:a", "palette.newAgentChat", "-"]);
+
+    let fifty: Vec<Value> = (0..50)
+        .map(|n| json!({ "id": format!("c{n}"), "title": format!("chat {n}"), "state": "working", "at": n as f64 }))
+        .collect();
+    let many = ids(&items(json!({ "running": { "shown": fifty, "more": 0 } })));
+    let expected: Vec<String> = std::iter::once("header:Active".to_owned())
+        .chain((42..50).rev().map(|n| format!("chat:c{n}")))
+        .chain(["search.chats".to_owned(), "palette.newAgentChat".to_owned()])
+        .collect();
+    assert_eq!(many[..expected.len()], expected[..]);
+}
+
+/// The chat rows in another language.
+#[test]
+fn chat_rows_in_japanese() {
+    let menu = menu_bar_items(
+        &json!({ "running": { "shown": [{ "id": "c", "title": "", "harnessName": "Codex", "state": "input", "cloud": true }], "more": 0 } }),
+        &Strings::new("ja-JP"),
+        &everything,
+    );
+    let row = menu.iter().find_map(|row| row.get("chat")).unwrap();
+    assert_eq!(row["title"], "無題のチャット");
+    assert_eq!(row["detail"], "Codex · あなたの対応待ち · クラウド");
+    assert_eq!(menu[0], json!({ "header": "アクティブ" }));
 }

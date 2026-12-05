@@ -226,7 +226,17 @@ impl Shared {
                 }
             }
             FromHost::Fatal { reason, .. } => *lock(&self.fatal) = Some(reason),
-            FromHost::Mounted { .. } | FromHost::Scene { .. } => {}
+            FromHost::Mounted { .. } | FromHost::Scene { .. } | FromHost::State { .. } => {}
+            // A script cell reads op results, not live streams.
+            FromHost::Open { cb, name, .. } => {
+                let body = json!({
+                    "code": "operation.unsupported",
+                    "message": format!("{name} opens a stream, which a script cannot read; an extension can"),
+                    "retryable": false,
+                });
+                self.send(&ToHost::Resolve { cb, ok: false, body });
+            }
+            FromHost::Consumed { .. } => {}
         }
     }
 
@@ -376,6 +386,7 @@ impl Session {
             strings: json!({}),
             main: prelude::main_source(),
             main_name: None,
+            state: None,
         });
         match ready_rx.recv_timeout(START_TIMEOUT) {
             Ok(Ok(())) => Ok(Self { shared, next_cb: AtomicU64::new(1), turn: Mutex::new(()) }),
