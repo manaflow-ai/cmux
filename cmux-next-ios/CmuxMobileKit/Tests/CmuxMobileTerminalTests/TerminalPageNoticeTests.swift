@@ -45,11 +45,19 @@ import Testing
         #expect(model.pageNotice == nil, "gone once attached")
     }
 
-    /// Still the quiet bound's: an outage shorter than it says nothing.
-    @Test func theLineStillWaitsForTheQuietBound() {
-        let model = makeModel(delay: QuietStatusGate.threshold)
+    /// Aziz, 2026-12-04: the toast shows "only after a grace period of about 3–4 s, so short blips
+    /// show nothing". The page's line waits the link's grace (``LinkNoticeGrace/delay``), as the
+    /// Workspaces toast does, not the 10 s quiet bound it waited before: an outage shorter than it
+    /// says nothing.
+    @Test func theLineWaitsTheLinksGrace() {
+        let model = TerminalModel(session: TerminalShowsCacheTests.Silent(), artifactSource: UnavailableArtifactSource(), title: "zsh")
+        #expect(model.quietStatus.delay == LinkNoticeGrace.delay)
+        #expect(LinkNoticeGrace.delay >= .seconds(3) && LinkNoticeGrace.delay <= .seconds(4), "about 3-4 s")
+        model.ingest(.connection(.attached))
         model.ingest(.connection(.reattaching(mac: "Demo Mac")))
-        #expect(model.pageNotice == nil)
+        #expect(model.pageNotice == nil, "nothing the moment the link drops")
+        model.ingest(.connection(.offline(mac: "Demo Mac")))
+        #expect(model.pageNotice == nil, "an offline Mac waits the same grace")
     }
 
     @Test func anEndedShellOffersRestartShellHere() async throws {

@@ -32,11 +32,20 @@ import Testing
         #expect(store.pageNotice == nil)
     }
 
+    /// Aziz, 2026-12-04: the toast shows "only after a grace period of about 3–4 s, so short blips
+    /// show nothing". The chat's line waits the link's grace (``LinkNoticeGrace/delay``), as the
+    /// Workspaces toast does, not the 10 s quiet bound it waited before.
+    @Test func theConnectionLineWaitsTheLinksGrace() {
+        let store = AgentChatStore(source: PromptResendTests.Recorder())
+        #expect(store.quietStatus.delay == LinkNoticeGrace.delay)
+        #expect(LinkNoticeGrace.delay >= .seconds(3) && LinkNoticeGrace.delay <= .seconds(4), "about 3-4 s")
+    }
+
     /// A refused send says so at once (the person is waiting on it); a dismissal clears it.
     @Test func aRefusedSendShowsAtOnceAndADismissalClearsIt() throws {
-        let store = makeStore(delay: QuietStatusGate.threshold)
+        let store = makeStore(delay: LinkNoticeGrace.delay)
         store.apply(.status(.disconnected))
-        #expect(store.pageNotice == nil, "the connection's line waits for the quiet bound")
+        #expect(store.pageNotice == nil, "the connection's line waits for the link's grace")
         store.clientError = "Couldn't reach Demo Mac. Your message is still in the composer."
         let notice = try #require(store.pageNotice)
         #expect(notice.state.text == "Couldn't reach Demo Mac. Your message is still in the composer.")
