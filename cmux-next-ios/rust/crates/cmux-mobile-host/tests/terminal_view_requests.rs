@@ -171,29 +171,42 @@ async fn produce_output(output: Output, tx: tokio::sync::mpsc::Sender<String>) {
 
 /// The phone's end and the Mac's end of a link whose Mac-to-phone direction carries at most
 /// `down_bytes_per_second` (None: as fast as it goes). Little is buffered on the way, as on a
-/// real path: the sender's link queue fills and holds the Mac back.
-fn link_pipe(down_bytes_per_second: Option<f64>) -> (DuplexStream, DuplexStream) {
+/// real path: the sender's link queue fills and holds the Mac back. `stall` (every, length):
+/// the Mac-to-phone direction carries nothing for the last `length` of every `every`, as a
+/// phone on a cellular path that stops for a few seconds at a time.
+fn link_pipe(
+    down_bytes_per_second: Option<f64>,
+    stall: Option<(Duration, Duration)>,
+) -> (DuplexStream, DuplexStream) {
     let (phone, phone_inner) = tokio::io::duplex(16 * 1024);
     let (mac_inner, mac) = tokio::io::duplex(16 * 1024);
     let (phone_read, phone_write) = tokio::io::split(phone_inner);
     let (mac_read, mac_write) = tokio::io::split(mac_inner);
-    tokio::spawn(pump(phone_read, mac_write, None));
-    tokio::spawn(pump(mac_read, phone_write, down_bytes_per_second));
+    tokio::spawn(pump(phone_read, mac_write, None, None));
+    tokio::spawn(pump(mac_read, phone_write, down_bytes_per_second, stall));
     (phone, mac)
 }
 
-async fn pump<R, W>(mut read: R, mut write: W, rate: Option<f64>)
+async fn pump<R, W>(mut read: R, mut write: W, rate: Option<f64>, stall: Option<(Duration, Duration)>)
 where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
     let mut buffer = vec![0u8; 2048];
     let mut next = Instant::now();
+    let began = Instant::now();
     loop {
         let n = match read.read(&mut buffer).await {
             Ok(0) | Err(_) => return,
             Ok(n) => n,
         };
+        if let Some((every, length)) = stall {
+            let phase = began.elapsed().as_secs_f64() % every.as_secs_f64();
+            let quiet_from = (every - length).as_secs_f64();
+            if phase >= quiet_from {
+                tokio::time::sleep(Duration::from_secs_f64(every.as_secs_f64() - phase)).await;
+            }
+        }
         if write.write_all(&buffer[..n]).await.is_err() {
             return;
         }
@@ -217,16 +230,17 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let seen = Arc::new(Seen::default());
         let daemon = start_daemon(&dir.path().join("main.sock"), output, Arc::clone(&seen));
-        Self::on(dir, daemon, seen, down_bytes_per_second)
+        Self::on(dir, daemon, seen, down_bytes_per_second, None)
     }
 
     /// hostd serving the daemon socket `dir/main.sock` to the phone over a link limited to
-    /// `down_bytes_per_second` toward the phone.
+    /// `down_bytes_per_second` toward the phone, stalling as `stall` says (`link_pipe`).
     fn on(
         dir: tempfile::TempDir,
         daemon: tokio::task::JoinHandle<()>,
         seen: Arc<Seen>,
         down_bytes_per_second: Option<f64>,
+        stall: Option<(Duration, Duration)>,
     ) -> Self {
         let config = Arc::new(ServiceConfig {
             tui_socket_dir: dir.path().to_owned(),
@@ -241,7 +255,7 @@ impl Rig {
             browser: cmux_mobile_host::browser::BrowserConfig::new(None, 1),
             surface: cmux_mobile_host::surface::SurfaceConfig::new(None, 1),
         });
-        let (phone_stream, mac_stream) = link_pipe(down_bytes_per_second);
+        let (phone_stream, mac_stream) = link_pipe(down_bytes_per_second, stall);
         // No keepalive: the test's own clock is the only one.
         let quiet = LinkConfig { keepalive: None, ..LinkConfig::default() };
         let phone = Link::new(phone_stream, Role::Phone, quiet.clone(), None);
@@ -637,8 +651,9 @@ async fn screen_sampler(
 /// the attach, renews it every 2 s, claims again when the Mac answers another grid (at most every
 /// 1.5 s), pings after 3 s without a frame and gives the channel up after 2 s more, attaches
 /// again at once when a channel ends. `fixed`: the phone of this change (a given-up channel
-/// closes `reattach`, an `overflow` or a `superseded` refresh attaches again); otherwise the
-/// phone before it (closes `eof`, ignores both).
+/// closes `reattach`, an `overflow` or a `superseded` refresh attaches again, and a renewal
+/// unanswered for 2 s starts the ping as an unanswered key does); otherwise the phone before it
+/// (closes `eof`, ignores both, and any frame proves the channel alive).
 async fn phone_model(
     rig: &Rig,
     surface: u64,
@@ -691,6 +706,7 @@ async fn phone_model(
         let mut last_frame = Instant::now();
         let mut last_claim = Instant::now();
         let mut ping: Option<(String, Instant)> = None;
+        let mut renewals: Vec<(String, Instant)> = Vec::new();
         let mut n = 0u64;
         let why = loop {
             if started.elapsed() >= run {
@@ -707,6 +723,11 @@ async fn phone_model(
                         continue;
                     }
                     if ping.as_ref().is_some_and(|(id, _)| got["id"] == id.as_str()) { ping = None; }
+                    if let Some(at) = renewals.iter().position(|(id, _)| got["id"] == id.as_str()) {
+                        let (_, sent) = renewals.swap_remove(at);
+                        let ms = sent.elapsed().as_millis() as u64;
+                        note(&timeline, started, json!({"kind": "lease-answer", "ms": ms}));
+                    }
                     if got["event"] == "overflow" {
                         note(&timeline, started, json!({"kind": "overflow"}));
                         if fixed { break "overflow" }
@@ -727,11 +748,21 @@ async fn phone_model(
             if Instant::now() >= next_refresh {
                 n += 1;
                 next_refresh += Duration::from_secs(2);
-                let _ = sender.send(line(json!({"id": format!("lease-{attaches}-{n}"), "cmd": "resize-surface", "surface": surface, "cols": cols, "rows": rows}))).await;
+                let id = format!("lease-{attaches}-{n}");
+                renewals.push((id.clone(), Instant::now()));
+                let _ = sender.send(line(json!({"id": id, "cmd": "resize-surface", "surface": surface, "cols": cols, "rows": rows}))).await;
             }
+            // The app's liveness check: a renewal unanswered for 2 s (`fixed`) or 3 s without a
+            // frame sends a ping; no answer 2 s later gives the channel up.
+            let behind = fixed
+                && renewals
+                    .iter()
+                    .map(|(_, sent)| *sent)
+                    .min()
+                    .is_some_and(|oldest| oldest.elapsed() >= Duration::from_secs(2));
             match &ping {
                 Some((_, sent)) if sent.elapsed() >= Duration::from_secs(2) => break "liveness",
-                None if last_frame.elapsed() >= Duration::from_secs(3) => {
+                None if behind || last_frame.elapsed() >= Duration::from_secs(3) => {
                     n += 1;
                     let id = format!("ping-{attaches}-{n}");
                     let _ = sender.send(line(json!({"id": id, "cmd": "ping"}))).await;
@@ -756,13 +787,66 @@ async fn phone_model(
     }
 }
 
+/// The ids of the phone's requests (`attach-`, `lease-`, `claim-`, `ping-`) in a daemon line.
+fn phone_request_id(line: &[u8]) -> Option<String> {
+    let at = line.windows(6).position(|w| w == b"\"id\":\"")? + 6;
+    let end = line[at..].iter().position(|b| *b == b'"')? + at;
+    let id = std::str::from_utf8(&line[at..end]).ok()?;
+    ["attach-", "lease-", "claim-", "ping-"].iter().any(|p| id.starts_with(p)).then(|| id.to_owned())
+}
+
+/// Copies one direction of the hostd-daemon socket line by line, noting when each phone request
+/// (or its answer) passes: `to-daemon` is when hostd wrote it to the daemon, `from-daemon` when
+/// hostd could take the answer.
+async fn tap<R, W>(
+    read: R,
+    mut write: W,
+    kind: &'static str,
+    timeline: Arc<Mutex<Timeline>>,
+    started: Instant,
+) where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let mut reader = BufReader::with_capacity(64 * 1024, read);
+    loop {
+        let mut line = Vec::new();
+        match reader.read_until(b'\n', &mut line).await {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        if let Some(id) = phone_request_id(&line) {
+            note(&timeline, started, json!({"kind": kind, "id": id}));
+        }
+        if write.write_all(&line).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// hostd's daemon socket (`main.sock`) as a pass-through to the real daemon at `real`, timing
+/// the phone's requests on the way (`tap`).
+fn socket_tap(listen: &Path, real: std::path::PathBuf, timeline: Arc<Mutex<Timeline>>, started: Instant) {
+    let listener = tokio::net::UnixListener::bind(listen).expect("tap socket");
+    tokio::spawn(async move {
+        while let Ok((hostd, _)) = listener.accept().await {
+            let Ok(daemon) = tokio::net::UnixStream::connect(&real).await else { return };
+            let (hostd_read, hostd_write) = hostd.into_split();
+            let (daemon_read, daemon_write) = daemon.into_split();
+            tokio::spawn(tap(hostd_read, daemon_write, "to-daemon", Arc::clone(&timeline), started));
+            tokio::spawn(tap(daemon_read, hostd_write, "from-daemon", Arc::clone(&timeline), started));
+        }
+    });
+}
+
 /// Antigravity's recorded inline session in a real cmux-tui terminal (the PTY replay of
 /// `fixtures/agy_replay.py`, which reprints on every SIGWINCH as agy does), shown by the Mac's
 /// pane at 120x40 and by the phone model through real hostd over a link limited to
 /// `CMUX_T12_DOWN_BPS` (12 KB/s) toward the phone, for `CMUX_T12_SECONDS` (60). Writes the
 /// timeline (grid changes, phone attaches and drops, overflows, bytes, the pane's screen) to
 /// `CMUX_T12_OUT`. `CMUX_T12_DAEMON` is the cmux-tui binary; `CMUX_T12_PHONE=fixed` runs the
-/// phone of this change.
+/// phone of this change; `CMUX_T12_STALL=EVERY,LENGTH` stops the downlink for LENGTH seconds of
+/// every EVERY (a cellular path that stalls, so the phone's liveness check reconnects).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "end-to-end measurement with a real cmux-tui daemon: needs CMUX_T12_DAEMON"]
 async fn e2e_real_daemon_agy_replay_timeline() {
@@ -774,13 +858,22 @@ async fn e2e_real_daemon_agy_replay_timeline() {
     let run = Duration::from_secs(
         std::env::var("CMUX_T12_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(60),
     );
+    // `CMUX_T12_STALL=EVERY,LENGTH` (seconds): the downlink stops for LENGTH of every EVERY.
+    let stall = std::env::var("CMUX_T12_STALL").ok().and_then(|v| {
+        let (every, length) = v.split_once(',')?;
+        Some((Duration::from_secs_f64(every.parse().ok()?), Duration::from_secs_f64(length.parse().ok()?)))
+    });
     let dir = tempfile::Builder::new().prefix("t12-").tempdir_in("/tmp").unwrap();
-    let socket = dir.path().join("main.sock");
+    let root = dir.path().to_owned();
+    // The daemon listens on `real.sock`; hostd reaches it through a timing tap on `main.sock`.
+    let socket = dir.path().join("real.sock");
     let state_root = dir.path().join("cmux-tui");
     {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&state_root).unwrap();
     }
+    std::fs::create_dir_all(&out).unwrap();
+    let daemon_log = std::fs::File::create(out.join("daemon.log")).unwrap();
     let mut child = std::process::Command::new(&daemon_bin)
         .env_remove("CMUX_BUNDLE_ID")
         .env_remove("CMUX_TAG")
@@ -793,7 +886,7 @@ async fn e2e_real_daemon_agy_replay_timeline() {
         .arg("--state")
         .arg(dir.path().join("state"))
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(daemon_log)
         .spawn()
         .expect("start cmux-tui");
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -823,26 +916,82 @@ async fn e2e_real_daemon_agy_replay_timeline() {
 
     let timeline = Arc::new(Mutex::new(Timeline::default()));
     let started = Instant::now();
+    socket_tap(&dir.path().join("main.sock"), socket.clone(), Arc::clone(&timeline), started);
     let mac = tokio::spawn(mac_view(socket.clone(), surface, Arc::clone(&timeline), started));
     tokio::time::sleep(Duration::from_millis(300)).await;
     let sampler = tokio::spawn(screen_sampler(socket.clone(), surface, Arc::clone(&timeline), started));
     // hostd on the real daemon's socket (`main.sock` in its socket folder).
-    let rig = Rig::on(dir, tokio::spawn(async {}), Arc::new(Seen::default()), Some(down));
+    let rig = Rig::on(dir, tokio::spawn(async {}), Arc::new(Seen::default()), Some(down), stall);
     phone_model(&rig, surface, fixed, run, Arc::clone(&timeline), started).await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     sampler.abort();
     mac.abort();
     let _ = child.kill();
     let _ = child.wait();
+    // The daemon's slow request log (arrival, dispatch, reply queued and written, per request).
+    let mut folders = vec![root.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("slow-requests"))
+            {
+                let _ = std::fs::copy(&path, out.join(path.file_name().unwrap()));
+            }
+        }
+    }
 
     let timeline = std::mem::take(&mut *timeline.lock().unwrap());
     let grids = timeline.events.iter().filter(|e| e["kind"] == "grid").count();
     let drops = timeline.events.iter().filter(|e| e["kind"] == "phone-drop" && e["why"] != "done").count();
     let overflows = timeline.events.iter().filter(|e| e["kind"] == "overflow").count();
     let bytes: u64 = timeline.events.iter().filter_map(|e| e["bytes"].as_u64()).sum();
+    let answers: Vec<u64> = timeline
+        .events
+        .iter()
+        .filter(|e| e["kind"] == "lease-answer")
+        .filter_map(|e| e["ms"].as_u64())
+        .collect();
+    // The longest time the daemon went without a lease renewal or claim from the phone (written
+    // by hostd), while the phone kept sending one every 2 s.
+    let mut renewed: Vec<f64> = timeline
+        .events
+        .iter()
+        .filter(|e| e["kind"] == "to-daemon" && e["id"].as_str().is_some_and(|id| !id.starts_with("ping-")))
+        .filter_map(|e| e["t"].as_f64())
+        .collect();
+    renewed.push(run.as_secs_f64());
+    let longest_unrenewed = renewed.windows(2).map(|w| w[1] - w[0]).fold(0.0f64, f64::max);
+    // Mac pane resizes while the phone showed the terminal: after its first claim narrowed the
+    // pane and before it left at the end. Each is a SIGWINCH, and agy reprints on each.
+    let grid_at = |e: &&Value| e["kind"] == "grid";
+    let first_claim = timeline
+        .events
+        .iter()
+        .filter(grid_at)
+        .find(|e| e["cols"].as_u64().is_some_and(|cols| cols < 120))
+        .and_then(|e| e["t"].as_f64());
+    let left = timeline
+        .events
+        .iter()
+        .find(|e| e["kind"] == "phone-drop" && e["why"] == "done")
+        .and_then(|e| e["t"].as_f64())
+        .unwrap_or(f64::MAX);
+    let flips = first_claim.map_or(0, |claim| {
+        timeline
+            .events
+            .iter()
+            .filter(grid_at)
+            .filter(|e| e["t"].as_f64().is_some_and(|t| t > claim && t < left))
+            .count()
+    });
     let summary = json!({"phone": if fixed { "fixed" } else { "before" }, "down_bytes_per_s": down,
+        "flips": flips,
+        "longest_daemon_unrenewed_s": (longest_unrenewed * 10.0).round() / 10.0,
+        "stall": stall.map(|(every, length)| json!([every.as_secs_f64(), length.as_secs_f64()])),
         "seconds": run.as_secs(), "mac_grid_changes": grids, "phone_drops": drops, "overflows": overflows,
-        "phone_bytes": bytes});
+        "phone_bytes": bytes, "lease_answers": answers.len(), "worst_lease_answer_ms": answers.iter().max()});
     report("e2e_real_daemon", summary.clone());
     std::fs::create_dir_all(&out).unwrap();
     std::fs::write(
@@ -854,4 +1003,7 @@ async fn e2e_real_daemon_agy_replay_timeline() {
     )
     .unwrap();
     rig.finish().await;
+    if fixed {
+        assert_eq!(flips, 0, "the Mac pane resized {flips} time(s) while the phone showed the terminal");
+    }
 }

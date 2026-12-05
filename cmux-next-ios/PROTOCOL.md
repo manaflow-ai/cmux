@@ -1126,7 +1126,10 @@ channel its own SCTP stream:
   refusals) first, then input-lane frames, then bulk data round robin
   across channels, one 16 KiB frame per turn. A channel may queue 256 KiB
   before its sender waits, so a flood cannot build a long backlog in front
-  of the link.
+  of the link. The peer's `close` of a channel drops what that channel still
+  has queued on this side: the peer discards it anyway, and a terminal the
+  phone gave up on a slow link to attach again otherwise shared the link with
+  its old backlog until it drained (2026-12-04, T12).
 - **Use.** The app sends terminal keystrokes (`send`) on a `daemon` channel
   opened on the input lane. `resize-surface` stays on the attach channel,
   because the daemon gives geometry authority to the attaching client.
@@ -2484,7 +2487,16 @@ Mechanisms, phone first, then the Mac:
   and the Mac pane flipped between the two grids). When the daemon retired the
   attach (`overflow`: its stream fell behind, or a refresh answered
   `outcome: superseded`, which renews nothing), the phone attaches again at
-  once with its size. With the short lease, a phone that went
+  once with its size. A refresh still unanswered after 2 s starts the attach
+  channel's liveness check as an unanswered key does (a `ping`, and a reattach
+  when that goes unanswered for 2 s more): its answer rides behind the
+  terminal's output, so the screen is at least that far behind. Without it, on
+  a link slower than an agent CLI's output the phone drew a backlog tens of
+  seconds old, hostd's queues filled until it stopped reading the daemon, the
+  daemon dropped that connection (its slow request log reads `client_gone`),
+  and the Mac pane went back to its own grid 8 s after the last renewal the
+  daemon took (measured with a real daemon: `terminal_view_requests.rs`,
+  `e2e_real_daemon_agy_replay_timeline`). With the short lease, a phone that went
   away without a release (suspended before it left, a dead link, a crash)
   gives the Mac its grid back within 8 s; a connection that
   ended without releasing ends the departed-view hold its own departure set

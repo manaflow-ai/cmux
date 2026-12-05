@@ -11,7 +11,8 @@ public import CoreGraphics
 /// header. None of that moves the indicator. Each surface sets these insets in the same layout pass
 /// as its content insets (inside the keyboard's or the composer's animation), with
 /// `automaticallyAdjustsScrollIndicatorInsets` off so the safe area is never added on top.
-public enum ScrollIndicatorEdges {
+public struct ScrollIndicatorEdges {
+    public init() {}
     /// The vertical indicator's top and bottom insets for a scroll view whose frame spans
     /// `scrollMinY`...`scrollMaxY`, under chrome that ends at `chromeBottom` and over a composer
     /// whose top edge is at `composerTop`, all in one coordinate space (the scroll view's
