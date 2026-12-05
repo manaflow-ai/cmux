@@ -93,8 +93,7 @@ fn assert_screen_invariants(mux: &Arc<Mux>, prev_revisions: &mut HashMap<ScreenI
                 if let Some(zoomed) = screen.zoomed_pane {
                     assert!(
                         unique.contains(&zoomed),
-                        "zoomed_pane {zoomed} missing from screen.root {:?}",
-                        panes
+                        "zoomed_pane {zoomed} missing from screen.root {panes:?}"
                     );
                 }
                 if screen.layout_columns_active() {
@@ -126,8 +125,7 @@ fn split_with_policy(
     before: bool,
     sizing: Option<SplitSizingPolicy>,
 ) -> PaneId {
-    let mut options = TerminalSpawnOptions::default();
-    options.sizing = sizing;
+    let options = TerminalSpawnOptions { sizing, ..TerminalSpawnOptions::default() };
     let created = mux
         .split_placed_with_options_as(&Actor::local_user(), target, dir, before, options, None)
         .unwrap();
