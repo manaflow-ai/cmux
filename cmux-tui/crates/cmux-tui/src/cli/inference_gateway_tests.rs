@@ -812,18 +812,19 @@ fn call_line_splits_head_from_stream() {
         first_ms,
         taken_at,
     };
-    let line = call_line("m-1", "POST", "/v1/messages", 200, &timing(2057, 1900, Some(1902), at));
+    let line =
+        call_line("m-1", "POST", "/v1/messages", 200, &timing(2057, 1900, Some(1902), at), "int");
     assert_eq!(
         line,
-        "m-1 POST /v1/messages -> 200 (2057 ms, head 1900 ms, first data 1902 ms, at 1795900000123)"
+        "m-1 POST /v1/messages -> 200 (2057 ms, head 1900 ms, first data 1902 ms, at 1795900000123) pri int"
     );
-    let empty = call_line("m-1", "POST", "/v1/messages", 204, &timing(30, 29, None, at));
+    let empty = call_line("m-1", "POST", "/v1/messages", 204, &timing(30, 29, None, at), "none");
     assert!(
-        empty.ends_with("-> 204 (30 ms, head 29 ms, first data none, at 1795900000123)"),
+        empty.ends_with("-> 204 (30 ms, head 29 ms, first data none, at 1795900000123) pri none"),
         "{empty}"
     );
     let longest = &timing(600_000, 600_000, Some(600_000), u128::from(u64::MAX));
-    let longest = call_line(&"m".repeat(64), "POST", "/v1/messages", 200, longest);
+    let longest = call_line(&"m".repeat(64), "POST", "/v1/messages", 200, longest, "coord");
     assert!(format!("cmux inference gateway: {longest}").len() <= 200, "{}", longest.len());
 }
 
@@ -1000,4 +1001,17 @@ fn a_529s_retry_after_is_bounded_and_every_other_answer_keeps_its_own() {
     );
     assert_eq!(answer_retry_after(429, "600"), "600");
     assert_eq!(answer_retry_after(200, "3"), "3");
+}
+
+/// Each call line names the priority the call asked for, so a probe row shows whether a pool's 529 for background
+/// work met a chat that sent `interactive` (cloud-chat-replies-production 2026-11-30 15:46Z: no line could tell).
+#[test]
+fn priority_word_names_what_the_call_sent() {
+    let with = |v: &str| vec![(PRIORITY_HEADER.to_owned(), v.to_owned())];
+    assert_eq!(priority_word(&with("interactive")), "int");
+    assert_eq!(priority_word(&with(" Background ")), "bg");
+    assert_eq!(priority_word(&with("coordinator")), "coord");
+    assert_eq!(priority_word(&with("batch")), "batch");
+    assert_eq!(priority_word(&with("urgent")), "other");
+    assert_eq!(priority_word(&[("x-cmux-machine".to_owned(), "m-1".to_owned())]), "none");
 }
