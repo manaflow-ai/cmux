@@ -931,3 +931,47 @@ async fn a_fork_onto_another_harness_keeps_each_turns_harness_on_turn_result() {
     assert_eq!(harnesses, vec![Some("fake".to_owned()), Some("other".to_owned())]);
     hub.shutdown_all().await;
 }
+
+/// cmux#71740: a claude-sr2 chat whose turns failed on 429 was switched to another harness in its
+/// pane; the parent's waiting continuation then fired and ran the same task again for over an hour
+/// in a chat no pane showed. `switched_from` (called once the pane's switch is final,
+/// `server/fork_through.rs` `replaced`) stops a capacity continuation, and parks a chat the rate
+/// limit holds as Stop does. A fork alone, onto another harness too, leaves the parent waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_stops_the_parents_waiting_continuation_and_a_fork_alone_does_not() {
+    use crate::protocol::session::RetryReason;
+    let hub = hub();
+    let later = crate::store::now_ms() + 3_600_000;
+    let chat = || async {
+        let parent = hub
+            .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+            .await
+            .unwrap();
+        hub.prompt(&parent, vec![json!({"type":"text", "text":"PARENT-TURN"})], "test", false)
+            .await
+            .unwrap();
+        parent
+    };
+
+    let parent = chat().await;
+    hub.wait_to_continue_for_test(&parent, "cut", later, RetryReason::Capacity);
+    hub.fork(&parent, None, None, Default::default(), None, None, true).await.unwrap();
+    hub.fork_to(&parent, to("other"), None, None, Default::default(), None, true).await.unwrap();
+    assert!(hub.continuation_pending(&parent), "a fork alone stopped the parent's continuation");
+    hub.switched_from(&parent);
+    assert!(!hub.continuation_pending(&parent), "the switched-from chat still continues");
+    let stopped = hub
+        .events(&parent.id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "auto_resume_stopped")
+        .count();
+    assert_eq!(stopped, 1);
+
+    // Out of usage (a 429 the account's limit sent): parked, as Stop parks it, starting nothing.
+    let held = chat().await;
+    hub.wait_to_continue_for_test(&held, "cut", later, RetryReason::RateLimit);
+    hub.switched_from(&held);
+    assert!(held.rate_hold.parked().is_some(), "the switched-from chat out of usage is not parked");
+    hub.shutdown_all().await;
+}

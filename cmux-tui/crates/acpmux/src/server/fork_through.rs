@@ -97,6 +97,14 @@ pub(super) fn start_unsupported(peer: &str) -> RpcError {
     .with_data(serde_json::json!({"reason": "peer.fork_subagent_unsupported", "peer": peer}))
 }
 
+/// The pane's in-place switch (`direct.ts` `forkTo`): the fork takes the chat's place, here or
+/// on the peer that owns the chat (`replaced`).
+fn carry_replaces(params: &Value, mux: &mut serde_json::Map<String, Value>) {
+    if params.get("replaces").and_then(Value::as_bool) == Some(true) {
+        mux.insert("replaces".into(), json!(true));
+    }
+}
+
 /// Whether `session/fork` params ask for a switch onto another harness.
 pub(super) fn asks_retarget(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/harness").is_some_and(|v| !v.is_null())
@@ -127,6 +135,18 @@ pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, R
     // A model with no harness starts the fork on that model of the chat's own harness
     // (`fork_subagent::ForkStart`), not a switch.
     Ok(text("harness")?.map(|harness| crate::hub::Retarget { harness, model, remote: false }))
+}
+
+/// After a `session/fork` made its fork and the fork is final (not cancelled, not taken back by
+/// the server): a switch onto another harness that replaces the chat in its pane
+/// (`_meta.acpmux.replaces` with `harness`, sent by the pane's `forkTo`) stops the chat's waiting
+/// continuation (`hub/fork_model.rs` `switched_from`). A fork beside the chat (Fork Conversation,
+/// a side chat, the MCP `fork` tool or `acpmux session fork --harness`) leaves it waiting.
+pub(super) fn replaced(hub: &crate::hub::Hub, parent: &crate::hub::Session, params: &Value) {
+    let replaces = params.pointer("/_meta/acpmux/replaces").and_then(Value::as_bool) == Some(true);
+    if replaces && asks_retarget(params) {
+        hub.switched_from(parent);
+    }
 }
 
 /// The earlier turn a `session/fork` from `acp.session.fork` forks through.
@@ -225,6 +245,8 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
                 mux.insert(key.into(), value.clone());
             }
         }
+        // That machine stops the chat's waiting continuation when it switches in place.
+        carry_replaces(params, &mut mux);
         mux.insert("startLater".into(), json!(true));
         return Ok(json!({"sessionId": key, "_meta": {"acpmux": mux}}));
     }
@@ -292,6 +314,7 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
         if let Some(request) = &request {
             mux.insert("requestId".into(), json!(request));
         }
+        carry_replaces(params, &mut mux);
         mux.insert("startLater".into(), json!(true));
         out.set("_meta", json!({"acpmux": mux}));
         return Ok(out);
