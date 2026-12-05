@@ -75,12 +75,12 @@ pub(super) fn reply(
     settled.set("logLoaded", json!(log_loaded));
     let mut page = crate::hub::EventPage { events: view.records, has_more: view.has_more };
     page.events.extend(delta.events);
-    let opener = turn_opener::turn_opener(hub, &s.id, &page);
+    let opener = turn_opener::with_end(hub, &s.id, &page);
     hub.lane_report_events_read(conn.caller(), &s.id, &page.events);
     let has_more = page.has_more;
     let events: Vec<Value> = events::values(&s.id, page.events);
     let presence = hub.presence.snapshot(&s.id);
-    let mut reply = json!({"session": detail, "events": events, "hasMore": has_more, "lastSeq": last, "pageThrough": last, "presence": presence, "turnOpener": opener, "settled": settled});
+    let mut reply = json!({"session": detail, "events": events, "hasMore": has_more, "lastSeq": last, "pageThrough": last, "presence": presence, "turnOpener": opener[0], "turnEnd": opener[1], "settled": settled});
     crate::hub::fit_reply(&mut reply);
     Ok(Some(reply))
 }
