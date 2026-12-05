@@ -121,6 +121,29 @@ import Testing
         #expect(fresh.messages.first { $0.clientMessageID == "c-carry" }?.delivery?.isFailed == true)
     }
 
+    /// The service had the message (its answer was what got lost): a new store's first page names it
+    /// while the carried copy still waits. One row, the service's, and the outbox lets it go.
+    @Test func aCarriedRowTheServiceAlreadyHasShowsOnce() async throws {
+        let backend = ScriptedBackend(total: 6)
+        var landed = backend.makeMessage(seq: 6, sender: "me")
+        landed.clientMessageID = "c-landed"
+        landed.text = "ship the notes"
+        landed.delivery = .delivered
+        backend.setHistoryMessage(landed)
+        let outbox = RecordingOutbox()
+        let store = ConversationStore(backend: backend, pageSize: 30)
+        store.sendOutbox = outbox
+        let waiting = ConversationMessage(id: "local:c-landed", seq: nil, clientMessageID: "c-landed", senderID: "me",
+                                          sentAt: Date(), text: "ship the notes", delivery: .sending)
+        store.adoptUnsent([waiting], waiting: "Waiting for Studio…")
+        store.apply(.connected(info: backend.info, meID: "me", lagged: false))
+        try await waitUntil { store.hasLoadedNewest }
+        let rows = store.messages.filter { $0.clientMessageID == "c-landed" }
+        #expect(rows.count == 1, "one bubble, not the service's and a waiting copy")
+        #expect(rows.first?.seq == 6)
+        #expect(outbox.delivered.contains("c-landed"))
+    }
+
     @Test func deletingAWaitingMessageTellsTheOutbox() async throws {
         let backend = ScriptedBackend(total: 5)
         let store = try await connectedStore(backend, id: "c-gone")
