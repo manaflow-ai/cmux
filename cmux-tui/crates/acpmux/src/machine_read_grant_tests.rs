@@ -124,3 +124,149 @@ fn the_file_round_trips_and_a_bad_file_grants_nothing() {
     std::fs::write(&file, "{not json").unwrap();
     assert!(load(&file).is_empty());
 }
+
+fn read_ask(id: &str, machine: &str, folder: &Path, at: u64) -> Ask {
+    Ask {
+        id: id.into(),
+        kind: AskKind::Read,
+        machine: machine.into(),
+        name: Some("cloud-1".into()),
+        action: "fs.read".into(),
+        folder: folder.to_owned(),
+        paths: Vec::new(),
+        argv: None,
+        call: String::new(),
+        at,
+    }
+}
+
+fn owner_ask(id: &str, call: &str, at: u64) -> Ask {
+    Ask {
+        id: id.into(),
+        kind: AskKind::Owner,
+        machine: "vm-1".into(),
+        name: None,
+        action: "fs.read".into(),
+        folder: "/h/.ssh/config".into(),
+        paths: vec!["/h/.ssh/config".into()],
+        argv: None,
+        call: call.into(),
+        at,
+    }
+}
+
+#[test]
+fn suggest_folder_names_the_nearest_folder_inside_home_only() {
+    let t = tree();
+    assert_eq!(suggest_folder(&t.granted.join("a.txt"), &t.home), Some(t.granted.clone()));
+    assert_eq!(suggest_folder(&t.granted.join("sub"), &t.home), Some(t.granted.join("sub")));
+    // A path not there yet asks for the folder that is.
+    assert_eq!(suggest_folder(&t.granted.join("new/x.txt"), &t.home), Some(t.granted.clone()));
+    // Through a link, the folder it resolves to.
+    #[cfg(unix)]
+    assert_eq!(suggest_folder(&t.granted.join("out/secret.txt"), &t.home), Some(t.other.clone()));
+    // Never the home folder, what holds it, or the root.
+    assert_eq!(suggest_folder(&t.home.join("top.txt"), &t.home), None);
+    assert_eq!(suggest_folder(&t.home, &t.home), None);
+    assert_eq!(suggest_folder(Path::new("/"), &t.home), None);
+}
+
+#[test]
+fn asks_dedupe_cap_and_expire() {
+    let t = tree();
+    let mut store = Store::default();
+    assert_eq!(store.ask(read_ask("a1", "vm-1", &t.granted, 10), 10), "a1");
+    // The same machine and folder again moves its time; it is still one ask.
+    assert_eq!(store.ask(read_ask("a2", "vm-1", &t.granted, 20), 20), "a1");
+    assert_eq!(store.asks.len(), 1);
+    assert_eq!(store.asks[0].at, 20);
+    // Another machine's ask is its own.
+    assert_eq!(store.ask(read_ask("a3", "vm-2", &t.granted, 30), 30), "a3");
+    // Owner asks dedupe on their exact call.
+    assert_eq!(store.ask(owner_ask("o1", "c1", 30), 30), "o1");
+    assert_eq!(store.ask(owner_ask("o2", "c1", 31), 31), "o1");
+    assert_eq!(store.ask(owner_ask("o3", "c2", 31), 31), "o3");
+    assert_eq!(store.asks.len(), 4);
+    // At most MAX_ASKS: the oldest go.
+    for i in 0..MAX_ASKS as u64 {
+        store.ask(read_ask(&format!("n{i}"), &format!("vm-n{i}"), &t.granted, 100 + i), 100 + i);
+    }
+    assert_eq!(store.asks.len(), MAX_ASKS);
+    assert!(store.asks.iter().all(|a| a.id.starts_with('n')));
+    // A day later none is pending.
+    let later = 100 + ASK_TTL + MAX_ASKS as u64;
+    assert_eq!(store.pending(later).count(), 0);
+}
+
+#[test]
+fn allowing_a_read_ask_makes_its_grant_and_drops_the_asks_it_covers() {
+    let t = tree();
+    let mut store = Store::default();
+    store.ask(read_ask("a1", "vm-1", &t.granted, 10), 10);
+    store.ask(read_ask("a2", "vm-1", &t.granted.join("sub"), 11), 11);
+    store.ask(read_ask("a3", "vm-2", &t.granted, 12), 12);
+    let made = store.answer("a1", true, &t.home, 13, Some(99), "g1".into()).unwrap().unwrap();
+    assert_eq!((made.machine.as_str(), &made.folder), ("vm-1", &t.granted));
+    assert_eq!(made.name.as_deref(), Some("cloud-1"));
+    assert_eq!(made.expires_at, Some(99));
+    assert_eq!(store.grants, vec![made]);
+    // vm-1's asks under the folder are gone; vm-2's stays.
+    assert_eq!(store.asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["a3"]);
+    // Not now drops it and grants nothing.
+    assert_eq!(store.answer("a3", false, &t.home, 14, None, "g2".into()), Ok(None));
+    assert!(store.asks.is_empty());
+    assert_eq!(store.grants.len(), 1);
+    // An unknown or answered id is refused.
+    assert!(store.answer("a3", true, &t.home, 15, None, "g3".into()).is_err());
+}
+
+#[test]
+fn an_allowed_owner_ask_lets_exactly_that_call_run_once_within_its_window() {
+    let t = tree();
+    let mut store = Store::default();
+    store.ask(owner_ask("o1", "c1", 10), 10);
+    assert!(!store.take_approval("vm-1", "c1", 10), "no approval before the answer");
+    assert_eq!(store.answer("o1", true, &t.home, 20, None, "x".into()), Ok(None));
+    assert!(store.grants.is_empty() && store.asks.is_empty());
+    assert!(!store.take_approval("vm-2", "c1", 21), "another machine");
+    assert!(!store.take_approval("vm-1", "c2", 21), "another call");
+    assert!(store.take_approval("vm-1", "c1", 21));
+    assert!(!store.take_approval("vm-1", "c1", 22), "once");
+    // An approval not used within its window lapses.
+    store.ask(owner_ask("o2", "c1", 30), 30);
+    store.answer("o2", true, &t.home, 30, None, "x".into()).unwrap();
+    assert!(!store.take_approval("vm-1", "c1", 30 + APPROVAL_TTL));
+}
+
+#[test]
+fn revoke_drops_a_grant_or_an_ask_and_the_store_round_trips() {
+    let t = tree();
+    let file = t.home.join("read-grants.json");
+    let mut store = Store { grants: grants(&t, None), ..Store::default() };
+    store.ask(read_ask("a1", "vm-2", &t.granted, 10), 10);
+    save_store(&file, &store).unwrap();
+    assert_eq!(load_store(&file), store);
+    assert!(store.revoke("a1"));
+    assert!(store.revoke("g1"));
+    assert!(!store.revoke("g1"));
+    assert_eq!(store, Store::default());
+    // An older file (grants only) still reads.
+    std::fs::write(&file, r#"{"grants":[]}"#).unwrap();
+    assert_eq!(load_store(&file), Store::default());
+}
+
+#[test]
+fn call_digest_tells_calls_apart() {
+    let a = call_digest("fs.read", &json!({"path": "/h/.ssh/config"}));
+    assert_eq!(a, call_digest("fs.read", &json!({"path": "/h/.ssh/config"})));
+    assert_ne!(a, call_digest("fs.read", &json!({"path": "/h/.ssh/known_hosts"})));
+    assert_ne!(a, call_digest("fs.list", &json!({"path": "/h/.ssh/config"})));
+}
+
+#[test]
+fn asked_path_is_the_absolute_path_a_read_names() {
+    assert_eq!(asked_path("fs.read", &json!({"path": "/a/b"})), Some(PathBuf::from("/a/b")));
+    assert_eq!(asked_path("fs.grep", &json!({"root": "/a"})), Some(PathBuf::from("/a")));
+    assert_eq!(asked_path("fs.read", &json!({"path": "a/b"})), None);
+    assert_eq!(asked_path("fs.write", &json!({"path": "/a/b"})), None);
+}

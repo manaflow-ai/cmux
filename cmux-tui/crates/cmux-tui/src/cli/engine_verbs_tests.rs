@@ -4,7 +4,9 @@ use crate::cli::*;
 #[test]
 fn an_agent_s_engine_words_reach_the_engine_as_plain_cmux() {
     // The words an agent typed that cmux answered "unknown resource scope" (ask-cbd4994acf).
-    for verb in ["last", "wait", "info", "bg", "who-else", "notices", "pending", "resolve", "new"] {
+    for verb in
+        ["last", "wait", "info", "bg", "who-else", "notices", "pending", "resolve", "new", "mac"]
+    {
         assert!(TOP_LEVEL_ENGINE_VERBS.contains(&verb), "{verb}");
     }
     // cmux's own words stay cmux's.

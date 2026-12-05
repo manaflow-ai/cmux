@@ -26,6 +26,7 @@ pub mod command_new;
 pub mod command_session;
 pub(crate) mod consent_admin;
 pub mod consent_grant;
+pub mod mac_read_grants;
 pub mod daemon_felt;
 pub mod daemon_heap;
 pub mod daemon_placement;
