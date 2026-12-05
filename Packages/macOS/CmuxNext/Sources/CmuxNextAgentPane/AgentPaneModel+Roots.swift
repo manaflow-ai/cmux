@@ -2,15 +2,13 @@ import Foundation
 
 /// The folders a pane's frames may name (``AcpmuxPathPolicy``) and where a new chat starts.
 extension AgentPaneModel {
-    /// The host's own roots for ``AcpmuxPathPolicy``: the workspace's local tab folders, the
-    /// handshake's cwd and the new tab page's cwd.
+    /// The host's own roots for ``AcpmuxPathPolicy``: workspace tabs, handshake, new tab and active session cwds.
     func roots() -> [String] {
         var roots = (chosenFolder.map { [$0] } ?? []) + (workspaceRoots?() ?? [])
         if let handshakeCwd { roots.append(handshakeCwd) }
-        // The store's start folder is where the chat runs, so it is a root (cx-9aps), while it
-        // is still current (``AgentPaneStartFolders/current(of:)``).
         if let folder = startFolders.current(of: self), !roots.contains(folder) { roots.append(folder) }
         if let cwd = tabsNewTabFolder { roots.append(cwd) }
+        if let id = sessionId, transport.sessions.contains(id), let folder = transport.sessions.folder(of: id), !roots.contains(folder) { roots.append(folder) }
         return roots
     }
 

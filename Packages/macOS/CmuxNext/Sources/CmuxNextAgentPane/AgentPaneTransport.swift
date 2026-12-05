@@ -139,9 +139,9 @@ import CmuxPagePushBound
     /// A trusting `acp.trust.set` on a remote wire took the person's Trust click: it also allows
     /// one `session/new` on that connection (the start the trust question held, cx-1bhjj).
     var remoteTrustCredit = AgentPaneGestureCredit()
-    /// A folder pick took the person's gesture (``grantPicked(_:)``): the next `session/new` on this
-    /// Mac on that connection carries it as its own (``startCredit``). Nothing else spends it.
-    var pickCredit = AgentPaneGestureCredit()
+    /// A folder pick (`grantPicked`) or held mode/config pick (`reserveGesture`) took the person's
+    /// gesture: carries once to the next local `session/new` on that connection.
+    var pickCredit = AgentPaneGestureCredit(), heldPickStartCredit = AgentPaneGestureCredit()
     /// A Cloud chat's Sign in took the person's click (`_acpmux/agent_login/start`): it also opens
     /// that sign-in's page once (``takeSignInPage(_:)``), so Sign in is one click.
     var signInPageCredit = AgentPaneGestureCredit()
@@ -428,8 +428,7 @@ import CmuxPagePushBound
             cloudRepository = nil
         }
         if !remoteWire { remoteHomeChosen = [] }
-        startCredit.clear()
-        pickCredit.clear()
+        startCredit.clear(); pickCredit.clear(); heldPickStartCredit.clear()
         signInPageCredit.clear()
         decisions.reset()
         sentFirst = false; lastNotifiedAsleep = nil
@@ -550,7 +549,8 @@ import CmuxPagePushBound
             fresh || intent.method != "session/prompt" {
             return fresh ? gestures.reserve(connection: current, intent: intent, paid: true) : nil
         }
-        let reserved = gestures.reserve(connection: current, intent: intent, paid: false, personOnly: personOnly)
+        let hadPersonGesture = gestures.isAvailable, reserved = gestures.reserve(connection: current, intent: intent, paid: false, personOnly: personOnly)
+        if reserved != nil, hadPersonGesture, intent.method == "session/set_mode" || intent.method == "session/set_config_option" { heldPickStartCredit.give(connection: current, at: gestures.uptime) }
         // A Send needs no key press or click (Leo, 2026-11-17: "go remove this"): it always gets its
         // ticket, which its large attachments' uploads ride on. A credential transfer's (`personOnly`) does not,
         // nor an automation seed's (``AgentPaneUserGestures/automationSeedWaits``).

@@ -368,7 +368,7 @@ extension AgentPaneTransport {
             // home folder (or above it) never by a plain click either: the pane asks about it first
             // (`workspace.useFolder`, cx-nn3e), and only that answer makes it a root.
             if case .failure(let refusal) = result, refusal.error == .pathOutsideRoots, refusal.outsidePath != nil,
-               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, gestures.consume() {
+               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, heldPickStartCredit.consumeForPathCheck(connection: id, startsLocalSession: facts.startsLocalSession, gestures: gestures, fallback: &pickCredit) {
                 startGesture = true
                 // The one gesture grants every typed folder the frame names, not only the first:
                 // a new chat's Add folder… can name several (cmux#34407).
@@ -382,7 +382,7 @@ extension AgentPaneTransport {
             case .success(let gestureRootsUsed):
                 // A folder of the new tab page's scan counts only when the user picked it.
                 if !gestureRootsUsed.isEmpty {
-                    guard gestures.consume() else {
+                    guard startGesture || heldPickStartCredit.consumeForPathCheck(connection: id, startsLocalSession: facts.startsLocalSession, gestures: gestures, fallback: &pickCredit) else {
                         return Self.refuse(.refuse(.pathOutsideRoots, method: facts.method, requestID: facts.pageID), socket: socket)
                     }
                     startGesture = true
@@ -472,7 +472,7 @@ extension AgentPaneTransport {
                 // prompt however long the start takes, past ``AgentPaneUserGestures/lifetime`` (hq#2569 item 5).
                 // A folder pick that took the Send's gesture (``grantPicked(_:)``) gives it to this start.
                 if facts.startsLocalSession, startGesture
-                    || pickCredit.take(connection: id, now: gestures.uptime, lifetime: AgentPaneUserGestures.lifetime) == true
+                    || pickCredit.take(connection: id, now: gestures.uptime, lifetime: AgentPaneUserGestures.lifetime) == true || heldPickStartCredit.take(connection: id, now: gestures.uptime, lifetime: AgentPaneUserGestures.lifetime) == true
                     || gestures.consume() {
                     startCredit.give(connection: id, at: gestures.uptime)
                 }
@@ -581,7 +581,7 @@ extension AgentPaneTransport {
             // The switch's queued prompt goes out: its pick tickets end, but each other prompt
             // keeps its own send proof for the rapid-send case.
             if facts.method == "session/prompt" {
-                gestures.clearTicketsKeepingPrompts(); gestures.dropSeedTicket(); startCredit.clear(); pickCredit.clear()
+                gestures.clearTicketsKeepingPrompts(); gestures.dropSeedTicket(); startCredit.clear(); pickCredit.clear(); heldPickStartCredit.clear()
             }
         }
         // Whether this answer carries this Mac's signed allow, by its page id (one request at a
