@@ -3,6 +3,22 @@
 //! in this machine's own acpmux and binds it to the tab (`bind-conversation-tab-session` with
 //! expected null). The app then shows the chat through `agent-session-attach-v1`; no acpmux port opens.
 //!
+//! App tabs (`agent-session-start-app-tab-v1`, [`start_app_tab`]): with `app_host`
+//! (`install:<id>`, the Mac app's own agent tab host, which the phone's hostd fills in and the phone
+//! never names), the start takes an unbound tab of the Mac app itself, as its first send would:
+//! the Mac's chat tab starts its session on its own first send (webviews `direct.ts`
+//! `newSession`), and a phone's first prompt to the same tab starts it here instead, with nothing
+//! done on the Mac. It is the Mac's own start, one to one: `session/new {cwd, mcpServers: [],
+//! _meta.acpmux: {harness?, model?, workspaceId}}` with no `policy` (acpmux's start level, the
+//! person's `agents.defaultPermissionMode`, as for the Mac's send), no mode table, no mode settle
+//! and no family rule. The folder is the caller's `cwd`, else the store's answer for the tab's
+//! workspace (`workspace.agent_start.get`, cx-9aps: its agent folder, its first terminal folder,
+//! else its agent-home folder, made here as the app makes it). The home folder needs
+//! `home_confirmed`, as the Mac's pane asks. The folder must be trusted (`acp.trust.get`); an
+//! untrusted one is refused with `data.cwd`, which the caller asks the person about and answers
+//! with acpmux `acp.trust.set`, then starts again. A tab bound meanwhile (the Mac's own send won)
+//! is refused `agent_session.bound` with `data.session`, the session to attach to.
+//!
 //! Scope: the tab must be an `agent_session` tab of this store with no session yet whose host is
 //! `registry:<identify.session_id>`. The client names `harness`, optional `model`, `cwd`, and on
 //! the caller's own Cloud VM `mode` and `hosted_mcp_servers`. The daemon names `_meta.acpmux.workspaceId`.
@@ -82,6 +98,9 @@ use crate::mux::Mux;
 use crate::state::conversation_tabs_store::{ConversationTabRecord, validate_harness};
 
 pub const AGENT_SESSION_START_CAPABILITY: &str = "agent-session-start-v1";
+/// `app_host` on `agent-session-start`: an unbound tab of the Mac app's own (`install:<id>`)
+/// starts as that app's first send would (module docs, [`start_app_tab`]).
+pub const AGENT_SESSION_START_APP_TAB_CAPABILITY: &str = "agent-session-start-app-tab-v1";
 /// A start may omit `cwd`; the daemon creates a fresh Cloud chat folder.
 pub const AGENT_SESSION_START_NO_CWD_CAPABILITY: &str = "agent-session-start-no-cwd-v1";
 /// `require_person_key` and `person_instance` on `agent-session-start`, and
@@ -142,6 +161,12 @@ pub(in crate::server) const CLAUDE_MACHINE_LOGIN_CAPABILITY: &str =
 /// A Cloud VM creator's start can select Claude's team gateway for the new chat.
 pub(in crate::server) const CLAUDE_TEAM_ROUTE_CAPABILITY: &str =
     "agent-session-start-claude-team-route-v1";
+
+#[path = "agent_session_start_app_tab.rs"]
+mod app_tab;
+#[cfg(test)]
+pub(crate) use app_tab::surface_agent_start;
+use app_tab::{app_host_valid, start_app_tab};
 
 #[path = "agent_session_start_hosted_mcp.rs"]
 mod hosted_mcp;
@@ -674,6 +699,10 @@ pub(super) struct StartParams {
     /// The hosted MCP servers the person picked ([`HOSTED_MCP_CAPABILITY`]): read only on the caller's own Cloud VM.
     #[serde(default)]
     hosted_mcp_servers: Option<Vec<String>>,
+    /// The Mac app's own agent tab host (`install:<id>`, [`AGENT_SESSION_START_APP_TAB_CAPABILITY`]):
+    /// the tab to start is that app's, started as its first send would.
+    #[serde(default)]
+    app_host: Option<String>,
 }
 
 impl StartParams {
@@ -720,6 +749,7 @@ impl StartParams {
             });
         let credentials_ok = self.credentials.as_ref().is_none_or(StartCredentials::valid);
         let hosted_mcp_ok = hosted_mcp::valid(self.hosted_mcp_servers.as_deref());
+        let app_host_ok = self.app_host.as_deref().is_none_or(app_host_valid);
         [
             ("harness", harness_ok),
             ("cwd", cwd_ok),
@@ -729,6 +759,7 @@ impl StartParams {
             ("mode", mode_ok),
             ("credentials", credentials_ok),
             ("hosted_mcp_servers", hosted_mcp_ok),
+            ("app_host", app_host_ok),
         ]
         .into_iter()
         .find_map(|(field, ok)| (!ok).then_some(field))
@@ -764,6 +795,9 @@ pub(super) fn start(
     }
     if let Err(refusal) = mux.agent_host_gate(client, vm_word(&params.vm_kind)) {
         return refuse(writer, id, refusal);
+    }
+    if params.app_host.is_some() {
+        return start_app_tab(mux, client, id, socket, params, writer);
     }
     if let Err(refusal) = startable(mux, params.surface) {
         return refuse(writer, id, refusal);

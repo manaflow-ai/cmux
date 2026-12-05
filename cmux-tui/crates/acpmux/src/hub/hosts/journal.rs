@@ -1005,6 +1005,17 @@ impl WorkFold {
             work.last_host_seq = h;
             self.host_seq_at = None;
         }
+        // The signs the live hub heard that its log keeps only as its own records: `turn_heard`
+        // (after a silence), `turn_alive` (every `ALIVE_EVERY` it hears the model) and a retry
+        // the model API answered (`turn_retry.rs`). Read back, an adopted turn's stalled count
+        // starts where the live one was, not at its last logged chunk.
+        let mux_sign = e.dir == "mux"
+            && (matches!(e.kind.as_str(), "turn_heard" | "turn_alive")
+                || (e.kind == "turn_retrying"
+                    && e.msg.get("errorStatus").and_then(Value::as_u64).is_some()));
+        if work.turn.is_some() && mux_sign {
+            work.heard_at = work.heard_at.max(e.at);
+        }
         if work.turn.is_some() && super::super::tap::logged_alive_sign(&e) {
             work.heard_at = e.at;
             if let Some(update) = e.msg.pointer("/params/update") {
@@ -1044,6 +1055,9 @@ const OPEN_WORK_MUX_KINDS: [&str; 10] = [
     "remote_floor_cancel",
 ];
 
+/// The hub's own records of an open turn's signs of work, read back into its stalled count.
+const OPEN_TURN_SIGN_KINDS: [&str; 3] = ["turn_heard", "turn_alive", "turn_retrying"];
+
 /// A deferred withdrawal may be logged after its host was replaced. Its
 /// checkpoint belongs only to the incarnation named in the durable marker.
 fn host_seq_matches(e: &crate::store::EventRecord, incarnation: &str) -> bool {
@@ -1058,7 +1072,11 @@ fn host_seq_matches(e: &crate::store::EventRecord, incarnation: &str) -> bool {
 /// Most of a long log is closed turns' agent output, which is passed unparsed.
 pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: bool) -> bool {
     match head.dir {
-        "mux" => OPEN_WORK_MUX_KINDS.contains(&head.kind),
+        "mux" => {
+            OPEN_WORK_MUX_KINDS.contains(&head.kind)
+                // An open turn's signs the hub logged for it (`open_work`'s `mux_sign`).
+                || (turn_open && OPEN_TURN_SIGN_KINDS.contains(&head.kind))
+        }
         "out" => {
             current
                 && (matches!(

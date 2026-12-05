@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use cmux_projection::manifest::Kind;
+use cmux_projection::manifest::{Kind, Manifest};
 
 use super::super::super::local::{self, Rules};
-use super::super::{from_set, head};
+use super::super::{build, head};
 use super::*;
 
 fn write(root: &Path, relative: &str) {
@@ -105,20 +105,128 @@ fn a_harness_folder_never_stays_on_the_mac() {
 #[test]
 fn a_fitted_whole_listing_still_holds_the_head() {
     let (_dir, folder) = folder();
-    let (head, dirs) = head::list_head(&folder).unwrap();
-    let (mut set, _) = local::listed(&folder, Rules::Copy, None).unwrap();
-    let mut fitted_dirs = dirs.clone();
+    let head = head::list_head(&folder).unwrap();
+    let head_manifest = Manifest::decode(&head.snapshot.read_all().unwrap()).unwrap();
     let budget = whole(&folder) - 40 * (ENTRY_BYTES + 11);
-    assert!(fit(&folder, &mut set, &mut fitted_dirs, budget).unwrap().is_some());
-    let full = from_set(&folder, set, fitted_dirs, None).unwrap();
-    for index in 1..u32::try_from(head.manifest.len()).unwrap() {
-        let path = head.manifest.path_of(index);
-        let kind = head.manifest.entry(index).unwrap().kind;
-        let found = full.manifest.resolve(&path).and_then(|at| full.manifest.entry(at));
+    let full = build::build_with_budget(&folder, false, &head.dirs, None, false, budget).unwrap();
+    let full_manifest = Manifest::decode(&full.snapshot.read_all().unwrap()).unwrap();
+    for index in 1..u32::try_from(head_manifest.len()).unwrap() {
+        let path = head_manifest.path_of(index);
+        let kind = head_manifest.entry(index).unwrap().kind;
+        let found = full_manifest.resolve(&path).and_then(|at| full_manifest.entry(at));
         assert_eq!(found.map(|entry| entry.kind), Some(kind), "{path}");
     }
-    let big = full.manifest.resolve("big").unwrap();
-    assert_eq!(full.manifest.entry(big).unwrap().kind, Kind::Dir);
-    assert_eq!(full.manifest.children(big).1.len(), 0);
-    assert!(full.manifest.resolve(left_note::NAME).is_some());
+    let big = full_manifest.resolve("big").unwrap();
+    assert_eq!(full_manifest.entry(big).unwrap().kind, Kind::Dir);
+    assert_eq!(full_manifest.children(big).1.len(), 0);
+    assert!(full_manifest.resolve(left_note::NAME).is_some());
+    // Also verify streaming fit produces the exact same left-on-Mac note as in-memory `fit`.
+    let (mut set, _) = local::listed(&folder, Rules::Copy, None).unwrap();
+    let mut dirs = head.dirs.clone();
+    let in_mem = fit(&folder, &mut set, &mut dirs, budget).unwrap().unwrap();
+    let note_idx = full_manifest.resolve(left_note::NAME).unwrap();
+    let streamed_note = cmux_projection::link::Source::whole(&full.catalog, note_idx);
+    assert_eq!(streamed_note, cmux_projection::wire::Part::ok(note(&folder, &in_mem).into_bytes()));
+}
+
+/// The next whole listing of a folder walks none of the folders the last one left on this Mac: a
+/// file added to `big/` after the first listing is not in the second, which still lists `big/`
+/// empty and names it in the note.
+#[test]
+fn the_next_listing_does_not_walk_what_the_last_one_left_on_the_mac() {
+    let (_dir, folder) = folder();
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = super::super::fit_hint::Store::at(store_dir.path());
+    let head = head::list_head(&folder).unwrap();
+    let budget = whole(&folder) - 40 * (ENTRY_BYTES + 11);
+    let first =
+        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store)).unwrap();
+    let first_manifest = Manifest::decode(&first.snapshot.read_all().unwrap()).unwrap();
+    let big = first_manifest.resolve("big").unwrap();
+    assert_eq!(first_manifest.children(big).1.len(), 0);
+    let hinted = store.load(&folder, budget);
+    assert_eq!(hinted.iter().map(|left| left.path.as_str()).collect::<Vec<_>>(), vec!["big"]);
+    assert_eq!(hinted[0].entries, 40);
+    assert!(hinted[0].bytes >= 40 * (ENTRY_BYTES + 11), "{hinted:?}");
+
+    write(&folder, "big/new-file.txt");
+    let second =
+        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store)).unwrap();
+    let second_manifest = Manifest::decode(&second.snapshot.read_all().unwrap()).unwrap();
+    let big = second_manifest.resolve("big").unwrap();
+    assert_eq!(second_manifest.entry(big).unwrap().kind, Kind::Dir);
+    assert_eq!(second_manifest.children(big).1.len(), 0);
+    assert!(second_manifest.resolve("deep/one/file-0.txt").is_some());
+    let note_idx = second_manifest.resolve(left_note::NAME).unwrap();
+    let note = cmux_projection::link::Source::whole(&second.catalog, note_idx);
+    let text = String::from_utf8(note.bytes.clone()).unwrap();
+    assert!(text.contains("- `big/`: 40 files and links"), "{text}");
+    assert_eq!(second.entries, first.entries);
+    // The hint stays for the listing after.
+    assert_eq!(store.load(&folder, budget), hinted);
+
+    // With hints off, the walk reads `big/` again and leaves it, new file and all.
+    let unhinted =
+        build::build_with_budget(&folder, false, &head.dirs, None, false, budget).unwrap();
+    let manifest = Manifest::decode(&unhinted.snapshot.read_all().unwrap()).unwrap();
+    let note_idx = manifest.resolve(left_note::NAME).unwrap();
+    let note = cmux_projection::link::Source::whole(&unhinted.catalog, note_idx);
+    let text = String::from_utf8(note.bytes.clone()).unwrap();
+    assert!(text.contains("- `big/`: 41 files and links"), "{text}");
+}
+
+/// A listing still past the budget with its hinted folders left leaves more, and remembers both.
+#[test]
+fn a_listing_past_the_budget_with_its_hint_leaves_more_and_remembers_both() {
+    let (_dir, folder) = folder();
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = super::super::fit_hint::Store::at(store_dir.path());
+    let head = head::list_head(&folder).unwrap();
+    let budget = whole(&folder) - 40 * (ENTRY_BYTES + 11) - 6 * (ENTRY_BYTES + 10);
+    let only_deep = super::super::fit_hint::Folder {
+        path: "deep/one".to_owned(),
+        entries: 6,
+        bytes: 6 * (ENTRY_BYTES + 10),
+    };
+    store.save(&folder, budget, &[only_deep]);
+    let built =
+        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store)).unwrap();
+    let manifest = Manifest::decode(&built.snapshot.read_all().unwrap()).unwrap();
+    for empty in ["big", "deep/one"] {
+        let at = manifest.resolve(empty).unwrap();
+        assert_eq!(manifest.children(at).1.len(), 0, "{empty}");
+    }
+    assert!(manifest.resolve("deep/keep.txt").is_some());
+    let note_idx = manifest.resolve(left_note::NAME).unwrap();
+    let note = cmux_projection::link::Source::whole(&built.catalog, note_idx);
+    let text = String::from_utf8(note.bytes.clone()).unwrap();
+    assert!(text.contains("- `big/`: 40 files and links"), "{text}");
+    assert!(text.contains("- `deep/one/`: 6 files and links"), "{text}");
+    let mut left: Vec<String> =
+        store.load(&folder, budget).into_iter().map(|left| left.path).collect();
+    left.sort();
+    assert_eq!(left, vec!["big".to_owned(), "deep/one".to_owned()]);
+}
+
+/// A hint whose folders would all fit now is forgotten, so the next listing walks them again.
+#[test]
+fn a_hint_whose_folders_would_fit_is_forgotten() {
+    let (_dir, folder) = folder();
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = super::super::fit_hint::Store::at(store_dir.path());
+    let head = head::list_head(&folder).unwrap();
+    let budget = whole(&folder);
+    let small = super::super::fit_hint::Folder { path: "big".to_owned(), entries: 40, bytes: 5 };
+    store.save(&folder, budget, &[small]);
+    // `big/` lists empty this once, unwalked; the whole listing would fit, so the hint goes.
+    let second =
+        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store)).unwrap();
+    let manifest = Manifest::decode(&second.snapshot.read_all().unwrap()).unwrap();
+    assert!(manifest.resolve("big/file-00.txt").is_none());
+    assert!(store.load(&folder, budget).is_empty());
+    let third =
+        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store)).unwrap();
+    let manifest = Manifest::decode(&third.snapshot.read_all().unwrap()).unwrap();
+    assert!(manifest.resolve("big/file-00.txt").is_some());
+    assert!(manifest.resolve(left_note::NAME).is_none());
 }

@@ -2,6 +2,10 @@
 # scripts/ci/test_execution_registry.py says how the registry is split and read.
 
 [[test]]
+path = "tests/test_ci_access_levels.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_acpmux_job_home.py"
 lane = "linux-guard"
 
@@ -57,6 +61,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_app_build_manifest.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_shadow_release_publisher.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_shadow_release_publisher.py"
 
 [[test]]
 path = "tests/test_ci_app_input_digest.py"
@@ -164,10 +173,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_check_test_struct_literals.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_access_levels.py"
 lane = "linux-guard"
 
 [[test]]
@@ -578,6 +583,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_loading_placeholders.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_source_scanners_route.py"
 lane = "linux-guard"
 
 [[test]]

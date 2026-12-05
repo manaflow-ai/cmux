@@ -1,0 +1,227 @@
+/// Cloud v2 behind the composer's machine list (cloudMachines.ts): the person's Cloud v2 machines as the rows the
+/// list already draws, the menu's Resume, Pause and Delete, a new chat on a picked machine, and Add project's
+/// "Folder on a Cloud machine".
+///
+/// A Cloud v2 machine is no acpmux peer: a chat on it runs through the bridge on this computer
+/// (cloud-ts/apps/cmux-bridge), so the app's own `cloudMachine.*` calls know nothing of it. With Cloud v2 on they
+/// are answered from the bridge instead (machines.ts there), in the calls' own shapes:
+///   cloudMachine.list     the bridge's rows as `machines`, signed in and loaded; the app's own answer keeps the
+///                         account, team and plan it carries
+///   cloudMachine.resume   `cloud_machines resume:<id>`, `.pause` and `.delete` alike (Delete asks first)
+///   cloudMachine.open, .wakeHint, .prewarm    nothing to do for a v2 machine: answered at once
+/// The list is what the bridge tells a chat in no folder unasked (as the repository picker is read,
+/// cloudV2GitHub.ts): opening a menu has no press to spend on an ask. An action is a press, and asks.
+/// Off (no `cloud-v2` harness), every call goes to the app as before.
+import { cloudV2ListSignedIn } from "./cloudV2";
+import { isCloudChatFolder } from "./folderlessCloud";
+import type { CloudFolder } from "./sourcePickerModel";
+
+type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+
+/// One machine as the bridge lists it (`_meta["cmux.cloud"].machines.machines`).
+export type CloudV2MachineRow = {
+  id: string;
+  name: string;
+  stage: string;
+  size?: { cpu?: number; memoryMb?: number; diskMb?: number };
+  folders: string[];
+};
+
+export type CloudV2MachinesPort = {
+  /// Cloud v2 is on (`cloudV2On` of the catalog drawn now).
+  on(): boolean;
+  /// A chat of the bridge nobody sees, in no folder: `heard` gets each `_meta` the bridge says of it until it
+  /// answers true (direct.ts `cloudV2Told`).
+  told(heard: (meta: unknown) => boolean): Promise<void>;
+  /// Asks the bridge `cloud_machines <value>` with the press at hand; its whole answer.
+  ask(value: string): Promise<unknown>;
+  /// Asks the person before a machine is deleted; true to go on.
+  confirmDelete(machine: CloudV2MachineRow): boolean | Promise<boolean>;
+};
+
+/// How long one read serves: a menu's open and the reads right after it are one ask of the bridge.
+export const CLOUD_V2_MACHINES_FRESH_MS = 20_000;
+/// How long after a read that heard nothing the next is held back: each read starts and ends a chat of the bridge
+/// and waits for its word, and a bridge that says nothing (an older one) would hold every list read that long.
+export const CLOUD_V2_MACHINES_RETRY_MS = 60_000;
+
+/// The rows of a bridge answer or update (`_meta`), undefined when it carries no list.
+export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefined {
+  const cloud = (meta as Record<string, unknown> | null | undefined)?.["cmux.cloud"];
+  const list = (cloud as { machines?: { machines?: unknown } } | undefined)?.machines?.machines;
+  if (!Array.isArray(list)) return undefined;
+  const rows: CloudV2MachineRow[] = [];
+  for (const raw of list) {
+    const { id, name, stage, size, folders } = (raw ?? {}) as Record<string, unknown>;
+    if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
+    rows.push({
+      id,
+      name,
+      stage,
+      ...(size && typeof size === "object" ? { size: size as CloudV2MachineRow["size"] } : {}),
+      folders: Array.isArray(folders)
+        ? folders.filter((folder): folder is string => typeof folder === "string" && folder.startsWith("/"))
+        : [],
+    });
+  }
+  return rows;
+}
+
+/// Why the bridge could not read the machine list (no account, a refused team), when its answer says so. A list
+/// that failed is empty and says nothing of sign-in (cloudV2.ts `cloudV2ListSignedIn`).
+export function cloudV2MachinesError(meta: unknown): string | undefined {
+  const cloud = (meta as Record<string, unknown> | null | undefined)?.["cmux.cloud"];
+  const error = (cloud as { machines?: { error?: unknown } } | undefined)?.machines?.error;
+  return typeof error === "string" && error ? error : undefined;
+}
+
+/// The machines last read, for what is not a host call: which ids are Cloud v2's, and their folders.
+let known: readonly CloudV2MachineRow[] = [];
+
+/// Whether `id` is one of the person's Cloud v2 machines, as last read.
+export function isCloudV2Machine(id: string | undefined): boolean {
+  return id !== undefined && known.some((machine) => machine.id === id);
+}
+
+/// The Cloud v2 machine of id `id`, as last read.
+export function cloudV2MachineById(id: string | undefined): CloudV2MachineRow | undefined {
+  return id === undefined ? undefined : known.find((machine) => machine.id === id);
+}
+
+/// Add project's "Folder on a Cloud machine" rows for the Cloud v2 machines: each folder a chat ran in on one,
+/// under the machine's row id in the machine list (`rowId`: cloudMachines.ts' `cloud-machine:<id>`), so a pick
+/// goes the way a machine's pick does. A machine that failed to start offers none.
+export function cloudV2MachineFolders(
+  rowId: (machineId: string) => string,
+  label: (path: string) => string,
+  machines: readonly CloudV2MachineRow[] = known,
+): CloudFolder[] {
+  return machines
+    .filter((machine) => machine.stage !== "failed")
+    .flatMap((machine) =>
+      machine.folders.filter(offered).map((path) => ({
+        id: path,
+        label: label(path),
+        peer: rowId(machine.id),
+        machine: machine.name,
+        stage: machine.stage,
+      })),
+    );
+}
+
+/// A folder on a machine worth offering: never a folderless chat's own fresh folder (`~/chats/<chat>`), nor
+/// a folder of this Mac brought for one chat (`~/chats/folders/<id>/<name>`: a projected one is served from this
+/// Mac for that chat alone, and the Mac's own folder is the pick for another).
+function offered(path: string): boolean {
+  return !isCloudChatFolder(path) && !/\/chats\/folders\//.test(path);
+}
+
+/// The machine a new Cloud v2 chat starts on, picked in the machine list, and the folder on it if one was picked.
+export type CloudV2MachinePick = { id: string; name: string; folder?: string };
+
+let picked: CloudV2MachinePick | undefined;
+const pickListeners = new Set<() => void>();
+
+/// Sets (or, with none, clears) the machine the next Cloud v2 start runs on.
+export function setCloudV2MachinePick(next: CloudV2MachinePick | undefined): void {
+  if (picked?.id === next?.id && picked?.folder === next?.folder) return;
+  picked = next;
+  for (const listener of pickListeners) listener();
+}
+
+export function cloudV2MachinePick(): CloudV2MachinePick | undefined {
+  return picked;
+}
+
+export function subscribeCloudV2MachinePick(listener: () => void): () => void {
+  pickListeners.add(listener);
+  return () => pickListeners.delete(listener);
+}
+
+/// The bridge's `cloud_machine` value for a pick: the machine, and the folder on it after a colon.
+export function cloudV2MachineOption(pick: CloudV2MachinePick): string {
+  return pick.folder ? `${pick.id}:${pick.folder}` : pick.id;
+}
+
+/// The app's host for the machine list (`call` of cloudMachines.ts) with Cloud v2 in front. `host` is the app's own.
+export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: () => number = Date.now): Call {
+  let last: { at: number; rows: CloudV2MachineRow[] } | undefined;
+  let running: Promise<CloudV2MachineRow[] | undefined> | undefined;
+  let failed: number | undefined;
+  /// The bridge's reason its last list could not be read; a signed-out account must not read as signed in.
+  let listError: string | undefined;
+  const keep = (rows: CloudV2MachineRow[]) => {
+    last = { at: now(), rows };
+    known = rows;
+    return rows;
+  };
+  // What the bridge tells of the machines; undefined when it said nothing (an older bridge, Cloud v2 unreachable).
+  const read = (fresh: boolean): Promise<CloudV2MachineRow[] | undefined> => {
+    if (!fresh && last && now() - last.at < CLOUD_V2_MACHINES_FRESH_MS) return Promise.resolve(last.rows);
+    if (running) return running;
+    if (failed !== undefined && now() - failed < CLOUD_V2_MACHINES_RETRY_MS) return Promise.resolve(last?.rows);
+    let heardRows: CloudV2MachineRow[] | undefined;
+    const reading = port
+      .told((meta) => {
+        const rows = cloudV2MachineRows(meta);
+        if (!rows) return false;
+        heardRows = rows;
+        listError = cloudV2MachinesError(meta);
+        return true;
+      })
+      .then(
+        () => heardRows,
+        () => heardRows,
+      )
+      .then((rows) => {
+        running = undefined;
+        failed = rows ? undefined : now();
+        return rows ? keep(rows) : undefined;
+      });
+    running = reading;
+    return reading;
+  };
+  const act = async (action: "resume" | "pause" | "delete", id: string) => {
+    const rows = cloudV2MachineRows(((await port.ask(`${action}:${id}`)) as { _meta?: unknown } | undefined)?._meta);
+    if (rows) keep(rows);
+    else last = undefined;
+    return {};
+  };
+  return async (method, params = {}) => {
+    if (!port.on()) return host(method, params);
+    if (method === "cloudMachine.list") {
+      // The app's answer carries the account, its teams and the plan; its machines are the current Cloud's.
+      const [rows, own] = await Promise.all([read(params.fresh === true), host(method, params).catch(() => undefined)]);
+      if (!rows) {
+        if (own === undefined) throw new Error("cloud v2: no machine list"); // l10n-allow: never shown.
+        return own;
+      }
+      return {
+        ...(own && typeof own === "object" ? own : {}),
+        signedIn: cloudV2ListSignedIn(own, listError),
+        loaded: true,
+        machines: rows,
+        lastSeenAt: undefined,
+      };
+    }
+    const id = typeof params.id === "string" ? params.id : undefined;
+    if (!isCloudV2Machine(id)) return host(method, params);
+    if (method === "cloudMachine.resume") return act("resume", id!);
+    if (method === "cloudMachine.pause") return act("pause", id!);
+    if (method === "cloudMachine.delete") {
+      const machine = cloudV2MachineById(id)!;
+      if (!(await port.confirmDelete(machine))) return {};
+      return act("delete", id!);
+    }
+    // A v2 machine has no window of its own to open and no wake to hint: a start on it wakes it (the bridge).
+    if (method === "cloudMachine.open" || method === "cloudMachine.wakeHint" || method === "cloudMachine.prewarm")
+      return {};
+    return host(method, params);
+  };
+}
+
+/// Tests start from nothing read and nothing picked.
+export function resetCloudV2MachinesForTest(): void {
+  known = [];
+  picked = undefined;
+}

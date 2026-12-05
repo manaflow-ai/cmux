@@ -149,7 +149,7 @@ public final class CmuxDialogCenter {
               let id = dialogBlockingKeys(in: host, focusedArea: focusedArea), let dialog = entries[id]?.dialog else { return false }
         if let view = dialog.view, let responder = keyWindow.firstResponder as? NSView,
            responder === view || responder.isDescendant(of: view) { return false }
-        if let key = CmuxDialogPresentation.key(event) { dialog.handle(key, modifiers: CmuxDialogPresentation.modifiers(event)) }
+        dialog.handle(event)
         return true
     }
 

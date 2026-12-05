@@ -127,6 +127,10 @@ try:  # a failed job's log as this host's glaeda-gh kept it (no API call); absen
 except OSError:
     glaeda_log = None
 
+# infra_failure.py's dataclass needs its module in sys.modules: imported by name (this directory is on sys.path above),
+# as ci_steps.py does, never exec'd from a spec.
+import infra_failure  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location("main_fix_evidence", Path(__file__).with_name("main_fix_evidence.py"))
 _evidence = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_evidence)
@@ -4472,12 +4476,21 @@ def crash_signals(view: FailedView) -> set[str]:
     return {first or second for first, second in CRASH.findall(view_text(view))}
 
 
+RAN_STEP = re.compile(r"^(?:\S+Z )?##\[group\]Run ", re.M)
+
+
 def refused_at_setup(job: dict, log: str | None = None) -> bool:
+    """Whether JOB's runner refused it before any step of its own ran: a failed setup step, the runner hook's
+    refusal, or no steps at all. An empty step list is a refusal only while its LOG shows no `run:` step ran: a job
+    read with no steps whose log holds a test's panic is a red of its own, never "refused at setup" (cmux#73669,
+    run 47094471457: 'session move tests (transfer_cli)' failed on a test and was called a runner refusal)."""
     steps = job.get("steps") or []
-    if not steps or any(step.get("name") in SETUP_STEPS  # step-name: classify
-                        and step.get("conclusion") == "failure" for step in steps):
+    if any(step.get("name") in SETUP_STEPS  # step-name: classify
+           and step.get("conclusion") == "failure" for step in steps):
         return True
-    return log is not None and HOOK_REFUSAL in log
+    if log is not None and HOOK_REFUSAL in log:
+        return True
+    return not steps and not (log is not None and RAN_STEP.search(log))
 
 
 def guard_routes_view(repo: str, guard: dict, github) -> "FailedView | Unplaced":
@@ -8221,6 +8234,36 @@ TREE_HANDOFF_QUOTA = re.compile(
     r"(?: Deferred markers remain for the next run\.)?$")
 
 
+# A job whose only failed steps are tool-setup actions outside the repository (`uses: oven-sh/setup-bun@v2`) that each
+# printed nothing but @actions/io's `Error: Unable to locate executable file: <path>` decided nothing about the PR:
+# the runner's tool cache was restored without the tool. hq#47615 (2026-12-02): 'Tooling tests' (run 47044793725, job
+# 144042801745, elastic runner w12) failed only 'Set up Bun (agent hub deploy targets)' on
+# `/home/runner/.bun/bin/bun`; main's run 47033911482 was green, so it was refused "not red on main ...; fix it on
+# this head", and a re-run of the failed jobs passed. Such a red is Infra (never excused, never the PR's own red),
+# with or without a base verdict. The pattern is infra_failure.py's SETUP_TOOL_MISSING. A `run:` step or a local
+# action (`./...`) that prints it runs the repo's code: compared as before, as is any other error line or failing test.
+SETUP_TOOL_MISSING = re.compile(infra_failure.SETUP_TOOL_MISSING)
+EXTERNAL_ACTION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_./-]+@\S+$")
+
+
+def setup_tool_missing(view: "FailedView | Unplaced") -> str | None:
+    """The error line VIEW's failed steps printed when each of its sections is an external action's (its
+    `##[group]Run owner/repo@ref` header: EXTERNAL_ACTION) and each error line is SETUP_TOOL_MISSING, with no failing
+    test; else None."""
+    sig = signature(view)
+    if sig is UNPLACED:
+        return None
+    steps, tests, errors = sig
+    if not steps or tests or not errors or not all(SETUP_TOOL_MISSING.search(error) for error in errors):
+        return None
+    for _, _, lines in view.sections:
+        headers = [line[len("##[group]Run "):].strip() for line in lines_of("\n".join(lines))
+                   if line.startswith("##[group]Run ")]
+        if not headers or not all(EXTERNAL_ACTION.match(header) for header in headers):
+            return None
+    return sorted(errors)[0].strip()
+
+
 class JobRateLimited(Refused):
     """A failed CI job reported only its own GitHub API quota refusal."""
 
@@ -10632,10 +10675,31 @@ def stale_tested_base(repo: str, tested_base: str | None, base_run: dict, github
 # failure among its own (compare_window, one verdict); the first base verdict after the tested base is green and
 # tested a commit ahead of it; that commit is the fix sha written in the receipt. Any read that fails, or any rule
 # that does not hold, leaves the stale-base refusal standing.
+# Red elsewhere after it (2026-12-05, hq#48560 and hq#48604): main's go workflow was red at 'go vet' for minutes (a
+# duplicate map key, a missing import) and at 'go test' for days, so its newest verdict was red at another step and
+# never green, and both PRs, which change no Go, were refused as their own red. The first verdict after the tested
+# base may be red too, when every step the head failed passed there (steps_green_in): the step was the base's red at
+# the tested base and fixed after it; the job's other red is the base's own. The same holds when the base's newest
+# verdict is red at another step (judge's placed window, once no verdict of it holds the head's failure).
 FIXED_AFTER_RUNS = 100  # base runs listed per slice of time after the tested base's commit time (one page)
 FIXED_AFTER_SLICE_MINUTES = 10  # one slice: a busy base ran 33 runs of one workflow in the 10 min after (measured)
 FIXED_AFTER_HOURS = 3  # the slices read, oldest first, until the first verdict after the tested base
 FIXED_AFTER_JOB_READS = 8  # job lists read before and after the tested base, together
+
+
+def steps_green_in(head_job: dict, base_job: dict) -> list[str] | None:
+    """The names of the steps HEAD_JOB failed (failed_step_keys), sorted, when BASE_JOB ran every one and each passed
+    there; None when the head failed no named step, or any of them did not pass on BASE_JOB (absent, failed, skipped,
+    cancelled, or a step name BASE_JOB holds twice)."""
+    names = sorted({step for step, _ in failed_step_keys(head_job)})
+    if not names or not all(names):
+        return None
+    said: dict[str, list] = {}
+    for step in base_job.get("steps") or []:
+        said.setdefault(str(step.get("name") or ""), []).append(step.get("conclusion"))  # step-name: classify
+    if all(said.get(step) == ["success"] for step in names):
+        return names
+    return None
 
 
 def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: tuple, view: "FailedView",
@@ -10742,9 +10806,13 @@ def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: t
         raise Refused(f"no {base} verdict for it in the {FIXED_AFTER_HOURS} h after the tested base "
                       f"{tested_base[:12]} was found")
     green_run, green_job = first
+    fixed_steps = None
     if green_job.get("conclusion") != "success":
-        raise Refused(f"the first {base} verdict after the tested base, run {green_run['id']}, is "
-                      f"{green_job.get('conclusion')}")
+        fixed_steps = (steps_green_in(view.job, green_job) if green_job.get("conclusion") == "failure" else None)
+        if fixed_steps is None:
+            raise Refused(f"the first {base} verdict after the tested base, run {green_run['id']}, is "
+                          f"{green_job.get('conclusion')}"
+                          + (" on a step this head failed" if green_job.get("conclusion") == "failure" else ""))
     fix = tested_sha(green_run)
     if not re.fullmatch(r"[0-9a-f]{40}", fix):
         raise Refused(f"run {green_run['id']}'s tested commit is unknown")
@@ -10752,8 +10820,10 @@ def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: t
     if not isinstance(compared, dict) or compared.get("status") != "ahead":
         raise Refused(f"{fix[:12]} is not ahead of the tested base {tested_base[:12]}")
     # The fix is a commit in TESTED_BASE..FIX (FIX's own verdict is the first green one); both shas in full.
+    green = ("green" if fixed_steps is None else
+             f"green on every step this head failed ({', '.join(fixed_steps)[:300]}), red elsewhere: the base's own")
     return (f"excused '{name}': red on its tested base, fixed after it (fix in {tested_base}..{fix}: {base} run "
-            f"{green_run['id']} at {fix} is the first verdict after the tested base, green; red at or before it in "
+            f"{green_run['id']} at {fix} is the first verdict after the tested base, {green}; red at or before it in "
             f"run {red_run['id']} with the same failure: {same})")
 
 
@@ -11402,7 +11472,8 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                 audit.append(cut)
                 continue
             raise Refused(f"'{name}' is {job.get('conclusion')}: it has no verdict to compare with the base; re-run it")
-        if refused_at_setup(job):
+        # A job read with no steps is judged on its log (read_head): no steps alone is no proof its runner refused it.
+        if job.get("steps") and refused_at_setup(job):
             raise Refused(f"'{name}' was refused at setup by its runner; it gets re-run, never excused")
         if (own := fast_gates_job_red(name, job)) is not None:
             raise Refused(own)
@@ -11508,6 +11579,8 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                  if name != RISK_EVIDENCE_JOB and (base_run is None or base_job.get("conclusion") != "failure") else None)
         if quota is not None:
             raise infra(name, job, f"its failed steps printed only GitHub's API rate-limit refusal {quota[:300]!r}")
+        if (missing := setup_tool_missing(view)) is not None:
+            raise infra(name, job, f"its failed setup action found no tool: {missing[:300]!r}")
         if base_run is None:
             if (old_base := retargeted_red(repo, base, sha, name, job, workflow_info, github, run_reads)) is not None:
                 audit.append(old_base)  # a red from the pull request's old base (retargeted_red)
@@ -11778,6 +11851,22 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                                                        run_reads, verdict_repo=vrepo)) is not None:
                         audit.append(same)
                         break
+                    # The base's newest verdict is red, not the way this head is, and this head's run tested an older
+                    # base: its red may be the base's at that commit, fixed after it (fixed_after_tested_base's
+                    # "red elsewhere after it"). A rule that does not hold leaves the refusal below as it was.
+                    if stale_tested_base(repo, got.tested_base, window[0][0], github) is not None:
+                        try:
+                            audit.append(fixed_after_tested_base(
+                                repo, vrepo, base, base_name, head, view, got.tested_base, window[0][0],
+                                base_workflow, github, base_jobs, evidence, suites, run_reads,
+                                chromium_without_diagnostics=chromium_without_diagnostics, flake_state=flake_state,
+                                workflow_name=workflow_info.get("name", "")))
+                            break
+                        except (JobBudgetCut, *rate_limited_classes(), *unread_classes(),
+                                *broker_refused_classes()):
+                            raise  # a read that never happened: the timed retry or tool error, as on every path
+                        except Exception as not_fixed:  # noqa: BLE001 (any other failure: the refusal stands)
+                            why = Refused(f"{why}; not fixed after its tested base: {not_fixed}")
                     try:
                         audit.append(by_step())
                         break

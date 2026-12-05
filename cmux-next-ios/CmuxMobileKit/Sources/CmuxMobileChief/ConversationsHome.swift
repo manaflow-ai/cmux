@@ -41,6 +41,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     @State private var listMemo = MacHomeList.Memo()
     @State private var query = ""
     @State private var homeRetries = 0
+    /// Holds the toast of a link that is only down for ``LinkNoticeGrace/delay`` (``homeBanner``).
+    @State private var linkGrace = QuietStatusGate(delay: LinkNoticeGrace.delay)
     /// The New Chief name prompt is up.
     @State private var namingChief = false
     @State private var newChiefName = ""
@@ -93,24 +95,31 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// What Home says while its list is not live (``HomeConnectionStatus``): Workspaces' subtitle
     /// over the kept rows, or its empty state when none are kept.
     private var connectionStatus: HomeConnectionStatus? {
-        let mac = homeMacID.flatMap { id in store.activeTeam?.macs.first { $0.id == id } }
+        let mac = homeMac
         return HomeConnectionStatus.make(linkDown: homeIsOffline, macOnline: mac?.isOnline, failed: feed.problem != nil,
-                                         retrying: homeRetries > 0, macName: macTag)
+                                         retrying: homeRetries > 0, macName: macTag, macOfflineReason: mac?.offlineReason)
     }
+
+    private var homeMac: MacDevice? { homeMacID.flatMap { id in store.activeTeam?.macs.first { $0.id == id } } }
+
+    /// Why Home's Mac said it went offline (``MacOfflineReason``), for the toast's words.
+    private var homeMacOfflineReason: MacOfflineReason? { homeMac?.offlineReason }
 
     /// Rows show in the list (the kept ones a Delete Conversation from List did not hide).
     private var keptRowsShow: Bool { !hiddenRows.visible(feed.rows ?? []).isEmpty }
 
     /// The connection toast over kept rows, the states Workspaces' toast uses (``ConnectionBannerState``).
+    /// A pull to refresh's retry adds none: its wheel says it (``HomeToast``). A link that is only
+    /// down and redialing says so once it has been down for ``LinkNoticeGrace/delay``
+    /// (``linkGrace``): a Mac app restart relinks in 2-3 s and says nothing.
     private var homeBanner: ConnectionBannerState? {
-        guard let status = connectionStatus, keptRowsShow else { return nil }
         let mac = macTag ?? String(localized: "your Mac")
-        if status.isRetrying { return .reconnecting(to: mac, identity: homeMacID) }
-        switch status.kind {
-        case .macOffline: return .macOffline(mac, identity: homeMacID)
-        case .unreachable: return ConnectionBannerState.connectionFailed.identified(homeMacID)
-        case .failed: return .refreshFailed(identity: homeMacID)
-        case .connecting: return .connecting(to: mac, identity: homeMacID)
+        return switch HomeToast.make(status: connectionStatus, keptRowsShow: keptRowsShow, pulling: pulling) {
+        case .reconnecting: .reconnecting(to: mac, identity: homeMacID)
+        case .macOffline: .macOffline(mac, identity: homeMacID, why: homeMacOfflineReason.map { ($0.detail, $0.symbol) })
+        case .unreachable: linkGrace.isShown ? ConnectionBannerState.connectionFailed.identified(homeMacID) : nil
+        case .refreshFailed: .refreshFailed(identity: homeMacID)
+        case nil: nil
         }
     }
 
@@ -126,13 +135,32 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// A pull to refresh runs: its wheel shows the read, so the bottom "Updating…" note waits.
     @State private var pulling = false
 
+    /// The list note spun for ``HomeListNote/stallAfter`` with no list: Home says it couldn't load.
+    @State private var listNoteStalled = false
+    /// Retries from that state: each starts the wait over.
+    @State private var listNoteAttempt = 0
+
+    /// What the stall wait restarts on: the note starts or stops spinning, another Mac, a Retry.
+    private struct ListNoteWait: Hashable {
+        let spins: Bool
+        let macID: String?
+        let attempt: Int
+    }
+
+    /// Retry on the stalled note: spins again and waits again, as the list is read again.
+    private func retryStalledList() {
+        listNoteAttempt += 1
+        Task { await retryHome() }
+    }
+
     /// Retry (the empty state's, or arriving at Home while it is not live). The status stays
     /// "Updating…" until the retry answers: reconnecting clears the offline state first.
-    private func retryHome() async {
+    /// `refresh` replaces the list's read (the pull rig's slow read, DEBUG).
+    private func retryHome(refresh: (@MainActor () async -> Void)? = nil) async {
         guard homeRetries == 0 else { return }
         homeRetries += 1
         defer { homeRetries -= 1 }
-        await HomeRetryAction(feed: feed, reconnect: reconnect).retry(macID: homeMacID, reconnectNeeded: homeIsOffline)
+        await HomeRetryAction(feed: feed, reconnect: reconnect, refresh: refresh).retry(macID: homeMacID, reconnectNeeded: homeIsOffline)
     }
 
     /// Pull to refresh (Workspaces' own, ``cmuxMobileListPullToRefresh``; the user, 2026-11-23:
@@ -143,9 +171,11 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         pulling = true
         defer { pulling = false }
         #if DEBUG
-        // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has.
+        // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has:
+        // the real retry, with a read that takes that long, so the screen shows what a pull shows
+        // on a phone while its read is out (the toast rule included).
         if let seconds = ListStressSettings.shared.refreshSeconds {
-            try? await Task.sleep(for: .seconds(seconds))
+            await retryHome(refresh: { try? await Task.sleep(for: .seconds(seconds)) })
             return
         }
         #endif
@@ -315,31 +345,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("home.chief.creating")
                 .transition(.opacity)
-            } else if !searching, let card = sources.offCard {
-                // The Cloud Chief's brain is off: say so and offer Turn On (a Chief that
-                // never answers would otherwise sit silent on a phone with no Mac).
-                VStack(spacing: 8) {
-                    ChiefOffCardView(card, name: primaryName) {
-                        guard case let .turnOn(chief)? = sources.cloudAction else { return }
-                        Task { await sources.turnOn(chief) }
-                    }
-                    if sources.cloudChiefs.count > 1 {
-                        ChiefPickerMenu(sources: sources, newChief: newChiefAction) {
-                            Text("Other Chiefs")
-                        }
-                        .font(.footnote.weight(.semibold))
-                        .buttonStyle(.cmuxPressFillTinted)
-                        .disabled(sources.isChanging)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(theme.colors.bg.color)
-                .animation(theme.motion.smooth.animation.unlessReduceMotion, value: card)
-            } else if !searching, let status = sources.cloudStatus {
-                // The Cloud Chief could not take the pin: say why.
+            } else if !searching, let status = sources.homeNote {
+                // No Cloud Chief to pin, and something to do about it (``ChiefSources/homeNote``:
+                // never a brain that is off or a look that failed).
                 VStack(spacing: 6) {
                     Text(status)
                         .font(.footnote)
@@ -416,6 +424,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             } else if !showsHomeProblem {
                 // Rows that exist but are still loading never show as an empty list.
                 switch listNote(searching: searching) {
+                case let note where listNoteStalled && note.spins:
+                    // Spun for ``HomeListNote/stallAfter``: it couldn't load, and Retry (I37).
+                    stalledListNote(note)
                 case .connecting:
                     loadingNote(String(localized: "Connecting to \(macTag ?? String(localized: "your Mac"))…"),
                                 identifier: "home.note.connecting")
@@ -495,10 +506,20 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .onChange(of: connectionStatus == nil) { _, live in
             if live { autoRetriedFor = nil }
         }
+        // A list note that spins for ``HomeListNote/stallAfter`` turns into the Couldn't-load
+        // empty state with Retry (I37); a list that comes, or a Retry, starts the wait over.
+        .task(id: ListNoteWait(spins: listNote(searching: false).spins, macID: homeMacID, attempt: listNoteAttempt)) {
+            listNoteStalled = false
+            guard listNote(searching: false).spins else { return }
+            try? await Task.sleep(for: HomeListNote.stallAfter)
+            guard !Task.isCancelled else { return }
+            listNoteStalled = true
+        }
         // Kept rows while the Mac is not live: Workspaces' connection toast over them (the user,
         // 2026-11-13: "reuse the toast strategy"). It takes its own room and covers no row; a
         // swipe hides it. With nothing kept, the empty state says it instead.
         .cmuxMobileBanner(homeBanner, retry: { Task { await retryHome() } })
+        .onChange(of: connectionStatus?.kind == .unreachable, initial: true) { _, down in linkGrace.update(down: down) }
         .onChange(of: connectionStatus?.kind, initial: true) { old, kind in
             // VoiceOver hears that Home is not live when it stops being live (also on arriving
             // with the Mac already away), not on each retry.
@@ -692,9 +713,30 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
 
     /// What Home says while the Mac's list is not in (``HomeListNote``).
     private func listNote(searching: Bool) -> HomeListNote {
+        // The App Review demo's Mac has no live link: no list is on its way, so Home never
+        // says "Loading conversations…" for it (it would spin forever; 2.1).
         HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: homeMacID,
-                          macsMayExist: store.activeTeam == nil || !macs.isEmpty,
+                          macsMayExist: !store.showsReviewDemo && (store.activeTeam == nil || !macs.isEmpty),
                           searching: searching, failing: feed.problem != nil || homeIsOffline)
+    }
+
+    /// The list note after ``HomeListNote/stallAfter``: the Couldn't-load empty state, with Retry.
+    @ViewBuilder private func stalledListNote(_ note: HomeListNote) -> some View {
+        if let empty = note.stalled(macName: macTag) {
+            // retry-prompt-ok: Aziz's I37 decision (2026-12-03): after the bound, the Couldn't-load state offers Retry;
+            // the link still redials on its own underneath it.
+            EmptyState(symbol: empty.symbol, title: "\(empty.title)", message: "\(empty.message)",
+                       primaryTitle: "Retry", isPrimaryLoading: homeRetries > 0,
+                       primary: { retryStalledList() })
+                // Close under the Chief rows, where the note spun: with the full list of Chiefs
+                // above, the problem state's 80 pt put Retry under the tab bar.
+                .padding(.top, 24)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(theme.colors.bg.color)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("home.note.stalled")
+        }
     }
 
     /// A note with progress: the list is loading.
@@ -824,8 +866,10 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         let team = store.activeTeam
         return HomeRecipientSnapshot(
             chiefs: HomeNewMessageDirectory.withLines(list.mainFirst(chiefs) { $0.conversation }.map(\.entry)), team: [], agentTabs: tabs,
-            teamName: inviteToTeam == nil ? nil : team.flatMap { $0.id.hasPrefix("personal-") ? nil : $0.name },
-            canCreateChief: newChiefAction != nil, canInvite: true,
+            // People (a teammate, an address, an invite) are messaged through the Cloud: none on the
+            // iPhone for now (CloudGate), so New Message addresses the Mac's Chiefs and agent chats only.
+            teamName: inviteToTeam == nil || !CloudGate.enabled ? nil : team.flatMap { $0.id.hasPrefix("personal-") ? nil : $0.name },
+            canCreateChief: newChiefAction != nil, canInvite: CloudGate.enabled,
             openCloudChiefAgent: sources.cloudChief?.id
         )
     }
@@ -847,19 +891,12 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         namingChief = true
     }
 
-    /// Under the Cloud status: make a chief, turn its brain on, or open another one.
+    /// Under the Cloud note: make a chief, or open another one.
     @ViewBuilder private var cloudActions: some View {
         HStack(spacing: 12) {
-            switch sources.cloudAction {
-            case .create:
+            if sources.cloudAction == .create {
                 Button("Create Cloud Chief", action: startNewChief)
                     .accessibilityIdentifier("home.chief.create")
-            case .retry:
-                Button("Try Again") { sources.refresh() }
-                    .accessibilityIdentifier("home.chief.retry")
-            case .turnOn, nil:
-                // Turn On is the off card's (``ChiefOffCardView``), above.
-                EmptyView()
             }
             if sources.cloudChiefs.count > 1 {
                 ChiefPickerMenu(sources: sources, newChief: newChiefAction) {
@@ -1019,8 +1056,11 @@ struct CallChiefItem: View {
     let chief: ChiefSession
 
     var body: some View {
-        Button("Call Chief", systemImage: "phone") { ChiefCallLauncher.shared.call(chief) }
-            .accessibilityIdentifier("home.chief.call")
+        // No calls for v1 (UnfinishedFeature.chiefCalls): no menu item.
+        if UnfinishedFeature.chiefCalls.isEnabled() {
+            Button("Call Chief", systemImage: "phone") { ChiefCallLauncher.shared.call(chief) }
+                .accessibilityIdentifier("home.chief.call")
+        }
     }
 }
 
@@ -1153,7 +1193,7 @@ struct MacConversationScreen: View {
             if let session = loader.session ?? shownKept {
                 ChiefConversationScreen(session: session)
             } else {
-                CmuxSpinner().accessibilityIdentifier("home.conversation.loading")
+                CmuxSpinner(role: .page).accessibilityIdentifier("home.conversation.loading")
             }
         }
         // Owned by the screen: a retry button disappearing cannot cancel the load it requested.
@@ -1352,14 +1392,25 @@ struct ChiefAvatar: View {
 /// The three-dot typing bubble Messages shows on a pinned avatar. The dots
 /// pulse with a Core Animation animation on the render server: no per-frame
 /// body while a Chief types (it was a `TimelineView(.animation)` per bubble).
+/// When the agent-thinking DEV switch (`ui.spinner.thinking`) picks another
+/// style than the dots, the bubble draws that spinner in their place.
 struct TypingBubble: View {
+    @AppStorage(CmuxSpinnerStyle.switchKey) private var everywhere = CmuxSpinnerStyle.automatic
+    @AppStorage(CmuxSpinnerRole.thinking.switchKey) private var thinking = ""
+
     var body: some View {
-        TypingDots()
-            .frame(width: TypingDotsView.width, height: TypingDotsView.dot)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(theme.colors.surfaceRaised.color, in: .capsule)
-            .accessibilityLabel("Typing")
+        Group {
+            if CmuxSpinnerStyle.resolve(role: .thinking, everywhere: everywhere, roleValue: thinking) == .dots {
+                TypingDots()
+            } else {
+                CmuxSpinner(size: 16, tint: theme.colors.label2.color, role: .thinking)
+            }
+        }
+        .frame(width: TypingDotsView.width, height: TypingDotsView.dot)
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(theme.colors.surfaceRaised.color, in: .capsule)
+        .accessibilityLabel("Typing")
     }
 }
 

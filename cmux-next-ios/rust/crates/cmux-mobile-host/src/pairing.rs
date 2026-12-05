@@ -45,8 +45,12 @@ use tokio::sync::watch;
 
 use crate::control::Event;
 
-/// How long a link waits for the user to answer the Mac's pairing prompt.
-pub const APPROVAL_WAIT: Duration = Duration::from_secs(120);
+/// How long a link waits for the user to answer the Mac's pairing prompt: long enough that the
+/// person gets to the Mac whenever they like, and the moment they press Allow the phone that asked
+/// is in, with nothing more to do on it. The Mac's prompt does not expire, so a shorter wait only
+/// made the phone ask again every couple of minutes (2026-12-03, Aziz's other Mac: `unpaired` on
+/// every channel about every 2 minutes while he used his first Mac).
+pub const APPROVAL_WAIT: Duration = Duration::from_secs(30 * 60);
 /// How long hostd waits for the phone's signature.
 const SIGNATURE_WAIT: Duration = Duration::from_secs(30);
 const DOMAIN: &str = "cmux-mobile-link-auth-v1";
@@ -934,6 +938,14 @@ async fn send(sender: &ChannelSender, value: Value) {
 mod tests {
     use super::*;
 
+    /// The Mac holds an unanswered ask long enough that the person reaches the Mac whenever they
+    /// like (its prompt never expires), so the phone is not asked again every couple of minutes
+    /// (2026-12-03), and a channel behind `auth` waits that long too.
+    #[test]
+    fn an_unanswered_ask_is_held_half_an_hour() {
+        assert!(APPROVAL_WAIT >= Duration::from_secs(30 * 60));
+    }
+
     #[test]
     fn a_bundle_id_is_forwarded_only_in_its_plain_shape() {
         assert!(is_bundle_id("dev.cmux.mobile.my-tag-v2"));
@@ -1168,7 +1180,7 @@ mod tests {
         let n = 20_000u32;
         for (name, message) in [("v1", &v1), ("v2", &v2)] {
             let started = Instant::now();
-            let signature = (0..n).map(|_| id.sign(message).unwrap()).last().unwrap();
+            let signature = (0..n).map(|_| id.sign(message).unwrap()).next_back().unwrap();
             let sign = started.elapsed() / n;
             let started = Instant::now();
             assert!((0..n).all(|_| verify(id.public_key(), message, &signature)));

@@ -187,7 +187,6 @@
 {"file":"agent-session/acpmux/dotGrid/AgentDotGrid.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/dotGrid/AgentDotGrid.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/EffortPicker.tsx","kind":"title-attribute","count":2}
-{"file":"agent-session/acpmux/ElevationCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/EnvironmentPicker.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/EnvironmentPicker.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/ExtraFolderList.tsx","kind":"raw-button","count":1}
@@ -218,9 +217,6 @@
 {"file":"agent-session/acpmux/header/PullRequestChip.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/header/PullRequestMerge.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/header/TopRightLayouts.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/header/WorktreeApply.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/header/WorktreePill.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/header/WorktreeRemove.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/HomeInbox.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/HomeLists.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/HostError.tsx","kind":"raw-button","count":3}

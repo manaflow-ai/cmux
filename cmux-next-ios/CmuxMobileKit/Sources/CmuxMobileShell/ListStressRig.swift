@@ -58,6 +58,11 @@ final class ListStressRig: NSObject {
         let settings = ListStressSettings.shared
         // A main thread busy for 2 s records its stack (UI tests attach it).
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_STALL_WATCHDOG"] == "1" { MainStallWatchdog.start() }
+        // The Workspaces volatility bench (`CMUX_MOBILE_LIST_VOLATILITY`, verify/volatility/) runs on its own.
+        if let bench = WorkspacesVolatilityRig.configured(shell: shell) {
+            await bench.run()
+            return
+        }
         guard let screen = settings.screen else { return }
         let rig = ListStressRig(settings: settings, shell: shell)
         running = rig
@@ -193,7 +198,7 @@ final class ListStressRig: NSObject {
             }
         case "feed":
             // The Feed's own seeding (`CMUX_MOBILE_FEED_STRESS=N`); this rig only scrolls, as a reference.
-            shell.tab = .feed
+            shell.showFeedForDemo()
         case "home":
             MacHomeFeed.shared.seedStressRows(count: settings.count, macID: "mac-studio")
             shell.tab = .home

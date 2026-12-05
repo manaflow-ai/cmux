@@ -277,6 +277,40 @@ export function liveStepsBack(doc: Document = document): boolean {
 /// Ends a takeover waiting for the live rows to fill the view (``swapChatSnapshot``).
 let stopCoverWait: (() => void) | undefined;
 
+/// Reads `step` again at the frame after the live page next changes, once: a page drawn from what it
+/// kept waits so for acpmux's answer (``swapChatSnapshot``), whose rows land as markup.
+function waitForFinal(doc: Document, root: HTMLElement, step: () => void): void {
+  const view = doc.defaultView ?? window;
+  stopCoverWait?.();
+  let frame: number | undefined;
+  const again = () => {
+    if (frame !== undefined) return;
+    frame = view.requestAnimationFrame(() => {
+      frame = undefined;
+      stopCoverWait?.();
+      stopCoverWait = undefined;
+      step();
+    });
+  };
+  const observer = new view.MutationObserver(again);
+  observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
+  answerLanded = again;
+  stopCoverWait = () => {
+    observer.disconnect();
+    if (answerLanded === again) answerLanded = undefined;
+    if (frame !== undefined) view.cancelAnimationFrame(frame);
+  };
+}
+
+/// The read a takeover waiting for acpmux's answer runs when it lands (``chatSnapshotAnswered``).
+let answerLanded: (() => void) | undefined;
+
+/// The chat under the copy now shows acpmux's answer (App.tsx): a takeover waiting for it reads the page
+/// again at the next frame, though the answer changed no markup.
+export function chatSnapshotAnswered(): void {
+  answerLanded?.();
+}
+
 /// Takes over from the copy once the live page lays out what the copy shows (swapDiff.ts
 /// `liveMatchesCopy`), at most ``SWAP_MATCH_MS`` after the page drew the chat: the live page renders
 /// under the copy, and removing the copy before a frame paints shows it in one step. Swapped at the
@@ -284,26 +318,42 @@ let stopCoverWait: (() => void) | undefined;
 /// composer) came in 50 ms later and drew every row up by its height, after each relaunch (relaunch-shift
 /// bench; Leo, 2026-11-14: "too much render shift when the thing restarts to update").
 ///
+/// The cap holds only for a page that drew the chat from acpmux's answer (`final`, App.tsx: the attach
+/// landed on this selection). A page that drew only what it kept (a kept tail, a restored tail) and does
+/// not lay out what the copy shows keeps the copy past the cap, until it does or the answer lands, then
+/// takes the cap once more: swapped at the cap, the kept rows took over with another bottom row, and the
+/// answer drew the chat again under the reader (Leo, 2026-12-01, after a restart to update: "it shows
+/// me the cached thing and then it busts it by re-rendering it ... just preserve the thing that was there
+/// before"). Read at each change of the live page, never every frame.
+///
 /// Then, a live page
 /// whose rows do not yet reach as high as the copy's (``liveStepsBack``) keeps the copy up until they
 /// do: each change of the live page is read at its next frame, and the copy goes in the frame its
 /// rows fill the view (an older page landed). Input on the copy and live.ts ``SNAPSHOT_HOLD_MS`` still
 /// end it, so the wait has the copy's own bound.
-export function swapChatSnapshot(doc: Document = document): void {
+export function swapChatSnapshot(doc: Document = document, final: () => boolean = () => true): void {
   // A copy the host answers after this draws nothing (boot.ts): the page shows the chat itself.
   if (typeof window !== "undefined") liveSide().drawn = true;
   if (!showsChatSnapshot()) return;
   const view = doc.defaultView ?? window;
   const start = performance.now();
+  // When the cap's wait began: at the call, or when a page drawn from what it kept got acpmux's answer.
+  let capFrom = final() ? start : undefined;
   // Hold until the live page lays out what the copy shows (``SWAP_MATCH_MS`` at most), one read per frame.
   const step = () => {
     const host = doc.querySelector(SNAPSHOT_HOST_TAG);
     // Gone already: a press ended it (``reportChatSnapshot``).
     if (!host) return;
     const root = doc.getElementById("root");
-    const waited = performance.now() - start;
+    const now = performance.now();
+    const waited = now - start;
     const matched = !host.shadowRoot || !root || liveMatchesCopy(host.shadowRoot, root);
-    if (!matched && waited < SWAP_MATCH_MS) {
+    if (!matched && capFrom === undefined && final()) capFrom = now;
+    if (!matched && capFrom === undefined && root) {
+      waitForFinal(doc, root, step);
+      return;
+    }
+    if (!matched && now - (capFrom ?? start) < SWAP_MATCH_MS) {
       view.requestAnimationFrame(step);
       return;
     }

@@ -25,6 +25,7 @@ import { chatUnderHoverCard, hostGlassCover } from "./chatUnderGlass";
 import { installUiPointer, type UiPointerControl } from "./uiPointer/picker";
 import { reportChatSnapshot } from "./chatSnapshot/live";
 import { PaneViewContext } from "./paneViewStore";
+import { BrowserSignInGate } from "./browser/BrowserSignIn";
 
 // The chat's snapshot drew in the document's first frame (chatSnapshot/boot.ts): the host shows the
 // page now, before the handshake, instead of keeping its loading state until the rows are read.
@@ -115,6 +116,8 @@ export function mountAcpmux(initialChat?: InitialChat): void {
           >
             <AcpmuxApp initialChat={initialChat} />
           </PaneBoundary>
+          {/* An `/app/` browser tab with no device signs in here first (browser/host.ts marks the page). */}
+          {index === 0 && document.documentElement.dataset.cmuxBrowserPane !== undefined && <BrowserSignInGate />}
         </UiProvider>
       </PaneViewContext.Provider>,
     );

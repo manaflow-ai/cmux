@@ -87,6 +87,8 @@ pub(crate) mod cloud_offload;
 pub mod cmux_tools_answer;
 mod cold_archive;
 mod cold_segments;
+#[cfg(all(test, target_os = "linux"))]
+mod launch_read_bench_tests;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
 pub(crate) mod cold_wake;
@@ -162,6 +164,7 @@ mod health_view;
 mod held_append_bench;
 mod held_asks;
 mod held_lock;
+mod held_mode;
 pub mod here;
 pub(crate) mod history_delete;
 mod history_fold;
@@ -223,10 +226,12 @@ mod live_ages;
 mod live_ages_tests;
 mod live_models;
 mod live_name;
+mod load_history;
 mod locate;
 pub(crate) mod lock_bridge;
 mod log_deferral;
 mod log_load;
+mod login_hosts;
 #[cfg(test)]
 mod long_chat_tests;
 mod loop_detector;
@@ -478,10 +483,12 @@ mod team_directory;
 pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
+pub(crate) mod move_ask;
 mod team_information;
 mod team_sent;
 mod team_settings;
 mod terminal_input;
+pub(crate) mod terminal_owner;
 #[cfg(test)]
 mod time_breakdown_restore_tests;
 mod title_log;
@@ -535,7 +542,6 @@ mod turns_copy_stop_tests;
 mod unattended_ask;
 pub(crate) mod unattended_presets;
 mod unread_steer;
-// What one small update costs at 100, 1,000 and 3,000 sessions (manual, `--ignored`).
 #[cfg(test)]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
@@ -586,7 +592,7 @@ pub(crate) use auto_hold::{AUTO_AWAY, AUTO_CLIENT};
 /// start-chat`): why it is continued by itself (`capacity`, `transport`), and the wait its own
 /// `retry after` names.
 pub use auto_resume::reset_hint::retry_after_ms;
-pub use bg_tasks::{BgScope, bg_owner_words};
+pub use bg_tasks::{BgListFilter, BgScope, bg_owner_words};
 pub use cloud_offload::HistoryOffloadRequest;
 pub(crate) use cold_archive::COLD_CHANGED;
 pub use digest::{MAX_FROM_AGENT_CHARS, declared_sender, on_peer_host};
@@ -596,6 +602,8 @@ pub use file_uploads::window as file_put_window;
 pub use fork::Retarget;
 pub(crate) use fork::offers_fork;
 pub use handoff::{HANDOFF_OPERATIONS, MAX_CAPSULE_BYTES};
+/// The harness-magic features on now (`harness_magic::on_now`).
+pub use harness_magic::on_now as harness_magic_on_now;
 pub use history_delete::HistoryDeleteRequest;
 pub(crate) use idle::SessionAtWork;
 pub(crate) use idle_census::LaunchServers;
@@ -651,7 +659,7 @@ pub(crate) use crate::shell_readonly;
 pub(crate) use crate::time_breakdown;
 pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
 pub use new_request::{
-    NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
+    AdoptShown, NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
     suffixed_name, terminal_harness_refusal,
 };
 pub use paging::{
@@ -1249,11 +1257,8 @@ pub struct Hub {
     pub(crate) hub_health: Arc<StdMutex<hub_health::HubHealth>>,
     /// Read answers larger than one hub message, held for their asker (`mesh_read_parts.rs`).
     pub(crate) mesh_read_parts: crate::server::mesh_relay::read::parts::ReadParts,
-    /// Hub-routed session reads shared by callers while the same network read is in flight.
-    pub(crate) mesh_read_flights: crate::single_flight::SingleFlight<
-        crate::server::mesh_relay::read::ReadKey,
-        Result<Value, crate::rpc::RpcError>,
-    >,
+    /// Hub-routed reads: shared while in flight, older pages kept once read (`mesh_read.rs`).
+    pub(crate) mesh_read_flights: crate::server::mesh_relay::read::Reads,
     /// Each parent's children by tag, for an approval card's label (`permissions/display.rs`).
     pub(super) child_tags: permissions::ChildTags,
     /// Leased peers by name, with the generation of the peer each lease
@@ -1334,13 +1339,12 @@ pub struct Hub {
     /// `model_lists`, stale, for a profile with the same key until its probe answers
     /// (`model_probe.rs`).
     pub(super) acp_cached: StdMutex<HashMap<String, crate::live_models::AcpCachedEntry>>,
+    /// Serializes the snapshot and write so an older ACP list cannot land on disk last.
+    pub(super) acp_cache_write: StdMutex<()>,
     /// What each ACP harness's startup probe's `session/new` answered about a new chat's choices,
     /// by profile name: its `modes` and `configOptions`, as sent. A `_acpmux/harnesses` row's
     /// `reported` falls back to it until a chat of the harness reports (`start_mode.rs`).
     pub(super) probed_choices: StdMutex<HashMap<String, (Option<Value>, Option<Value>)>>,
-    /// Each agent's reasoning levels per model, from the level variants its model list names
-    /// (`model_catalog::variant_efforts`): the `efforts` of its rows in `_acpmux/models`.
-    pub(super) known_efforts: StdMutex<HashMap<String, HashMap<String, Vec<String>>>>,
     /// The model ids Codex chats reported that each live list lacked, by profile name, each
     /// already probed again for once (`recheck_live_models`).
     pub(super) live_rechecks: StdMutex<HashMap<String, std::collections::HashSet<String>>>,
@@ -1352,6 +1356,10 @@ pub struct Hub {
     pub(super) acp_ages: StdMutex<live_ages::LiveAges>,
     /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
     pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
+    /// The binary each ACP probe last ran (`probe_one_at`), for a harness it left with no list: an
+    /// `agy` older than 1.5.0 has no `agy acp`, so its probe fails and records no fingerprint with a
+    /// list. Updating it then probes again at once (`changed_acp_fingerprints`), not 15 min later.
+    pub(super) probed_binaries: StdMutex<HashMap<String, crate::live_models::CacheKey>>,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
@@ -1685,6 +1693,8 @@ pub struct Hub {
     pub(super) mcp_connects: mcp_connect::McpConnects,
     /// Sub-session starts waiting on a folder's trust card, and Not nows (`trust_wait.rs`).
     pub(super) trust_waits: trust_wait::Waits,
+    /// Chat moves asked of the person, with each one's outcome (`move_ask.rs`).
+    pub(crate) move_asks: move_ask::MoveAskBook,
     /// Messages `send --no-wait` handed over, and forwarded prompts waiting for a peer's
     /// acceptance (`outbox.rs`).
     pub(crate) outbox: outbox::Outbox,
@@ -1955,13 +1965,14 @@ impl Hub {
             cache_test_save_every_ms: AtomicU64::new(peer_cache::SAVE_EVERY_MS),
             model_lists: model_lists::ModelLists::default(),
             acp_cached: StdMutex::new(HashMap::new()),
+            acp_cache_write: StdMutex::new(()),
             probed_choices: StdMutex::new(HashMap::new()),
-            known_efforts: StdMutex::new(HashMap::new()),
             live_rechecks: StdMutex::new(HashMap::new()),
             live_ages: StdMutex::new(live_ages::LiveAges::default()),
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
             acp_ages: StdMutex::new(live_ages::LiveAges::default()),
             acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
+            probed_binaries: StdMutex::new(HashMap::new()),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,
@@ -2131,6 +2142,7 @@ impl Hub {
             secrets: Default::default(),
             mcp_connects: Default::default(),
             trust_waits: Default::default(),
+            move_asks: Default::default(),
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
             ssh_carry_cooldown: Default::default(),
@@ -2698,15 +2710,18 @@ impl Hub {
             open_turns: StdMutex::new(Default::default()),
             pending_acceptances: StdMutex::new(std::collections::HashMap::new()),
             accepted_seq: tokio::sync::watch::channel(0).0,
-            append_errors: AtomicU64::new(0),
-            last_progress: AtomicU64::new(0),
-            heard: AtomicU64::new(0),
-            prompt_heard: AtomicU64::new(0),
+            append_errors: 0.into(),
+            last_progress: 0.into(),
+            heard: 0.into(),
+            prompt_heard: 0.into(),
             goal_watch: StdMutex::new(Default::default()),
-            heard_at: std::sync::atomic::AtomicI64::new(0),
+            heard_at: 0.into(),
+            alive_logged_at: 0.into(),
             stalled_recheck: AtomicU64::new(0),
             open_tools: StdMutex::new(Default::default()),
             unclosed_tools: StdMutex::new(Default::default()),
+            loaded_replay: StdMutex::new(None),
+            terminal_ran: AtomicBool::new(false),
             loop_detector: Default::default(),
             harness_sandbox_calls: StdMutex::new(Default::default()),
             stalled_counted: StdMutex::new(None),

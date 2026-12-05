@@ -110,6 +110,7 @@ public struct DaemonLanePolicy: Sendable {
         "notification.clear": ["machine", "session"],
         "sidebar_layout.get": ["machine", "session"],
         "sidebar.get": ["machine", "session"],
+        "workspace.agent_start.get": ["machine", "session", "workspace"], // a read: ``agentStartRefusal(_:)``
         "sidebar.pin": ["machine", "session", "items"],
         "sidebar.unpin": ["machine", "session", "items"],
         "sidebar_layout.update": ["machine", "session", "op"],
@@ -342,6 +343,7 @@ public struct DaemonLanePolicy: Sendable {
             return "only cmux.protocol/2 requests"
         }
         let operation = object["operation"] as? String ?? ""
+        if operation == "workspace.agent_start.get" { return agentStartRefusal(object) }
         guard let allowed = allowedResourceOperations[operation] else { return "\(operation) is not available to a phone" }
         guard let params = object["params"] as? [String: Any] else { return "params is not an object" }
         if let key = params.keys.sorted().first(where: { !allowed.contains($0) }) {

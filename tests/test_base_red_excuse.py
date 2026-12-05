@@ -231,6 +231,30 @@ class StaleTestedBaseGitHub(FakeGitHub):
         return super().json(route, paginate=paginate)
 
 
+class RefusedAtSetupNeedsNoRunStep(unittest.TestCase):
+    """cmux#73669, run 47094471457: 'session move tests (transfer_cli)' failed on a test's panic and was called
+    "refused at setup by its runner", because the job was read with no steps."""
+
+    PANIC_LOG = ("2026-12-03T11:20:00.0000000Z ##[group]Run cargo test -p acpmux --test transfer_cli\n"
+                 "2026-12-03T11:26:16.5012201Z never hibernated: {}\n"
+                 "2026-12-03T11:26:16.6000000Z test result: FAILED. 44 passed; 1 failed\n")
+
+    def test_no_steps_with_a_log_of_a_run_step_is_not_a_setup_refusal(self):
+        self.assertFalse(excuse.refused_at_setup({"steps": []}, self.PANIC_LOG))
+        self.assertFalse(excuse.refused_at_setup({}, self.PANIC_LOG))
+
+    def test_no_steps_and_no_run_step_is_still_a_setup_refusal(self):
+        self.assertTrue(excuse.refused_at_setup({"steps": []}))
+        self.assertTrue(excuse.refused_at_setup({"steps": []}, "2026-12-03T11:20:00Z Waiting for a runner\n"))
+
+    def test_a_failed_setup_step_or_the_hook_is_a_refusal_whatever_the_log(self):
+        failed = {"steps": [{"name": "Set up runner", "conclusion": "failure"}]}
+        self.assertTrue(excuse.refused_at_setup(failed, self.PANIC_LOG))
+        ok = {"steps": [{"name": "Set up job", "conclusion": "success"}]}
+        self.assertTrue(excuse.refused_at_setup(ok, "##[error]" + excuse.HOOK_REFUSAL + ": busy"))
+        self.assertFalse(excuse.refused_at_setup(ok, self.PANIC_LOG))
+
+
 class StaleTestedBase(unittest.TestCase):
     """A head red whose run tested an older base than the base pass it is compared with is refused as a stale test
     merge (merge the base and rerun), not as the head's own red, and is never excused."""
@@ -450,6 +474,63 @@ class FixedAfterTestedBase(unittest.TestCase):
                 self.assertEqual(verdict, "refused")
                 self.assertIn(f"'{SWIFT}' tested a stale base", said)
                 self.assertIn("not fixed after its tested base", said)
+
+
+class FixedAfterTestedBaseRedElsewhere(unittest.TestCase):
+    """hq#48560 and hq#48604, 2026-12-05: main's go workflow was red at 'go vet' for minutes at the PRs' tested bases
+    and at 'go test' ever since, so the newest base verdict and the first one after the tested base were red, at a step
+    the head never failed. The head's red step was the base's at the tested base and passes after it: excused, on a
+    land as on a base merge. A first verdict after it that fails the head's own step still refuses."""
+
+    LINT = "Run lint"
+
+    def red_elsewhere(self, **kwargs):
+        gh = FixedAfterTestedBaseGitHub(**kwargs)
+        for job, run, sha in ((2, 20, NEW_BASE_SHA), (4, 32, FIX_SHA)):
+            gh.jobs[job] = failed_job(job, run, sha)
+            gh.jobs[job]["steps"][2]["conclusion"] = "success"
+            gh.jobs[job]["steps"].append({"name": self.LINT, "status": "completed", "conclusion": "failure"})
+            gh.logs[job] = log(SWIFT, self.LINT, "##[error]lint: Sources/Other.swift:3:1: error: unused")
+        gh.base_runs[0]["conclusion"] = "failure"
+        return gh
+
+    def judged(self, gh):
+        try:
+            return "excused", excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        except excuse.Refused as refused:
+            return "refused", str(refused)
+
+    def test_a_step_red_at_the_tested_base_and_green_after_it_is_excused_while_the_base_is_red_elsewhere(self):
+        verdict, said = self.judged(self.red_elsewhere())
+        self.assertEqual(verdict, "excused", said)
+        line = "\n".join(said)
+        self.assertIn(f"excused '{SWIFT}': red on its tested base, fixed after it (fix in {STALE_TESTED_BASE}..{FIX_SHA}: "
+                      f"feat-cmux-next run 32 at {FIX_SHA} is the first verdict after the tested base, green on every "
+                      f"step this head failed ({TEST_STEP}), red elsewhere: the base's own; red at or before it in run 30",
+                      line)
+
+    def test_a_first_verdict_after_it_red_on_the_heads_own_step_still_refuses(self):
+        gh = self.red_elsewhere()
+        gh.jobs[4]["steps"][2]["conclusion"] = "failure"
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "refused")
+        self.assertIn("not fixed after its tested base", said)
+        self.assertIn("on a step this head failed", said)
+
+    def test_a_base_not_red_at_the_tested_base_still_refuses(self):
+        verdict, said = self.judged(self.red_elsewhere(red="success"))
+        self.assertEqual(verdict, "refused")
+        self.assertIn("not fixed after its tested base", said)
+
+    def test_steps_green_in_wants_every_failed_step_passed_once(self):
+        head = failed_job(1, 10, HEAD)
+        base = failed_job(2, 20, BASE_SHA)
+        self.assertIsNone(excuse.steps_green_in(head, base))
+        base["steps"][2]["conclusion"] = "success"
+        self.assertEqual(excuse.steps_green_in(head, base), [TEST_STEP])
+        base["steps"].append({"name": TEST_STEP, "conclusion": "failure"})
+        self.assertIsNone(excuse.steps_green_in(head, base))
+        self.assertIsNone(excuse.steps_green_in({**head, "steps": []}, base))
 
 
 class TwoWorkflowGitHub(FakeGitHub):
@@ -8885,6 +8966,59 @@ class UnplacedGitHubQuotaRedIsInfra(unittest.TestCase):
         self.assertIsNone(excuse.unplaced_quota_only(None))
 
 
+class SetupActionMissingToolIsInfra(unittest.TestCase):
+    """hq#47615 (2026-12-02): 'Tooling tests' (run 47044793725, job 144042801745, elastic runner w12) failed only its
+    `uses: oven-sh/setup-bun` step, which restored its cache and printed `Unable to locate executable file:
+    /home/runner/.bun/bin/bun`; main was green, so it was refused as the PR's own red, and a re-run passed. A red whose
+    failed steps are external setup actions that printed only that line is Infra; the same line from a `run:` step or a
+    local action (the repo's own code), or beside another error, keeps the comparison."""
+
+    NAME, STEP = "Tooling tests", "Set up Bun (agent hub deploy targets)"
+    MISSING = ("##[error]Error: Unable to locate executable file: /home/runner/.bun/bin/bun. Please verify either the "
+               "file path exists or the file can be found within a directory specified by the PATH environment "
+               "variable. Also check the file mode to verify the file is executable.")
+
+    def judge(self, header, *lines):
+        github = FakeGitHub()
+        github.jobs[1] = failed_job(1, 10, HEAD, name=self.NAME, step=self.STEP)
+        github.logs[1] = log(self.NAME, self.STEP, f"##[group]Run {header}", "with:", "  bun-version: 1.3.3",
+                             "##[endgroup]", "Cache hit for: bun-linux-x64-1.3.3", *lines)
+        base = failed_job(2, 20, BASE_SHA, name=self.NAME, step=self.STEP)
+        base["conclusion"] = "success"
+        base["steps"] = [dict(step, conclusion="success") for step in base["steps"]]
+        github.base_runs[1]["conclusion"] = "success"
+        github.jobs[2], github.logs[2] = base, log(self.NAME, self.STEP, "ok")
+        return excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github)
+
+    def test_a_setup_action_that_found_no_tool_is_infra(self):
+        with self.assertRaisesRegex(excuse.Infra, "'Tooling tests' is infra, not a verdict .*found no tool.*Unable "
+                                    "to locate executable file.*needs a re-run"):
+            self.judge("oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76", self.MISSING)
+
+    def test_the_same_line_from_the_repos_own_run_step_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("bun scripts/agent-hub/deploy-targets.ts", self.MISSING,
+                       "##[error]Process completed with exit code 1.")
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_the_same_line_from_a_local_action_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("./.github/actions/setup-bun", self.MISSING)
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_another_error_beside_it_stays_a_verdict(self):
+        with self.assertRaises(excuse.Refused) as caught:
+            self.judge("oven-sh/setup-bun@v2", self.MISSING, "##[error]bun.lock does not match package.json")
+        self.assertNotIsInstance(caught.exception, excuse.Infra)
+
+    def test_the_pattern_is_infra_failures_one(self):
+        self.assertEqual(excuse.SETUP_TOOL_MISSING.pattern, excuse.infra_failure.SETUP_TOOL_MISSING)
+        self.assertIsNotNone(excuse.EXTERNAL_ACTION.match("oven-sh/setup-bun@v2"))
+        self.assertIsNotNone(excuse.EXTERNAL_ACTION.match("github/codeql-action/init@v3"))
+        self.assertIsNone(excuse.EXTERNAL_ACTION.match("./.github/actions/setup-bun"))
+        self.assertIsNone(excuse.EXTERNAL_ACTION.match("bun scripts/x.ts"))
+
+
 class RiskEvidenceQuotaJobRed(unittest.TestCase):
     NAME = "risk evidence"
     STEP = "Grade the pull request"
@@ -15091,7 +15225,7 @@ COMPARATORS = ("signature", "step_errors", "compare_window", "crash_signals", "r
 # a red is excused: each reads failed_views alone (a FailedView parameter, never a raw log), and none places a line
 # itself. A function with a FailedView parameter that is not here fails the scan too.
 VIEW_COMPARATORS = frozenset({
-    "asks_only_rerun", "github_quota_only", "risk_evidence_quota", "warn_only_steps", "without_warn_only",
+    "asks_only_rerun", "github_quota_only", "setup_tool_missing", "risk_evidence_quota", "warn_only_steps", "without_warn_only",
     "signature", "step_errors", "section_lines", "compare_window", "crash_signals", "ratchet_red",
     "ratchet_unmatched", "package_tests", "guard_tests", "fixed_on_base", "guard_group", "guard_group_truncated", "quarantined_only",
     "journey",
@@ -19043,6 +19177,8 @@ SCANNERS = {
     "base_red_excuse.asks_only_rerun": lambda f: (excuse.asks_only_rerun(f.view), excuse.asks_only_rerun(f.base_view)),
     "base_red_excuse.github_quota_only": lambda f: (excuse.github_quota_only(f.view),
                                                    excuse.github_quota_only(f.base_view)),
+    "base_red_excuse.setup_tool_missing": lambda f: (excuse.setup_tool_missing(f.view),
+                                                    excuse.setup_tool_missing(f.base_view)),
     "base_red_excuse.risk_evidence_quota": lambda f: (excuse.risk_evidence_quota(f.view),
                                                      excuse.risk_evidence_quota(f.base_view)),
     "base_red_excuse.tree_handoff_quota_only": lambda f: excuse.tree_handoff_quota_only(f.job, f.log),
@@ -19881,7 +20017,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
             # The Billing lane (cmux#42867): billing web, DB and iOS package tests.
             "billing.yml",
-            "backend.yml", "ci.yml", "cloud-composer-journey.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
+            "backend.yml", "ci.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
             "cloudflare-relay.yml", "device-hub.yml", "cmux-cloud-cli.yml", "cmux-next-crash-class.yml",
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
@@ -19938,8 +20074,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # (scripts/ci/pr_router.json), whose check names carry the `pr router / ` prefix, as the fallback's do.
             "pr-router.yml",
             # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
-            "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml", "cloud-chief-start.yml",
-            "cloud-chief-turn-proof.yml", "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
+            "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml",
+            "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
             "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml",
             "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
             "vm-hassle.yml", "zero-to-going.yml",

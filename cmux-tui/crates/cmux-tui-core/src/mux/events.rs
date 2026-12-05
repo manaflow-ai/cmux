@@ -265,6 +265,10 @@ pub enum MuxEvent {
     /// daemons?, outcome?}`. Delivered like [`MuxEvent::ComputerUseActivity`]:
     /// the person's own local connections only.
     SwapDone(Arc<Value>),
+    /// A known agent CLI without cmux's hooks started in a terminal
+    /// (`agent-resume-offer`; mux/agent_resume_offer.rs): the app offers to
+    /// turn its hooks on. Local Unix connections only.
+    AgentResumeOffer(Arc<Value>),
     /// The chats `chat.list` answers changed (`chat_index.rs`): the index's
     /// new revision. Apps hear it as `chat.changed` (apps/routing.rs); raw
     /// `subscribe` clients do not get it.

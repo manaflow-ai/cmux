@@ -56,7 +56,10 @@ APP_ARTIFACT = re.compile(r"unsigned-app|prepared-app|signed-app|signed-unnotari
 
 
 def workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    # inline_scripts(): decide's github-script is read back from scripts/ci/nightly-steps/decide.cjs.
+    sys.path.insert(0, str(ROOT / "tests"))
+    from nightly_workflow_text import inline_scripts
+    return yaml.safe_load(inline_scripts(WORKFLOW.read_text(encoding="utf-8")))
 
 
 def one_line(value) -> str:
@@ -98,7 +101,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         runs_on = one_line(self.job.get("runs-on"))
         # The signer label alone, a literal (no variable chooses where signing secrets go). No host pin: any Mac carrying
         # it takes the job, so the nightly never waits on one host. Leo, 2026-11-30 21:58Z: "we have so many base m4s
-        # we have so many macs just stop fuking only fucking havbing one bottleneck".
+        # we have so many macs just stop only havbing one bottleneck".
         self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}")
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 

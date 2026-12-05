@@ -82,6 +82,15 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
     ("Workspace Swift package groups",
      ["python3", "-I", "scripts/check-workspace-package-groups.py", "--check"],
      ("Packages/", "cmux.xcworkspace/contents.xcworkspacedata", "scripts/check-workspace-package-groups.py")),
+    # 2026-12-03: #73635 added agents.desktopSessions.enabled to the settings schema without a published-keys.txt row;
+    # no check on the pull request read the registry (ci/steps.toml's persisted-formats is land-tier), so the base's
+    # cmux_next_persisted_settings_keys_published_or_retired went red (fixed by #73951). Same checker as that step;
+    # seconds, no cargo. A finding the base already has is base debt, a new one fails the pull request.
+    ("Persisted formats ship their migration (settings keys published or retired)",
+     ["python3", "-I", "scripts/ci/persisted_formats.py", "--root", "{root}"],
+     ("schemas/settings/", "persisted-formats/", "cmux-tui/persisted-formats/", "cmux-tui/crates/",
+      "Packages/", "cmux-next-ios/", "webviews/src/", "scripts/ci/persisted_formats.py",
+      "scripts/ci/fast_gate_static_checks.py")),
 ]
 
 TIMEOUT_S = 600

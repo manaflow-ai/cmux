@@ -77,11 +77,18 @@ public struct TerminalTabPage: View {
     let insets: EdgeInsets
     /// The page is settled full screen (no zoom, swipe or open menu).
     let isInteractive: Bool
+    /// Something of the workspace covers the page while it stays settled (its chat face, a
+    /// sheet that takes the screen): it takes input as before, but its size goes back to the Mac.
+    let isCovered: Bool
+    /// A live page beside the active one (a warm neighbour of the horizontal tabs).
+    let isNeighbour: Bool
 
-    public init(host: TerminalTabHost, insets: EdgeInsets, isInteractive: Bool) {
+    public init(host: TerminalTabHost, insets: EdgeInsets, isInteractive: Bool, isCovered: Bool = false, isNeighbour: Bool = false) {
         self.host = host
         self.insets = insets
         self.isInteractive = isInteractive
+        self.isCovered = isCovered
+        self.isNeighbour = isNeighbour
     }
 
     public var body: some View {
@@ -91,39 +98,26 @@ public struct TerminalTabPage: View {
             // composer and key bar are not controls then (R4-3).
             .accessibilityHidden(!isInteractive)
             // Only a page on screen, settled and taking input sizes the Mac's
-            // terminal; the grid, a swipe away, another tab or leaving the
-            // workspace release it (PROTOCOL.md, "Terminal size claims").
-            .onAppear { host.model.setPageShown(isInteractive) }
+            // terminal; the grid, a swipe away, another tab, its chat face, a
+            // sheet over it or leaving the workspace release it (PROTOCOL.md,
+            // "Terminal size claims"). A neighbour says so before it says it
+            // is not shown, so one never shown releases at once.
+            .onAppear {
+                host.model.setPageNeighbour(isNeighbour)
+                host.model.setCoveredByWorkspace(isCovered)
+                host.model.setPageShown(isInteractive)
+            }
+            .onChange(of: isNeighbour) { _, neighbour in host.model.setPageNeighbour(neighbour) }
+            .onChange(of: isCovered) { _, covered in host.model.setCoveredByWorkspace(covered) }
             .onChange(of: isInteractive) { _, interactive in host.model.setPageShown(interactive) }
             .onDisappear { host.model.setPageShown(false) }
             .ignoresSafeArea()
             .background(Color.black)
-            // Not attached: the page as last seen on this phone, as it was (a
-            // warm surface keeps its own rows, live and scrollable, under
-            // nothing). A skeleton only for a terminal never opened here. No
-            // status over the content: the connection's line is by the
-            // composer after 10 s (`TerminalModel.connectionLine`).
-            .overlay {
-                Group {
-                    if model.connectionState.keepsWarmFrame {
-                        TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame, showsPlaceholder: false)
-                            .ignoresSafeArea()
-                            .padding(.bottom, insets.bottom)
-                    } else if !model.connectionState.isAttached || model.coldFrame != nil {
-                        // One view from connecting to live (R2-5): a tab back from
-                        // the warm set or a cold restore shows its last frame at
-                        // once; once attached the frame stays until the live rows
-                        // are drawn, then goes in one frame: a cut, never a fade
-                        // over live rows at other positions (R3-4).
-                        TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame)
-                            .ignoresSafeArea()
-                            .padding(.bottom, insets.bottom)
-                            .transition(.identity)
-                    }
-                }
-                .allowsHitTesting(isInteractive)
-                .accessibilityHidden(!isInteractive)
-            }
+            // Not attached, the page as last seen on this phone (or a skeleton for a terminal
+            // never opened here) is drawn by the controller under the key row and the composer
+            // (`TerminalPageCover`): an overlay here covered them until the attach. No status
+            // over the content: the connection's line is the workspace's top toast after the
+            // link's grace, 3.5 s (`TerminalModel.connectionLine`, `LinkNoticeGrace.delay`).
             // Presented by the controller (UIKit), not with `.sheet` here: a
             // SwiftUI sheet presented from inside the TabsKit page left the
             // controller's keyboard layout guide at 172 pt with no keyboard
@@ -139,10 +133,16 @@ public struct TerminalTabPage: View {
 public struct TerminalTabCard: View {
     let model: TerminalModel
     let insets: EdgeInsets
+    /// A frozen preview (the quick slide's dock): the page's own last frame wins over the Mac's
+    /// screen as text, and text with no frame is drawn at the page's font size, so the preview is
+    /// the page at its real scale (Aziz, 2026-12-03: a 120-column Mac screen fitted to the phone's
+    /// width drew the terminal tiny in the card's corner).
+    let prefersFrame: Bool
 
-    public init(model: TerminalModel, insets: EdgeInsets) {
+    public init(model: TerminalModel, insets: EdgeInsets, prefersFrame: Bool = false) {
         self.model = model
         self.insets = insets
+        self.prefersFrame = prefersFrame
     }
 
     public var body: some View {
@@ -154,18 +154,20 @@ public struct TerminalTabCard: View {
     private var cardContent: some View {
         GeometryReader { geo in
             ZStack(alignment: .top) {
-                Color(uiColor: (model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))?.backgroundColor
-                    ?? CmuxMobileGhosttyApp.background)
+                // The page's ground (`pageBackground`, which the top bar's band paints too).
+                Color(uiColor: model.pageBackground)
                 let started = model.controller?.started == true
-                let content = TerminalCardContent.choose(sessionStarted: started,
-                                                         connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
-                                                         hasSnapshot: model.snapshot != nil, screenText: model.cardScreenText,
-                                                         screenTextIsNewer: model.cardScreenTextIsNewer)
+                let chosen = TerminalCardContent.choose(sessionStarted: started,
+                                                        connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
+                                                        hasSnapshot: model.snapshot != nil, screenText: model.cardScreenText,
+                                                        screenTextIsNewer: model.cardScreenTextIsNewer)
+                let content = prefersFrame ? chosen.preferringFrame(hasSnapshot: model.snapshot != nil, started: started) : chosen
                 switch content {
                 case .connecting:
                     TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)
                 case .screenText:
-                    TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width)
+                    TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
+                                           pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil)
                 case .snapshot, .savedFrame:
                     if let image = model.snapshot {
                     let scale = geo.size.width / max(1, image.size.width)
@@ -176,17 +178,21 @@ public struct TerminalTabCard: View {
                         visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden, composerPresented: model.composerPresented))
                     let crop = TerminalCardCrop(width: geo.size.width, imageHeight: image.size.height * scale,
                                                 bottomTrim: max(0, insets.bottom + composer - 6) * scale)
-                    // The newest rows and the prompt at the card's bottom edge (V5-6).
+                    // The newest rows and the prompt at the card's bottom edge (V5-6). A frozen
+                    // preview is the page as the page shows it: the frame's top on the card's top. Cut
+                    // to the grid card's bottom, a fresh shell's prompt (on the page's first rows) went
+                    // off the card's top and the dock showed an empty card (Aziz, 2026-12-03).
                     Image(uiImage: image)
                         .resizable()
                         .interpolation(.medium)
                         .frame(width: geo.size.width, height: crop.imageHeight)
-                        .offset(y: crop.imageTop)
+                        .offset(y: TerminalCardCrop.top(crop, asPage: prefersFrame))
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
                         // A frame from an earlier launch stands in, dimmed like a page
                         // that is not live, until the Mac's screen arrives (T-TABS-01).
-                        .opacity(content.isCurrent ? 1 : 0.55)
+                        // A frozen preview is the page as it was left, drawn as the page is.
+                        .opacity(content.isCurrent || prefersFrame ? 1 : 0.55)
                     }
                 case .placeholder:
                     VStack(alignment: .leading, spacing: 4) {
@@ -215,16 +221,27 @@ struct TerminalCardScreenText: View {
     let text: String
     let topInset: CGFloat
     let width: CGFloat
+    /// Draw the rows at the page's own terminal font size and clip what runs past the right
+    /// edge, as the page shows them, instead of shrinking the font until the Mac's widest row fits.
+    var pageFont = false
+    /// The page's height above its composer (a frozen preview laid out as the page): the rows that
+    /// fit there show, not the grid card's share of it.
+    var pageHeight: CGFloat? = nil
+
+    /// The font size the rows are drawn at: the page's (`pageFont`), else one that fits
+    /// `columns` across `width` (a Menlo cell is about 0.6 em wide), between 5 and 13.
+    static func fontSize(width: CGFloat, columns: Int, pageFont: Bool) -> CGFloat {
+        if pageFont { return CGFloat(CmuxMobilePreferences.terminalFontSize()) }
+        return min(13, max(5, (width - 12) / (CGFloat(max(40, columns)) * 0.6)))
+    }
 
     var body: some View {
         let all = TerminalCardScreenLines.shown(text, capacity: .max)
-        let columns = max(40, all.map(\.count).max() ?? 40)
-        // A Menlo cell is about 0.6 em wide.
-        let size = min(13, max(5, (width - 12) / (CGFloat(columns) * 0.6)))
+        let size = Self.fontSize(width: width, columns: all.map(\.count).max() ?? 40, pageFont: pageFont)
         // Only the card's visible part counts: the last rows that fit, the prompt at the bottom (qa11).
         let lineHeight = UIFont.monospacedSystemFont(ofSize: size, weight: .regular).lineHeight
         let shown = TerminalCardScreenLines.shown(text, capacity: TerminalCardScreenLines.capacity(
-            visibleHeight: width * TerminalCardCrop.cardAspect, topInset: topInset, lineHeight: lineHeight))
+            visibleHeight: pageHeight ?? width * TerminalCardCrop.cardAspect, topInset: topInset, lineHeight: lineHeight))
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
                 Text(String(line).isEmpty ? " " : String(line))
@@ -265,13 +282,44 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         // so its composer, Return and Scroll to bottom stayed exposed and took
         // taps and VoiceOver focus inside the card (V3-4, T-TABS-14).
         TerminalTabHost.expose(controller.view, isInteractive)
-        // A zoom to the grid, a swipe or the page menu takes the page: the
-        // keyboard goes, as in Safari.
-        if !isInteractive, host.model.keyboardVisible {
+        // A zoom to the grid, a swipe or the page menu takes the page: its
+        // keyboard goes, as in Safari. Only on the update the page stops taking
+        // input, and only a keyboard its own composer or terminal holds: every
+        // live page hears every keyboard, so the page sliding out took down the
+        // keyboard of the tab New Tab slid in, and that tab's own page, not yet
+        // taking input mid-slide, took down the keyboard its composer raised as
+        // it reached the window (I24: the keyboard rose and fell during the slide).
+        let wasInteractive = context.coordinator.wasInteractive
+        context.coordinator.wasInteractive = isInteractive
+        if TerminalTabPage.stopsTakingInput(wasInteractive: wasInteractive, isInteractive: isInteractive),
+           host.model.keyboardVisible, controller.view.holdsFirstResponder {
             controller.hideKeyboard()
         }
     }
 
-    static func dismantleUIViewController(_ controller: TerminalViewController, coordinator: ()) {}
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// Whether the page took input on its last update (nil before its first).
+    final class Coordinator {
+        var wasInteractive: Bool?
+    }
+
+    static func dismantleUIViewController(_ controller: TerminalViewController, coordinator: Coordinator) {}
+}
+
+extension TerminalTabPage {
+    /// The page stops taking input on this update (a zoom, a swipe or the page menu takes it). A
+    /// page built not taking input (a tab sliding in, a live host a takeover put in a page's place)
+    /// never stopped: the keyboard it raises stays.
+    static func stopsTakingInput(wasInteractive: Bool?, isInteractive: Bool) -> Bool {
+        wasInteractive == true && !isInteractive
+    }
+}
+
+private extension UIView {
+    /// This view or one inside it holds the keyboard.
+    var holdsFirstResponder: Bool {
+        isFirstResponder || subviews.contains { $0.holdsFirstResponder }
+    }
 }
 #endif

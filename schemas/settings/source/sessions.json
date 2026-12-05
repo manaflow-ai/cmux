@@ -143,6 +143,65 @@
           ]
         },
         {
+          "key": "sessions.askAgentResume",
+          "name": "askAgentResume",
+          "note": "On: when a known agent CLI without cmux's hooks starts in a terminal (agy, gemini, opencode, ...; never claude or codex, whose cmux shims add the hooks to each session), the app shows one toast for that CLI offering to turn on its hooks, so the agent resumes after a crash or restart. Off: \"Don't ask for any agent\", no toast. The daemon reads it at each command start (cmux-tui-util user_settings::agent_resume_ask). Per-agent refusals are sessions.agentResumeNeverAsk.",
+          "title": {
+            "key": "settings.sessions.askAgentResume",
+            "text": "Offer Resume for Other Agents"
+          },
+          "help": {
+            "key": "settings.sessions.askAgentResume.help",
+            "text": "When an agent without resume support starts in a terminal, cmux asks once to turn it on."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "resume",
+            "restart",
+            "crash",
+            "hooks",
+            "agents",
+            "agy",
+            "gemini",
+            "ask",
+            "toast"
+          ]
+        },
+        {
+          "key": "sessions.agentResumeNeverAsk",
+          "note": "Agent ids (cmux-tui-hooks provider ids: antigravity, gemini, opencode, ...) the person answered \"Never for <name>\" in the resume toast, or switched off in Settings > Agents > Agent integrations. The daemon asks for none of them (cmux-tui-util user_settings::agent_resume_ask).",
+          "title": {
+            "key": "settings.sessions.agentResumeNeverAsk",
+            "text": "Never Offer Resume For"
+          },
+          "help": {
+            "key": "settings.sessions.agentResumeNeverAsk.help",
+            "text": "Agents cmux never asks about turning on resume, such as [\"antigravity\"]."
+          },
+          "kind": "json",
+          "shape": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "default": [],
+          "keywords": [
+            "resume",
+            "hooks",
+            "agents",
+            "never",
+            "ask",
+            "toast"
+          ],
+          "palette_hidden": "Settings > Agents > Agent integrations edits it per agent: the palette has no list value page"
+        },
+        {
           "key": "sessions.allowFullAccess",
           "name": "allowFullAccess",
           "note": "Off: AgentPaneTransport refuses session/set_mode and the mode config option into a mode that skips approvals (AgentPaneModeConfirmation.isFullAccess, the picker's warning-color rule). On by default: today's behavior, and Lawrence 2026-10-07 (no sheet for full access).",
