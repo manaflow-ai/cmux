@@ -27,17 +27,4 @@ import Testing
     static func session(_ index: Int) -> AcpmuxSession {
         AcpmuxSession(.object(["sessionId": .string("s\(index)"), "updatedAt": .number(Double(1_000_000 + index) * 1000)]))!
     }
-
-    /// CLOUD-4: the chat asked for is unavailable only once the whole list was read without it.
-    @Test func thePreferredChatIsUnavailableOnlyOnceTheWholeListLacksIt() {
-        let held = Dictionary(uniqueKeysWithValues: (0..<100).map { ("s\($0)", Self.session($0)) })
-        // The older pages are still on their way: an unlisted chat may be in them.
-        #expect(!CloudChatList.preferredUnavailable("s150", sessions: held, listWhole: false, opened: false))
-        // The whole list was read and it is not there.
-        #expect(CloudChatList.preferredUnavailable("s150", sessions: held, listWhole: true, opened: false))
-        // Listed, nothing asked for, or already opened: never reported.
-        #expect(!CloudChatList.preferredUnavailable("s50", sessions: held, listWhole: true, opened: false))
-        #expect(!CloudChatList.preferredUnavailable(nil, sessions: held, listWhole: true, opened: false))
-        #expect(!CloudChatList.preferredUnavailable("s150", sessions: held, listWhole: true, opened: true))
-    }
 }

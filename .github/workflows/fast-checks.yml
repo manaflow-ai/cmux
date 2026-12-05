@@ -550,7 +550,7 @@ jobs:
               # runner/action processes.
               try:
                   os.killpg(command_pgid, signal.SIGTERM)
-              except ProcessLookupError:
+              except (ProcessLookupError, PermissionError):  # macOS: EPERM when only zombies are left
                   pass
           after = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
           result = dict(source_sha=actual, source_tree=tree, head_after=after,
@@ -708,21 +708,21 @@ jobs:
               code = 124
               try:
                   os.killpg(command_pgid, signal.SIGTERM)
-              except ProcessLookupError:
+              except (ProcessLookupError, PermissionError):  # macOS: EPERM when only zombies are left
                   pass
               try:
                   command.wait(timeout=30)
               except subprocess.TimeoutExpired:
                   try:
                       os.killpg(command_pgid, signal.SIGKILL)
-                  except ProcessLookupError:
+                  except (ProcessLookupError, PermissionError):  # macOS: EPERM when only zombies are left
                       pass
                   command.wait()
           finally:
               # The command owns this process group: reap what it left, nothing else.
               try:
                   os.killpg(command_pgid, signal.SIGTERM)
-              except ProcessLookupError:
+              except (ProcessLookupError, PermissionError):  # macOS: EPERM when only zombies are left
                   pass
           after = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
           result = dict(source_sha=actual, source_tree=tree, head_after=after,

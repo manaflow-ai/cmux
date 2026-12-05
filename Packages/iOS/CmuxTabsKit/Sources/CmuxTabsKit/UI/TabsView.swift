@@ -75,6 +75,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The strip rests on the New Tab chip: the active tab stays on screen as it was, under the
     /// chip's menu (Aziz, 2026-12-02: "I prefer it to preserve the current tab").
     @State private var parkedOnNewTab = false
+    /// The tab on screen when the strip parked on the New Tab chip. The strip shows the chip only
+    /// while that tab is still active: the tab a pick makes takes the strip in the same update as
+    /// its chip is inserted, so the row never jumps to the chip's new place and back (I24).
+    @State private var parkedOver: TabsKitTab.ID?
     /// The New Tab chip's menu is open.
     @State private var newTabMenuOpen = false
     /// A kind was picked in the menu while this tab was on screen: the tab it makes slides in
@@ -82,6 +86,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var newTabPickedFrom: TabsKitTab.ID?
     /// `TabsKitDevSwitch`: live pages beside the one on screen, and the New Tab chip's menu.
     @AppStorage(TabsKitDevSwitch.liveNeighborsKey) private var liveNeighborsSwitch = TabsKitDevSwitch.on
+    /// How many of the pages beside the active one are mounted while the strip rests
+    /// (`StripNeighbourWake`): none in the open's first frames, both once it has settled.
+    @State private var neighbourSides = 0
     @AppStorage(TabsKitDevSwitch.newTabMenuKey) private var newTabMenuSwitch = TabsKitDevSwitch.on
     /// Close All Tabs is waiting for the person's answer.
     @State private var confirmingCloseAll: CloseAllConfirmation?
@@ -149,6 +156,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// and the menu opened late while an agent worked. A menu shows what was true when
     /// it opened, as UIKit's do.
     @State private var menuGroups: [[TabsKitMenuItem]] = []
+    /// The capsule a page's own row opened the page menu from (`TabsKitContentContext.openPageMenu`):
+    /// the menu grows up from it. Nil: the bar's capsule.
+    @State private var menuAnchor: CGRect?
     @Environment(\.tabsKitTheme) private var theme
 
     private var fullRect: CGRect { CGRect(origin: .zero, size: size) }
@@ -280,10 +290,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Kept mounted (transparent) so the droplet starts growing on
             // the first frame after the tap instead of after its first layout.
             if !overviewVisible, activeTab != nil {
+                let anchor = menuAnchor ?? layout.capsule
+                let menuCapsule = menuAnchor.map { PageMenu.capsule(from: $0, screenWidth: size.width, menuWidth: theme.metrics.menuWidth) }
+                    ?? layout.capsule
                 PageMenu(groups: menuGroups,
-                         origin: CGRect(x: layout.capsule.minX, y: layout.capsule.minY, width: theme.metrics.control, height: theme.metrics.control),
-                         capsule: layout.capsule, topLimit: safeTop + 8,
-                         bottomLimit: theme.metrics.barEdge == .top ? size.height - max(keyboard, safeBottom) - 8 : nil,
+                         origin: CGRect(x: anchor.minX, y: anchor.minY, width: theme.metrics.control, height: theme.metrics.control),
+                         capsule: menuCapsule, topLimit: safeTop + 8,
+                         // A top bar's menu drops down from it; one a page's bottom row opened grows up.
+                         bottomLimit: theme.metrics.barEdge == .top && menuAnchor == nil ? size.height - max(keyboard, safeBottom) - 8 : nil,
                          expanded: menuExpanded, contentVisible: menuContent,
                          onDismiss: closeMenu, onSelect: { item in
                              closeMenu()
@@ -420,6 +434,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
             if phase != .overview { activeChangedOnGrid = false }
         }
         .onAppear { cardSwipes.isListed = { id in source.tabs.contains { $0.id == id } } }
+        // The pages beside the active one mount once the opened page has settled, one per frame
+        // (`StripNeighbourWake`), and again each time the page comes back from the grid.
+        .task(id: livePagesOn) {
+            guard livePagesOn else { neighbourSides = 0; return }
+            await StripNeighbourWake.run { neighbourSides = $0 }
+        }
         .onChange(of: zoomState.headingToOverview) { _, heading in
             if let binding = isShowingOverview, binding.wrappedValue != heading { binding.wrappedValue = heading }
         }
@@ -497,7 +517,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 if !strip { chrome.pageDragged(dy, theme) }
             })
         context.showsTabStrip = strip
+        context.isPageMenuOpen = chrome.menuOpen
         context.onBeginAddressEditing = { self.beginEditing() }
+        context.onOpenPageMenu = { anchor in self.openPageMenu(from: anchor) }
         return context
     }
 
@@ -730,7 +752,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     // MARK: Page menu
 
-    private func openMenu() {
+    private func openMenu() { openPageMenu(from: nil) }
+
+    /// `anchor`: the capsule a page's own row opened it from (nil: the bar's capsule).
+    private func openPageMenu(from anchor: CGRect?) {
+        menuAnchor = anchor
         menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
         chrome.menuOpen = true
         menuExpanded = false
@@ -1001,12 +1027,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     // MARK: Paged strip
 
-    /// The top bar shows the paged strip of the active tab's pane (`TabsKitToolbarStyle.pagedTabs`).
+    /// The top bar shows the paged strip of the workspace's tabs (`TabsKitToolbarStyle.pagedTabs`).
     private var showsStrip: Bool {
         theme.metrics.toolbarStyle == .pagedTabs && theme.metrics.barEdge == .top && activeTab != nil
     }
 
-    /// The strip's pages: the active tab's pane's tabs, then New Tab when the source can make one.
+    /// The strip's pages: every pane's tabs (`TabsDataSource.stripTabs`), then New Tab when the
+    /// source can make one. A chip of another pane is a page like any other: a swipe crosses from
+    /// one pane into the next, and landing on it opens that tab.
     private var stripEntries: [StripEntry] {
         guard let id = activeID else { return [] }
         var entries = source.stripTabs(for: id).map(StripEntry.tab)
@@ -1120,6 +1148,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 stripTapTarget = nil
                 chrome.swipeOffset = 0
                 chrome.swiping = false
+                parkedOver = activeID
                 parkedOnNewTab = true
                 newTabMenuOpen = true
             }
@@ -1133,7 +1162,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     /// The entry the strip rests on: the New Tab chip while it is picked, else the active tab.
-    private var stripShownID: String? { parkedOnNewTab ? PagedTabStrip.newTabID : activeID }
+    private var stripShownID: String? { parkedOnNewTab && parkedOver == activeID ? PagedTabStrip.newTabID : activeID }
 
     /// A swipe past the last tab rolls onto the New Tab chip, which opens its menu
     /// (`TabsKitDevSwitch.newTabMenuKey`).
@@ -1163,7 +1192,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let entries = stripEntries
         let index = stripActiveIndex
         let position = chrome.swiping ? CGFloat(index) - chrome.swipeOffset / max(1, size.width) : nil
-        let pages = StripLivePages.indices(count: entries.count, active: index, position: position, target: stripTapTarget)
+        let pages = StripLivePages.indices(count: entries.count, active: index, position: position, target: stripTapTarget,
+                                           sides: neighbourSides)
         let live = pages.compactMap { i -> TabsKitTab? in
             if case .tab(let tab) = entries[i] { tab } else { nil }
         }
@@ -1224,6 +1254,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// tab became active, the grid is opening, or the menu was dismissed).
     private func leaveNewTabPage() {
         parkedOnNewTab = false
+        parkedOver = nil
         newTabMenuOpen = false
         StripProbe.shared?.keptID = nil
     }
@@ -1276,6 +1307,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 // is built for the landing (the menu's rows are the source's options).
                 StripProbe.shared?.keptID = activeTab?.viewID ?? activeID
                 endStripSwipe()
+                parkedOver = activeID
                 parkedOnNewTab = true
                 newTabMenuOpen = true
             case .newTab:

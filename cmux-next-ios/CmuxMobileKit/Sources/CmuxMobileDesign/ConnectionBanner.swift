@@ -21,7 +21,8 @@ public struct ConnectionBannerState: Sendable, Hashable {
     public static let offline = Self(symbol: "wifi.slash", showsSpinner: false, text: "Offline", offersRetry: true)
     public static func macOffline(_ mac: String, identity: String? = nil) -> Self { Self(symbol: "moon.zzz", showsSpinner: false, text: "Offline", offersRetry: true, identity: identity ?? mac) }
     public static let connected = Self(symbol: "checkmark", showsSpinner: false, text: "Connected")
-    public static func connecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac) }
+    /// The first dial since launch: it never connected, so not "Reconnecting".
+    public static func connecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Connecting…", identity: identity ?? mac) }
     /// The account's session was revoked: nothing reconnects until the person
     /// signs in again, which the banner's one button starts.
     public static let signedOut = Self(symbol: "person.crop.circle.badge.exclamationmark", showsSpinner: false,
@@ -139,7 +140,7 @@ public struct ConnectionBanner: View {
 
     @ViewBuilder private var leading: some View {
         if state.showsSpinner {
-            CmuxSpinner().controlSize(.small)
+            CmuxSpinner(role: .connecting).controlSize(.small)
         } else if let symbol = state.symbol {
             Image(systemName: symbol)
         }
