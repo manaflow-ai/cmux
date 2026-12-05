@@ -155,7 +155,7 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
             browsers.open(url, withApplicationAt: app)
             return AgentPaneReply.success()
         case .inspect, .openPath, .loadImage, .loadMedia, .videoInfo, .videoProbes, .videoTranscript, .videoFrames, .quickLookVideo, .revealImage, .openImageInPane, .copyImage, .saveImage,
-             .quickLookImage, .dragImage, .dragFile, .previewPath, .copyComposer, .stageComposer, .copyStagedComposer:
+             .quickLookImage, .dragImage, .dragFile, .previewPath, .copyComposer, .stageComposer, .copyStagedComposer, .resolveGithubId:
             return AgentPaneModel.replyFailure(.openFailed)
         }
     }
@@ -277,6 +277,11 @@ extension AgentPaneModel {
         case .revealImage, .openImageInPane, .copyImage, .saveImage, .quickLookImage, .dragImage, .dragFile, .copyComposer, .stageComposer, .copyStagedComposer:
             return await AgentPaneImageCopies.respond(to: request, in: self)
         case .previewPath(let path): return await previewReplyPath(path)
+        case .resolveGithubId(let kind, let id, let repos):
+            // acpmux reads and caches (`ids.resolve`); its body is the page's answer. No answer
+            // (no daemon, no login) is an empty one: the page keeps the link it drew.
+            let answer = await AgentPaneGitHubREST.call(["op": "ids.resolve", "kind": kind, "id": id, "repos": repos])
+            return AgentPaneReply.success(answer.ok ? answer.object ?? [:] : [:])
         }
     }
 

@@ -41,6 +41,8 @@ pub enum Scope {
     Review,
     /// The repository's issues and their comments (read).
     Issues,
+    /// Its commits (read): whether a short hash names one, and its headline.
+    Commits,
 }
 
 impl Scope {
@@ -56,6 +58,7 @@ impl Scope {
             Self::Rerun => json!({"metadata": "read", "actions": "write"}),
             Self::Review => json!({"metadata": "read", "pull_requests": "write"}),
             Self::Issues => json!({"metadata": "read", "issues": "read"}),
+            Self::Commits => json!({"metadata": "read", "contents": "read"}),
         }
     }
 
@@ -67,6 +70,7 @@ impl Scope {
             Self::Rerun => "rerun",
             Self::Review => "review",
             Self::Issues => "issues",
+            Self::Commits => "commits",
         }
     }
 

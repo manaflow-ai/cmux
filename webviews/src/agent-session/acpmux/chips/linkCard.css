@@ -156,3 +156,11 @@ button.acpmux-pr-card__branches[data-copied] .acpmux-pr-card__branchCopy{color:v
 /* An issue as GitHub draws one: open green, closed (completed) purple, not planned grey. */
 .acpmux-pr-card__glyph[data-kind=issue][data-state=closed]{color:var(--agent-status-merged)}
 .acpmux-pr-card__glyph[data-kind=issue][data-state=not_planned]{color:var(--agent-muted)}
+
+/* A bare id found in more than one repository (ResolvedIdChip.tsx): one row per repository. */
+.cv-link-preview__candidates{display:flex;flex-direction:column;gap:2px;margin:6px 0 0;padding:0;list-style:none}
+.cv-link-preview__candidate{display:flex;align-items:baseline;gap:8px;width:100%;min-width:0;padding:4px 6px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.cv-link-preview__candidate:hover,.cv-link-preview__candidate:focus-visible{background:var(--agent-control-hover)}
+.cv-link-preview__candidate.is-current .cv-link-preview__candidate-repo{font-weight:600}
+.cv-link-preview__candidate-repo{flex:none;font-size:var(--text-detail);line-height:var(--text-detail--line-height)}
+.cv-link-preview__candidate-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--agent-muted);font-size:var(--text-detail);line-height:var(--text-detail--line-height)}

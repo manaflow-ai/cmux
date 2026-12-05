@@ -40,6 +40,11 @@ public import Foundation
 ///   (``githubItemURL(_:)``). Passive.
 ///   `cached: true` (Session Info's Changes, which asks for many links) answers from the cache
 ///   only and never starts a read: its links are read in batches when it registers them.
+/// - `github.resolve {kind, id, repos}`: which of a few repositories have a bare id a reply
+///   names (`run` an Actions run, `commit` a short hash, `number` a pull request or issue), read
+///   by acpmux's `ids.resolve` with the person's own GitHub login and cached there; the reply is
+///   `{candidates: [{repo, url, title, state}], unknown: [repo]}`. At most
+///   ``maximumResolveRepos`` repositories. Passive.
 /// - `link.preview {path}`: the first lines of a text file a path chip names, for its hover card
 ///   (``AgentPaneReplyTextPreview``): inside the roots, or outside them only under
 ///   `agentPane.links.outsideRoots = open`; never a deny-listed path. A chat on another machine
@@ -69,6 +74,7 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
     case dragImage(src: String, name: String)
     case dragFile(String)
     case inspectPullRequest(URL, cached: Bool = false)
+    case resolveGithubId(kind: String, id: String, repos: [String])
     case previewPath(String)
     case copyComposer(text: String, items: [AgentPaneComposerCopyItem])
     case stageComposer(AgentPaneUploadStageRequest)
@@ -78,6 +84,7 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
     public static let methods: Set<String> = [
         "link.inspect", "link.openPath", "image.load", "media.load", "browser.list", "browser.openIn", "image.reveal",
         "image.openInPane", "image.copy", "image.save", "image.quickLook", "image.drag", "file.drag", "pr.inspect",
+        "github.resolve",
         "video.info", "video.probes", "video.transcript", "video.frames", "video.quickLook", "link.preview", "composer.copy",
         "composer.copy.begin", "composer.copy.chunk", "composer.copy.finish", "composer.copy.cancel", "composer.copy.staged",
     ]
@@ -104,6 +111,7 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
         "image.drag": ["src", "name"],
         "file.drag": ["path"],
         "pr.inspect": ["url", "cached"],
+        "github.resolve": ["kind", "id", "repos"],
         "link.preview": ["path"],
         "composer.copy": ["text", "items"],
         "composer.copy.begin": ["name", "size", "batchToken", "batch"],
@@ -116,6 +124,8 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
     /// Most paths or URLs in one `link.inspect`. The page gathers its chips' links across every
     /// reply on the page and asks for them in one call, so this is a bound per request.
     static let maximumInspect = 64
+    /// Most repositories one `github.resolve` looks in (acpmux's `MAX_REPOS`).
+    static let maximumResolveRepos = 6
     /// Longest URL any method takes (the same cap as a link a browser opens from a click).
     static let maximumURL = 2048
     /// Longest `data:` image the viewer actions take (base64 of ``AgentPaneImageCopies/maximumBytes``).
@@ -142,7 +152,7 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
     /// Whether the request only reads (it does not count as the page being touched).
     var isPassive: Bool {
         switch self {
-        case .inspect, .listBrowsers, .loadImage, .loadMedia, .videoInfo, .videoProbes, .videoTranscript, .videoFrames, .inspectPullRequest, .previewPath: true
+        case .inspect, .listBrowsers, .loadImage, .loadMedia, .videoInfo, .videoProbes, .videoTranscript, .videoFrames, .inspectPullRequest, .resolveGithubId, .previewPath: true
         case .openPath, .openIn, .revealImage, .openImageInPane, .copyImage, .saveImage, .quickLookImage, .quickLookVideo, .dragImage,
              .dragFile, .copyComposer, .stageComposer, .copyStagedComposer: false
         }
@@ -240,6 +250,13 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
             let cached = params["cached"].map { $0 as? Bool } ?? false
             guard let cached else { return nil }
             self = .inspectPullRequest(url, cached: cached)
+        case "github.resolve":
+            guard let kind = text("kind", 8), ["run", "commit", "number"].contains(kind),
+                  let id = text("id", 40), id.allSatisfy({ $0.isASCII && $0.isHexDigit }),
+                  let repos = params["repos"] as? [String], (1...Self.maximumResolveRepos).contains(repos.count),
+                  repos.allSatisfy({ $0.utf8.count <= 200 && $0.split(separator: "/", omittingEmptySubsequences: false).count == 2 })
+            else { return nil }
+            self = .resolveGithubId(kind: kind, id: id, repos: repos)
         case "link.preview":
             guard let path = text("path", AgentPaneReplyPaths.maximumLength) else { return nil }
             self = .previewPath(path)
