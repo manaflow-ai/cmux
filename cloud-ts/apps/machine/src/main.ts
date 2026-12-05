@@ -484,6 +484,8 @@ async function handle(m: ToMachine) {
       hosts[m.agent]?.probe?.();
       return sendWarm();
     case "term.open": {
+      // Asked twice (the control plane asks again when the link dropped before the first bytes): one shell.
+      if (terms.has(m.termId)) return;
       const shell = process.env.SHELL ?? "/bin/sh";
       const proc = Bun.spawn(m.cmd ?? [shell, "-l"], {
         cwd: termCwd(home, [m.sessionId ? sessions.get(m.sessionId)?.cwd : undefined, m.sessionId ? index[m.sessionId]?.cwd : undefined, m.cwd]),

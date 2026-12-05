@@ -41,7 +41,7 @@ async function chat(body: Record<string, unknown> = {}) {
 }
 
 /** Opens a terminal as the bridge's `term` does and returns the folder its shell is in. */
-async function shellFolder(machineId: string, threadId?: string): Promise<string> {
+async function shellFolder(machineId: string, threadId?: string, opened?: () => Promise<void>): Promise<string> {
   const termId = `t_${crypto.randomUUID().slice(0, 12)}`;
   let out = "";
   const errors: string[] = [];
@@ -51,6 +51,7 @@ async function shellFolder(machineId: string, threadId?: string): Promise<string
   });
   try {
     live.send({ op: "term.open", machineId, termId, cols: 200, rows: 24, ...(threadId ? { threadId } : {}) });
+    await opened?.();
     // The typed line is echoed with `$(pwd)` in it; the shell's own answer has the path.
     live.send({ op: "term.input", termId, data: Buffer.from('echo "CWD=$(pwd)="\n').toString("base64") });
     const m = await until(() => {
@@ -101,6 +102,37 @@ test("a machine asleep wakes for its chat's terminal, which opens in the chat's 
   expect(app.control.getMachine(t.machineId!)!.state).toBe("paused");
   expect(await shellFolder(t.machineId!, t.id)).toBe(realpathSync(folder));
   expect(app.control.getMachine(t.machineId!)!.state).toBe("ready");
+}, 120_000);
+
+test("a terminal asked for on a link that dropped before the machine answered is asked for again on the next link, once", async () => {
+  const folder = join(dataDir, "picked", "flap");
+  mkdirSync(folder, { recursive: true });
+  const t = await chat({ cwd: folder });
+  // A machine just woken may dial twice: the first link takes the open and goes. Here the first open is lost.
+  const link = await app.control.waitLink(t.machineId!);
+  const send = link.send.bind(link);
+  const opens: string[] = [];
+  link.send = (m) => {
+    if (m.op === "term.open" && opens.push(m.termId) === 1) return;
+    send(m);
+  };
+  try {
+    const hello = () => app.control.onMachineMessage(t.machineId!, link, { op: "hello", machineId: t.machineId!, version: 0, warm: {} } as never);
+    // The machine says hello on its next link: the open goes again, and the shell is in the chat's folder.
+    const found = await shellFolder(t.machineId!, t.id, async () => {
+      await until(() => opens.length === 1);
+      hello();
+      await until(() => opens.length === 2);
+    });
+    expect(found).toBe(realpathSync(folder));
+    expect(opens.length).toBe(2);
+    // Answered: a later hello asks for nothing.
+    hello();
+    await Bun.sleep(50);
+    expect(opens.length).toBe(2);
+  } finally {
+    link.send = send;
+  }
 }, 120_000);
 
 test("termCwd: the first place that is a folder, home when none is", () => {

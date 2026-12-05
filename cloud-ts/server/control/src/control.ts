@@ -113,7 +113,9 @@ export class Control {
   private globalSubs = new Set<Subscriber>();
   private clients = new Map<string, Subscriber>(); // LiveClient.id -> the connected socket (runtimes that name sockets)
   private t0= new Map<string, number>(); // threadId -> start time (performance.now)
-  private termOwners = new Map<string, { machineId: string; sub: Subscriber }>();
+  // `open`: the terminal's open as sent, kept until the machine answers with the terminal's first bytes. A link that
+  // drops before then (a machine just woken may dial twice) took the open with it, so the next link is sent it again.
+  private termOwners = new Map<string, { machineId: string; sub: Subscriber; open?: ToMachine }>();
   private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idleTimer: (() => void) | null = null;
   private pingTimer: (() => void) | null = null;
@@ -505,6 +507,8 @@ export class Control {
         if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
         for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
         this.linkWaiters.delete(machineId);
+        // A terminal asked for on a link that went before the machine answered: asked for again on this one.
+        for (const o of this.termOwners.values()) if (o.machineId === machineId && o.open) link.send(o.open);
         return;
       }
       case "warm":
@@ -543,6 +547,7 @@ export class Control {
       case "term.data":
       case "term.exit": {
         const owner = this.termOwners.get(msg.termId);
+        if (owner?.open) owner.open = undefined;
         owner?.sub.send(msg);
         if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
         return;
@@ -985,10 +990,11 @@ export class Control {
     // A machine asleep wakes for its terminal, as it does for a prompt: waiting for its link alone never ends.
     if (this.machines.get(machineId)?.state === "paused") await this.resumeMachine(machineId);
     const link = await this.waitLink(machineId);
-    this.termOwners.set(termId, { machineId, sub });
     const t = threadId ? this.threads.get(threadId) : undefined;
     const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
-    link.send({ op: "term.open", termId, cols, rows, ...place });
+    const open: ToMachine = { op: "term.open", termId, cols, rows, ...place };
+    this.termOwners.set(termId, { machineId, sub, open });
+    link.send(open);
   }
   termInput(termId: string, data: string) {
     const o = this.termOwners.get(termId);
