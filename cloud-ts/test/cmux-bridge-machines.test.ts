@@ -234,3 +234,20 @@ test("the machine list, its pause, resume and delete, a start on a picked machin
   expect(rowsOf(await ask(first.sessionId, "delete:" + machineId))).toEqual([]);
   b.stop();
 }, 60_000);
+
+test("cloud_prewarm on a backend that makes no standbys answers at once, says nothing wrong and makes no machine", async () => {
+  const b = bridge("prewarm");
+  try {
+    await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const s = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+    const answer = await b.peer.request<{ _meta: Json }>("session/set_config_option", { sessionId: s.sessionId, configId: "cloud_prewarm", value: "sm:claude" });
+    expect(cloud(answer).refusal ?? null).toBeNull();
+    // A value that names nothing is the bridge's defaults, not an error.
+    await b.peer.request("session/set_config_option", { sessionId: s.sessionId, configId: "cloud_prewarm", value: ":" });
+    await Bun.sleep(200);
+    const listed = await b.peer.request<{ _meta: Json }>("session/set_config_option", { sessionId: s.sessionId, configId: "cloud_machines", value: "list" });
+    expect(rowsOf(listed)).toEqual([]);
+  } finally {
+    b.stop();
+  }
+});

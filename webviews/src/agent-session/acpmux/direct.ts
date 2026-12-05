@@ -12135,6 +12135,8 @@ export class AcpmuxDirectClient {
           configOptions: summary.configOptions,
           tools: chatTools(summary.tools),
           toolsMutable: summary.toolsMutable === true,
+          // The Cloud v2 bridge's words: the page reads its refusal, start stage, machine and routes from here.
+          ...(summary.cloudV2 ? { cloudV2: summary.cloudV2 } : {}),
         }
       : undefined;
     this.publishedSummaryOf = { summary, usage: this.usage, start, value };
@@ -17165,7 +17167,9 @@ export class AcpmuxDirectClient {
   /// Asks Cloud v2's bridge with no chat on screen (cloudV2GitHub.ts: the repository picker): a session of
   /// `harness` nobody sees, the one option, the bridge's whole answer, and the session ended. The ticket is taken
   /// first: the session's start would spend the press it rides on.
-  async cloudV2Ask(harness: string, configId: string, value: string): Promise<unknown> {
+  /// `keepMs`: the session outlives the answer by that long. The bridge answers `cloud_prewarm` at once and asks
+  /// the backend afterwards; a session ended with the answer took the bridge's process with it before it had asked.
+  async cloudV2Ask(harness: string, configId: string, value: string, keepMs = 0): Promise<unknown> {
     const ticket = await postNative<{ ticket?: string }>("transport.gesture", {
       intent: { method: "session/set_config_option", params: { configId, value } },
     }).then(
@@ -17179,7 +17183,8 @@ export class AcpmuxDirectClient {
     try {
       return await this.request("session/set_config_option", { sessionId, configId, value, ...gestureMeta(ticket) });
     } finally {
-      this.discard(sessionId);
+      if (keepMs > 0) setTimeout(() => this.discard(sessionId), keepMs);
+      else this.discard(sessionId);
     }
   }
   /// Sets chat `sessionId`'s own icon in acpmux (`_acpmux/rename` `newIcon`: an agent mark id, an emoji, an SF
