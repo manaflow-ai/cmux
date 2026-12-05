@@ -3,8 +3,8 @@
 # the seeded UI fuzz, or the replay of a saved repro. Run it ON a Tart host, never on a laptop.
 # Agents start it on the fleet with os-matrix.sh (a cmux-ci step of class vm).
 #
-# Usage: vm.sh [--majors 14,14.0,15,26,27] [--suite smoke|basics|fuzz|repro|exec|onboarding] [--seed N] [--steps N] [--minutes N]
-#              [--repro NAME | --replay STEPS.jsonl | --probe NAME] [--work DIR] [--results FILE] [--keep-vm] BUILD
+# Usage: vm.sh [--majors 14,14.0,15,26,27] [--suite smoke|basics|fuzz|repro|exec|onboarding|upgrade|exports] [--seed N] [--steps N] [--minutes N]
+#              [--repro NAME | --replay STEPS.jsonl | --probe NAME | --from OLD_BUILD | --libraries FILE] [--work DIR] [--results FILE] [--keep-vm] BUILD
 #   BUILD      a cmux-next .app, a .zip with one, or a .dmg (a shipped nightly). The word `nightly`
 #              downloads the NIGHTLY feed's newest DMG (onboarding/nightly.py), `nightly:N` feed build N.
 #   --suite    smoke: smoke.py (launch, window, terminal echo, split, Chromium and WebKit tabs,
@@ -25,6 +25,13 @@
 #              step. Needs a NIGHTLY (a signed helper): a DEV build has none.
 #              The probe never runs on the host. It tests the OS, not the build (BUILD is still
 #              copied into the guest, so a probe may use it).
+#              upgrade: upgrade.py. --from OLD_BUILD (.dmg, .zip, .app or nightly:N) runs first in the
+#              guest, makes state and quits; BUILD then replaces it at the same path and must restore
+#              that state (an update over a person's data).
+#              exports: the guest's dyld_info export list of each system library named in --libraries
+#              FILE (one install name a line; scripts/ci/macho_minos.py linked APP), following re-exports,
+#              to exports.txt.gz with the guest's sw_vers. scripts/ci/macho_minos.py exports --dump makes the
+#              floor list from it. BUILD is not run (any file).
 #   --minutes  fuzz: stop each major's walk after N minutes (the run's time bound). Without
 #              --steps the walk runs until then; with --steps, whichever ends first.
 #   --results  write the run (logs, screenshots, reports, matrix.json) to FILE as a .tgz and
@@ -46,7 +53,7 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 IMAGES="$HERE/images.json"
-MAJORS=14,15,26; SEED=1; STEPS=""; KEEP_VM=0; REPLAY=""; SUITE=fuzz; REPRO=""; RESULTS=""; MINUTES=0; PROBE=""
+MAJORS=14,15,26; SEED=1; STEPS=""; KEEP_VM=0; REPLAY=""; SUITE=fuzz; REPRO=""; RESULTS=""; MINUTES=0; PROBE=""; FROM=""; LIBRARIES=""
 WORK=${FUZZ_WORK:-/Volumes/ephemeral0/cmux-agent-work/mfloor}
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -59,6 +66,8 @@ while [[ $# -gt 0 ]]; do
     --suite) SUITE=$2; shift 2 ;;
     --repro) REPRO=$2; shift 2 ;;
     --probe) PROBE=$2; shift 2 ;;
+    --from) FROM=$2; shift 2 ;;
+    --libraries) LIBRARIES=$2; shift 2 ;;
     --results) RESULTS=$2; shift 2 ;;
     --keep-vm) KEEP_VM=1; shift ;;
     -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
@@ -73,8 +82,11 @@ if [[ "${BUILD:-}" == nightly || "${BUILD:-}" =~ ^nightly:[0-9]{1,20}$ ]]; then
 fi
 [[ -n "${BUILD:-}" && -e "$BUILD" ]] || { echo "usage: vm.sh [--majors 14,15,26] [--suite smoke|fuzz|repro] BUILD" >&2; exit 2; }
 [[ -z "$PROBE" || "$SUITE" == exec ]] || { echo "--probe needs --suite exec" >&2; exit 2; }
+[[ -z "$FROM" || "$SUITE" == upgrade ]] || { echo "--from needs --suite upgrade" >&2; exit 2; }
 case "$SUITE" in
   smoke|basics|fuzz) [[ -z "$REPRO" ]] || { echo "--repro needs --suite repro" >&2; exit 2; } ;;
+  upgrade) [[ -z "$REPRO" && -n "$FROM" ]] || { echo "--suite upgrade needs --from OLD_BUILD" >&2; exit 2; } ;;
+  exports) [[ -f "$LIBRARIES" ]] || { echo "--suite exports needs --libraries FILE" >&2; exit 2; } ;;
   onboarding) [[ -z "$REPRO" && "$BUILD" == *.dmg ]] || { echo "--suite onboarding needs a .dmg (or nightly)" >&2; exit 2; } ;;
   exec)
     # NAME is a plain name (no separator, no ..), probes/ is a real folder of this runner and
@@ -95,6 +107,27 @@ TART_BIN=${TART_BIN:-$(command -v tart || ls -d "$WORK"/tools/tart-*/tart.app/Co
 [[ -x "$TART_BIN" ]] || { echo "no tart binary (see images.json)" >&2; exit 2; }
 LOCK=${FUZZ_HOST_LOCK:-/Users/Shared/cmux-build-fleet/host.lock}
 [[ "$LOCK" == none || -e "$LOCK" ]] || LOCK=none
+# macOS runs at most 2 VMs at once, across every TART_HOME and work dir: a third boot fails ("The number of
+# VMs exceeds the system limit"). Each VM takes one of FUZZ_VM_SLOTS lock files in a host-wide folder
+# before it boots, so two sweeps or a sweep and a one-off run on one host wait instead of failing. The tart
+# child inherits the locked fd, so a VM that outlives this script still holds its slot.
+VM_SLOTS=${FUZZ_VM_SLOTS:-2}
+VM_SLOT_DIR=${FUZZ_VM_SLOT_DIR:-/tmp/cmux-fuzz-vm-slots}
+take_vm_slot() {
+  mkdir -p "$VM_SLOT_DIR"
+  local i
+  for ((i = 0; i < VM_SLOTS; i++)); do
+    exec 8>>"$VM_SLOT_DIR/slot-$i"
+    perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or die; flock($f, LOCK_EX | LOCK_NB) or exit 1' &&
+      { VM_SLOT_MINE="$VM_SLOT_DIR/slot-$i"; return 0; }
+    exec 8>&-
+  done
+  VM_SLOT_MINE="$VM_SLOT_DIR/slot-$((RANDOM % VM_SLOTS))"   # every slot busy: wait for one
+  exec 8>>"$VM_SLOT_MINE"
+  perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or die; flock($f, LOCK_EX) or die "flock: $!"'
+}
+release_vm_slot() { exec 8>&-; VM_SLOT_MINE=""; }
+VM_SLOT_MINE=""
 CURRENT_VM=""
 # A failing command under set -e skips the RETURN trap: stop and delete the clone at exit too.
 trap '[[ -n "$CURRENT_VM" ]] && { "$TART_BIN" stop "$CURRENT_VM" --timeout 30 >/dev/null 2>&1; [[ "$KEEP_VM" == 1 ]] || "$TART_BIN" delete "$CURRENT_VM" >/dev/null 2>&1; }; relock_keychain; true' EXIT
@@ -113,6 +146,17 @@ image_ref() {  # FUZZ_IMAGE_<major, dots as _> (FUZZ_IMAGE_14_0=ghcr.io/cirrusla
 for i in json.load(open(sys.argv[1]))["images"]:
     if i["major"] == sys.argv[2]: print(i["ref"] + "@" + i["digest"]); break
 else: sys.exit("major %s is not in images.json" % sys.argv[2])' "$IMAGES" "$1"; }
+
+# host:port:password of the first whole vnc:// URL in a Tart run log; nonzero while there is none.
+vnc_arg() {
+  local vnc; vnc=$(grep -Eo 'vnc://[^ ]+' "$1" 2>/dev/null | head -1)
+  python3 -I -c 'import sys,urllib.parse as u
+p=u.urlparse(sys.argv[1])
+try: port=p.port
+except ValueError: port=None
+if not (p.scheme=="vnc" and p.hostname and port): sys.exit(1)
+print("%s:%s:%s"%(p.hostname,port,u.unquote(p.password or "")))' "$vnc"
+}
 
 cycle() {  # cycle MAJOR OUT
   local major=$1 out=$2 vm="fuzz-$1-$$" tart_pid="" ip=""
@@ -150,8 +194,48 @@ print(next((i.get("host_os_min", "") for i in json.load(open(sys.argv[1]))["imag
     (( $(date +%s) < deadline )) || { echo "no guest SSH" >"$out/failure"; return 1; }
     sleep 2
   done
-  local vnc; vnc=$(grep -Eo 'vnc://[^ ]+' "$out/tart-run.log" | head -1)
-  local vncarg; vncarg=$(python3 -I -c 'import sys,urllib.parse as u;p=u.urlparse(sys.argv[1]);print("%s:%s:%s"%(p.hostname,p.port,u.unquote(p.password or "")))' "$vnc")
+  # Tart can print its VNC line after the guest's SSH answers (15.0 on 2026-12-04: fuzz.py got "None" for the
+  # port). Wait, within the boot deadline, for a whole URL with a host and a port.
+  local vncarg
+  until vncarg=$(vnc_arg "$out/tart-run.log"); do
+    kill -0 "$tart_pid" 2>/dev/null || { echo "tart exited before its VNC server" >"$out/failure"; return 1; }
+    (( $(date +%s) < deadline )) || { echo "no VNC URL in tart-run.log" >"$out/failure"; return 1; }
+    sleep 1
+  done
+  if [[ "$SUITE" == exports ]]; then
+    # dyld_info reads the shared cache; the guest has perl, not python3 (vanilla images have no CLT). From macOS 15
+    # on, the guest's /usr/bin/dyld_info is only the Command Line Tools shim (it runs nothing without them), so the
+    # host's toolchain dyld_info (minos 14.0) and the libLTO it loads go to the guest and run there instead.
+    local dyld_info=/usr/bin/dyld_info
+    if ! ssh "${SSHB[@]}" "admin@$ip" '/usr/bin/dyld_info -exports /usr/lib/libSystem.B.dylib 2>&1 | grep -q -- -exports:' </dev/null; then
+      local tool; tool=$(xcrun -f dyld_info 2>/dev/null || true)
+      [[ -x "$tool" && -f "$(dirname "$tool")/../lib/libLTO.dylib" ]] || { echo "the guest's dyld_info is a CLT shim and the host has no toolchain dyld_info" >"$out/failure"; return 1; }
+      ssh "${SSHB[@]}" "admin@$ip" 'mkdir -p ~/dyldtool/bin ~/dyldtool/lib' </dev/null
+      scp "${SSHB[@]}" -q "$tool" "admin@$ip:dyldtool/bin/dyld_info" </dev/null
+      scp "${SSHB[@]}" -q "$(dirname "$tool")/../lib/libLTO.dylib" "admin@$ip:dyldtool/lib/libLTO.dylib" </dev/null
+      dyld_info=/Users/admin/dyldtool/bin/dyld_info
+      echo "host toolchain dyld_info: $tool" >"$out/dyld-info-from-host"
+    fi
+    local collect='my $t = shift @ARGV; my (@q, %seen) = map { chomp; $_ } grep { /\S/ } <STDIN>;
+      while (defined(my $l = shift @q)) { next if $seen{$l}++; my $o = qx(\Q$t\E -exports \Q$l\E 2>&1);
+        my $d = qx(\Q$t\E -linked_dylibs \Q$l\E 2>&1);
+        $d = qx(\Q$t\E -dependents \Q$l\E 2>&1) if $d =~ /unknown option/;
+        print "### $l\n$o#### dependents\n$d"; push @q, $d =~ /re-export\S*\s+(\/\S+)/mg }'
+    { ssh "${SSHB[@]}" "admin@$ip" 'echo "### sw_vers"; sw_vers' </dev/null
+      ssh "${SSHB[@]}" "admin@$ip" "/usr/bin/perl -e $(printf %q "$collect") $dyld_info" <"$LIBRARIES"; } | gzip -9 >"$out/exports.txt.gz"
+    python3 -I - "$out" <<'PY'
+import gzip, json, os, sys
+out = sys.argv[1]
+text = gzip.open(os.path.join(out, "exports.txt.gz"), "rt", errors="replace").read()
+libs = text.count("\n### ") + text.startswith("### ")
+ok = "-exports:" in text and "ProductVersion" in text
+json.dump({"suite": "exports", "ok": ok, "sections": libs, "bytes": len(text), "failed_steps": [] if ok else ["exports"],
+           "os": next((l.split()[-1] for l in text.splitlines() if l.startswith("ProductVersion")), "?")},
+          open(os.path.join(out, "result.json"), "w"), indent=1)
+print("EXPORTS %s sections=%d" % ("PASS" if ok else "FAIL", libs), file=sys.stderr)
+PY
+    return 0
+  fi
   if [[ "$SUITE" == onboarding ]]; then
     # The person installs the DMG: the suite copies it into the guest itself, unopened.
     ssh "${SSHB[@]}" "admin@$ip" "$GUEST_QUIT_FIRST_LOGIN_APPS" </dev/null || true
@@ -174,6 +258,18 @@ print(next((i.get("host_os_min", "") for i in json.load(open(sys.argv[1]))["imag
   if [[ "$SUITE" == smoke ]]; then
     python3 -I "$HERE/smoke.py" "${common[@]}" >"$out/smoke.log" 2>&1 || echo "smoke exit $?" >"$out/failure"
     grep -E '^(SMOKE|[a-z_]+ +(ok|FAIL)) ' "$out/smoke.log" | cut -c1-400 >&2 || true
+    return 0
+  fi
+  if [[ "$SUITE" == upgrade ]]; then
+    # The older build at ~/fuzzapp (where the new one then goes), the new one beside it.
+    scp "${SSHB[@]}" -q "$FROM_ZIP" "admin@$ip:/Users/admin/from.zip" </dev/null
+    local old; old=$(ssh "${SSHB[@]}" "admin@$ip" 'set -e; rm -rf ~/fuzzapp-new; mkdir ~/fuzzapp-new; mv ~/fuzzapp/*.app ~/fuzzapp-new/;
+      ditto -x -k ~/from.zip ~/fuzzapp; ls -d ~/fuzzapp/*.app | head -1' </dev/null)
+    local new; new=$(ssh "${SSHB[@]}" "admin@$ip" 'ls -d ~/fuzzapp-new/*.app | head -1' </dev/null)
+    common=(--ssh "admin@$ip" --vnc "$vncarg" --app "$old" --new-app "$new" --out "$out" --ssh-opt=-oPubkeyAuthentication=no
+      --ssh-opt=-oPreferredAuthentications=password,keyboard-interactive --ssh-opt=-oNumberOfPasswordPrompts=1)
+    python3 -I "$HERE/upgrade.py" "${common[@]}" --vmeye "$VMEYE_BIN" >"$out/upgrade.log" 2>&1 || echo "upgrade exit $?" >"$out/failure"
+    grep -E '^(UPGRADE|[a-z_]+ +(ok|FAIL)) ' "$out/upgrade.log" | cut -c1-400 >&2 || true
     return 0
   fi
   if [[ "$SUITE" == basics ]]; then
@@ -272,7 +368,23 @@ unlock_keychain() {  # unlock_keychain OUT
     echo "login keychain unlock failed" >"$1/failure"; return 1; }
   RELOCK=1
 }
-relock_keychain() { if [[ "$RELOCK" == 1 ]]; then security lock-keychain "$KEYCHAIN" || true; RELOCK=0; fi; }
+# Relock only when no other VM on this host holds a slot: the VM that unlocked may end while another
+# lane's VM boots, and a relock then would fail that boot (the host key is read at boot). The last VM
+# out relocks, whether or not it was the one that unlocked.
+other_vm_running() {
+  local f
+  for f in "$VM_SLOT_DIR"/slot-*; do
+    [[ -e "$f" && "$f" != "$VM_SLOT_MINE" ]] || continue
+    perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 0; exit 1' "$f" &&
+      return 0
+  done
+  return 1
+}
+relock_keychain() {
+  [[ "$RELOCK" == 1 || -r "${FUZZ_KEYCHAIN_PASSWORD_FILE:-}" ]] || return 0
+  RELOCK=0
+  other_vm_running || security lock-keychain "$KEYCHAIN" || true
+}
 
 # onboarding: both tools are compiled on the host like a probe, from this reviewed runner directory.
 # vmeye (OCR and the video) runs on the host and never enters the guest; the agent is copied into the
@@ -299,6 +411,16 @@ compile_onboarding() {  # compile_onboarding OUTDIR
   fi
 }
 
+# hdiutil attach fails now and then with "Resource busy" right after another image detached (seen on
+# aws-m4pro-6 and ultra2, 2026-12-04): three tries, 5 s apart.
+attach_dmg() {  # attach_dmg MOUNTPOINT DMG
+  local n
+  for n in 1 2 3; do
+    hdiutil attach -nobrowse -readonly -mountpoint "$1" "$2" >/dev/null && return 0
+    (( n < 3 )) && sleep 5  # sleep-ok: a bounded pause between three attach tries
+  done
+  return 1
+}
 BUILD_DMG=""
 [[ "$BUILD" == *.dmg ]] && BUILD_DMG=$(cd "$(dirname "$BUILD")" && pwd)/$(basename "$BUILD")
 # The onboarding suite never opens the DMG on the host: it goes into the guest as downloaded.
@@ -307,11 +429,26 @@ case "$BUILD" in
   onboarding-skip) BUILD_ZIP="" ;;
   *.zip) BUILD_ZIP=$(cd "$(dirname "$BUILD")" && pwd)/$(basename "$BUILD") ;;
   *.app|*.app/) BUILD_ZIP="$RUN/build.zip"; ditto -c -k --keepParent "$BUILD" "$BUILD_ZIP" ;;
-  *.dmg) mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$BUILD" >/dev/null
+  *.dmg) mnt=$(mktemp -d); attach_dmg "$mnt" "$BUILD"
          BUILD_ZIP="$RUN/build.zip"; ditto -c -k --keepParent "$(ls -d "$mnt"/*.app | head -1)" "$BUILD_ZIP"; hdiutil detach -quiet "$mnt" ;;
   *) echo "BUILD must be .app, .zip or .dmg" >&2; exit 2 ;;
 esac
 export BUILD_ZIP
+FROM_ZIP=""
+if [[ -n "$FROM" ]]; then  # the upgrade suite's older build, packed as BUILD is
+  if [[ "$FROM" =~ ^nightly:[0-9]{1,20}$ ]]; then
+    mkdir -p "$WORK/nightly"
+    read -r _ _ FROM < <(python3 -I "$HERE/onboarding/nightly.py" "$WORK/nightly" --build "${FROM#nightly:}") || { echo "no NIGHTLY ${FROM#nightly:} download" >&2; exit 2; }
+  fi
+  [[ -e "$FROM" ]] || { echo "--from $FROM does not exist" >&2; exit 2; }
+  case "$FROM" in
+    *.zip) FROM_ZIP=$(cd "$(dirname "$FROM")" && pwd)/$(basename "$FROM") ;;
+    *.app|*.app/) FROM_ZIP="$RUN/from.zip"; ditto -c -k --keepParent "$FROM" "$FROM_ZIP" ;;
+    *.dmg) mnt=$(mktemp -d); attach_dmg "$mnt" "$FROM"
+           FROM_ZIP="$RUN/from.zip"; ditto -c -k --keepParent "$(ls -d "$mnt"/*.app | head -1)" "$FROM_ZIP"; hdiutil detach -quiet "$mnt" ;;
+    *) echo "--from must be .app, .zip, .dmg or nightly:N" >&2; exit 2 ;;
+  esac
+fi
 
 IFS=, read -r -a majors < <(printf '%s\n' "$MAJORS")
 if [[ "$SUITE" == exec ]] && ! compile_probe "$RUN/probe-bin"; then
@@ -322,7 +459,7 @@ if [[ "$SUITE" == exec ]] && ! compile_probe "$RUN/probe-bin"; then
   done
   majors=()
 fi
-if [[ "$SUITE" == basics ]] && ! compile_vmeye "$RUN/onboarding-bin"; then
+if [[ "$SUITE" == basics || "$SUITE" == upgrade ]] && ! compile_vmeye "$RUN/onboarding-bin"; then
   for major in "${majors[@]}"; do
     mkdir -p "$RUN/$major"; echo "vmeye did not compile (onboarding-bin/compile.log)" >"$RUN/$major/failure"
   done
@@ -337,6 +474,7 @@ fi
 for major in ${majors[@]+"${majors[@]}"}; do
   out="$RUN/$major"; mkdir -p "$out"
   echo "== macOS $major (suite $SUITE${REPRO:+ $REPRO}, seed $SEED, steps ${STEPS:-auto}, minutes $MINUTES): waiting for the host lock" >&2
+  take_vm_slot
   if [[ "$LOCK" == none ]]; then cycle "$major" "$out" || true
   else
     # Hold the fleet lock only for clone..delete.
@@ -345,6 +483,7 @@ for major in ${majors[@]+"${majors[@]}"}; do
     cycle "$major" "$out" || true
     exec 9>&-
   fi
+  release_vm_slot
 done
 
 python3 -I - "$RUN" "$MAJORS" "$SUITE" "$RESULTS" <<'PY'
@@ -369,7 +508,7 @@ for m in majors:
             m, s.get("os", "?"), verdict, s.get("nightly_build") or "-", ",".join(s.get("failed_steps", [])) or "-",
             s.get("person_actions_to_ready", "-"), s.get("reference_actions_to_ready", "-"), len(s.get("findings", [])),
             (s.get("tcc") or {}).get("cmux_grant_prompt_count", "-"), fail)
-    elif suite in ("smoke", "basics"):
+    elif suite in ("smoke", "basics", "upgrade", "exports"):
         s = load("result.json")
         verdict = "NO-VERDICT" if not s or s.get("no_verdict") else ("PASS" if s.get("ok") and not fail else "FAIL")
         line = "%-4s %-8s %-6s %-10s failed=%s crashes=%s hang_reports=%s faults=%s %s" % (
@@ -377,11 +516,16 @@ for m in majors:
             s.get("crashes", "-"), s.get("hang_reports", "-"), s.get("faults", "-"), fail)
     else:
         s = load("summary.json")
-        bad = fail or s.get("crashes", 0) or s.get("hangs", 0) or s.get("relaunches", 0) or s.get("guest_lost_at") is not None
+        # A run whose input or palette never worked tested nothing it claims: FAIL, never a quiet PASS.
+        # A summary without the palette canary (an older fuzz.py) is one too.
+        harness = list(s.get("harness_failed", [])) + ([] if not s or "palette_canary" in s else ["no palette canary"])
+        bad = (fail or harness or s.get("crashes", 0) or s.get("hangs", 0) or s.get("relaunches", 0)
+               or s.get("guest_lost_at") is not None)
         verdict = "NO-VERDICT" if not s else ("FAIL" if bad else "PASS")
-        line = "%-4s %-8s %-5s %-10s steps=%-5s crashes=%-3s hangs=%-3s dead=%-3s faults=%-4s %s" % (
+        line = "%-4s %-8s %-5s %-10s steps=%-5s crashes=%-3s hangs=%-3s dead=%-3s faults=%-4s %s%s" % (
             m, s.get("os", "?"), suite, verdict, s.get("steps", 0), s.get("crashes", 0),
-            s.get("hangs", 0), s.get("relaunches", 0), s.get("faults", 0), fail)
+            s.get("hangs", 0), s.get("relaunches", 0), s.get("faults", 0), fail,
+            (" harness=" + "; ".join(harness)) if harness else "")
     rows[m] = {**s, "suite": suite, "verdict": verdict, "failure": fail}
     verdicts.append(verdict)
     print(line)
@@ -394,7 +538,7 @@ if results:
     fd = os.open(results, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as out, tarfile.open(fileobj=out, mode="w:gz") as tar:
         for name in sorted(os.listdir(run)):
-            if name not in ("build.zip", "askpass.sh"):
+            if name not in ("build.zip", "from.zip", "askpass.sh"):
                 # Not results: the compiler module cache, the onboarding tools' binaries and its raw frames
                 # (onboarding.mp4 has them; frames.txt stays).
                 def keep(info):

@@ -10,9 +10,12 @@
   ],
   "affinity": {
     "27": "cmux-macos-vm-1",
-    "26": "cmux-macos-vm-1",
+    "26": "cmux-macos-vm-5",
     "15": "cmux-macos-vm-2",
     "14": "cmux-macos-vm-3",
-    "14.0": "cmux-macos-vm-4"
+    "14.0": "cmux-macos-vm-4",
+    "15.0": "cmux-macos-vm-2",
+    "26.0": "cmux-macos-vm-5",
+    "27.0": "cmux-macos-vm-1"
   }
 }

@@ -723,6 +723,14 @@ path = "tests/test_macos_cross_builds_have_go.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_macos_matrix_rfb.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_macos_matrix_sweep.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_main_compile_attribution.py"
 lane = "linux-guard"
 
