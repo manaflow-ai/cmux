@@ -1,0 +1,332 @@
+import Foundation
+import os
+
+/// What every Mac's raw workspace rows cost right now, for the performance dashboard and tests.
+public struct WorkspaceRowDiskStats: Sendable, Equatable {
+    /// Rows held in memory as parsed objects, rows waiting on disk, and the files' size.
+    public var memoryRows = 0
+    public var diskRows = 0
+    public var diskBytes = 0
+    /// Rows read back from disk, rows written to it, and rows it could not give back.
+    public var reads = 0
+    public var writes = 0
+    public var lost = 0
+}
+
+public enum WorkspaceRowDisk {
+    fileprivate static let stats = OSAllocatedUnfairLock(initialState: WorkspaceRowDiskStats())
+    public static var current: WorkspaceRowDiskStats { stats.withLock { $0 } }
+}
+
+/// The Mac's raw workspace rows as `WorkspaceProjection` keeps them for its deltas, by row key.
+///
+/// A delta names one row, and the rows a busy Mac names are its few working workspaces. So only
+/// the rows used last stay in memory as parsed objects (`limit` of them, three of the Workspaces
+/// list's pages); every other row waits as JSON in one file and is read back when a delta or a
+/// publication names it, on the projection's actor, never the main one. As parsed objects 5,000
+/// workspaces of four tabs cost several times their JSON (`WorkspaceMemoryPerRowTests`). A Mac
+/// with no more rows than `limit` never makes the file.
+///
+/// The file is a cache for this run of the app (Caches, deleted with its projection and at the
+/// next launch). A row it cannot give back (the system emptied Caches, a failed read) throws
+/// `Lost`: the projection then asks the Mac for its whole list, as after an event gap. A row the
+/// file cannot take stays in memory, so a full disk loses nothing.
+final class WorkspaceRawRows {
+    /// Rows kept parsed in memory.
+    static let defaultLimit = 300
+
+    struct Lost: Error {}
+
+    private struct Hot {
+        var value: [String: Any]
+        var used: UInt64
+        /// Not on disk as it is now.
+        var dirty: Bool
+    }
+
+    private let limit: Int
+    private let directory: URL?
+    private var hot: [String: Hot] = [:]
+    private var clock: UInt64 = 0
+    private var file: WorkspaceRowFile?
+    /// The file refused a write: every row then stays in memory.
+    private var diskFailed = false
+    private var reported = (memory: 0, disk: 0, bytes: 0)
+
+    /// `directory`: where the file goes (tests); nil is this run's folder in Caches.
+    init(limit: Int = WorkspaceRawRows.defaultLimit, directory: URL? = nil) {
+        self.limit = max(1, limit)
+        self.directory = directory
+        if directory == nil { WorkspaceRowFile.purgeEarlierRuns() }
+    }
+
+    deinit {
+        let reported = reported
+        WorkspaceRowDisk.stats.withLock {
+            $0.memoryRows -= reported.memory
+            $0.diskRows -= reported.disk
+            $0.diskBytes -= reported.bytes
+        }
+    }
+
+    /// Rows in memory and on disk (tests).
+    var counts: (memory: Int, disk: Int) { (hot.count, file?.count ?? 0) }
+
+    /// Every row anew (a whole list from the Mac), in the Mac's order: the first `limit` stay in
+    /// memory, the rest go to disk in one write.
+    func reset(_ rows: [(key: String, value: [String: Any])]) {
+        hot = [:]
+        file?.removeAll()
+        diskFailed = false
+        var records: [(key: String, data: Data)] = []
+        for (index, row) in rows.enumerated() {
+            if index >= limit, let data = Self.encode(row.value) {
+                records.append((row.key, data))
+            } else {
+                clock += 1
+                hot[row.key] = Hot(value: row.value, used: clock, dirty: true)
+            }
+        }
+        if !records.isEmpty {
+            if write(records) {
+                note { $0.writes += records.count }
+            } else {
+                // Nothing is lost: the rows stay in memory, as before there was a file.
+                for row in rows[min(limit, rows.count)...] {
+                    clock += 1
+                    hot[row.key] = Hot(value: row.value, used: clock, dirty: true)
+                }
+            }
+        }
+        report()
+    }
+
+    /// The row `key`. Throws `Lost` when it is neither in memory nor readable from disk.
+    func value(_ key: String) throws -> [String: Any] {
+        clock += 1
+        if hot[key] != nil {
+            hot[key]?.used = clock
+            return hot[key]?.value ?? [:]
+        }
+        guard let data = file?.read(key), let value = Self.decode(data) else {
+            note { $0.lost += 1 }
+            throw Lost()
+        }
+        note { $0.reads += 1 }
+        hot[key] = Hot(value: value, used: clock, dirty: false)
+        evict()
+        report()
+        return value
+    }
+
+    func set(_ value: [String: Any], for key: String) {
+        clock += 1
+        hot[key] = Hot(value: value, used: clock, dirty: true)
+        evict()
+        report()
+    }
+
+    func remove(_ key: String) {
+        hot.removeValue(forKey: key)
+        file?.remove(key)
+        report()
+    }
+
+    /// Past `limit`, the quarter used longest ago goes to disk (rows unchanged since they were
+    /// read are there already), so a run of rows read once costs one sort a quarter, not one a row.
+    private func evict() {
+        guard hot.count > limit, !diskFailed else { return }
+        let leaving = hot.sorted { $0.value.used < $1.value.used }.prefix(max(1, hot.count - limit + limit / 4))
+        var records: [(key: String, data: Data)] = []
+        for (key, row) in leaving where row.dirty {
+            guard let data = Self.encode(row.value) else {
+                diskFailed = true
+                return
+            }
+            records.append((key, data))
+        }
+        if !records.isEmpty {
+            guard write(records) else { return }
+            note { $0.writes += records.count }
+        }
+        for (key, _) in leaving { hot.removeValue(forKey: key) }
+    }
+
+    private func write(_ records: [(key: String, data: Data)]) -> Bool {
+        if file == nil, !diskFailed { file = WorkspaceRowFile(directory: directory) }
+        guard let file, file.write(records) else {
+            diskFailed = true
+            return false
+        }
+        return true
+    }
+
+    private func note(_ change: @Sendable (inout WorkspaceRowDiskStats) -> Void) {
+        WorkspaceRowDisk.stats.withLock { change(&$0) }
+    }
+
+    private func report() {
+        let now = (memory: hot.count, disk: file?.count ?? 0, bytes: file?.bytes ?? 0)
+        guard now != reported else { return }
+        let was = reported
+        reported = now
+        WorkspaceRowDisk.stats.withLock {
+            $0.memoryRows += now.memory - was.memory
+            $0.diskRows += now.disk - was.disk
+            $0.diskBytes += now.bytes - was.bytes
+        }
+    }
+
+    private static func encode(_ value: [String: Any]) -> Data? {
+        guard JSONSerialization.isValidJSONObject(value) else { return nil }
+        return try? JSONSerialization.data(withJSONObject: value)
+    }
+
+    private static func decode(_ data: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+}
+
+/// One append-only file of records by key; where each record is stays in memory (a key, an
+/// offset and a length a row). A record written again leaves its old bytes behind, and the file is
+/// written afresh once those are most of it.
+final class WorkspaceRowFile {
+    private struct Place {
+        var offset: UInt64
+        var length: Int
+    }
+
+    private let url: URL
+    private var handle: FileHandle
+    private var places: [String: Place] = [:]
+    private var end: UInt64 = 0
+    /// Bytes of the records `places` names.
+    private var live = 0
+
+    /// Left-behind bytes the file may hold before it is written afresh.
+    static let slack = 1 << 20
+
+    private static let run = UUID().uuidString
+    private static let purged = OSAllocatedUnfairLock(initialState: false)
+
+    var count: Int { places.count }
+    var bytes: Int { Int(end) }
+
+    private static var root: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        return caches.appending(path: "WorkspaceRows", directoryHint: .isDirectory)
+    }
+
+    /// Deletes the files earlier runs of the app left (one that was killed never deleted its own),
+    /// once a run, off the caller's thread: as the first Mac's line is made, whether or not this
+    /// run ever writes a file.
+    static func purgeEarlierRuns() {
+        let first = purged.withLock { done -> Bool in
+            if done { return false }
+            done = true
+            return true
+        }
+        guard first else { return }
+        let root = root, current = run
+        DispatchQueue.global(qos: .utility).async {
+            let runs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+            for run in runs where run.lastPathComponent != current { try? FileManager.default.removeItem(at: run) }
+        }
+    }
+
+    /// Nil when the file cannot be made.
+    init?(directory: URL?) {
+        let folder = directory ?? Self.root.appending(path: Self.run, directoryHint: .isDirectory)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            url = folder.appending(path: "\(UUID().uuidString).rows")
+            guard FileManager.default.createFile(atPath: url.path, contents: nil,
+                                                 attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]) else { return nil }
+            handle = try FileHandle(forUpdating: url)
+        } catch {
+            return nil
+        }
+    }
+
+    deinit {
+        try? handle.close()
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Appends `records` in one write. False when the file did not take them (nothing changed).
+    func write(_ records: [(key: String, data: Data)]) -> Bool {
+        var buffer = Data()
+        buffer.reserveCapacity(records.reduce(0) { $0 + $1.data.count })
+        for record in records { buffer.append(record.data) }
+        do {
+            try handle.seek(toOffset: end)
+            try handle.write(contentsOf: buffer)
+        } catch {
+            return false
+        }
+        var offset = end
+        for record in records {
+            if let old = places[record.key] { live -= old.length }
+            places[record.key] = Place(offset: offset, length: record.data.count)
+            live += record.data.count
+            offset += UInt64(record.data.count)
+        }
+        end = offset
+        compactIfNeeded()
+        return true
+    }
+
+    func read(_ key: String) -> Data? {
+        guard let place = places[key] else { return nil }
+        do {
+            try handle.seek(toOffset: place.offset)
+            guard let data = try handle.read(upToCount: place.length), data.count == place.length else { return nil }
+            return data
+        } catch {
+            return nil
+        }
+    }
+
+    func remove(_ key: String) {
+        if let old = places.removeValue(forKey: key) { live -= old.length }
+        if places.isEmpty { removeAll() }
+    }
+
+    func removeAll() {
+        places = [:]
+        live = 0
+        end = 0
+        try? handle.truncate(atOffset: 0)
+    }
+
+    /// The live records alone, in a new file that takes this one's place. A step that fails
+    /// leaves the file as it was: left-behind bytes cost disk, never a row.
+    private func compactIfNeeded() {
+        guard Int(end) - live > max(Self.slack, live) else { return }
+        let next = url.appendingPathExtension("next")
+        guard FileManager.default.createFile(atPath: next.path, contents: nil,
+                                             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]),
+              let writer = try? FileHandle(forUpdating: next) else { return }
+        var moved: [String: Place] = [:]
+        var offset: UInt64 = 0
+        do {
+            for (key, place) in places.sorted(by: { $0.value.offset < $1.value.offset }) {
+                try handle.seek(toOffset: place.offset)
+                guard let data = try handle.read(upToCount: place.length), data.count == place.length else { throw CocoaError(.fileReadCorruptFile) }
+                try writer.write(contentsOf: data)
+                moved[key] = Place(offset: offset, length: place.length)
+                offset += UInt64(place.length)
+            }
+            // One step: the new file takes the old one's name, and `writer` stays open on it.
+            guard rename(next.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        } catch {
+            try? writer.close()
+            try? FileManager.default.removeItem(at: next)
+            return
+        }
+        try? handle.close()
+        handle = writer
+        places = moved
+        end = offset
+    }
+}

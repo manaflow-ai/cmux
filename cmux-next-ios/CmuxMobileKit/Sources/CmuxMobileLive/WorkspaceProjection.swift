@@ -27,12 +27,18 @@ public actor WorkspaceProjection {
         case malformedSnapshot
     }
 
+    /// One of the Mac's rows as the projection indexes it. The row itself (the Mac's JSON
+    /// object) is in `raw`: in memory while deltas name it, else on disk.
     fileprivate struct Row {
-        var value: [String: Any]
         var key: String
         var handle: Int?
+        var isHome: Bool
 
-        var isHome: Bool { value["kind"] as? String == "home" }
+        init(_ value: [String: Any]) {
+            key = WorkspaceProjection.rowKey(value)
+            handle = value["id"] as? Int
+            isHome = value["kind"] as? String == "home"
+        }
     }
 
     private struct RowMetadata {
@@ -50,6 +56,8 @@ public actor WorkspaceProjection {
     }
 
     private var rows: [Row] = []
+    /// The Mac's rows by key (`WorkspaceRawRows`): the ones used last in memory, the rest on disk.
+    private let raw: WorkspaceRawRows
     private var tree: DaemonTree?
     private var macID = ""
     private var agents = AgentStates()
@@ -87,7 +95,17 @@ public actor WorkspaceProjection {
     /// keeps them too.
     private var keepsPreviousPlaces = false
 
-    public init() {}
+    public init() {
+        raw = WorkspaceRawRows()
+    }
+
+    /// `rawLimit` raw rows stay in memory and the rest go to a file in `rawDirectory` (tests).
+    init(rawLimit: Int, rawDirectory: URL?) {
+        raw = WorkspaceRawRows(limit: rawLimit, directory: rawDirectory)
+    }
+
+    /// The Mac's rows in memory and on disk (tests).
+    var rawCounts: (memory: Int, disk: Int) { raw.counts }
 
     /// Replaces the raw snapshot after a reconnect or an event gap. Parsing
     /// happens on this actor's executor, never on the main actor.
@@ -99,9 +117,15 @@ public actor WorkspaceProjection {
         }
         let data = object["data"] as? [String: Any] ?? object
         guard let values = data["workspaces"] as? [Any] else { throw ProjectionError.malformedSnapshot }
-        let nextRows = values.compactMap { value -> Row? in
-            guard let row = value as? [String: Any] else { return nil }
-            return Row(value: row, key: Self.rowKey(row), handle: row["id"] as? Int)
+        var nextRows: [Row] = []
+        var rowValues: [(key: String, value: [String: Any])] = []
+        nextRows.reserveCapacity(values.count)
+        rowValues.reserveCapacity(values.count)
+        for value in values {
+            guard let object = value as? [String: Any] else { continue }
+            let row = Row(object)
+            nextRows.append(row)
+            rowValues.append((row.key, object))
         }
         guard nextRows.count == values.count,
               nextRows.allSatisfy({ !$0.key.isEmpty }),
@@ -111,7 +135,8 @@ public actor WorkspaceProjection {
         rows = nextRows
         metadata = [:]
         sessionSurfaces = [:]
-        for row in rows { setMetadata(Self.metadata(for: row.value), for: row.key) }
+        for row in rowValues { setMetadata(Self.metadata(for: row.value), for: row.key) }
+        raw.reset(rowValues)
         removedMetadata = [:]
         rebuildRowIndexes()
         rowsReordered = false
@@ -157,8 +182,10 @@ public actor WorkspaceProjection {
                 return try publish(changed: changed.ids, topology: changed.topology)
             case .titleChanged(let surface, let title):
                 guard let rowIndex = rowIndex(surface: surface) else { throw ProjectionError.needsSnapshot }
-                rows[rowIndex].setTitle(surface: surface, title: title)
                 let id = try rowID(at: rowIndex)
+                var value = try rowValue(id)
+                Self.setTitle(&value, surface: surface, title: title)
+                raw.set(value, for: id)
                 return try publish(changed: [id], topology: false)
             case .agentChanged(let surface, _, _, _, _):
                 guard let rowIndex = rowIndex(surface: surface) else { throw ProjectionError.needsSnapshot }
@@ -232,20 +259,16 @@ public actor WorkspaceProjection {
             if delta.kind.isClose { return ([], false) }
             throw ProjectionError.needsSnapshot
         }
-        guard let entity = delta.entity.flatMap(Self.object) else {
-            // Close events need no entity; all other events do.
-            guard delta.kind.isClose else { throw ProjectionError.needsSnapshot }
-            let id = try rowID(at: workspaceIndex)
-            let changed = try patchNested(delta, in: &rows[workspaceIndex].value, entity: nil)
-            if changed { removedMetadata[rows[workspaceIndex].key] = metadata[rows[workspaceIndex].key] }
-            refreshMetadata(for: rows[workspaceIndex].key, at: workspaceIndex)
-            if !changed { return ([], false) }
-            return (Set([id]), changed)
-        }
+        let entity = delta.entity.flatMap(Self.object)
+        // Close events need no entity; all other events do.
+        guard entity != nil || delta.kind.isClose else { throw ProjectionError.needsSnapshot }
         let id = try rowID(at: workspaceIndex)
-        let changed = try patchNested(delta, in: &rows[workspaceIndex].value, entity: entity)
-        if changed { removedMetadata[rows[workspaceIndex].key] = metadata[rows[workspaceIndex].key] }
-        refreshMetadata(for: rows[workspaceIndex].key, at: workspaceIndex)
+        var value = try rowValue(id)
+        let changed = try patchNested(delta, in: &value, entity: entity)
+        raw.set(value, for: id)
+        if changed { removedMetadata[id] = metadata[id] }
+        refreshMetadata(for: id, at: workspaceIndex, from: value)
+        guard entity != nil else { return changed ? (Set([id]), true) : ([], false) }
         if !changed && (delta.kind.isAdd || delta.kind.isClose) { return ([], false) }
         // Renames keep structure intact. Changed entities may replace children
         // or change tab kind, so retain the full consumer reconciliation there.
@@ -260,10 +283,11 @@ public actor WorkspaceProjection {
                 return ([], false)
             }
             guard let entity = delta.entity.flatMap(Self.object) else { throw ProjectionError.needsSnapshot }
-            let row = Row(value: entity, key: Self.rowKey(entity), handle: entity["id"] as? Int)
+            let row = Row(entity)
             let index = min(max(delta.index ?? rows.count, 0), rows.count)
             rows.insert(row, at: index)
-            setMetadata(Self.metadata(for: row.value), for: row.key)
+            raw.set(entity, for: row.key)
+            setMetadata(Self.metadata(for: entity), for: row.key)
             // Insertion shifts every later row's index.
             rebuildRowIndexes()
             return (Set([row.key]), true)
@@ -276,16 +300,19 @@ public actor WorkspaceProjection {
         if delta.kind == .workspaceClosed {
             removedMetadata[oldID] = setMetadata(nil, for: oldID)
             rows.remove(at: index)
+            raw.remove(oldID)
             rebuildRowIndexes()
             return (Set([oldID]), true)
         }
         guard let entity = delta.entity.flatMap(Self.object) else { throw ProjectionError.needsSnapshot }
-        let row = Row(value: entity, key: Self.rowKey(entity), handle: entity["id"] as? Int)
+        let row = Row(entity)
         let oldHandle = rows[index].handle
         rows[index] = row
+        if row.key != oldID { raw.remove(oldID) }
+        raw.set(entity, for: row.key)
         removedMetadata[oldID] = metadata[oldID]
         if row.key != oldID { setMetadata(nil, for: oldID) }
-        refreshMetadata(for: row.key, at: index)
+        refreshMetadata(for: row.key, at: index, from: entity)
         if delta.kind == .workspaceMoved, let target = delta.index {
             let moved = rows.remove(at: index)
             rows.insert(moved, at: min(max(target, 0), rows.count))
@@ -414,14 +441,15 @@ public actor WorkspaceProjection {
             }
             let slot = slot(of: id, in: current)
             let old = slot.map { Self.workspace(at: $0, in: current) }
-            let parsed = try parseRow(rows[index], previous: old)
+            let value = try rowValue(id)
+            let parsed = try parseRow(value, previous: old)
             switch replace(parsed, id: id, old: old, slot: slot, in: &current) {
             case .inPlace(let sameArrangement): if !sameArrangement { rearranged = true }
             case .moved:
                 reshaped = true
                 rebuildTreeSlots(current)
             }
-            refreshMetadata(for: id, at: index)
+            refreshMetadata(for: id, at: index, from: value)
             changed.insert(id)
         }
         // Closed workspaces no longer have a raw row; remove them from the
@@ -448,8 +476,19 @@ public actor WorkspaceProjection {
         return Update(tree: current, changedWorkspaceIDs: changed, topology: topology)
     }
 
-    private func parseRow(_ row: Row, previous: Workspace?) throws -> DaemonTree {
-        var data: [String: Any] = ["workspaces": [row.value]]
+    /// The Mac's row `key`. A row the disk cannot give back is asked of the Mac again: the held
+    /// revisions are forgotten, so its next list is a whole one and not `unchanged`.
+    private func rowValue(_ key: String) throws -> [String: Any] {
+        do {
+            return try raw.value(key)
+        } catch {
+            known = nil
+            throw ProjectionError.needsSnapshot
+        }
+    }
+
+    private func parseRow(_ value: [String: Any], previous: Workspace?) throws -> DaemonTree {
+        var data: [String: Any] = ["workspaces": [value]]
         if let revision { data["workspace_revision"] = revision }
         if let registryID { data["registry_id"] = registryID }
         let envelope: [String: Any] = ["ok": true, "data": data]
@@ -683,8 +722,8 @@ public actor WorkspaceProjection {
         slot.home ? tree.homeWorkspaces[slot.index] : tree.workspaces[slot.index]
     }
 
-    private func refreshMetadata(for id: String, at index: Int) {
-        let old = setMetadata(Self.metadata(for: rows[index].value), for: id)
+    private func refreshMetadata(for id: String, at index: Int, from value: [String: Any]) {
+        let old = setMetadata(Self.metadata(for: value), for: id)
         let next = metadata[id]
         for surface in old?.surfaces ?? [] where next?.surfaces.contains(surface) == false {
             surfaceRows.removeValue(forKey: surface)
@@ -714,8 +753,8 @@ public actor WorkspaceProjection {
     }
 }
 
-fileprivate extension WorkspaceProjection.Row {
-    mutating func setTitle(surface: Int, title: String) {
+fileprivate extension WorkspaceProjection {
+    static func setTitle(_ value: inout [String: Any], surface: Int, title: String) {
         guard var screens = value["screens"] as? [[String: Any]] else { return }
         for screenIndex in screens.indices {
             guard var panes = screens[screenIndex]["panes"] as? [[String: Any]] else { continue }

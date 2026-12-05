@@ -144,6 +144,8 @@ const CHARTS = [
   { id: "from", title: "List window", unit: "place of its first workspace", soft: 100, series: [["listFrom", "Window starts at"]] },
   { id: "pos", title: "List position", unit: "screens from the top", soft: 5, series: [["listScreens", "Scrolled"]] },
   { id: "views", title: "List views", unit: "cells in use or kept for reuse", soft: 30, series: [["listViews", "Views"]] },
+  { id: "disk", title: "The Macs' rows", unit: "rows", soft: 100, series: [["rawRows", "In memory"], ["diskRows", "On disk"]] },
+  { id: "reads", title: "Rows read back from disk", unit: "per second", soft: 10, series: [["diskReads", "Read back"]] },
 ];
 const THERMAL = ["Nominal", "Fair", "Serious", "Critical"];
 const NS = "http://www.w3.org/2000/svg";
@@ -309,7 +311,7 @@ function drawTiles(view) {
     tile("Frames", fmt(last.fps), "fps", `longest frame ${fmt(last.worstFrameMs)} ms`),
     tile("Late-frame time", fmt(last.hitchMs, 1), "ms/s", `avg ${fmt(hitch, 1)} · bar 10`),
     tile("Layout shifts", shiftText, "", !shown.length ? "Workspaces list not on screen" : shifts === 0 ? "the row being read never moved by itself" : `worst ${fmt(worst, 1)} pt · bar 0.5`),
-    tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}${last.listLimit ? ` · holds ${fmt(Math.min(last.listLimit, last.rows))}` : ""}`),
+    tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}${last.listLimit ? ` · holds ${fmt(Math.min(last.listLimit, last.rows))}` : ""}${last.diskRows ? ` · ${fmt(last.diskRows)} on disk` : ""}`),
     tile("List work", fmt(last.applyMs, 1), "ms/s", `${fmt(last.applies)} applies · ${fmt(last.cells)} cells`),
     tile("Thermal", last.thermal >= 2 ? `<span class="bad">✕ ${THERMAL[last.thermal]}</span>` : `<span class="ok">✓ ${THERMAL[last.thermal] || "Nominal"}</span>`, "", "the phone's thermal state"),
   ].join("");
@@ -438,6 +440,7 @@ function simulate() {
     const limit = bench ? (i > 160 ? 100 : i > 150 ? 200 : i > 100 ? 300 : 100) : 100, from = bench && i > 100 && i <= 140 ? (i > 120 ? 100 : 200) : 0, screens = bench ? (i > 160 ? 0.4 : i > 100 ? 9 : 0) : 0;
     samples.push({ seq: 301 - i, t, cpu: 6 + busy * 48 + wave * 5 + (i % 17 === 0 ? 30 : 0), cpuMain: 4 + busy * 31 + wave * 4, memMB: mem, availMB: 2900 - mem, heapMB: mem * 0.42,
       listLimit: limit, listFrom: from, listScreens: screens, listViews: 18 + busy * 4,
+      rawRows: Math.min(rows, 300), diskRows: Math.max(0, rows - 300), diskKB: Math.max(0, rows - 300), diskReads: busy && i % 7 === 0 ? 4 : 0,
       fps: 60 - busy * (2 + (i % 11 === 0 ? 9 : 0)), hitchMs: busy * (4 + (i % 11 === 0 ? 22 : 0)), worstFrameMs: 17 + busy * (i % 11 === 0 ? 58 : 6), lateFrames: busy,
       stalls: busy && i % 11 === 0 ? 1 : 0, stallMs: busy && i % 11 === 0 ? 46 : 0, thermal: 0, rows, listRows: Math.min(rows, limit) + 3, applies: busy * 8, applyMs: busy * (11 + wave * 3),
       applyMaxMs: busy * 4, cells: busy * 22, measures: busy * 3, inboxWhole: 0, inboxPatch: busy * 8, modelWhole: 0, modelPatch: busy * 8, rowBodies: busy * 22,

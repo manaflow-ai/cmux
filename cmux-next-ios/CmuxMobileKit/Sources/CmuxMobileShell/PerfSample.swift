@@ -41,6 +41,12 @@ struct PerfSample: Codable, Equatable, Sendable {
     var listLimit = 0
     var listScreens: Double = 0
     var listViews = 0
+    /// The Macs' own rows, kept for their changes (`WorkspaceRawRows`): how many are held in
+    /// memory, how many wait on disk, the files' size (KB), and rows read back from disk this second.
+    var rawRows = 0
+    var diskRows = 0
+    var diskKB = 0
+    var diskReads = 0
     /// The Workspaces list this second: apply passes, their main-thread ms (sum, max), cells filled,
     /// heights measured by SwiftUI, inbox and list-model builds (whole, patched), row bodies run.
     var applies = 0

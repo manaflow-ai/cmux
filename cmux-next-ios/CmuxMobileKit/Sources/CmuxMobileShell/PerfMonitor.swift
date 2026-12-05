@@ -1,6 +1,7 @@
 // DEBUG and Demo builds only: the in-app performance monitor (Settings > Developer > Performance).
 #if os(iOS) && DEBUG
 import CmuxMobileDesign
+import CmuxMobileLive
 import CmuxMobileModel
 import UIKit
 
@@ -47,6 +48,7 @@ final class PerfMonitor: NSObject {
     private var movingFrames = 0
     private var eventsThisSecond = 0
     private var lastMemMB: Double?
+    private var lastDiskReads = 0
     private var observers: [NSObjectProtocol] = []
 
     init(store: AppStore) {
@@ -234,6 +236,12 @@ final class PerfMonitor: NSObject {
                 sample.listScreens = Self.round1(Double((list.contentOffset.y + list.adjustedContentInset.top) / list.bounds.height))
             }
         }
+        let disk = WorkspaceRowDisk.current
+        sample.rawRows = disk.memoryRows
+        sample.diskRows = disk.diskRows
+        sample.diskKB = disk.diskBytes / 1024
+        sample.diskReads = max(0, disk.reads - lastDiskReads)
+        lastDiskReads = disk.reads
         if let places = ListApplyProbe.shared.pageWindow["workspaces"] ?? nil {
             sample.listFrom = places.lowerBound
             sample.listLimit = places.count
