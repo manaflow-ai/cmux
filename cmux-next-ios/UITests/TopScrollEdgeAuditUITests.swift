@@ -390,10 +390,12 @@ struct EdgeProfile {
         return (y + top, max(0, height + bottom - frame[3] - y))
     }
 
-    /// The most of the content that may show under the top bar's lower 24 pt: midway between a titled
-    /// navigation bar's edge (Settings, Workspaces, a file preview, light and dark, iPhone 17 Pro Max:
-    /// 0.06-0.53) and an edge that stops above the bar (TabsKit's pages before the fix: 0.95-1.00).
-    static let footLimit = 0.75
+    /// The most of the content that may show under the top bar's lower 24 pt: midway between an edge
+    /// that covers the bar (a titled navigation bar's, Settings, Workspaces, a file preview, and TabsKit's
+    /// pages with the fix, light and dark, iPhone 17 Pro Max: 0.06-0.72, the highest the dark agent chat
+    /// with a gray bubble under the bar's foot) and one that stops above it (TabsKit's pages before the
+    /// fix: 0.93-1.00).
+    static let footLimit = 0.82
 
     static func topEffectBottom(report: String, width: CGFloat, barTop: CGFloat) -> CGFloat? {
         var bottom: CGFloat?
