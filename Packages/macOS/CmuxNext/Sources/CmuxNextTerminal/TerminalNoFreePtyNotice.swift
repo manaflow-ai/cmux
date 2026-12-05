@@ -217,23 +217,23 @@ final class TerminalNoFreePtyChrome {
         }
         return true
     }
-}
 
-/// Tells the notice's retry when the notice leaves its window (a hidden tab or workspace): ``AutoRetrySightView``
-/// reports only a window's occlusion, and its report when the notice comes back runs the next try at once.
-private final class NoticeWindowSight: NSView {
-    private let left: @MainActor () -> Void
+    /// Tells the notice's retry when the notice leaves its window (a hidden tab or workspace): ``AutoRetrySightView``
+    /// reports only a window's occlusion, and its report when the notice comes back runs the next try at once.
+    private final class NoticeWindowSight: NSView {
+        private let left: @MainActor () -> Void
 
-    init(left: @escaping @MainActor () -> Void) {
-        self.left = left
-        super.init(frame: .zero)
-    }
+        init(left: @escaping @MainActor () -> Void) {
+            self.left = left
+            super.init(frame: .zero)
+        }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil { left() }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { left() }
+        }
     }
 }
