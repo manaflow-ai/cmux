@@ -51,16 +51,17 @@ final class HomePullToRefreshUITests: XCTestCase {
             fullPull(app)
             // Read the rows before the screenshot: on a busy simulator a screenshot takes seconds.
             let refreshingAt = first.frame.minY
-            attach(app, "ptr-2-refreshing-\(mode)")
-            XCTAssertTrue(readout(app).contains("began=1"), "the full pull did not refresh; \(readout(app))")
             // The pull's wheel is the one thing that says Home is reaching the Mac (Aziz, 2026-12-04:
             // "when pull to refresh is specifcially used we must let it be the mechanism for
             // indicsting connectinv rather then showing a new toast"). The rig's refresh is Home's
-            // own retry with a slow read, so a toast it brings shows here within its 8 s.
+            // own retry with a slow read (8 s), so a toast it brings shows within the first 3 s;
+            // read before any screenshot, while the wheel still turns.
             let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Reconnecting")).firstMatch
             let toastShowed = toast.waitForExistence(timeout: 3)
-            attach(app, "ptr-2b-refreshing-no-toast-\(mode)")
-            XCTAssertTrue(readout(app).contains("refreshing=true"), "the wheel stopped before the read answered; \(readout(app))")
+            let during = readout(app)
+            attach(app, "ptr-2-refreshing-\(mode)")
+            XCTAssertTrue(during.contains("began=1"), "the full pull did not refresh; \(during)")
+            XCTAssertTrue(during.contains("refreshing=true"), "the wheel stopped before the toast was looked for; \(during)")
             XCTAssertFalse(toastShowed, "a pull to refresh showed a Reconnecting toast beside its own wheel")
             // The refresh runs (8 s) with the rows where they were: under the search field, or at
             // the list's top with the search drawer tucked away again. A slot held them 60 pt down.
