@@ -34,6 +34,10 @@
 //!   look (window style, glass, fonts, chat colors), the whole state each time it changes
 //!   (`appearance.rs`).
 //!
+//! - `{"type":"daemon","state":"starting"|"restoring"|"ready","waited_ms":N}`: the app's own
+//!   cmux-tui daemon while the app connects to it (a cold launch starts hostd before the daemon
+//!   answers): a phone's `daemon` channel waits for `ready` and hears each step
+//!   (`daemon_ready.rs`). An app that never sends it is ready from the start.
 //! - `{"type":"going_offline","reason":"quit|sleep|connections_off|signed_out"}`: the app is
 //!   about to let hostd go for that reason (cmux quits, the Mac goes to sleep, the person turned
 //!   iPhone connections off, or signed out). hostd says so on its signaling socket and answers
@@ -369,6 +373,9 @@ pub enum Inbound {
         desktops: bool,
         links: Vec<CloudLink>,
     },
+    /// The app's own cmux-tui daemon: starting, restoring or ready (`daemon_ready.rs`). An app
+    /// that never sends it is ready from the start.
+    Daemon(crate::daemon_ready::Readiness),
     /// The app is about to let hostd go for `reason` (cmux-next-ios/PROTOCOL.md "Why a Mac is
     /// offline"); answered with `went_offline`.
     GoingOffline {
@@ -668,6 +675,7 @@ pub fn spawn_stdin_reader() -> Supplied {
                 }
                 Some(Inbound::SurfaceFailed { request, reason }) => surfaces.answer(request, Err(reason)),
                 Some(Inbound::SurfaceGone { tab }) => surfaces.gone(&tab),
+                Some(Inbound::Daemon(readiness)) => crate::daemon_ready::set(readiness),
                 Some(Inbound::GoingOffline { reason }) => going_offline(reason),
                 Some(Inbound::SiteDataHandoff { enabled }) => crate::site_data::set_enabled(enabled),
                 Some(Inbound::SiteData { request, data }) => crate::site_data::answer(request, Ok(*data)),
@@ -840,6 +848,17 @@ mod tests {
         }
         assert_eq!(Inbound::parse(r#"{"type":"going_offline","reason":"lunch"}"#), None);
         assert_eq!(Inbound::parse(r#"{"type":"going_offline"}"#), None);
+        assert_eq!(
+            Inbound::parse(r#"{"type":"daemon","state":"restoring","waited_ms":5000}"#),
+            Some(Inbound::Daemon(crate::daemon_ready::Readiness {
+                state: crate::daemon_ready::State::Restoring,
+                waited_ms: Some(5000),
+            }))
+        );
+        assert_eq!(
+            Inbound::parse(r#"{"type":"daemon","state":"ready"}"#),
+            Some(Inbound::Daemon(crate::daemon_ready::Readiness::default()))
+        );
         assert_eq!(
             Inbound::parse(
                 r#"{"type":"cloud_links","request":7,"links":[{"machine_id":"m","team_id":"t","name":"Cloud","socket":"/tmp/s","owner":true}]}"#

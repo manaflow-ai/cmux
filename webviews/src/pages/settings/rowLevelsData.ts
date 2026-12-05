@@ -158,6 +158,7 @@ export const ROW_LEVELS: {
     "tabs.newTabButtonPosition": "more",
     "tabs.plusButton": "more",
     "browser.toolbarPosition": "more",
+    "browser.addressBarLayout": "more",
     "tabs.barOrder": "more",
     "tabs.verticalTabsExpandOnHover": "more",
     "tabs.hideLoneChatTab": "more",

@@ -1,0 +1,36 @@
+{
+  "id": "tab-preview-stills",
+  "title": "Tab previews are frozen stills drawn as the tab's page draws: the quick slide dock's stills, the tab grid's agent card pictures and a dragged card show a chat's More button, prompt bubble and share button as the page does (no yellow prohibited-sign placeholder, no collapsed bubble down the edge, no blue glyph), and every moving view (a running subagent's dots, the Working row's spinner and shimmer, a loading spinner) at its rest frame, for chats, terminals, a web page and a simulator, light and dark",
+  "source": [
+    "regression:tab-preview-stills"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/TabStillTests",
+    "CmuxMobileWorkspacesTests/TabPreviewPlaceholderTests",
+    "CmuxMobileWorkspacesTests/AgentCardPictureTests"
+  ],
+  "ui": [
+    "TabPreviewStillsUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsKitStill.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/QuickSlidePreviews.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/CardInteraction.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentCardRaster.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabCard.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatPreview.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatRowView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ChatTokens.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/Theme.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/StillPicture.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/WorkingLabel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ParityViews.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/MockAgentSession.swift",
+    "Packages/Shared/CmuxSpinner/Sources/CmuxSpinner/CmuxSpinner.swift",
+    "Packages/Shared/CmuxSpinner/Sources/CmuxSpinner/CmuxSpinnerStill.swift",
+    "cmux-next-ios/UITests/TabPreviewStillsUITests.swift"
+  ]
+}

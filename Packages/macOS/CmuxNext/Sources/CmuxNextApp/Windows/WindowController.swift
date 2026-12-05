@@ -14,6 +14,7 @@ import CmuxNextDesign
 import CmuxNextFocusUI
 import CmuxNextLayout
 import CmuxNextAppCore
+import CmuxNextOnboarding
 import CmuxNextSettings
 
 /// One window: sidebar, titlebar, and the content of the workspace it shows.
@@ -392,6 +393,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         // next key window is known on the next main-actor turn.
         Task { @MainActor [weak self] in
             guard let self, let window = self.window else { return }
+            self.services.onboarding.immersiveController?.handleWindowDidResignKey(window)
             self.services.notifications.focusDidSettle(self.focus.state, in: self) // the new key window may be its page's
             WindowKeyFamily.windowResignedKey(window, newKey: NSApp.keyWindow, owner: { $0.parent ?? $0.sheetParent },
                                               presenters: self.content?.panes.values.map { $0 as any SurfacePresenter } ?? [],
@@ -402,20 +404,23 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     func windowWillBeginSheet(_ notification: Notification) { focus.send(.overlayOpened(.sheet)) }
     func windowDidEndSheet(_ notification: Notification) { focus.send(.overlayClosed(.sheet)) }
 
-    func windowDidMove(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
+    func windowDidMove(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove(); if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) } }
     func windowDidEndLiveResize(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
     /// A resize with no live resize (Zoom, macOS tiling, an Accessibility client such as Rectangle,
     /// a display change) keeps the origin and never ends a live resize: it saves here (#25568).
     func windowDidResize(_ notification: Notification) {
+        if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }
         guard window?.inLiveResize != true else { return }
         services.windows.recordSaver.geometryDidChange(state)
     }
     func windowDidChangeScreen(_ notification: Notification) {
         services.windows.recordSaver.geometryDidChange(state)
         BackdropImageStore.shared.desktop.windowDidChange()
+        if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }
     }
+    func windowDidMiniaturize(_ notification: Notification) { if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) } }
     /// Shown, unhidden or uncovered: the desktop picture behind it may be another one now, and tabs an agent drove off screen come back.
-    func windowDidChangeOcclusionState(_ notification: Notification) { BackdropImageStore.shared.desktop.windowDidChange(); if let window { services.browserHost?.tabs.windowDidChangeOcclusion(window) }; services.windows.recordSaver.launchImages.windowsChanged() }
+    func windowDidChangeOcclusionState(_ notification: Notification) { BackdropImageStore.shared.desktop.windowDidChange(); if let window { services.browserHost?.tabs.windowDidChangeOcclusion(window); services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }; services.windows.recordSaver.launchImages.windowsChanged() }
 
     var sidebarObservation: Task<Void, Never>?
 
@@ -557,6 +562,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         super.addChildWindow(childWin, ordered: place)
         if WindowOverlayLayer.isContent(childWin) { overlayLayer.evaluate() }
         WindowOverlayHost.childWindowsDidChange(of: self)
+        (windowController as? WindowController)?.services.onboarding.opticalScalerRegistry.syncIfTransformed(parent: self)
         if childWin.isChromiumPageWindow, let c = windowController as? WindowController { c.services.notifications.focusDidSettle(c.focus.state, in: c) } // a page window that took the keys first (a chat still loading) holds them only now, with no key change: look again (cmux#46908)
     }
     override func removeChildWindow(_ childWin: NSWindow?) { if let childWin { super.removeChildWindow(childWin); ChildWindowPolicy.release(childWin) } } // nil from AppKit is ignored; a panel off this window gets its own full screen behavior back
@@ -584,6 +590,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
             let blocks = pendingAfterLayout
             pendingAfterLayout.removeAll()
             for block in blocks { block() }
+            (windowController as? WindowController)?.services.onboarding.opticalScalerRegistry.syncIfTransformed(parent: self)
         }
         overlayLayer.windowDidLayout()
     }
