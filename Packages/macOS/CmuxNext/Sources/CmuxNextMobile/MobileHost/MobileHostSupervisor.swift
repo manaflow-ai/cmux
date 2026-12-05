@@ -81,6 +81,8 @@ public actor MobileHostSupervisor {
     private var appearanceLine: Data?
     /// The person's site-data switch and the reads in flight; never their cookies or storage.
     var siteDataReads = MobileHostSiteDataReads()
+    /// The person's `mobile.phoneFolderAccess` switch (on by default), replayed to each hostd launch.
+    var phoneFolderAccess = true
     /// The account the running hostd serves (its launch's user), nil with none running.
     private var processUser: String?
     private let clock: any Clock<Duration>
@@ -183,20 +185,6 @@ public actor MobileHostSupervisor {
     /// Ends the live links of a phone the owner removed (hostd closes them at once).
     public func drop(phoneDeviceIDs: [String]) {
         for id in phoneDeviceIDs { process?.send(MobileHostLaunch.dropPhoneLine(id)) }
-    }
-
-    public enum SessionExposureError: Error, LocalizedError, Equatable, Sendable {
-        case hostUnavailable
-        case rejected(String)
-        case timedOut
-
-        public var errorDescription: String? {
-            switch self {
-            case .hostUnavailable: return "cmux-mobile-host is not running"
-            case let .rejected(reason): return reason
-            case .timedOut: return "cmux-mobile-host did not confirm the Remote Control change"
-            }
-        }
     }
 
     /// Changes one chat's Remote Control exposure and waits for the Rust host's exact state
@@ -493,9 +481,10 @@ public actor MobileHostSupervisor {
         }
     }
 
-    /// What hostd needs before its first connect: the site-data switch, a token and the acpmux endpoint.
+    /// What hostd needs before its first connect: the site-data and folder switches, a token and the acpmux endpoint.
     private func handOver(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply) async {
         sendSiteDataHandoff(to: child, inputs: inputs)
+        sendPhoneFolderAccess(to: child)
         if let identity = inputs.macIdentity { child.send(MobileHostLaunch.macIdentityLine(identity)) }
         if let devicesLine = devicesForNextHostd() { child.send(devicesLine) }
         if let phoneCredentialsLine { child.send(phoneCredentialsLine) }
