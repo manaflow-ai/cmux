@@ -67,7 +67,25 @@ export const PROJECTION_FORGOT_PATHS = 2000;
  */
 export type ProjectionWalk = "deep" | "wide";
 
-export type ProjectionFetch = { op: "list"; path: string; forgot?: string[]; walk?: ProjectionWalk } | { op: "read"; path: string; off: number; len: number };
+/** The most files one `bulk` question names, and the most bytes of each that come (a file bigger than this is read in pieces, by `read`). */
+export const PROJECTION_BULK_FILES = 4000;
+export const PROJECTION_BULK_FILE_BYTES = 256 * 1024;
+
+/**
+ * `bulk`: many small files in one question, by their paths from the folder (`path` is ""). A repository's loose
+ * refs, a tree's instruction files: thousands of files of a few bytes, each of which was a round trip of its own.
+ * A computer that does not know the question answers EIO, and the machine goes back to one `read` per file.
+ */
+export type ProjectionFetch =
+  | { op: "list"; path: string; forgot?: string[]; walk?: ProjectionWalk }
+  | { op: "read"; path: string; off: number; len: number }
+  | { op: "bulk"; path: ""; paths: string[] };
+/**
+ * A `bulk` answer: each file's bytes (base64) by its path, whole or its first `PROJECTION_BULK_FILE_BYTES`. A path
+ * that is missing was not read (it is gone, hidden, not a file, or the answer was full at `PROJECTION_READ_BYTES`):
+ * the machine asks for it by itself when something reads it.
+ */
+export type ProjectionBulk = { files: Record<string, string> };
 /** The Ext `fetch` body the computer gets. */
 export type ProjectionAsk = ProjectionFetch & { req: string; id: string };
 /** A `list` answer: the asked directory, and as many directories near it as fit (below it, then beside it, then further up), each by its path from the folder ("" for the folder). */
