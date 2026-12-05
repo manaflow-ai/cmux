@@ -191,6 +191,19 @@ pub fn reconnect_reply(frame: &str) -> Option<String> {
 /// `data.reason` of [`reconnect_reply`].
 pub const RECONNECT_REASON: &str = "local_app.token_renewed";
 
+/// Which way a first frame that is not this launch's LocalApp hello missed it, for the log line
+/// that names such a pane connection (never the token itself).
+pub fn token_case(frame: &str) -> &'static str {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(frame) else { return "not JSON" };
+    if v.get("method").and_then(serde_json::Value::as_str) != Some(crate::rpc::method::INITIALIZE) {
+        return "first frame not initialize";
+    }
+    match v.pointer(&format!("/params/_meta/acpmux/{TOKEN_FIELD}")) {
+        None => "no token",
+        Some(_) => "another launch's token",
+    }
+}
+
 /// `frame` without the token field, so the token never reaches the
 /// protocol handler, a log or a reply.
 pub fn strip_token(frame: &str) -> String {

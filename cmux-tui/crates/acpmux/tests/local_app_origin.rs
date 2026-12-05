@@ -287,6 +287,34 @@ async fn a_pane_that_read_a_removed_or_replaced_token_file_reconnects_as_local()
     assert!(!d.home.join("run/localapp.token").exists(), "only the pane's hello puts it back");
 }
 
+/// The pane's own hello whose first frame comes after the daemon's wait for it (the app busy right
+/// after a daemon restart) is closed, never served as a remote client: served, its late
+/// `initialize` kept the connection remote for its whole life and every Claude chat of this Mac
+/// refused the person's own app (D13). Leo, 2026-12-05, of that refusal (paraphrased): what is
+/// this message. Its reconnect, with the token in time, is local.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_hello_whose_first_frame_is_late_is_closed_and_its_reconnect_is_local() {
+    let d = Daemon::start("late-first-frame");
+    let mut req = d.ws.as_str().into_client_request().unwrap();
+    let h = req.headers_mut();
+    h.insert("authorization", format!("Bearer {}", d.listener_token).parse().unwrap());
+    h.insert("origin", PANE.parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.expect("upgrade");
+    // Past the daemon's 10 s wait for the first frame, the connection ends with nothing served.
+    let ended = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match ws.next().await {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "a pane hello with no first frame in time is closed");
+    let (_, init) = hello(&d, Some(PANE), Some(&d.local_token())).await;
+    assert_eq!(origin_of(&init), "local", "{init}");
+}
+
 /// The agent pane's chat menu (cx-jlzsf): Archive and Mark as Unread are
 /// acpmux requests the page sends on its own connection, the app's pane
 /// (LocalApp) and a plain browser tab on the listener (the dev host, remote
