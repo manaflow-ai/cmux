@@ -420,7 +420,8 @@ struct TabContextMenuActionsTests {
             let recorder = Self.install(services)
             let stage = try await Self.stage(.terminal, services, connection, recorder)
             let top = Self.menu(stage).items.filter { !$0.isSeparatorItem && !$0.isHidden }.map { ActionRegistry.menuRun(of: $0)?.id.rawValue ?? $0.title }
-            let expected = ["newTab.toRight", "tabGroup.create", "tabGroup.addTab", "duplicateTab", "palette.toggleTabPin",
+            // Rename Tab is a top-level row (#75253), not only More's.
+            let expected = ["newTab.toRight", "tabGroup.create", "tabGroup.addTab", "renameTab", "duplicateTab", "palette.toggleTabPin",
                             "closeTab", "closeOtherTabsInPane", "closeTabsToRight"]
             #expect(Array(top.prefix(expected.count)) == expected, "\(top)")
             #expect(top.count == expected.count + 3, "after Close Tabs to the Right: Copy, More, Customize Menu…; got \(top)")

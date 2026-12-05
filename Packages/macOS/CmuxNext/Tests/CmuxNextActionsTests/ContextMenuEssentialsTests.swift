@@ -269,7 +269,7 @@ struct ContextMenuEssentialsTests {
         #expect(tab.suffix(6) == ["closeTab", "closeOtherTabsInPane", "closeTabsToRight", "—", "palette.copySurfaceLink", "More"])
         // The group rows stay at the top (Lawrence 2026-10-14, "my groups UI is lost"; check-group-menus.py).
         #expect(["tabGroup.create", "tabGroup.addTab", "tabGroup.removeTab"].allSatisfy(tab.contains))
-        #expect(allActions(registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: "t"))).contains("renameTab") && tab.contains("palette.toggleTabPin"))
+        #expect(tab.contains("renameTab") && tab.contains("palette.toggleTabPin"))
         let pane = rows(registry.makeContextMenu(for: .pane, target: ActionTargetRef(kind: .pane, id: "p")))
         #expect(pane.suffix(3) == ["More", "—", "closePane"])
         #expect(pane.filter { $0 != "—" }.count <= 8)
@@ -291,15 +291,15 @@ struct ContextMenuEssentialsTests {
     }
 
     /// New Tab to the Right and the group rows (Lawrence's guard, check-group-menus.py), then the
-    /// frequent rows; moves remain in More.
+    /// frequent rows led by Rename Tab (#75253: it was only in More); moves remain in More.
     @Test func theTabMenuFollowsChromesOrder() {
         let menu = registry().makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: "t"))
         let tab = rows(menu)
         #expect(tab == ["newTab.toRight", "tabGroup.create", "tabGroup.addTab", "tabGroup.removeTab", "—",
-                        "reloadTab", "duplicateTab", "palette.toggleTabPin", "toggleTabAudioMute",
+                        "renameTab", "reloadTab", "duplicateTab", "palette.toggleTabPin", "toggleTabAudioMute",
                         "closeTab", "closeOtherTabsInPane", "closeTabsToRight", "—", "palette.copySurfaceLink", "More"])
         // The rest moved into More, not gone: Close Tabs to the Left (not in Chrome) and Move Tab to New Window.
-        for id in ["closeTabsToLeft", "tab.moveToNewWindow", "renameTab", "tab.restart"] {
+        for id in ["closeTabsToLeft", "tab.moveToNewWindow", "tab.restart"] {
             #expect(allActions(menu).contains(id), "\(id)")
         }
     }

@@ -130,8 +130,9 @@ import Testing
                 }
             }
             // A workspace row's and a tab's menu also have Copy ▸ (ContextMenuEssentials.copyFolder, Leo 2026-10-29).
-            // The workspace row's also has Mark as Read or Mark as Unread after Pin, as classic (#44931).
-            let cap = context == .workspaceRow ? 14 : [.terminalSelection, .tab].contains(context) ? 13 : 12
+            // The workspace row's also has Mark as Read or Mark as Unread after Pin, as classic (#44931), and a
+            // tab's Rename Tab (#75253: it had been only in More).
+            let cap = [.workspaceRow, .tab].contains(context) ? 14 : context == .terminalSelection ? 13 : 12
             // Rows of which the App shows one (Mark as Read or Unread) count once.
             let shown = ContextMenuEssentials.shownRowCount(rows.compactMap { entry -> String? in if case .action(let id) = entry { id.rawValue } else { "" } })
             if !Self.countedAtItsBuilder.contains(context) {

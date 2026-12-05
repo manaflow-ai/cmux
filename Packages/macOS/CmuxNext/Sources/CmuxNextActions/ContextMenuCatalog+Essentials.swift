@@ -68,12 +68,13 @@ nonisolated enum ContextMenuEssentials {
                             close: ["workspace.toggleArchive", "closeWorkspace"], beforeMore: copyFolder, more: workspaceMore),
         // New Tab to the Right and the group rows stay at the top (Lawrence 2026-10-14, "my groups
         // UI is lost"; scripts/cmux-next/check-group-menus.py), then the frequent tab actions (Leo
-        // 2026-10-23: keep the obviously useful rows), then Copy ▸ and More. Moves, Rename and
+        // 2026-10-23: keep the obviously useful rows) led by Rename Tab (#75253: "im not able to
+        // rename my tabs here"; #22215 had moved it into More), then Copy ▸ and More. Moves and
         // Restart remain in More; specialist commands stay in the palette. Target-aware filtering
         // still hides page-only rows for terminal tabs.
         .tab: Rows(top: [.action("newTab.toRight"), .action("tabGroup.create"), .choices("tabGroup.addTab"), .action("tabGroup.removeTab"),
                          .separator,
-                         .action("reloadTab"), .action("duplicateTab"),
+                         .action("renameTab"), .action("reloadTab"), .action("duplicateTab"),
                          .action("palette.toggleTabPin"), .action("toggleTabAudioMute"),
                          .action("closeTab"), .action("closeOtherTabsInPane"), .action("closeTabsToRight")],
                    close: [], beforeMore: copyFolder),

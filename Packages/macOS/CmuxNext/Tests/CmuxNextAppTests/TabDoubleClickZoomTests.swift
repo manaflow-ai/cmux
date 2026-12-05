@@ -20,12 +20,13 @@ typealias ZoomStripID = CmuxNextTabs.TabID
                               backing: .buffered, defer: false)
         private(set) var intents: [TabStripIntent] = []
 
-        init(renames: Bool = false) {
+        init(renames: Bool = false, titleRenames: ((ZoomStripID) -> Bool)? = nil) {
             let tabs = (0..<3).map { TabItem(id: ZoomStripID("tab\($0)"), title: "A tab with a long enough title \($0)") }
             model = TabStripModel(tabs: tabs, selectedID: ZoomStripID("tab0"))
             strip = TabStripView(model: model)
             strip.dragsWindowFromEmptySpace = false
             strip.renamesOnDoubleClick = renames
+            strip.renamesTitleOnDoubleClick = titleRenames
             strip.frame = NSRect(x: 0, y: 0, width: 700, height: TabStripView.preferredHeight)
             window.contentView = strip
             window.orderFrontRegardless()
@@ -38,6 +39,26 @@ typealias ZoomStripID = CmuxNextTabs.TabID
             let cell = try #require(strip.cells[id])
             let point = CGPoint(x: cell.frame.minX + cell.frame.width * 0.3, y: cell.frame.midY)
             return strip.convert(strip.convert(point, from: strip.tabsClip), to: nil)
+        }
+
+        /// The middle of tab `id`'s drawn title, in window coordinates.
+        func title(_ id: ZoomStripID) throws -> CGPoint {
+            let cell = try #require(strip.cells[id])
+            let rect = try #require(cell.titleHitRect, "tab \(id) draws no title")
+            let point = CGPoint(x: cell.frame.minX + rect.minX + min(rect.width, 40) / 2, y: cell.frame.midY)
+            return strip.convert(strip.convert(point, from: strip.tabsClip), to: nil)
+        }
+
+        /// Tab `id`'s icon, left of its title, in window coordinates.
+        func icon(_ id: ZoomStripID) throws -> CGPoint {
+            let cell = try #require(strip.cells[id])
+            let rect = try #require(cell.titleHitRect)
+            let point = CGPoint(x: cell.frame.minX + rect.minX - 6, y: cell.frame.midY)
+            return strip.convert(strip.convert(point, from: strip.tabsClip), to: nil)
+        }
+
+        var renames: [(ZoomStripID, String)] {
+            intents.compactMap { if case .renameCommitted(let id, let name) = $0 { (id, name) } else { nil } }
         }
 
         /// A press and release; `clickCount` 2 is the second click of a double-click.
@@ -111,6 +132,46 @@ typealias ZoomStripID = CmuxNextTabs.TabID
         harness.doubleClick(try harness.body(ZoomStripID("tab1")))
         #expect(harness.zooms.isEmpty)
         #expect(harness.strip.inlineRenameField != nil)
+    }
+
+    /// #75253: a pane tab's title renames on double-click: the editor opens over it, prefilled, and Return sends the
+    /// new name; the pane does not zoom.
+    @Test func doubleClickingATabsTitleRenamesIt() throws {
+        let harness = StripHarness(titleRenames: { _ in true })
+        defer {
+            harness.strip.cancelInlineRename()
+            harness.tearDown()
+        }
+        let tab = ZoomStripID("tab1")
+        harness.doubleClick(try harness.title(tab))
+        #expect(harness.zooms.isEmpty, "\(harness.intents)")
+        let field = try #require(harness.strip.inlineRenameField, "no editor opened over the title")
+        #expect(field.stringValue == "A tab with a long enough title 1")
+        field.stringValue = "  Build logs "
+        harness.strip.commitInlineRename()
+        #expect(harness.renames.map(\.0) == [tab])
+        #expect(harness.renames.map(\.1) == ["Build logs"])
+        #expect(harness.strip.inlineRenameField == nil)
+    }
+
+    /// Off the title (the icon) the double-click still zooms the pane.
+    @Test func doubleClickingATabsIconStillZooms() throws {
+        let harness = StripHarness(titleRenames: { _ in true })
+        defer { harness.tearDown() }
+        let tab = ZoomStripID("tab1")
+        harness.doubleClick(try harness.icon(tab))
+        #expect(harness.zooms == [tab])
+        #expect(harness.strip.inlineRenameField == nil)
+    }
+
+    /// A tab the App cannot name (one only this app holds) zooms from its title too.
+    @Test func aTabThatCannotBeNamedZoomsFromItsTitle() throws {
+        let harness = StripHarness(titleRenames: { $0 != ZoomStripID("tab1") })
+        defer { harness.tearDown() }
+        let tab = ZoomStripID("tab1")
+        harness.doubleClick(try harness.title(tab))
+        #expect(harness.zooms == [tab])
+        #expect(harness.strip.inlineRenameField == nil)
     }
 
     /// The pane runs Toggle Pane Zoom on itself (not the tab: a window's own page is in no store).
