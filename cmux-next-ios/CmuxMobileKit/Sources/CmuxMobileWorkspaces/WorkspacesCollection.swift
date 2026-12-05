@@ -421,6 +421,13 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private(set) var liveSlidRows = 0
     private(set) var liveFadedInRows = 0
     private(set) var liveLeavingRows = 0
+    /// Rows that left the screen with no copy to draw them out (the snapshot gave none).
+    private(set) var liveLeavingRowsNotCopied = 0
+    /// Whether a leaving row's copy is made after the apply (the default) or, with
+    /// `devswitch.workspaces.liveCopies` = `before`, before it (`applyInScreenSpace`).
+    private static var copiesAfterApply: Bool {
+        UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + "workspaces.liveCopies") != "before"
+    }
     /// Cells `settleShownCells` found off their row's laid-out frame after a live apply, and the
     /// first one (tests).
     private(set) var settledCells = 0
@@ -1069,12 +1076,23 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             before[id] = frame.minY - offsetBefore
             placed.append(ShownRow(id: id, top: frame.minY - offsetBefore, height: frame.height))
         }
-        // Copies of the rows on screen that may leave it, when one may: the rows on screen are no
-        // longer one run in the same order, or nothing keeps them in place (the top of the list).
-        // Only those rows (`mayLeave`): a copy is a round trip to the render server, and copying
-        // every row on screen for each new workspace cost the live apply most of its time.
+        // A row that leaves the screen is drawn out by a copy of it, and a copy is a round trip to
+        // the render server: the largest part of a live apply when every row that might leave was
+        // copied before the apply (two or three rows for each new workspace at the top of the
+        // list, every row on screen when the row being read went; 2026-12-05). So the copies are
+        // made after the apply, of exactly the rows that left: until this turn's changes commit,
+        // the render server still holds each cell as it was drawn, also one the list has since
+        // hidden or given to another row. Before the apply only where each row is drawn is read.
+        // `devswitch.workspaces.liveCopies` = `before` keeps the earlier way (the rows that may
+        // leave, copied before the apply).
+        let copiesAfter = Self.copiesAfterApply
         var copies: [String: UIView] = [:]
-        if anchor == nil || Self.screenChanges(shown.map(\.id), in: snapshot) {
+        var drawn: [String: CGRect] = [:]
+        if copiesAfter {
+            for (id, cell) in shown { drawn[id] = cell.layer.presentation()?.frame ?? cell.frame }
+        } else if anchor == nil || Self.screenChanges(shown.map(\.id), in: snapshot) {
+            // The rows on screen that may leave it, when one may: the rows on screen are no longer
+            // one run in the same order, or nothing keeps them in place (the top of the list).
             Self.timed("ws.ls.copies") {
                 let kept = anchor?.ids.first(where: { !travelled.contains($0.id) && snapshot.indexOfItem($0.id) != nil })?.id
                 let range = collectionView.contentSize.height + collectionView.adjustedContentInset.top
@@ -1120,6 +1138,21 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             if let beside, abs(beside) > 0.5 { slide(row.cell.layer, from: beside, why: "beside") }
         }
         let still = Set(after.map(\.id))
+        if copiesAfter {
+            Self.timed("ws.ls.copies") {
+                for (id, cell) in shown where !still.contains(id) {
+                    guard let frame = drawn[id],
+                          let copy = cell.resizableSnapshotView(from: CGRect(origin: .zero, size: frame.size),
+                                                                afterScreenUpdates: false, withCapInsets: .zero) else {
+                        liveLeavingRowsNotCopied += 1
+                        continue
+                    }
+                    copy.frame = frame
+                    copy.isUserInteractionEnabled = false
+                    copies[id] = copy
+                }
+            }
+        }
         for (id, copy) in copies where !still.contains(id) {
             // Where it was on screen: the same place in the content, moved with the offset.
             copy.frame.origin.y += offsetAfter - offsetBefore
