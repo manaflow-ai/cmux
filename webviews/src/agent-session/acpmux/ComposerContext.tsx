@@ -1366,7 +1366,7 @@ export function ComposerContext({
                         label: t(CONTEXT_LABELS.newCloudMachine),
                         // What one gives, as the environment picker's row says it.
                         detail: t("composer.newCloudMachineDetail"),
-                        onSelect: () => onboardingConnect?.("cloud"),
+                        onSelect: () => onboardingConnect?.(cloudSignedIn === true ? "cloud" : "cloudSignIn"),
                       },
                     ]
                   : !started && onConnect && !connectOnlyWhenEmpty
@@ -1385,7 +1385,8 @@ export function ComposerContext({
                           id: "cloud",
                           label: t(CONTEXT_LABELS.newCloudMachine),
                           detail: t("composer.newCloudMachineDetail"),
-                          onSelect: () => onConnect("cloud"),
+                          // Signed out (or not yet known), New Cloud Machine signs in first (cloudGate.ts).
+                          onSelect: () => onConnect(cloudSignedIn === true ? "cloud" : "cloudSignIn"),
                         },
                       ]
                     : undefined
@@ -1396,7 +1397,7 @@ export function ComposerContext({
           )}
           {started && placeControl}
           {!started && newTabPlaceControl}
-          {cloudOptionsShown && runMode?.cloudOptions && (
+          {cloudOptionsShown && runMode?.cloudOptions && cloudSignedIn === true && (
             // This Mac's folder going to Cloud: the variables section reads its .env names.
             <CloudOptionsMenu {...runMode.cloudOptions} cwd={localOnCloud ? pickedFolder : undefined} />
           )}

@@ -10,6 +10,7 @@ import { translate } from "../i18n";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { CloudOptionsMenu } from "./CloudOptionsMenu";
 import type { CloudOptionsState } from "./types";
+import { setLinkScheme } from "../links";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -246,4 +247,25 @@ test("Environment variables links directly to Settings > Cloud > Cloud Environme
     dom!.window.HTMLAnchorElement.prototype.click = origClick;
   }
   expect(clicked).toEqual(["cmux://settings/cloud/cloudEnvironments"]);
+});
+
+test("a tagged build's Environment variables opens Settings in its own scheme, not cmux://", async () => {
+  // A dev build answers only cmux-dev-<tag>://; a cmux:// link opened another installed cmux, or nothing.
+  setLinkScheme("cmux-dev-envmaster");
+  try {
+    await openMenu();
+    const clicked: string[] = [];
+    const origClick = dom!.window.HTMLAnchorElement.prototype.click;
+    dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+      clicked.push(this.href);
+    };
+    try {
+      await act(async () => document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!.click());
+    } finally {
+      dom!.window.HTMLAnchorElement.prototype.click = origClick;
+    }
+    expect(clicked).toEqual(["cmux-dev-envmaster://settings/cloud/cloudEnvironments"]);
+  } finally {
+    setLinkScheme(undefined);
+  }
 });
