@@ -47,6 +47,12 @@ final class BrowserAgentLeasePresenter {
         } else {
             lease.agentWaits ? .agentWaits : .handBack
         }
+        if lease.agentDrives, Self.border(on: chrome) == nil {
+            // The border's dim goes under the card (overlays stack in the order they were added): a card
+            // shown before the border (the Hand back pill) is made again above it.
+            if let card = Self.card(on: chrome) { chrome.pageOverlays.remove(card) }
+            _ = makeBorder(on: chrome)
+        }
         let card = Self.card(on: chrome) ?? makeCard(on: chrome, board: board)
         card.show(.init(agent: lease.agent, color: color, mode: mode))
         let refusals = board.refusedInputs[tabID] ?? 0

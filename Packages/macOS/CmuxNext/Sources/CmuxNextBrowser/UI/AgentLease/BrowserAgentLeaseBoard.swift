@@ -155,6 +155,11 @@ public final class BrowserAgentLeaseBoard {
             hover(tab ?? tabOfCard(under: event, in: window))
             guard let tab, let owner = event.trackingArea?.owner as? NSView else { return false }
             return isInPage(owner, of: tab)
+        case .appKitDefined:
+            // The person left the app (Command-Tab, a click in another app): no pointer move tells the guard
+            // the page is no longer under the pointer, so it must not stay dimmed behind the next app.
+            if event.subtype == .applicationDeactivated { hover(nil) }
+            return false
         case .scrollWheel, .magnify, .rotate, .swipe, .smartMagnify, .beginGesture, .endGesture, .pressure:
             return drivenTab(under: event, in: window) != nil
         default:

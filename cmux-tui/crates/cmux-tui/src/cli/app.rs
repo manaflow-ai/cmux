@@ -1216,7 +1216,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
     if let Some(refusal) = chief_action_refusal(method, &params) {
         return Ran::Done(super::wire::print_operation_error(&refusal, global.output));
     }
-    if let Some(refusal) = refusals::lease_refusal(method, &params) {
+    if let Some(refusal) = refusals::lease_refusal(stream, method, &params) {
         return Ran::Done(super::wire::print_local_error(&refusal, global.output, 1));
     }
     let cli_name = params.get("cli") == Some(&Value::Bool(true));

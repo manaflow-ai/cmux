@@ -127,6 +127,11 @@ import Testing
         let border = try #require(f.chrome.pageOverlays.views.lazy.compactMap { $0 as? BrowserAgentLeaseBorder }.first,
                                   "a driven page has no agent overlay")
         #expect(!border.dimmed, "the page dims before the pointer is on it")
+        let views = f.chrome.pageOverlays.views
+        let card = try #require(BrowserAgentLeasePresenter.card(on: f.chrome), "a driven page has no card")
+        let borderIndex = try #require(views.firstIndex { $0 === border })
+        let cardIndex = try #require(views.firstIndex { $0 === card })
+        #expect(borderIndex < cardIndex, "the dim covers the Take over card")
 
         #expect(f.blocks(f.mouse(.mouseMoved, at: f.onPage)))
         await f.rendered { border.dimmed }
@@ -143,6 +148,15 @@ import Testing
         #expect(!f.blocks(f.mouse(.mouseMoved, at: f.offPage)))
         await f.rendered { !border.dimmed }
         #expect(!border.dimmed, "the page stays dimmed after the pointer left it")
+
+        // The person switches apps with the pointer on the page: no move tells the guard it left.
+        #expect(f.blocks(f.mouse(.mouseMoved, at: f.onPage)))
+        await f.rendered { border.dimmed }
+        let deactivated = NSEvent.otherEvent(with: .appKitDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                             subtype: NSEvent.EventSubtype.applicationDeactivated.rawValue, data1: 0, data2: 0)!
+        #expect(!f.blocks(deactivated), "the app's own deactivation was kept from it")
+        await f.rendered { !border.dimmed }
+        #expect(!border.dimmed, "the page stays dimmed behind the next app's window")
     }
 }
 
