@@ -223,13 +223,17 @@ CATCH_UP = yaml.safe_load(WORKFLOW.read_text())["jobs"]["catch-up"]
 CATCH_UP_STEP = next(step for step in CATCH_UP["steps"] if step.get("name") == "Rerun the requests a spent rate limit refused")
 
 # `api rate_limit` prints $FAKE_DIR/left; `api .../runs/ID/jobs` prints $FAKE_DIR/jobs, or fails when
-# $FAKE_DIR/jobs_fail exists; the dispatch-run list prints $FAKE_DIR/vruns; any other `api` call prints
-# $FAKE_DIR/runs (the --jq output); `run rerun ID` appends ID to $FAKE_DIR/reran.
+# $FAKE_DIR/jobs_fail exists; the dispatch-run list prints $FAKE_DIR/vruns; a pull read uses $FAKE_DIR/pull-PR.
+# The request-run list prints $FAKE_DIR/runs; `run rerun ID` appends ID to $FAKE_DIR/reran.
 FAKE_GH_CATCH_UP = """#!/usr/bin/env bash
 if [ "$1" = "api" ] && [ "$2" = "rate_limit" ]; then cat "$FAKE_DIR/left"; exit 0; fi
 if [ "$1" = "api" ] && [[ "$2" == */jobs ]]; then
   [ -e "$FAKE_DIR/jobs_fail" ] && { echo "HTTP 502" >&2; exit 1; }
   cat "$FAKE_DIR/jobs" 2>/dev/null; exit 0
+fi
+if [ "$1" = "api" ] && [[ "$2" == repos/*/pulls/* ]]; then
+  cat "$FAKE_DIR/pull-${2##*/}"
+  exit $?
 fi
 if [ "$1" = "api" ] && [[ "$*" == *event=workflow_dispatch* ]]; then cat "$FAKE_DIR/vruns" 2>/dev/null; exit 0; fi
 if [ "$1" = "api" ]; then echo "$*" > "$FAKE_DIR/list_args"; cat "$FAKE_DIR/runs"; exit 0; fi
@@ -242,7 +246,10 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
     """2026-11-29 01:5xZ: the installation pool reset 3576 s out, every iOS PR's request failed, and nothing reran
     them, so they stayed red (NOW: "request cmux ios verify, red on 4 PRs")."""
 
-    def run_step(self, runs, left=900, vruns=(), jobs=None):
+    HEAD = "449ba1c90b10bca27d56aa96cc9f68fcf9c0ab22"
+    OLD_HEAD = "ae42bdcb5d14b742b7a8024418cc3a49df00a0bc"
+
+    def run_step(self, runs, left=900, vruns=(), jobs=None, pulls=()):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             bin_dir = tmp / "bin"
@@ -253,6 +260,8 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
             (tmp / "left").write_text(f"{left}\n")
             (tmp / "runs").write_text("".join("\t".join(map(str, r)) + "\n" for r in runs))
             (tmp / "vruns").write_text("".join("\t".join(map(str, r)) + "\n" for r in vruns))
+            for pr, state, head in pulls:
+                (tmp / f"pull-{pr}").write_text(f"{state}\t{head}\tfeat-cmux-next\tmanaflow-ai/cmux\n")
             if jobs is None:
                 (tmp / "jobs_fail").write_text("")
             else:
@@ -292,11 +301,28 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
         self.assertEqual((proc.returncode, len(reran)), (0, int(CATCH_UP_STEP["env"]["CATCH_UP_MAX"])))
 
     def test_reruns_the_failed_verify_job_of_a_red_dispatch(self):
-        vruns = [(46298000001, "cmux ios verify #68001 at abc", "failure", 1)]
-        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[141456450399])
+        vruns = [(46298000001, f"cmux ios verify #68001 at {self.HEAD}", "failure", 1)]
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[141456450399],
+                                             pulls=[(68001, "open", self.HEAD)])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(reran, ["46298000001"])
         self.assertIn("reran 1 red verify run(s)", summary)
+
+    def test_a_red_at_an_old_head_cannot_interrupt_the_live_verification(self):
+        vruns = [(46298000002, f"cmux ios verify #68001 at {self.HEAD}", "-", 1),
+                 (46298000001, f"cmux ios verify #68001 at {self.OLD_HEAD}", "failure", 1)]
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[141456450399],
+                                             pulls=[(68001, "open", self.HEAD)])
+        self.assertEqual((proc.returncode, reran), (0, []), proc.stdout + proc.stderr)
+        self.assertIn("reran 0 red verify run(s)", summary)
+
+    def test_closed_and_unreadable_pulls_do_not_restart_failed_verifies(self):
+        vruns = [(46298000002, f"cmux ios verify #68001 at {self.HEAD}", "failure", 1),
+                 (46298000001, f"cmux ios verify #68002 at {self.HEAD}", "failure", 1)]
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[141456450399],
+                                             pulls=[(68001, "closed", self.HEAD)])
+        self.assertEqual((proc.returncode, reran), (0, []), proc.stdout + proc.stderr)
+        self.assertIn("reran 0 red verify run(s)", summary)
 
     def test_a_verify_red_minutes_ago_waits_out_its_backoff(self):
         # Run 46587900962 (#71160, 12-01 06:06-06:18Z): catch-up reran each controller-probe red within a minute,
@@ -304,19 +330,20 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
         now = int(time.time())
         recent = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 120))
         old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 1500))
-        vruns = [(46587900962, "cmux ios verify #71160 at 449ba1c9", "failure", 2)]
+        vruns = [(46587900962, f"cmux ios verify #71160 at {self.HEAD}", "failure", 2)]
         proc, summary, reran = self.run_step([], vruns=vruns, jobs=[f"142441886575\t{recent}"])
         self.assertEqual((proc.returncode, reran), (0, []), proc.stdout + proc.stderr)
         self.assertIn("waits", summary)
         # Attempt 2 waits 20 min: 25 min after it ended, it is rerun.
-        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[f"142441886575\t{old}"])
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[f"142441886575\t{old}"],
+                                             pulls=[(71160, "open", self.HEAD)])
         self.assertEqual((proc.returncode, reran), (0, ["46587900962"]), proc.stdout + proc.stderr)
         self.assertIn("reran 1 red verify run(s)", summary)
 
     def test_an_unreadable_jobs_list_skips_the_run_instead_of_failing_the_step(self):
         # Run 46298059257 (job 141456450312, 11-29 18:56Z): a failed jobs read ended the step with exit 1 and no
         # output under `bash -e` with pipefail, and the base went red.
-        vruns = [(46298000001, "cmux ios verify #68001 at abc", "failure", 1)]
+        vruns = [(46298000001, f"cmux ios verify #68001 at {self.HEAD}", "failure", 1)]
         proc, summary, reran = self.run_step([], vruns=vruns, jobs=None)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(reran, [])
