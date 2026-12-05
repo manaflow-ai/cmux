@@ -19,9 +19,12 @@ import type { Feature, FeatureCtx, MachineAdmission, RouteHandler, Routes } from
 //   CLOUD_TS_STACK_PROJECT_ID, CLOUD_TS_STACK_SECRET_SERVER_KEY, CLOUD_TS_STACK_API_URL
 //                               the sign-in service to read records from. Without them only an
 //                               operator's pin (`PUT /v1/teams/:teamId/plan`) and the default apply.
+//   CLOUD_TS_PLAN_REFUSED_FRESH_MS  how soon a refused team's plan is read again (15000).
 //   CLOUD_TS_PLAN_SWEEP_MS      how often running machines' time is added to the month's hours (60000).
 
 export const PLAN_FRESH_MS = 10 * 60_000;
+/** After a plan refusal the team's copy is read again this soon, for PLAN_FRESH_MS: a person who just subscribed or upgraded is let in on the retry. */
+export const PLAN_REFUSED_FRESH_MS = 15_000;
 
 /** The entitlement key of a record whose plan is set but grants no machines (an operator's "free", an unknown id). */
 export const RESTRICTED = "restricted";
@@ -174,6 +177,7 @@ export function createPlans(o: PlansOpts = {}): Plans {
   let lastMeter = 0;
   const now = o.now ?? Date.now;
   const reads = new Map<string, Promise<string | null>>(); // one read of a team at a time
+  const refusedAt = new Map<string, number>(); // team -> its last plan refusal
 
   const enforced = () => ctx.env.CLOUD_TS_PLAN_ENTITLEMENTS === "on";
   /** The operator and the machines themselves are not customers: a service principal, the single local admin, the spares. */
@@ -225,7 +229,9 @@ export function createPlans(o: PlansOpts = {}): Plans {
     const pin = pinned(teamId);
     if (pin !== undefined) return Promise.resolve(pin);
     const c = cached(teamId);
-    if (c && now() - c.checked_at < PLAN_FRESH_MS) return Promise.resolve(withDefault(c.plan_key));
+    const refused = refusedAt.get(teamId);
+    const freshFor = refused !== undefined && now() - refused < PLAN_FRESH_MS ? Number(ctx.env.CLOUD_TS_PLAN_REFUSED_FRESH_MS ?? PLAN_REFUSED_FRESH_MS) : PLAN_FRESH_MS;
+    if (c && now() - c.checked_at < freshFor) return Promise.resolve(withDefault(c.plan_key));
     const { subject, company } = subjectOf(teamId);
     if (!source || !subject) return Promise.resolve(withDefault(company ? "company" : null));
     let read = reads.get(teamId);
@@ -254,6 +260,11 @@ export function createPlans(o: PlansOpts = {}): Plans {
   /** Throws the refusal for one more machine of `size` under `key`, or returns when it is let in. */
   const check = (teamId: string, key: string | null, a: { action: "create" | "resume"; size: MachineSize; pooled?: boolean }) => {
     const plan = key === RESTRICTED ? null : limitsOf(key);
+    // What a new plan would lift is read again soon (keyFresh).
+    if (!plan || !plan.sizes.includes(a.size)) {
+      if (refusedAt.size >= 5000) refusedAt.clear();
+      refusedAt.set(teamId, now());
+    }
     if (!plan) throw new Refused("cloud_plan_required", "This account has no plan with Cloud machines.", { team: teamId, plans: [...OFFERED_PLANS], upgrade_plan: OFFERED_PLANS[0] });
     if (!plan.sizes.includes(a.size))
       throw new Refused("cloud_size_locked", `This plan does not include a ${SIZES[a.size].vcpu} vCPU machine.`, { needed: a.size, allowed: largest(plan), upgrade_plan: plan.upgradePlan, plan: plan.planId });

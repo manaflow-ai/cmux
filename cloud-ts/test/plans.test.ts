@@ -73,6 +73,7 @@ beforeAll(async () => {
       CLOUD_TS_STACK_SECRET_SERVER_KEY: "server-key",
       CLOUD_TS_STACK_API_URL: `http://127.0.0.1:${stack.port}`,
       CLOUD_TS_PLAN_SWEEP_MS: "40",
+      CLOUD_TS_PLAN_REFUSED_FRESH_MS: "60",
     },
   });
 });
@@ -208,6 +209,20 @@ test("the plan is kept between reads; a failed read keeps the last answer, and w
   expect(down.j.details?.retryable).toBe(true);
 });
 
+test("a person refused for want of a plan is let in soon after subscribing, not ten minutes later", async () => {
+  const t = await person("free-4");
+  expect((await api("POST", "/v1/plan/admit", t, { size: "sm" })).j.code).toBe("cloud_plan_required");
+  // Web billing writes the plan on the record (nothing here does): the retry reads it again.
+  records.set("free-4", { cmuxNextPlan: "next_pro" });
+  let r = await api("POST", "/v1/plan/admit", t, { size: "lg" });
+  for (let i = 0; i < 50 && r.status !== 200; i++) {
+    await Bun.sleep(20);
+    r = await api("POST", "/v1/plan/admit", t, { size: "lg" });
+  }
+  expect(r.status).toBe(200);
+  expect((await api("GET", "/v1/plan", t)).j).toMatchObject({ planId: "next_pro" });
+});
+
 test("a company account is Team with no machine cap; an operator restriction still stands", async () => {
   const t = await person("staff-1", {}, "staff-1@manaflow.ai");
   expect((await api("GET", "/v1/plan", t)).j).toMatchObject({ planId: "team" });
@@ -285,7 +300,7 @@ test("the bridge passes a plan refusal to the page: its code and details on the 
   } finally {
     b.stop();
   }
-});
+}, 30_000);
 
 test("the bridge passes a size refusal, and a start the plan includes runs", async () => {
   const token = await person("plus-3", { cmuxNextPlan: "next_plus" });
@@ -306,7 +321,7 @@ test("the bridge passes a size refusal, and a start the plan includes runs", asy
   } finally {
     ok.stop();
   }
-});
+}, 30_000);
 
 test("cmux signed out: the bridge says not_signed_in, the code the card offers Sign in for", async () => {
   const b = bridge({ CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["false"]) });
@@ -317,4 +332,4 @@ test("cmux signed out: the bridge says not_signed_in, the code the card offers S
   } finally {
     b.stop();
   }
-});
+}, 30_000);

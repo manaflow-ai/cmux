@@ -45,6 +45,9 @@ export type CloudV2Port = {
   on(): boolean;
   /// The harness family of a catalog entry (`claude-sr` is `claude`), if known.
   family(harness: string): string | undefined;
+  /// Whether Cloud let the opened chat's start in (App.tsx reads the chat's `_meta["cmux.cloud"]`): the bridge's
+  /// refusal (no sign-in, no plan, a size or a limit of the plan), or undefined once it is let in. Absent: never asked.
+  admitted?(sessionId: string): Promise<CloudV2Refusal | undefined>;
   /// Starts a new chat on `harness`, shows it and sends `prompt` there (HarnessSwitch `switchTo`, `pickMode`, then
   /// `send`: the switch holds the prompt and sends it to the chat it opened, after the picks). The chat's session
   /// once open, else why not, in the switch's words.
@@ -117,11 +120,40 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
       };
     // The pick was this start's: the next new chat starts on a fresh machine unless one is picked again.
     setCloudV2MachinePick(undefined);
+    // The bridge asks Cloud's plan gates before anything else: a refusal is this start's answer, in the code the
+    // current Cloud answers with, so the card draws the same sign-in, plans or size state and keeps the prompt.
+    const refusal = await port.admitted?.(opened.sessionId).catch(() => undefined);
+    if (refusal) return cloudV2RefusalAnswer(refusal);
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
     return { ok: false, code: "cloud_start_failed", ...(message ? { message } : {}), retryable: true };
   }
+}
+
+/// A start Cloud v2 refused by a rule (cloud-ts/packages/protocol/src/ext/plan.ts `Refusal`), as the bridge says it
+/// on the chat: `not_signed_in`, `cloud_plan_required`, `cloud_size_locked`, `cloud_machine_limit`,
+/// `cloud_saved_limit`, `cloud_hours_exhausted`, `cloud_plan_unavailable`.
+export type CloudV2Refusal = { code: string; message?: string; details?: Record<string, unknown> };
+
+/// Refusals a later try can pass with nothing bought: a machine paused or deleted, or the plan read again.
+const RETRYABLE_REFUSALS: ReadonlySet<string> = new Set([
+  "cloud_machine_limit",
+  "cloud_saved_limit",
+  "cloud_plan_unavailable",
+  "cloud_size_locked",
+]);
+
+/// The refusal as `cloud.startChat` would answer it (cloudRun.ts CloudStartAnswer): the page's card reads the code
+/// and details exactly as it does the current Cloud's (cloudStartProgress.ts `cloudStartEnded`).
+export function cloudV2RefusalAnswer(refusal: CloudV2Refusal): CloudStartAnswer {
+  return {
+    ok: false,
+    code: refusal.code,
+    ...(refusal.message ? { message: refusal.message } : {}),
+    ...(refusal.details ? { details: refusal.details } : {}),
+    ...(RETRYABLE_REFUSALS.has(refusal.code) ? { retryable: true } : {}),
+  };
 }
 
 /// The mode a v2 start that picked none goes in: Cloud's start mode for the agent `model` names (harnessModes.ts
@@ -157,6 +189,10 @@ export type CloudV2Meta = {
   /// A chat that has a face on this computer (it moved to Cloud or came back): where it runs now and its
   /// AutoCloud policy (cloudV2Place.ts draws Session Info's machine row from it).
   moved?: { place: "local" | "cloud"; policy: "here" | "auto" | "cloud" };
+  /// Why Cloud refused the chat's last prompt (no sign-in, a plan gate), until its next one.
+  refusal?: CloudV2Refusal;
+  /// The start passed Cloud's plan gates: what follows is the machine's.
+  admitted?: true;
 };
 
 /// A v2 machine's size as the bridge says it (`size` of its meta): its name (`sm`, `md`, ...) and what that is.
@@ -244,6 +280,27 @@ function browserRoute(value: unknown): CloudV2Browser | undefined {
   return { machine, host: "127.0.0.1", port, username, password };
 }
 
+function refusalOf(value: unknown): CloudV2Refusal | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { code, message, details } = value as Record<string, unknown>;
+  if (typeof code !== "string" || !code) return undefined;
+  return {
+    code,
+    ...(typeof message === "string" && message ? { message } : {}),
+    ...(details && typeof details === "object" && !Array.isArray(details)
+      ? { details: details as Record<string, unknown> }
+      : {}),
+  };
+}
+
+/// What a v2 chat's start came to at Cloud's plan gates, from what the bridge said of it so far: its refusal, `true`
+/// once it is let in (said so, or it has a thread or a start stage already), undefined while neither is known.
+export function cloudV2Admission(meta: CloudV2Meta | undefined): CloudV2Refusal | true | undefined {
+  if (!meta) return undefined;
+  if (meta.refusal) return meta.refusal;
+  return meta.admitted || meta.threadId || meta.stage ? true : undefined;
+}
+
 /// `_meta["cmux.cloud"]` of a v2 chat's update, or undefined for any other update.
 export function cloudV2Meta(meta: unknown): CloudV2Meta | undefined {
   const cloud = (meta as Record<string, unknown> | null | undefined)?.["cmux.cloud"];
@@ -264,6 +321,9 @@ export function cloudV2Meta(meta: unknown): CloudV2Meta | undefined {
       place: moved.place,
       policy: moved.policy === "auto" || moved.policy === "cloud" ? moved.policy : "here",
     };
+  const refusal = refusalOf(from.refusal);
+  if (refusal) out.refusal = refusal;
+  if (from.admitted === true) out.admitted = true;
   return out;
 }
 

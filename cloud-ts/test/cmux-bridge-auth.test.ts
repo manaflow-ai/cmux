@@ -167,8 +167,10 @@ test("the bridge tells cmux where the chat's thread is: status, machine and its 
     for (let i = 0; i < 200 && read().at(-1)?.status !== "idle"; i++) await Bun.sleep(25);
     const said = read();
     expect(said.length).toBeGreaterThan(1);
-    // The first is said as soon as the thread exists (the start card needs it before any reply).
-    expect(said[0]).toMatchObject({ backend: "v2", threadId: expect.stringMatching(/^th_/) });
+    // The first says Cloud let the start in (its plan gates, before any thread); the next is said as soon as the
+    // thread exists (the start card needs it before any reply).
+    expect(said[0]).toMatchObject({ backend: "v2", admitted: true, threadId: null, refusal: null });
+    expect(said[1]).toMatchObject({ backend: "v2", admitted: true, threadId: expect.stringMatching(/^th_/) });
     const last = said.at(-1)!;
     expect(last.status).toBe("idle");
     expect(last.stage).toBeNull();

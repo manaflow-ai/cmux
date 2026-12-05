@@ -5181,6 +5181,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // was never on in the app.
       on: () => cloudV2On(catalogRef.current),
       family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
+      admitted: (sessionId) => directClient.current?.cloudV2Admitted(sessionId) ?? Promise.resolve(undefined),
       open: async (harness, folder, picks, prompt) => {
         // The bridge's own start options (environment, snapshot, variables, repository) go to the
         // opened chat as given: it lists none of them.

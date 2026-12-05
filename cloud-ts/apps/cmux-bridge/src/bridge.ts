@@ -144,6 +144,8 @@ type Session = SessionRecord & {
   stage?: string;
   /** Why Cloud refused the last prompt (a plan gate, no sign-in), until the next prompt. Never stored. */
   refusal?: Refusal;
+  /** The start passed the control plane's plan gates. Never stored: a thread says as much. */
+  admitted?: boolean;
 };
 
 export class Bridge {
@@ -417,6 +419,8 @@ export class Bridge {
         // A start Cloud refused by a rule the page has a card for (sign in, a plan, a size, a limit): its code,
         // words and details, as the control plane said them (protocol ext/plan.ts).
         refusal: s.refusal ?? null,
+        // The start passed the plan gates (or has a thread already): what follows is the machine's.
+        admitted: s.admitted === true || Boolean(s.threadId),
         ...this.extras.meta(s as ExtSession),
       },
     };
@@ -587,7 +591,7 @@ export class Bridge {
   }
 
   private persist(s: Session) {
-    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, configuring: _c, loading: _g, subscribed: _s, thread: _h, refusal: _r, ...rec } = s;
+    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, configuring: _c, loading: _g, subscribed: _s, thread: _h, refusal: _r, admitted: _a, ...rec } = s;
     this.store.put(id, rec);
   }
 
@@ -616,6 +620,9 @@ export class Bridge {
       if (!s.threadId) {
         // Asked before anything is read or sent: a start the plan refuses brings no folder and makes no thread.
         await this.admit(s.size);
+        // Said at once: the page holds the start's answer until the chat is let in or refused (cloudV2.ts).
+        s.admitted = true;
+        this.announce(s);
         const extra = await this.extras.startFields(s as ExtSession);
         // A chat picked onto a folder of one of the person's machines starts there: nothing of this computer is brought.
         const brings = !s.repo && !s.start?.noFolder && !s.start?.machineCwd && bringsFolder(s.cwd, this.o.env ?? process.env);
