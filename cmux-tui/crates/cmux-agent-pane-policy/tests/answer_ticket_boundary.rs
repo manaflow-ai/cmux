@@ -80,10 +80,13 @@ fn gesture_refused(checked: Checked) {
 fn a_question_answer_needs_no_click_and_no_verified_ticket() {
     with_state(|state| {
         let frame = answer();
-        let Checked::Frame { frame: checked, facts } = check_frame(&frame.to_string(), state) else {
+        let Checked::Frame { frame: checked, facts } = check_frame(&frame.to_string(), state)
+        else {
             panic!("a question's answer was refused for want of a click")
         };
-        assert!(facts.question_answer && facts.needs_gesture && !facts.needs_click && !facts.free());
+        assert!(
+            facts.question_answer && facts.needs_gesture && !facts.needs_click && !facts.free()
+        );
         assert_eq!(facts.redeemed_answer, None);
         assert_eq!(facts.ticket.as_deref(), Some("native-ticket"));
         assert!(checked["params"].get("_meta").is_none());
@@ -137,7 +140,9 @@ fn a_tool_permission_allow_still_needs_a_verified_click() {
     }});
     gesture_refused(check_frame(&frame.to_string(), &state));
     let mut host = ticket(&frame, AnswerTicketOrigin::Click);
-    let Checked::Frame { facts, .. } = check_frame_with_answer_tickets(&frame.to_string(), &state, &mut host) else {
+    let Checked::Frame { facts, .. } =
+        check_frame_with_answer_tickets(&frame.to_string(), &state, &mut host)
+    else {
         panic!("verified native click refused")
     };
     assert!(!facts.question_answer && facts.needs_click);
@@ -154,7 +159,8 @@ fn a_person_card_keeps_the_click_and_takes_no_answers() {
         scope.add("own");
         let options = PermissionOptions::new();
         let mut acpmux = card.clone();
-        acpmux["question"] = json!({"harness": "acp", "items": [{"id": "choice", "prompt": "Trust /w?"}]});
+        acpmux["question"] =
+            json!({"harness": "acp", "items": [{"id": "choice", "prompt": "Trust /w?"}]});
         options.observe(json!({"method":"_acpmux/permission_pending", "params":{
             "permissionId":"p3", "request":{
                 "options":[{"optionId":"yes", "kind":"allow_once"}, {"optionId":"no", "kind":"reject_once"}],
