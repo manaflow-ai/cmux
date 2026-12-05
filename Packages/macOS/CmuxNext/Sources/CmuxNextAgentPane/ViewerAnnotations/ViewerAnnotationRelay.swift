@@ -38,9 +38,10 @@ public enum ViewerAnnotationScope: Hashable, Sendable {
 
 /// The chat a viewer's new annotation goes to.
 public enum ViewerAnnotationOwner: Sendable {
-    /// The chat that opened this file (``ChatQuoteOpeners``), else the agent chat focused last in the
-    /// workspace of the viewer's tab `viewer` (Lucas, 2026-12-05: "none of these seem to be getting sent
-    /// to my chat", for a file a chat opened with `cmux open`, which records no opener).
+    /// The chat that opened this file (``ChatQuoteOpeners``), else the chat a person messaged last (in the
+    /// workspace of the viewer's tab `viewer` first, then anywhere), else that workspace's agent chat. A file a
+    /// chat opened with `cmux open` records no opener (Lucas, 2026-12-05: "none of these seem to be getting sent
+    /// to my chat").
     case opener(path: String, viewer: String? = nil)
     /// The chat of this acpmux session (a diff tab's chat).
     case session(String)

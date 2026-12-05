@@ -57,9 +57,8 @@ struct ChatQuoteDelivery {
             let target = services.chatQuoteOpeners.target(for: path) { tabs.existingView(tabs.resolve($0))?.model.hasHandshake == true }
             if case .agentTab(let key) = target, let view = tabs.existingView(tabs.resolve(key)) { return (view, tabs.session(of: key)) }
             // No live opener (a shell's `cmux open` records none): the chat a person sent a message to last
-            // (Lucas, 2026-12-05: "a chat that was last interacted with ... last user message"), else the
-            // agent chat focused last in the viewer's workspace.
-            // In the viewer's workspace first, then anywhere.
+            // (Lucas, 2026-12-05: "a chat that was last interacted with ... last user message"), in the
+            // viewer's workspace first, then anywhere; else the agent chat focused last in that workspace.
             let pane = viewer.flatMap { services.locateTabOnAnyMachine($0)?.1 }
             let workspace = pane.flatMap { services.daemon(for: $0).store.workspace(containing: $0.handle) }
             if let chat = workspace.flatMap({ lastPromptedChat(services: services, in: [$0]) }) ?? lastPromptedChat(services: services) {
@@ -73,8 +72,9 @@ struct ChatQuoteDelivery {
         }
     }
 
-    /// The live agent chat whose agent a person prompted last (`jumpToLastPrompt`'s rule: the roster's
-    /// last prompt per surface, ``WindowRules/lastPrompted(_:prompt:)``); nil when no live chat was prompted.
+    /// The live agent chat a person sent a message to last (``WindowRules/lastPrompted(_:prompt:)``); nil when
+    /// none was. A chat tab reports no agent status, so the roster's last prompt per surface (terminals') is empty
+    /// for it: its page's last sent prompt (``AgentPaneTransport/lastPromptSentMs``) counts too.
     static func lastPromptedChat(services: AppServices, in only: [WorkspaceModel]? = nil) -> (tab: TabModel, view: AgentPaneView)? {
         let tabs = services.agentTabs
         let prompts = services.daemon.store.agents.lastPromptBySurface
@@ -82,7 +82,9 @@ struct ChatQuoteDelivery {
             guard !tabs.isNewTabPage(tab.id), let view = tabs.existingView(tab.id), view.model.hasHandshake else { return nil }
             return (tab, view)
         }
-        return WindowRules().lastPrompted(chats, prompt: { prompts[$0.tab.surface] })
+        return WindowRules().lastPrompted(chats, prompt: { chat in
+            [prompts[chat.tab.surface], chat.view.model.transport.lastPromptSentMs].compactMap(\.self).max()
+        })
     }
 
 }
