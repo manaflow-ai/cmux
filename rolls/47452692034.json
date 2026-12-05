@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47452692034",
+  "recorded_at": "2026-12-05T00:30:53Z",
+  "reason": "cmux-tui 2aa0cbdb34ee changes the image's cmux-tui (pinned ed21d0ee3635)",
+  "dry_run": false,
+  "cmux_tui": "2aa0cbdb34eeb30958077ecdb5032317006e4edb",
+  "fixes": [
+    {
+      "sha": "a8439c3dc3defad1042d98290e342a8b49218234",
+      "mergedAt": "2026-12-04T15:06:24-08:00",
+      "subject": "iPhone terminal: the soft keyboard resizes a full-screen app; no pinned header band (#74658)"
+    },
+    {
+      "sha": "465ae0a3082e49ca35683d64608d1ef2376d0edb",
+      "mergedAt": "2026-12-04T22:47:54Z",
+      "subject": "cmux-rd: the linux host closes its hub socket for a VM pause and dials again at the resume (#74191)"
+    },
+    {
+      "sha": "dc62618e32177af0135c53f0b24b9c0ee9afa255",
+      "mergedAt": "2026-12-04T22:36:47Z",
+      "subject": "app try --beside: a second copy with its own bundle id and data, the default for a branch (#73577)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T00:30:53Z",
+    "snapshot_id": "sh-590e5f4bca9c463d8a679ef1ae3498bd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47452692034): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9bd6a6a5776da5d91b9385b21ea4b84bfd747a0d",
+    "image": "cloud-native-auto-2aa0cbdb-47452692034-1",
+    "revision": "ci-47452692034-1",
+    "at": "2026-12-05T00:30:53Z"
+  },
+  "rolled_back": false
+}
