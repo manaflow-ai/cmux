@@ -259,6 +259,10 @@ mod preview;
 #[path = "processes_preview_tests.rs"]
 mod process_preview_tests;
 
+#[cfg(test)]
+#[path = "processes_window_cache_tests.rs"]
+mod process_window_cache_tests;
+
 /// A session's process table through one record of its log, as an adoption checkpoint keeps it
 /// (`hosts/checkpoint.rs`): a restart folds only the records after it into the table, never the
 /// copies of every segment of the log. Leo, 2026-11-19: "we need to be able to have infinite
@@ -845,6 +849,36 @@ impl ProcessTable {
         (kept, older, cutoff)
     }
 
+    /// The next older page of a recent read (`_acpmux/process/list {recent, endedBefore}`): of the
+    /// processes that ended before `before` (a reply's `endedBefore`), the `recent` that ended last,
+    /// in the order they started; how many of those it left out; and the new split, as
+    /// [`Self::recent_snapshot`] gives them (ties kept together). Running processes are the first
+    /// page's, never an older one's. A client pages back through a god chat's tens of thousands
+    /// of shells one bounded reply at a time, only as far as a person scrolls.
+    fn older_snapshot(&self, recent: usize, before: u64) -> (Vec<Process>, usize, u64) {
+        let ended = |p: &&Process| p.state != ProcessState::Running && process_end(p) < before;
+        let mut ends: Vec<u64> = self.processes.iter().filter(ended).map(process_end).collect();
+        let cutoff = if ends.len() <= recent {
+            0
+        } else {
+            let at = ends.len() - recent;
+            *ends.select_nth_unstable(at).1
+        };
+        let mut older = 0_usize;
+        let kept = self
+            .processes
+            .iter()
+            .filter(ended)
+            .filter(|p| {
+                let keep = process_end(p) >= cutoff;
+                older += usize::from(!keep);
+                keep
+            })
+            .cloned()
+            .collect();
+        (kept, older, cutoff)
+    }
+
     /// The processes the tool calls `calls` started (`_acpmux/process/list {calls}`): one list per
     /// call, in the order given, each process with its slot (the order they started).
     fn call_snapshot(&self, calls: &[String]) -> Vec<Vec<(usize, Process)>> {
@@ -1303,12 +1337,62 @@ async fn read_output(
 
 /// Whether a record of `dir` and `kind` is one `Hub::read_processes` folds: each kind is in
 /// `INDEXED_KINDS`, so the read takes the log's copies where they are good.
-fn folds_process(dir: &[u8], kind: &[u8]) -> bool {
+pub(super) fn folds_process(dir: &[u8], kind: &[u8]) -> bool {
     matches!(
         (dir, kind),
         (b"in", b"background_task_update")
             | (b"mux", b"process_update" | b"stopped" | b"exited" | b"host_started")
     )
+}
+
+/// A tag of a cached process window: the chat it was read from. `Processes` is invalidated by each
+/// process record the chat logs, `Session` by each change of its state and by a host move that
+/// reads its table again.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum InfoTag {
+    Session(String),
+    Processes(String),
+}
+
+/// A window snapshot: the rows, how many ended before them, and the split.
+type WindowSnapshot = (Vec<Process>, usize, u64);
+
+/// Session Info's process windows, cached (`cmux-tag-cache`): a chat's first page
+/// (`_acpmux/process/list {recent}`) and each older page (`{recent, endedBefore}`), keyed by the
+/// chat, `recent` and `endedBefore`, tagged with the chat. A read of a cached window is the page's
+/// rows, not a walk of the whole history: a god chat with 28,408 shells answers its reopen without
+/// counting them again. Each process record the chat logs invalidates its tag, one write whatever
+/// is cached, so the next read takes the table again. Its output lengths are still read live
+/// ([`recent_values`]).
+pub(crate) struct WindowCache(
+    std::sync::Mutex<
+        cmux_tag_cache::TagCache<(String, usize, Option<u64>), Arc<WindowSnapshot>, InfoTag>,
+    >,
+);
+
+/// How many windows are cached: a few open Session Info panels and the older pages scrolled.
+const WINDOW_CACHE_ENTRIES: usize = 256;
+
+impl Default for WindowCache {
+    fn default() -> Self {
+        Self(std::sync::Mutex::new(cmux_tag_cache::TagCache::new(WINDOW_CACHE_ENTRIES)))
+    }
+}
+
+impl WindowCache {
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<
+        '_,
+        cmux_tag_cache::TagCache<(String, usize, Option<u64>), Arc<WindowSnapshot>, InfoTag>,
+    > {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Marks every window carrying `tag` stale.
+    pub(crate) fn invalidate(&self, tag: InfoTag) {
+        self.lock().invalidate(tag);
+    }
 }
 
 /// A record `Hub::read_processes` folds, cut to what its fold reads.
@@ -1371,6 +1455,48 @@ fn task_params(params: Option<&mut Value>) -> Value {
 }
 
 impl Hub {
+    /// The window of `recent` rows that ended before `before` (none: the first page), from the
+    /// cache while it is fresh, else read from the table and cached at the stamp taken before the
+    /// read: a process record logged meanwhile leaves it stale ([`WindowCache`]).
+    fn cached_window(
+        &self,
+        session: &Session,
+        recent: usize,
+        before: Option<u64>,
+    ) -> Arc<WindowSnapshot> {
+        let key = (session.id.clone(), recent, before);
+        let stamp = {
+            let cache = self.process_windows.lock();
+            if let Some(hit) = cache.get(&key).fresh() {
+                return Arc::clone(hit);
+            }
+            cache.stamp()
+        };
+        // The first page reads the shrunk table when it answers; an older page reaches past what a
+        // shrunk table holds (`whole_process_table`).
+        let window = match before {
+            None => self.table_recent(session, recent, None),
+            Some(before) => self.whole_process_table(session).older_snapshot(recent, before),
+        };
+        let window = Arc::new(window);
+        let tags =
+            vec![InfoTag::Session(session.id.clone()), InfoTag::Processes(session.id.clone())];
+        self.process_windows.lock().insert_at(key, Arc::clone(&window), tags, stamp);
+        window
+    }
+
+    /// [`ProcessTable::recent_snapshot`] of the table when it answers as the whole history would
+    /// ([`ProcessTable::answers_recent`]), else of the whole history read back.
+    fn table_recent(&self, session: &Session, recent: usize, since: Option<u64>) -> WindowSnapshot {
+        let table = self.process_table(session);
+        if table.answers_recent(recent, since) {
+            table.recent_snapshot(recent, since)
+        } else {
+            drop(table);
+            self.whole_process_table(session).recent_snapshot(recent, since)
+        }
+    }
+
     /// The session's table, read from its log's copies the first time, then shrunk: it holds its
     /// running processes and the last to end ([`ProcessTable::shrink`]).
     ///
@@ -1632,6 +1758,8 @@ impl Hub {
         // The preview watches still run: they stay the only ones.
         table.watching = std::mem::take(&mut slot.watching);
         *slot = table;
+        drop(slot);
+        self.process_windows.invalidate(InfoTag::Session(session.id.clone()));
     }
 
     /// A logged `background_task_update` (`tap.rs`), the session's own or a
@@ -1831,15 +1959,29 @@ impl Hub {
     ) -> Result<Value, RpcError> {
         self.bg_reconcile(session);
         let since = ended_within.map(|within| now_ms().saturating_sub(within));
-        let (processes, older, cutoff) = {
-            let table = self.process_table(session);
-            if table.answers_recent(recent, since) {
-                table.recent_snapshot(recent, since)
-            } else {
-                drop(table);
-                self.whole_process_table(session).recent_snapshot(recent, since)
-            }
+        // The cached window splits at the `recent` newest ends; one that ended within `endedWithin`
+        // past that split widens it, a read the cache does not hold (a burst of over `recent` ends
+        // in the window's minute).
+        let window = self.cached_window(session, recent, None);
+        let (processes, older, cutoff) = match since {
+            Some(since) if since < window.2 => self.table_recent(session, recent, Some(since)),
+            _ => (*window).clone(),
         };
+        recent_values(processes, older, cutoff, recent, PROCESS_PAGE_BUDGET, output_len)
+    }
+
+    /// `_acpmux/process/list {sessionId, recent, endedBefore}`: the next older page of a recent
+    /// read ([`ProcessTable::older_snapshot`]), as [`Self::list_recent_processes`] replies: `omitted`
+    /// how many ended before this page, `endedBefore` the end that splits them (absent once none
+    /// is left). Session Info's finished list reads it as it scrolls to its end.
+    pub(crate) fn list_older_processes(
+        &self,
+        session: &Session,
+        recent: usize,
+        before: u64,
+    ) -> Result<Value, RpcError> {
+        let (processes, older, cutoff) =
+            (*self.cached_window(session, recent, Some(before))).clone();
         recent_values(processes, older, cutoff, recent, PROCESS_PAGE_BUDGET, output_len)
     }
 
