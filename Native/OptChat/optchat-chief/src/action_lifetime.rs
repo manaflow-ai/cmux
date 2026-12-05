@@ -466,12 +466,25 @@ pub fn route(task: &str, requested: Requested, learned: &[String], rules: &Rules
         }
         Requested::Auto => {}
     }
+    // Words the person added to `chief.subagentSidebarHideWords` are their own choice of the
+    // group for that kind of work; the built-in words no longer route anywhere.
+    if let Some(w) = rules
+        .hide_words
+        .iter()
+        .filter(|w| !crate::sidebar_choice::HIDE_WORDS.contains(&w.as_str()))
+        .find(|w| crate::sidebar_choice::mentions(&text, w))
+    {
+        return Route::workspace(
+            Visibility::Chief,
+            format!(
+                "the task mentions \"{w}\", a word in the setting {}",
+                crate::sidebar_choice::HIDE_WORDS_KEY
+            ),
+        );
+    }
     // The default: a normal sidebar workspace. The collapsed group is only for a person who
     // asked for it (their setting, a remembered rule, or a task's own `Sidebar: chief` line).
-    Route::workspace(
-        Visibility::User,
-        "a normal sidebar workspace (the default)".into(),
-    )
+    Route::workspace(Visibility::User, "that is the default".into())
 }
 
 /// The `## Learned` lines of profile text `person` (`remember.rs`).
@@ -537,6 +550,20 @@ mod tests {
     }
     const USER: (Lifetime, Option<Visibility>) = (Lifetime::Workspace, Some(Visibility::User));
     const CHIEF: (Lifetime, Option<Visibility>) = (Lifetime::Workspace, Some(Visibility::Chief));
+
+    #[test]
+    fn a_hide_word_the_person_added_still_picks_the_group() {
+        let rules = Rules::from_user(
+            Some(&json!({"chief.subagentSidebarHideWords": ["triage"]})),
+            false,
+        );
+        let r = route("triage the new issues", Requested::Auto, &[], &rules);
+        assert_eq!(kind(&r), CHIEF, "{r:?}");
+        assert!(r.why.contains("triage"), "{r:?}");
+        // A built-in word is not the person's choice.
+        let r = route("clean up the scratch folders", Requested::Auto, &[], &rules);
+        assert_eq!(kind(&r), USER, "{r:?}");
+    }
 
     #[test]
     fn every_subagent_gets_a_normal_sidebar_workspace_by_default() {

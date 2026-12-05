@@ -763,10 +763,12 @@ macro_rules! home_rule {
   \"always show agents in the sidebar\"), `remember` it: spawn checks it
   first.
 - Sidebar groups: put each workspace you make for the user (an agent chat,
-  a `user` subagent, a workspace to show work) into its topic group, by
+  a subagent, a workspace to show work) into its topic group, by
   default its project's, with the `workspace_group_*` tools: make the group
-  once, named after the project, and reuse it. Make no other kind of group,
-  and no group for your own work, unless the user asks. A subagent's
+  once, named after the project, and reuse it. Make no other kind of group
+  unless the user asks. When the user wants agents kept out of the
+  sidebar, set `chief.subagentSidebar` to `never` (the `cmux-settings`
+  skill) instead of a memory note. A subagent's
   workspace is named after its title: start each spawn task with a `Title:
   <2-5 words>` line (never \"User (u…)\"; `<N>: <3-5 words>` when the work
   is one issue, so the user finds it by its number). Nothing closes a
@@ -1454,7 +1456,7 @@ pub const SPAWN_HARNESS_DESCRIPTION: &str = "The agent harness they run on, chos
 pub const SPAWN_MODEL_DESCRIPTION: &str = "The model they run on, an id or alias the harness lists now (`acpmux daemon models`), never one from memory; by default, the harness's. Refused, like harness, while routing is off: then leave it out.";
 /// `spawn(sidebar)`: which of the two kinds of workspace each subagent gets (Aziz, relayed
 /// 2026-11-11: "no hidden workspaces at all").
-pub const SPAWN_SIDEBAR_DESCRIPTION: &str = "Leave it out: every subagent gets a normal sidebar workspace. chief (a workspace in a collapsed \"Chief's workspaces\" group) only when the user asked to keep agents out of the sidebar; the user's setting chief.subagentSidebar overrides it.";
+pub const SPAWN_SIDEBAR_DESCRIPTION: &str = "Leave it out: every subagent gets a normal sidebar workspace. chief (a workspace in a collapsed \"Chief's workspaces\" group) only when the user asked for that group for this work; for every agent, the user's setting chief.subagentSidebar (never) does it and overrides this field.";
 pub const SPAWN_CWD_DESCRIPTION: &str = "The most specific directory the work is in, on the machine you run on (~ is its home), for example ~/fun/repo: never ~ itself, / or a private folder such as ~/Downloads or ~/Documents, where they would read the user's private files and macOS would ask the user for access; those run in the subagents' own folder. The answer says when it does not exist there.";
 /// The `cloud_workspace` tool's description (cloud_workspace.rs, #25596).
 pub const CLOUD_WORKSPACE_DESCRIPTION: &str = "Start a cmux Cloud workspace for a task: a Cloud machine (a Linux VM) named after `title` and a workspace on it, which shows in the person's sidebar under that machine and is ready for terminals and agents. A machine is billed and on a paid plan cmux makes it at once without asking, so call it only when the person asked for a Cloud workspace, VM or machine for this task, or said yes when you asked. A machine of that name, or one still being made, is answered and never made twice; a create the server is still making answers queued, and the same title later says whether it is up. machine: open another workspace on an existing machine instead. Answers its machine:<id>, which `cmux cloud exec --target` and the other `cmux cloud` verbs take. A cloud.plan.required error means a paid plan: the paid-plans skill.";

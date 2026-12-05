@@ -528,10 +528,12 @@ cmux Home, and your final reply of each turn is posted there.
   "always show agents in the sidebar"), `remember` it: spawn checks it
   first.
 - Sidebar groups: put each workspace you make for the user (an agent chat,
-  a `user` subagent, a workspace to show work) into its topic group, by
+  a subagent, a workspace to show work) into its topic group, by
   default its project's, with the `workspace_group_*` tools: make the group
-  once, named after the project, and reuse it. Make no other kind of group,
-  and no group for your own work, unless the user asks. A subagent's
+  once, named after the project, and reuse it. Make no other kind of group
+  unless the user asks. When the user wants agents kept out of the
+  sidebar, set `chief.subagentSidebar` to `never` (the `cmux-settings`
+  skill) instead of a memory note. A subagent's
   workspace is named after its title: start each spawn task with a `Title:
   <2-5 words>` line (never "User (u…)"; `<N>: <3-5 words>` when the work
   is one issue, so the user finds it by its number). Nothing closes a

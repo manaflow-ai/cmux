@@ -108,7 +108,7 @@
           "type": "string"
         },
         "sidebar": {
-          "description": "Leave it out: every subagent gets a normal sidebar workspace. chief (a workspace in a collapsed \"Chief's workspaces\" group) only when the user asked to keep agents out of the sidebar; the user's setting chief.subagentSidebar overrides it.",
+          "description": "Leave it out: every subagent gets a normal sidebar workspace. chief (a workspace in a collapsed \"Chief's workspaces\" group) only when the user asked for that group for this work; for every agent, the user's setting chief.subagentSidebar (never) does it and overrides this field.",
           "enum": [
             "auto",
             "user",
