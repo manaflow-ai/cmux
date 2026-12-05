@@ -67,6 +67,7 @@ import { answerPreview } from "./conversation/nextStepAsk";
 import { withSkillWords } from "./conversation/withSkillWords";
 import { claimedReply } from "./conversation/waitingAskStore";
 import { type QueuedEntry, shownText, heldReason, uniqueById } from "./composerQueueModel";
+import { withRequest, withoutAnnotationsBlock } from "./annotations/annotationModel";
 import { acpmuxPerf } from "./perf";
 import { rovingTabStopProps } from "../../ui/listRowKeyboard";
 import { watchPress } from "../../ui/pressRelease";
@@ -862,7 +863,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     focusRow(shown.indexOf(entry));
     // The editor shows a Codex skill as `/name` (withoutSkillDollars): each returns as `/$name`, a
     // skill the prompt named keeping its name where a command shares it.
-    const next = withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills));
+    // Its response annotations block (annotationModel.ts) is kept: the editor showed the words alone.
+    const next = withRequest(entry.prompt, withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills)));
     // Text alone keeps every image; a removed image sends the rest.
     const removed = kept.length < images.length;
     if (!next || (next === entry.prompt && !removed) || !onChange) return;
@@ -1101,7 +1103,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         <QueuedEdit
           entry={entry}
           label={t("composer.queueEdit")}
-          initial={draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(entry.prompt, skills)}
+          initial={
+            draft.current?.id === entry.id
+              ? draft.current.text
+              : withoutSkillDollars(withoutAnnotationsBlock(entry.prompt), skills)
+          }
           onInput={(text) => (draft.current = { id: entry.id, original: entry.prompt, text })}
           onDone={(text) => (text === undefined ? cancel(index) : save(entry, text))}
         />
@@ -1134,7 +1140,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 )}
               </>
             ) : (
-              <QueuedPromptWords prompt={entry.prompt} skills={skills} />
+              <QueuedPromptWords prompt={withoutAnnotationsBlock(entry.prompt)} skills={skills} />
             )}
           </span>
         </button>

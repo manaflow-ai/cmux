@@ -193,7 +193,7 @@ const trustedRepo: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-permission-card"));
   await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-trust-ask"));
 };
-// A short pane (Leo 2026-10-22: "the access to the composer got fucked"): the question, the
+// A short pane (Leo 2026-10-22: "the access to the composer got stuck"): the question, the
 // queue and a long draft over the composer still leave the card and the quiet row under it whole,
 // inside the pane, and clickable (test/agent-pane-bottom-stack.test.ts).
 const shortPane =

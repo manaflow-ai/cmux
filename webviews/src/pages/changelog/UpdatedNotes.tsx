@@ -16,7 +16,7 @@
 // are, and a click opens What's New at that change.
 //
 // Leo 2026-11-14, on the popover's blobby cloud, its icon-less Other and rows like "Redesign Cloud
-// connection gates with human targets": "theese are kinda crappy looking icons and stuff", then, with
+// connection gates with human targets": "theese are kinda poor looking icons and stuff", then, with
 // Claude Code's What's New sheet: "here's how claude code does some of their what's new for example".
 // The `release` look ships: the changes under New, Improved and Fixed labels in small capitals, one
 // plain sentence per bullet (readableChange.ts plainChange), the version a quiet mono chip, and what

@@ -3,7 +3,7 @@ name: cmux-next pr pipeline mac batch
 # Every step of pr-pipeline.yml's `mac` job (ci/steps.toml: mac-fast-tier, every Swift suite of the fast tier) at
 # one feat-cmux-next commit, in the post-merge batch (cmux-next-post-merge.yml, suite pr-pipeline-mac).
 #
-# Leo, 2026-11-21: "we need to absolutely get that f***ing CI V2, that Borg design up and running everywhere."
+# Leo, 2026-11-21: "we need to absolutely get that CI V2, that Borg design up and running everywhere."
 # A pull request runs only the fast tier suites its change reaches (the mac step's `--changed-files`); every suite
 # still runs here, once a batch window and only when the window touched the step's inputs (the suite's paths in
 # .github/post-merge-batch.json; tests/test_ci_post_merge_batch.py keeps them the steps' inputs), at the merged tip,
