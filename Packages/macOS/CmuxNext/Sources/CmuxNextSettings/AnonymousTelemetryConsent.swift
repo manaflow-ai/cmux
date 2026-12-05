@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// The person's opt-in for crash reports and anonymous analytics (`app.sendAnonymousTelemetry`,
@@ -15,11 +16,18 @@ public struct AnonymousTelemetryConsent {
     /// The setting's path in `cmux-next.json` (schemas/settings/source/hang-reports.json).
     public static let configPath = HangReportsSettingsSchema.sendAnonymousTelemetryPath
     /// The app preference crash reporting and the Chief host read (`CrashReportingPolicy.telemetryKey`).
-    public static let preferenceKey = "sendAnonymousTelemetry"
+    public static let preferenceKey = TeamNightlyCrashReports.choiceKey
 
     /// Adds the copy to `settings.userWillWrite`, after whatever hook is already there (hang
-    /// reports' consent record), so both run for each write and both undos run if it fails.
+    /// reports' consent record), so both run for each write and both undos run if it fails. Also,
+    /// once the file loads, an off in the file with no choice in the preference becomes the
+    /// preference's off (``offFromFile(_:defaults:)``).
     public static func install(on settings: SettingsController, defaults: UserDefaults = .standard) {
+        // task-owner: one read after the settings file's first load; ends then.
+        Task { [weak settings] in
+            await settings?.waitForLoad(atLeast: 1)
+            if let settings { offFromFile(settings.fileRoot, defaults: defaults) }
+        }
         let previous = settings.userWillWrite
         settings.userWillWrite = { descriptor, value in
             let earlier = previous?(descriptor, value)
@@ -30,6 +38,18 @@ public struct AnonymousTelemetryConsent {
                 earlier?()
             }
         }
+    }
+
+    /// An off in the file (`app.sendAnonymousTelemetry: false`, synced or edited by hand) with no
+    /// choice in the preference: the preference turns off too, so a team member's NIGHTLY, whose
+    /// default is on (`TeamNightlyCrashReports`), stops at the next launch, as the row shows. A file
+    /// never turns the preference on.
+    /// - Parameters:
+    ///   - fileRoot: The settings file's contents.
+    ///   - defaults: The app's own defaults.
+    public static func offFromFile(_ fileRoot: JSONValue, defaults: UserDefaults) {
+        guard fileRoot.value(at: configPath) == .bool(false), defaults.object(forKey: preferenceKey) == nil else { return }
+        defaults.set(false, forKey: preferenceKey)
     }
 
     /// The person's write of `path`: `true` turns the preference on, anything else turns it off.

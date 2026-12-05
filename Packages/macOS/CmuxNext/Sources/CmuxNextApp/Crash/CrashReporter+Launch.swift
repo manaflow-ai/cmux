@@ -26,7 +26,8 @@ extension CrashReporter {
             shortVersion: info["CFBundleShortVersionString"] as? String ?? "0",
             build: info["CFBundleVersion"] as? String ?? "0",
             isDebugBuild: isDebugBuild,
-            telemetryOptIn: CrashReportingPolicy.telemetryOptIn(in: defaults), managedDisablesTelemetry: forced,
+            telemetryOptIn: CrashReportingPolicy.crashReportsOptIn(in: defaults, bundleID: bundleID, isDebugBuild: isDebugBuild),
+            managedDisablesTelemetry: forced,
             processEnvironment: environment, processName: processName), identity: CrashReportIdentity(defaults: defaults, info: info))
     }
 }

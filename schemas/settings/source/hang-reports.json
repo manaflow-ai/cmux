@@ -123,7 +123,7 @@
       "rows": [
         {
           "key": "app.sendAnonymousTelemetry",
-          "note": "Leo 2026-11-24: \"whatever we do, we need to make sure it's opt out by defautl i assume?\". Whether this Mac sends crash reports (Sentry, CmuxNextCrashReporting) and anonymous product analytics (optchat-chief analytics/consent.rs). Off: nothing is sent until the person turns it on. The person's own write is mirrored into the app's `sendAnonymousTelemetry` preference (AnonymousTelemetryConsent), which crash reporting reads at the next launch and Chief re-reads while it runs. The row's help is its consent text (webviews settings/components/ConsentPrompt.tsx). A managed `DisableTelemetry` keeps it off. Agents may not change it (privacy).",
+          "note": "Leo 2026-11-24: \"whatever we do, we need to make sure it's opt out by defautl i assume?\". Whether this Mac sends crash reports (Sentry, CmuxNextCrashReporting) and anonymous product analytics (optchat-chief analytics/consent.rs). Off: nothing is sent until the person turns it on, except a cmux team member's NIGHTLY, whose build default is on for crash reports only (TeamNightlyCrashReports, SettingsBuildDefaults; Lawrence via the Chief, 2026-12-05). The person's own write is mirrored into the app's `sendAnonymousTelemetry` preference (AnonymousTelemetryConsent), which crash reporting reads at the next launch and Chief re-reads while it runs. The row's help is its consent text (webviews settings/components/ConsentPrompt.tsx). A managed `DisableTelemetry` keeps it off. Agents may not change it (privacy).",
           "title": {
             "key": "settings.app.sendAnonymousTelemetry",
             "text": "Send Crash Reports and Analytics"
@@ -134,7 +134,7 @@
           },
           "summary": {
             "key": "settings.app.sendAnonymousTelemetry.summary",
-            "text": "Off by default. No prompts, files or paths."
+            "text": "Off by default; the cmux team's NIGHTLY sends crash reports. No prompts, files or paths."
           },
           "kind": "toggle",
           "default": false,

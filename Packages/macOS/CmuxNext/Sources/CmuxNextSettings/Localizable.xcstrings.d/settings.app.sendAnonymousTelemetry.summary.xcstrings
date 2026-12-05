@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Off by default. No prompts, files or paths."
+            "value" : "Off by default; the cmux team's NIGHTLY sends crash reports. No prompts, files or paths."
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "متوقف افتراضيًا. بلا مطالبات أو ملفات أو مسارات."
+            "value" : "متوقف افتراضيًا؛ يرسل إصدار NIGHTLY لفريق cmux تقارير الأعطال. بلا مطالبات أو ملفات أو مسارات."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Standardmäßig aus. Keine Prompts, Dateien oder Pfade."
+            "value" : "Standardmäßig aus; das NIGHTLY des cmux-Teams sendet Absturzberichte. Keine Prompts, Dateien oder Pfade."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desactivado por defecto. Sin prompts, archivos ni rutas."
+            "value" : "Desactivado por defecto; el NIGHTLY del equipo de cmux envía informes de fallos. Sin prompts, archivos ni rutas."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Désactivé par défaut. Aucun prompt, fichier ni chemin."
+            "value" : "Désactivé par défaut ; le NIGHTLY de l’équipe cmux envoie les rapports de plantage. Aucun prompt, fichier ni chemin."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "デフォルトはオフ。プロンプト、ファイル、パスは送信しません。"
+            "value" : "デフォルトはオフ。cmux チームの NIGHTLY はクラッシュレポートを送信します。プロンプト、ファイル、パスは送信しません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "기본값은 끔. 프롬프트, 파일, 경로는 보내지 않습니다."
+            "value" : "기본값은 끔. cmux 팀의 NIGHTLY는 충돌 보고서를 보냅니다. 프롬프트, 파일, 경로는 보내지 않습니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认关闭。不含提示词、文件或路径。"
+            "value" : "默认关闭；cmux 团队的 NIGHTLY 会发送崩溃报告。不含提示词、文件或路径。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "預設關閉。不含提示詞、檔案或路徑。"
+            "value" : "預設關閉；cmux 團隊的 NIGHTLY 會傳送當機報告。不含提示詞、檔案或路徑。"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Isključeno po zadanom. Bez promptova, datoteka i putanja."
+            "value" : "Isključeno po zadanom; NIGHTLY cmux tima šalje izvještaje o rušenju. Bez promptova, datoteka i putanja."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Slået fra som standard. Ingen prompts, filer eller stier."
+            "value" : "Slået fra som standard; cmux-teamets NIGHTLY sender nedbrudsrapporter. Ingen prompts, filer eller stier."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disattivato di default. Niente prompt, file o percorsi."
+            "value" : "Disattivato di default; il NIGHTLY del team cmux invia i report degli arresti anomali. Niente prompt, file o percorsi."
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "បិទតាមលំនាំដើម។ គ្មានប្រអប់បញ្ចូល ឯកសារ ឬផ្លូវទេ។"
+            "value" : "បិទតាមលំនាំដើម។ NIGHTLY របស់ក្រុម cmux ផ្ញើរបាយការណ៍គាំង។ គ្មានប្រអប់បញ្ចូល ឯកសារ ឬផ្លូវទេ។"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Av som standard. Ingen prompter, filer eller stier."
+            "value" : "Av som standard; cmux-teamets NIGHTLY sender krasjrapporter. Ingen prompter, filer eller stier."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Domyślnie wyłączone. Bez promptów, plików i ścieżek."
+            "value" : "Domyślnie wyłączone; NIGHTLY zespołu cmux wysyła raporty awarii. Bez promptów, plików i ścieżek."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desativado por padrão. Sem prompts, arquivos ou caminhos."
+            "value" : "Desativado por padrão; o NIGHTLY da equipe do cmux envia relatórios de falhas. Sem prompts, arquivos ou caminhos."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "По умолчанию выключено. Без промптов, файлов и путей."
+            "value" : "По умолчанию выключено; NIGHTLY команды cmux отправляет отчёты о сбоях. Без промптов, файлов и путей."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ปิดเป็นค่าเริ่มต้น ไม่มีพรอมต์ ไฟล์ หรือพาธ"
+            "value" : "ปิดเป็นค่าเริ่มต้น NIGHTLY ของทีม cmux ส่งรายงานข้อขัดข้อง ไม่มีพรอมต์ ไฟล์ หรือพาธ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Varsayılan olarak kapalı. İstem, dosya veya yol yok."
+            "value" : "Varsayılan olarak kapalı; cmux ekibinin NIGHTLY sürümü çökme raporları gönderir. İstem, dosya veya yol yok."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Типово вимкнено. Без промптів, файлів і шляхів."
+            "value" : "Типово вимкнено; NIGHTLY команди cmux надсилає звіти про збої. Без промптів, файлів і шляхів."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mặc định tắt. Không gửi lời nhắc, tệp hay đường dẫn."
+            "value" : "Mặc định tắt; bản NIGHTLY của nhóm cmux gửi báo cáo sự cố. Không gửi lời nhắc, tệp hay đường dẫn."
           }
         }
       }
