@@ -333,6 +333,24 @@ def rust_cache_keys_without_lockfile() -> list[str]:
 
 
 class RustCacheKeyFollowsLockfile(unittest.TestCase):
+    def test_tui_test_caches_share_keys_across_runners(self) -> None:
+        for filename in ("cmux-tui-spec.yml", "acpmux-sim-sweep.yml"):
+            with self.subTest(workflow=filename):
+                workflow = yaml.safe_load((WORKFLOWS / filename).read_text())
+                steps = [
+                    step for step in _steps(workflow)
+                    if str(step.get("uses", "")).startswith("Swatinem/rust-cache@")
+                ]
+                self.assertTrue(steps, f"{filename} has no Rust cache steps")
+                for step in steps:
+                    inputs = step.get("with") or {}
+                    self.assertEqual(
+                        str(inputs.get("add-rust-environment-hash-key", "")).lower(),
+                        "false",
+                        f"{filename}: {inputs.get('shared-key', step.get('name'))} "
+                        "must ignore the runner's Rust toolchain inventory",
+                    )
+
     def test_every_rust_cache_key_hashes_a_lockfile(self) -> None:
         bad = rust_cache_keys_without_lockfile()
         self.assertEqual(bad, [], (
