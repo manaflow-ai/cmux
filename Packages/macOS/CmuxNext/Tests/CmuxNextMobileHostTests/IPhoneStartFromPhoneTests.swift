@@ -22,13 +22,20 @@ import Testing
 
     /// The SMAppService calls the agent made, and the status it reports.
     @MainActor final class Login {
+        struct Refused: Error {}
         var status: SMAppService.Status = .notRegistered
         var calls: [String] = []
         var registerStatus: SMAppService.Status = .enabled
+        /// How many registers throw before one succeeds (macOS refusing the login item).
+        var failures = 0
         var agent: MobileStandbyAgent {
             MobileStandbyAgent(isBundled: { true }, service: .init(
                 status: { self.status },
-                register: { self.calls.append("register"); self.status = self.registerStatus },
+                register: {
+                    self.calls.append("register")
+                    if self.failures > 0 { self.failures -= 1; throw Refused() }
+                    self.status = self.registerStatus
+                },
                 unregister: { self.calls.append("unregister"); self.status = .notRegistered }))
         }
     }
@@ -103,6 +110,39 @@ import Testing
         #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyNeedsApproval))
     }
 
+    /// A login item macOS refused is registered again on its own after 30 s while the setting applies, so the line
+    /// can say cmux keeps trying instead of asking the person to turn the setting off and on.
+    @Test func aRefusedLoginItemIsRegisteredAgainOnItsOwn() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login(), switches = Switches()
+        login.failures = 2
+        switches.startFromPhone = true
+        let host = Self.host(login: login, directory: directory)
+        defer { host.stop() }
+        let clock = ManualClock()
+        host.standby.agentRetry = DemandTimer(owner: "test.standbyAgentRetry", clock: clock)
+        host.follow(allowed: { switches.allowed })
+        host.standby.follow({ switches.startFromPhone }, host: host)
+        host.accountChanged(Self.account)
+        await Self.until { host.standby.applies == true }
+        #expect(login.calls == ["register"])
+        #expect(host.pageJSON["standby"]?["state"] == .string("failed"))
+        #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyFailed))
+        try await clock.waitForSleeper()
+        clock.advance(by: IPhoneHostStandby.agentRetryDelay)
+        await Self.until { login.calls.count == 2 }
+        // Still refused: it tries again after another 30 s, and then macOS takes it.
+        try await clock.waitForSleeper()
+        clock.advance(by: IPhoneHostStandby.agentRetryDelay)
+        await Self.until { host.standby.agentStatus == .on }
+        #expect(login.calls == ["register", "register", "register"])
+        #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyOn))
+        // No retry is left waiting once it worked.
+        clock.advance(by: .seconds(600))
+        #expect(login.calls.count == 3)
+    }
+
     @Test func theLastWakeIsNamed() {
         let standby = IPhoneHostStandby()
         standby.applies = true
@@ -114,22 +154,32 @@ import Testing
         #expect(standby.line(reported: refused) == "\(IPhoneHostStrings.standbyOn) \(IPhoneHostStrings.standbyLastRefused("Aziz's iPhone"))")
         #expect(standby.stateName(reported: MobileHostStandby(state: .failed, reason: "register_failed")) == "failed")
         #expect(standby.line(reported: MobileHostStandby(state: .failed, reason: "register_failed")) == IPhoneHostStrings.standbyFailed)
+        // A build hostd can't start the app from: no retry fixes it, so the line says so instead of "keeps trying".
+        #expect(standby.line(reported: MobileHostStandby(state: .failed, reason: "no_app")) == IPhoneHostStrings.standbyUnsupported)
+        #expect(standby.stateName(reported: MobileHostStandby(state: .failed, reason: "no_standby_dir")) == "unsupported")
+        standby.agentStatus = .notInBuild
+        #expect(standby.line(reported: nil) == IPhoneHostStrings.standbyUnsupported)
+        for line in [IPhoneHostStrings.standbyFailed, IPhoneHostStrings.standbyUnsupported] {
+            #expect(!line.localizedCaseInsensitiveContains("try again") && !line.localizedCaseInsensitiveContains("retry"))
+        }
+        standby.agentStatus = .on
         standby.applies = false
         #expect(standby.line(reported: started) == nil, "nothing while the setting does not apply")
     }
 
-    /// Sleep, said plainly: a phone cannot reach or wake a sleeping Mac; Wake for network access is reported as the Mac has it.
+    /// Sleep, said plainly: a phone cannot wake a sleeping Mac or start cmux on it; Wake for network access is reported as the
+    /// Mac has it.
     @Test func theSleepLineIsHonest() {
-        #expect(IPhoneHostStandby.sleepText(wakeForNetworkAccess: nil) == IPhoneHostStrings.sleepUnreachable)
+        #expect(IPhoneHostStandby.sleepText(wakeForNetworkAccess: nil) == IPhoneHostStrings.sleepNoWake)
         #expect(IPhoneHostStandby.sleepText(wakeForNetworkAccess: true)
-            == "\(IPhoneHostStrings.sleepUnreachable) \(IPhoneHostStrings.sleepWompOn)")
+            == "\(IPhoneHostStrings.sleepNoWake) \(IPhoneHostStrings.sleepWompOn)")
         #expect(IPhoneHostStandby.sleepText(wakeForNetworkAccess: false)
-            == "\(IPhoneHostStrings.sleepUnreachable) \(IPhoneHostStrings.sleepWompOff)")
+            == "\(IPhoneHostStrings.sleepNoWake) \(IPhoneHostStrings.sleepWompOff)")
         let standby = IPhoneHostStandby()
         standby.wakeForNetworkAccess = { false }
         #expect(standby.page(allowed: false, reported: nil)["sleep"] == .null, "no sleep line while phones may not connect")
         #expect(standby.page(allowed: true, reported: nil)["sleep"]
-            == .string("\(IPhoneHostStrings.sleepUnreachable) \(IPhoneHostStrings.sleepWompOff)"))
+            == .string("\(IPhoneHostStrings.sleepNoWake) \(IPhoneHostStrings.sleepWompOff)"))
     }
 
     /// A linked phone holds the Mac awake (with `phone.keepAwakeWhileConnected`), and its last link counts two more minutes.

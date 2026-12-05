@@ -58,11 +58,13 @@ public struct MacWake: Equatable, Sendable {
         }
     }
 
-    /// What a failed request means for the phone: the Mac's helper is gone (`409 standby.unavailable`),
-    /// or the request did not get through.
+    /// What a failed request means for the phone: the Mac's helper is gone (`409 standby.unavailable`), the
+    /// service refused it (`403`, `404`, or `429` for too many starts), or the request did not get through (the
+    /// only failure ``LiveCoordinator`` retries on its own).
     public static func failure(_ error: any Error) -> MacStarts.Failure {
         if let failure = error as? LiveAPI.Failure {
             if failure.status == 409 { return .unavailable }
+            if failure.status == 429 { return .refused("rate_limited") }
             if failure.status == 403 || failure.status == 404 { return .refused(failure.code) }
         }
         return .unreachable

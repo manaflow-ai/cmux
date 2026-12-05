@@ -688,6 +688,7 @@ media.pictureInPicture.enabled
 mobile.allowIPhoneConnections
 mobile.autoApprovePhones
 mobile.siteDataHandoff
+mobile.startFromPhone
 mobile.terminalSizing
 mobile.terminalSizingOrder
 models.spreadUsage
@@ -752,6 +753,7 @@ phone.allowConnections
 phone.cloudDesktop
 phone.cloudReplica
 phone.keepAwake
+phone.keepAwakeWhileConnected
 phone.startSessions
 picker.pinned
 presence.live

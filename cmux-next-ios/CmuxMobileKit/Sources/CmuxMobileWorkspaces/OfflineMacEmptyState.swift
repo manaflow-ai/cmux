@@ -8,7 +8,7 @@ private let theme = CmuxMobileTheme.standard
 
 /// The Workspaces empty state for an offline Mac (``MacOfflineCopy``), with Start cmux when that Mac's
 /// standby helper is connected (PROTOCOL.md "Starting cmux from a phone"): the button, "Starting cmux on
-/// {Mac}…" until the Mac comes online, or why it did not start with Try Again.
+/// {Mac}…" until the Mac comes online, or why it did not start, with Start cmux again only where that can help.
 struct OfflineMacEmptyState: View {
     let store: AppStore
     let macID: String
@@ -57,7 +57,7 @@ struct OfflineMacEmptyState: View {
 }
 
 /// Start cmux under "Your Macs are offline" over kept rows: the button, the starting line, or why it did not start
-/// with Try Again, for the one Mac whose standby helper is connected.
+/// (with Start cmux again only where that can help), for the one Mac whose standby helper is connected.
 struct MacStartLine: View {
     let store: AppStore
     let macID: String

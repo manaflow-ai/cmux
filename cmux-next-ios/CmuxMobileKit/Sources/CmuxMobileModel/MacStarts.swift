@@ -19,18 +19,39 @@ public struct MacStarts: Equatable, Sendable {
 
     /// Why a start did not bring cmux up.
     public enum Failure: Equatable, Sendable {
-        /// The Mac's helper refused it (`reason` as the Mac said: `not_paired`, `stale`, …).
+        /// The Mac's helper refused it (`reason` as the Mac said: `not_paired`, `stale`, …), or the service
+        /// did (`rate_limited`).
         case refused(String?)
         /// The Mac's helper is gone (asleep, off or signed out since the list said otherwise).
         case unavailable
-        /// The service or network did not answer.
+        /// The service or network did not answer, after the automatic retries (``retryDelay(after:jitter:)``).
         case unreachable
         /// The Mac said it was starting cmux, but cmux did not come online in time.
         case timedOut
+
+        /// Whether asking again can help, so the failure offers Start cmux. A start opens cmux on the Mac and
+        /// counts against its rate limit, so asking again is the person's choice, never automatic; a refusal
+        /// that a new request gets too (not paired, cmux missing) or a Mac whose helper is gone offers nothing.
+        public var canStartAgain: Bool {
+            switch self {
+            case .refused(let reason): reason == "rate_limited"
+            case .unavailable: false
+            case .unreachable, .timedOut: true
+            }
+        }
     }
 
     /// How long a start waits for the Mac to come online before it says it did not start.
     public static let patience: Duration = .seconds(90)
+
+    /// The wait before automatic retry `attempt` (1, 2) of a request that did not get through (``Failure/unreachable``:
+    /// no answer from the service, so the Mac started nothing), about 1 s then 3 s, scaled by `jitter` (0.5 to 1.5);
+    /// nil once the retries are spent, when the start says it did not get through.
+    public static func retryDelay(after attempt: Int, jitter: Double) -> Duration? {
+        let base: [Double] = [1, 3]
+        guard attempt >= 1, attempt <= base.count else { return nil }
+        return .milliseconds(Int((base[attempt - 1] * min(max(jitter, 0.5), 1.5) * 1000).rounded()))
+    }
 
     private var standby: Set<String> = []
     private var starts: [String: Start] = [:]
@@ -54,9 +75,11 @@ public struct MacStarts: Equatable, Sendable {
     }
 
     /// A Mac list or presence frame said whether each Mac's helper is connected. A Mac that came online
-    /// is no longer starting: its start is done.
+    /// is no longer starting: its start is done. A helper that connected again ends a failure that said it was
+    /// gone, so Start cmux shows again.
     public mutating func listed(_ macID: String, standby inStandby: Bool, online: Bool) {
-        if inStandby { standby.insert(macID) } else { standby.remove(macID) }
+        if inStandby, standby.insert(macID).inserted, starts[macID] == .failed(.unavailable) { starts[macID] = nil }
+        if !inStandby { standby.remove(macID) }
         if online { starts[macID] = nil }
     }
 
@@ -76,6 +99,11 @@ public struct MacStarts: Equatable, Sendable {
         if failure == .unavailable { standby.remove(macID) }
     }
 
+    /// Whether start `id` is still the one `macID` waits on (a later tap or an answer has not replaced it).
+    public func isCurrent(_ macID: String, start id: UInt64) -> Bool {
+        starts[macID] == .starting(id: id)
+    }
+
     /// ``patience`` passed for start `id` and the Mac is still not online.
     public mutating func timedOut(_ macID: String, start id: UInt64) {
         guard starts[macID] == .starting(id: id) else { return }
@@ -93,7 +121,8 @@ public struct MacStarts: Equatable, Sendable {
 public struct MacStartCopy: Equatable, Sendable {
     public let title: String
     public let message: String?
-    /// The button: nil while it is starting.
+    /// The button: Start cmux, or nil while it is starting and when asking again cannot help
+    /// (``MacStarts/Failure/canStartAgain``).
     public let action: String?
 
     public init?(macName: String, phase: MacStarts.Phase) {
@@ -115,16 +144,20 @@ public struct MacStartCopy: Equatable, Sendable {
                 String(localized: "\(macName) doesn't allow this phone to start cmux. Open cmux on the Mac and pair again.")
             case .refused(let reason) where reason == "app_missing":
                 String(localized: "cmux isn't installed where it was on \(macName).")
+            case .refused(let reason) where reason == "launch_failed":
+                String(localized: "\(macName) couldn't open cmux. Open it on the Mac.")
+            case .refused(let reason) where reason == "rate_limited":
+                String(localized: "\(macName) was asked to start cmux too often. Wait a minute before you start it again.")
             case .refused:
                 String(localized: "\(macName) refused the request. Open cmux on the Mac.")
             case .unavailable:
                 String(localized: "\(macName) can't be reached. It may be asleep or off.")
             case .unreachable:
-                String(localized: "Check your connection and try again.")
+                String(localized: "The request didn't get through. Check your connection.")
             case .timedOut:
-                String(localized: "It may still be starting. Try again, or open cmux on the Mac.")
+                String(localized: "It may still be starting. If it doesn't open, open cmux on the Mac.")
             }
-            action = String(localized: "Try Again")
+            action = failure.canStartAgain ? String(localized: "Start cmux") : nil
         }
     }
 }

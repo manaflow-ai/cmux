@@ -396,7 +396,7 @@ export type IPhoneStandbyState = {
   title: string;
   /** Where starting cmux from a phone stands while the setting applies, else null. */
   line: string | null;
-  /** `on`, `needs_approval` or `failed` while the setting applies; null otherwise. */
+  /** `on`, `needs_approval`, `failed` (cmux keeps trying) or `unsupported` (this build can't) while the setting applies; null otherwise. */
   state: string | null;
   sleep_title: string;
   /** What a sleeping Mac means for phones, with Wake for network access as the Mac reads it; null while phones may not connect. */

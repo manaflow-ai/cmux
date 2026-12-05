@@ -2147,7 +2147,11 @@ and the helper (the helper gets the bundle id as `--bundle-id`, the app passes t
   write `standby.json`. `false`: `DELETE /v1/devices/:deviceId/standby` (best effort), remove
   `standby.json` and `standby-key`.
 - hostd → app: `{"type":"standby_state","state":"on"|"off"|"failed","reason":"…"|null,"last_wake":{…a wakes.jsonl line…}|null}`
-  after each `standby` line, and again when `wakes.jsonl` changes while hostd runs.
+  after each `standby` line, and again when `wakes.jsonl` changes while hostd runs. `reason` is one of
+  `register_failed`, `key_failed`, `write_failed` (hostd tries again every 30 s while the setting is on) or
+  `no_app`, `no_standby_dir` (this build cannot; no retry). The app registers a login item macOS refused again
+  every 30 s too, so Settings > Mobile says cmux keeps trying, or that this copy of cmux can't, and never asks
+  the person to turn the setting off and on.
 
 ### HTTP
 
@@ -2218,8 +2222,14 @@ forward and nothing takes focus) and answers `starting`. Every judged wake is a 
 A Mac listed offline with `standby: true` shows **Start cmux** in its offline state (Workspaces and
 Home). After `starting`, `running` or `sent` the phone says "Starting cmux on <Mac>…" until the Mac
 comes online (then "A Mac that is still starting" applies) or 90 s pass ("cmux didn't start on
-<Mac>"); a refusal says why. A Mac without `standby` shows the offline words as before. A phone
-that predates this ignores the field.
+<Mac>"); a refusal says why. A request that gets no answer (no response from the service) is sent
+again on its own, freshly signed with a new nonce, after about 1 s and 3 s (jittered); it reached no
+Mac, so nothing started. A `429` is a refusal (`rate_limited`), never retried. After a failure the phone
+offers Start cmux again only where a new start can help (too many starts, no answer, a Mac slow to open
+cmux): a second start opens cmux on the Mac, so it is the person's choice. A refusal a new request gets
+too (`not_paired`, `app_missing`, `launch_failed`, others) and a Mac whose helper went away offer no
+button; the latter shows Start cmux again when the helper connects again. A Mac without `standby` shows
+the offline words as before. A phone that predates this ignores the field.
 
 ## Tailscale-only links (`tailnet`, `tailnet-v1`; added 2026-11-23, backward compatible)
 
