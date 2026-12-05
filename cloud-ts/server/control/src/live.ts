@@ -39,7 +39,9 @@ export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
       const mach = control.getMachine(m.machineId);
       if (!mach || !visibleTo(sub.principal, mach.teamId)) return sub.send({ op: "error", message: "no machine" });
       if (control.termOwner(m.termId) && !myTerm(m.termId)) return sub.send({ op: "error", message: "terminal id taken" });
-      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub);
+      // A chat named with it places the terminal; one the caller may not see places nothing (and says nothing).
+      const chat = typeof m.threadId === "string" ? control.getThread(m.threadId) : undefined;
+      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub, chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined).catch((e) => sub.send({ op: "error", message: (e as Error).message }));
     }
     case "term.input":
       if (!myTerm(m.termId)) return;

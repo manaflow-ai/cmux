@@ -18,6 +18,7 @@ import type { MachineApi } from "./ext/types.ts";
 import { type Identity, ownsIdentity, watchBootFile, watchResume, writePidFile } from "./boot.ts";
 import { setControlIdentity } from "./identity.ts";
 import { startModelProxy } from "./model-proxy.ts";
+import { termCwd } from "./term-cwd.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 // Who this machine is: from the environment when the host starts one agent per machine, or
@@ -357,7 +358,7 @@ function sessionError(sessionId: string, message: string) {
 function announce(sessionId: string, warmHit: boolean, ms: number, resumed: boolean) {
   const session = sessions.get(sessionId);
   if (!session) return;
-  send({ op: "session.ready", sessionId, warmHit, ms, acpSessionId: session.resumeInfo?.()?.acpSessionId, options: session.options?.(), resumed });
+  send({ op: "session.ready", sessionId, warmHit, ms, acpSessionId: session.resumeInfo?.()?.acpSessionId, cwd: session.cwd || undefined, options: session.options?.(), resumed });
   remember(sessionId);
 }
 
@@ -485,7 +486,7 @@ async function handle(m: ToMachine) {
     case "term.open": {
       const shell = process.env.SHELL ?? "/bin/sh";
       const proc = Bun.spawn(m.cmd ?? [shell, "-l"], {
-        cwd: m.cwd ?? home,
+        cwd: termCwd(home, [m.sessionId ? sessions.get(m.sessionId)?.cwd : undefined, m.sessionId ? index[m.sessionId]?.cwd : undefined, m.cwd]),
         env: { ...process.env, TERM: "xterm-256color" },
         terminal: {
           cols: m.cols,

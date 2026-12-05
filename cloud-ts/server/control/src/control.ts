@@ -517,6 +517,9 @@ export class Control {
         const t = this.threads.get(tid)!;
         // The harness's own session id: what a machine that lost the session loads it by.
         if (msg.acpSessionId) t.acpSessionId = msg.acpSessionId;
+        // Where the session works on the machine. A chat with no folder learns it here (the machine made one), so
+        // its terminal opens there and a machine that lost the session loads it in the same place.
+        if (msg.cwd && msg.cwd !== t.cwd) this.setThread(t, { cwd: msg.cwd });
         if (msg.options) t.options = msg.options;
         if (msg.resumed) this.setThread(t, {});
         else this.mark(tid, "session_ready");
@@ -974,10 +977,18 @@ export class Control {
   termOwner(termId: string): Subscriber | undefined {
     return this.termOwners.get(termId)?.sub;
   }
-  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber) {
+  /**
+   * Opens a terminal on a machine. With `threadId`, a chat on that machine, it opens where the chat's agent works:
+   * the folder brought for it, its clone, or its own folder. Without, or for a chat of another machine, at home.
+   */
+  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string) {
+    // A machine asleep wakes for its terminal, as it does for a prompt: waiting for its link alone never ends.
+    if (this.machines.get(machineId)?.state === "paused") await this.resumeMachine(machineId);
     const link = await this.waitLink(machineId);
     this.termOwners.set(termId, { machineId, sub });
-    link.send({ op: "term.open", termId, cols, rows });
+    const t = threadId ? this.threads.get(threadId) : undefined;
+    const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
+    link.send({ op: "term.open", termId, cols, rows, ...place });
   }
   termInput(termId: string, data: string) {
     const o = this.termOwners.get(termId);
