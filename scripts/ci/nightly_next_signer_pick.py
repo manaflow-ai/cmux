@@ -16,7 +16,7 @@ script, and nightly-next-one takes:
 The pick, in order:
 1. A free signer: a host in HOSTS with an online, idle signer runner, no busy signer runner and no open loop run's
    nightly-next-one queued, pending or running for it. A wholly idle one first (no other runner of that Mac busy:
-   the build takes the whole Mac and waits for every job on it; WHOLLY_IDLE_FIRST), then ultra1 first (FASTEST_FIRST).
+   the build takes the whole Mac and waits for every job on it; WHOLLY_IDLE_FIRST), then HOSTS order (SIGNER_ORDER).
    A host whose newest finished nightly-next-one failed goes after every healthy host, here and in step 2
    (failed_last; read from the newest RECENT_DONE finished loop runs, advisory: a failed read keeps the pick).
 2. Else the host whose holder ends soonest: a host busy only with a signer tail job (keep-published-dsyms,
@@ -31,7 +31,7 @@ both took cmux15 "an idle signer with no nightly-next-one for it", and the secon
 nightly-next-one-push-cmux15 (08:09:52Z to 08:42:12Z) while ultra1 was wholly free. The earlier pick wins, so two
 concurrent picks compute the same split. A pick that started after this one is not counted (it counts this one),
 and a failed read of this run's own jobs keeps the pick without pending picks (advisory, like failed_last).
-3. Else, and on ANY failure (no census, a read that fails, a malformed answer): host ultra1 and the pin of the label
+3. Else, and on ANY failure (no census, a read that fails, a malformed answer): host cmux15 and the pin of the label
    alone, which is exactly the routing before this script (one group, either Mac).
 
 Reads, all bounded and none waiting on a rate limit: vars.CI_RUNNER_STATE (the runner census runner-heal publishes
@@ -77,11 +77,24 @@ from signing_runner import SIGNER_LABEL, member  # noqa: E402
 # third Mac glaeda gives the signer label is picked with no cmux change (Leo, 2026-11-29: "and why is there a
 # cmux15-glaeda called as such anyways"; one named Mac signed or hedged every nightly). A host name is checked
 # against HOST_NAME before it names a group.
-# FASTEST_FIRST (2026-12-05): among free signers, the Mac whose Release build is fastest goes first. Its build
-# step took about half as long as the other signer's over the recent published nightlies (measurements kept privately).
-HOSTS = ("ultra1", "cmux15")
+HOSTS = ("cmux15", "ultra1")
 HOST_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
-FALLBACK_HOST = HOSTS[0]
+# SIGNER_ORDER (2026-12-05): the repository variable NIGHTLY_NEXT_SIGNER_ORDER (comma-separated hosts) sets the
+# preference order among free signers, so the Mac whose Release build is fastest goes first; the per-host build times
+# that set it are measured outside this repository. Its hosts go first, then the rest of HOSTS; unset or malformed
+# (a name HOST_NAME refuses), HOSTS as written.
+DEFAULT_HOSTS = HOSTS
+
+
+def host_order(raw: str | None) -> tuple[str, ...]:
+    names = [name.strip() for name in (raw or "").split(",") if name.strip()]
+    if not names or not all(HOST_NAME.fullmatch(name) for name in names):
+        return DEFAULT_HOSTS
+    return tuple(dict.fromkeys([*names, *DEFAULT_HOSTS]))
+
+
+HOSTS = host_order(os.environ.get("NIGHTLY_NEXT_SIGNER_ORDER"))
+FALLBACK_HOST = "cmux15"
 FALLBACK_PIN = json.dumps([SIGNER_LABEL], separators=(",", ":"))
 ONE_JOB = "nightly-next-one"
 PICK_JOB = "pick-nightly-next-signer"
@@ -173,7 +186,7 @@ def signer_hosts(runners: Sequence[Mapping[str, Any]]) -> list[str]:
 
 def holder_host(job: Mapping[str, Any], names: Sequence[str]) -> str:
     """The host a nightly-next-one holds or waits for: its runner's, else its pin's, else FALLBACK_HOST (a job on
-    the label alone, which the fallback pick's group, nightly-next-one-push-ultra1, holds)."""
+    the label alone, which the fallback pick's group, nightly-next-one-push-cmux15, holds)."""
     runner = str(job.get("runner_name") or "")
     if runner and member(runner):
         return member(runner)
@@ -350,7 +363,7 @@ def api_get(repo: str, tokens: Sequence[str]) -> Callable[[str], Any]:
 
 def evaluate(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
              now: dt.datetime | None = None) -> tuple[str, str, str]:
-    """(host, pin, why); any failure is the fallback (ultra1, the label alone)."""
+    """(host, pin, why); any failure is the fallback (cmux15, the label alone)."""
     return evaluate_all(env, get, now)[0]
 
 
