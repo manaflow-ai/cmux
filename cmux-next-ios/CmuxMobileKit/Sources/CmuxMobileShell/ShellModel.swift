@@ -256,6 +256,17 @@ final class ShellModel {
                 return team
             }
         }
+        // `-cmux-mobile-mock-macs-offline YES`: every Mac of every team is offline (Workspaces'
+        // "Your Macs are offline"); `-cmux-mobile-mock-no-workspaces YES`: no row is kept, so the
+        // list has nothing to show (WorkspacesOfflineOnceUITests).
+        if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-macs-offline") {
+            store.teams = store.teams.map { team in
+                var team = team
+                team.macs = team.macs.map { mac in var mac = mac; mac.isOnline = false; return mac }
+                return team
+            }
+        }
+        if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-no-workspaces") { store.workspaces = [] }
         // `-cmux-mobile-refuse-next-create`: the next workspace the Mac makes is refused (New Task's draft comes back).
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
@@ -819,6 +830,8 @@ final class ShellModel {
         case "connected"?: return .connected
         case "reconnecting"?: return .reconnecting(to: "Mac Studio")
         case "offline"?: return .connectionFailed
+        // The focused Mac is offline: the moon "Offline · Retry" pill.
+        case "mac-offline"?: return .macOffline("Mac Studio")
         case "pairing"?: return .waitingForPairing(on: "Mac Studio")
         case "pairing-reset"?: return .waitingForPairingAfterNewKeys(on: "Mac Studio")
         case "signed-out"?: return .signedOut
@@ -844,7 +857,7 @@ final class ShellModel {
     /// signs out of the mock account, as a revoked session does, so the flow can be recorded).
     var bannerHasAction: Bool {
         #if DEBUG
-        if Self.bannerDemo == "signed-out" { return true }
+        if Self.bannerDemo == "signed-out" || Self.bannerDemo == "mac-offline" { return true }
         #endif
         return live != nil
     }
