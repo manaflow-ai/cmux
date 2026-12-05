@@ -126,6 +126,46 @@ test("typing and clicks in the editor are the composer's; another control ends t
   expect(liveComposerTakes(key({ key: "k", metaKey: true }))).toBeUndefined();
 });
 
+// Leo, 2026-11-29: "this happens a lot on loading chat pages. it happened on restaring to update
+// same". The quiet row under the box holds the model chip; its shown short form ("Opus Med") has its
+// own `visibility: visible` (composerLocation.css), which beat the live root's inherited hide, so it
+// drew through the copy (no background) over the copy's "Opus 5.5 Medium".
+const ROW_OUTSIDE = (label: string) =>
+  `${composer("x")}<div class="acpmux-composer-foot"><span class="fit-short" data-label="${label}"></span></div>`;
+
+test("a live part with its own visible rule stays unseen under the copy while the box shows", () => {
+  const { win, doc, root, box } = page(ROW_OUTSIDE("Opus Med"), composer("x"), { live: SAME, copy: SAME });
+  const sheet = doc.createElement("style");
+  sheet.textContent = ".fit-short { visibility: visible; }";
+  doc.head.appendChild(sheet);
+  const short = root.querySelector<HTMLElement>(".fit-short")!;
+  expect(fitLiveComposer(doc)).toBe(true);
+  // The bug: the root's inline `visibility:hidden` alone leaves the short form drawn.
+  expect(root.style.visibility).toBe("hidden");
+  expect(win.getComputedStyle(short).visibility).toBe("hidden");
+  // The box and what is in it still draw: its own fit forms keep their own rules.
+  expect(win.getComputedStyle(box!).visibility).toBe("visible");
+  expect(win.getComputedStyle(box!.querySelector(".chip")!).visibility).toBe("visible");
+  undoLiveComposer();
+  expect(root.hasAttribute("data-copy-hole")).toBe(false);
+  expect(box!.hasAttribute("data-copy-hole-box")).toBe(false);
+  expect(root.style.opacity).toBe("0");
+});
+
+test("a box whose chip draws another form than the copy's stays under the whole copy", () => {
+  const chip = (form: string) =>
+    `${BOX}<div class="acpmux-composer-prompt" contenteditable="true">x</div><div class="acpmux-composer-bar" data-fit-model="${form}"><span data-label="Opus"></span></div></div></form>`;
+  const { doc, root, box } = page(chip("family"), chip("full"), { live: SAME, copy: SAME });
+  expect(fitLiveComposer(doc)).toBe(false);
+  expect(root.style.opacity).toBe("0");
+  // The row's fit catches up to the copy's form: the hole opens; it changes again: the copy is whole.
+  box!.querySelector(".acpmux-composer-bar")!.setAttribute("data-fit-model", "full");
+  expect(fitLiveComposer(doc)).toBe(true);
+  box!.querySelector(".acpmux-composer-bar")!.setAttribute("data-fit-model", "family");
+  expect(fitLiveComposer(doc)).toBe(false);
+  expect(root.style.opacity).toBe("0");
+});
+
 test("as the copy goes the page is as it was", () => {
   const { doc, root, host, box } = page(composer("x"), composer("x"), { live: SAME, copy: SAME });
   fitLiveComposer(doc);
