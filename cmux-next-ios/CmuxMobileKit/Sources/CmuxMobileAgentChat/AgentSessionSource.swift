@@ -66,7 +66,15 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// broker's label): the transcript draws its card, not the person's bubble.
     case promptFrom(turnId: String, incoming: AgentIncoming)
     case queued(text: String, promptId: String, position: Int)
+    /// The prompt left the queue: it ran (`dequeued`) or never will (`queue_removed`,
+    /// `queue_declined`).
     case dequeued(promptId: String)
+    /// A message steered into the running turn was taken back before the agent read it
+    /// (acpmux `steer_withdrawn`): its row goes, as on the Mac.
+    case steerWithdrawn(promptId: String)
+    /// The agent's message was abandoned and sent again under a new id (acpmux
+    /// `message_superseded`, a Codex retry of the model request): the old one's row goes.
+    case messageSuperseded(messageId: String)
     /// A waiting prompt's text changed (`queue_updated`, Edit queued prompt).
     case queueUpdated(promptId: String, text: String)
     /// The waiting prompts' order (`queue_order`, Move up / Move down).
@@ -87,7 +95,10 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case queuePaused(Bool, reason: String?)
     /// The agent's request to its model failed and it is trying again (Claude Code's
     /// `system/api_retry`): the running turn says so instead of a bare "Working".
-    case retrying(attempt: Int, maxAttempts: Int, status: Int?)
+    case retrying(attempt: Int, maxAttempts: Int, status: Int?, busy: Bool? = nil)
+    /// A note acpmux wrote into the chat (a compaction, a move to the fallback harness, a policy
+    /// the harness cannot keep, a host's line): one quiet line where it happened (``AgentNotice``).
+    case notice(AgentNotice)
     /// `permission_request` / `_acpmux/permission_pending` that is a tool permission.
     case permissionRequest(ACPPermissionRequest)
     /// A permission request that maps to a question (AskUserQuestion, Codex user input).
