@@ -905,9 +905,10 @@ enum ChipMetrics {
 ///
 /// While the popover shows it takes every tap outside it, so a tap reaches the chip with its menu
 /// still on only while the popover leaves: UIKit takes it off the screen at once but reports the
-/// dismissal (the binding's `false`) when its animation ends, and until then the strip stays parked
-/// on the chip with its menu on. Such a tap (`again`, bumped by the strip) opens the menu again
-/// once the dismissal ends, instead of doing nothing.
+/// dismissal (the binding's `false`) when its animation ends, 0.3 to 0.6 s later on an iPhone 17 Pro
+/// simulator, and until then the strip stays parked on the chip with its menu on. Such a tap
+/// (`again`, bumped by the strip) opens the menu again once the dismissal ends, instead of doing
+/// nothing (NewTabPlusTapUITests' `afterClose` taps).
 ///
 /// Rows follow the system menu: the body text style at the person's text size, a title that wraps
 /// instead of being cut ("New Agent Chat With…" lost "With…" to an ellipsis; Aziz, 2026-12-03), an
