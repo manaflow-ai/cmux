@@ -395,7 +395,7 @@ export interface TelemetryResult {
 const limited = async (binding: RateLimit | undefined, key: string) => {
   if (!binding) return
   const { success } = await binding.limit({ key })
-  if (!success) throw new TelemetryError(429, "rate_limited", "too many telemetry uploads; try again in a minute")
+  if (!success) throw new TelemetryError(429, "rate_limited", "too many telemetry uploads from this client")
 }
 
 /** The body, at most `max` bytes, parsed as JSON; 413 when larger, 400 when it is not JSON. */
@@ -451,7 +451,7 @@ export const handleTelemetry = async (
       audience = await audienceFor(env, who.caller, batch.client)
     } catch (e) {
       console.log(JSON.stringify({ msg: "telemetry: user lookup failed", error: (e as Error)?.name ?? "error" }))
-      throw new TelemetryError(502, "user_unavailable", "could not look up the account; retry later")
+      throw new TelemetryError(502, "user_unavailable", "could not look up the account")
     }
   }
 
@@ -467,7 +467,7 @@ export const handleTelemetry = async (
     } catch (e) {
       // Not exporting is the safe answer: the phone retries, and nothing is counted twice.
       console.log(JSON.stringify({ msg: "telemetry: dedupe unavailable", error: (e as Error)?.name ?? "error" }))
-      throw new TelemetryError(503, "dedupe_unavailable", "telemetry is busy; retry later")
+      throw new TelemetryError(503, "dedupe_unavailable", "telemetry is busy")
     }
   }
   const server: ServerFacts = { receivedAt: new Date().toISOString(), colo, audience, userId: audience && who ? who.caller.userId : null, signedIn: !!who }
