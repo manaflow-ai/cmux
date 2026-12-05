@@ -21,6 +21,7 @@ import { decoded, keptThumb, keepThumb } from "./imagePool";
 import { imageSize, MAX_DECODE_PIXELS, thumbRatio } from "./imageWork";
 import { intakeFiles, type IntakeError } from "./intakeFiles";
 import { pastesPlaced } from "./composerCopy";
+import { plainPasteWords } from "./plainPaste";
 import { attachSources } from "./attachmentSources";
 import { ChipRetries } from "./uploadRetry";
 import { DragMemo, type DropOverlayState, HIDDEN_DROP, landDropOverlay, stepDropOverlay } from "./dropOverlayState";
@@ -1009,6 +1010,9 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     };
     const paste = (event: ClipboardEvent) => {
       if (live.current.options.locked?.() || pastesPlaced.has(event)) return;
+      // Paste and Match Style is the copy's words only: no file or picture chips (plainPaste.ts). A copy
+      // with no words (a file alone) still attaches.
+      if (plainPasteWords(event) !== undefined) return;
       const owned = live.current.options.pasteTarget(event.target as Node);
       if (!owned) return;
       const pasted = filesFrom(event.clipboardData);
