@@ -58,10 +58,10 @@ final class CloudMachineSession {
     /// Counts suspends: a connect that a pause overtook opens no connection
     /// (not `isLive`: a click connects a paused machine on purpose).
     @ObservationIgnored private var suspends = 0
-    /// Counts the connects this session started. A machine list read notes it
-    /// when it begins (`CloudService.refresh`), so its answer can tell a
-    /// connect that began after the read (``listed(_:connectsAtRead:)``).
+    /// Counts the connects this session started. A machine list read notes it when it begins
+    /// (`CloudService.refresh`), so its answer can tell a connect that began after the read (``listed(_:connectsAtRead:)``).
     @ObservationIgnored private(set) var connects = 0
+    @ObservationIgnored var waitsForFirstUse = false // a listed machine nothing used yet: no serve, no dial (CloudStartCore.lazyCarrier)
     @ObservationIgnored private var linkTransition: Task<Void, Never>?
     /// The app-link connect hop in flight: a pause or a disconnect cancels
     /// it instead of waiting for its link.
@@ -124,8 +124,8 @@ final class CloudMachineSession {
         if !record.status.isLive, !record.shownStatus.isChanging { interruptedMutation = nil }
         switch record.edge(from: previous, wasResuming: wasResuming, connected: daemon.connection != nil) {
         case .suspend: suspend()
-        case .connect: connect()
-        case .retry: if appConnecting { retryIfHopFails = true } else { retryNow() }
+        case .connect: if CloudStartCore().edgeConnects(&waitsForFirstUse) { connect() }
+        case .retry: if !CloudStartCore().edgeConnects(&waitsForFirstUse) { break } else if appConnecting { retryIfHopFails = true } else { retryNow() }
         case nil: break
         }
         if dialOnceStarting { dialIfStarted(record) }
@@ -134,10 +134,10 @@ final class CloudMachineSession {
 
     /// Connects (a click passes origin `user`; launch and a resumed machine
     /// connect as `script`). Serializes lifecycle hops so a late pause cannot
-    /// kill a resumed link. The app link connects only when it is not up: a
-    /// click never drops a healthy connection, and only a click starts a
-    /// paused machine (`cloud.machine.connect` starts it).
+    /// kill a resumed link. The app link connects only when it is not up: a click never drops a healthy
+    /// connection, and only a click starts a paused machine (`cloud.machine.connect` starts it); it ends first-use waiting.
     func connect(origin: CloudLinkOrigin = .script) {
+        waitsForFirstUse = false
         guard !disconnected, !machine.holdsConnect(origin: origin, appLink: true) else { return }
         guard machine.status.isLive || origin == .user, !appConnecting, appTicket == nil || linkEnded != nil else { return }
         appConnecting = true
@@ -162,13 +162,13 @@ final class CloudMachineSession {
 
     /// Attaching to this machine (opening a workspace or a terminal, ssh,
     /// moving a chat here, a terminal's Connect): a paused machine resumes
-    /// first through the Resume Machine path, since cmux Cloud's idle
-    /// auto-pause parks idle machines, and its link connects once the record
+    /// first through the Resume Machine path, since cmux Cloud's idle auto-pause parks idle machines, and its link connects once the record
     /// is live (`CloudService.reconcile`). A live machine's link connects (its connect starts a paused
     /// machine for a click when nothing resumes). A paused machine resumes the same way for any origin: the
     /// platform refuses a link to a paused machine (`cloud.machine.paused`), so a connect there, a person's too, failed at once.
     /// A person's resume (or attach during one in flight) dials on the first started record (``dialOnceStarting``).
     func attach(origin: CloudLinkOrigin = .user) {
+        waitsForFirstUse = false
         if origin == .user, machine.shownStatus == .starting { return dialIfStarted(machine) }
         guard !machine.shownStatus.isChanging else { return }
         if machine.shownStatus != .paused || resumer == nil { return connect(origin: origin) }
