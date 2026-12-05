@@ -81,8 +81,97 @@ fn predates(error: &CallError) -> bool {
     matches!(error, CallError::Refused { code, .. } if code == "agent_transfer.bad_request")
 }
 
-/// Asks: the machine's capabilities, the chat's info from the source, then the machine.
+/// The words a Move to Cloud of a chat the person's config keeps here stops with, before
+/// anything moves.
+pub(super) const STAYS_LOCAL: &str = "This chat's setup keeps it on this Mac.";
+
+/// The words a Move to Cloud stops with when the acpmux config exists but cannot be read: the
+/// rules it holds are unknown, so the chat stays (fails closed).
+pub(super) const CONFIG_UNREAD: &str =
+    "This chat stays on this Mac: its agent config could not be read.";
+
+/// The `moveStaysLocal` entries and each harness profile's program, read straight from the
+/// acpmux config file (no harness discovery: this runs before every Move to Cloud).
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct StaysLocal {
+    pub(super) entries: Vec<String>,
+    pub(super) programs: std::collections::BTreeMap<String, String>,
+}
+
+impl StaysLocal {
+    /// No file: no rules, every chat may move. A file that cannot be read or parsed, or whose
+    /// `moveStaysLocal` is not a list: `Err`, and the move is refused.
+    pub(super) fn read(path: &Path) -> Result<Self, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let config: Value = serde_json::from_str(&text)
+                    .map_err(|error| format!("parse {}: {error}", path.display()))?;
+                Self::parse(&config)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("read {}: {error}", path.display())),
+        }
+    }
+
+    pub(super) fn parse(config: &Value) -> Result<Self, String> {
+        let entries = match &config["moveStaysLocal"] {
+            Value::Null => Vec::new(),
+            Value::Array(list) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            _ => return Err("moveStaysLocal is not a list".to_owned()),
+        };
+        let mut programs = std::collections::BTreeMap::new();
+        let profiles = config.get("harnesses").or_else(|| config.get("agents"));
+        for (name, profile) in profiles.and_then(Value::as_object).into_iter().flatten() {
+            if let Some(program) = profile["argv"][0].as_str() {
+                programs.insert(name.clone(), program.to_owned());
+            }
+        }
+        Ok(Self { entries, programs })
+    }
+
+    /// Whether the chat whose `_acpmux/info` is `info` stays here: its harness profile is named
+    /// by an entry, its profile's program's file name is one, or its route or sign-in label
+    /// (`acpmux::session_status`) starts with one.
+    pub(super) fn keeps(&self, info: &Value) -> bool {
+        let harness = info["harness"].as_str().unwrap_or_default();
+        let program = self.programs.get(harness).map(|program| {
+            Path::new(program.trim()).file_name().and_then(|n| n.to_str()).unwrap_or_default()
+        });
+        let label = |key: &str| info[key].as_str().unwrap_or_default();
+        self.entries.iter().any(|entry| {
+            harness == entry
+                || program == Some(entry.as_str())
+                || label("route").starts_with(entry.as_str())
+                || label("authSource").starts_with(entry.as_str())
+        })
+    }
+}
+
+/// Asks: the chat's info from the source (a chat `moveStaysLocal` keeps stops here), the machine's
+/// capabilities, then the machine.
 pub(super) fn ask(args: &Args) -> Result<Said, Refused> {
+    let info = match source_info(&args.from, args.surface) {
+        Ok(info) => info,
+        Err(error) if predates(&error) => return Ok(Said::Unasked),
+        Err(error) => return Err(refused("source", error)),
+    };
+    match StaysLocal::read(&acpmux::config::Config::path()) {
+        Ok(stays) if stays.keeps(&info["info"]) => {
+            let error = STAYS_LOCAL.into();
+            return Err(Refused { code: "move.stays_local".into(), error, side: "source" });
+        }
+        Ok(_) => {}
+        Err(_) => {
+            let error = CONFIG_UNREAD.into();
+            return Err(Refused { code: "move.config_unread".into(), error, side: "source" });
+        }
+    }
     let mut target = Daemon::connect(&args.to).map_err(|e| refused("target", e))?;
     let identity =
         target.call("identify", json!({}), ASK_TIMEOUT).map_err(|e| refused("target", e))?;
@@ -91,11 +180,6 @@ pub(super) fn ask(args: &Args) -> Result<Said, Refused> {
     if !serves {
         return Ok(Said::Unasked);
     }
-    let info = match source_info(&args.from, args.surface) {
-        Ok(info) => info,
-        Err(error) if predates(&error) => return Ok(Said::Unasked),
-        Err(error) => return Err(refused("source", error)),
-    };
     let session = info["session"].as_str().unwrap_or_default();
     let manifest = acpmux::transfer_preflight::manifest(session, &info["info"]);
     let mut params = json!({"manifest": manifest});

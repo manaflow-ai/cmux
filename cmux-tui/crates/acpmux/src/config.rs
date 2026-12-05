@@ -1632,6 +1632,12 @@ pub struct Config {
     /// (`login_env::allowed`): exact names or `PREFIX_*`. Default empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub login_env_allow: Vec<String>,
+    /// `moveStaysLocal`: chats that Move to Cloud refuses up front and keeps on this machine. An
+    /// entry matches a chat whose harness profile is named it, whose profile's program has it as
+    /// its file name, or whose route or sign-in label starts with it. Default empty: every chat
+    /// may move. A config file that cannot be read keeps every chat here (fails closed).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub move_stays_local: Vec<String>,
     /// Per-family (or per-profile) session defaults, keyed by family or
     /// profile name: `{"claude": {"model": "claude-opus-5", "effort": "high",
     /// "policy": "approve-edits", "prefer": ["claude-cr", "claude"]}}`.
