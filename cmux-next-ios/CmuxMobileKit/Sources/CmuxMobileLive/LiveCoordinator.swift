@@ -347,10 +347,15 @@ public final class LiveCoordinator {
         let apiForIncidents = api
         // A headless coordinator (a notification reply on a cold background launch) never watches: its
         // reporter has no file, so it neither sends nor recovers the app's own open incidents.
+        // The connection ledger runs for everyone (the uplink decides what is sent); the reporter feeds it
+        // the same events and its one foreground tick. Instants and sleeps share the injected clock.
+        let ledgerInstants = ClockInstants(clock)
+        let reachabilityCheck = ConnectivityIncidentReporter.liveCheck(serviceBase: api.baseURL)
         incidents = ConnectivityIncidentReporter(
             file: watchesConnectivity ? ConnectivityIncidentReporter.file(account: userID) : nil, clock: clock,
             watches: watchesConnectivity,
-            check: ConnectivityIncidentReporter.liveCheck(serviceBase: api.baseURL),
+            ledger: watchesConnectivity ? ConnectionLedgerRecorder(now: ledgerInstants.now, check: reachabilityCheck) : nil,
+            check: reachabilityCheck,
             send: { incident, simulations, app in
                 try await apiForIncidents.reportConnectivityIncident(incident, simulations: simulations, app: app)
             })

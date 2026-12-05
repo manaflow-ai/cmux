@@ -61,6 +61,17 @@ struct LinkConnectivityEvents: Sendable {
         telemetry.record(.link, "dial_ok", outcome: .success, fields: fields)
     }
 
+    /// The failure's code for telemetry: the Rust link's own code when it is one short word, else a fixed word.
+    static func errorCode(_ error: any Error) -> String {
+        if let error = error as? LinkError {
+            let isWord = (1...40).contains(error.code.utf8.count) && error.code.utf8.allSatisfy { byte in
+                (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x30 && byte <= 0x39) || byte == 0x5F || byte == 0x2D
+            }
+            return isWord ? error.code : "other"
+        }
+        return error is LiveAPI.Failure ? "service_refused" : "other"
+    }
+
     func dialFailed(_ error: any Error, transport: TransportKind) {
         var fields: [String: ConnectivityEvent.Value] = ["transport": .code(transport.rawValue)]
         if let error = error as? LinkError {

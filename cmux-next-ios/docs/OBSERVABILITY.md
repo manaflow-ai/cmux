@@ -105,6 +105,35 @@ Per Mac link, while the app is in the foreground, every millisecond is exactly o
 availability = `up_ms / expected_up_ms`. The excused rules are the incident detector's (PROTOCOL.md
 "Connectivity incidents"); the ledger reuses its inputs, not a second copy of them.
 
+**Rules, `classifier_version` 1** (`ConnectionLedger`, `CmuxMobileLive`; any change to them bumps the version).
+A link's time while the app is in front is `up` when connected. Not connected, the first match wins: no phone
+network, or the reachability check finds no internet → `excused_phone_network`; the Mac offline (presence, or the
+hub's verdict) → `excused_mac_offline`; the hub's verdict that the Mac was asleep → `excused_mac_asleep`; within
+10 s of the app coming to the front or the network changing (the detector's settle period; a roam always follows
+a network change) → `excused_grace`; the check finds internet but not the service → `down_service`; a dial error
+code in the stretch → `down_dial_failed`; the stretch began with a drop → `down_dropped`; else `down_unknown`.
+Background time is never counted: the window closes when the app leaves the front, when the link closes and at
+sign-out, and otherwise every 15 minutes of foreground time.
+
+- **Re-judged, not final.** A window keeps its stretches (runs of not-connected time) and the evidence (the check's
+  answer, the hub's verdict), and picks buckets only when it closes. An answer covers its stretch back to the
+  previous answer, so a late one moves the stretch's time; a window already sent is never changed. A stretch
+  that crosses a window keeps its evidence in the next one.
+- **The check** (captive.apple.com and `/v1/health`, the incident reporter's) is asked only for a stretch that has
+  tried with a network for 10 s, again after 30 s while it stays down (15 s after finding the phone offline), and
+  never while the link is healthy.
+- `reconnects`: connects after the first in a link session. `drops`: the detector's drops (app in front, a
+  network, outside the settle period). `ttu_ms`: per connect, the time spent trying with a network. A stretch
+  restarts when the app comes to the front or the network changes.
+- `longest_expected_down_ms` and its cause: the longest stretch's `down_*` time in the window and the bucket that
+  held most of it. `dial_error_code` is the last dial's Rust error code if it is one short word, else `other`.
+  `link_id` is random per link session; the Mac's id and name are never in a window.
+- Time is `ContinuousClock`; the one 5 s foreground tick of the incident reporter drives it (no second timer).
+  It runs for everyone the uplink enables, not only the team.
+- **Not wired yet:** the hub's liveness verdict (`mac_asleep`, `mac_offline`) is a service-side judgement on the
+  phone's incident report; the phone has no way to read it. `ConnectionLedger.macLiveness` takes it and re-judges,
+  but until the service sends it a Mac that slept counts as `down_*`, not `excused_mac_asleep`.
+
 ## Sentry
 
 Crashes, app hangs, watchdog and out-of-memory terminations, release health. Off: screenshots, view hierarchy, replay,
