@@ -160,3 +160,23 @@ fn a_share_install_is_kept_by_its_https_origin() {
     assert_eq!(share_folder_api("install-share-a/b"), None);
     assert_eq!(share_folder_api("other"), None);
 }
+
+#[test]
+fn cloud_team_is_the_setting_and_personal_changes_nothing() {
+    let project = "project-1";
+    let stack_team = "5f0c2f0e-6a0d-4e5b-9b7e-1f2a3b4c5d6e";
+    let backend = backend_team_id(project, stack_team);
+    // Absent, empty and `personal` (any case) are the install's own team: no second token.
+    for setting in [None, Some(""), Some("  "), Some("personal"), Some("Personal")] {
+        assert_eq!(cloud_team(setting, Some(PERSONAL), None, project), None, "{setting:?}");
+    }
+    // A backend id is taken as is, a Stack team id is hashed, as every other team header.
+    assert_eq!(cloud_team(Some(TEAM), Some(PERSONAL), None, project), Some(TEAM.to_owned()));
+    assert_eq!(cloud_team(Some(stack_team), Some(PERSONAL), None, project), Some(backend.clone()));
+    assert_eq!(cloud_team(Some(&format!(" {TEAM} ")), None, None, project), Some(TEAM.to_owned()));
+    // The install token's own team needs no second token.
+    assert_eq!(cloud_team(Some(TEAM), Some(TEAM), None, project), None);
+    assert_eq!(cloud_team(Some(stack_team), Some(&backend), None, project), None);
+    // A managed device never takes the setting.
+    assert_eq!(cloud_team(Some(TEAM), Some(PERSONAL), Some(stack_team), project), None);
+}

@@ -61,7 +61,7 @@ extension CloudService {
         }
         try checkScope()
         if let environment, let cli = move.cli {
-            let access = try await identity.installToken() // The platform route verifies the install token’s team claim.
+            let access = try await cloudTeam.token(identity) // The platform route verifies the token’s team claim: the team chosen for Cloud (`cloud.activeTeam`), else the install's own.
             await onSent()
             try checkScope()
             let id = try await CloudMoveCLI(binary: cli).machineInEnvironment(
@@ -72,9 +72,8 @@ extension CloudService {
             try checkScope()
             return setup.machineEnvironment(try await machineRecord(id), ensured: environment, account: scope, defaults: move.ledger)
         }
-        let currentTeam: @Sendable () async throws -> String = { MacInstallIdentity.team(ofToken: try await identity.installToken()) ?? "" }
-        // The team the relay's create bills: the install token's team claim, captured now (the direct route sends it as
-        // `x-cmux-team`). A Retry stays with the first send's team and route, and is refused if the token now bills another team.
+        let currentTeam: @Sendable () async throws -> String = { [cloudTeam] in try await cloudTeam.current(identity) ?? "" } // the team chosen for Cloud (`cloud.activeTeam`), else the install token's
+        // The team the create bills, captured now (the direct route sends it as `x-cmux-team`); a Retry stays with the first send's team and route, and is refused if the team changed.
         let team = try Self.appServerTeam(current: try await currentTeam(), request: pinned), route = pinned.createRoute(personsOwnCreate: ownCreate, team: team)
         try checkScope()
         let sent: @MainActor @Sendable () async throws -> Void = { [weak creation] in
@@ -120,7 +119,7 @@ extension CloudService {
     /// `.delete`) through the same approval loop as a create; `confirm` is its native confirmation.
     func appServerApprovedCall(_ op: String, args: JSONValue, key: String? = nil, confirm: @MainActor () async -> Bool) async throws -> JSONValue {
         // The team the approval bills: the install token's team claim, captured now.
-        let team = MacInstallIdentity.team(ofToken: try await installIdentity.installToken()) ?? ""
+        let team = try await cloudTeam.current(installIdentity) ?? ""
         return try await appServerFlow(team: team, run: appOps).approvedCall(op, args: args, key: key, confirm: confirm)
     }
 
