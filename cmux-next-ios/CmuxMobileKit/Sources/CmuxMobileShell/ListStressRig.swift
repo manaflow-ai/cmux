@@ -58,6 +58,11 @@ final class ListStressRig: NSObject {
         let settings = ListStressSettings.shared
         // A main thread busy for 2 s records its stack (UI tests attach it).
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_STALL_WATCHDOG"] == "1" { MainStallWatchdog.start() }
+        // The Workspaces volatility bench (`CMUX_MOBILE_LIST_VOLATILITY`, verify/volatility/) runs on its own.
+        if let bench = WorkspacesVolatilityRig.configured(shell: shell) {
+            await bench.run()
+            return
+        }
         guard let screen = settings.screen else { return }
         let rig = ListStressRig(settings: settings, shell: shell)
         running = rig

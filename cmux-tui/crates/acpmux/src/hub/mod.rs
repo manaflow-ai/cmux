@@ -226,6 +226,7 @@ mod live_ages;
 mod live_ages_tests;
 mod live_models;
 mod live_name;
+mod load_history;
 mod locate;
 pub(crate) mod lock_bridge;
 mod log_deferral;
@@ -486,6 +487,7 @@ mod team_information;
 mod team_sent;
 mod team_settings;
 mod terminal_input;
+pub(crate) mod terminal_owner;
 #[cfg(test)]
 mod time_breakdown_restore_tests;
 mod title_log;
@@ -656,7 +658,7 @@ pub(crate) use crate::shell_readonly;
 pub(crate) use crate::time_breakdown;
 pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
 pub use new_request::{
-    NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
+    AdoptShown, NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
     suffixed_name, terminal_harness_refusal,
 };
 pub use paging::{
@@ -2721,6 +2723,8 @@ impl Hub {
             stalled_recheck: AtomicU64::new(0),
             open_tools: StdMutex::new(Default::default()),
             unclosed_tools: StdMutex::new(Default::default()),
+            loaded_replay: StdMutex::new(None),
+            terminal_ran: AtomicBool::new(false),
             loop_detector: Default::default(),
             harness_sandbox_calls: StdMutex::new(Default::default()),
             stalled_counted: StdMutex::new(None),

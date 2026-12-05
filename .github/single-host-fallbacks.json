@@ -610,6 +610,17 @@
       "constrained_by": "Kept in the maintainers' notes.",
       "empty_falls_back_to": "the picker emits the fleet capability array [cmux-mac, xcode-27.2] when a live Xcode 27 runner exists."
     },
+    "ios-cmux-testflight.yml:pick-archive-runner.fallback": {
+      "labels": [
+        "vars.MACOS_RUNNER_26",
+        "blacksmith-6vcpu-macos-26",
+        "cmux-mac",
+        "xcode-27.2"
+      ],
+      "array_pin": "glaeda-runner-",
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "the literal fleet capability array [cmux-mac, xcode-27.2] in the archive's runs-on expression; the picker (ios_internal_runner.py, as ios-internal-nightly.yml's) emits FALLBACK_MAC (vars.MACOS_RUNNER_26, then blacksmith-6vcpu-macos-26) when no live runner carries xcode-27.2, and its step is continue-on-error, so a failed pick reads as empty."
+    },
     "nightly.yml:route-visual-gate-nightly.runs_on": {
       "labels": [
         "glaeda-session-std-xcode-27.2",

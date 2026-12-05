@@ -1,0 +1,143 @@
+import type { ClientOpts } from "@cloud-ts/client";
+
+// How the bridge signs in to the control plane with no token typed by the person.
+//
+// cmux's agent daemon already reaches Cloud v1 as the signed-in cmux account: it runs
+// `cmux --json auth token` and sends the short-lived account JWT that prints. The bridge takes
+// the same path: its profile names that command (CMUX_CLOUD_V2_TOKEN_COMMAND, a JSON argv), the
+// bridge runs it when it needs a token, and a control plane that trusts cmux's identity provider
+// (CLOUD_TS_JWT_*) takes the JWT as the person. A token given outright (CMUX_CLOUD_V2_TOKEN) wins.
+
+/** What a token command printed: a token and, when it said so, the seconds it stays good. */
+export type Minted = { token: string; expiresIn?: number };
+
+/** Runs a token command and answers what it printed, or undefined when it failed or printed none. */
+export type RunTokenCommand = (argv: string[]) => Promise<string | undefined>;
+
+/** A token command's argv from its setting: a JSON array of strings. Anything else is no command. */
+export function tokenCommand(text: string | undefined): string[] | undefined {
+  if (!text) return undefined;
+  try {
+    const v: unknown = JSON.parse(text);
+    return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string" && x) ? (v as string[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The token in a command's output: `cmux --json auth token` prints `{access_token, expires_in}`;
+ * any other command may print the bare token. A signed-out cmux prints an error object: no token.
+ */
+export function parseMinted(out: string | undefined): Minted | undefined {
+  const text = out?.trim();
+  if (!text) return undefined;
+  if (text.startsWith("{")) {
+    try {
+      const j = JSON.parse(text) as { access_token?: unknown; token?: unknown; expires_in?: unknown };
+      const token = typeof j.access_token === "string" ? j.access_token : typeof j.token === "string" ? j.token : "";
+      if (!token) return undefined;
+      return { token, ...(typeof j.expires_in === "number" && j.expires_in > 0 ? { expiresIn: j.expires_in } : {}) };
+    } catch {
+      return undefined;
+    }
+  }
+  return /\s/.test(text) ? undefined : { token: text };
+}
+
+const runCommand: RunTokenCommand = async (argv) => {
+  try {
+    const p = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const timer = setTimeout(() => p.kill(), 15_000);
+    const out = await new Response(p.stdout).text();
+    const code = await p.exited;
+    clearTimeout(timer);
+    return code === 0 ? out : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** A token with no stated life is asked for again after this long. */
+const DEFAULT_LIFE_S = 300;
+/** A token is replaced this long before it runs out. */
+const EARLY_S = 60;
+
+export type AccountAuth = {
+  /** Whether the bridge signs in by a command (the cmux account) and not a fixed token. */
+  readonly byCommand: boolean;
+  /** Whether the last run of the command gave no token (cmux is signed out). */
+  readonly signedOut: boolean;
+  /** Stops keeping the token fresh. */
+  close(): void;
+};
+
+/**
+ * Makes `opts` sign in by `command`: every call carries a fresh token (`opts.token`, which the
+ * live socket reads on each connect), a 401 mints a new one and tries once more, and while the
+ * bridge runs the token is replaced before it runs out so a socket reconnect has a good one.
+ * With a fixed token or no command, `opts` is left as it is.
+ */
+export function accountAuth(
+  opts: ClientOpts,
+  command: string[] | undefined,
+  deps: { run?: RunTokenCommand; now?: () => number; log?: (line: string) => void } = {},
+): AccountAuth {
+  if (opts.token || !command) return { byCommand: false, signedOut: false, close() {} };
+  const run = deps.run ?? runCommand;
+  const now = deps.now ?? Date.now;
+  const inner = opts.fetch ?? fetch;
+  let goodUntil = 0;
+  let minting: Promise<void> | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+  const state = { signedOut: false };
+
+  const mint = (): Promise<void> => {
+    minting ??= (async () => {
+      const minted = parseMinted(await run(command));
+      state.signedOut = !minted;
+      opts.token = minted?.token;
+      const life = minted ? (minted.expiresIn ?? DEFAULT_LIFE_S) : 0;
+      goodUntil = minted ? now() + Math.max(life - EARLY_S, 5) * 1000 : 0;
+      deps.log?.(minted ? `auth: account token for ${life}s` : "auth: the token command gave no token");
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      if (minted && !closed) {
+        timer = setTimeout(() => void mint(), Math.max(goodUntil - now(), 1000));
+        (timer as { unref?: () => void }).unref?.();
+      }
+    })().finally(() => {
+      minting = null;
+    });
+    return minting;
+  };
+
+  const send = (input: Parameters<typeof fetch>[0], init: RequestInit | undefined) => {
+    const headers = new Headers(init?.headers);
+    if (opts.token) headers.set("authorization", `Bearer ${opts.token}`);
+    else headers.delete("authorization");
+    return inner(input, { ...init, headers });
+  };
+
+  opts.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (now() >= goodUntil) await mint();
+    const first = await send(input, init);
+    if (first.status !== 401) return first;
+    // The control plane no longer takes this token (it ran out early, or cmux signed in since).
+    const before = opts.token;
+    await mint();
+    return opts.token && opts.token !== before ? send(input, init) : first;
+  }) as typeof fetch;
+
+  return {
+    byCommand: true,
+    get signedOut() {
+      return state.signedOut;
+    },
+    close() {
+      closed = true;
+      if (timer) clearTimeout(timer);
+    },
+  };
+}

@@ -4681,9 +4681,16 @@ jobs:
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
             scripts/ci/nightly-steps/macos-matrix-gate.sh
+            scripts/ci/nightly-steps/toolchain-verify.sh
             scripts/ci/lib/signing-runtime-guard.sh
             scripts/fuzz/macos-matrix
+            rust-toolchain.toml
+            **/rust-toolchain.toml
+            .node-version
+            .node-version-22
           sparse-checkout-cone-mode: false
+      - name: Verify the image toolchains against this repo pins
+        run: bash .publish-tooling/scripts/ci/nightly-steps/toolchain-verify.sh .publish-tooling
       - name: Check this macOS on this host
         id: matrix
         timeout-minutes: 370
@@ -6324,6 +6331,7 @@ jobs:
       contents: write
       actions: write
       pull-requests: read
+      issues: write
       attestations: write
       id-token: write
     outputs:
@@ -6357,6 +6365,7 @@ jobs:
       deltas_dmg_release: ${{ steps.deltas-inputs.outputs.dmg_release }}
       deltas_appcast: ${{ steps.deltas-inputs.outputs.appcast }}
       deltas_min_system: ${{ steps.deltas-inputs.outputs.min_system }}
+      deltas_dmg_sha256: ${{ steps.deltas-inputs.outputs.dmg_sha256 }}
       left: ${{ steps.one-leave.outputs.superseded }}
       left_pending: ${{ steps.one-leave.outputs.pending }}
     env: &one-env
@@ -6558,6 +6567,7 @@ jobs:
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         timeout-minutes: 60
         env:
+          GH_TOKEN: ${{ github.token }}
           IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
           SWIFT_IMPORT_FLAGS: ${{ needs.decide.outputs.swift_import_flags }}
           EMPTY_BROWSER_SOURCES: ${{ needs.decide.outputs.empty_browser_sources }}
@@ -6914,7 +6924,9 @@ jobs:
         run: |
           set -euo pipefail
           floor="$(python3 scripts/ci/appcast_minimum_system_version.py floor "$CHANNEL_APP_PATH")"
+          tested="$(awk -v n="$NIGHTLY_DMG_IMMUTABLE" '$2 == n {print $1; exit}' tested/tested-arm64.sha256 2>/dev/null || true)"
           {
+            echo "dmg_sha256=$tested"
             echo "build=$NIGHTLY_BUILD"
             echo "dmg=$NIGHTLY_DMG_IMMUTABLE"
             echo "dmg_release=$NIGHTLY_DMG_RELEASE"
@@ -7281,7 +7293,20 @@ jobs:
         run: |
           input="$(mktemp -d "$RUNNER_TEMP/nightly-delta-input.XXXXXX")"
           echo "path=$input" >> "$GITHUB_OUTPUT"
+      # RFD 0265 (GitHub Zero) cut (b): the published DMG from R2 by its tested digest; the artifact is the fallback.
+      - name: Read the build's DMG from R2
+        id: r2-dmg
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          DMG_SHA256: ${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}
+          DELTA_INPUT: ${{ steps.delta-input.outputs.path }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-dmg-from-r2.sh"
       - name: Download the build's DMG
+        if: steps.r2-dmg.outcome != 'success'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cmux-nightly-variant-arm64

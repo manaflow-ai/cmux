@@ -17,4 +17,17 @@ public nonisolated struct CloudChatTabMark: Equatable, Sendable {
         if let frontedMachine { return Self(machine: frontedMachine) }
         return sentToCloud && !localSession ? Self(machine: nil) : nil
     }
+
+    /// The harness of a Cloud v2 chat (cloud-ts/apps/cmux-bridge `HARNESS_ID`): its acpmux session runs on this Mac's daemon,
+    /// but the agent runs on a Cloud v2 machine, so its tab wears the cloud from the start, like a Cloud chat shown in place.
+    public static let cloudV2Harness = "cloud-v2"
+
+    /// Whether `harness` is the Cloud v2 bridge's.
+    public static func isCloudV2(harness: String?) -> Bool { harness == cloudV2Harness }
+
+    /// A Cloud v2 model id without the bridge's agent prefix (`claude/claude-opus-5-5` is `claude-opus-5-5`); others as they are.
+    public static func cloudV2ModelID(_ model: String) -> String {
+        guard let slash = model.firstIndex(of: "/"), ["claude", "codex"].contains(String(model[..<slash])) else { return model }
+        return String(model[model.index(after: slash)...])
+    }
 }
