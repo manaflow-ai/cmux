@@ -312,8 +312,10 @@ impl FocusReply {
     ) -> &CmuxFocusStrings {
         self.list.clear();
         self.list_bytes.clear();
+        // No pane a zoom hides: the shown workspace's, and another workspace's by the panes its
+        // last topology hid.
         let recent = match workspace {
-            Some(workspace) => state.history.get(workspace).map_or(&[][..], Vec::as_slice),
+            Some(workspace) => state.recent_panes_of(workspace),
             None => state.recent_panes(),
         };
         for pane in recent {
