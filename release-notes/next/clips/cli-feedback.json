@@ -1,0 +1,15 @@
+{
+  "caption": "Send a bug report from the terminal: cmux shows the whole report and sends it only after you say yes.",
+  "frameInterval": 0.25,
+  "settings": {"terminal": {"fontSize": 20}},
+  "steps": [
+    {"title": "Open the example workspace", "cmux": ["workspace", "new", "--name", "Feedback"]},
+    {"title": "Show its terminal", "cmux": ["workspace", "name:Feedback", "focus"], "wait": 1.5},
+    {"title": "Write a report", "daemon": true,
+     "cmux": ["workspace", "name:Feedback", "screen", "current", "pane", "current", "tab", "current", "terminal", "current",
+              "write", "--text", "cmux feedback \"The sidebar forgets its width\" --body \"It resets after a restart.\" --type bug\r"],
+     "wait": 2, "clip": true},
+    {"title": "The preview asks before sending", "wait": 1.5, "clip": true}
+  ],
+  "crop": [0.19, 0.05, 0.81, 0.64]
+}
