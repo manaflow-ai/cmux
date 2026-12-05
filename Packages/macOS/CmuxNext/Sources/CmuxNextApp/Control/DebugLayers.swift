@@ -293,7 +293,7 @@ enum DebugLayers {
         if params["report"]?.boolValue == true {
             return .object(["showing": .bool(layout.dropHighlightShowing),
                             "ring_opacity": layout.dropRingOpacity.map { .number(Double($0)) } ?? .null,
-                            "style": .string(String(describing: layout.dropHighlightStyle))])
+                            "style": .string(String(describing: layout.dropHighlightStyle)), "link": JSONValue(foundation: layout.linkDragReport()) ?? .null])
         }
         guard let pane = params["pane"]?.stringValue ?? controller.focus.state.pane,
               let frame = layout.frame(of: LayoutPaneID(pane)) else { return .object(["error": .string("no pane")]) }
