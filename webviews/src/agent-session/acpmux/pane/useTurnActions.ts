@@ -49,6 +49,7 @@ import type { AcpmuxDirectClient, WarmedChat } from "../direct";
 import { currentTranslator, translate } from "../i18n";
 import { sessionLink } from "../links";
 import { GITHUB_CONNECT_ACTION, type GitHubConnectOffer } from "../conversation/githubConnect";
+import { noteGitHubConnectStarted } from "../githubRepos";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import { cloudV2On } from "../cloudV2";
 import { cloudV2GitHubConnect, cloudV2Meta } from "../cloudV2Moves";
@@ -580,6 +581,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
             openURL: (url) => void postNative("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined),
           });
           if (v2) return;
+          noteGitHubConnectStarted();
           return callNative("action.run", {
             id: GITHUB_CONNECT_ACTION,
             ...(repo && { repo }),

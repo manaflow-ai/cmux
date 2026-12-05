@@ -232,6 +232,18 @@ export function reopenAfterConnect(
   return "drop";
 }
 
+/// A Connect GitHub started outside the folder menu (a chat's Connect GitHub card, after the person asked the agent
+/// to connect GitHub): the menu arms the same reopen as its own Connect, so the repositories show once GitHub hands
+/// back and the person picks one with no second trip through the folder chip.
+const connectListeners = new Set<() => void>();
+export function onGitHubConnectStarted(listener: () => void): () => void {
+  connectListeners.add(listener);
+  return () => void connectListeners.delete(listener);
+}
+export function noteGitHubConnectStarted(): void {
+  connectListeners.forEach((listener) => listener());
+}
+
 const statusKey = (status?: GitHubStatus) => `${status?.state}:${status?.reason ?? ""}`;
 
 const INITIAL: GitHubPickerState = { query: null, truncated: false, loading: false, waiting: false };

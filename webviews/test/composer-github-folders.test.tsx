@@ -33,8 +33,14 @@ Object.assign(scope, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ComposerContext } = await import("../src/agent-session/acpmux/ComposerContext");
-const { createGitHubPicker, useGitHubPicker, githubFolderRepo, githubStatusFromReply, reopenAfterConnect } =
-  await import("../src/agent-session/acpmux/githubRepos");
+const {
+  createGitHubPicker,
+  useGitHubPicker,
+  githubFolderRepo,
+  githubStatusFromReply,
+  noteGitHubConnectStarted,
+  reopenAfterConnect,
+} = await import("../src/agent-session/acpmux/githubRepos");
 const { cloudStartFolder } = await import("../src/agent-session/acpmux/cloudRun");
 const { setNativeHost } = await import("../src/agent-session/acpmux/native");
 const { installPageKey } = await import("../src/agent-session/acpmux/pageKey");
@@ -1937,6 +1943,55 @@ test("Connect to GitHub in the app's own sheet opens Add project again on the re
   } finally {
     await act(async () => root.unmount());
     uninstall();
+  }
+});
+
+// The person asked the agent to connect GitHub; the chat's Connect GitHub card ran the app's connect, nowhere near the
+// folder menu. Once GitHub hands back, Add project opens on the repositories so one click picks the folder.
+test("a Connect GitHub from the chat opens Add project on the repositories once connected", async () => {
+  const uninstall = installPageKey(doc());
+  const gh = host({ "github.status": status("not_connected"), "github.connect": { opened: true } });
+  const { root } = await renderTray({}, gh.store);
+  try {
+    await settle();
+    expect(palette()).toBeNull();
+    await act(async () => noteGitHubConnectStarted());
+    await sheetSteps(gh);
+    expect(palette()).not.toBeNull();
+    expect(option("acme/api")).toBeDefined();
+    expect(option("acme/web")).toBeDefined();
+  } finally {
+    await act(async () => root.unmount());
+    uninstall();
+  }
+});
+
+// A started chat's folder is a folder of this Mac even when it is the checkout of a GitHub repository picked before
+// (`sourceRepository`): the chip draws a folder, never GitHub's mark.
+test("a started chat in a checkout of a GitHub repository draws a folder, not GitHub's mark", async () => {
+  const gh = host({ "github.status": ready, "github.repos.list": installed });
+  const { AGENT_BRANDS } = await import("../src/agent-session/shared/agentBrands.generated");
+  const github = AGENT_BRANDS.github.paths[0]!.d;
+  const { root } = await renderTray(
+    {
+      // No folder list: the chip is the chat's folder (LocationPicker), not the folder menu.
+      projectChoices: undefined,
+      runMode: { mode: "persistent", onMode: () => {} },
+      summary: { sessionId: "s1", cwd: "/Users/me/src/api" },
+      sourceRepository: { cwd: "/Users/me/src/api", name: "acme/api" },
+    },
+    gh.store,
+  );
+  try {
+    await settle();
+    const paths = [...doc().querySelectorAll(".acpmux-context-strip path, [data-menu='Location'] path")].map((path) =>
+      path.getAttribute("d"),
+    );
+    expect(doc().body.textContent).toContain("acme/api");
+    expect(paths).not.toContain(github);
+    expect(doc().body.innerHTML).not.toContain(github);
+  } finally {
+    await act(async () => root.unmount());
   }
 });
 

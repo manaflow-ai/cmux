@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { Combobox } from "../../ui/Combobox";
 import { Popover } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
@@ -11,7 +11,14 @@ import type { ExtraFolderRows } from "./extraFolders";
 import { widestLines, type FitLine } from "./folderFit";
 import { LockIcon, GitHubGlyph } from "./GitHubIcons";
 import { folderUsedAt, mergeByRecentUse, readAddedRepos, rememberAddedRepo, type AddedRepo } from "./addedRepos";
-import { githubFolder, githubFolderRepo, type GitHubStatus, reopenAfterConnect } from "./githubRepos";
+import {
+  githubFolder,
+  githubFolderRepo,
+  type GitHubStatus,
+  reopenAfterConnect,
+  onGitHubConnectStarted,
+  watchGitHubChanged,
+} from "./githubRepos";
 import { isGitHubLocation, keptRows, shownRows, type RowBlock, type ShownRows } from "./folderRows";
 import { useT } from "./i18n";
 import { FOLDER_MENU_LIST_CAP, folderMenuShortest, useLocationOpener, useLocationPopover } from "./locationPopover";
@@ -102,6 +109,37 @@ export function FolderPopover({
   const [reopenGitHub, setReopenGitHub] = useState<{ from: GitHubStatus | undefined }>();
   const githubState = sources?.github?.state;
   const githubConnectOut = githubState !== undefined && (githubState.waiting || githubState.connecting === true);
+  // A Connect GitHub from the chat (its card, after the person asked the agent to connect GitHub) arms the same reopen,
+  // so the repositories are up once GitHub hands back. The menu was never opened, so the status is read now (the app's
+  // word that GitHub changed re-reads only a status already read); the app's first such word arms it from the status
+  // then, and the next read decides as for the menu's own Connect.
+  const openGitHub = sources?.github?.onOpen;
+  const hasGitHub = openGitHub !== undefined;
+  const statusNow = useRef(githubState?.status);
+  const openRef = useRef(openGitHub);
+  const chatConnect = useRef(false);
+  useLayoutEffect(() => {
+    statusNow.current = githubState?.status;
+    openRef.current = openGitHub;
+  });
+  useEffect(() => {
+    if (!hasGitHub) return undefined;
+    const stopStarted = onGitHubConnectStarted(() => {
+      chatConnect.current = true;
+      openRef.current?.();
+    });
+    const stopChanged = watchGitHubChanged(() => {
+      if (chatConnect.current) setReopenGitHub({ from: statusNow.current });
+    });
+    return () => {
+      stopStarted();
+      stopChanged();
+    };
+  }, [hasGitHub]);
+  // The reopen decided (opened or dropped): a later change is no longer this connect's.
+  useEffect(() => {
+    if (!reopenGitHub) chatConnect.current = false;
+  }, [reopenGitHub]);
   const reopen = reopenGitHub && githubState ? reopenAfterConnect(reopenGitHub.from, githubState) : "wait";
   if (reopenGitHub && reopen !== "wait") {
     setReopenGitHub(undefined);
