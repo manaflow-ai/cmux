@@ -31,7 +31,25 @@ afterEach(() => {
 
 afterAll(() => {
   restoreEnv("VERCEL", priorVercel);
+  globalThis.fetch = realFetch;
 });
+
+const realFetch = globalThis.fetch;
+type TrackerCall = { url: string; init: RequestInit };
+let trackerCalls: TrackerCall[] = [];
+
+/** Every outbound fetch goes to the fake tracker, which answers `status` with `body` (or throws). */
+function fakeTracker(status: number, body: unknown): void {
+  trackerCalls = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    trackerCalls.push({ url: String(input), init: init ?? {} });
+    if (status === 0) throw new TypeError("network down");
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+}
 
 describe("feedback route", () => {
   test("fails open when the Vercel firewall rule is missing", async () => {
@@ -72,6 +90,185 @@ describe("feedback route", () => {
     expect(sendEmail).not.toHaveBeenCalled();
   });
 });
+
+describe("feedback route: CLI reports", () => {
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test("forwards only the validated fields to the tracker, never caller headers", async () => {
+    fakeTracker(201, { id: "rep_1", similarCount: 2 });
+
+    const res = await POST(cliRequest({ email: "me@example.test" }, {
+      "x-forwarded-for": "203.0.113.9",
+      cookie: "session=abc",
+      authorization: "Bearer caller-token",
+    }));
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ ok: true, id: "rep_1", similarCount: 2 });
+    expect(trackerCalls).toHaveLength(1);
+    const call = trackerCalls[0];
+    expect(call.url).toBe("https://feedback-tracker.test/api/feedback");
+    const headers = new Headers(call.init.headers);
+    expect([...headers.keys()].sort()).toEqual(["authorization", "content-type"]);
+    expect(headers.get("authorization")).toBe("Bearer tracker-test-key");
+    expect(JSON.parse(String(call.init.body))).toEqual({
+      domain: "cmux.com",
+      title: "Split pane loses focus",
+      body: "Ran cmux split; focus went to the old pane.",
+      type: "bug",
+      meta: { cliVersion: "cmux 0.9.1", os: "darwin arm64", agent: "claude-code" },
+      maskSecrets: false,
+    });
+    expect(String(call.init.body)).not.toContain("me@example.test");
+    // The reply address goes only to cmux's own inbox, with the tracker id.
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    const sent = (sendEmail.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+    expect(sent.replyTo).toBe("me@example.test");
+    expect(String(sent.text)).toContain("Tracker id: rep_1");
+  });
+
+  test("sends no inbox copy when the tracker took a report without an email", async () => {
+    fakeTracker(201, { id: "rep_2", similarCount: 0 });
+
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ ok: true, id: "rep_2", similarCount: 0 });
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  test("passes a possible-secret refusal back to the CLI", async () => {
+    fakeTracker(400, { error: "possible_secret", message: "report looks like it contains a secret" });
+
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "possible_secret",
+      message: "report looks like it contains a secret",
+    });
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  test("passes the tracker rate limit back with its retry time", async () => {
+    fakeTracker(429, { error: "rate_limited", retryAfterSeconds: 60 });
+
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(429);
+    const body = await res.json();
+    expect(body.error).toBe("rate_limited");
+    expect(body.retryAfterSeconds).toBe(60);
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  test("emails the report when the tracker fails", async () => {
+    for (const status of [500, 0]) {
+      sendEmail.mockClear();
+      fakeTracker(status, { error: "internal" });
+
+      const res = await POST(cliRequest({ email: "me@example.test" }));
+
+      expect(res.status).toBe(201);
+      expect(await res.json()).toEqual({ ok: true, similarCount: 0 });
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+      const sent = (sendEmail.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+      expect(sent.subject).toBe("cmux CLI feedback [bug] Split pane loses focus");
+      expect(sent.replyTo).toBe("me@example.test");
+    }
+  });
+
+  test("emails without a reply address when the person gave none", async () => {
+    fakeTracker(503, {});
+
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(201);
+    const sent = (sendEmail.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+    expect("replyTo" in sent).toBe(false);
+  });
+
+  test("refuses an invalid report before calling the tracker", async () => {
+    fakeTracker(201, { id: "never" });
+
+    const res = await POST(cliRequest({ title: "short" }));
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("invalid_request");
+    expect(trackerCalls).toHaveLength(0);
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  test("the CLI path is rate limited like the app path, in the CLI's error shape", async () => {
+    process.env.VERCEL = "1";
+    checkRateLimit.mockResolvedValue({ rateLimited: true, error: null });
+    fakeTracker(201, { id: "never" });
+
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(429);
+    expect((await res.json()).error).toBe("rate_limited");
+    expect(trackerCalls).toHaveLength(0);
+  });
+
+  test("an unknown tracker refusal falls back to the inbox", async () => {
+    fakeTracker(400, { error: "domain_not_owned", message: "nope" });
+
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ ok: true, similarCount: 0 });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  test("a failed inbox copy does not fail a report the tracker took", async () => {
+    fakeTracker(201, { id: "rep_3", similarCount: 1 });
+    nextEmailSend(async () => {
+      throw new Error("mail down");
+    });
+
+    const res = await POST(cliRequest({ email: "me@example.test" }));
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ ok: true, id: "rep_3", similarCount: 1 });
+  });
+
+  test("the inbox fallback failing answers 502", async () => {
+    fakeTracker(500, {});
+    nextEmailSend(async () => ({ data: null, error: { name: "x" } }));
+
+    const res = await POST(cliRequest());
+
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toBe("service_unavailable");
+  });
+});
+
+/** The next email send answers with `next` instead of the default success. */
+function nextEmailSend(next: () => Promise<unknown>): void {
+  (sendEmail as unknown as {
+    mockImplementationOnce(impl: () => Promise<unknown>): void;
+  }).mockImplementationOnce(next);
+}
+
+function cliRequest(
+  overrides: Record<string, unknown> = {},
+  headers: Record<string, string> = {},
+): Request {
+  return new Request("https://cmux.test/api/feedback", {
+    method: "POST",
+    headers: { "content-type": "application/json; charset=utf-8", ...headers },
+    body: JSON.stringify({
+      title: "Split pane loses focus",
+      body: "Ran cmux split; focus went to the old pane.",
+      type: "bug",
+      meta: { cliVersion: "0.9.1", os: "darwin", arch: "arm64", agent: "claude-code" },
+      ...overrides,
+    }),
+  });
+}
 
 function feedbackRequest(): Request {
   const form = new FormData();

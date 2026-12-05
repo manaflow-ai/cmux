@@ -6,6 +6,8 @@ import { z } from "zod";
 import { env } from "@/app/env";
 import { reportMissingRateLimitRule } from "../../../services/rateLimitObservability";
 import { recordSpanError, setSpanAttributes, withApiRouteSpan } from "../../../services/telemetry";
+import { cliError, handleCliFeedback } from "./cli-report";
+import type { FeedbackTracker } from "./feedbackTracker";
 
 
 const feedbackRecipient = "feedback@manaflow.com";
@@ -58,40 +60,33 @@ export async function POST(request: Request) {
     { "cmux.subsystem": "feedback", "cmux.feedback.operation": "send" },
     async (span): Promise<Response> => {
       const feedbackConfig = resolveFeedbackConfig();
+      const isCliReport = isJsonRequest(request);
+      const tracker = resolveFeedbackTracker();
+      if (!feedbackConfig && !(isCliReport && tracker)) {
+        return isCliReport
+          ? cliError("service_unavailable", "The feedback service is not available.", 503)
+          : jsonError("Feedback endpoint is not configured", 503);
+      }
+
+      const rateLimitResponse = await enforceFeedbackRateLimit(request, span, isCliReport);
+      if (rateLimitResponse) {
+        return rateLimitResponse;
+      }
+
+      if (isCliReport) {
+        return handleCliFeedback(request, span, {
+          tracker,
+          email: feedbackConfig
+            ? {
+                resendApiKey: feedbackConfig.resendApiKey,
+                fromEmail: feedbackConfig.fromEmail,
+                recipient: feedbackRecipient,
+              }
+            : undefined,
+        });
+      }
       if (!feedbackConfig) {
         return jsonError("Feedback endpoint is not configured", 503);
-      }
-
-      if (process.env.VERCEL === "1") {
-        if (!feedbackConfig.rateLimitId) {
-          void reportMissingRateLimitRule({ route: "/api/feedback", reason: "unset" });
-        }
-      }
-      if (process.env.VERCEL === "1" && feedbackConfig.rateLimitId) {
-        let result: Awaited<ReturnType<typeof checkRateLimit>>;
-        try {
-          result = await checkRateLimit(feedbackConfig.rateLimitId, { request });
-        } catch {
-          console.error("feedback.route.rate_limit_error", {
-            failure: "check_failed",
-          });
-          return jsonError("service_unavailable", 503);
-        }
-        const { error, rateLimited } = result;
-
-        setSpanAttributes(span, { "cmux.rate_limited": rateLimited || error === "blocked" });
-        if (rateLimited || error === "blocked") {
-          return jsonError("Rate limit exceeded", 429);
-        }
-
-        if (error === "not-found") {
-          // The rule was deleted; treat as "no limit" instead of taking the
-          // endpoint down.
-          void reportMissingRateLimitRule({ route: "/api/feedback", reason: "not-found" });
-        } else if (error) {
-          console.error("feedback.route.rate_limit_error", error);
-          return jsonError("service_unavailable", 503);
-        }
       }
 
       let formData: FormData;
@@ -212,8 +207,6 @@ export async function POST(request: Request) {
 function resolveFeedbackConfig() {
   const resendApiKey = env.RESEND_API_KEY;
   const fromEmail = env.CMUX_FEEDBACK_FROM_EMAIL;
-  // rateLimitId is optional: unset means the route runs without rate limiting.
-  const rateLimitId = env.CMUX_FEEDBACK_RATE_LIMIT_ID;
 
   if (!resendApiKey || !fromEmail) {
     return null;
@@ -222,8 +215,73 @@ function resolveFeedbackConfig() {
   return {
     resendApiKey,
     fromEmail,
-    rateLimitId,
   };
+}
+
+/** Where CLI reports go first; undefined sends them to the feedback inbox. */
+function resolveFeedbackTracker(): FeedbackTracker | undefined {
+  const url = env.CMUX_FEEDBACK_TRACKER_URL;
+  const apiKey = env.CMUX_FEEDBACK_TRACKER_API_KEY;
+  if (!url || !apiKey) {
+    return undefined;
+  }
+  return { url, apiKey, domain: env.CMUX_FEEDBACK_TRACKER_DOMAIN || "cmux.com" };
+}
+
+function isJsonRequest(request: Request) {
+  const contentType = request.headers.get("content-type") ?? "";
+  return contentType.split(";")[0].trim().toLowerCase() === "application/json";
+}
+
+/** The Vercel firewall limit shared by the app and CLI paths; null when the request may go on. */
+async function enforceFeedbackRateLimit(
+  request: Request,
+  span: Parameters<typeof setSpanAttributes>[0],
+  isCliReport: boolean,
+): Promise<Response | null> {
+  // The CLI reads `{error: code, message}`; the app reads `{error: sentence}`.
+  const refuse = (status: 429 | 503) => {
+    if (isCliReport) {
+      return status === 429
+        ? cliError("rate_limited", "Too many reports. Try again later.", 429)
+        : cliError("service_unavailable", "The feedback service is not available.", 503);
+    }
+    return jsonError(status === 429 ? "Rate limit exceeded" : "service_unavailable", status);
+  };
+  if (process.env.VERCEL !== "1") {
+    return null;
+  }
+  const rateLimitId = env.CMUX_FEEDBACK_RATE_LIMIT_ID;
+  // Optional: unset means the route runs without rate limiting.
+  if (!rateLimitId) {
+    void reportMissingRateLimitRule({ route: "/api/feedback", reason: "unset" });
+    return null;
+  }
+  let result: Awaited<ReturnType<typeof checkRateLimit>>;
+  try {
+    result = await checkRateLimit(rateLimitId, { request });
+  } catch {
+    console.error("feedback.route.rate_limit_error", {
+      failure: "check_failed",
+    });
+    return refuse(503);
+  }
+  const { error, rateLimited } = result;
+
+  setSpanAttributes(span, { "cmux.rate_limited": rateLimited || error === "blocked" });
+  if (rateLimited || error === "blocked") {
+    return refuse(429);
+  }
+
+  if (error === "not-found") {
+    // The rule was deleted; treat as "no limit" instead of taking the
+    // endpoint down.
+    void reportMissingRateLimitRule({ route: "/api/feedback", reason: "not-found" });
+  } else if (error) {
+    console.error("feedback.route.rate_limit_error", error);
+    return refuse(503);
+  }
+  return null;
 }
 
 function getString(formData: FormData, key: string) {
