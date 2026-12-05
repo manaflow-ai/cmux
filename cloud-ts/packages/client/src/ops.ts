@@ -1350,7 +1350,8 @@ export class Ops {
       await sleep(20);
       t = await this.core(`chat ${t.id}`, this.client.thread(t.id));
     }
-    if (t.status === "error") throw new OpError("chat.failed", "the chat failed to start; `chat read` shows why");
+    // A chat that never started says so here; one that ended later (its machine was deleted) is refused by Cloud, in Cloud's words.
+    if (t.status === "error" && t.marks.session_ready === undefined) throw new OpError("chat.failed", "the chat failed to start; `chat read` shows why");
     if (t.marks.session_ready === undefined) throw new OpError("chat.not_ready", "the chat's agent is not ready yet; try again", EXIT.timeout);
     const after = t.lastSeq;
     const sent = await this.core(`chat ${t.id}`, this.client.prompt(t.id, a.text, a.steer ? { steer: true } : undefined));

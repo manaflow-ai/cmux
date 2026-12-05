@@ -1,6 +1,8 @@
 import { expect } from "bun:test";
 import { resolve } from "node:path";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
+import { CloudClient } from "../packages/client/src/index.ts";
+import { OpError, Ops } from "../packages/client/src/ops.ts";
 import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
@@ -108,6 +110,9 @@ test("a chat whose machine was deleted: a prompt and a pick are answered at once
   }
   await expect(app.control.exec(machineId, ["true"])).rejects.toThrow(GONE);
   expect(Date.now() - t0).toBeLessThan(2000);
+  // The command line's send says the same, with the code (it said "the chat failed to start").
+  const sent = await new Ops(new CloudClient({ baseUrl: app.url, token: "tok-test" })).chatSend({ thread: threadId, text: "x", wait: true }).then(() => undefined, (e: OpError) => e); // prettier-ignore
+  expect(sent).toMatchObject({ message: GONE, details: { status: 410, backend_code: "cloud_machine_deleted" } });
   // Said once in the chat, however often it is asked.
   expect(app.control.events(threadId).filter((e) => e.ev.t === "error")).toHaveLength(1);
 
