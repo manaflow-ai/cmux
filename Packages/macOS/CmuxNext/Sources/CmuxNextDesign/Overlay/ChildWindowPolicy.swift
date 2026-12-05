@@ -31,6 +31,8 @@ public struct ChildWindowPolicy {
         if WindowOverlayHost.isPageWindow(child) { return true }
         // AppKit's full screen titlebar: AppKit adds it, the app does not.
         if WindowOverlayHost.isAppKitChrome(child) { return true }
+        // Forwarded Chromium Views bubbles (extension popups, permission/translate/autofill bubbles) in in-tree mode.
+        if child.isChromiumBubbleWindow { return true }
         if let host = WindowOverlayHost.existingHost(for: parent), child === host.panel { return true }
         if child is OverlayHostPanel { return true }
         // The shared native popups (omnibar and toolbar) are child panels above the page by design.
