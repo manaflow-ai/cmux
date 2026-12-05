@@ -189,6 +189,13 @@ impl std::fmt::Display for NoFreePty {
 
 impl std::error::Error for NoFreePty {}
 
+/// The holder's answer to a SPAWN that failed: its wire error code and words. A machine with no
+/// free PTY gets `PTY_EXHAUSTED`; a daemon that does not know that code reads it as `SPAWN_FAILED`.
+pub(crate) fn spawn_error(error: io::Error) -> (u16, String) {
+    use crate::holder::error_code::{PTY_EXHAUSTED, SPAWN_FAILED};
+    (if is_no_free_pty(&error) { PTY_EXHAUSTED } else { SPAWN_FAILED }, error.to_string())
+}
+
 /// Whether a [`spawn`] failed because the machine has no free PTY.
 pub fn is_no_free_pty(error: &io::Error) -> bool {
     error.get_ref().is_some_and(|inner| inner.is::<NoFreePty>())

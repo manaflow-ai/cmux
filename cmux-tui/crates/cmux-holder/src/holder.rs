@@ -64,9 +64,7 @@ pub mod error_code {
     /// Out of descriptors on [`crate::wire::STREAM_FAULT`]: ends the link. Passing descriptors
     /// costs none ([`Terminal::descriptors`]).
     pub const NO_DESCRIPTORS: u16 = 11;
-    /// A SPAWN found no free PTY on the machine ([`crate::pty::is_no_free_pty`]).
-    /// A daemon that does not know it reads it as [`SPAWN_FAILED`].
-    pub const PTY_EXHAUSTED: u16 = 12;
+    pub const PTY_EXHAUSTED: u16 = 12; // No free PTY (`pty::spawn_error`); old daemons: SPAWN_FAILED.
 }
 
 struct Terminal {
@@ -989,14 +987,7 @@ impl Holder {
         }
         let request = SpawnRequest::decode(payload)
             .map_err(|error| (error_code::BAD_PAYLOAD, error.to_string()))?;
-        let spawned = pty::spawn(&request, self.child_open_file_limit).map_err(|error| {
-            let code = if pty::is_no_free_pty(&error) {
-                error_code::PTY_EXHAUSTED
-            } else {
-                error_code::SPAWN_FAILED
-            };
-            (code, error.to_string())
-        })?;
+        let spawned = pty::spawn(&request, self.child_open_file_limit).map_err(pty::spawn_error)?;
         let mut terminal = Terminal::new(request.id, spawned.master, spawned.pid, true, 0);
         // Until ATTACH (from 0), read as if attached.
         terminal.held = Some(terminal.ring.end());
