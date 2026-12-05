@@ -34,6 +34,19 @@ function sameTrimmed(x: string, y: string): boolean {
 /// so wall clocks never put a prompt under its reply. A row made without an event (prompt sending or
 /// failed, notice, typing row) orders after the events seen so far; a lag rebuild, which replays
 /// older events, moves it after them again.
+
+/// Whether two rows' plain (non-object) fields are all equal, and their `background` too (orderedRows
+/// `keepSame`). Each row's own keys, read in place: a switch to a chat that streams rebuilds its held
+/// rows and compares every one, and the union of both rows' keys made a Set of two spread arrays per row
+/// (settled-page bench, chat_switch stream: ~1.5 ms in the switch). A key only `b` has differs unless
+/// its value is undefined, as it did in that union.
+function plainSame(a: AcpmuxRow, b: AcpmuxRow): boolean {
+  const left = a as unknown as Record<string, unknown>;
+  const right = b as unknown as Record<string, unknown>;
+  for (const key in left) if (typeof left[key] !== "object" && left[key] !== right[key]) return false;
+  for (const key in right) if (!Object.hasOwn(left, key) && right[key] !== undefined) return false;
+  return a.background === b.background || JSON.stringify(a.background) === JSON.stringify(b.background);
+}
 export class OrderedRows extends Map<string, AcpmuxRow> {
   /// Whole-chat sorts, counted per update by longChatCost.test.ts.
   static sorts = 0;
@@ -189,11 +202,6 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
 
   /// Restores the earlier object of each row a rebuild remade unchanged (same kind, version, plain fields; a turn's totals change with earlier folds, not version), so object-keyed state (heights, memoized rows, reused turns) survives, e.g. paging older history. A background turn's line is compared whole: how it ended is in `background`, and a prompt-ended line whose result arrived late has the same version either way.
   keepSame(previous: ReadonlyMap<string, AcpmuxRow>): void {
-    const plainSame = (a: AcpmuxRow, b: AcpmuxRow) => {
-      const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof AcpmuxRow>;
-      for (const key of keys) if (typeof a[key] !== "object" && a[key] !== b[key]) return false;
-      return a.background === b.background || JSON.stringify(a.background) === JSON.stringify(b.background);
-    };
     let changed = false;
     // Only rows `previous` holds can be kept (a rebuild past a cut passes refolded ones).
     for (const [id, old] of previous) {
