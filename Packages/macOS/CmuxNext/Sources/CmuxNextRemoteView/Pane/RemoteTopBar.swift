@@ -1,5 +1,6 @@
 public import AppKit
 import CCmuxRdFFI
+import CmuxNextCompat
 import CmuxNextDesign
 
 /// How a viewer's top bar that fades while live comes back, and how its buttons sit: Rust's `viewerLook.topBar`
@@ -72,8 +73,10 @@ nonisolated enum RemoteRdUI {
         guard let request = try? JSONSerialization.data(withJSONObject: ["op": op, "args": args]) else { return nil }
         var out: UnsafeMutablePointer<UInt8>?
         var length = 0
-        let code = request.withUnsafeBytes { raw in
-            cmux_rd_ui_call(raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count, &out, &length)
+        let code = bridgeCall("rd_ui." + op) {
+            request.withUnsafeBytes { raw in
+                cmux_rd_ui_call(raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count, &out, &length)
+            }
         }
         guard code == 0, let out else { return nil }
         defer { cmux_rd_ui_free(out, length) }
