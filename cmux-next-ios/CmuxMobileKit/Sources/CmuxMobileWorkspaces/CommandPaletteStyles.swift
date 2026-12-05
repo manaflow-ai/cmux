@@ -276,7 +276,7 @@ struct GridPalette: View {
                         .glassEffect(.regular, in: .rect(cornerRadius: 26))
                         .padding(.horizontal, 10)
                 } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 16) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 74, maximum: 96), spacing: 6)], spacing: 16) {
                         ForEach(source.paletteSuggestions(limit: 8)) { command in
                             PaletteTile(command: command) { source.pick(command) }
                         }
@@ -329,7 +329,7 @@ struct DetentPaletteSheet: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 8)], spacing: 8) {
                             ForEach(tiles) { command in
                                 PaletteBigTile(command: command) { source.pick(command) }
                             }
@@ -562,7 +562,7 @@ private struct PaletteChips: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(commands) { command in
+                ForEach(commands) { command in // visible-only: at most 4 chips (paletteSuggestions(limit: 4))
                     Button { pick(command) } label: {
                         Label(command.title.replacingOccurrences(of: "…", with: ""), systemImage: command.systemImage)
                             .font(.subheadline.weight(.medium))
