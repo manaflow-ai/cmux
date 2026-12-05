@@ -118,10 +118,7 @@ where
             Ok(Ok(())) => continue,
             // The app is gone (hostd exits with it) or quiet past the stall bound.
             Ok(Err(_)) | Err(_) => {
-                return Err(Refusal::new(
-                    "unavailable",
-                    "cmux on this Mac is still starting; try again in a moment",
-                ));
+                return Err(Refusal::new("unavailable", "cmux on this Mac did not finish starting"));
             }
         }
     }

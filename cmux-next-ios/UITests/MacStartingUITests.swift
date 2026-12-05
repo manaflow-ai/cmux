@@ -5,15 +5,16 @@ import XCTest
 /// Aziz, 2026-12-04: "if the GUI on mac is cold, the iOS app should be able to warm it up and make it work."
 /// A Mac whose cmux was launched at login with no window, or that just rebooted, restores its workspaces
 /// before its daemon answers. The phone showed that Mac offline for the whole restore, then "the Mac didn't
-/// send its workspaces" with Retry at 10 s. Now the Mac's host says cmux is starting and the phone says so:
-/// "Starting cmux on <Mac>…", then "Restoring workspaces on <Mac>…", and waits.
+/// send its workspaces" with Retry at 10 s. Now the Mac's host says cmux is starting and the phone waits; once
+/// the wait has lasted the shared quiet bound (10 s) it says "Starting cmux on <Mac>…", then "Restoring
+/// workspaces on <Mac>…". A Mac that answers sooner changes nothing on screen.
 ///
 /// Each case launches the mock account with one scene (`-cmux-mobile-demo retry-mac-starting…`,
 /// `DemoDriver+MacStarting.swift`) and attaches a named screenshot (`mac-starting-<case>-<look>`):
 /// - `empty`: nothing kept for the Mac: the placeholder rows say "Starting cmux on …";
 /// - `restoring`: the same a step later: "Restoring workspaces on …";
 /// - `cached`: the rows this phone kept, under "Restoring workspaces on …" in the subtitle;
-/// - `ready`: the Mac answers: the note goes and its rows show.
+/// - `ready`: nothing shows for the first 10 s, then the note, then the Mac answers: the note goes and its rows show.
 ///
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
 ///       --arg test --arg ui=MacStartingUITests --arg video --artifact artifacts/ios-sim/evidence.zip
@@ -30,14 +31,20 @@ final class MacStartingUITests: XCTestCase {
     @MainActor func testCachedLight() { says("retry-mac-starting-cached", "Restoring workspaces on", "cached", "light") }
     @MainActor func testCachedDark() { says("retry-mac-starting-cached", "Restoring workspaces on", "cached", "dark") }
 
-    /// The Mac answers: the note goes, and nothing says the Mac failed or is offline.
-    @MainActor func testTheNoteGoesWhenTheMacAnswers() {
+    /// The note waits the shared quiet bound (a Mac that answers sooner shows nothing), then shows, then goes
+    /// when the Mac answers; nothing says the Mac failed or is offline.
+    @MainActor func testTheNoteWaitsTheQuietBoundAndGoesWhenTheMacAnswers() {
         let app = launch("light", "retry-mac-starting-ready")
         defer { app.terminate() }
-        XCTAssertTrue(text(app, "Starting cmux on").waitForExistence(timeout: 15), "the Mac never said it was starting\n\(app.debugDescription)")
+        let note = text(app, "Starting cmux on")
+        let early = expectation(for: NSPredicate(format: "exists == true"), evaluatedWith: note)
+        early.isInverted = true
+        wait(for: [early], timeout: 6)
+        attach(app.screenshot(), "mac-starting-ready-quiet-light")
+        XCTAssertTrue(note.waitForExistence(timeout: 30), "the Mac never said it was starting\n\(app.debugDescription)")
         attach(app.screenshot(), "mac-starting-ready-before-light")
-        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: text(app, "Starting cmux on"))
-        wait(for: [gone], timeout: 15)
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: note)
+        wait(for: [gone], timeout: 20)
         attach(app.screenshot(), "mac-starting-ready-after-light")
         XCTAssertFalse(text(app, "didn't send its workspaces").exists, "the list said the Mac failed")
     }
@@ -47,7 +54,8 @@ final class MacStartingUITests: XCTestCase {
         let app = launch(look, demo)
         defer { app.terminate() }
         let note = text(app, words)
-        XCTAssertTrue(note.waitForExistence(timeout: 15), "\(name): \"\(words) …\" never showed\n\(app.debugDescription)")
+        // Past the list's quiet bound (10 s from the Mac's first word).
+        XCTAssertTrue(note.waitForExistence(timeout: 30), "\(name): \"\(words) …\" never showed\n\(app.debugDescription)")
         XCTAssertFalse(text(app, "didn't send its workspaces").exists, "\(name): the list said the Mac failed")
         attach(app.screenshot(), "mac-starting-\(name)-\(look)")
     }
