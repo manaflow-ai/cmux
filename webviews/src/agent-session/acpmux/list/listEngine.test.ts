@@ -913,6 +913,30 @@ describe("a window of a chat that goes on past its last row", () => {
     expect(rig.events.nearTop.length).toBe(1);
   });
 
+  test("a wheel the page eases toward the newer records the client let go of asks for them", () => {
+    const { rig, rows } = windowed();
+    rig.update({ rows: rows.slice(0, 90), loadsNewer: true, heldFrom: 1, heldThrough: 900 });
+    rig.update({ rows: rows.slice(0, 60), heldThrough: 600 });
+    expect(rig.events.nearEnd).toBe(0);
+    rig.engine.moveBy(-40);
+    expect(rig.events.nearEnd).toBe(0);
+    rig.engine.moveBy(40);
+    expect(rig.events.nearEnd).toBe(1);
+  });
+
+  test("a view at the foot of a window does not read back the oldest records the client let go of", () => {
+    const rows = makeRows(30);
+    const rig = makeRig({ rows, loadsOlder: true, loadsNewer: true, heldFrom: 100, heldThrough: 400 });
+    rig.render();
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    expect(rig.engine.following).toBe(true);
+    const asked = rig.events.nearTop.length;
+    // A newer page landed, and the client let go of the oldest 10 rows for it.
+    rig.update({ rows: rows.slice(10), heldFrom: 200 });
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    expect(rig.events.nearTop.length).toBe(asked);
+  });
+
   test("a jump after the client let go of older records reads ahead of its place again", () => {
     const rows = makeRows(100);
     const rig = makeRig({ rows, loadsOlder: true, heldFrom: 100 });

@@ -701,7 +701,7 @@ export class ListEngine {
     else if (!released && this.released) this.takeBack(frame);
     // A jump on its way to a row not held yet (`aimRow`) moves the view: what the owner lets go of on
     // that way went from a place the view leaves.
-    if (this.current && !this.aim) this.letGoAt(this.current.input, frame.input);
+    if (this.current && !this.aim?.wanted()) this.letGoAt(this.current.input, frame.input);
     const aimed = this.takeAim(frame);
     this.inCommit = true;
     try {
@@ -2361,9 +2361,9 @@ export class ListEngine {
 
   /// Whether `end` of the rows is read ahead: not after the owner let go of it (`letGoAt`), until the
   /// reader moves toward it (`toward`) or a jump comes. A view that follows the chat's end reads as it
-  /// did: the owner declines what it shed there itself.
+  /// did: the owner declines what it shed there itself. One at the foot of a window is not at that end.
   private readsAhead(end: "older" | "newer"): boolean {
-    return this.shed[end] !== this.asked || this.pinned;
+    return this.shed[end] !== this.asked || (this.pinned && this.current?.input.loadsNewer !== true);
   }
 
   /// The reader moved by `delta` px: the end they go to is read ahead again (`readsAhead`).
@@ -2384,11 +2384,12 @@ export class ListEngine {
     const under = top - room.above - origin;
     // The rows are shorter than the view, wherever they are seated (a chat that rests at the top too).
     const fill = input.viewHeight - room.above - room.below - (layout.totalHeight - origin) > 0.5;
-    // Rows the owner let go of are not read back behind the reader or over a resting view: only a band in sight is.
-    if (!this.readsAhead("older") && under > 0.5 && !fill) return;
+    // Rows the owner let go of are not read back behind the reader or over a resting view: only a band
+    // in sight is. Nothing to ask, as far as the ask knows: the move that reads them again asks at once.
+    const reads = this.readsAhead("older") || under <= 0.5 || fill;
     this.older.check(
       {
-        ask: input.loadsOlder ? this.events.nearTop : undefined,
+        ask: input.loadsOlder && reads ? this.events.nearTop : undefined,
         under,
         viewHeight: input.viewHeight,
         fill,
