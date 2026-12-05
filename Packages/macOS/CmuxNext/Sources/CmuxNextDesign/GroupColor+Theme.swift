@@ -56,10 +56,12 @@ extension GroupColor {
     ///   - tokens: The theme the row draws in.
     ///   - emphasized: Whether the row is selected (or a drop target), so its bar steps up.
     ///   - muted: Halve the swatch's OKLCH chroma first, for a softer, grayer bar at the same contrast.
+    ///   - palette: The ``ColorStyle`` palette the swatch comes from (the app's own by default).
     /// - Returns: The bar's opaque color.
-    nonisolated public func railRGB(_ tokens: ThemeTokens, emphasized: Bool, muted: Bool = false) -> ThemeRGB {
-        let ground = tokens.sidebarBackground.composited(over: tokens.windowBackground.withAlpha(1)).withAlpha(1)
-        var swatch = swatchRGB(tokens).withAlpha(1)
+    nonisolated public func railRGB(_ tokens: ThemeTokens, emphasized: Bool, muted: Bool = false,
+                                    palette: ColorStylePalette = .app) -> ThemeRGB {
+        let ground = Self.ground(tokens)
+        var swatch = styleRGB(palette, tokens: tokens)
         if muted {
             // Half the chroma at the same lightness and hue: a softer, grayer hue that still names the color.
             let lch = swatch.oklch
@@ -77,13 +79,14 @@ extension GroupColor {
         return swatch.mixed(toward: ground, high)
     }
 
-    /// ``railRGB(_:emphasized:muted:)`` in the active theme scope (the app theme outside one).
+    /// ``railRGB(_:emphasized:muted:palette:)`` in the active theme scope (the app theme outside one).
     ///
     /// - Parameters:
     ///   - emphasized: Whether the row is selected (or a drop target).
     ///   - muted: Halve the swatch's chroma first (the Sidebar States Playground's muted looks).
-    public func railColor(emphasized: Bool, muted: Bool = false) -> NSColor {
-        railRGB(Self.activeTokens, emphasized: emphasized, muted: muted).nsColor
+    ///   - palette: The ``ColorStyle`` palette the swatch comes from.
+    public func railColor(emphasized: Bool, muted: Bool = false, palette: ColorStylePalette = .app) -> NSColor {
+        railRGB(Self.activeTokens, emphasized: emphasized, muted: muted, palette: palette).nsColor
     }
 
     /// The color where it marks content (tab tints, space avatars and dots, profile dots).

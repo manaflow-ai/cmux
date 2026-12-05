@@ -161,6 +161,8 @@ final class TabCell {
     let iconLayer = CALayer()
     let titleLayer = ChromeTextLayer()
     let separatorLayer = TabCell.makeSeparatorLayer()
+    /// A Debug color style's mark for a tab with a color (`TabCell+ColorMark`): made on first need, removed when unused.
+    var colorMark: (layer: CAGradientLayer, kind: TabColorMark)?
     /// Fades the clipped title and runs its hover marquee (one mask layer,
     /// present only while the title is clipped).
     private(set) lazy var titleFade = TitleFade(textLayer: titleLayer, gate: Motion.tabs)
@@ -407,7 +409,9 @@ final class TabCell {
             }
             spinnerLayer?.colors = spinnerColors
             statusGlyphLayer?.colors = indicatorColors
-            iconLayer.contents = iconImage(tint: item.tint?.markColor ?? AgentIdentityTone.rgb(item.agentTone, tokens: themeScope.tokens)?.nsColor ?? text)
+            let tint = colorStyle.tabMark == .icon ? item.tint?.markColor : nil
+            iconLayer.contents = iconImage(tint: tint ?? AgentIdentityTone.rgb(item.agentTone, tokens: themeScope.tokens)?.nsColor ?? text)
+            applyColorMark()
             applySeparatorColor()
         }
         applyCloseColors()
@@ -541,6 +545,7 @@ final class TabCell {
             iconX = Self.iconX(form: rest, pillWidth: bounds.width, metrics: m)
         }
         let iconFrame = CGRect(x: pixel(iconX), y: pixel(midY - iconSide / 2), width: iconSide, height: iconSide)
+        layoutColorMark(pill: backgroundLayer.frame, iconFrame: iconFrame, showsIcon: visibility.showsIcon)
         // Lawrence 2026-10-19: nothing but the favicon (or the tab's icon) draws in the leading
         // slot; the unread or status mark, the loading indicator and the other marks draw in the
         // trailing cluster (TabCell+TrailingMarks). A tab too narrow for its title has no
