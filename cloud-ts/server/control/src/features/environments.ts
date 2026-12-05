@@ -310,7 +310,7 @@ class Envs {
     };
     this.active.set(e.id, b);
     this.saveBuild(b);
-    void this.runBuild(b, structuredClone(e));
+    this.ctx.waitUntil(this.runBuild(b, structuredClone(e))); // the build outlives its request: stay in memory for it
     return b;
   }
 
@@ -372,7 +372,7 @@ class Envs {
       const old = cur.snapshot;
       cur.snapshot = { id: snapshotId, specHash: b.specHash, builtAt: Date.now(), head: res.head, buildId: b.id };
       this.save(cur);
-      if (old) void this.deleteSnapshot(old.id);
+      if (old) this.ctx.waitUntil(this.deleteSnapshot(old.id));
       this.step(b, "ready");
     } catch (err) {
       b.error = (err as Error).message;
@@ -384,7 +384,7 @@ class Envs {
       const cur = this.get(e.id);
       // The definition changed while this build ran: its snapshot is already stale.
       if (cur && b.status === "ready" && specHash(cur) !== b.specHash) this.startBuild(cur, "spec");
-      void this.refillSpares(e.id);
+      this.ctx.waitUntil(this.refillSpares(e.id));
     }
   }
 
@@ -451,7 +451,7 @@ class Envs {
       if (!m || m.state !== "ready" || !control.isLinked(m.id)) continue;
       sql.run("DELETE FROM env_spares WHERE machine_id = ?", m.id);
       control.updateMachine(m.id, { keep: false, name: `env-${e.name}-${m.id.slice(2, 8)}`, teamId, lastActiveAt: Date.now() });
-      void this.refillSpares(e.id);
+      this.ctx.waitUntil(this.refillSpares(e.id));
       return m.id;
     }
     return null;
@@ -644,7 +644,7 @@ function routes(ctx: FeatureCtx): Routes {
       // A changed definition makes the snapshot stale: rebuild now. A build that is already
       // running finishes first; its snapshot is stale too, so another follows it.
       if (b.build !== false && e.repo.url && specHash(e) !== before) envs.startBuild(e, "spec");
-      void envs.refillSpares(e.id);
+      ctx.waitUntil(envs.refillSpares(e.id));
       return json({ environment: envs.info(e) });
     },
 
@@ -677,8 +677,6 @@ function routes(ctx: FeatureCtx): Routes {
 
 export const environments: Feature = {
   name: "environments",
-  // Bun only: a build is one long in-memory job (boot, clone, setup, snapshot) that a memory drop would lose.
-  runtimes: ["bun"],
   init: (ctx) => of(ctx).recover(),
   routes,
   placeThread: async (req, principal, ctx) => (req.environmentId ? of(ctx).place(req as RepoThreadRequest, principal) : null),
