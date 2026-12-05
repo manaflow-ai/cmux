@@ -115,11 +115,10 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
                 if source.waitForExistence(timeout: 5) {
                     source.tap()
                     pause(2)
-                    // A short file (under 300 pt to scroll): to its end, then 40 pt drags back toward
-                    // its top, so the three places differ and the text stays under the bar.
-                    drag(app, by: -app.frame.height * 0.45)
-                    pause(1)
-                    record(app, a, "file-source", towardTop: true, firstDrag: 40)
+                    // A short file (under 300 pt to scroll), whose text any drag carries to its end or
+                    // its top: its end, its top, its end again. At its end the text is under the bar;
+                    // at its top nothing is, so what changes under the bar is the text alone.
+                    record(app, a, "file-source", towardTop: false, drags: [-40, 40, -40])
                 } else {
                     XCTFail("\(a): the preview's Source\n\(app.debugDescription)")
                 }
@@ -133,10 +132,11 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
     /// Its frame as opened, then three places mid-content 40 pt apart. At each, a frame with the
     /// screen's top edge effects and one without (a tap on the probe hides them, the next shows them), each
     /// with the edge probe's report and the bar's bottom. `towardTop`: the screen opens at its end (a
-    /// chat), so the drags pull the content down toward its top.
+    /// chat), so the drags pull the content down toward its top. `drags`: the three drags (points, down
+    /// positive) in place of those.
     @MainActor
     private func record(_ app: XCUIApplication, _ a: String, _ screen: String, towardTop: Bool, expectsEdge: Bool = true,
-                        coversBar: Bool = true, firstDrag: CGFloat? = nil, dragAt: CGFloat = 0.55) {
+                        coversBar: Bool = true, dragAt: CGFloat = 0.55, drags: [CGFloat]? = nil) {
         let name = "\(a)-\(screen)"
         let (_, opened) = save(app, "\(name)-0-open")
         // Toward the side with room: a chat that opened short of its end (its history still coming)
@@ -150,7 +150,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         var pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)] = []
         var reports: [String] = []
         for k in 1...3 {
-            drag(app, by: sign * (k == 1 ? firstDrag ?? app.frame.height * 0.2 : 40), at: dragAt)
+            drag(app, by: drags.map { $0[k - 1] } ?? sign * (k == 1 ? app.frame.height * 0.2 : 40), at: dragAt)
             pause(1.2)
             let (shown, report) = save(app, "\(name)-\(k)-mid")
             reports.append(report)
