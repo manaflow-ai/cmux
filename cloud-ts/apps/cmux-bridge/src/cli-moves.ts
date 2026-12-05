@@ -1,9 +1,11 @@
 import { CloudClient } from "@cloud-ts/client";
 import { AcpmuxSocket, socketPath } from "./acpmux.ts";
+import { accountAuth } from "./auth.ts";
 import { optionsFromEnv } from "./config.ts";
 import { localAgents } from "./extras.ts";
 import { GithubLogin } from "./github.ts";
 import { hostIdOf } from "./host.ts";
+import { commandLogin, envLogin, firstLogin, loginMayGoTo } from "./model-login.ts";
 import { AutoCloud, type MoveDeps, MoveRegistry, failureOf, movePaths, place } from "./moves.ts";
 import { SessionStore } from "./state.ts";
 
@@ -23,9 +25,21 @@ import { SessionStore } from "./state.ts";
 type Flags = Record<string, string | true>;
 type Env = Record<string, string | undefined>;
 
+/**
+ * The client of these commands, signed in as the bridge is: a fixed token, else the account's token command (the
+ * signed-in app's `cmux auth token`). Without the command a move from a terminal had no bearer on any account that
+ * signs in through the app, and was answered "sign in to cmux".
+ */
+export function moveClient(env: Env, url?: string): CloudClient {
+  const o = optionsFromEnv({ ...env, ...(url ? { CMUX_CLOUD_V2_URL: url } : {}) });
+  const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
+  accountAuth(opts, o.tokenCommand);
+  return new CloudClient(opts);
+}
+
 function deps(f: Flags, env: Env): MoveDeps & { store: SessionStore } {
   const o = optionsFromEnv({ ...env, ...(typeof f.url === "string" ? { CMUX_CLOUD_V2_URL: f.url } : {}) });
-  const client = new CloudClient({ baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space });
+  const client = moveClient(env, typeof f.url === "string" ? f.url : undefined);
   return {
     client,
     registry: new MoveRegistry(movePaths(o.statePath).registry),
@@ -34,6 +48,13 @@ function deps(f: Flags, env: Env): MoveDeps & { store: SessionStore } {
     hostId: hostIdOf(env),
     home: (typeof f.home === "string" ? f.home : env.CMUX_CLOUD_V2_HARNESS_HOME) || undefined,
     size: o.size,
+    // A command has no pipe to the daemon's connections: the login is what CMUX_CLOUD_V2_CREDENTIALS_COMMAND prints,
+    // else the one this process runs on, as `cloud start-chat` sends it. Never to a backend it may not go to.
+    login: async (_key, agent, model) => {
+      if (!loginMayGoTo(o.baseUrl)) return undefined;
+      const login = await firstLogin([...(o.credentialsCommand ? [commandLogin(o.credentialsCommand)] : []), envLogin(env)])(agent, model);
+      return login ? { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) } : undefined;
+    },
     log: (line) => process.stderr.write(`${line}\n`),
   };
 }
