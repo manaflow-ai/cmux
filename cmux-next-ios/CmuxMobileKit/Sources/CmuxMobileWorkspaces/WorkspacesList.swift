@@ -225,8 +225,9 @@ public struct WorkspacesList: View {
         content
             // Browse Folders…: the first-use alert and the folder browser (their own modifier, which
             // reads only `creator.folders`).
-            .modifier(MacFolderPrompts(folders: creator.folders) { path, macID in
-                create(.terminal, directory: path, on: macID)
+            .modifier(MacFolderPrompts(folders: creator.folders,
+                                       startsAgents: { creator.options(on: $0).agentsInAnyFolder }) { path, macID, agent in
+                create(agent ? .agent("") : .terminal, directory: path, on: macID)
             })
             .navigationTitle("Workspaces")
             .background { WorkspacesToolbarHost(host: self) }
