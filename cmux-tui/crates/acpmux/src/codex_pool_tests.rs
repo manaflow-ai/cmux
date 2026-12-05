@@ -426,3 +426,20 @@ fn a_trip_holds_for_the_cooldown_and_then_lets_the_pool_back() {
     assert!(tripped(&home, now + TRIP_COOLDOWN.as_secs() + 1).is_none());
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[cfg(unix)]
+#[test]
+fn internal_rejoin_requires_a_successful_reply_for_the_expected_thread() {
+    let valid = json!({"id": "internal", "result": {"thread": {"id": "t"}}});
+    assert!(validate_rejoin_answer(&valid, Some("t")).is_ok());
+    assert!(validate_rejoin_answer(&valid, Some("other")).is_err());
+    assert!(validate_rejoin_answer(&json!({"result": {}}), None).is_ok());
+    assert!(validate_rejoin_answer(&json!({"result": {}}), Some("t")).is_err());
+    assert!(validate_rejoin_answer(&json!({"result": null}), None).is_err());
+    assert!(validate_rejoin_answer(&json!({"id": "internal"}), None).is_err());
+    let refusal = json!({"id": "internal", "error": {
+        "code": -32603, "message": "private fixture text"}});
+    let error = validate_rejoin_answer(&refusal, Some("t")).unwrap_err().to_string();
+    assert!(error.contains("-32603"));
+    assert!(!error.contains("private fixture text"));
+}

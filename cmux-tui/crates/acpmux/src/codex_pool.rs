@@ -1144,25 +1144,49 @@ async fn join(mut ws: Ws, handshake: &[Value], resumes: &[Value]) -> Result<(Ws,
         }
         ws.send(Message::Text(msg.to_string().into())).await?;
         if let Some(own) = own {
-            answers(&mut ws, HashSet::from([own]), &mut backlog).await?;
+            answers(&mut ws, HashMap::from([(own, None)]), &mut backlog).await?;
         }
     }
-    let mut waiting = HashSet::new();
+    let mut waiting = HashMap::new();
     for msg in resumes {
-        ws.send(Message::Text(msg.to_string().into())).await?;
-        if let Some(id) = msg.get("id").and_then(Value::as_str) {
-            waiting.insert(id.to_owned());
+        let id = msg.get("id").and_then(Value::as_str)
+            .ok_or_else(|| anyhow!("internal resume has no request id"))?;
+        let thread = msg.pointer("/params/threadId").and_then(Value::as_str)
+            .ok_or_else(|| anyhow!("internal resume has no thread id"))?;
+        if waiting.insert(id.to_owned(), Some(thread.to_owned())).is_some() {
+            anyhow::bail!("duplicate internal resume request");
         }
+        ws.send(Message::Text(msg.to_string().into())).await?;
     }
     answers(&mut ws, waiting, &mut backlog).await?;
     Ok((ws, backlog))
 }
 
-/// Wait for the answers to the relay's own requests `waiting`; other lines go to `backlog`.
+/// A reconnect succeeds only when every internal request succeeded, and every
+/// resumed thread is the one the relay requested. Do not log the remote error
+/// body: it may contain transcript or environment data.
+#[cfg(unix)]
+fn validate_rejoin_answer(msg: &Value, thread: Option<&str>) -> Result<()> {
+    if msg.get("error").is_some() {
+        let code = msg.pointer("/error/code").and_then(Value::as_i64);
+        anyhow::bail!("internal Codex reconnect request refused (code {code:?})");
+    }
+    let result = msg.get("result").and_then(Value::as_object)
+        .ok_or_else(|| anyhow!("internal Codex reconnect response has no result object"))?;
+    if let Some(expected) = thread {
+        let actual = result.get("thread").and_then(|t| t.get("id")).and_then(Value::as_str);
+        if actual != Some(expected) {
+            anyhow::bail!("internal Codex reconnect returned the wrong thread");
+        }
+    }
+    Ok(())
+}
+
+/// Wait for successful answers to the relay's own requests; other lines go to `backlog`.
 #[cfg(unix)]
 async fn answers(
     ws: &mut Ws,
-    mut waiting: HashSet<String>,
+    mut waiting: HashMap<String, Option<String>>,
     backlog: &mut Vec<String>,
 ) -> Result<()> {
     use futures_util::StreamExt as _;
@@ -1172,18 +1196,13 @@ async fn answers(
             match ws.next().await {
                 Some(Ok(Message::Text(text))) => {
                     let msg: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-                    let answered = msg.get("method").is_none()
-                        && msg
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .is_some_and(|id| waiting.remove(id));
-                    if answered {
-                        if let Some(error) = msg.get("error") {
-                            eprintln!(
-                                "acpmux codex-link: {} on the new server: {error}",
-                                msg.get("id").unwrap_or(&Value::Null)
-                            );
-                        }
+                    let expected = if msg.get("method").is_none() {
+                        msg.get("id").and_then(Value::as_str).and_then(|id| waiting.remove(id))
+                    } else {
+                        None
+                    };
+                    if let Some(thread) = expected {
+                        validate_rejoin_answer(&msg, thread.as_deref())?;
                     } else {
                         backlog.push(text.to_string());
                     }
