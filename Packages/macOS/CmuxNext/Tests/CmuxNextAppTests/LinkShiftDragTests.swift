@@ -101,11 +101,17 @@ struct LinkShiftDragTests {
         /// A new drag that carries `items` (a new drag pasteboard, as a page's drag start writes).
         func drag(_ write: (NSPasteboard) -> Void) {
             // The press that starts a drag comes before its source writes the pasteboard: the baseline is read then.
-            // (A baseline read only at the watch's creation saw no change after the first write: 2026-12-05 run,
-            // "no_drag": 1.)
             root.linkWatch.pressed()
+            let baseline = board.changeCount
             board.clearContents()
             write(board)
+            // A named pasteboard's change count reaches this process after the write, not with it (2026-12-05 runs:
+            // the first read after the write still saw the baseline, "no_drag": 1). A real drag's source writes long
+            // before the first hit test; the stand-in waits for the count, bounded.
+            let deadline = Date().addingTimeInterval(2)
+            while board.changeCount == baseline, Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
         }
 
         func dragLink(_ raw: String = "https://example.com/a") {
