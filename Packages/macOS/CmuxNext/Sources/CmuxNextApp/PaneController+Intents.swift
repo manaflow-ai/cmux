@@ -116,7 +116,7 @@ extension PaneController {
     /// terminal opened from the docked agent chat) sends only an explicit
     /// `cwd` and lets the daemon's resolver pick the rest
     /// (NEW-TERMINAL-INHERITS-CWD).
-    func newTerminalTab(cwd: String? = nil, typing text: String? = nil, running line: String? = nil, typingAhead page: String? = nil, keep: Bool? = nil,
+    func newTerminalTab(cwd: String? = nil, typing text: String? = nil, typingAhead page: String? = nil, keep: Bool? = nil,
                         fromSelectedTab: Bool = false, daemonResolvesCwd: Bool = false,
                         placementOwner: Bool = false, whenMade: (@MainActor (SurfaceID) -> Void)? = nil,
                         then: (@MainActor (SurfaceID) -> Void)? = nil) {
@@ -152,8 +152,7 @@ extension PaneController {
         let window = self.workspace == nil || text != nil || page != nil ? nil : view.window
         let size = newTerminalSize // the PTY starts at the grid this pane's view will fit, so the first frame is final (NewTerminalGrid)
         let command = NewTerminalTabCommand(pane: handle, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace, keep: keep))
-        let argv = line.map { ["/bin/sh", "-c", $0] } // `running`: the tab's program is that line (a Cloud v2 chat's machine shell), not this Mac's shell with the line typed into it: no line or login banner shows, and the tab ends when the line does
-        if text == nil, page == nil, argv == nil, command.isOptimistic(on: daemon) {
+        if text == nil, page == nil, command.isOptimistic(on: daemon) {
             return newTerminalTabNow(command, agent: agent, intent: intent, window: window,
                                      selectHere: selectHere, homePlacement: homePlacement, then: then)
         }
@@ -164,7 +163,7 @@ extension PaneController {
             do {
                 var start = cwd
                 if let agent, let agentCwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(agentCwd) { start = agentCwd }
-                let created = try await connection.newTab(in: try await daemon.store.daemonTarget(handle), options: SpawnOptions(cwd: start, size: size, argv: argv, workspace: workspace, keep: keep)); BenchSpans.mark("daemon.newTab.returned")
+                let created = try await connection.newTab(in: try await daemon.store.daemonTarget(handle), options: SpawnOptions(cwd: start, size: size, workspace: workspace, keep: keep)); BenchSpans.mark("daemon.newTab.returned")
                 whenMade?(created.surface) // before the text goes and the tab is selected: what its cell needs from its first frame
                 if let text { try await connection.send(created.surface, text: text) }
                 if let page {
