@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudV2.github.noLogin" : {
+      "comment" : "Composer, Add project, GitHub repository with Cloud v2: this Mac has no GitHub login for Cloud chats to use; gh auth login is a command, keep it as is",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sign in to GitHub on this Mac first: run gh auth login in a terminal, then open this again."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

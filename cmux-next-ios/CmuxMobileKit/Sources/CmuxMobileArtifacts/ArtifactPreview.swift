@@ -135,41 +135,26 @@ public struct ArtifactPreview: View {
                         .accessibilityIdentifier("artifact.close")
                 }
             }
-            if rendersAsWeb, !isDeadEnd {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Picker("View", selection: $showSource) {
-                        Image(systemName: "eye").tag(false).accessibilityLabel("Preview")
-                        Image(systemName: "chevron.left.forwardslash.chevron.right").tag(true).accessibilityLabel("Source")
+            // One trailing group on one shared glass background: Preview and Source are bar items
+            // like More, not a segmented Picker, which draws its own glass capsule inside the
+            // group's (glass on glass; Aziz, 2026-12-04). The system draws the selected one.
+            // Nothing to put in it while a file loads: no group, not an empty one.
+            if content != nil || artifact.kind == .link {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if rendersAsWeb, !isDeadEnd {
+                        Toggle(isOn: showing(source: false)) { Label("Preview", systemImage: "eye") }
+                            .accessibilityIdentifier("artifact.mode.preview")
+                        Toggle(isOn: showing(source: true)) {
+                            Label("Source", systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
+                        .accessibilityIdentifier("artifact.mode.source")
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 110)
-                    .accessibilityIdentifier("artifact.sourceToggle")
-                }
-            }
-            if artifact.kind == .link, let url = URL(string: artifact.reference) {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Open in Safari", systemImage: "safari") { openURL(url) }
-                }
-            }
-            if content != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        if !isDeadEnd, let shareItem {
-                            // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
-                            ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {
-                                Label("Share or Save", systemImage: "square.and.arrow.up")
-                            }
-                        }
-                        if !artifact.reference.hasPrefix(LocalFileArtifactSource.scheme) {
-                            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
-                        }
-                        if !isDeadEnd, case .success(.text(let text)) = content {
-                            Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
+                    if artifact.kind == .link, let url = URL(string: artifact.reference) {
+                        Button("Open in Safari", systemImage: "safari") { openURL(url) }
                     }
-                    .accessibilityLabel("More")
+                    if content != nil {
+                        moreMenu
+                    }
                 }
             }
         }
@@ -201,6 +186,33 @@ public struct ArtifactPreview: View {
             }
         }
         .offset(y: dismissDrag)
+    }
+
+    /// On while the page shows the rendered file (`source` false) or its source (`source` true).
+    /// Turning one on picks it; turning the shown one off does nothing: one of them is always on.
+    private func showing(source: Bool) -> Binding<Bool> {
+        Binding(get: { showSource == source }, set: { if $0 { showSource = source } })
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            if !isDeadEnd, let shareItem {
+                // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
+                ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {
+                    Label("Share or Save", systemImage: "square.and.arrow.up")
+                }
+            }
+            if !artifact.reference.hasPrefix(LocalFileArtifactSource.scheme) {
+                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
+            }
+            if !isDeadEnd, case .success(.text(let text)) = content {
+                Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("artifact.more")
     }
 
     @ViewBuilder
