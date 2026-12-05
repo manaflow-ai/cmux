@@ -34,6 +34,7 @@ import {
   environmentPickable,
 } from "./environments";
 import { isCloudMachineRow, retryCloudMachines, useCloudPlan } from "./cloudMachines";
+import { setCloudV2MachinePick } from "./cloudV2Machines";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend } from "./cloudPlans";
 import { cloudGate } from "./cloudGate";
 import { settingsLink } from "./links";
@@ -860,6 +861,8 @@ export function EnvironmentPicker({
       focusPrompt();
       return;
     }
+    // Cloud itself is a new machine: a Cloud v2 machine picked before is no longer the start's.
+    if (value === CLOUD_ONLY || value === CLOUD_RUN) setCloudV2MachinePick(undefined);
     if (value === CLOUD_ONLY) {
       if (cloudHeld()) return;
       if (autoPicked) auto?.onPick(false);
