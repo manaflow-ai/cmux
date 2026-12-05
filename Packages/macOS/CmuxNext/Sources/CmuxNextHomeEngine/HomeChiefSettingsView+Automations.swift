@@ -13,6 +13,8 @@ extension HomeChiefSettingsView {
             guard automationRows.isHidden == newValue else { return }
             automationsHeader.isHidden = !newValue
             automationRows.isHidden = !newValue
+            // The group around the rows goes with them, so no empty fill shows.
+            automationRows.superview?.isHidden = !newValue
             onResize()
         }
     }

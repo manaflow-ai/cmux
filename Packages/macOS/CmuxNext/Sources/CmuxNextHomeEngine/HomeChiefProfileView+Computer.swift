@@ -14,11 +14,30 @@ extension HomeChiefProfileView {
         // Computer tab shows, so Return in the name field on Details never presses it.
         gateButton.keyEquivalent = shown.defaultButton ? "\r" : ""
         gateMoveButton.isHidden = shown.moveHidden
+        gateLabel.ink = .primary
         if let label = shown.label { gateLabel.stringValue = words(label) }
         if let button = shown.button { gateButton.title = words(button) }
         if let hidden = shown.buttonHidden { gateButton.isHidden = hidden }
         // The pinned FFI's rule still names Try Again for an unread plan; the tab reads it again on its own (``planRetry``).
         if shown.button == .retryPlan { gateButton.isHidden = true }
+    }
+
+    /// Coming Soon in the screen's place: the glyph and one line, no button, no control bar, nothing read
+    /// (``computerComingSoon``).
+    func showComingSoon() {
+        shownGate = nil
+        gateBox.isHidden = false
+        gateLabel.stringValue = HomeEngineStrings.computerComingSoon
+        gateLabel.ink = .secondary
+        gateButton.keyEquivalent = ""
+        gateButton.isHidden = true
+        gateMoveButton.isHidden = true
+        computer.isHidden = true
+        planRetry.succeeded()
+        controlBar.isHidden = true
+        inputs.drop()
+        computer.screen.input = nil
+        applyGateFill()
     }
 
     /// The note's words, with the Chief's name.

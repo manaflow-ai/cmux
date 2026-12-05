@@ -15,8 +15,8 @@ extension HomeChiefSettingsView {
         view.widthAnchor.constraint(equalTo: target.widthAnchor).isActive = true
     }
 
-    /// The avatar (a menu changes it) beside the Name row, where the brain runs under the name. The
-    /// profile shows the avatar in its header, which leaves the Name row.
+    /// The avatar (a menu changes it) beside the Name row. The profile shows the avatar in its header, which leaves
+    /// the Name row.
     func identityRow() -> NSView {
         avatarButton.target = self
         avatarButton.action = #selector(showPictureMenu)
@@ -31,33 +31,44 @@ extension HomeChiefSettingsView {
         nameField.setAccessibilityLabel(HomeEngineStrings.name)
         nameField.placeholderString = HomeEngineStrings.name
         nameField.font = Typography.body
-        let box = ThemedFieldBox(field: nameField, height: Metrics.controlHeight)
-        place.font = Typography.caption
-        place.ink = .secondary
-        place.lineBreakMode = .byTruncatingTail
-        place.stringValue = HomeEngineStrings.runsHere
-        hostSwitch.isBordered = false
-        hostSwitch.bezelStyle = .inline
-        hostSwitch.font = Typography.caption
-        hostSwitch.contentTintColor = Palette.litGlyph
-        hostSwitch.target = self
-        hostSwitch.action = #selector(switchHost)
-        hostSwitch.isHidden = true
-        hostSwitch.setAccessibilityIdentifier("cmux.home.chief.switchHost")
-        let text = NSStackView(views: [box, place, hostSwitch])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = Metrics.space1
-        text.translatesAutoresizingMaskIntoConstraints = false
-        box.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
-        place.widthAnchor.constraint(lessThanOrEqualTo: text.widthAnchor).isActive = true
-        let name = Self.row(HomeEngineStrings.name, text, fills: true)
+        // The name as a row's value, as Messages shows one: no box, at the trailing edge, in the secondary ink until edited.
+        nameField.alignment = .right
+        // The field's own ink (``ThemedTextField/ink``): `textColor` alone is repainted in the primary ink by the theme.
+        nameField.ink = { Palette.textSecondary }
+        let box = ThemedFieldBox(field: nameField, height: Metrics.controlHeight, drawsChrome: false)
+        let name = Self.valueRow(HomeEngineStrings.name, box)
         let row = NSStackView(views: [avatarButton, name])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = Metrics.space3
         // The name takes the rest of the row.
         name.trailingAnchor.constraint(equalTo: row.trailingAnchor).isActive = true
+        return row
+    }
+
+    /// Where the Chief runs, a row of its own in the identity group (not a caption under the name; cmux issue 74459):
+    /// "Runs on this Mac" at the leading edge, and "Switch to …" at the trailing edge while the Chief has another host.
+    func placeRow() -> NSView {
+        place.font = Typography.body
+        place.lineBreakMode = .byTruncatingTail
+        place.stringValue = HomeEngineStrings.runsHere
+        place.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        hostSwitch.isBordered = false
+        hostSwitch.bezelStyle = .inline
+        hostSwitch.font = Typography.body
+        hostSwitch.contentTintColor = Palette.litGlyph
+        hostSwitch.target = self
+        hostSwitch.action = #selector(switchHost)
+        hostSwitch.isHidden = true
+        hostSwitch.setAccessibilityIdentifier("cmux.home.chief.switchHost")
+        hostSwitch.setContentHuggingPriority(.required, for: .horizontal)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        let row = NSStackView(views: [place, spacer, hostSwitch])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = Self.labelGap
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.controlHeight).isActive = true
         return row
     }
 
@@ -77,7 +88,19 @@ extension HomeChiefSettingsView {
     /// than truncates), the control at the start of the control column. A picker or a field (`fills`)
     /// takes the whole control column. The label's first line sits on the control's first line, so a
     /// control taller than a line (the pet grid, the name with the line under it) keeps its label at its top.
+    ///
+    /// A switch or a small push button (Show Chief Pet, Primary Chief, Chat Colors) sits at the row's trailing edge
+    /// instead, its title on one line across the row, as Messages and System Settings put a switch (``trailingRow(_:_:)``).
     static func row(_ title: String, _ control: NSView, fills: Bool? = nil) -> NSView {
+        if fills != true, control is NSSwitch || (control is NSButton && !(control is NSPopUpButton)) {
+            return trailingRow(title, control)
+        }
+        // A picker is the row's value (cmux issue 74459, Messages' and iOS Settings' rows): plain, its title at the
+        // trailing edge with the chevron, the whole rest of the row its click target.
+        if let picker = control as? ThemedPopUpButton {
+            picker.isPlain = true
+            return valueRow(title, picker)
+        }
         let label = ThemedLabel(wrappingLabelWithString: title)
         label.font = Typography.body
         label.preferredMaxLayoutWidth = labelWidth
@@ -109,6 +132,44 @@ extension HomeChiefSettingsView {
         return row
     }
 
+    /// One line: the title at the leading edge, hugging its words; `value` takes the rest, its content at the trailing edge.
+    static func valueRow(_ title: String, _ value: NSView) -> NSView {
+        let label = ThemedLabel(labelWithString: title)
+        label.font = Typography.body
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        value.translatesAutoresizingMaskIntoConstraints = false
+        value.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = NSStackView(views: [label, value])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = labelGap
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.controlHeight).isActive = true
+        value.trailingAnchor.constraint(equalTo: row.trailingAnchor).isActive = true
+        return row
+    }
+
+    /// One line: the title at the leading edge, `control` at the trailing edge.
+    static func trailingRow(_ title: String, _ control: NSView) -> NSView {
+        let label = ThemedLabel(labelWithString: title)
+        label.font = Typography.body
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        let row = NSStackView(views: [label, spacer, control])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = labelGap
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.controlHeight).isActive = true
+        return row
+    }
+
     static func footnote(_ text: String) -> ThemedLabel {
         let label = ThemedLabel(wrappingLabelWithString: text)
         label.font = Typography.caption
@@ -125,7 +186,7 @@ extension HomeChiefSettingsView {
         onResize()
     }
 
-    /// The closed disclosure over the diagnostics: its title, then the triangle, one click target.
+    /// The closed disclosure over the diagnostics: its title, then the triangle at the row's trailing edge, one click target.
     func diagnosticsRow() -> NSView {
         diagnosticsToggle.setButtonType(.pushOnPushOff)
         diagnosticsToggle.bezelStyle = .disclosure
@@ -134,19 +195,19 @@ extension HomeChiefSettingsView {
         diagnosticsToggle.target = self
         diagnosticsToggle.action = #selector(toggleDiagnostics)
         diagnosticsToggle.setAccessibilityLabel(HomeEngineStrings.diagnostics)
-        let title = HomeChiefLinkButton(title: HomeEngineStrings.diagnostics, target: self, action: #selector(clickDiagnosticsTitle))
-        // One control for VoiceOver and Tab: the triangle (named Diagnostics, with its expanded
-        // state); the title is a larger click target for the pointer only. A button is never an
-        // element itself, its cell is, so the cell is the one to hide.
-        title.cell?.setAccessibilityElement(false)
-        title.refusesFirstResponder = true
-        title.ink = .secondary
-        title.textFont = Typography.header
-        // The title is the section's header at the column's edge; the triangle follows it.
-        let row = NSStackView(views: [title, diagnosticsToggle])
+        // A row of its group, as Classifier is (cmux issue 74459): its title a label at the leading edge, the triangle
+        // at the trailing edge, a click anywhere on the row toggles it.
+        let label = ThemedLabel(labelWithString: HomeEngineStrings.diagnostics)
+        label.font = Typography.body
+        label.setAccessibilityElement(false)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        let row = NSStackView(views: [label, spacer, diagnosticsToggle])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = Metrics.space1
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.controlHeight).isActive = true
+        row.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(clickDiagnosticsTitle)))
         return row
     }
 
@@ -158,7 +219,7 @@ extension HomeChiefSettingsView {
         for label in [stats, replies, brain] {
             label.font = Typography.caption
             label.ink = .secondary
-            label.preferredMaxLayoutWidth = Self.width - 2 * Self.inset
+            label.preferredMaxLayoutWidth = Self.groupWidth
             label.translatesAutoresizingMaskIntoConstraints = false
             diagnostics.addArrangedSubview(label)
             label.widthAnchor.constraint(equalTo: diagnostics.widthAnchor).isActive = true
