@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 public import Foundation
 
 /// Measure (CMUX-2253), a sub-mode of design mode: rulers, guides and box numbers over the page, ⌥ for
@@ -62,11 +63,11 @@ public nonisolated struct BrowserMeasureScript: Sendable {
 
     init(resourceURL: URL?) { self.resourceURL = resourceURL }
 
-    /// The runtime's source: a function of ``State``.
+    /// The runtime's source: a function of ``State``. Reads the bundle: call it off the main thread.
     /// - Throws: A Cocoa file error when the bundled resource is missing or unreadable.
     public func runtime() throws -> String {
         guard let resourceURL else { throw CocoaError(.fileNoSuchFile) }
-        return try String(contentsOf: resourceURL, encoding: .utf8)
+        return try String(blockingContentsOf: resourceURL, encoding: .utf8)
     }
 
     /// The script that installs the runtime once per document and tells it `state`.

@@ -10,7 +10,9 @@ extension BrowserTab {
         _ = try await evaluate("globalThis.__cmuxDesignMode?.setMeasuring(true); true", world: .isolated, gesture: .cmux)
         let told = BrowserMeasureScript.State(on: true, zoom: state.zoom > 0 ? state.zoom : 1, guides: guides)
         do {
-            _ = try await evaluate(try script.enableScript(told), world: .isolated, gesture: .cmux)
+            // The runtime (80 KB) is read from the bundle off the main thread.
+            let source = try await Task.detached(priority: .userInitiated) { try script.enableScript(told) }.value
+            _ = try await evaluate(source, world: .isolated, gesture: .cmux)
         } catch {
             await stopMeasure()
             throw error
