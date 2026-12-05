@@ -8,9 +8,10 @@
 //!
 //! The call completes once agy has started the child, about a second in, not when the child ends:
 //! agy's turn goes on while the child works and takes its report as a message. So the call's end
-//! leaves the subagent running, and it ends with its turn, as a client ends every foreground
-//! subagent whose end never came (webviews `subagentsLeft`). Only a failed call ends it: the child
-//! never started.
+//! leaves the subagent running, and `hub::antigravity_subagents` tracks live completions, errors,
+//! cancellations, and `send_message` revivals from agy's parent transcript (falling back to the
+//! turn's end for any foreground subagent whose end never came, as webviews `subagentsLeft` does).
+//! Only a failed call ends it immediately here: the child never started.
 //!
 //! The subagent's id is the tool call's id, the one id every update of it carries.
 

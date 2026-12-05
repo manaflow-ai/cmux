@@ -40,6 +40,7 @@ impl Hub {
         if let Some(count) = count {
             self.subagents_running(session, count);
         }
+        self.clear_antigravity_subagents(session);
     }
 
     /// Since when work `session` started still runs past its own turn; None while none does.
@@ -119,6 +120,7 @@ impl Hub {
         // Every other one that ran ends in the log too, or a client reads it running forever
         // (`subagents::expiry`, `harness_exit`).
         self.end_subagents(session, ended.into_iter().filter(|e| !lost.contains(&e.id)).collect());
+        self.clear_antigravity_subagents(session);
         self.refresh_work_below(session);
         // Reports left for its subagents go to it now (`lane_report_subagents.rs`).
         self.subagent_notices_sweep(session);
@@ -180,14 +182,20 @@ impl Hub {
 }
 
 /// Whether an agent's logged line may start, change or end a subagent (`SubagentTree::annotate`,
-/// replayed history included): a native subagent record, or Codex's legacy `spawnAgent` call or
-/// `_meta.codex.subagent` activity. Judged from the head, so a scan parses no other line.
+/// replayed history included): a native subagent record, Codex's legacy `spawnAgent` call or
+/// `_meta.codex.subagent` activity, or Antigravity's `invoke_subagent` call. Judged from the head,
+/// so a scan parses no other line.
 pub(super) fn names_subagents(head: &crate::store::RecordHead<'_>) -> bool {
     let kind = head.kind.strip_suffix(".replay").unwrap_or(head.kind);
     matches!(kind, "subagent_spawned" | "subagent_state_update" | "subagent_progress")
         || (matches!(kind, "tool_call" | "tool_call_update")
-            && (head.may_contain(b"\"spawnAgent\"") || head.may_contain(b"\"subagent\":{")))
+            && (head.may_contain(b"\"spawnAgent\"")
+                || head.may_contain(b"\"subagent\":{")
+                || head.may_contain(b"\"invoke_subagent\"")))
 }
+
+#[path = "antigravity_subagents/mod.rs"]
+mod antigravity_subagents;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "work_below_tests.rs"]

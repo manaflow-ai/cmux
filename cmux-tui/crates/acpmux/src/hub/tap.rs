@@ -695,6 +695,17 @@ impl Hub {
             {
                 tap_hub.observe_subagents(&tap_session, events);
             }
+            // Antigravity (`agy acp`) emits no subagent completion or crash updates over ACP;
+            // track its subagent lifecycle from `invoke_subagent` / `send_message` /
+            // `manage_subagents` and tail its parent transcript (`antigravity_subagents.rs`).
+            if d == "in"
+                && !muted
+                && !kind.ends_with(".replay")
+                && msg.method() == Some(crate::rpc::method::SESSION_UPDATE)
+                && let Some(update) = rec.msg.pointer("/params/update")
+            {
+                tap_hub.observe_antigravity_update(&tap_session, update);
+            }
             // A subagent quiet past its bound ages out (`subagents::expiry`), checked at most
             // once a minute as the chat's lines arrive.
             if d == "in" && !muted {
