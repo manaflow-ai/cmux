@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { cloudStartOpened } from "./cloudStartOpened";
+import { startupChecklist } from "./cloudStartViewModel";
 import { cloudStartBegun, cloudStartEnded, cloudStartWayOn, type CloudStartProgress } from "./cloudStartProgress";
 import {
   cloudV2LocalHarness,
@@ -186,4 +187,36 @@ test("a Set up Cloud card over a v2 chat becomes Retry once its model is connect
   expect(retry?.cloudSetup).toBeUndefined();
   expect(cloudV2SetupAwaited(retry, { harness: "cloud-v2" })).toBeUndefined();
   expect(cloudV2RefusedCard(retry)).toBe(true);
+});
+
+const AGENT_HOME =
+  "/Users/me/Library/Application Support/cmux-next/builds/com.cmuxterm.app/agent-home/e35300bc-a2e3-4397-a455-12187c5af8b9";
+
+test("a late card never names cmux's own folder of the chat as its folder", () => {
+  const card = cloudV2StartRefused(undefined, { refusal: SETUP }, () =>
+    cloudStartBegun(cloudV2RefusedKey("chat-1"), "say hi", AGENT_HOME),
+  )!;
+  expect(card.folder).toBeUndefined();
+  expect(card.cwd).toBeUndefined();
+  // No folder and no repository: nothing to clone.
+  expect(startupChecklist(card).find((step) => step.id === "clone")?.status).toBe("skipped");
+});
+
+test("a repository that did not clone is the step that failed, and the folder the card names", () => {
+  const card = cloudV2StartRefused(
+    undefined,
+    {
+      refusal: {
+        code: "cloud_start_failed",
+        message: "acme/site: repository not found",
+        details: { retryable: true, reason: "repo_clone_failed", repo: "acme/site" },
+      },
+    },
+    () => cloudStartBegun(cloudV2RefusedKey("chat-1"), "fix it", AGENT_HOME),
+  )!;
+  expect(card.folder).toBe("site");
+  expect(card.repository).toBe("acme/site");
+  const steps = startupChecklist(card);
+  expect(steps.find((step) => step.id === "machine")?.status).not.toBe("error");
+  expect(steps.find((step) => step.id === "clone")?.status).toBe("error");
 });

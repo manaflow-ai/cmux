@@ -1,5 +1,6 @@
 import { cloudStartBegun, cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
 import { cloudV2RefusalAnswer, isCloudV2Chat, type CloudV2Meta } from "./cloudV2";
+import { isAgentHome } from "./sessionList";
 
 /// A Cloud v2 start refused after Cloud let it in. The plan gates answer before any machine (cloudV2.ts
 /// `cloudV2Admission`), but some rules can only be read once the machine is up: no model login reaches it
@@ -20,7 +21,40 @@ export function cloudV2StartRefused(
   if (!from || from.state !== "starting") return current;
   // No longer a chat waiting for its first page: a start that ended, with its reason.
   const { opened: _opened, stalled: _stalled, ...start } = from;
-  return cloudStartEnded(start, start.key, cloudV2RefusalAnswer(meta.refusal));
+  return cloudStartEnded(
+    cloudV2RefusedFacts(start, meta.refusal.details),
+    start.key,
+    cloudV2RefusalAnswer(meta.refusal),
+  );
+}
+
+/// The card's folder and failed step as the refusal says them. A v2 chat with no folder of this Mac (none picked, or
+/// a repository cloned on the machine) is opened here in a folder of cmux's own (`agent-home/<uuid>`): the card
+/// named that id as the chat's folder, and so drew a clone step for a chat that clones nothing. A repository that
+/// did not clone (`details.reason` `repo_clone_failed`, `details.repo`) is the step that failed, and the folder the
+/// card names; a late card began at the machine step and marked that one red.
+function cloudV2RefusedFacts(start: CloudStartProgress, details: unknown): CloudStartProgress {
+  let next = start;
+  if (isAgentHome(start.cwd)) {
+    const { folder: _folder, cwd: _cwd, ...rest } = start;
+    next = { ...rest, home: true };
+  }
+  const { reason, repo } = (details && typeof details === "object" ? details : {}) as Record<string, unknown>;
+  if (reason !== "repo_clone_failed") return next;
+  const { home: _home, ...rest } = next;
+  const repository = typeof repo === "string" ? repo.trim().slice(0, 160) : "";
+  const name = repository
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "")
+    .split(/[/:]/)
+    .pop();
+  return {
+    ...rest,
+    step: "folder",
+    hasRepository: true,
+    ...(repository ? { repository } : {}),
+    ...(name ? { folder: name } : {}),
+  };
 }
 
 /// Whether the failed card `start` draws in place of the chat shown: the chat is the Cloud v2 chat its start
