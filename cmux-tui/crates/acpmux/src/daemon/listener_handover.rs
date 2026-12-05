@@ -88,6 +88,27 @@ pub(crate) fn offer_egress(egress: BorrowedFd<'_>) {
     *OFFERED_EGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(egress);
 }
 
+/// A web listener bound again in place of the one at `bound` (`server/ws_listener_health.rs`):
+/// the copy kept to hand over is closed when it is that listener's, and `new` kept in its place.
+/// `true` when the kept copy was the one at `bound`.
+pub(crate) fn replace_ws_copy(bound: std::net::SocketAddr, new: Option<BorrowedFd<'_>>) -> bool {
+    let mut offered = OFFERED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some((_, ws)) = offered.as_mut() else { return false };
+    let matches = |fd: &OwnedFd| crate::server::ws_listener_local_addr(fd.as_fd()) == Some(bound);
+    match new {
+        None if ws.as_ref().is_some_and(matches) => {
+            *ws = None;
+            true
+        }
+        None => false,
+        Some(fd) if ws.is_none() => {
+            *ws = fd.try_clone_to_owned().ok();
+            true
+        }
+        Some(_) => false,
+    }
+}
+
 /// A re-bound unix socket replaces the copy kept to hand over (`daemon/socket_rebind.rs`).
 pub(crate) fn offer_unix(unix: BorrowedFd<'_>) {
     let Ok(unix) = unix.try_clone_to_owned() else { return };
