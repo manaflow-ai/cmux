@@ -13,7 +13,7 @@
 #   chat-scroll-bench.sh [--no-swap] [--history N] [--timeout SECONDS] [--env KEY=VALUE]...
 #
 #   --no-swap        run the app that is on the slot again (no rebuild)
-#   --video          also record the simulator's screen for the whole run (a 720 px wide H.264 .mp4 beside the
+#   --video          also record the simulator's screen for the whole run (a 540 px wide, 30 fps H.264 .mp4 beside the
 #                    numbers). Recording loads the host, so read frame times from a run without it.
 #   --history N      earlier turns in the chat (CMUX_MOBILE_STRESS_HISTORY, default 200)
 #   --timeout S      the longest wait for `CHATBENCH done` (default 360)
@@ -154,10 +154,20 @@ for try in 1 2 3; do
 done
 [[ -n "$launched" ]] || die "the relaunch failed on $host/$slot"
 # The recording, in its own session on the host (it must outlive this connection), stopped with an interrupt so
-# the file is closed properly.
+# the file is closed properly. In its own session, as `detached` runs host.sh: a dropped connection took a recorder
+# under nohup with it.
 rec="$root/chat-bench-rec"
 if [[ "$video" == 1 ]]; then
-  on_host "rm -f ~/$rec.mov ~/$rec.mp4; cd ~; nohup xcrun simctl --set ~/$root/sims io cmux-ios-live-$slot recordVideo --codec h264 --force ~/$rec.mov </dev/null >~/$rec.log 2>&1 & echo \$! > ~/$rec.pid" \
+  recpy='import os, signal, sys
+if os.fork(): sys.exit(0)
+os.setsid()
+if os.fork(): os._exit(0)
+open(sys.argv[1] + ".pid", "w").write(str(os.getpid()))
+fd = os.open(sys.argv[1] + ".log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2); os.closerange(3, 1024)
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+os.execvp("xcrun", ["xcrun", "simctl", "--set", sys.argv[2], "io", sys.argv[3], "recordVideo", "--codec", "h264", "--force", sys.argv[1] + ".mov"])'
+  on_host "rm -f ~/$rec.*; cd ~; python3 -I -c $(printf '%q' "$recpy") \$HOME/$rec \$HOME/$root/sims cmux-ios-live-$slot" \
     || echo "chat-scroll-bench: the recording did not start" >&2
 fi
 echo "chat-scroll-bench: launched; waiting for CHATBENCH done (at most ${timeout} s)" >&2
@@ -187,9 +197,14 @@ on_host "f=\$($find_log); [ -n \"\$f\" ] && cat \"\${f%.log}.json\"" >"$out/$sta
 "$live" shot "$out/$stamp.png" >/dev/null 2>&1 || { sleep 5; "$live" shot "$out/$stamp.png" >/dev/null; } \
   || echo "chat-scroll-bench: no screenshot came back" >&2
 if [[ "$video" == 1 ]]; then
-  on_host "kill -INT \$(cat ~/$rec.pid) 2>/dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 \$(cat ~/$rec.pid) 2>/dev/null || break; sleep 1; done
-    /opt/homebrew/bin/ffmpeg -y -loglevel error -i ~/$rec.mov -vf scale=720:-2 -c:v libx264 -crf 26 -preset veryfast -an ~/$rec.mp4" >/dev/null 2>&1 || true
-  on_host "cat ~/$rec.mp4" >"$out/$stamp.mp4" 2>/dev/null || true
+  on_host "kill -INT \$(cat ~/$rec.pid); for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do kill -0 \$(cat ~/$rec.pid) 2>/dev/null || break; sleep 1; done; cat ~/$rec.log; /opt/homebrew/bin/ffmpeg -y -loglevel error -i ~/$rec.mov -vf scale=540:-2,fps=30 -c:v libx264 -crf 30 -preset veryfast -an ~/$rec.mp4; ls -l ~/$rec.mov ~/$rec.mp4" >"$out/$stamp.video.log" 2>&1 || true
+  # A busy host drops a connection mid-copy: the copy is taken again until it is whole.
+  size="$(on_host "stat -f %z ~/$rec.mp4 2>/dev/null" 2>/dev/null | tr -d '[:space:]' || true)"
+  for try in 1 2 3 4; do
+    on_host "cat ~/$rec.mp4" >"$out/$stamp.mp4" 2>/dev/null || true
+    [[ -n "$size" && "$(stat -f %z "$out/$stamp.mp4" 2>/dev/null)" == "$size" ]] && break
+    : >"$out/$stamp.mp4"
+  done
   [[ -s "$out/$stamp.mp4" ]] || { rm -f "$out/$stamp.mp4"; echo "chat-scroll-bench: no recording came back ($host:~/$rec.log)" >&2; }
   on_host "rm -f ~/$rec.mov ~/$rec.mp4 ~/$rec.pid" >/dev/null 2>&1 || true
 fi
