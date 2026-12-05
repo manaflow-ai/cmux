@@ -7,6 +7,12 @@
 //! [`line`] is pure; [`log`] writes it to the daemon's stderr log beside its other
 //! `cmux-tui:` lines. Only the command, the code and the reason are logged, never the request's
 //! own fields (a name, a folder, a prompt).
+//!
+//! The Mac app starts its daemon with stderr closed, so there the record that stays is the slow
+//! request log's (`slow-requests.jsonl`: the command and its error code, never a message). A
+//! creation refused because the registry was locked by another writer has no code of its own, so
+//! [`code`] names it `registry_busy`: that file then says why, and the phone can tell a busy Mac
+//! from a refusal without reading the message.
 
 /// The commands that make something a person sees: their refusal is the "Couldn't create …".
 const CREATIONS: &[&str] =
@@ -33,6 +39,31 @@ pub(super) fn line(cmd: &str, client: u64, code: Option<&str>, reason: &str) -> 
     let code = code.unwrap_or("error");
     Some(format!("cmux-tui: {cmd} refused for client {client}: code={code} reason={reason:?}"))
 }
+
+/// The error code of a creation's refusal that has none of its own: `registry_busy` when SQLite
+/// found the registry locked (its busy timeout ran out; nothing was written, so asking again is
+/// safe). None for every other refusal and for every command that makes nothing.
+pub(super) fn code(cmd: &str, error: &anyhow::Error) -> Option<&'static str> {
+    if !CREATIONS.contains(&cmd) {
+        return None;
+    }
+    let busy = error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error {
+                    code: rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked,
+                    ..
+                },
+                _
+            ))
+        )
+    });
+    busy.then_some(REGISTRY_BUSY)
+}
+
+/// The code of a creation the registry lock refused ([`code`]).
+pub(super) const REGISTRY_BUSY: &str = "registry_busy";
 
 /// Writes the refusal of `cmd` to the daemon's log when it is a creation.
 pub(super) fn log(cmd: &str, client: u64, code: Option<&str>, reason: &str) {

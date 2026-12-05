@@ -43,10 +43,11 @@ extension LiveWorkspaceCreationBackend {
     nonisolated static func tabMutationID(key: String) -> String { "\(key)-tab" }
 
     /// Whether `error` is the Mac saying it was busy, not refusing: hostd's full queue
-    /// (`busy`) or the daemon's registry lock (SQLite's busy timeout ran out). Neither applied
-    /// the request, so asking again is safe keyed or not.
+    /// (`busy`) or the daemon's registry lock (SQLite's busy timeout ran out: `registry_busy`, or
+    /// its message on a daemon older than that code). Neither applied the request, so asking
+    /// again is safe keyed or not.
     nonisolated static func isBusy(_ error: DaemonReplyError) -> Bool {
-        if error.code == "busy" { return true }
+        if error.code == "busy" || error.code == "registry_busy" { return true }
         let message = error.message.lowercased()
         return message.contains("database is locked") || message.contains("database is busy")
     }

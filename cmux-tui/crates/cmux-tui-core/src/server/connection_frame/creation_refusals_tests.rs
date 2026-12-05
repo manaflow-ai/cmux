@@ -31,6 +31,22 @@ fn a_reason_is_one_bounded_line() {
     assert!(line.contains('…'), "{line}");
 }
 
+#[test]
+fn a_create_the_registry_lock_refused_is_coded_busy() {
+    let locked = rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error { code: rusqlite::ErrorCode::DatabaseBusy, extended_code: 5 },
+        Some("database is locked".to_owned()),
+    );
+    // As the registry write returns it: under the create's own context.
+    let error = anyhow::Error::from(locked).context("create workspace");
+    assert_eq!(code("create-workspace", &error), Some(REGISTRY_BUSY));
+    assert_eq!(code("new-conversation-tab", &error), Some(REGISTRY_BUSY));
+    // A read the lock refused keeps its answer as it was; so does any other refusal.
+    assert_eq!(code("list-workspaces", &error), None);
+    let other = anyhow::anyhow!("workspace key must be a lowercase UUID");
+    assert_eq!(code("create-workspace", &other), None);
+}
+
 fn line_of(cmd: &str, code: Option<&str>, reason: &str) -> String {
     line(cmd, 1, code, reason).expect("a creation is logged")
 }
