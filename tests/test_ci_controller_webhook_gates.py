@@ -46,7 +46,7 @@ def _pr_context(
             },
         },
         "vars": dict(vars_map or {}),
-        "inputs": {},
+        "inputs": {"same_tree_sha": ""},
     }
 
 
