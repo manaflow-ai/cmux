@@ -12,6 +12,7 @@ nonisolated final class RustReplyCache<Request: Hashable & Sendable, Reply: Send
     // OSAllocatedUnfairLock: layout runs off the main actor too; a short dictionary read or write, never held across a call.
     private let replies = OSAllocatedUnfairLock(initialState: [Request: Reply]())
     private let asked = OSAllocatedUnfairLock(initialState: 0)
+    private let consulted = OSAllocatedUnfairLock(initialState: 0)
     /// Past this many requests the cache starts over: a list's folds and one pass's changed lists fit.
     let limit = 1_024
 
@@ -20,9 +21,12 @@ nonisolated final class RustReplyCache<Request: Hashable & Sendable, Reply: Send
 
     /// How many requests went to Rust, not answered from the cache (tests read it).
     var calls: Int { asked.withLock { $0 } }
+    /// How many requests were looked up at all, hit or miss: each one built and hashed its whole request (benches read it).
+    var asks: Int { consulted.withLock { $0 } }
 
     /// The reply to `request`, from `call` the first time; a nil reply (Rust refused) is not kept.
     func reply(_ request: Request, call: () -> Reply?) -> Reply? {
+        consulted.withLock { $0 += 1 }
         if let hit = replies.withLock({ $0[request] }) { return hit }
         asked.withLock { $0 += 1 }
         guard let reply = call() else { return nil }
