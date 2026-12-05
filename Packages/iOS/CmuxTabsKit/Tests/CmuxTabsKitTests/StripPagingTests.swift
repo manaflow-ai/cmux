@@ -206,4 +206,34 @@ struct StripPagingTests {
         #expect(long.heldLastStart(offset: 0, peek: 44)! == 214)
         #expect(StripPaging(widths: [], gap: 10, anchor: 129, viewport: 258).heldLastStart(offset: 0, peek: 44) == nil)
     }
+
+    /// Beside the current tab or held at the trailing edge, New Tab is its "+" alone: its title
+    /// shows only once the strip's end no longer cuts it (App Store frames, 2026-12-05: "+ Ne"
+    /// under Tabs beside "bakery-site", "+ N" beside "Claude Code").
+    @Test func newTabTitleShowsOnlyOnceTheStripEndNoLongerCutsIt() {
+        func title(_ p: StripPaging, _ x: CGFloat) -> CGFloat {
+            p.lastTitleOpacity(offset: x, peek: 44, inset: 16, edge: 14, ramp: 16)
+        }
+        // iPhone 17 Pro Max (296 pt strip) and 17 Pro (258 pt); the current tab from a one-letter
+        // title to the widest chip, New Tab 120 pt.
+        for (viewport, anchor) in [(CGFloat(296), CGFloat(148)), (258, 129)] {
+            let widest = StripPaging.chipMaxWidth(viewport: viewport, gap: 10, cap: 200)
+            for current: CGFloat in [66, 143, 160, 200] {
+                let p = StripPaging(widths: [min(current, widest), 120], gap: 10, anchor: anchor, viewport: viewport)
+                #expect(title(p, 0) == 0, "beside a \(current) pt chip on a \(viewport) pt strip")
+                #expect(title(p, p.offset(1)) == 1)
+                // It fades in as the row brings the chip in, never back out.
+                var previous: CGFloat = 0
+                for step in 0...100 {
+                    let now = title(p, p.offset(1) * CGFloat(step) / 100)
+                    #expect(now >= previous)
+                    previous = now
+                }
+            }
+        }
+        // Held at the trailing edge, tabs away: "+" alone.
+        #expect(title(StripPaging(widths: [143, 100, 100, 120], gap: 10, anchor: 148, viewport: 296), 0) == 0)
+        // A strip with room for the whole chip beside the current tab shows its title.
+        #expect(title(StripPaging(widths: [143, 120], gap: 10, anchor: 400, viewport: 800), 0) == 1)
+    }
 }
