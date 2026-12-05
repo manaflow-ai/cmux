@@ -15,7 +15,7 @@
 // provider's page beside the window) instead of a terminal tab; an older daemon still gets the tab.
 import { useCallback, useEffect, useId } from "react";
 import { Button } from "../../../ui/Button";
-import { Switch } from "../../../ui/Switch";
+import { GlisseSwitch as Switch } from "../glisseControls";
 import { agentDisplayName } from "../../../agent-session/acpmux/agents";
 import { installName, oneRowPerInstall } from "../../../agent-session/acpmux/harnessInstalls";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
@@ -162,7 +162,6 @@ function Row({ row, family }: { row: HarnessRow; family: string | null }) {
           {row.update && !row.update.elevated && (
             <label className="row-help harness-auto">
               <Switch
-                size="sm"
                 data-harness-auto=""
                 aria-label={t("settingsWindow.harnesses.autoUpdate")}
                 checked={row.autoUpdate ?? false}

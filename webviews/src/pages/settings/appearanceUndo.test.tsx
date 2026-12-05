@@ -6,7 +6,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { click, fire, ops, renderCard, renderPage, run, settle } = await import("./testing");
+const { click, fire, ops, renderCard, renderPage, run, segment, settle } = await import("./testing");
 const { AppearanceBar } = await import("./components/AppearanceBar");
 const { Backdrops } = await import("./components/HostCards");
 
@@ -279,7 +279,7 @@ describe("recovering from a background or look change", () => {
     });
     await settle();
     const picker = page.container.querySelector<HTMLElement>('[data-card="backdrop"]')!;
-    await click(picker.querySelector<HTMLInputElement>('[aria-label="This Workspace (Research)"]')!);
+    await click(segment(picker, "This Workspace (Research)")!);
     return picker;
   }
 

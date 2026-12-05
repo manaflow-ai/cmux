@@ -8,7 +8,7 @@ import { type RefObject, useId, useRef, useState } from "react";
 import { Notice, type NoticeAction } from "../../../ui/Notice";
 import { Input } from "../../../ui/Input";
 import { Select } from "../../../ui/Select";
-import { Switch } from "../../../ui/Switch";
+import { GlisseSwitch as Switch } from "../glisseControls";
 import type { SpendCap } from "../../cloud/spendCap";
 import { type SpendingModel, type SpendingSettings, parseLimitUsd, parseShapeKey, spendingModel } from "../spending";
 
@@ -257,6 +257,8 @@ function AskAboveRow({
         </div>
         <div className="row-control" data-spending-ask-above={model.askAbove}>
           <Select
+            className="glisse-select"
+            popupClassName="glisse-menu"
             label="Ask before an agent goes above"
             labelledBy={titleId}
             value={model.askAbove}

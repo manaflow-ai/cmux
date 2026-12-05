@@ -38,7 +38,7 @@ test("on, the root carries the attribute, and turning it off removes it live", a
   });
   expect(root(page.container).getAttribute("data-glass-controls")).toBe("");
   // The switches and sliders the sheet draws are inside that root.
-  expect(root(page.container).querySelector(".ui-switch")).not.toBeNull();
+  expect(root(page.container).querySelector('[role="switch"]')).not.toBeNull();
   await act(async () => void (await page.store.set(GLASS_CONTROLS_KEY, false)));
   await settle();
   expect(root(page.container).hasAttribute("data-glass-controls")).toBe(false);

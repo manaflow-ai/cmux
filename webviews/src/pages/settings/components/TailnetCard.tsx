@@ -434,6 +434,7 @@ function TailnetJoinDialog({
           <label className="tailnet-join-check" data-tailnet-allow-http="">
             <input
               type="checkbox"
+              className="lg-checkbox"
               aria-label={t("settingsPage.tailnet.allowHttp", loginServer)}
               checked={allowHttp}
               onChange={(event) => setAllowHttp(event.target.checked)}
@@ -444,6 +445,7 @@ function TailnetJoinDialog({
         <label className="tailnet-join-check">
           <input
             type="checkbox"
+            className="lg-checkbox"
             aria-label={t("settingsPage.tailnet.oauthMode")}
             checked={oauth}
             onChange={(event) => setOAuth(event.target.checked)}
@@ -453,6 +455,7 @@ function TailnetJoinDialog({
         <label className="tailnet-join-check">
           <input
             type="checkbox"
+            className="lg-checkbox"
             aria-label={t("settingsPage.tailnet.switch")}
             checked={switchTailnet}
             onChange={(event) => setSwitchTailnet(event.target.checked)}
@@ -599,6 +602,7 @@ function TailnetConnectDialog({
           <label className="tailnet-join-check">
             <input
               type="checkbox"
+              className="lg-checkbox"
               aria-label={t("settingsPage.tailnet.allowHttp", loginServer)}
               checked={allowHttp}
               onChange={(event) => setAllowHttp(event.target.checked)}
@@ -609,6 +613,7 @@ function TailnetConnectDialog({
         <label className="tailnet-join-check">
           <input
             type="checkbox"
+            className="lg-checkbox"
             aria-label={t("settingsPage.tailnet.oauthMode")}
             checked={oauth}
             onChange={(event) => setOAuth(event.target.checked)}

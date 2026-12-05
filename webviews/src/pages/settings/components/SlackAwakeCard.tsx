@@ -46,6 +46,8 @@ export function SlackAwakeCard({ awake, today, names, busy = false, setAllowance
             </div>
             <div className="row-control">
               <Select
+                className="glisse-select"
+                popupClassName="glisse-menu"
                 label={t("settingsPage.slack.awake.selectLabel")}
                 value={String(awake.allowance_seconds)}
                 options={options}

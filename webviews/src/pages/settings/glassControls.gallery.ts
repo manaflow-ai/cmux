@@ -14,8 +14,8 @@ function variant(section: string, on: boolean, note: string, focus?: string): Se
     play: async (ctx) => {
       await ctx.waitFor(() =>
         on
-          ? ctx.document.querySelector(".settings[data-glass-controls] .ui-switch")
-          : ctx.document.querySelector(".settings:not([data-glass-controls]) .ui-switch"),
+          ? ctx.document.querySelector(".settings[data-glass-controls] .lg-switch")
+          : ctx.document.querySelector(".settings:not([data-glass-controls]) .lg-switch"),
       );
     },
   };

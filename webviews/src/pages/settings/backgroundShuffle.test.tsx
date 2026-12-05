@@ -89,7 +89,10 @@ test("This Workspace comes after the shuffles: All Workspaces is the default", a
   const first = card.querySelector<HTMLElement>(".backdrop-grid")!;
   const scope = card.querySelector<HTMLElement>(".backdrop-scope")!;
   expect(first.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(card.querySelector<HTMLInputElement>('[aria-label="All Workspaces"]')!.checked).toBe(true);
+  const allWorkspaces = [...scope.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+    (segment) => segment.textContent === "All Workspaces",
+  )!;
+  expect(allWorkspaces.getAttribute("aria-checked")).toBe("true");
   page.unmount();
 });
 

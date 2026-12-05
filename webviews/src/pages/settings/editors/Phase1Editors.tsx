@@ -110,7 +110,7 @@ export function InterfaceThemeEditor({ row, value, disabled, labelId }: EditorPr
   };
 
   return (
-    <span className="select" data-mode-select="">
+    <span className="select glisse-select" data-mode-select="">
       <select
         className="field ui-select-native"
         value={current}
@@ -137,6 +137,7 @@ export function InterfaceThemeEditor({ row, value, disabled, labelId }: EditorPr
         closeOnPick
         itemAligned
         className="ui-select-shared"
+        popupClassName="glisse-menu"
         buttonClassName="field"
       />
     </span>
