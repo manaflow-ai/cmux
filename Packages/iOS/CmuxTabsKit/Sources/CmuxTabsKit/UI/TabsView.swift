@@ -1117,22 +1117,17 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     private func syncQuickPreviews(_ plan: QuickPreviewPlan) {
-        let page = plan.layout.page, card = plan.layout.card
+        let page = plan.layout.page
         let scheme = colorScheme, typeSize = dynamicTypeSize, theme = theme
         let source = source
         quickSlide.previews = quickPreviews
         quickPreviews.sync(plan.tabs, active: plan.active, layout: plan.layout) { tab in
-            // The page at its full size scaled into the card, as the swipe's neighbours draw it. The
-            // scale is fixed here, not read from a `GeometryReader` (`ScaledContent`): drawn off
-            // screen that way, agent and terminal stills came out one flat colour (fleet run
-            // dc5753fe, 2026-12-03).
-            let scale = page.width > 0 ? card.width / page.width : 1
-            return AnyView(source.card(for: tab)
+            // The page at its full size, as the swipe's neighbours draw it; the still scales it into
+            // the card (`TabsKitStill`), so nothing in it is laid out at the card's size.
+            AnyView(source.card(for: tab)
                 .environment(\.tabsKitCardPageSize, page)
                 .environment(\.tabsKitFrozenPreview, true)
                 .frame(width: page.width, height: page.height, alignment: .top)
-                .scaleEffect(scale, anchor: .topLeading)
-                .frame(width: card.width, height: card.height, alignment: .topLeading)
                 .clipped()
             .background(Color(uiColor: .systemBackground))
             .environment(\.colorScheme, scheme)
