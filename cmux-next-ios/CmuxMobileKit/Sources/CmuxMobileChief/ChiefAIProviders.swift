@@ -36,9 +36,10 @@ public struct ChiefAIProviders: Equatable, Sendable {
     /// The companies to name, in the order Chief uses them (its turns first). Empty when
     /// ``isKnown`` is false: then nothing is named.
     public let named: [Provider]
-    /// What an agreement covers (``ChiefAIConsent``): each named company's id, and for a harness
-    /// the phone cannot name, `harness:<id>` (`unknown` with no engine report at all), so a switch
-    /// to another engine asks again.
+    /// What an agreement covers (``ChiefAIConsent``): each named company's id when every one is
+    /// named; else, as the question named no company, each harness as `harness:<id>` (`unknown`
+    /// with no engine report at all). So a switch to another engine asks again, and an agreement
+    /// to the general question never covers a company it did not name.
     public let keys: Set<String>
 
     /// Whether every service Chief sends to is named.
@@ -63,20 +64,18 @@ public struct ChiefAIProviders: Equatable, Sendable {
         let roles = [turn, Self.harness(engine.compactorHarness) ?? Self.claude]
             + [Self.harness(engine.classifierHarness)].compactMap { $0 }
         var named: [Provider] = []
-        var keys: Set<String> = []
-        var unnamed = false
         for harness in roles {
-            if let provider = Self.provider(of: harness) {
-                if !named.contains(provider) { named.append(provider) }
-                keys.insert(provider.rawValue)
-            } else {
-                unnamed = true
-                keys.insert("harness:" + harness)
+            guard let provider = Self.provider(of: harness) else {
+                // One service the phone cannot name makes the whole question generic: naming only
+                // the known ones would read as the full list. Its agreement covers these harnesses,
+                // not their companies: a cmux models Chief also compacts on Claude, yet agreeing to
+                // it must not let a later Claude Chief skip the question that names Anthropic.
+                self.init(named: [], keys: Set(roles.map { "harness:" + $0 }))
+                return
             }
+            if !named.contains(provider) { named.append(provider) }
         }
-        // One service the phone cannot name makes the whole question generic: naming only the
-        // known ones would read as the full list.
-        self.init(named: unnamed ? [] : named, keys: keys)
+        self.init(named: named, keys: Set(named.map(\.rawValue)))
     }
 
     /// The default harness: acpmux's Claude Code adapter on the person's own `claude` login

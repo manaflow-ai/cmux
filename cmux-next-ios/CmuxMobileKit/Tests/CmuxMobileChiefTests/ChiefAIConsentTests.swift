@@ -131,11 +131,17 @@ final class ChiefAIConsentTests: XCTestCase {
         XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("cmux-models")))
     }
 
+    /// The general question names no company, so its agreement covers no company: a cmux models
+    /// Chief compacts on Claude too, yet a later Claude Chief must still ask, naming Anthropic.
+    /// (Recording `anthropic` for it let a Claude Chief skip the question: ios-live run
+    /// 20261205T085144Z-22505.)
     func testAnUnnamedEngineAsksForItself() {
+        XCTAssertEqual(providers("cmux-models").keys, ["harness:cmux-models", "harness:claude"])
         ChiefAIConsent.agree(to: providers("cmux-models"))
         XCTAssertTrue(ChiefAIConsent.isGranted(for: providers("cmux-models")))
         XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("local-models")), "another endpoint may send anywhere else")
         XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("claude")), "the general question named no company")
+        XCTAssertFalse(ChiefAIConsent.isGranted(for: providers("codex")), "the general question named no company")
     }
 
     /// A YES saved before the question named the engine's company: that question named
