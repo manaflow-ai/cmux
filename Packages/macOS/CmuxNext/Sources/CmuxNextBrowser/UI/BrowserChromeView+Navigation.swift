@@ -3,10 +3,10 @@ import CmuxNextCompat
 import CmuxNextDesign
 import QuartzCore
 
-/// Back, Forward and Reload in or out of the row. Every row the app makes shows them, the New Tab page's too (Lucas
-/// 2026-12-04: "identical to how new browser page is"), so no row of the app changes kind and ``OmnibarRowMorph``
-/// finds nothing to move. A chrome made without them (`navigation: false`) and the slide between the two kinds stay
-/// for a host that wants a bare field.
+/// Back, Forward and Reload in or out of the row. A browser tab's row shows them. A row with no page behind it is made
+/// without them (`navigation: false`: a New Tab page's, a pane's own field for a terminal; Lucas 2026-12-05: "add the
+/// arrows and reload back on real pages, just not on the new tab page"). ``OmnibarRowMorph`` moves a pane's row
+/// between a New Tab page's and a browser tab's. A switch to or from a terminal's field shows the next row at once.
 extension BrowserChromeView {
     /// The view the suggestion card is clipped to, when this chrome is only a toolbar row over another view (the New Tab
     /// page's bar, `AgentPaneTopBar`); nil: the chrome itself.
@@ -28,14 +28,13 @@ extension BrowserChromeView {
         let afterNavigation = density.bind(addressBar.leadingAnchor.constraint(equalTo: navigation.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) }
         let atInset = density.bind(addressBar.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { [weak self] in self?.hosted.rowField.leading ?? OmnibarStyle.fieldInset(scale: scale()) }
         (hosted.fieldAfterNavigation, hosted.fieldAtInset) = (afterNavigation, atInset)
-        let shows = showsNavigation && OmnibarNavigationButtons.shows
+        let shows = showsNavigation
         NSLayoutConstraint.activate([
             density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { [weak self] in self?.hosted.rowField.navigationLeading ?? OmnibarStyle.toolbarInset },
             navigation.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
             shows ? afterNavigation : atInset,
         ])
         navigation.isHidden = !shows
-        density.update { [weak self] in self?.hosted.rowField.followNavigationSetting() }
     }
 
     /// Shows or hides Back, Forward and Reload (``BrowserTabRowField/changeNavigation(animated:_:)``).
@@ -83,10 +82,10 @@ public struct OmnibarRowMorph {
     private let shows: Bool
 
     /// Nil unless the pane goes from one kind of row to the other (with navigation, without it). Then the next row
-    /// takes the layout of the row that showed, at once. Nil while a field can sit in the tab row
-    /// (``OmnibarPlacement``): there each row shows in its own layout at once.
+    /// takes the layout of the row that showed, at once. In the tab row too (``OmnibarPlacement``): the field keeps
+    /// its trailing edge there, so no tab moves.
     public init?(from: BrowserChromeView?, to: BrowserChromeView?) {
-        guard OmnibarPlacement.current == .separate, let from, let to, from !== to, from.showsNavigation != to.showsNavigation else { return nil }
+        guard let from, let to, from !== to, from.showsNavigation != to.showsNavigation else { return nil }
         self.to = to
         shows = to.showsNavigation
         to.setShowsNavigation(!shows, animated: false)

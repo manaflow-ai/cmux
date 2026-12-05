@@ -41,6 +41,11 @@ pub struct FakeOptions {
     /// A relay join's upgrade is answered this much later (a slow network or
     /// a far Worker), so a join can race a path that starts working.
     pub relay_join_delay: std::time::Duration,
+    /// Answer `going_offline` as a Worker that predates it does: a session-less
+    /// `bad_request "unknown frame type"` (PROTOCOL.md "Why a Mac is offline").
+    pub refuse_going_offline: bool,
+    /// Never answer `going_offline` (a Worker that is slow, or a lost answer).
+    pub ignore_going_offline: bool,
 }
 
 /// How often the backend answers an older peer's relay frames for one
@@ -70,6 +75,8 @@ struct State {
     /// Each device's relay joins, in order: device → when.
     relay_joined: Vec<(String, std::time::Instant)>,
     relay_frames: u64,
+    /// `going_offline` words each device said, in order (PROTOCOL.md "Why a Mac is offline").
+    offline_said: Vec<(String, String)>,
 }
 
 pub struct FakeSignaling {
@@ -154,6 +161,12 @@ impl FakeSignaling {
     pub fn send_to_device(&self, device: &str, frame: &serde_json::Value) -> bool {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.devices.get(device).is_some_and(|d| d.out.send(Message::Text(frame.to_string().into())).is_ok())
+    }
+
+    /// The `going_offline` words `device` said, in order.
+    pub fn offline_said(&self, device: &str) -> Vec<String> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.offline_said.iter().filter(|(who, _)| who == device).map(|(_, why)| why.clone()).collect()
     }
 
     /// Drop the socket of `device` (simulates a signaling outage).
@@ -258,6 +271,25 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
         match message {
             Message::Text(text) => {
                 let Ok(mut value) = serde_json::from_str::<Value>(&text) else { continue };
+                if value["type"] == "going_offline" {
+                    // The hub's answer (team-hub.ts `goingOffline`): the word kept, or null.
+                    let reason = value["reason"].as_str().unwrap_or_default().to_owned();
+                    state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .offline_said
+                        .push((device.clone(), reason.clone()));
+                    let kept = crate::signaling::OFFLINE_REASONS.contains(&reason.as_str());
+                    let answer = if options.refuse_going_offline {
+                        json!({"type":"error","code":"bad_request","message":"unknown frame type"})
+                    } else {
+                        json!({"type":"offline_noted","reason": if kept { Value::String(reason) } else { Value::Null }})
+                    };
+                    if !options.ignore_going_offline {
+                        let _ = out_tx.send(Message::Text(answer.to_string().into()));
+                    }
+                    continue;
+                }
                 if value["type"] != "signal" {
                     continue;
                 }
