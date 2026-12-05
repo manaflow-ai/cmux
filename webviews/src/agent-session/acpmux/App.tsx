@@ -610,6 +610,7 @@ import {
   cloudV2TerminalOpen,
   isCloudV2Chat,
 } from "./cloudV2";
+import { cloudV2StartRefused } from "./cloudV2StartRefused";
 import {
   CLOUD_V2_OPTION,
   cloudV2Meta,
@@ -7788,6 +7789,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!cloudV2Thread) return;
     setCloudStart((current) => {
+      // Refused once its machine was up (no model login reaches it): the card ends as a refusal at the gates does.
+      if (cloudV2Thread.refusal) return cloudV2StartRefused(current, cloudV2Thread);
       const push = current ? cloudV2StartPush(current.key, cloudV2Thread) : undefined;
       return push ? cloudStartPushed(current, push) : current;
     });

@@ -85,7 +85,7 @@ export function streamDial(opts: StreamClientOpts): Dial {
 export class BrowserProxy {
   private server: Server | undefined;
   private listening: Promise<number> | undefined;
-  private readonly secret = randomBytes(32).toString("hex");
+  private readonly secret: string;
   /** username -> machine. */
   private readonly machines = new Map<string, string>();
   private readonly users = new Map<string, string>();
@@ -93,7 +93,22 @@ export class BrowserProxy {
   constructor(
     private readonly dial: Dial,
     private readonly log: (line: string) => void = () => {},
-  ) {}
+    /**
+     * The proxy one computer's bridges share (browser-shared.ts): a secret that outlives this process and
+     * usernames that name their machine outright, so a route stays good across the bridges that come and go.
+     */
+    private readonly shared?: { secret: string; machine: (username: string) => string | undefined },
+  ) {
+    this.secret = shared?.secret ?? randomBytes(32).toString("hex");
+  }
+
+  /** How many tunnels are open now. */
+  open = 0;
+
+  /** Listens on `port` (0: any) and keeps this process alive for it; rejects when the port is taken. */
+  serve(port: number): Promise<number> {
+    return this.listen(port, true);
+  }
 
   /** The route of `machineId`'s localhost, the proxy started on first use. */
   async route(machineId: string): Promise<BrowserRoute> {
@@ -119,14 +134,14 @@ export class BrowserProxy {
     this.listening = undefined;
   }
 
-  private listen(): Promise<number> {
+  private listen(port = 0, held = false): Promise<number> {
     this.listening ??= new Promise<number>((resolve, reject) => {
       const server = createServer((sock) => this.accept(sock));
       server.once("error", reject);
-      server.listen(0, "127.0.0.1", () => {
+      server.listen(port, "127.0.0.1", () => {
         const a = server.address();
         this.server = server;
-        (server as { unref?: () => void }).unref?.();
+        if (!held) (server as { unref?: () => void }).unref?.();
         resolve(typeof a === "object" && a ? a.port : 0);
       });
     });
@@ -164,7 +179,7 @@ export class BrowserProxy {
     const auth = headers.find((h) => h.toLowerCase().startsWith("proxy-authorization:"))?.slice("proxy-authorization:".length).trim() ?? "";
     const [scheme, value = ""] = auth.split(" ");
     const [username = "", nonce = "", client = ""] = value.split(":");
-    const machineId = this.machines.get(username);
+    const machineId = this.shared ? this.shared.machine(username) : this.machines.get(username);
     if (scheme !== "CMUX" || !machineId || !/^[0-9a-f]{16,128}$/.test(nonce) || !sameHex(client, proof(this.secret, `cmux-client-v1\n${nonce}\n${authority}`)))
       return refuse("407 Proxy Authentication Required");
     const target = loopbackAuthority(authority);
@@ -177,6 +192,8 @@ export class BrowserProxy {
       return refuse("502 Bad Gateway");
     }
     if (sock.destroyed) return tunnel.close();
+    this.open++;
+    sock.once("close", () => this.open--);
     sock.write(`HTTP/1.1 200 Connection Established\r\nProxy-Authentication-Info: CMUX ${proof(this.secret, `cmux-server-v1\n${nonce}\n${authority}`)}\r\n\r\n`);
     if (rest.length) tunnel.write(rest);
     sock.on("data", (d: Buffer) => {
