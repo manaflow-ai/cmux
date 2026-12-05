@@ -95,3 +95,45 @@ and Share switch as the uplink. dSYMs upload from the fleet archive.
 
 Edit the kind's catalog (`contract/telemetry/<kind>.json`) and emit it; the backend refuses a key the catalog does not
 list. Nothing else in the contract changes.
+
+## Resources
+
+`CmuxMobileResources` (`CmuxMobileKit`) emits three kinds, started once from `CmuxMobileApp.init`. Nothing runs in the
+background: no timer, no background mode, no signal handler.
+
+- **`resource_window`**: a sampler that exists only while the app is in the foreground (`didBecomeActive` to
+  `didEnterBackground`; a `Task` loop cancelled on leaving). Every 30 s it reads `phys_footprint` (`TASK_VM_INFO`),
+  `os_proc_available_memory()`, the thermal state, Low Power Mode, free disk space (at most every 5 min) and
+  `getrusage` CPU time, and folds them into one record per 5 minutes of foreground time and one on background entry
+  (skipped under 10 s of foreground unless a memory warning arrived; the window then carries into the next foreground).
+  `footprint_mb_max/p50` and `avail_mb_min` come from the window's samples (MiB), `thermal_worst` is the worst state seen,
+  `low_power` is true if it was on at any sample, `disk_free_mb` is the last reading, `mem_warnings` is the
+  `MemoryPressure.warnings` delta since the last record (warnings that arrive in the background land in the next one),
+  `cpu_pct_avg` is CPU time over foreground time (cores add up, so 100 is one busy core), `foreground_ms` is the
+  foreground time the window holds. **`hangs` and `hang_ms_max` are not sent**: a main-queue ping on a 30 s tick sees a hang
+  only if it straddles the tick, so it measures nothing; hangs are Sentry's, and MetricKit's hang histogram arrives in `hang_ms`.
+  Free disk space is skipped in App Store builds: the manifest's `DiskSpace` reason E174.1 covers a check before a
+  write, not telemetry.
+- **`app_exit`, `source: sentinel`**: a file written at launch and refreshed on each foreground tick and each
+  transition (`launch-sentinel.json`, Application Support, not backed up). The next launch reads it and reports
+  `reason`, `was_foreground`, `runtime_s` (launch to the last beat) and `prev_build`/`prev_version`.
+  `clean` is only `applicationWillTerminate`; `app_update` and `os_update` when the build, version or OS build changed;
+  everything else is `unknown_unclean`. **iOS rarely says it is ending**: it kills a suspended app for memory, and the
+  person's swipe-up, with no callback. `unknown_unclean` with `was_foreground: false` is therefore the common, expected
+  case and not a crash; read crashes and out-of-memory kills from `was_foreground: true` and from Sentry.
+  Residual false positives: a foreground kill the system makes for a reason the app cannot see (a watchdog, a
+  thermal shutdown) is also `unknown_unclean`/`was_foreground: true`, and a force-quit from the app switcher while the app
+  is on screen looks the same. MetricKit's own record, below, names the reason a day later.
+- **`metrickit_daily` and `app_exit`, `source: metrickit`**: an `MXMetricManagerSubscriber` added at launch. A metric
+  payload becomes one `metrickit_daily` record (CPU time, disk writes, peak and suspended memory in MiB, launch and hang
+  histograms, hitch ratio, cellular and Wi-Fi bytes, foreground and background seconds, exit counts by reason as
+  `exits_*`) and one `app_exit` per exit reason that happened, with a `count`. A diagnostic payload with CPU or
+  disk-write exceptions becomes a `metrickit_daily` record carrying only `cpu_exceptions` and `disk_write_exceptions`
+  (sum the field over records; a record without it had none). `MXCrashDiagnostic`, `MXHangDiagnostic`, call stack
+  trees and the raw JSON are never read. MetricKit redelivers: payloads are identified by source and time range and the
+  last 64 are remembered across launches. Histograms put each MetricKit bucket's count at its upper edge, so a quantile
+  is an upper estimate. MetricKit delivers on a real device only, about once a day.
+
+The pure parts (`MetricKitMapper`, the sentinel's classification, `ResourceWindowAggregator`) take plain structs and an
+injected clock; only `SystemResourceProbe`, `MetricKitSubscriber` and `ResourceObservability` touch the system, behind
+`#if os(iOS)`.

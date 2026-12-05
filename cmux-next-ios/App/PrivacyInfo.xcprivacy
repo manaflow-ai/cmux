@@ -121,7 +121,9 @@
 		<dict>
 			<!-- Artifact previews check free space before a download writes the
 			     file (CmuxMobileArtifacts PreviewStorage,
-			     volumeAvailableCapacityForImportantUsage). -->
+			     volumeAvailableCapacityForImportantUsage). The resource sampler
+			     (CmuxMobileResources) reads it too, but only in builds that are
+			     not App Store builds: E174.1 does not cover telemetry. -->
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>
@@ -131,7 +133,9 @@
 		</dict>
 		<dict>
 			<!-- ProcessInfo.systemUptime times key taps and long presses
-			     (terminal sticky modifiers, message press gestures). -->
+			     (terminal sticky modifiers, message press gestures). The
+			     resource sampler's ContinuousClock measures the time between its
+			     own ticks (CmuxMobileResources): the same in-app timing. -->
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>

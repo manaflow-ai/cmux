@@ -65,6 +65,18 @@
     },
     "exits_abnormal": {
       "type": "number"
+    },
+    "exits_illegal_instruction": {
+      "type": "number"
+    },
+    "exits_background_timeout": {
+      "type": "number"
+    },
+    "exits_cpu_limit": {
+      "type": "number"
+    },
+    "exits_locked_file": {
+      "type": "number"
     }
   }
 }

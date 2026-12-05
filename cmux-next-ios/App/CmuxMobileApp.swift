@@ -6,6 +6,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileLive
 import CmuxMobileModel
+import CmuxMobileResources
 import CmuxMobileShell
 import CmuxMobileVoice
 #if DEBUG
@@ -19,11 +20,23 @@ struct CmuxMobileApp: App {
     /// Push registration and notification taps (CmuxMobileShell).
     @UIApplicationDelegateAdaptor(CmuxMobileAppDelegate.self) private var appDelegate
     @State private var auth: CmuxMobileAuthModel
+    /// Unclean-exit sentinel, MetricKit and the foreground resource sampler (docs/OBSERVABILITY.md, "Resources").
+    @State private var resources: ResourceObservability
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         // Launch to first interaction (LaunchMarks): dyld, static initializers and UIKit's start end here.
         LaunchMarks.shared.mark("app_init")
+        // First, so a launch that dies early still leaves its sentinel for the next one. Free disk space is not
+        // sampled in App Store builds: the manifest's disk-space reason covers checks before a write, not telemetry.
+        #if CMUX_MOBILE_APPSTORE
+        let samplesDiskSpace = false
+        #else
+        let samplesDiskSpace = true
+        #endif
+        let resources = ResourceObservability(memoryWarnings: { MemoryPressure.shared.warnings }, includesDiskSpace: samplesDiskSpace)
+        resources.start()
+        _resources = State(initialValue: resources)
         // An update from the classic app (the same bundle id) left its Keychain items and
         // settings here: they are deleted once, before anything reads either, so this app
         // starts signed out instead of half-reading a classic session.
