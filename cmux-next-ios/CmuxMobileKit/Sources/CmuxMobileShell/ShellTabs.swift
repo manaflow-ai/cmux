@@ -29,7 +29,7 @@ private let theme = CmuxMobileTheme.standard
 /// (``ShellModel/feedEnabled``, a DEV build's `features.feed` switch). The selected tab is
 /// `label` (neutral accent), never blue. The bar stays fully visible while
 /// content scrolls: it never minimizes to the selected tab's pill. Whether it
-/// shows at all is ``ShellModel/showsTabBar(on:)``, set here on each tab's
+/// shows at all is ``ShellModel/showsTabBar(on:layout:)``, set here on each tab's
 /// content, outside its stack.
 struct ShellTabs: View {
     let shell: ShellModel

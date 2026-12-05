@@ -75,7 +75,7 @@ import Testing
         shell.tab = .workspaces
         shell.tab = .feed
         #expect(shell.tab == .home)
-        #expect(shell.showsTabBar(on: shell.tab))
+        #expect(shell.showsTabBar(on: shell.tab, layout: .phone))
         #expect(RootTab.available(.feed, feedEnabled: false) == .home)
         for tab in [RootTab.home, .workspaces, .settings] {
             #expect(RootTab.available(tab, feedEnabled: false) == tab)

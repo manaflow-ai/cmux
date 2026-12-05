@@ -1,11 +1,12 @@
 #if os(iOS)
+import CmuxMobileDesign
 import OSLog
 import SwiftUI
 import UIKit
 
 private let tabBarLog = Logger(subsystem: "dev.cmux.mobile", category: "tabbar")
 
-/// One tab's root tab bar, shown or hidden by ``ShellModel/showsTabBar(on:)``:
+/// One tab's root tab bar, shown or hidden by ``ShellModel/showsTabBar(on:layout:)``:
 /// the only thing that decides it. Applied by `ShellTabs` to each tab's
 /// content, outside its navigation stack.
 ///
@@ -17,9 +18,11 @@ private let tabBarLog = Logger(subsystem: "dev.cmux.mobile", category: "tabbar")
 struct TabBarVisibility: ViewModifier {
     let shell: ShellModel
     let tab: RootTab
+    /// The layout `WorkspacesScreen` picks its container from, read here in the same update.
+    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
 
     func body(content: Content) -> some View {
-        let shows = shell.showsTabBar(on: tab)
+        let shows = shell.showsTabBar(on: tab, layout: layoutClass)
         content
             .toolbar(shows ? .visible : .hidden, for: .tabBar)
             .background(TabBarVisibilityEnforcer(hidden: !shows))

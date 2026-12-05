@@ -29,7 +29,7 @@ import UIKit
     @Test func aPushedWorkspaceHidesTheTabBarAndTheDrawerPan() throws {
         let shell = makeShell()
         try openWorkspace(shell)
-        #expect(!shell.showsTabBar(on: .workspaces))
+        #expect(!shell.showsTabBar(on: .workspaces, layout: .phone))
         #expect(!shell.sidebar.allowsInteractiveOpen)
     }
 
@@ -37,7 +37,7 @@ import UIKit
         let shell = makeShell()
         shell.workspacesSplit = true
         try openWorkspace(shell)
-        #expect(shell.showsTabBar(on: .workspaces))
+        #expect(shell.showsTabBar(on: .workspaces, layout: .wide))
         #expect(shell.sidebar.allowsInteractiveOpen)
     }
 
@@ -50,12 +50,27 @@ import UIKit
         let open = shell.workspacesPath
         shell.workspacesSplit = false
         #expect(shell.workspacesPath == open)
-        #expect(!shell.showsTabBar(on: .workspaces))
+        #expect(!shell.showsTabBar(on: .workspaces, layout: .phone))
         #expect(!shell.sidebar.allowsInteractiveOpen)
         shell.workspacesSplit = true
         #expect(shell.workspacesPath == open)
-        #expect(shell.showsTabBar(on: .workspaces))
+        #expect(shell.showsTabBar(on: .workspaces, layout: .wide))
         #expect(shell.sidebar.allowsInteractiveOpen)
+    }
+
+    /// The bar follows the layout the Workspaces container is built from, in the same update, not
+    /// the shell's copy of it, which ShellTabs sets an update later. The update that swaps the
+    /// split view for the stack, with the workspace pushed, hides the bar too; it is never shown
+    /// over the pushed workspace for one update and then hidden.
+    @Test func theTabBarMovesInTheUpdateThatSwapsTheContainer() throws {
+        let shell = makeShell()
+        shell.workspacesSplit = true
+        try openWorkspace(shell)
+        // The fold's first update: the layout is phone, the shell's copy still says split.
+        #expect(!shell.showsTabBar(on: .workspaces, layout: .phone))
+        shell.workspacesSplit = false
+        // The unfold's first update: the layout is wide, the shell's copy still says stack.
+        #expect(shell.showsTabBar(on: .workspaces, layout: .wide))
     }
 
     /// Unfolding never opens the Teams drawer by itself (coder/xum#7431's bug: every fold opened

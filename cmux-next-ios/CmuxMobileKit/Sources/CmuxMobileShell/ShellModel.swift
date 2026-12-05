@@ -764,12 +764,12 @@ final class ShellModel {
     }
     #endif
 
-    /// How many screens are pushed on `tab`'s stack. A workspace open beside the list
-    /// (``workspacesSplit``) is not pushed.
-    private func depth(of tab: RootTab) -> Int {
+    /// How many screens are pushed on `tab`'s stack. A workspace open beside the list (`split`)
+    /// is not pushed.
+    private func depth(of tab: RootTab, split: Bool) -> Int {
         switch tab {
         case .home: homePath.count
-        case .workspaces: workspacesSplit ? 0 : workspacesPath.count
+        case .workspaces: split ? 0 : workspacesPath.count
         case .feed: feedPath.count
         case .settings: settingsPath.count
         }
@@ -787,13 +787,17 @@ final class ShellModel {
     /// one update (a link, a notification, the Feed, the launch restore)
     /// showed over the bar, and a screen that hid it in some branches only
     /// (a conversation still loading) showed it in the others.
-    func showsTabBar(on tab: RootTab) -> Bool {
-        tab == .settings || depth(of: tab) == 0
+    ///
+    /// `layout` is the layout the Workspaces tab picks its container from (`WorkspacesScreen`),
+    /// read in the same update, so the container and the bar change together. ``workspacesSplit``
+    /// follows the layout an update later.
+    func showsTabBar(on tab: RootTab, layout: CmuxMobileLayoutClass) -> Bool {
+        tab == .settings || depth(of: tab, split: layout == .wide) == 0
     }
 
     /// The drawer pan only opens from a tab root (stack depth 1).
     private func updateInteractiveOpen() {
-        sidebar.allowsInteractiveOpen = depth(of: tab) == 0
+        sidebar.allowsInteractiveOpen = depth(of: tab, split: workspacesSplit) == 0
     }
 
     /// A team switch (a tap or a follow): screens that show the old team's Macs close (an
