@@ -538,7 +538,7 @@ those. Code: `folders.rs` (hostd), `MacFolderAccess.swift` and
   menu: Browse Folders… is not offered. Nothing is asked of the Mac before the
   person's Allow (`MacFolderBrowsingTests`).
 - **The Mac's gate: a switch.** Settings > Mobile > Let iPhones Browse Folders
-  (`mobile.phoneFolderAccess`, on by default, recommended to Leo below). hostd
+  (`mobile.phoneFolderAccess`, on by default, decided below). hostd
   serves `folders` only after the app reported it on
   (`{"type":"folder_access","enabled":bool}` on stdin); off, every op is refused
   `off` and `version` lists only `folders-switch-v1`, so the phone says which
@@ -1857,9 +1857,10 @@ link request.
   person allowed (per Mac, on the phone) lists any folder the Mac's cmux app can
   read, under the limits above; the Mac's Let iPhones Browse Folders is on by
   default and the onboarding page's "Access all folders on your Macs" is off
-  behind a developer switch. A trust-policy change: built on `cmux-next-ios-2`,
-  its PR into `feat-cmux-next` is a draft with a "Decision for Leo" section,
-  held until he answers.
+  behind a developer switch. A trust-policy change, decided by Aziz (iOS owner,
+  2026-12-04: "don't wait for Leo, ignore Leo completely") as built; the PR
+  into `feat-cmux-next` records the policy and threat model under "Decided by
+  Aziz".
 - None for the service: production builds use the production Worker
   (`https://mobile-api.cmux.dev`), and development builds use the dev Worker.
 
