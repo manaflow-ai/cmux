@@ -234,9 +234,14 @@ struct BrowserExternalAppNoAppTests {
         #expect(answers.count == 1)
         send(other)
         #expect(answers.count == 2, "another tab's return asks")
+        answers[0](.cancel)
+        // Chromium can count the first return after a click as a gesture and the retries after it as
+        // not: the clicked question covers them.
         send(tab, gesture: true)
         #expect(answers.count == 3, "a click always asks")
-        answers[0](.cancel)
+        send(tab)
+        #expect(answers.count == 3, "a retry while the click's question is open adds none")
+        answers[2](.cancel)
         send(tab)
         #expect(answers.count == 4, "answered, the next return asks again")
         withExtendedLifetime((tab, other)) {}

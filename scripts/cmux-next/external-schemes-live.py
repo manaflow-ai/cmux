@@ -200,7 +200,10 @@ def run_engine(engine):
     before = len(opens())
     rpc("browser.page.navigate", {"tab": TAB, "url": url.replace("index.html", "script-retry")})
     if wait_for(asked, f"{engine}: a retried return asks", 10):
-        wait_for(lambda: page("window.retries === 5"), f"{engine}: the page retried its return five times", 10)
+        # No page eval until the loop ends: an agent eval leaves Chromium transient user activation,
+        # which would make the next retries count as clicks. The loop takes 1 s (five tries, 200 ms apart).
+        time.sleep(2)
+        check(page("window.retries") == 5, f"{engine}: the page retried its return five times")
         shown = asked()
         rpc("debug.window_snapshot", {"kind": "main", "path": os.path.join(opts.out, f"{engine}-retried-return.png")})
         check(len(shown) == 1, f"{engine}: five retried returns show one question ({shown})")
