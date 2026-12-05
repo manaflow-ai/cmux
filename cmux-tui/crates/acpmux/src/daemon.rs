@@ -1141,8 +1141,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     #[cfg(unix)]
     if let Some(side) = taken_over.conns {
         let (hub, v2) = (hub.clone(), v2.clone());
-        listener_handover::receive_connections(side, move |stream| {
-            crate::server::serve_accepted(hub.clone(), stream, v2.clone());
+        listener_handover::receive_connections(side, move |stream, state| {
+            crate::server::serve_accepted_restored(hub.clone(), stream, v2.clone(), state);
         });
     }
     #[cfg(not(unix))]
@@ -1831,7 +1831,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // the drain, which refuses whatever a connection reads after it.
     #[cfg(unix)]
     if listener_handover::takes_connections() {
-        let parked = crate::server::conn_handover::park();
+        let parked = crate::server::conn_handover::park(listener_handover::takes_initialized());
         let moved = listener_handover::hand_connections(parked).await;
         tracing::info!(moved, "handed the connections that hold no state to the next daemon");
     }
