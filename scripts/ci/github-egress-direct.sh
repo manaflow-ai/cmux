@@ -87,7 +87,7 @@ github_egress_probe() {
 # refused, the CONNECT got no answer or a non-200, or the tunnel dropped or
 # starved the transfer (reset, partial file, 408 from the proxy's idle cut).
 github_egress__proxy_failure() {
-  grep -qE 'Proxy CONNECT aborted|CONNECT tunnel failed|Received HTTP code [0-9]+ from proxy|Failed to connect to (127\.0\.0\.1|localhost|::1|\[::1\]) port|Operation too slow|Recv failure|Connection reset by peer|curl 18|Transferred a partial file|returned error: 408|HTTP 408|Couldn.{1,3}t connect to proxy|Proxy handshake|early EOF|unexpected disconnect' "$1" 2>/dev/null
+  grep -qE 'Proxy CONNECT aborted|CONNECT tunnel failed|Received HTTP code [0-9]+ from proxy|Failed to connect to (127\.0\.0\.1|localhost|::1|\[::1\]) port|over proxy|Operation too slow|Recv failure|Connection reset by peer|curl 18|Transferred a partial file|returned error: 408|HTTP 408|Couldn.{1,3}t connect to proxy|Proxy handshake|early EOF|unexpected disconnect' "$1" 2>/dev/null
 }
 
 github_egress_retry_direct() {
@@ -95,7 +95,7 @@ github_egress_retry_direct() {
   [ "${CMUX_GITHUB_EGRESS_DIRECT:-0}" != 1 ] || return 1
   [ -n "$(github_egress__proxy)" ] || return 1
   github_egress__proxy_failure "$log" || return 1
-  line="$(grep -m1 -E 'Proxy CONNECT|CONNECT tunnel|from proxy|Failed to connect to|Operation too slow|Recv failure|Connection reset|curl 18|partial file|408|connect to proxy|early EOF|unexpected disconnect' "$log" 2>/dev/null | cut -c1-200)"
+  line="$(grep -m1 -E 'Proxy CONNECT|CONNECT tunnel|from proxy|Failed to connect to|over proxy|Operation too slow|Recv failure|Connection reset|curl 18|partial file|408|connect to proxy|early EOF|unexpected disconnect' "$log" 2>/dev/null | cut -c1-200)"
   github_egress_go_direct "failed a fetch (${line:-a proxy-shaped error}); trying once more"
   return 0
 }
