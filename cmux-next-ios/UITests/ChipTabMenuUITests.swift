@@ -85,8 +85,10 @@ final class ChipTabMenuUITests: XCTestCase {
             pause(0.6)
             shot(app, "\(a)-\(kind)-2-menu")
             // Away: a tap outside the menu closes it and the page is as it was.
-            // Above the card (the status bar's strip): a tall menu fills the screen below it.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01)).tap()
+            // Above the card, under the status bar (a tap in the status bar itself never reaches the
+            // app): a tall menu fills the screen below it. Landscape has no status bar.
+            let above: CGFloat = landscape ? 0.01 : 68 / app.frame.height
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: above)).tap()
             pause(0.8)
             XCTAssertTrue(waitFor(3) { self.menuRow(app) == nil }, "\(a) \(kind): a tap outside closes the menu")
             // Open again and close with its own close button.

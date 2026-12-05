@@ -25,7 +25,7 @@ transport or models.
 - **Address editing.** The field rides on the keyboard, and the page is
   covered by suggestions (yours, or the default list of open tabs plus a
   Search row).
-- **Page menu.** A glass droplet that grows out of the menu glyph.
+- **Tab drawer.** The tab's menu as a card that grows out of its chip in the top bar to a full-width drawer (close, title and position, quick actions, rows) and folds back into it, as Slack's channel menu does; a bottom bar's menu grows up from its capsule.
 - **Back | forward morph.** The back circle widens into a capsule when
   forward history exists. With `providesHistoryMenus`, long-pressing back or
   forward lists the history.

@@ -215,7 +215,7 @@ final class PagedTabStripUITests: XCTestCase {
         XCTAssertTrue((strip.value as? String ?? "").hasPrefix("menu"), "\(q): the active chip took the tap: \(strip.value ?? "-")")
         assertActive(app, "t-strip-greeting", "\(q): a tap on the active chip keeps the tab")
         // Away: a tap outside the drawer (above its card) closes it.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 68 / app.frame.height)).tap()
         pause(0.8)
 
         // Back one: the chip left of the middle.
