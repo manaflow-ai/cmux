@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
@@ -57,3 +58,4 @@ extension WorkspacesList {
         }
     }
 }
+#endif

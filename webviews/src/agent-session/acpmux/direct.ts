@@ -259,6 +259,7 @@ import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
 import { cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
+import { cloudV2Meta as cloudV2MoveMeta, type CloudV2Meta as CloudV2MoveMeta } from "./cloudV2Moves";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
@@ -17083,10 +17084,16 @@ export class AcpmuxDirectClient {
   }
   /// A Cloud v2 chat's own option (cloudV2Moves.ts `CLOUD_V2_OPTION`: a move, the GitHub card, a pick of the
   /// start), sent to the chat acted on: the bridge's whole answer, whose `_meta` says where things stand.
-  async setCloudV2Option(configId: string, value: string): Promise<unknown> {
-    const sessionId = this.actingSessionId;
+  /// `to.ticket`: the press reserved for this exact pick (`transport.gesture`), for a set that follows a chat's
+  /// start (a move's bridge chat); `to.sessionId`: that chat, when it is not the one acted on yet.
+  async setCloudV2Option(
+    configId: string,
+    value: string,
+    to?: { ticket?: string | undefined; sessionId?: string | undefined },
+  ): Promise<unknown> {
+    const sessionId = to?.sessionId ?? this.actingSessionId;
     if (!sessionId) return undefined;
-    return this.request("session/set_config_option", { sessionId, configId, value });
+    return this.request("session/set_config_option", { sessionId, configId, value, ...gestureMeta(to?.ticket) });
   }
   /// The bridge's latest word of the drawn Cloud v2 chat (its machine, terminal and browser), read from the chat's
   /// journal: a chat opened from the list, or in a second pane, heard none of the bridge's live updates, and its
@@ -17113,6 +17120,30 @@ export class AcpmuxDirectClient {
     if (latest && this.summary && this.actingSessionId === sessionId) {
       this.summary = { ...this.summary, cloudV2: { ...this.summary.cloudV2, ...latest } };
       this.emit();
+    }
+    return latest;
+  }
+  /// The bridge's latest word of a move of the drawn Cloud v2 chat (cloudV2Moves.ts `moveEnd`), read from the
+  /// chat's journal: the bridge says a move's start and end to the chat unasked, and asking for them
+  /// (`cloud_move status`) needs a press the person never made. Needs no gesture.
+  async cloudV2MoveRecall(): Promise<CloudV2MoveMeta | undefined> {
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return undefined;
+    const page = await this.typed("_acpmux/events", {
+      sessionId,
+      beforeSeq: Number.MAX_SAFE_INTEGER,
+      limit: 16,
+      kinds: [SESSION_INFO_KIND],
+    });
+    let latest: CloudV2MoveMeta | undefined;
+    let at = -1;
+    for (const event of records(page?.events)) {
+      const meta = cloudV2MoveMeta({ _meta: sessionUpdate(event)?._meta });
+      const seq = typeof event.seq === "number" ? event.seq : 0;
+      if (meta?.move && seq >= at) {
+        latest = meta;
+        at = seq;
+      }
     }
     return latest;
   }
