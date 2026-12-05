@@ -1231,6 +1231,12 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
     if let Some(refusal) = chief_action_refusal(method, &params) {
         return Ran::Done(super::wire::print_operation_error(&refusal, global.output));
     }
+    // An agent's input leases its tab first; a refusal keeps it off the page.
+    if let Some((tab, agent)) = page_lease::leased_input(method, &params)
+        && let Err(refusal) = page_lease::take(&page_lease::host_socket(), tab, agent)
+    {
+        return Ran::Done(super::wire::print_local_error(&refusal, global.output, 1));
+    }
     let cli_name = params.get("cli") == Some(&Value::Bool(true));
     // Keyed so a retry isn't a second run.
     let keyed = [

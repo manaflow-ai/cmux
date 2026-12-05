@@ -3,8 +3,8 @@ import CmuxNextDesign
 
 /// One chrome's view of its shown tab's automation lease (``BrowserAgentLeaseBoard``): while an agent drives
 /// it, a thin border in the agent's color and its badge, which opens to "a12 is using this tab · Take Over"
-/// under the pointer; while the person holds it, the Hand back pill. Both float on the chrome's overlay host
-/// (`PageFloatingOverlays`), above Chromium pages too. The board keeps one per chrome and renders it again
+/// under the pointer while the page dims; while the person holds it, the Hand back pill. Both float on the
+/// chrome's overlay host (`PageFloatingOverlays`), above Chromium pages too. The board keeps one per chrome and renders it again
 /// at each tab the chrome shows (`BrowserAgentLeaseBoard.follow(_:)`).
 @MainActor
 final class BrowserAgentLeasePresenter {
@@ -62,6 +62,7 @@ final class BrowserAgentLeasePresenter {
         if lease.agentDrives {
             let border = Self.border(on: chrome) ?? makeBorder(on: chrome)
             border.color = color
+            border.dimmed = board.hoveredTab == tabID
         } else if let border = Self.border(on: chrome) {
             chrome.pageOverlays.remove(border)
         }
