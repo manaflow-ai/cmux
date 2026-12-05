@@ -66,16 +66,28 @@ final class LinkDragCatcherView: NSView {
         return nil
     }
 
+    /// Whether `view` implements `selector`: the drag destination calls are optional, and a view below that lacks one
+    /// would throw inside AppKit's drag loop, which then never ends the session (2026-12-04 live run: after a drop on
+    /// a terminal the page's link stayed pressed and no later drag started).
+    private static func can(_ view: NSView, _ selector: Selector) -> Bool { view.responds(to: selector) }
+
+    private func exit(_ view: NSView?, _ info: (any NSDraggingInfo)?) {
+        guard let view, Self.can(view, #selector(NSDraggingDestination.draggingExited(_:))) else { return }
+        view.draggingExited(info)
+    }
+
     private func update(_ info: any NSDraggingInfo) -> NSDragOperation {
         guard let root else { return [] }
         if let next = route(info) {
             if rootHas { root.draggingExited(info); rootHas = false }
-            if next === below { return next.draggingUpdated(info) }
-            below?.draggingExited(info)
+            if next === below {
+                return Self.can(next, #selector(NSDraggingDestination.draggingUpdated(_:))) ? next.draggingUpdated(info) : []
+            }
+            exit(below, info)
             below = next
-            return next.draggingEntered(info)
+            return Self.can(next, #selector(NSDraggingDestination.draggingEntered(_:))) ? next.draggingEntered(info) : []
         }
-        if let below { below.draggingExited(info); self.below = nil }
+        if let below { exit(below, info); self.below = nil }
         if rootHas { return root.draggingUpdated(info) }
         rootHas = true
         return root.draggingEntered(info)
@@ -94,25 +106,32 @@ final class LinkDragCatcherView: NSView {
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { update(sender) }
 
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
-        if let below { below.draggingExited(sender) } else if rootHas { root?.draggingExited(sender) }
+        if let below { exit(below, sender) } else if rootHas { root?.draggingExited(sender) }
         reset()
     }
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        below?.prepareForDragOperation(sender) ?? true
+        guard let below, Self.can(below, #selector(NSDraggingDestination.prepareForDragOperation(_:))) else { return true }
+        return below.prepareForDragOperation(sender)
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        if let below { return below.performDragOperation(sender) }
+        if let below {
+            return Self.can(below, #selector(NSDraggingDestination.performDragOperation(_:))) && below.performDragOperation(sender)
+        }
         return root?.performDragOperation(sender) ?? false
     }
 
     override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
-        if let below { below.concludeDragOperation(sender) } else { root?.concludeDragOperation(sender) }
+        if let below {
+            if Self.can(below, #selector(NSDraggingDestination.concludeDragOperation(_:))) { below.concludeDragOperation(sender) }
+        } else {
+            root?.concludeDragOperation(sender)
+        }
     }
 
     override func draggingEnded(_ sender: any NSDraggingInfo) {
-        below?.draggingEnded(sender)
+        if let below, Self.can(below, #selector(NSDraggingDestination.draggingEnded(_:))) { below.draggingEnded(sender) }
         root?.draggingEnded(sender)
         reset()
         payload = nil
