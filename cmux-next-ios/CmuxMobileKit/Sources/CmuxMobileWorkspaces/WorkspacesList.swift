@@ -72,7 +72,6 @@ public struct WorkspacesList: View {
     /// Group: the group. One name field for both.
     @State private var newGroupFor: Workspace?
     @State private var renamingGroup: GroupTarget?
-    @State private var deletingGroup: GroupTarget?
     @State private var groupNameText = ""
     /// The rows' status gutter (32 pt at Large): the separators, section
     /// titles, group titles and Mac lines start after it, at the text column.
@@ -231,7 +230,8 @@ public struct WorkspacesList: View {
             }
     }
 
-    /// Move Workspace to New Group, Rename Group… and Delete Group's questions.
+    /// Move Workspace to New Group and Rename Group…'s questions. Delete Group asks nothing, as on
+    /// the Mac: it keeps every workspace (it is Ungroup Workspaces here).
     private func groupDialogs(_ view: some View) -> some View {
         view
             .alert("Move Workspace to New Group", isPresented: isPresented($newGroupFor), presenting: newGroupFor) { (ws: Workspace) in
@@ -267,27 +267,6 @@ public struct WorkspacesList: View {
                     .disabled(groupNameText.trimmingCharacters(in: .whitespaces).isEmpty)
                     .keyboardShortcut(.defaultAction)
             }
-            .confirmationDialog(deleteGroupTitle, isPresented: isPresented($deletingGroup), titleVisibility: .visible,
-                                presenting: deletingGroup) { (target: GroupTarget) in
-                Button("Delete Group", role: .destructive) {
-                    withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.deleteGroup(target.group, on: target.macID) }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { (target: GroupTarget) in
-                Text(deleteGroupMessage(target))
-            }
-    }
-
-    /// "Delete “Backend”?"
-    private var deleteGroupTitle: String {
-        guard let target = deletingGroup else { return "" }
-        return "Delete \u{201C}\(target.group.displayName)\u{201D}?"
-    }
-
-    /// The Mac keeps the workspaces (Delete Group is not Close All Workspaces in Group).
-    private func deleteGroupMessage(_ target: GroupTarget) -> String {
-        let name = mac(target.macID).map(displayName) ?? "the Mac"
-        return "Its workspaces stay open on \(name)."
     }
 
     /// Filtered: the Mac and its presence. Else "Updating…" for a slow
@@ -629,6 +608,13 @@ public struct WorkspacesList: View {
         return true
     }
 
+    /// The head of the run under Needs You and Pinned. The Mac's order gets no title, as the Mac's
+    /// one list has none (a "Workspaces" title there said the page's title twice); a blank break
+    /// keeps the run apart from the rows above. Newest first is the phone's own order: "Recent".
+    static func recentHead(isMacOrder: Bool) -> WorkspacesListItem {
+        isMacOrder ? .gap : .title("Recent")
+    }
+
     /// Sections and items for the collection, in the SwiftUI list's order:
     /// the asleep note (over kept rows only: with none, the page's empty state says it),
     /// Needs You, Pinned, Recent (with its group headers), each Mac's fold, then the placeholders.
@@ -655,8 +641,9 @@ public struct WorkspacesList: View {
         if !inbox.recent.isEmpty {
             var entries: [(String, WorkspacesListItem)] = []
             if !inbox.needsYou.isEmpty || !inbox.pinned.isEmpty || !inbox.folds.isEmpty {
-                // The Mac's sidebar order when the phone knows it, else newest first.
-                entries.append(("title.recent", .title(inbox.isMacOrder ? "Workspaces" : "Recent")))
+                // The run's head: a break over the Mac's sidebar order when the phone knows it, else
+                // "Recent" over newest first. One id for both, so a row move keeps its offset.
+                entries.append(("title.recent", Self.recentHead(isMacOrder: inbox.isMacOrder)))
             }
             var sections = WorkspaceListGrouping.arrange(inbox.recentSections, by: input.grouping)
             if inbox.isMacOrder {
@@ -735,6 +722,9 @@ public struct WorkspacesList: View {
             AnyView(WorkspaceListRow(model: model, host: self).equatable())
         case let .title(title):
             AnyView(SectionTitle(title: title))
+        case .gap:
+            // A blank break, a little shorter than a title line (32 pt).
+            AnyView(Color.clear.frame(height: 24).accessibilityHidden(true))
         case .asleep:
             AnyView(asleepNote)
         case let .group(header):
@@ -827,7 +817,9 @@ public struct WorkspacesList: View {
                 .padding(.bottom, 4)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.cmuxPressFill)
+        // A disclosure row: the chevron's turn is the feedback, no press wash (I50, as the Mac's
+        // group header folds on a click with no pressed fill).
+        .buttonStyle(.cmuxPressLine)
         // From the screen edge, as the rows: the chevron in their gutter, the
         // name at their titles' x.
         .accessibilityAddTraits(.isHeader)
@@ -838,7 +830,7 @@ public struct WorkspacesList: View {
     @ViewBuilder private func groupAccessibilityActions(_ group: MacWorkspaceGroup, macID: String, canEdit: Bool) -> some View {
         if canEdit {
             Button("Rename Group…") { startRenameGroup(group, macID: macID) }
-            Button("Delete Group") { deletingGroup = GroupTarget(group: group, macID: macID) }
+            Button("Delete Group") { deleteGroup(GroupTarget(group: group, macID: macID)) }
         }
     }
 
@@ -949,7 +941,11 @@ public struct WorkspacesList: View {
     /// Close Other / Above / Below: asks first, in the popover.
     func confirmBulkClose(_ bulk: BulkClose) { bulkClosing = bulk }
 
-    func confirmDeleteGroup(_ target: GroupTarget) { deletingGroup = target }
+    /// Delete Group: at once, with no question, as on the Mac (its Delete Group keeps every
+    /// workspace and offers Undo; nothing is closed). The members stay open, out of the group.
+    func deleteGroup(_ target: GroupTarget) {
+        withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.deleteGroup(target.group, on: target.macID) }
+    }
 
     func startRename(_ ws: Workspace) {
         renameText = ws.title
@@ -1043,7 +1039,9 @@ public struct WorkspacesList: View {
             .frame(minHeight: 32)
             .contentShape(.rect)
         }
-        .buttonStyle(.cmuxPressFill)
+        // An offline Mac's line folds (no press wash: the chevron's turn is the feedback); a line
+        // that reads Connect or Retry is an action and keeps its wash.
+        .buttonStyle(fold.reason == .offline ? CmuxMobilePressFillStyle.cmuxPressLine : .cmuxPressFill)
         .disabled(fold.isForcedOpen || (fold.reason != .offline && reconnect == nil))
         .accessibilityValue(fold.reason == .offline && !fold.isForcedOpen ? (isOpen ? "Expanded" : "Collapsed") : "")
         .background { FrameProbe(id: "fold.\(fold.mac.id)") { rowFrames.rows["fold.\(fold.mac.id)"] = WeakProbe(view: $0) } }
