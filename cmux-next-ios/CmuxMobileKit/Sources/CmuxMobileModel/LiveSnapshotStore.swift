@@ -125,6 +125,8 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         public var writtenBytes = 0
         public var nanos: UInt64 = 0
         public var bytesOnDisk = 0
+
+        public init() {}
     }
 
     private let directory: URL

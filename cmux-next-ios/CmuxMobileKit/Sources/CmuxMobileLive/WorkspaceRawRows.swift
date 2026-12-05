@@ -19,6 +19,8 @@ public struct WorkspaceRowDiskStats: Sendable, Equatable {
     public var writeNanos: UInt64 = 0
     /// The slowest single read since `WorkspaceRowDisk.takeSlowestRead`.
     public var slowestReadNanos: UInt64 = 0
+
+    public init() {}
 }
 
 public enum WorkspaceRowDisk {
