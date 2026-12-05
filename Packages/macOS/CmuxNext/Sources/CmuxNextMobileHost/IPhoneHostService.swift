@@ -201,8 +201,8 @@ public final class IPhoneHostService {
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var followingAccount: Task<Void, Never>?
-    /// Follows the person's site-data hand-off setting; cancelled when the app stops.
-    @ObservationIgnored var followingSiteDataHandoff: Task<Void, Never>?
+    /// Follows the person's site-data hand-off and folder access switches; cancelled when the app stops.
+    @ObservationIgnored var followingSwitches: Task<Void, Never>?
     /// The user and team hostd runs for now (the toggle on); a name or email change does not restart it.
     @ObservationIgnored var running: String?
     /// Counts the starts ``reconcile()`` makes: a start lets the Mac sleep only while no newer one has
@@ -586,7 +586,7 @@ public final class IPhoneHostService {
         running = nil
         following?.cancel()
         followingAccount?.cancel()
-        followingSiteDataHandoff?.cancel()
+        followingSwitches?.cancel()
         applying?.cancel()
         identityRetry?.cancel()
         pairingWatch?.cancel()
