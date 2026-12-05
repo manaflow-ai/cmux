@@ -14,7 +14,7 @@ final class TerminalRestartButton: ClickableButton {
 
     private var exited = false
     private var linkLost = false
-    /// The shell did not start for lack of a free PTY: the button tries again.
+    /// The shell did not start for lack of a free PTY: hidden, the no-free-PTY notice starts it again by itself.
     private var noFreePty = false
 
     init() {
@@ -68,8 +68,6 @@ final class TerminalRestartButton: ClickableButton {
         let strings = ModuleResourceBundle.terminal
         let text = if linkLost {
             strings.text("terminal.recover.button", defaultValue: "Recover")
-        } else if noFreePty {
-            strings.text("terminal.noFreePty.retry", defaultValue: "Try Again")
         } else {
             strings.text("terminal.restart.button", defaultValue: "Restart Shell Here")
         }
@@ -79,7 +77,7 @@ final class TerminalRestartButton: ClickableButton {
     }
 
     private func refresh() {
-        isHidden = !(exited || linkLost) || onRestart == nil
+        isHidden = !(exited || linkLost) || noFreePty || onRestart == nil
     }
 
     @objc private func clicked() { onRestart?() }

@@ -28,7 +28,8 @@ struct PtyTableUsage: Equatable {
 /// What a terminal whose shell could not start for lack of a free PTY shows in its own area, where Ghostty prints
 /// "Your system cannot allocate any more pty devices" into its surface (ghostty-org/ghostty b87bbd55c546,
 /// src/termio/Thread.zig): what happened, how full this Mac's table is and how much of it is cmux's, and what to
-/// do. Try Again (the restart button) sits under it. Built the first time a terminal needs it.
+/// do. Nothing to click: the shell starts by itself once a PTY is free (``TerminalNoFreePtyChrome``'s retry). Built
+/// the first time a terminal needs it.
 final class TerminalNoFreePtyNotice: NSView {
     private let title = ThemedLabel(labelWithString: "")
     private let detail = ThemedLabel(wrappingLabelWithString: "")
@@ -93,7 +94,8 @@ final class TerminalNoFreePtyNotice: NSView {
 
     /// The table's line (when known) and what to do.
     static func detailText(usage: PtyTableUsage?, cmuxTerminals: Int?, strings: ModuleResourceBundle = .terminal) -> String {
-        let todo = strings.text("terminal.noFreePty.todo", defaultValue: "Close tabs or apps you no longer need, then try again.")
+        let todo = strings.text("terminal.noFreePty.wait",
+                                defaultValue: "Close tabs or apps you no longer need. The shell starts once one is free.")
         guard let usage else { return todo }
         let limit = usage.limit
         let table: String
@@ -117,7 +119,8 @@ final class TerminalNoFreePtyNotice: NSView {
 
 /// The no-free-PTY notice of one terminal host: built the first time its shell finds no free PTY, with this Mac's
 /// table read off the main actor when the notice appears and when cmux's count changes, not on every status update
-/// (it lists `/dev`). The notice shows at once; the table's line joins it when the read returns.
+/// (it lists `/dev`). The notice shows at once; the table's line joins it when the read returns. While it shows, the
+/// shell is started again by itself (``AutoRetry``: jittered backoff while in sight), never by a Try Again button.
 @MainActor
 final class TerminalNoFreePtyChrome {
     private(set) var notice: TerminalNoFreePtyNotice?
@@ -127,6 +130,8 @@ final class TerminalNoFreePtyChrome {
     private var tableCount: Int?
     /// The table read in flight; a newer one or a hidden notice cancels it.
     private var tableRead: Task<Void, Never>?
+    /// Starts the shell again while the notice shows; made the first time it does.
+    private var retry: AutoRetry?
 
     var isShown: Bool { notice?.isHidden == false }
     var shownText: String? { isShown ? notice?.shownText : nil }
@@ -138,10 +143,13 @@ final class TerminalNoFreePtyChrome {
         return true
     }
 
-    /// Shows the notice (`showing`) or hides it; `install` adds it to the host the first time. Returns whether it
-    /// changed.
+    /// Shows the notice (`showing`) or hides it; `install` adds it to the host the first time. `restart` (the tab's
+    /// restart) is tried again by itself while it shows, until the link's `status` says the shell runs. Returns
+    /// whether it changed.
     @discardableResult
-    func sync(showing: Bool, install: (NSView) -> Void) -> Bool {
+    func sync(showing: Bool, status: TerminalConnectionStatus, restart: (@MainActor () -> Void)?,
+              install: (NSView) -> Void) -> Bool {
+        syncRetry(showing: showing, status: status, restart: restart)
         guard showing else {
             guard let notice, !notice.isHidden else { return false }
             tableRead?.cancel()
@@ -152,6 +160,7 @@ final class TerminalNoFreePtyChrome {
             let made = TerminalNoFreePtyNotice()
             self.notice = made
             install(made)
+            made.addSubview(AutoRetrySightView { [weak self] in self?.retry?.setInSight($0) })
             return made
         }()
         // The table is this Mac's: read only for a terminal of this Mac (the App sets the count for those only).
@@ -170,6 +179,28 @@ final class TerminalNoFreePtyChrome {
             } : nil
         }
         return notice.show(local: local, usage: table, cmuxTerminals: cmuxTerminals)
+    }
+
+    /// Arms the retry when the notice shows and ends it when the shell runs (resetting its spacing) or the terminal
+    /// stops for another reason. A try's own in-between states (the shell starting) keep it armed; a try that fails
+    /// without leaving the notice arms the next one itself.
+    private func syncRetry(showing: Bool, status: TerminalConnectionStatus, restart: (@MainActor () -> Void)?) {
+        guard showing, let restart else {
+            switch status {
+            case .connected: retry?.succeeded()
+            case .restoring, .starting: break
+            default: retry?.stop()
+            }
+            return
+        }
+        let retry = self.retry ?? AutoRetry(owner: "terminal.noFreePty")
+        self.retry = retry
+        retry.setAttempt { [weak self] in
+            guard let self, let retry = self.retry else { return }
+            if isShown { restart() }
+            retry.failed()
+        }
+        if !retry.isFailing { retry.failed() }
     }
 
     /// Lays the shown notice out in the middle of the terminal's `area`, the `buttons` (Try Again) under it, with the

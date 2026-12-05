@@ -10,7 +10,7 @@ extension TerminalHostView {
     }
 
     /// Whether the shell ended without starting because the machine had no free PTY: the terminal's area says so
-    /// (``TerminalNoFreePtyNotice``) in place of the status label, and Restart reads Try Again.
+    /// (``TerminalNoFreePtyNotice``) in place of the status label and the restart button, and starts it again by itself.
     var showsNoFreePty: Bool { shownStatus == .exited && hostLoss == .restartFailedNoFreeTerminal }
 
     /// The status label for the current state; none while the no-free-PTY notice says it.
@@ -19,7 +19,9 @@ extension TerminalHostView {
         return statusLabel.show(shownStatus, hostLoss: hostLoss, cause: hostLossCause, stall: shellStall)
     }
 
-    func syncNoFreePtyNotice() -> Bool { noFreePty.sync(showing: showsNoFreePty) { addChrome($0, .overlay) } }
+    func syncNoFreePtyNotice() -> Bool {
+        noFreePty.sync(showing: showsNoFreePty, status: shownStatus, restart: onRestart) { addChrome($0, .overlay) }
+    }
 
     /// The restart button's title while shown ("Restart Shell Here" or
     /// "Recover"), nil while hidden (diagnostics and tests).
