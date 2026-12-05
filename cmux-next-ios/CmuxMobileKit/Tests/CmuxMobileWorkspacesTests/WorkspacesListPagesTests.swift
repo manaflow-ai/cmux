@@ -262,6 +262,72 @@ import UIKit
     }
 
     /// Back near the top, the second page starts far under the screen: it goes.
+    /// The finger lifts from the list with `velocity` (points a millisecond, down the list
+    /// positive), on a clock that stands still: the coast keeps all of its travel.
+    private func fling(_ host: Host, velocity: CGFloat) {
+        host.list.coastClock = { 100 }
+        var target = host.view.contentOffset
+        host.list.scrollViewWillEndDragging(host.view, withVelocity: CGPoint(x: 0, y: velocity), targetContentOffset: &target)
+        turn()
+    }
+
+    @Test func aFlingThatWillReachTheWindowsEndBringsTheNextPageAsTheFingerLifts() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 0..<100, pages: 0..<1, more: true)
+        // Far from the window's end: at rest here the list asks for nothing.
+        scroll(host, toLeaveBelow: 5)
+        #expect(host.asked.pages == [])
+        // A slow flick ends well short of it.
+        fling(host, velocity: 0.5)
+        #expect(host.list.coastTravel() < host.view.bounds.height)
+        #expect(host.asked.pages == [])
+        // A fast one lands near it: the page comes now, not as the list slows at the end.
+        fling(host, velocity: 8)
+        #expect(host.list.coastTravel() > host.view.bounds.height * 3)
+        #expect(host.asked.pages == [0..<2])
+    }
+
+    @Test func aFlingUpTowardTheWindowsStartBringsThePageBefore() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 100..<300, pages: 1..<3, more: true)
+        // Two screens above the window's second page: nothing to ask for at rest.
+        let second = (onScreen(host, 200) ?? 0) + host.view.contentOffset.y
+        host.view.contentOffset.y = second - host.view.bounds.height * 2
+        host.view.layoutIfNeeded()
+        turn()
+        #expect(host.asked.pages == [])
+        // Flung up far enough to reach the window's start, whatever a row's height.
+        let screens = host.view.contentOffset.y / host.view.bounds.height
+        fling(host, velocity: -screens * host.view.bounds.height / 499)
+        #expect(host.asked.pages == [0..<3])
+    }
+
+    @Test func aPageOnAFlingsWayIsNotGivenUp() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 0..<100, pages: 0..<1, more: false)
+        // Flung down by more than a page's rows.
+        fling(host, velocity: host.view.contentSize.height * 2 / 499)
+        #expect(host.asked.pages == [])
+        // The second page, far below the screen: at rest it would go (`aPageFarBelowTheScreenIsGivenUp`).
+        show(host, places: 0..<200, pages: 0..<2, more: false)
+        #expect(host.asked.pages == [])
+    }
+
+    @Test func aCoastSpendsItselfInSeconds() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 0..<100, pages: 0..<1, more: false)
+        fling(host, velocity: 8)
+        #expect(host.list.coastTravel(now: 100) > 1000)
+        #expect(host.list.coastTravel(now: 105) < 1)
+        // A finger back on the list ends it at once.
+        host.list.scrollViewWillBeginDragging(host.view)
+        #expect(host.list.coastTravel(now: 100) == 0)
+    }
+
     @Test func aPageFarBelowTheScreenIsGivenUp() {
         let host = host()
         defer { host.window.isHidden = true }

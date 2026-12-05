@@ -1187,6 +1187,20 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// A page that starts (below the screen) or ends (above it) further than this many screens
     /// away goes. More than `pageAhead`, so a page that just came is never the next to go.
     static let pageBehind: CGFloat = 3
+    /// The fling the list is coasting on: the finger's speed as it lifted (points a millisecond,
+    /// down the list positive), when, and how much of the speed each millisecond keeps.
+    private var coast: (velocity: CGFloat, began: CFTimeInterval, rate: CGFloat)?
+    /// The clock a coast is timed by (tests hold it still).
+    var coastClock: () -> CFTimeInterval = { CACurrentMediaTime() }
+
+    /// How much further the coast carries the list from here: a fling's speed falls by `rate`
+    /// each millisecond, so what is left of it travels speed x rate / (1 - rate). Zero at rest
+    /// and under the finger.
+    func coastTravel(now: CFTimeInterval? = nil) -> CGFloat {
+        guard let coast, coast.rate > 0, coast.rate < 1 else { return 0 }
+        let speed = coast.velocity * pow(coast.rate, CGFloat(max(0, (now ?? coastClock()) - coast.began) * 1000))
+        return speed * coast.rate / (1 - coast.rate)
+    }
 
     /// Keeps the window of pages around the screen, after each layout pass: asks the owner for the
     /// next page when the list nears the window's end and for the one before when it nears its
@@ -1194,12 +1208,20 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// leave and come are off screen, and the apply keeps the row being read in place
     /// (`readingAnchor`), so nothing on screen moves. What the list holds then follows the screen,
     /// not how far it was scrolled.
+    ///
+    /// A fling counts where it will land as well as where it is (`coastTravel`): the pages it
+    /// will reach come in as the finger lifts, while the list moves fastest, and none comes in
+    /// as it slows, where a frame spent on a page showed (a recording of 2026-12-04). A page on
+    /// the fling's way is not given up.
     func askForPages() {
         guard let collectionView, let dataSource, collectionView.window != nil, pending == nil,
               let pages = pageWindow, pagesAskedAt != pages, actions?.page != nil else { return }
         let screen = collectionView.bounds.height
         guard screen > 0 else { return }
-        let top = collectionView.contentOffset.y, bottom = top + screen
+        let travel = coastTravel()
+        // The screen now and where the coast leaves it: the nearest and the furthest it reaches.
+        let top = collectionView.contentOffset.y + min(0, travel)
+        let bottom = collectionView.contentOffset.y + screen + max(0, travel)
         func starts(_ id: String?) -> CGFloat? {
             guard let id, let indexPath = dataSource.indexPath(for: id) else { return nil }
             return collectionView.layoutAttributesForItem(at: indexPath)?.frame.minY
@@ -1436,6 +1458,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        coast = nil
         actions?.scrollBegan?()
     }
 
@@ -1555,11 +1578,27 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        coast = nil
         applyDeferredOrder(ended: true)
     }
 
+    /// The finger lifts with a speed: the list knows now how far it will coast, and prepares the
+    /// pages on the way (`askForPages`).
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard velocity.y != 0 else {
+            coast = nil
+            return
+        }
+        coast = (velocity.y, coastClock(), scrollView.decelerationRate.rawValue)
+        askForPages()
+    }
+
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { applyDeferredOrder(ended: true) }
+        if !decelerate {
+            coast = nil
+            applyDeferredOrder(ended: true)
+        }
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
