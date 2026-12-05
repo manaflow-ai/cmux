@@ -296,6 +296,8 @@ public struct WorkspaceScreen: View {
         case .agentChooser(let shown): source.choosingAgent = shown
         case .agentChats(let shown): source.showsAgentChats = shown
         case .chatFace(let id, let chat): source.swapTerminalChat(id, to: chat ? .chat : .terminal)
+        case .rename(let id, let shown): source.renamingTab = shown ? source.workspaceTab(id) : nil
+        case .screenSharing(let shown): source.showingScreenSharing = shown
         case nil: break
         }
     }
@@ -324,6 +326,10 @@ public final class WorkspaceDemoDirector {
         case agentChats(Bool)
         /// A Claude Code or Codex terminal tab's chat face (true) or terminal face.
         case chatFace(String, Bool)
+        /// A tab's Rename sheet, open or closed.
+        case rename(String, Bool)
+        /// The Screen Sharing sheet, open or closed.
+        case screenSharing(Bool)
     }
 
     public private(set) var command: Command?

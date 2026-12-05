@@ -3,6 +3,7 @@ import CmuxMobileModel
 import CmuxMobileWorkspaces
 import Foundation
 import OSLog
+import UIKit
 
 private let rigLog = Logger(subsystem: "dev.cmux.mobile", category: "nav-rig")
 
@@ -23,6 +24,11 @@ private let rigLog = Logger(subsystem: "dev.cmux.mobile", category: "nav-rig")
 /// - `palette 1|0`, `newchat 1|0`, `chats 1|0`: the command palette, New Agent Chat With… and the
 ///   Chats list pushed over the open workspace
 /// - `face TAB_ID chat|terminal`: a Claude Code or Codex terminal tab's Show Chat / Show Terminal
+/// - `rename TAB_ID 1|0`, `sharing 1|0`: the tab's Rename sheet, the Screen Sharing sheet
+/// - `share 1|0`: the shell's share sheet (a workspace's Share)
+/// - `faceid 1|0`: Settings → Require Face ID
+/// - `fgopen URL`: a cmux link opened as the app next comes to the foreground, as a notification
+///   tapped while the app is in the background opens it
 /// - `tabs`: logs the live terminal pages' tab ids (for `files`)
 ///
 /// A TAB_ID may be the phone's tab id or the Mac's `tab_` link id (the rig reads the Mac's).
@@ -31,6 +37,8 @@ enum PhoneNavRig {
     static let signal = "dev.cmux.mobile.nav-rig"
     private static weak var shell: ShellModel?
     private static var observing = false
+    /// `fgopen`'s link, opened as the app next enters the foreground.
+    private static var foregroundLink: CmuxLink?
 
     static func attach(_ shell: ShellModel) {
         self.shell = shell
@@ -39,6 +47,14 @@ enum PhoneNavRig {
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { PhoneNavRig.runPending() } }
         }, signal as CFString, nil, .deliverImmediately)
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil,
+                                               queue: .main) { _ in
+            MainActor.assumeIsolated {
+                guard let link = PhoneNavRig.foregroundLink else { return }
+                PhoneNavRig.foregroundLink = nil
+                NotificationRouter.shared.open(link: link)
+            }
+        }
     }
 
     private static var commandFile: URL {
@@ -81,6 +97,16 @@ enum PhoneNavRig {
             let words = argument.split(separator: " ").map(String.init)
             guard let id = words.first.map({ phoneTabID($0, shell) }) else { return "face needs a tab" }
             director.post(.chatFace(id, words.dropFirst().first != "terminal"))
+        case "rename":
+            let words = argument.split(separator: " ").map(String.init)
+            guard let id = words.first.map({ phoneTabID($0, shell) }) else { return "rename needs a tab" }
+            director.post(.rename(id, words.dropFirst().first != "0"))
+        case "sharing": director.post(.screenSharing(argument != "0"))
+        case "share": shell.shareURL = argument == "0" ? nil : ShellModel.ShareItem(url: URL(string: "https://cmux.com")!)
+        case "faceid": shell.settings.requireFaceID = argument != "0"
+        case "fgopen":
+            guard let url = URL(string: argument), let link = CmuxLink(url: url) else { return "not a cmux link" }
+            foregroundLink = link
         case "files":
             let words = argument.split(separator: " ").map(String.init)
             guard let id = words.first.map({ phoneTabID($0, shell) }), let model = shell.terminalTabs.model(forTabID: id) else {
