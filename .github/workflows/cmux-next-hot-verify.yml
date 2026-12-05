@@ -1115,8 +1115,10 @@ jobs:
             # reads a .txt line by line); a hit there withholds every file.
             if python3 scripts/ci/pr_media_privacy.py check --path-prefix "$PR" "$hv/text/hv-text.txt"; then
               if compgen -G "$hv/media/*" >/dev/null; then
-                if python3 scripts/pr-media.py --pr "$PR" --repo "$GITHUB_REPOSITORY" --force "$hv/media"; then
-                  uploaded=(--uploaded)
+                # Its output names each file it put up: a gif it could not make is left out, and so is its link.
+                if python3 scripts/pr-media.py --pr "$PR" --repo "$GITHUB_REPOSITORY" --force "$hv/media" \
+                    | tee "$hv/pr-media.out"; then
+                  uploaded=(--uploaded --uploaded-log "$hv/pr-media.out")
                 else
                   echo "::warning title=hot verify::pr-media refused or failed the upload; the comment carries no shots"
                 fi

@@ -1,8 +1,9 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
-import { type AgentKind, newId } from "@cloud-ts/protocol";
+import { type AgentKind, newId, type MachineSize } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
+import { MODEL_LOGIN_EVENT } from "@cloud-ts/protocol/ext/model-route";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { MCP_PROTOCOL_VERSIONS, handleMcp } from "../../../packages/client/src/mcp.ts";
 import { MoveError } from "../../../packages/client/src/move-git.ts";
@@ -11,7 +12,8 @@ import { type AccountAuth, accountAuth } from "./auth.ts";
 import type { BridgeOptions } from "./bridge.ts";
 import { backendMissing, optionsFromEnv } from "./config.ts";
 import { folderStart, resumeProjections } from "./folders.ts";
-import { GithubLogin, defaultMachineSize } from "./github.ts";
+import { GithubLogin, defaultMachineSize, gitIdentity } from "./github.ts";
+import { Prewarmer } from "./prewarm.ts";
 import { type ModelLoginSource, commandLogin, envLogin, firstLogin, loginMayGoTo } from "./model-login.ts";
 
 // Cloud v2 without the app's window: the commands an agent or a Chief runs to start a chat on a
@@ -34,6 +36,8 @@ export type CloudContext = {
   opts: BridgeOptions;
   env: Env;
   auth: AccountAuth;
+  /** `--no-model-login` on this command: no login is sent, at the start or when the backend asks again. */
+  noModelLogin?: boolean;
   /** Lines the work says on the way (a folder's packing, a projection): stderr for the CLI, nothing for MCP. */
   log: (line: string) => void;
 };
@@ -65,6 +69,12 @@ const timeout = n("With wait: the longest to wait, in seconds (default 900). A w
 
 const str = (a: Json, k: string) => (typeof a[k] === "string" && a[k] ? (a[k] as string) : undefined);
 
+/** Doctor's lines for the plan's machine cap: how many are held, the cap, and whether a start is at it. Empty: no cap known. */
+export function machineRoom(plan: Capabilities["plan"]): { machines?: { held: number; max: number }; at_machine_limit?: boolean } {
+  const m = plan.machines;
+  return m ? { machines: { held: m.held, max: m.max }, at_machine_limit: m.held >= m.max } : {};
+}
+
 /** Whether a start of `size` would be let in now; a backend with no plans lets everything in. */
 async function admit(c: CloudContext, body: Json) {
   try {
@@ -85,17 +95,22 @@ function modelLogin(c: CloudContext): ModelLoginSource {
   return firstLogin([...(c.opts.credentialsCommand ? [commandLogin(c.opts.credentialsCommand)] : []), envLogin(c.env)], c.log);
 }
 
+/** Sends a chat its model login (again): a backend that restarted holds none for it. Never throws. */
+async function putLogin(c: CloudContext, chat: string): Promise<void> {
+  if (c.noModelLogin) return;
+  try {
+    const t = await c.ops.thread(chat);
+    const login = await modelLogin(c)(t.agent, t.model ?? undefined);
+    if (login) await c.client.call("PUT", `/v1/model-route/threads/${t.id}/credentials`, { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) });
+  } catch {
+    // No such chat, or a backend without the model route: the command itself says what is wrong.
+  }
+}
+
 /** A follow-up prompt: the chat's model login goes first, since a backend that restarted holds none for it. */
 async function send(c: CloudContext, a: Json): Promise<Json> {
-  if (a.model_login !== false) {
-    try {
-      const t = await c.ops.thread(a.chat as string);
-      const login = await modelLogin(c)(t.agent, t.model ?? undefined);
-      if (login) await c.client.call("PUT", `/v1/model-route/threads/${t.id}/credentials`, { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) });
-    } catch {
-      // No such chat, or a backend without the model route: the send below says what is wrong.
-    }
-  }
+  if (a.model_login === false) c.noModelLogin = true;
+  await putLogin(c, a.chat as string);
   return c.ops.chatSend({ thread: a.chat as string, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined });
 }
 
@@ -119,6 +134,11 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   const extra: Json = { clientRef: newId("cli") };
   // This computer's GitHub login rides to the machine as it does from the composer (`gh auth status` works there).
   if (a.github_login !== false) Object.assign(extra, new GithubLogin(c.client, c.env, c.log).startFields());
+  else {
+    // The login stays here; who the commits are by still goes (it is no secret).
+    const identity = gitIdentity(c.env);
+    Object.assign(extra, { github: { login: "not_carried", ...(identity ? { identity } : {}) } });
+  }
   // An environment by id or name where this backend lists them; a backend that does not takes the id as given.
   let envSel = environment;
   if (environment) {
@@ -133,6 +153,7 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   }
   // The model login rides with the start as it does from the composer: the chat answers where no team route does.
   const agent = (str(a, "agent") ?? c.opts.agent) as AgentKind;
+  if (a.model_login === false) c.noModelLogin = true;
   const login = a.model_login !== false ? await modelLogin(c)(agent, str(a, "model")) : undefined;
   if (login) extra.credentials = { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) };
   let folder: Awaited<ReturnType<typeof folderStart>> | undefined;
@@ -211,7 +232,7 @@ async function doctor(c: CloudContext, a: Json): Promise<Json> {
     admitted: null,
   };
   const fail = (code: string, error: string, exit: number) => ({ ...out, code, error, exit });
-  if (backendMissing(url)) return fail("backend.missing", "no Cloud v2 backend is named: set CMUX_CLOUD_V2_URL (or run from a dev build, which names its own)", EXIT.unavailable);
+  if (backendMissing(url)) return fail("backend.missing", "no Cloud v2 backend is configured for this build: sign in to cmux (a development or staging account names its own backend), or set CMUX_CLOUD_V2_URL to the backend's origin and, for a tagged dev build, CMUX_BUILD_SPACE=dev:<tag>", EXIT.unavailable);
   try {
     const r = await fetch(`${url}/v1/health`, { signal: AbortSignal.timeout(10_000) });
     out.reachable = r.ok;
@@ -249,6 +270,8 @@ async function doctor(c: CloudContext, a: Json): Promise<Json> {
       features: caps.features,
     };
     if (caps.plan.enforced) out.plan = caps.plan.planId ?? (caps.plan.cloud ? "cloud" : "no cloud machines");
+    // The plan's machine cap, where the backend says it: a start at the cap is refused (`cloud_machine_limit`).
+    Object.assign(out, machineRoom(caps.plan));
   } catch {
     // A backend without the route: the plan and admission lines below say what is known.
   }
@@ -377,6 +400,22 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     run: (c) => c.ops.machineList(),
   },
   {
+    tool: "cloud_prewarm",
+    cli: [["prewarm"]],
+    summary:
+      "Make a standby machine now, so the next start-chat of that size takes it and answers in seconds. Safe to repeat (it renews the standby, which the backend deletes after about ten minutes untaken). state: made, starting or ready; off when this backend makes none; refused with the plan's code.",
+    props: {
+      size: s("Machine size (default: the person's default size setting, else sm).", { enum: ["sm", "md", "lg", "xl", "2xl"] }),
+      agent: s("The agent the chat will run: claude, codex, ... (default: claude)."),
+    },
+    kind: "write",
+    run: async (c, a) => {
+      const size = (str(a, "size") ?? defaultMachineSize(c.env) ?? c.opts.size) as MachineSize;
+      const agent = str(a, "agent") ?? c.opts.agent;
+      return { ...(await new Prewarmer(c.client, c.log).warm({ size, agent }, true)), size, agent };
+    },
+  },
+  {
     tool: "cloud_machine_wake",
     cli: [["machines", "wake"], ["machines", "resume"], ["resume-machine"], ["wake-machine"]],
     summary: "Wake a paused machine.",
@@ -467,7 +506,15 @@ export function cloudContext(env: Env = process.env, o: { url?: string; team?: s
   if (!opts.token && !opts.tokenCommand) opts.tokenCommand = [cmuxCli(named), "--json", "auth", "token"];
   const auth = accountAuth(opts, opts.tokenCommand);
   const client = new CloudClient(opts);
-  return { ops: new Ops(client), client, opts, env: named, auth, log: o.log ?? (() => {}) };
+  const c: CloudContext = { ops: undefined as unknown as Ops, client, opts, env: named, auth, log: o.log ?? (() => {}) };
+  // A backend that lost a chat's model login (it restarted mid-turn) asks for it on the chat: a command waiting on
+  // that chat sends it again, and the agent's model call goes on.
+  c.ops = new Ops(client, {
+    onEvent: (threadId, e) => {
+      if (e.ev.t === "raw" && e.ev.kind === MODEL_LOGIN_EVENT) void putLogin(c, threadId);
+    },
+  });
+  return c;
 }
 
 // ---------- errors ----------

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
+import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
 import { setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
@@ -10,6 +11,7 @@ import { type GithubPicker, GithubLogin, githubPicker } from "./github.ts";
 import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
 import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
+import { PREWARM_ASK_WAIT_MS, Prewarmer, prewarmTarget } from "./prewarm.ts";
 import type { SessionRecord, SessionStore } from "./state.ts";
 
 // What a Cloud v2 chat does beyond its turns, and the one channel the composer page has to ask
@@ -30,6 +32,8 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 //                                                 store (`cloud.environment.*`); a start only names the picked one
 //   cloud_machine    <machine id>[:/folder on it]       a pick of the start: one of the person's machines
 //   cloud_machines   list | resume:<id> | pause:<id> | delete:<id>            the machine list and its menu
+//   cloud_prewarm    [<size>]:[<agent>]                 the person writes a Cloud draft: a standby machine for
+//                                                        its start, where the backend makes them (prewarm.ts)
 //
 // A move takes longer than a page waits for an option, so `cloud_move_from` and `cloud_move`
 // answer at once and the work goes on; every answer carries where things stand in
@@ -49,6 +53,7 @@ export const CLOUD = {
   catalog: "cloud_catalog",
   machine: "cloud_machine",
   machines: "cloud_machines",
+  prewarm: "cloud_prewarm",
 } as const;
 const IDS = new Set<string>(Object.values(CLOUD));
 
@@ -61,12 +66,16 @@ export type BridgeHost = {
   store: SessionStore;
   statePath: string;
   size: MachineSize;
+  /** The size a new chat gets when it picks none (the person's default size setting), where the host reads one. */
+  defaultSize?(): MachineSize;
   log(line: string): void;
   persist(s: ExtSession): void;
   /** Whether a turn runs in the chat. */
   busy(s: ExtSession): boolean;
   /** Make the chat show `thread`, and draw the thread's log after `from` as its history. */
   bind(s: ExtSession, thread: ThreadInfo, from: number): Promise<void>;
+  /** The person's model login for a chat (`key`: the chat whose connection is asked for), as a start sends it. */
+  login?(key: string, agent: AgentKind, model?: string): Promise<ModelCredentials | undefined>;
 };
 
 type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
@@ -83,6 +92,7 @@ export class Extras {
   /** The machine list of a `cloud_machines` ask or of a chat told it unasked, carried the same way. */
   private readonly lists = new Map<string, { at: number; list: MachineList }>();
   private readonly auto: AutoCloud;
+  private readonly prewarmer: Prewarmer;
   private readonly deps: MoveDeps;
   private local: LocalChats | null = null;
   private hosting: { stop(): void } | null = null;
@@ -96,6 +106,7 @@ export class Extras {
     const paths = movePaths(host.statePath);
     this.registry = new MoveRegistry(paths.registry);
     this.github = new GithubLogin(host.client, env, host.log);
+    this.prewarmer = new Prewarmer(host.client, host.log);
     this.local = local ?? null;
     const self = this;
     this.deps = {
@@ -107,6 +118,7 @@ export class Extras {
       hostId: hostIdOf(env),
       home: env.CMUX_CLOUD_V2_HARNESS_HOME || undefined,
       size: host.size,
+      ...(host.login ? { login: (key: string, agent: AgentKind, model?: string) => host.login!(key, agent, model) } : {}),
       log: host.log,
     };
     this.auto = new AutoCloud(this.deps, { lockPath: paths.lock, renewMs: Number(env.CMUX_CLOUD_V2_AUTO_RENEW_MS) || undefined });
@@ -146,6 +158,17 @@ export class Extras {
       case CLOUD.machines:
         this.lists.set(s.id, { at: Date.now(), list: await machinesAsk(this.host.client, value) });
         return;
+      case CLOUD.prewarm: {
+        // The person writes a Cloud draft: a standby for the start that follows. Said to nobody. Answered once the
+        // backend has the ask (or PREWARM_ASK_WAIT_MS passed): the page asks from a session of its own and ends it
+        // on the answer, which ends this process, and an ask still on its way then never arrived.
+        const target = prewarmTarget(value);
+        const warm = this.prewarmer.warm({ size: target.size ?? this.host.defaultSize?.() ?? this.host.size, agent: target.agent ?? (this.env.CMUX_CLOUD_V2_AGENT || "claude") });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([warm, new Promise<void>((done) => (timer = setTimeout(done, Number(this.env.CMUX_CLOUD_V2_PREWARM_ASK_WAIT_MS) || PREWARM_ASK_WAIT_MS)))]);
+        clearTimeout(timer);
+        return;
+      }
     }
     if (s.threadId) throw new Error("this pick is made before the chat starts");
     if (id === CLOUD.environment) s.start = { ...s.start, environmentId: value || undefined };

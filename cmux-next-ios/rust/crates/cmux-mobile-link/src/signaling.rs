@@ -237,6 +237,19 @@ pub enum SignalMessage {
     MailboxAck {
         results: Vec<MailboxResult>,
     },
+    /// Mac → backend: why this Mac is about to let go (PROTOCOL.md "Why a Mac is offline"):
+    /// one of [`OFFLINE_REASONS`].
+    #[serde(rename = "going_offline")]
+    GoingOffline {
+        reason: String,
+    },
+    /// Backend → Mac: the backend kept `reason` for this Mac (null: a word it does not know, so
+    /// nothing was kept). The answer to `going_offline`.
+    #[serde(rename = "offline_noted")]
+    OfflineNoted {
+        #[serde(default)]
+        reason: Option<String>,
+    },
     Error {
         code: String,
         #[serde(default)]
@@ -305,7 +318,28 @@ pub enum SignalingEvent {
         message: String,
         session_id: Option<String>,
     },
+    /// The backend's answer to [`SignalingClient::going_offline`]: `Some(reason)` kept, `None`
+    /// not (a word it does not know, or a Worker that predates the frame).
+    OfflineNoted(Option<String>),
     Disconnected(String),
+}
+
+/// Why a Mac lets go (PROTOCOL.md "Why a Mac is offline"): cmux quit, the Mac goes to sleep,
+/// iPhone connections turned off, the account signed out. The backend keeps only these.
+pub const OFFLINE_REASONS: [&str; 4] = ["quit", "sleep", "connections_off", "signed_out"];
+
+/// What became of a [`SignalingClient::going_offline`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OfflineNote {
+    /// The backend kept the reason: phones see it once this socket closes (at once for `sleep`).
+    Noted(String),
+    /// The backend answered but kept nothing: a word it does not know, or a Worker that predates
+    /// `going_offline` (it refused the frame type).
+    NotKept,
+    /// No answer within the wait.
+    TimedOut,
+    /// The socket was closed, or closed before an answer came.
+    Closed,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -345,9 +379,10 @@ pub const APP_PING: &str = "ping";
 pub const APP_PONG: &str = "pong";
 
 /// What one keepalive tick sends: the WebSocket ping (its pong proves the path) and the
-/// application ping (its time proves the device awake to the service).
-pub(crate) fn keepalive_signals() -> [Signal; 2] {
-    [Signal::Ping, Signal::Text(APP_PING.to_owned())]
+/// application ping (its time proves the device awake to the service). A `quiet` socket (its Mac
+/// said it is going to sleep) sends only the WebSocket ping: nothing it sends may say it is awake.
+pub(crate) fn keepalive_signals(quiet: bool) -> Vec<Signal> {
+    if quiet { vec![Signal::Ping] } else { vec![Signal::Ping, Signal::Text(APP_PING.to_owned())] }
 }
 
 /// The keepalive tick after `now` (a tick, or the socket's opening): one
@@ -392,6 +427,17 @@ struct Shared {
     link_stat_sent: Mutex<Option<std::time::Instant>>,
     /// An older Worker refused `link_stat`: none is sent on this socket again.
     link_stat_refused: std::sync::atomic::AtomicBool,
+    /// When this socket said `going_offline` ([`SignalingClient::going_offline`]): an older
+    /// Worker's session-less `bad_request "unknown frame type"` within
+    /// [`LINK_STAT_ANSWER_WITHIN`] of it is that frame's answer, never a dial's refusal.
+    going_offline_sent: Mutex<Option<std::time::Instant>>,
+    /// The Mac said it is going to sleep on this socket: its keepalives stop sending the
+    /// application ping ([`keepalive_signals`]), so the service never hears it awake again on
+    /// this half-open socket (a dark wake included); the wake opens a new one. Any other reason
+    /// keeps the ping: a quit that waits on the person must not look asleep meanwhile, and the
+    /// service hides a reason other than sleep while the socket is open. The WebSocket ping
+    /// still goes, so the socket itself stays checked.
+    quiet: std::sync::atomic::AtomicBool,
 }
 
 /// How long after a `link_stat` an older Worker's refusal of it is taken for its answer.
@@ -560,6 +606,8 @@ impl SignalingClient {
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
             link_stat_sent: Mutex::new(None),
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
+            going_offline_sent: Mutex::new(None),
+            quiet: std::sync::atomic::AtomicBool::new(false),
         });
         let pinger = Arc::clone(&out);
         tokio::spawn(async move { out.write_out(sink).await });
@@ -577,7 +625,8 @@ impl SignalingClient {
                             pinger.close();
                             break "signaling keepalive timed out".to_owned();
                         }
-                        for signal in keepalive_signals() {
+                        let quiet = shared.quiet.load(std::sync::atomic::Ordering::Relaxed);
+                        for signal in keepalive_signals(quiet) {
                             let is_app_ping = matches!(&signal, Signal::Text(text) if text == APP_PING);
                             let is_ping = signal == Signal::Ping;
                             if pinger.push_signal(signal).is_ok() {
@@ -771,9 +820,50 @@ impl SignalingClient {
         self.shared.out.push_signal(Signal::Text(text))
     }
 
+    /// Whether this socket's keepalives still send the application ping: false once the Mac said on
+    /// it that it is going to sleep (`going_offline`, [`keepalive_signals`]).
+    pub fn sends_app_ping(&self) -> bool {
+        !self.shared.quiet.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Whether this socket still sends `link_stat`: false once an older Worker refused one.
     pub fn sends_link_stats(&self) -> bool {
         !self.shared.link_stat_refused.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Say why this Mac is about to let go (`going_offline`, PROTOCOL.md "Why a Mac is offline")
+    /// and wait up to `wait` for the backend to keep it, so the caller lets go only once phones
+    /// can be told. After `sleep` this socket sends no application ping (`quiet`): the service
+    /// must not hear the Mac awake on it again. The socket stays open: a sleeping Mac's stays half
+    /// open, and the process that quits closes it as it exits.
+    pub async fn going_offline(&self, reason: &str, wait: std::time::Duration) -> OfflineNote {
+        if self.closed_reason().is_some() {
+            return OfflineNote::Closed;
+        }
+        let mut events = self.shared.events.subscribe();
+        if reason == "sleep" {
+            self.shared.quiet.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        *self.shared.going_offline_sent.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(std::time::Instant::now());
+        let text = serde_json::to_string(&SignalMessage::GoingOffline { reason: reason.to_owned() })
+            .expect("going_offline serializes");
+        if self.shared.out.push_signal(Signal::Text(text)).is_err() {
+            return OfflineNote::Closed;
+        }
+        let answer = async {
+            loop {
+                match events.recv().await {
+                    Ok(SignalingEvent::OfflineNoted(Some(kept))) => return OfflineNote::Noted(kept),
+                    Ok(SignalingEvent::OfflineNoted(None)) => return OfflineNote::NotKept,
+                    Ok(SignalingEvent::Disconnected(_)) | Err(broadcast::error::RecvError::Closed) => {
+                        return OfflineNote::Closed;
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                }
+            }
+        };
+        tokio::time::timeout(wait, answer).await.unwrap_or(OfflineNote::TimedOut)
     }
 
     /// Close the socket. Sessions see `Disconnected`.
@@ -845,8 +935,34 @@ impl Shared {
         }
     }
 
+    /// Whether `text` is an older Worker's refusal of the `going_offline` this socket just sent:
+    /// a session-less `bad_request "unknown frame type"` within [`LINK_STAT_ANSWER_WITHIN`] of
+    /// it. It answers the wait as "not kept" and never reaches a dial.
+    fn answers_going_offline(&self, text: &str) -> bool {
+        if !text.contains(UNKNOWN_FRAME_TYPE) {
+            return false;
+        }
+        let mut sent = self.going_offline_sent.lock().unwrap_or_else(PoisonError::into_inner);
+        if sent.is_none_or(|at| at.elapsed() >= LINK_STAT_ANSWER_WITHIN) {
+            return false;
+        }
+        match serde_json::from_str::<SignalMessage>(text) {
+            Ok(SignalMessage::Error { code, message, session_id: None })
+                if code == "bad_request" && message == UNKNOWN_FRAME_TYPE =>
+            {
+                // One refusal per word said: a later one is a stat's, or a dial's.
+                *sent = None;
+                drop(sent);
+                tracing::debug!("this Worker does not take going_offline");
+                let _ = self.events.send(SignalingEvent::OfflineNoted(None));
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn dispatch_text(&self, text: &str, incoming: &mpsc::UnboundedSender<IncomingSession>) {
-        if self.answers_link_stat(text) || self.answers_app_ping(text) {
+        if self.answers_going_offline(text) || self.answers_link_stat(text) || self.answers_app_ping(text) {
             return;
         }
         let message = match serde_json::from_str::<SignalMessage>(text) {
@@ -870,7 +986,11 @@ impl Shared {
                 let _ = self.mailbox.send(items.clone());
                 let _ = self.events.send(SignalingEvent::Mailbox(items));
             }
-            SignalMessage::MailboxAck { .. } => {}
+            SignalMessage::MailboxAck { .. } | SignalMessage::GoingOffline { .. } => {}
+            SignalMessage::OfflineNoted { reason } => {
+                *self.going_offline_sent.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                let _ = self.events.send(SignalingEvent::OfflineNoted(reason));
+            }
             SignalMessage::Signal(envelope) => {
                 let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(tx) = sessions.get(&envelope.session_id) {
@@ -905,7 +1025,7 @@ mod tests {
     #[test]
     fn a_keepalive_tick_sends_the_websocket_ping_and_the_application_ping() {
         use crate::send_queue::Signal;
-        assert_eq!(super::keepalive_signals(), [Signal::Ping, Signal::Text("ping".to_owned())]);
+        assert_eq!(super::keepalive_signals(false), [Signal::Ping, Signal::Text("ping".to_owned())]);
         // The service's answer is not a signaling message; the reader ignores it.
         assert!(serde_json::from_str::<super::SignalMessage>("pong").is_err());
     }
@@ -928,6 +1048,8 @@ mod tests {
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
             link_stat_sent: Mutex::new(None),
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
+            going_offline_sent: Mutex::new(None),
+            quiet: std::sync::atomic::AtomicBool::new(false),
         };
         (shared, rx)
     }
@@ -1070,6 +1192,46 @@ mod tests {
         assert!(matches!(old, SignalPayload::WgResp { version: 0, .. }));
         let text = serde_json::to_string(&old).unwrap();
         assert!(!text.contains("version") && !text.contains("relayed"), "{text}");
+    }
+
+    #[test]
+    fn a_quiet_socket_sends_no_application_ping() {
+        use crate::send_queue::Signal;
+        // A Mac that said it is going to sleep must not be heard awake again on that socket.
+        assert_eq!(super::keepalive_signals(true), [Signal::Ping]);
+    }
+
+    #[test]
+    fn going_offline_frames_match_the_contract() {
+        let said = SignalMessage::GoingOffline { reason: "sleep".into() };
+        assert_eq!(
+            serde_json::to_value(&said).unwrap(),
+            serde_json::json!({"type":"going_offline","reason":"sleep"})
+        );
+        let noted: SignalMessage =
+            serde_json::from_str(r#"{"type":"offline_noted","reason":"quit"}"#).unwrap();
+        assert_eq!(noted, SignalMessage::OfflineNoted { reason: Some("quit".into()) });
+        let unknown: SignalMessage =
+            serde_json::from_str(r#"{"type":"offline_noted","reason":null}"#).unwrap();
+        assert_eq!(unknown, SignalMessage::OfflineNoted { reason: None });
+        assert_eq!(super::OFFLINE_REASONS, ["quit", "sleep", "connections_off", "signed_out"]);
+    }
+
+    #[test]
+    fn the_answer_to_going_offline_reaches_its_wait_and_an_older_workers_refusal_fails_no_dial() {
+        let (shared, mut events) = shared_for_test();
+        let (incoming, _in_rx) = mpsc::unbounded_channel();
+        shared.dispatch_text(r#"{"type":"offline_noted","reason":"quit"}"#, &incoming);
+        assert!(matches!(events.try_recv(), Ok(SignalingEvent::OfflineNoted(Some(r))) if r == "quit"));
+        let refusal = r#"{"type":"error","code":"bad_request","message":"unknown frame type"}"#;
+        // Said just now: an older Worker's refusal is that word's answer, not a dial's error.
+        *shared.going_offline_sent.lock().unwrap() = Some(std::time::Instant::now());
+        shared.dispatch_text(refusal, &incoming);
+        assert!(matches!(events.try_recv(), Ok(SignalingEvent::OfflineNoted(None))));
+        assert!(events.try_recv().is_err());
+        // Only one refusal per word: the next is a real session-less error.
+        shared.dispatch_text(refusal, &incoming);
+        assert!(matches!(events.try_recv(), Ok(SignalingEvent::Error { session_id: None, .. })));
     }
 
     #[test]

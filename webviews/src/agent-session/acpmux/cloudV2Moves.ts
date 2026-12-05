@@ -28,6 +28,8 @@ export const CLOUD_V2_OPTION = {
   /// (cloudV2Machines.ts).
   machine: "cloud_machine",
   machines: "cloud_machines",
+  /// A standby machine for the draft being written (cloudV2Prewarm.ts): `<size>:<agent>`.
+  prewarm: "cloud_prewarm",
 } as const;
 
 const START_OPTIONS: readonly string[] = [
@@ -122,6 +124,8 @@ export type CloudV2MovePort = {
   on(): boolean;
   /// The chat on screen: its id, harness and folder.
   chat(): { sessionId?: string; harness?: string; cwd?: string };
+  /// Makes the moved chat's folder one this pane may name, before `open` (cloudV2MoveGrant).
+  grant?(folder: string): Promise<void>;
   /// Opens a chat on the `cloud-v2` harness in `folder` and shows it; its id once open.
   open(folder: string): Promise<string | undefined>;
   /// Sets an option of the chat on screen; the answer's `_meta["cmux.cloud"]`.
@@ -137,6 +141,19 @@ export type CloudV2MovePort = {
   /// Resolves after `ms`.
   wait(ms: number): Promise<void>;
 };
+
+/// A local chat's own folder need not be one this pane may name: a chat started elsewhere (the CLI's `--cwd`,
+/// another tab) runs in a folder nobody picked here, and the bridge chat's `session/new` there was refused
+/// (`transport.path_outside_roots`). Move to Cloud is the person's click on that chat, so its folder is asked of
+/// the host as a pick is (`workspace.useFolder`): the click makes it a folder of this pane. The move opens in the
+/// chat's folder whatever the host says; a folder it will not grant (the home folder, `/`) is refused at the
+/// open as before, with the host's reason.
+export async function cloudV2MoveGrant(
+  callNative: (action: string, payload?: Record<string, unknown>) => Promise<unknown>,
+  cwd: string,
+): Promise<void> {
+  await callNative("workspace.useFolder", { cwd }).catch(() => undefined);
+}
 
 /// How often a running move is asked about, and for how long.
 const POLL_MS = 500;
@@ -166,6 +183,7 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
     if (kind === "move" && !onBridge) {
       if (!chat.sessionId || !chat.cwd) return false;
       report({ state: "moving" });
+      await port.grant?.(chat.cwd);
       const opened = await port.open(chat.cwd);
       report(undefined);
       if (!opened) return true;
