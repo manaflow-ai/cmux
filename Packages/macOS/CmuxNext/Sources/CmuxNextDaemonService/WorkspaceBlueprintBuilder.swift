@@ -1,5 +1,4 @@
-import CmuxNextDaemon
-import CmuxNextDaemonService
+public import CmuxNextDaemon
 import Foundation
 
 /// Builds a `WorkspaceBlueprint` into a new workspace with daemon commands:
@@ -9,7 +8,7 @@ import Foundation
 /// terminal gets the workspace's placement environment. Runs off the main
 /// actor; one command at a time, since each needs the pane the previous one
 /// made, which it reads from `daemon`'s store (`DaemonService.shape(of:after:)`), never the whole tree.
-struct WorkspaceBlueprintBuilder: Sendable {
+public struct WorkspaceBlueprintBuilder: Sendable {
     let daemon: DaemonService
     let connection: DaemonConnection
     let key: WorkspaceKey
@@ -19,11 +18,15 @@ struct WorkspaceBlueprintBuilder: Sendable {
     let defaultEngine: BrowserEngine
     /// The environment a terminal with a replay file starts with, plus that
     /// file; its own `env` replaces the daemon's default one.
-    var replayEnvironment: [String: String] = [:]
+    public var replayEnvironment: [String: String] = [:]
+
+    public init(daemon: DaemonService, connection: DaemonConnection, key: WorkspaceKey, browsers: Bool, defaultEngine: BrowserEngine) {
+        (self.daemon, self.connection, self.key, self.browsers, self.defaultEngine) = (daemon, connection, key, browsers, defaultEngine)
+    }
 
     /// Fills workspace `key`, whose first pane holds one new terminal (in
     /// the first tab's directory), with `blueprint`.
-    func build(_ blueprint: WorkspaceBlueprint) async throws {
+    public func build(_ blueprint: WorkspaceBlueprint) async throws {
         guard let firstScreen = blueprint.screens.first else { return }
         guard let workspace = try await daemon.shape(of: key, after: connection),
               let firstPane = workspace.screens.first?.panes.first, let initial = firstPane.surfaces.first else { return }
@@ -89,11 +92,11 @@ struct WorkspaceBlueprintBuilder: Sendable {
     }
 
     /// `environment` with the replay file a new shell prints once.
-    static func replaying(_ file: String, in environment: [String: String]) -> [String: String] {
+    public static func replaying(_ file: String, in environment: [String: String]) -> [String: String] {
         environment.merging([Self.replayKey: file]) { _, file in file }
     }
 
-    static let replayKey = "CMUX_RESTORE_SCROLLBACK_FILE"
+    public static let replayKey = "CMUX_RESTORE_SCROLLBACK_FILE"
 
     private func pane(holding surface: SurfaceID) async throws -> PaneID {
         try await daemon.pane(holding: surface, in: key, after: connection)
