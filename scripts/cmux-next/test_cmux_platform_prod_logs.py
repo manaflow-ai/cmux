@@ -1574,7 +1574,7 @@ class CountTests(unittest.TestCase):
             self.assertNotIn(secret, text)
 
     def test_count_splits_carrier_and_reaper_deletes_by_owner_kind_with_no_ids(self):
-        # Leo, 2026-11-29: "damn we cant be having machines vanish esp from users..."; reapOne's machine.reaped and the
+        # Leo, 2026-11-29: "we cant be having machines vanish esp from users..."; reapOne's machine.reaped and the
         # carrier's delete lines carry owner_kind too (cmux-platform lane/reap-carrier-owner-kind).
         def line(msg, kind, machine, site=None):
             return event({"msg": msg, "team": TEAM, "machine": machine, "expiresAt": 1,

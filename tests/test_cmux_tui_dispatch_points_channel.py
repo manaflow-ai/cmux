@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A feat-cmux-next dispatch of cmux-tui-artifacts.yml moves the acpmux channel, as a push does.
 
-Leo, 2026-11-25: "accelerate the shit out of efficiency improvements dev builds etc. they cannot be slow. do not
+Leo, 2026-11-25: "really accelerate efficiency improvements dev builds etc. they cannot be slow. do not
 catch-22 yourselves." Pushes coalesce into one build an hour, so only a dispatch gets a merged acpmux fix to the
 Linux hosts sooner; point-feat-channel ran on pushes only. The point script (tests/test_cmux_tui_point_channel.py)
 records GITHUB_SHA, the run's own commit, moves only forward and only to a daemon-tested tree.

@@ -21,7 +21,7 @@ import {
   type GithubThreadStatus,
   parseRepoPath,
 } from "@cloud-ts/protocol/ext/github";
-import { GithubError, githubFeature, pkcs8FromPem } from "../server/control/src/features/github.ts";
+import { type GithubTokenSource, GithubError, githubFeature, pkcs8FromPem } from "../server/control/src/features/github.ts";
 import type { FeatureCtx, RouteHandler, RouteRequest } from "../server/control/src/features/types.ts";
 import { start } from "../server/control/src/main.ts";
 import { BunSql } from "../server/control/src/sql.ts";
@@ -29,10 +29,10 @@ import { BunSql } from "../server/control/src/sql.ts";
 
 // ---------- the feature alone, on an in-memory database ----------
 
-function harness(env: Record<string, string | undefined> = ENV) {
+function harness(env: Record<string, string | undefined> = ENV, tokenSource?: GithubTokenSource) {
   let nowMs = Date.parse("2026-12-01T00:00:00Z");
   const gh = fakeGithub(() => nowMs);
-  const feature = githubFeature({ fetch: gh.fetch, now: () => nowMs });
+  const feature = githubFeature({ fetch: gh.fetch, now: () => nowMs, tokenSource });
   const threads = new Map<string, ThreadInfo>();
   const machines = new Map<string, MachineInfo>();
   const sent: { machineId: string; m: ToMachine }[] = [];
@@ -45,6 +45,8 @@ function harness(env: Record<string, string | undefined> = ENV) {
       getMachine: (id: string) => machines.get(id),
     },
     sendToMachine: (machineId: string, m: ToMachine) => (sent.push({ machineId, m }), true),
+    routeTag: () => "",
+    waitUntil: () => {},
   } as unknown as FeatureCtx;
   void feature.init!(ctx);
   const routes = feature.routes!(ctx);
@@ -98,6 +100,28 @@ describe("github feature", () => {
     const c = await h.call<{ url: string; state: string }>("POST /v1/github/connect");
     expect(c.status).toBe(200); // the fake checked the signature, issuer and lifetime on GET /app
     expect(c.body.url).toBe(`${WEB}/apps/cmux-cloud-test/installations/new?state=${c.body.state}`);
+  });
+
+  test("a host's token source serves every token, with no App of this control plane", async () => {
+    const asked: unknown[] = [];
+    let answer: Awaited<ReturnType<GithubTokenSource>> = { token: "ghs_host", expiresAt: Date.parse("2026-12-01T01:00:00Z") };
+    const h = harness({}, async (ask) => (asked.push(ask), answer));
+    const s = await h.call<GithubStatus>("GET /v1/github/status");
+    expect(s.body).toMatchObject({ configured: true, connected: true });
+    h.thread("th1", { repo: { owner: "acme", name: "app" } });
+    // A machine's ask names the machine, so the host mints for that machine's owner.
+    const c = await h.feature.credentialFor({ teamId: "t1", repo: "acme/app", sessionId: "s_th1", machineId: "m1" });
+    expect(c).toMatchObject({ token: "ghs_host", source: "app", repo: "acme/app" });
+    expect(asked).toEqual([{ teamId: "t1", repo: "acme/app", sessionId: "s_th1", machineId: "m1" }]);
+    // Kept until shortly before it ends, then asked again.
+    await h.feature.credentialFor({ teamId: "t1", repo: "acme/app", machineId: "m1" });
+    expect(asked).toHaveLength(1);
+    h.advance(56 * 60_000);
+    await h.feature.credentialFor({ teamId: "t1", repo: "acme/app", machineId: "m1" });
+    expect(asked).toHaveLength(2);
+    // A miss keeps the host's code and words.
+    answer = { code: "not_connected", message: "connect GitHub in cmux" };
+    await expect(h.feature.credentialFor({ teamId: "t1", repo: "acme/other", machineId: "m1" })).rejects.toMatchObject({ code: "not_connected", message: "connect GitHub in cmux" });
   });
 
   test("without App credentials it says so and mints nothing", async () => {

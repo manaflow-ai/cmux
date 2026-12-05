@@ -1,5 +1,6 @@
 import type { Ext } from "@cloud-ts/protocol";
 import type {
+  FolderArrived,
   FolderManifest,
   FolderProjection,
   FolderPutRequest,
@@ -64,6 +65,8 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
   const early = new Map<string, Set<LiveClient>>();
   const waiting = new Map<string, Waiting>();
   const fetchMs = o.fetchMs ?? PROJECTION_FETCH_MS;
+  /** Said in the chat's events once the folder is on the machine: a client reads how it came (`cloud status`, `start-chat --wait`). */
+  const arrived = (threadId: string, how: FolderArrived) => ctx.control.append(threadId, { t: "raw", kind: FOLDER_NS, data: how });
   const errno = (code: ProjectionErrorCode, status: number, message: string) => json({ error: message, code }, status);
   const okPath = (p: unknown): p is string => typeof p === "string" && p.length <= 16_384 && (p === "" || p.split("/").every((x) => x && x !== "." && x !== ".." && !x.includes("\0")));
 
@@ -100,11 +103,29 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
     return given === machineId && !!tok && tok === rc.url.searchParams.get("token");
   }
 
+  /**
+   * A folder that came before its start is also written down: the upload and the start are two requests,
+   * and a runtime that drops memory in between (edge) must still find what came.
+   */
+  const stored = (id: string): Pending | undefined => {
+    const p = pending.get(id);
+    if (p) return p;
+    const row = ctx.sql.get<{ owner: string | null; at: number; arrival: string }>("SELECT owner, at, arrival FROM folder_arrivals WHERE id = ?", id);
+    if (!row) return undefined;
+    const back: Pending = { owner: row.owner, at: row.at, arrived: JSON.parse(row.arrival) as Arrival };
+    pending.set(id, back);
+    return back;
+  };
+  const forget = (id: string) => {
+    pending.delete(id);
+    ctx.sql.run("DELETE FROM folder_arrivals WHERE id = ?", id);
+  };
   const entry = (id: string, owner: string | null): Pending => {
-    let p = pending.get(id);
+    let p = stored(id);
     if (!p) {
       // Folders whose start never came (or never finished) are forgotten after the wait.
       for (const [k, x] of pending) if (!x.wait && Date.now() - x.at > waitMs) pending.delete(k);
+      ctx.sql.run("DELETE FROM folder_arrivals WHERE at < ?", Date.now() - waitMs);
       pending.set(id, (p = { owner, at: Date.now() }));
     }
     return p;
@@ -125,6 +146,7 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
   /** Drop a folder's chunks, unless a move's stored copy or another folder still waiting holds them. */
   function release(m: FolderManifest) {
     const held = new Set<string>();
+    for (const r of ctx.sql.all<{ id: string }>("SELECT id FROM folder_arrivals")) stored(r.id);
     for (const p of pending.values()) if (p.arrived && "manifest" in p.arrived) for (const s of shas(p.arrived.manifest)) held.add(s);
     for (const sha of new Set(shas(m))) {
       if (held.has(sha)) continue;
@@ -135,16 +157,19 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
   function arrive(id: string, a: Arrival) {
     const p = pending.get(id)!;
     p.arrived = a;
-    p.wait?.(a);
+    // A start that is already waiting takes it from memory; one that has not come yet reads it back.
+    if (p.wait) p.wait(a);
+    else ctx.sql.run("INSERT OR REPLACE INTO folder_arrivals (id, owner, at, arrival) VALUES (?, ?, ?, ?)", id, p.owner, p.at, JSON.stringify(a));
   }
 
   return {
     name: "folders",
-    // Bun only, as the move feature whose chunk store it uses.
-    runtimes: ["bun"],
+    // Which folders a socket serves is its standing state: kept with the socket where memory is dropped.
+    stickyExt: { ns: FOLDER_NS, keep: ["serve"] },
     init(c) {
       ctx = c;
       c.sql.exec("CREATE TABLE IF NOT EXISTS folder_projections (id TEXT PRIMARY KEY, owner TEXT, machine_id TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL)");
+      c.sql.exec("CREATE TABLE IF NOT EXISTS folder_arrivals (id TEXT PRIMARY KEY, owner TEXT, at INTEGER NOT NULL, arrival TEXT NOT NULL)");
     },
     onClientExt(client, msg: Ext) {
       if (msg.ns !== FOLDER_NS || msg.type !== "serve") return;
@@ -162,7 +187,7 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
           continue;
         }
         // Not started yet: only the socket of whoever asked for the folder's start may wait for it.
-        const w = pending.get(id);
+        const w = stored(id);
         if (!w || w.owner !== owner) continue;
         let set = early.get(id);
         if (!set) early.set(id, (set = new Set()));
@@ -237,7 +262,10 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
         else {
           // `enc=gzip`: the body is packed (a listing); it is passed on as it came, and the machine's fetch unpacks it.
           const packed = rc.url.searchParams.get("enc") === "gzip";
-          w.done(new Response(await req.arrayBuffer(), { headers: { "content-type": packed ? "application/json" : "application/octet-stream", ...(packed ? { "content-encoding": "gzip" } : {}) } }));
+          // `encodeBody: "manual"`: on the edge (a Worker) a body that says it is gzip is packed again unless told it
+          // already is, and the machine then read gzip where it expected a listing. Elsewhere the field means nothing.
+          const init = { headers: { "content-type": packed ? "application/json" : "application/octet-stream", ...(packed ? { "content-encoding": "gzip" } : {}) }, ...(packed ? { encodeBody: "manual" } : {}) };
+          w.done(new Response(await req.arrayBuffer(), init as ResponseInit));
         }
         return json({ ok: true });
       },
@@ -266,15 +294,17 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
           ctx.sql.run("INSERT OR REPLACE INTO folder_projections (id, owner, machine_id, name, created_at) VALUES (?, ?, ?, ?, ?)", f.id, owner, machine.id, a.projection.name, Date.now());
           const ask: MachineFolderProjectRequest = { sessionId: thread.sessionId, id: f.id, projection: a.projection };
           const r = await ctx.requestMachine<MachineFolderRestoreResponse>(machine.id, FOLDER_NS, "project", ask, restoreMs);
+          arrived(thread.id, { mode: "projected", transport: r.transport === "9p" || r.transport === "nfs4" ? r.transport : null });
           return { cwd: r.cwd };
         }
         const body: MachineFolderRestoreRequest = { sessionId: thread.sessionId, manifest: a.manifest };
         const r = await ctx.requestMachine<MachineFolderRestoreResponse>(machine.id, FOLDER_NS, "restore", body, restoreMs);
-        pending.delete(f.id);
+        forget(f.id);
         release(a.manifest);
+        arrived(thread.id, { mode: "copied" });
         return { cwd: r.cwd };
       } finally {
-        pending.delete(f.id);
+        forget(f.id);
       }
     },
   };
