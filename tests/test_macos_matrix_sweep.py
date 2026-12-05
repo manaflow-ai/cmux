@@ -152,5 +152,34 @@ take_vm_slot; touch "$TMPD/second"; while [ ! -e "$TMPD/done" ]; do python3 -c '
         self.assertIn("alone=yes", out)
         self.assertIn("with_other=yes", out)
 
+class VncUrl(unittest.TestCase):
+    """15.0, 2026-12-04: vm.sh read tart-run.log before Tart printed its VNC line, so fuzz.py got the port
+    "None" and the run ended with no verdict. vnc_arg answers only for a whole URL; vm.sh waits for it."""
+
+    def vnc_arg(self, log_text: str | None) -> subprocess.CompletedProcess:
+        text = VM.read_text()
+        start = text.index("vnc_arg() {")
+        func = text[start:text.index("\n}\n", start) + 2]
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        log = tmp / "tart-run.log"
+        if log_text is not None:
+            log.write_text(log_text)
+        return subprocess.run(["bash", "-c", f'{func}\nvnc_arg "$1"', "x", str(log)], capture_output=True, text=True)
+
+    def test_a_whole_url_gives_host_port_and_password(self) -> None:
+        r = self.vnc_arg("VNC server is running at vnc://:large-shy-elephant-mystery@127.0.0.1:49607\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "127.0.0.1:49607:large-shy-elephant-mystery")
+
+    def test_no_url_yet_is_not_an_answer(self) -> None:
+        for text in (None, "", "Starting VM...\n", "VNC server is running at vnc://:pw@127.0.0.1\n"):
+            self.assertNotEqual(self.vnc_arg(text).returncode, 0, text)
+
+    def test_vm_sh_waits_for_the_url(self) -> None:
+        text = VM.read_text()
+        self.assertIn('until vncarg=$(vnc_arg "$out/tart-run.log"); do', text)
+
+
 if __name__ == "__main__":
     unittest.main()

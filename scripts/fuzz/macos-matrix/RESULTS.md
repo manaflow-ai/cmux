@@ -14,7 +14,7 @@ digest in images.json. A tag that boots a later point release is listed as "tag 
 | 14.2 | - | - | - | - | no public image |
 | 14.3 tag | 14.4 (23E214) | PASS | PASS | PASS | |
 | 14.4.1 tag | 14.5 (23F79) | PASS (rerun) | PASS | PASS | |
-| 14.5 | 14.5 (23F79) | PASS | FAIL new_launch | PASS | Upgrade: open |
+| 14.5 | 14.5 (23F79) | PASS | PASS (updater off); first: FAIL new_launch | PASS | updater swapped the build (fixed at cause) |
 | 14.6 tag | 14.7.4 (23H420) | PASS | PASS | PASS | |
 | 14.6.1 | 14.6.1 (23G93) | PASS | PASS | PASS | |
 | 14.7.6 | 14.7.6 (23H626) | PASS | PASS | FAIL canary end | ranker pick bug (fixed at cause) |
@@ -22,15 +22,15 @@ digest in images.json. A tag that boots a later point release is listed as "tag 
 | 14.8 | 14.8 (23J21) | PASS | PASS | PASS | |
 | 14.8.3 | 14.8.3 (23J220) | PASS | PASS | PASS | |
 | 14.8.7 | 14.8.7 (23J520) | PASS | PASS | PASS | |
-| 15.0 tag | 15.0.1 | PASS | FAIL new_launch (aws-m4pro-5) | FAIL canary end | palette did not open: title typed into the composer (open) |
+| 15.0 tag | 15.0.1 (24A348) | PASS | PASS (updater off); first: FAIL new_launch | FAIL canary end (first run) | first run's shot: "Update Ready, nightly 4733687" card, title typed into the composer; rerun below |
 | 15.1 tag | 15.1.1 | PASS | FAIL (aws-m4pro-5); PASS (ultra2) | PASS | |
 | 15.1.1 | 15.1.1 (24B91) | PASS | PASS | PASS | |
-| 15.2 tag | 15.3.1 (24D70) | PASS | FAIL new_launch | PASS | Upgrade: open |
-| 15.3.2 | 15.3.2 (24D81) | PASS | FAIL new_launch | PASS | Upgrade: open |
+| 15.2 tag | 15.3.1 (24D70) | PASS | PASS (updater off); first: FAIL new_launch | PASS | updater swapped the build (fixed at cause) |
+| 15.3.2 | 15.3.2 (24D81) | PASS | PASS (updater off); first: FAIL new_launch | PASS | updater swapped the build (fixed at cause) |
 | 15.4 | 15.4 (24E248) | PASS | PASS | PASS | |
 | 15.4.1 | 15.4.1 | PASS | PASS | PASS | |
 | 15.5 | 15.5 | PASS | PASS | PASS | |
-| 15.6 | 15.6 | PASS | FAIL new_launch: SIGKILL Code Signature Invalid | PASS | Upgrade: open |
+| 15.6 | 15.6 (24G84) | PASS | PASS (updater off); first: FAIL new_launch, SIGKILL Code Signature Invalid | PASS | updater swapped the build (fixed at cause) |
 | 15.6.1 | 15.6.1 | PASS | PASS | PASS | |
 | 15.7 | 15.7 | PASS | PASS | PASS | |
 | 15.7.3 | 15.7.3 | PASS (upgrade run; basics boot lost to a third VM, fixed) | PASS | PASS | |
@@ -40,7 +40,7 @@ digest in images.json. A tag that boots a later point release is listed as "tag 
 | 26.2 | 26.2 | PASS (rerun) | PASS | PASS | |
 | 26.3 | 26.3 | PASS (rerun) | PASS | PASS (v3; first: input check, late Cmd+N, harness fixed) | |
 | 26.4 | 26.4 | PASS (rerun) | PASS | PASS (v3); FAIL canary end (tour) | ranker pick bug (fixed at cause; shot checked) |
-| 26.5 | 26.5 | PASS (rerun) | PASS (rerun; first: quit hang, exit 137) | FAIL canary end, hangs=1 (v3) | hang flag: the sample shows an idle main thread (open); quit hang: open |
+| 26.5 | 26.5 (25F71) | PASS (rerun) | PASS (updater off); first: quit hang, exit 137 | FAIL canary end (ranker pick bug, shot checked), hangs=0, 383 steps (updater off); v3: hangs=1 | hang flag not reproduced (see below) |
 | 26.6.1 | 26.6.1 | PASS | PASS | PASS (v3); FAIL canary end (tour) | ranker pick bug (fixed at cause) |
 | 26.6.2 | 26.6.2 | PASS (rerun) | PASS | PASS | |
 | 27.0 | 27.0 (26A428) | PASS on rerun | PASS on rerun (first: quit, exit 137) | FAIL canary end | ranker pick bug (fixed at cause) |
@@ -77,12 +77,28 @@ same amount (wallpaper, Dock, and the tour's own state); no surface is blank on 
 - vm.sh host-wide VM slots (79c0d66d99cd) and last-VM-out keychain relock (9387f59b604c): a third VM failed
   ("The number of VMs exceeds the system limit"), and a relock during another VM's boot could fail it.
 
-### Open: upgrade new_launch on 14.5, 15.2, 15.3.2, 15.6 (not fixed)
+### Harness bug: the build under test updated itself (fixed at cause)
 
-- The harness swaps the bundle with `rm -rf` and `ditto` at the same path, then launches. On 15.6 the new build
-  was killed at `_dyld_start` with "SIGKILL (Code Signature Invalid)" (Taskgated Invalid Signature); on the others
-  it exited with no report. The same releases pass on other runs (15.1 passes on ultra2). Not yet classified as a
-  cmux bug or a harness artifact of the in-place swap; the updater replaces the bundle differently.
+- The harness launched cmux with only `CMUX_NEXT_SOCKET_MODE=automation`, so the NIGHTLY's updater ran. The first
+  15.0 fuzz run's canary shot shows an "Update Ready, nightly 4733687" card: the updater had fetched a newer
+  nightly mid-run. In the upgrade suite the older nightly could install it and relaunch without the automation
+  socket: new_launch then "exited 0" (14.5, 15.0, 15.2, 15.3.2) or met a half-replaced bundle (15.6: SIGKILL
+  "Code Signature Invalid" at `_dyld_start`). The 26.5 and 27.0 first-run quit hangs (exit 137) fit the same cause
+  (an install on quit); not proved.
+- Fix (13780ea056da): `fuzz.Guest` launches with `CMUX_DISABLE_AUTO_UPDATE=1` (the older nightly 4648621833801
+  reads it too: the string is in its CmuxNextApp). basics and upgrade now end with a `same_build` step: the
+  bundle's CFBundleVersion must still be the build under test (upgrade checks it only after its swap).
+- Proof on aws-m4pro-6, 2026-12-05: upgrade and basics PASS on 14.5, 15.0, 15.2, 15.3.2 and 15.6, and upgrade PASS
+  on 26.5, every one with `same_build` PASS. Before the fix, each of the first five failed new_launch.
+- Not a cmux bug: a person's cmux updates as designed. The harness must pin the build it judges.
+
+### 26.5 hang flag (v3 fuzz): one slow ping, not reproduced
+
+- Step 11 ("New Agent Chat to the Right", seed 1) answered its ping in 2075 ms, 75 ms over the 2 s limit. The same
+  step answered in 8 to 90 ms on 14.0, 14.1, 14.3, 26.0 to 26.4, 26.6.1 and 26.6.2. The sample, taken after the
+  ping returned, shows an idle main thread (`nextEventMatchingMask`), so it holds no stack of the stall. The host ran
+  two VMs and the run made only 93 steps in 10 min (other runs: 250 to 450). The shot at the flag shows the agent
+  chat open and normal.
 
 ### Harness bug: named keys typed their letters (fixed at cause)
 

@@ -147,6 +147,17 @@ for i in json.load(open(sys.argv[1]))["images"]:
     if i["major"] == sys.argv[2]: print(i["ref"] + "@" + i["digest"]); break
 else: sys.exit("major %s is not in images.json" % sys.argv[2])' "$IMAGES" "$1"; }
 
+# host:port:password of the first whole vnc:// URL in a Tart run log; nonzero while there is none.
+vnc_arg() {
+  local vnc; vnc=$(grep -Eo 'vnc://[^ ]+' "$1" 2>/dev/null | head -1)
+  python3 -I -c 'import sys,urllib.parse as u
+p=u.urlparse(sys.argv[1])
+try: port=p.port
+except ValueError: port=None
+if not (p.scheme=="vnc" and p.hostname and port): sys.exit(1)
+print("%s:%s:%s"%(p.hostname,port,u.unquote(p.password or "")))' "$vnc"
+}
+
 cycle() {  # cycle MAJOR OUT
   local major=$1 out=$2 vm="fuzz-$1-$$" tart_pid="" ip=""
   local ref; ref=$(image_ref "$major")
@@ -183,8 +194,14 @@ print(next((i.get("host_os_min", "") for i in json.load(open(sys.argv[1]))["imag
     (( $(date +%s) < deadline )) || { echo "no guest SSH" >"$out/failure"; return 1; }
     sleep 2
   done
-  local vnc; vnc=$(grep -Eo 'vnc://[^ ]+' "$out/tart-run.log" | head -1)
-  local vncarg; vncarg=$(python3 -I -c 'import sys,urllib.parse as u;p=u.urlparse(sys.argv[1]);print("%s:%s:%s"%(p.hostname,p.port,u.unquote(p.password or "")))' "$vnc")
+  # Tart can print its VNC line after the guest's SSH answers (15.0 on 2026-12-04: fuzz.py got "None" for the
+  # port). Wait, within the boot deadline, for a whole URL with a host and a port.
+  local vncarg
+  until vncarg=$(vnc_arg "$out/tart-run.log"); do
+    kill -0 "$tart_pid" 2>/dev/null || { echo "tart exited before its VNC server" >"$out/failure"; return 1; }
+    (( $(date +%s) < deadline )) || { echo "no VNC URL in tart-run.log" >"$out/failure"; return 1; }
+    sleep 1
+  done
   if [[ "$SUITE" == exports ]]; then
     # dyld_info reads the shared cache; the guest has perl, not python3 (vanilla images have no CLT). From macOS 15
     # on, the guest's /usr/bin/dyld_info is only the Command Line Tools shim (it runs nothing without them), so the
