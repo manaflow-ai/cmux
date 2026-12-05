@@ -26,7 +26,8 @@ A run is cancelled only when every rule holds (verdict()):
   - main or feat-cmux-next, event push only, not a workflow that publishes per commit (BASE_KEEP_PATHS) or
     answers every push since its last success (BASE_RANGE_PATHS):
       superseded-base: a newer push run of the same workflow (path) on the same branch is listed (queued or in
-      progress). The branch tip alone is not enough: a path-filtered workflow (cmux-mobile-ffi.yml) rarely has a
+      progress), and no job of the run has finished or been claimed (base_started(): a started base run always
+      finishes, or a workflow slower than the push rate never gets a verdict). The branch tip alone is not enough: a path-filtered workflow (cmux-mobile-ffi.yml) rarely has a
       run at the tip, so an unrelated merge shed its queued run before it took its concurrency slot, every time
       (runs 46232701513, 46233535519, 46234469660 on 2026-11-29: the FFI release never ran). The newest run of each
       workflow is never touched, so the newest head that workflow was asked about is always tested. What a skipped commit loses: its own run of that workflow. Workflows that diff a push against
@@ -116,6 +117,18 @@ def unstarted(jobs: list[dict[str, Any]]) -> bool:
     return waiting > 0
 
 
+def base_started(jobs: list[dict[str, Any]] | None) -> bool:
+    """True when a job of the run finished or was claimed: a base push run that got this far is never shed.
+
+    Shedding such a run starves its workflow whenever pushes land faster than one run takes: each run gets
+    partway, a newer push arrives, and the sweep cancels it while its next jobs wait for a runner. backend.yml's
+    feat-cmux-next push runs were all cancelled from 06:28Z to 12:34Z on 2026-12-05 (run 47512106971 shed
+    as superseded-base by sweep 47513346798 after its development deploy had finished), so base had no backend
+    verdict for 13 hours. A started run finishes; the newest push still waits only for it."""
+    return any(job.get("status") != "queued" or job.get("runner_id") or job.get("runner_name") or job.get("steps")
+               for job in jobs or [])
+
+
 def run_order(run: dict[str, Any]) -> tuple[str, int]:
     return (run.get("created_at") or "", int(run.get("id") or 0))
 
@@ -173,6 +186,8 @@ def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
     if tip != run.get("head_sha"):
         if not base:
             return "superseded"
+        if base_started((jobs or {}).get(run.get("id"))):
+            return "keep:base-started"
         if (newest or {}).get((branch, run.get("path") or ""), ("", 0)) > run_order(run):
             return "superseded-base"
         return "keep:newest-of-workflow"
@@ -406,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
             # drills ran mid-move on runners, and this sweep cancelled it as superseded (as hq stale-runs did run
             # 45896711769 at 22:28Z): the drills uploaded nothing.
             fresh = gh.run_jobs(run["id"])
-            if fresh is None or not unstarted(fresh):
+            if fresh is None or not unstarted(fresh) or (why == "superseded-base" and base_started(fresh)):
                 summary_line(f"| {run['id']} | | | | | | {why} | kept: a job started since the first read |")
                 continue
         if not args.dry_run:

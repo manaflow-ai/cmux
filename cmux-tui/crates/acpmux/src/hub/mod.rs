@@ -1257,11 +1257,8 @@ pub struct Hub {
     pub(crate) hub_health: Arc<StdMutex<hub_health::HubHealth>>,
     /// Read answers larger than one hub message, held for their asker (`mesh_read_parts.rs`).
     pub(crate) mesh_read_parts: crate::server::mesh_relay::read::parts::ReadParts,
-    /// Hub-routed session reads shared by callers while the same network read is in flight.
-    pub(crate) mesh_read_flights: crate::single_flight::SingleFlight<
-        crate::server::mesh_relay::read::ReadKey,
-        Result<Value, crate::rpc::RpcError>,
-    >,
+    /// Hub-routed reads: shared while in flight, older pages kept once read (`mesh_read.rs`).
+    pub(crate) mesh_read_flights: crate::server::mesh_relay::read::Reads,
     /// Each parent's children by tag, for an approval card's label (`permissions/display.rs`).
     pub(super) child_tags: permissions::ChildTags,
     /// Leased peers by name, with the generation of the peer each lease

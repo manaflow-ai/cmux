@@ -473,8 +473,19 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // stays mounted through the zoom and on the grid, so a keyboard its own view holds (a
             // streamed browser, a web page's field) stayed up over the grid until this (Aziz,
             // 2026-12-04). Only once the zoom heads to the grid (Tabs, a pinch or bar drag let go
-            // toward it): a pinch let go short of it leaves the keyboard where it was.
-            if heading, keyboard > 0 { endPageEditing() }
+            // toward it): a pinch let go short of it leaves the keyboard where it was. Whatever the
+            // keyboard's height: a terminal's composer, resigned by UIKit as the pinch started and
+            // given the keyboard back 70 ms later (`PageKeyboard`), had its keyboard queued behind
+            // the hide, so the height read 0 when the pinch was let go and the keyboard rose over
+            // the grid.
+            if heading { PageKeyboard.end() }
+        }
+        // A keyboard a page takes back while the zoom heads to the grid or rests on it goes again:
+        // UIKit hands a page's field the keyboard back whenever SwiftUI moves the page's view
+        // (`PageKeyboard`), and that can come after the zoom turned toward the grid. Not while a
+        // tab is being made from the grid: the new page puts its keyboard up as it opens.
+        .onChange(of: keyboard) { _, height in
+            if height > 0, zoomState.headingToOverview, pendingNewTab == nil { PageKeyboard.end() }
         }
         .onChange(of: tabs.isEmpty, initial: true) { _, empty in
             // Closing the last tab opens a fresh one, as Safari does.
@@ -1131,22 +1142,17 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     private func syncQuickPreviews(_ plan: QuickPreviewPlan) {
-        let page = plan.layout.page, card = plan.layout.card
+        let page = plan.layout.page
         let scheme = colorScheme, typeSize = dynamicTypeSize, theme = theme
         let source = source
         quickSlide.previews = quickPreviews
         quickPreviews.sync(plan.tabs, active: plan.active, layout: plan.layout) { tab in
-            // The page at its full size scaled into the card, as the swipe's neighbours draw it. The
-            // scale is fixed here, not read from a `GeometryReader` (`ScaledContent`): drawn off
-            // screen that way, agent and terminal stills came out one flat colour (fleet run
-            // dc5753fe, 2026-12-03).
-            let scale = page.width > 0 ? card.width / page.width : 1
-            return AnyView(source.card(for: tab)
+            // The page at its full size, as the swipe's neighbours draw it; the still scales it into
+            // the card (`TabsKitStill`), so nothing in it is laid out at the card's size.
+            AnyView(source.card(for: tab)
                 .environment(\.tabsKitCardPageSize, page)
                 .environment(\.tabsKitFrozenPreview, true)
                 .frame(width: page.width, height: page.height, alignment: .top)
-                .scaleEffect(scale, anchor: .topLeading)
-                .frame(width: card.width, height: card.height, alignment: .topLeading)
                 .clipped()
             .background(Color(uiColor: .systemBackground))
             .environment(\.colorScheme, scheme)
