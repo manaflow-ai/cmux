@@ -229,7 +229,10 @@ pub(crate) fn start_in_login_session(
             .map(|(k, v)| (k.to_owned(), v.to_string_lossy().into_owned()))
             .collect();
     let log = &if log.is_relative() { cwd.join(log) } else { log.to_path_buf() };
-    for key in ["PATH", "LANG", "SHELL", super::exe_path::ALLOW_ENV] {
+    // VERIFICATION ONLY (#74771 proof, never merged): the job keeps the starter's HOME, as a daemon
+    // started in place does. The rig's Mac app and daemon run with their own HOME over ssh, and launchd
+    // gave this job the account's, so acpmux looked for agent-home under another HOME than the daemon.
+    for key in ["HOME", "PATH", "LANG", "SHELL", super::exe_path::ALLOW_ENV] {
         if let Ok(v) = std::env::var(key) {
             env.push((key.to_owned(), v));
         }
