@@ -38,7 +38,7 @@ def job(job_id, conclusion):
 
 def started(job_id, conclusion):
     """A job a runner took: it has a runner name and steps."""
-    return {**job(job_id, conclusion), "runner_name": "cmux-gcp-lane-build-x64-3", "runner_id": 41,
+    return {**job(job_id, conclusion), "runner_name": "cmux-owned-build-x64-3", "runner_id": 41,
             "steps": [{"name": "Set up job", "conclusion": "success"}]}
 
 

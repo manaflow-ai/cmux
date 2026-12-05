@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-LABEL = re.compile(r"cmux-gcp-nightly-(jit-)?x64|glaeda-")
+LABEL = re.compile(r"cmux-(gcp-nightly-(jit-)?|owned-(nightly-jit-|build-))x64|glaeda-")
 # Not converted yet: name each with its reason. An entry here is a known github.com fetch on an owned label.
 PENDING = {
     "cmux-next-ios-kit.yml": "iOS workflow, held by the iOS merge pause",
