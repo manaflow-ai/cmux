@@ -45,8 +45,7 @@ public final class TabStripView: NSView {
         get { newTabButton.themedToolTip }
         set { newTabButton.themedToolTip = newValue }
     }
-    /// The action the + runs (the App's `newTab.default`): its tooltip ends in that action's key as bound now, a rebind
-    /// or a cleared key included (`themedToolTipAction`). Nil: no key.
+    /// The action the + runs (`newTab.default`): its tooltip ends in its key as bound now (`themedToolTipAction`).
     public var newTabAction: String? {
         get { newTabButton.themedToolTipAction }
         set { newTabButton.themedToolTipAction = newValue }

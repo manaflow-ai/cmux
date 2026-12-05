@@ -106,7 +106,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         init(services: AppServices) {
             view = PaneContentView(stripModel: stripModel)
             (view.stripView.previewProvider, view.stripView.resourceSource, view.wallpaperBadge) = (services.previews, services.resources, services.wallpaperBadge)
-            (view.stripView.opensNewTabMenuOnPress, view.stripView.showsNewTabMenuButton) = (false, true) // the + stays a plain default-tab action (hold/right-click: the type menu); its chevron opens that menu
+            (view.stripView.opensNewTabMenuOnPress, view.stripView.showsNewTabMenuButton, view.stripView.newTabAction) = (false, true, StripNewTab.action.rawValue) // the + stays a plain default-tab action (hold/right-click: the type menu); its chevron opens that menu; its tooltip ends in New Tab's key
         }
     }
 

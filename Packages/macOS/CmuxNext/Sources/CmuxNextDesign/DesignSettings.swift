@@ -77,10 +77,6 @@ public final class DesignSettings {
     /// Whether `densityTokens` is the active theme file's own density (its `"density"` block): then a change to it
     /// shows but is not saved, since the file would put it back.
     public var densityFromThemeFile = false
-    /// Every density the user can pick: the built-ins, densest first, then the custom ones.
-    public var availableDensities: [DensityTokens] { DensityPreset.allCases.map(\.tokens) + customDensities }
-    /// The density with `id` among `availableDensities`.
-    public func density(id: String) -> DensityTokens? { availableDensities.first { $0.id == id } }
     /// The two-way family of the active density (`DensityTokens.family`). Setting it picks that
     /// built-in (Compact or Comfortable).
     public var density: Density {
