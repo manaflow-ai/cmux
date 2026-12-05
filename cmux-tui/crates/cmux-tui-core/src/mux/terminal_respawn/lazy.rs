@@ -323,6 +323,9 @@ pub(crate) struct LazyCreated {
     cwd: Option<String>,
     /// Parked: its kept row and exit are committed.
     parked: bool,
+    /// Its create found no free PTY ([`Mux::create_terminal_without_pty`]):
+    /// the end its park commits, which names that cause.
+    no_pty_end: Option<String>,
 }
 
 thread_local! {
@@ -473,6 +476,46 @@ impl Mux {
         terminal_hex: &str,
         workspace_key: &str,
     ) -> anyhow::Result<Arc<Surface>> {
+        self.create_unstarted_terminal(id, opts, tab_id, terminal_hex, workspace_key, None)
+    }
+
+    /// The plain shell whose create found no free PTY (`error`), kept as a
+    /// never-started tab: a dead tab whose end says the machine is out of
+    /// PTYs (`restart_failed`, `launch_failure: pty_capacity_exhausted`, as a
+    /// respawn that found none), parked so its next need (a show, a line
+    /// typed, Restart) starts it once one is free, with a clean screen.
+    /// Ghostty keeps such a surface and prints why in it
+    /// (ghostty-org/ghostty b87bbd55c546, src/termio/Thread.zig).
+    #[cfg(unix)]
+    pub(in crate::mux) fn create_terminal_without_pty(
+        self: &Arc<Self>,
+        id: SurfaceId,
+        opts: SurfaceOptions,
+        tab_id: Option<TabPublicId>,
+        terminal_hex: &str,
+        workspace_key: &str,
+        error: &anyhow::Error,
+    ) -> anyhow::Result<Arc<Surface>> {
+        eprintln!("cmux-tui: terminal {terminal_hex} found no free PTY: {error:#}");
+        let end = crate::terminal_end::respawn_failed_detail(error, true);
+        let surface =
+            self.create_unstarted_terminal(id, opts, tab_id, terminal_hex, workspace_key, Some(end))?;
+        // A create outside a request's lazy scope parks it here; inside one
+        // the scope's end finds it parked.
+        self.finish_lazy_created(&surface);
+        Ok(surface)
+    }
+
+    #[cfg(unix)]
+    fn create_unstarted_terminal(
+        self: &Arc<Self>,
+        id: SurfaceId,
+        opts: SurfaceOptions,
+        tab_id: Option<TabPublicId>,
+        terminal_hex: &str,
+        workspace_key: &str,
+        no_pty_end: Option<String>,
+    ) -> anyhow::Result<Arc<Surface>> {
         let failed = |reason: &str, incarnation: Option<&str>| {
             let _ = self.persist_terminal_exit(
                 terminal_hex,
@@ -520,7 +563,7 @@ impl Mux {
         }
         self.terminal_respawns.lazy_created.lock().unwrap_or_else(PoisonError::into_inner).insert(
             terminal_hex.to_string(),
-            LazyCreated { incarnation: incarnation.clone(), cwd, parked: false },
+            LazyCreated { incarnation: incarnation.clone(), cwd, parked: false, no_pty_end },
         );
         lazy_trace(|| format!("create: surface {id} terminal {terminal_hex}"));
         LAZY_PENDING.with(|pending| pending.borrow_mut().push(surface.clone()));
@@ -604,11 +647,13 @@ impl Mux {
             eprintln!("cmux-tui: could not park new terminal {public_id}: {error:#}");
             return true;
         }
-        if let Err(error) = self.persist_terminal_exit(
-            &host.terminal_id,
-            Some(&host.incarnation),
-            &TerminalEnd::launch_failed("not-started-until-shown"),
-        ) {
+        let end = pending.no_pty_end.as_ref().map_or_else(
+            || TerminalEnd::launch_failed("not-started-until-shown"),
+            |detail| TerminalEnd::host_lost(detail.clone()),
+        );
+        if let Err(error) =
+            self.persist_terminal_exit(&host.terminal_id, Some(&host.incarnation), &end)
+        {
             lazy_trace(|| format!("finish {}: exit commit failed: {error:#}", surface.id));
             eprintln!("cmux-tui: could not park new terminal {public_id}: {error:#}");
             return true;

@@ -85,11 +85,15 @@ struct State {
 /// A SPAWN that started no terminal: the holder refused it (its ERROR
 /// answer), or the link was already lost before it went out.
 #[derive(Debug)]
-struct NotStarted(String);
+struct NotStarted {
+    message: String,
+    /// The holder's ERROR code; `None` when the link was lost first.
+    code: Option<u16>,
+}
 
 impl std::fmt::Display for NotStarted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
@@ -102,6 +106,27 @@ impl std::error::Error for NotStarted {}
 /// to the same holder.
 pub fn spawn_may_have_started(error: &io::Error) -> bool {
     !error.get_ref().is_some_and(|inner| inner.is::<NotStarted>())
+}
+
+/// Whether the holder refused a [`HolderLink::spawn`] because the machine has
+/// no free PTY: its `PTY_EXHAUSTED` answer, or the words a holder from before
+/// that code (one keeps running across updates) put in its `SPAWN_FAILED`
+/// answer for a full table: `open a PTY: ` and the errno ENXIO, EAGAIN or -6.
+pub fn spawn_found_no_free_pty(error: &io::Error) -> bool {
+    use crate::holder::error_code::{PTY_EXHAUSTED, SPAWN_FAILED};
+    let Some(refusal) = error.get_ref().and_then(|inner| inner.downcast_ref::<NotStarted>())
+    else {
+        return false;
+    };
+    match refusal.code {
+        Some(PTY_EXHAUSTED) => true,
+        Some(SPAWN_FAILED) => {
+            let full = [libc::ENXIO, libc::EAGAIN, -6].map(|errno| format!("(os error {errno})"));
+            refusal.message.starts_with("open a PTY: ")
+                && full.iter().any(|words| refusal.message.contains(words.as_str()))
+        }
+        _ => false,
+    }
 }
 
 /// A holder's answer to an ADOPT, still on its way ([`HolderLink::adopt`]):
@@ -254,7 +279,7 @@ impl HolderLink {
             if !state.open {
                 return Err(io::Error::new(
                     io::ErrorKind::BrokenPipe,
-                    NotStarted("holder link lost".to_string()),
+                    NotStarted { message: "holder link lost".to_string(), code: None },
                 ));
             }
             state.sinks.insert(chan, sink);
@@ -565,7 +590,8 @@ fn read_loop(
                             acked.remove(&chan);
                         }
                         if let Some(waiter) = waiter {
-                            let _ = waiter.try_send(Err(io::Error::other(NotStarted(message))));
+                            let _ = waiter
+                                .try_send(Err(io::Error::other(NotStarted { message, code: Some(code) })));
                         } else {
                             if let Some(adoption) = adoption {
                                 let _ = adoption.try_send(Err(io::Error::other(message.clone())));

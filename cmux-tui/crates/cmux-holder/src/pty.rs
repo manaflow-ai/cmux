@@ -155,11 +155,38 @@ fn open_pty(
             second_tries += 1;
             continue;
         }
-        return Err(io::Error::new(
-            error.kind(),
-            format!("open a PTY: {error}, {} tries ({})", second_tries + 1, pty_table()),
-        ));
+        let message =
+            format!("open a PTY: {error}, {} tries ({})", second_tries + 1, pty_table());
+        // A full table: the holder answers PTY_EXHAUSTED, so the daemon can
+        // keep the tab and say why instead of a bare error (Ghostty's
+        // `error.OpenptyFailed` screen, src/termio/Thread.zig).
+        if PTY_TABLE_FULL.contains(&code) {
+            return Err(io::Error::new(error.kind(), NoFreePty(message)));
+        }
+        return Err(io::Error::new(error.kind(), message));
     }
+}
+
+/// The errnos of a PTY open that stay after every second try: the machine's
+/// PTY table is full (`kern.tty.ptmx_max` on macOS, `/proc/sys/kernel/pty/max`
+/// on Linux). ENOSPC is Linux's word for it.
+const PTY_TABLE_FULL: [i32; 4] = [libc::ENXIO, libc::EAGAIN, -6, libc::ENOSPC];
+
+/// A PTY open refused because the machine has no free PTY ([`PTY_TABLE_FULL`]).
+#[derive(Debug)]
+pub struct NoFreePty(String);
+
+impl std::fmt::Display for NoFreePty {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoFreePty {}
+
+/// Whether a [`spawn`] failed because the machine has no free PTY.
+pub fn is_no_free_pty(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<NoFreePty>())
 }
 
 /// Whether this open stands for one a full PTY table refuses
