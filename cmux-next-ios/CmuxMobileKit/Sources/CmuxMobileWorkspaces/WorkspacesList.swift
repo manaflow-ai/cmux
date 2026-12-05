@@ -91,16 +91,16 @@ public struct WorkspacesList: View {
     @State private var macText = MacFilterMemo()
     /// The collection's sections and items, modeled once per change of what they show.
     @State private var listMemo = BuiltOncePerInput<ListModelInput, WorkspacesListModel>()
-    @State private var closingFrame: CGRect = .zero
-    /// The reveal request this list already answered (one back from the workspace's page).
-    @State private var revealedRequest: Int?
-    /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
-    @State private var isShown = false
     /// The pages of workspaces the list shows (`WorkspacesListPages`): the first, then the ones
     /// around what is on screen as the list is scrolled (the list asks, `showListPages`).
     @State private var listPages = 0..<1
     /// Developer switch `workspaces.paging`: `off` shows every workspace at once.
     @AppStorage("devswitch.workspaces.paging") private var pagingSwitch = ""
+    @State private var closingFrame: CGRect = .zero
+    /// The reveal request this list already answered (one back from the workspace's page).
+    @State private var revealedRequest: Int?
+    /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
+    @State private var isShown = false
 
     public init(store: AppStore, creator: WorkspaceCreator, accountEmail: String? = nil,
                 reconnect: ((String) -> Void)? = nil, linking: MacLinking? = nil,
