@@ -16,24 +16,28 @@ extension PaneCommitMotionTests {
         var testDescription: String { name }
 
         /// The in-flight move makes the new pane wider (`a` still grows from the close) or narrower (the column before
-        /// the new one still moves to the trailing side from the close, on another spring than the new column's).
+        /// the new one still moves to the trailing side from the close, on another spring than the new column's). Split
+        /// down, the new pane grows from no height: the parts of the mask that are shorter than its clip go below no
+        /// height while the clip shows.
         nonisolated static let names = ["a close, then a split: the in-flight move makes the new pane wider",
-                                        "a close, then a new column: the in-flight move makes the new column narrower"]
+                                        "a close, then a new column: the in-flight move makes the new column narrower",
+                                        "a close, then a split down: the new pane grows from no height"]
     }
 
     nonisolated static let inFlightMasks = InFlightMask.names.map(InFlightMask.init(name:))
 
     /// The layouts before, after the close, and after the act; the pane that has the focus first, and the new pane.
     static func layouts(of mask: InFlightMask) -> (before: [LayoutScreen], closed: [LayoutScreen], after: [LayoutScreen], focus: PaneID, new: PaneID) {
-        guard mask.name == InFlightMask.names[0] else { return (Commit.strip([1, 2, 3]), Commit.strip([1, 3]), Commit.strip([1, 3, 4]), "p1", "p4") }
-        let seam = Seam(name: Seam.names[4], across: true)
+        guard mask.name != InFlightMask.names[1] else { return (Commit.strip([1, 2, 3]), Commit.strip([1, 3]), Commit.strip([1, 3, 4]), "p1", "p4") }
+        let seam = Seam(name: Seam.names[4], across: mask.name == InFlightMask.names[0])
         let closed = seam.closed.map { Commit.screen($0) } ?? []
         return (Commit.screen(seam.trees.before), closed, Commit.screen(seam.trees.after), "a", "n")
     }
 
     /// At each sampled time, the outer edges of the rounded clip mask's parts are the edges of the new pane's clip: the
     /// trailing edges of the content area, of its tab strip and of a bottom strip, and the bottom edges of the area, a
-    /// bottom strip and a leading list. Raw origins and sizes: a size below zero is read as it is.
+    /// bottom strip and a leading list. Raw origins and sizes: a size below zero is read as it is. A part with a size below
+    /// zero, in a clip that shows, is hidden by the motion's gate.
     @Test(arguments: inFlightMasks)
     func aNewPanesRoundedClipMaskKeepsToItsClipBesideANeighbourThatStillMoves(_ mask: InFlightMask) throws {
         let layouts = Self.layouts(of: mask)
@@ -74,9 +78,13 @@ extension PaneCommitMotionTests {
         var read = 0
         for frame in 0..<40 {
             let time = Double(frame) * Self.dt, edge = Self.drawn(clip, at: time).size
+            let clipShows = edge.width > 0.5 && edge.height > 0.5 && !Self.gated(clip, at: time)
             for (index, part) in parts.enumerated() where !part.isHidden {
                 let at = Self.drawn(part, at: time)
                 read += 1
+                if clipShows, at.size.width < -0.5 || at.size.height < -0.5 {
+                    #expect(Self.gated(part, at: time), "\(time) s into the move the mask part \(index) shows at \(at), below no size, in a clip of \(edge) that shows")
+                }
                 if trailing.contains(index) {
                     let off = at.origin.x + at.size.width - edge.width
                     #expect(abs(off) < 0.5, "\(time) s into the move the mask part \(index)'s trailing edge is \(off) pt off the clip's (clip width \(edge.width))")
@@ -88,6 +96,16 @@ extension PaneCommitMotionTests {
             }
         }
         #expect(read > 0, "SETUP: no part of the clip's mask shows")
+    }
+
+    /// Whether the motion's gate (a `.follow` additive step of opacity) hides `layer` `time` seconds after this turn's commit.
+    static func gated(_ layer: CALayer, at time: Double) -> Bool {
+        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+        return (layer.animationKeys() ?? []).contains { key in
+            guard key.hasSuffix(".follow"), let step = layer.animation(forKey: key) as? CAKeyframeAnimation, step.keyPath == "opacity",
+                  let times = step.keyTimes, times.count == 3 else { return false }
+            return time + (step.beginTime == 0 ? 0 : now - step.beginTime) < times[1].doubleValue * step.duration
+        }
     }
 
     /// The act of a motion key `pane.commit.<serial>.<key path>`: `pane.commit.<serial>`. Nil for another key.

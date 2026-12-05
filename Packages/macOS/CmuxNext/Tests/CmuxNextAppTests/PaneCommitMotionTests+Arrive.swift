@@ -348,6 +348,9 @@ extension PaneCommitMotionTests {
         let start = move.start
         #expect(abs(start.size.width - end.size.width) < 1 && abs(start.origin.x - end.origin.x) < 1 && abs(start.size.height) < 1,
                 "the new row's move starts at \(start): not with its whole width and no height (its place \(end))")
+        // Raw origin and size: a negative size is not standardized away. The bottom edge of a flipped rect is its origin plus its height.
+        let aboveBottom = aboveMove.start.origin.y + aboveMove.start.size.height
+        #expect(abs(start.origin.y - aboveBottom) < 1, "the new row's move starts at y \(start.origin.y), not at the old bottom edge \(aboveBottom) of the pane above")
     }
 
     /// A close of the middle one of three panes in a row: the panes on both sides grow into its room. The left pane

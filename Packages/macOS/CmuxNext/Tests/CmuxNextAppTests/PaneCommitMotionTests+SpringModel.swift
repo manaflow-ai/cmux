@@ -9,7 +9,8 @@ import Testing
 /// ``left(mass:stiffness:damping:velocity:at:)``), and the product hides a pane with its own (`PaneCommitMotion.left`).
 /// Both share Core Animation's model on paper only. Here Core Animation itself says where the layer is: a pane motion's
 /// spring, begun in the past, on a layer in a window, after a real commit (`CATransaction.flush()`), read from
-/// `presentation()`.
+/// `presentation()` at the time that one read used, which a linear clock on the same layer gives. Both springs must be
+/// within 0.5 pt of the shown width at that time.
 extension PaneCommitMotionTests {
     /// The pane motion springs and how long before the read each one began.
     nonisolated static let presentedSprings: [MotionSpring] = [.split, .paneClose, .scroll]
@@ -32,24 +33,23 @@ extension PaneCommitMotionTests {
             spring.isAdditive = true
             spring.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - age
             layer.add(spring, forKey: "check")
+            // The layer's own clock: a linear move of `zPosition` by 1 per ms since the spring began. One `presentation()`
+            // evaluates both at the one time Core Animation used, whichever time that is (this read's, or its frame's).
+            let clock = CABasicAnimation(keyPath: "zPosition")
+            clock.fromValue = 0
+            clock.toValue = 10_000
+            clock.duration = 10
+            clock.beginTime = spring.beginTime
+            layer.add(clock, forKey: "clock")
             CATransaction.flush()
-            let before = layer.convertTime(CACurrentMediaTime(), from: nil)
-            let shown = try #require(layer.presentation(), "SETUP: the layer has no presentation after a commit").bounds.size.width
-            let after = layer.convertTime(CACurrentMediaTime(), from: nil)
-            // The read is at a time between `before` and `after`; the width grows on the way, so it is between the two.
-            func test(_ now: Double) -> CGFloat {
-                let t = now - spring.beginTime
-                let left = t >= spring.duration ? 0 : Self.left(mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping,
-                                                                 velocity: spring.initialVelocity, at: t)
-                return rest + change * CGFloat(left)
-            }
-            func product(_ now: Double) -> CGFloat { rest + change * CGFloat(PaneCommitMotion.left(of: spring, at: now - spring.beginTime)) }
-            let (low, high) = (min(test(before), test(after)), max(test(before), test(after)))
-            #expect(shown > low - 0.5 && shown < high + 0.5,
-                    "\(token) \(age) s in: Core Animation shows \(shown) pt; the test's spring reads \(low) to \(high) pt (\(after - before) s apart)")
-            let (lowProduct, highProduct) = (min(product(before), product(after)), max(product(before), product(after)))
-            #expect(shown > lowProduct - 0.5 && shown < highProduct + 0.5,
-                    "\(token) \(age) s in: Core Animation shows \(shown) pt; the product's spring reads \(lowProduct) to \(highProduct) pt")
+            let presented = try #require(layer.presentation(), "SETUP: the layer has no presentation after a commit")
+            let (shown, t) = (presented.bounds.size.width, Double(presented.zPosition) / 1_000)
+            try #require(t > 0 && t < 1, "SETUP: the layer's clock reads \(t) s since the spring began")
+            let left = t >= spring.duration ? 0 : Self.left(mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping,
+                                                             velocity: spring.initialVelocity, at: t)
+            let (test, product) = (rest + change * CGFloat(left), rest + change * CGFloat(PaneCommitMotion.left(of: spring, at: t)))
+            #expect(abs(shown - test) < 0.5, "\(token) \(age) s in: Core Animation shows \(shown) pt at \(t) s; the test's spring reads \(test) pt")
+            #expect(abs(shown - product) < 0.5, "\(token) \(age) s in: Core Animation shows \(shown) pt at \(t) s; the product's spring reads \(product) pt")
         }
     }
 }
