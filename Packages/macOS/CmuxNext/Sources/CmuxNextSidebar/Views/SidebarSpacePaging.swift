@@ -20,6 +20,10 @@ import QuartzCore
     private var samples: [(time: TimeInterval, dx: CGFloat)] = []
     /// The space a release switched to, until the model shows it.
     private(set) var pendingTarget: ProfileKey?
+    /// Whether `pendingTarget`'s `.switchProfile` intent was already sent by a finished settle.
+    private var pendingTargetSent = false
+    /// Bumped whenever a drag or settle begins, updates, or ends so stale completions do nothing.
+    private var generation = 0
     /// The last page, kept off screen for the next swipe: its list keeps its row views
     /// (pool), so a page makes no new row views once warm (space-switch-fast: a new list per
     /// page built every row view, its buttons and their constraints, from scratch).
@@ -69,10 +73,22 @@ import QuartzCore
     private var pagesSpaces: Bool { host.design.sidebarSections.showSpaces }
 
     private func start() {
+        guard pagesSpaces else { return }
+        commitPendingTarget()
         profiles = host.model.profiles.map(\.id)
-        guard pagesSpaces, profiles.count > 1, pendingTarget == nil, let active = host.model.activeProfileID,
+        guard profiles.count > 1, let active = host.model.activeProfileID,
               let index = profiles.firstIndex(of: active) else { return }
-        pager = SpacePager(index: index, count: profiles.count)
+        generation &+= 1
+        let currentX: CGFloat
+        if let layer = page.layer, let anim = layer.animation(forKey: Self.translationKey) {
+            let value = layer.presentation() != nil
+                ? Motion.presentationValue(layer, "transform.translation.x")
+                : ((anim as? CABasicAnimation)?.fromValue ?? Motion.presentationValue(layer, "transform.translation.x"))
+            currentX = (value as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+        } else {
+            currentX = 0
+        }
+        pager = SpacePager(index: index, count: profiles.count, offset: -currentX / width)
         samples = []
         host.clipsToBounds = true
         page.wantsLayer = true
@@ -90,6 +106,7 @@ import QuartzCore
 
     private func release() {
         guard let pager else { return }
+        generation &+= 1
         let span = (samples.last?.time ?? 0) - (samples.first?.time ?? 0)
         let velocity = span > 0 ? samples.dropFirst().reduce(0) { $0 + $1.dx } / span : 0
         let target = pager.target(velocity: velocity, width: width)
@@ -97,15 +114,32 @@ import QuartzCore
         // A swipe that began before Spaces turned off settles back on its own page (no switch it would be refused).
         let goes = target != pager.index && pagesSpaces
         let end: CGFloat = goes ? (target > pager.index ? 1 : -1) : 0
-        if goes { pendingTarget = profiles[target] }
+        if goes {
+            pendingTarget = profiles[target]
+            pendingTargetSent = false
+        }
         place(offset: end, animated: .settle) { [weak self] in
             guard let self else { return }
             if goes, self.pagesSpaces, let target = self.pendingTarget {
+                self.pendingTargetSent = true
                 self.host.model.send(.switchProfile(target))
             } else {
                 self.endPaging()
             }
         }
+    }
+
+    /// Commits and retires a settling swipe's target before starting new user paging input.
+    @discardableResult
+    private func commitPendingTarget() -> ProfileKey? {
+        guard let pending = pendingTarget else { return nil }
+        let alreadySent = pendingTargetSent
+        endPaging()
+        guard host.model.profiles.contains(where: { $0.id == pending }) else { return nil }
+        if !alreadySent, pagesSpaces, host.model.activeProfileID != pending {
+            host.model.send(.switchProfile(pending))
+        }
+        return pending
     }
 
     /// The model shows another space: the real list takes the page's place
@@ -114,12 +148,15 @@ import QuartzCore
     /// its switch arrived; both drop the lock and the page, so later swipes
     /// and wheel paging remain available.
     func modelDidSwitch() {
-        guard pendingTarget != nil else { return }
+        guard pendingTarget != nil || neighbor != nil || pager != nil else { return }
         endPaging()
     }
 
     private func endPaging() {
+        generation &+= 1
+        pager = nil
         pendingTarget = nil
+        pendingTargetSent = false
         if let view = neighbor?.view { retire(view) }
         neighbor = nil
         translate(page, 0, animated: nil)
@@ -140,8 +177,17 @@ import QuartzCore
     }
 
     private func place(offset: CGFloat, animated spring: MotionSpring?, completion: (() -> Void)? = nil) {
+        generation &+= 1
+        let gen = generation
         CATransaction.begin()
-        CATransaction.setCompletionBlock { MainActor.assumeIsolated { [weak self] in if self?.liveHost != nil { completion?() } } } // main-proof: CATransaction.h: the completion block is called on the main thread
+        if let completion {
+            CATransaction.setCompletionBlock { [weak self] in // main-proof: CATransaction.h: the completion block is called on the main thread
+                MainActor.assumeIsolated {
+                    guard let self, self.liveHost != nil, self.generation == gen else { return }
+                    completion()
+                }
+            }
+        }
         translate(page, -offset * width, animated: spring)
         if let neighbor, let current = pager?.index ?? profiles.firstIndex(where: { $0 == host.model.activeProfileID }) {
             let side: CGFloat = neighbor.index > current ? 1 : -1
@@ -188,8 +234,23 @@ import QuartzCore
     /// rest, like a switch by dot. Past the first or last space nothing moves
     /// (POLISH: no bouncy transforms).
     func page(by step: Int) {
-        guard pagesSpaces, pager == nil, pendingTarget == nil, step != 0 else { return }
-        _ = host.model.stepProfile(by: step)
+        guard pagesSpaces, pager == nil, step != 0 else { return }
+        if let pending = pendingTarget {
+            let alreadySent = pendingTargetSent
+            let order = host.model.profiles.map(\.id)
+            endPaging()
+            if order.contains(pending) {
+                if let next = ProfileBarLogic.step(from: pending, by: step, in: order) {
+                    if alreadySent || next != host.model.activeProfileID { host.model.send(.switchProfile(next)) }
+                } else if !alreadySent, host.model.activeProfileID != pending {
+                    host.model.send(.switchProfile(pending))
+                }
+                return
+            }
+        }
+        if host.model.stepProfile(by: step), neighbor != nil {
+            endPaging()
+        }
     }
 
     // MARK: Pages

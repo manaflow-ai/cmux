@@ -237,6 +237,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         source.accessory(for: tab, context: contentContext(for: tab.id))
+                            // On the row's own views, not on the full-screen frame below: there,
+                            // `accessibilityHidden(false)` made the frame an unlabeled full-screen
+                            // element whenever the row is empty (a terminal tab, whose key row and
+                            // composer are its page's), drawn over the page, and it answered every
+                            // accessibility hit test: VoiceOver could not reach the terminal's dock.
+                            .accessibilityHidden(!isActive)
                     }
                     // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
                     .padding(.bottom, keyboard > 0 ? keyboard
@@ -244,7 +250,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .frame(width: size.width, height: size.height)
                     .offset(x: livePageX(tab.id) + (livePagesOn && chrome.swiping ? chrome.swipeOffset : 0))
                     .allowsHitTesting(isActive && !(livePagesOn && chrome.swiping))
-                    .accessibilityHidden(!isActive)
                 }
             }
 
@@ -504,7 +509,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// A live page's context: the active tab's, or for a page beside it the same, not interactive.
     private func contentContext(for id: TabsKitTab.ID) -> TabsKitContentContext {
         var context = contentContext
-        if id != activeID { context.isInteractive = false }
+        if id != activeID {
+            context.isInteractive = false
+            context.isActivePage = false
+        }
         return context
     }
 
@@ -524,6 +532,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             })
         context.showsTabStrip = strip
         context.isPageMenuOpen = chrome.menuOpen
+        context.isQuickSliding = quickSlide.phase != .idle && quickSlide.phase != .railing
         context.onBeginAddressEditing = { self.beginEditing() }
         context.onOpenPageMenu = { anchor in self.openPageMenu(from: anchor) }
         return context
