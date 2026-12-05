@@ -1456,6 +1456,10 @@ MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TO
 # company-grant account made: our fleet, lanes and tests) or `user` (a customer's). The interim coordinator,
 # 2026-11-29: split each 7-day delete count into our machines and customers', with no ids; another word reads `other`.
 OWNER_KINDS = frozenset({"ours", "user"})
+# Who asked a carrier delete, when a client named itself (cmux-platform Cloud.ts DELETE_REQUESTERS, sent as
+# /v1/machines/{id}?requested_by=): `cli_stuck_start` is the CLI deleting a machine whose start never came up. The
+# reader dropped the field, so a 7-day count could not tell that path from a person's delete; another word reads `other`.
+DELETE_REQUESTERS = frozenset({"cli_stuck_start"})
 
 
 # machine.reap_stranded (cmux-platform Reaper.ts strandedHold): the guest's stranded count and its split into git work
@@ -1576,6 +1580,8 @@ def public_log(j):
     # (no id); a word outside the two reads `other`, so nothing the line carries passes through unread.
     if msg in ("cloud.carrier.delete", "machine.reaped") and "owner_kind" in j:
         out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
+    if msg == "cloud.carrier.delete" and "requested_by" in j:
+        out["requested_by"] = j["requested_by"] if j["requested_by"] in DELETE_REQUESTERS else "other"
     if msg == "inference.gateway_token_stale" and "route" in j:
         out["route"] = j["route"] if j["route"] in STALE_TOKEN_ROUTES else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
