@@ -1,0 +1,2 @@
+ci-step tsw-67441-after-8: scripts/measure/tab-switch.sh rounds=5 load=idle,cpu scenarios=window-resize,resize-hidden,resized-away-return record=3 gate=0 build=50b38101809cfd7ec65c1feaa4d86890fb42c5e6 at 50b38101809cfd7ec65c1feaa4d86890fb42c5e6: exit 3
+ci-step tsw-67441-after-8 exited 3
