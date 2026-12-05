@@ -5477,7 +5477,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!cloudV2SetupFamily || !cloudV2SetupKey) return;
     return watchCloudV2Setup(cloudV2SetupFamily, {
-      read: () => directClient.current?.cloudConnections() ?? Promise.reject(new Error("")), // l10n-allow: never shown.
+      read: () => callNative<unknown>("cloud.setup.state", {}),
       connected: () =>
         setCloudStart((current) =>
           current?.key === cloudV2SetupKey ? cloudV2SetupConnected(current, snapshotRef.current?.sessionId) : current,

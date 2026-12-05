@@ -1,43 +1,24 @@
 /// Cloud v2: the Set up Cloud card of a refused start (`cloud_setup_required`) watches for the connection it asks
 /// for. The host's own wait (`cloud.setUp`) answers only the Connect click that began it, and in a real build did
 /// not answer at all for a connection added in Settings or with the CLI: the card said "sends when Claude is
-/// connected" and stayed. While the card shows, the daemon's connection list (`_acpmux/connections`, the list the
-/// bridge picks a start's model login from) is read on a short poll, when the window gets focus back (Settings or
-/// the Connect dialog closed) and when the page shows again; a connection that serves Cloud for the family and
-/// was not there at the first read ends the wait.
+/// connected" and stayed. While the card shows, the host is asked whether a connection serves the family
+/// (`cloud.setup.state`, the read the model picker's Connect row uses; the daemon's own list is not the page's to
+/// read) on a short poll, when the window gets focus back (Settings or the Connect dialog closed) and when the
+/// page shows again; a family that was not served at the first read and is now ends the wait.
 
 /// The poll's period while the card shows.
 export const CLOUD_V2_SETUP_POLL_MS = 3000;
 
-type Connection = {
-  id?: unknown;
-  families?: unknown;
-  enabled?: unknown;
-  signed_in?: unknown;
-  serves_cloud?: unknown;
-};
-
-/// The ids of the connections a Cloud chat of `family` can start on: on, signed in, serving Cloud (the bridge's
-/// rule, cloud-ts/apps/cmux-bridge/src/model-login.ts `pickConnection`). `answer`: `_acpmux/connections`' result.
-export function cloudV2SetupServing(answer: unknown, family: string): string[] {
-  const list = (answer as { connections?: unknown } | null | undefined)?.connections;
-  const rows = (Array.isArray(list) ? list : []) as Connection[];
-  return rows
-    .filter(
-      (row) =>
-        typeof row?.id === "string" &&
-        row.id !== "" &&
-        row.enabled !== false &&
-        row.signed_in !== false &&
-        row.serves_cloud === true &&
-        Array.isArray(row.families) &&
-        row.families.includes(family),
-    )
-    .map((row) => row.id as string);
+/// Whether `cloud.setup.state`'s answer says a connection serves `family` now; undefined when it does not say.
+export function cloudV2SetupServed(answer: unknown, family: string): boolean | undefined {
+  const families = (answer as { families?: unknown } | null | undefined)?.families;
+  if (!families || typeof families !== "object") return undefined;
+  const value = Object.getOwnPropertyDescriptor(families, family)?.value;
+  return typeof value === "boolean" ? value : undefined;
 }
 
 export type CloudV2SetupWatchPort = {
-  /// `_acpmux/connections`' answer; a rejection is a read that said nothing.
+  /// `cloud.setup.state`'s answer; a rejection is a read that said nothing.
   read(): Promise<unknown>;
   /// A connection serving the family came since the card showed. Called once.
   connected(): void;
@@ -68,8 +49,9 @@ function everyPage(check: () => void, ms: number): () => void {
 export function watchCloudV2Setup(family: string, port: CloudV2SetupWatchPort): () => void {
   let over = false;
   let reading = false;
-  // The connections serving at the first read: the refusal came with these, so they are not the answer.
-  let before: Set<string> | undefined;
+  // Whether the family was served at the first read: a start refused although a connection serves the family
+  // (an expired login) is not answered by that same connection still being there.
+  let before: boolean | undefined;
   const stops: (() => void)[] = [];
   const stop = () => {
     over = true;
@@ -82,12 +64,17 @@ export function watchCloudV2Setup(family: string, port: CloudV2SetupWatchPort): 
       (answer) => {
         reading = false;
         if (over) return;
-        const serving = cloudV2SetupServing(answer, family);
-        if (!before) {
-          before = new Set(serving);
+        const served = cloudV2SetupServed(answer, family);
+        if (served === undefined) return;
+        if (before === undefined) {
+          before = served;
           return;
         }
-        if (!serving.some((id) => !before!.has(id))) return;
+        if (!served) {
+          before = false;
+          return;
+        }
+        if (before) return;
         stop();
         port.connected();
       },
