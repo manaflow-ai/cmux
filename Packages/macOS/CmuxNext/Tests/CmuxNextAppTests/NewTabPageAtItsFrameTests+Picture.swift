@@ -97,8 +97,15 @@ extension NewTabPageAtItsFrameTests {
             if groundUnderPicture, moment == "the key's turn" {
                 let host = pane.view.contentHost, cover = host.keyCover, hostGround = host.layer?.backgroundColor
                 let ground = "host ground \(hostGround.map { "\($0)" } ?? "none"), resting ground \(host.restingGround.map { "\($0)" } ?? "none (see-through)"), picture ground \(cover?.layer?.backgroundColor.map { "\($0)" } ?? "none")"
-                print("NEWTAB-FRAME \(row) \(moment) ground: \(ground)")
-                #expect(cover != nil && (hostGround?.alpha ?? 0) == 0 && cover?.layer?.backgroundColor == host.restingGround, "at \(moment) the picture's clear areas do not show the pane's resting ground: \(ground)")
+                // An opaque look: the picture's view paints the resting ground. A see-through one (no resting ground): it
+                // paints none, as the resting page shows the window's backdrop. The line says which ran.
+                print("NEWTAB-FRAME \(row) \(moment) ground (\(host.restingGround == nil ? "see-through look: no ground expected" : "opaque look: the resting ground expected")): \(ground)")
+                #expect(cover != nil && (hostGround?.alpha ?? 0) == 0, "at \(moment) no picture, or the host paints a ground of its own: \(ground)")
+                if let resting = host.restingGround {
+                    #expect(cover?.layer?.backgroundColor == resting, "at \(moment) the picture's clear areas do not show the pane's resting ground: \(ground)")
+                } else {
+                    #expect((cover?.layer?.backgroundColor?.alpha ?? 0) == 0, "at \(moment) the picture paints a ground in a see-through look: \(ground)")
+                }
             }
         }
     }
