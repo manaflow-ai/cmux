@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47495844689",
+  "recorded_at": "2026-12-05T08:51:30Z",
+  "reason": "cmux-tui e43aae80f553 changes the image's cmux-tui (pinned 984152a7efaf)",
+  "dry_run": false,
+  "cmux_tui": "e43aae80f5534faafa9a8f8e78948770fd1afd10",
+  "fixes": [
+    {
+      "sha": "e43aae80f5534faafa9a8f8e78948770fd1afd10",
+      "mergedAt": "2026-12-04T22:25:14-08:00",
+      "subject": "chat send --wait: a turn refused before its agent starts ends the wait with its error (#74849)"
+    },
+    {
+      "sha": "8d83d9eeca567a92cf6d3c2346b405ed4f573a7a",
+      "mergedAt": "2026-12-04T22:24:56-08:00",
+      "subject": "Move to Cloud: pick a Codex chat's login by its agent; ask for ChatGPT sign-in for Cloud (#74856)"
+    },
+    {
+      "sha": "95793cc62085e39120a20785e1183f28e9997e24",
+      "mergedAt": "2026-12-04T22:24:34-08:00",
+      "subject": "Linux sandbox: accept our own projection folder as a writable tree (#74928)"
+    },
+    {
+      "sha": "f1b3b6a41bd68e9331c088ff4096c522fb3c3ed9",
+      "mergedAt": "2026-12-04T21:41:32-08:00",
+      "subject": "Computer Use: the menu bar never lists a session whose chat or terminal is gone (#74780)"
+    },
+    {
+      "sha": "c9505f1d590781a5946d07fd0be3872703780252",
+      "mergedAt": "2026-12-04T21:41:07-08:00",
+      "subject": "test(acpmux): unit tests use a private home, never the person's ~/.acpmux (#74394)"
+    },
+    {
+      "sha": "c15fd75f9ca223f51e7622528bfc09d7860b4833",
+      "mergedAt": "2026-12-04T21:35:48-08:00",
+      "subject": "Bring Back: ask again when the machine gives no answer, never show os error 35; measure read-backs never drive the person's own app (#74804)"
+    },
+    {
+      "sha": "8e10b7f392a1b941317f9ada5defb5d5464d9e05",
+      "mergedAt": "2026-12-04T21:06:50-08:00",
+      "subject": "fix(next): restore same-axis pane widths and heights on Cmd+Shift+T reopen (#74813)"
+    },
+    {
+      "sha": "494d5036bb1819fc4407e2cf4e059b4023dc8ea7",
+      "mergedAt": "2026-12-04T21:03:19-08:00",
+      "subject": "window-rules: terminal chat route for the hand-off (rust half, additive) (#74605)"
+    },
+    {
+      "sha": "8fb78b0e95cb5f27fdd5439c66882f212e5f47ee",
+      "mergedAt": "2026-12-04T21:03:07-08:00",
+      "subject": "acpmux: hand a conversation between its chat and a terminal (#74456)"
+    },
+    {
+      "sha": "31e2c1052b5a2526abb741a48af98a114a03cf0b",
+      "mergedAt": "2026-12-04T19:59:41-08:00",
+      "subject": "Cloud v2: TypeScript Cloud behind cloud.backend: v2 (#74855)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T08:51:30Z",
+    "snapshot_id": "sh-5c93fcd8961749799cd907d1c0884ab7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47495844689): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1afd6822a7f550c4409c0aaf32c5362b40aa1573",
+    "image": "cloud-native-auto-e43aae80-47495844689-1",
+    "revision": "ci-47495844689-1",
+    "at": "2026-12-05T08:51:30Z"
+  },
+  "rolled_back": false
+}
