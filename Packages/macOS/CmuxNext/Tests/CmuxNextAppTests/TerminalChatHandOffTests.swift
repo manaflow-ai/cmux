@@ -413,6 +413,11 @@ struct TerminalChatHandOffTests {
         var read = TerminalChatHandler.switchFacts(terminal, services: services).facts
         #expect(read.asksBack)
         #expect(!read.ownTerminal, "no hand-off opened it")
+        // Open Terminal as Chat (the CLI's, MCP's) asks nothing: it leaves the terminal and its agent running.
+        var opens = TerminalChatHandler.switchFacts(terminal, services: services, asksBack: false).facts
+        #expect(!opens.asksBack)
+        opens.handsOver = true
+        #expect(WindowRules().terminalChatToggle(opens) == .toChat(harness: "claude", session: "c-1", takesOver: false, cutsTurn: false))
         // On this Mac (its acpmux can end the agent): Rust's route takes over, and asks first only for a running turn.
         read.handsOver = true
         #expect(WindowRules().terminalChatToggle(read) == .toChat(harness: "claude", session: "c-1", takesOver: true, cutsTurn: false))

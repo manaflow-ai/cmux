@@ -136,6 +136,15 @@ terminal and its chat hand the conversation over and never share it. The rule is
   closes once its agent is over (`TerminalChatRules.agentOver`). A refused adopt leaves the terminal running the
   conversation, with the chat beside it saying why. Reopen Last Closed Tab brings back the tab, not its process.
   Before, the chat opened beside the terminal as a View Only watch and the terminal kept the agent.
+  - The terminal stays out of the strip from the chat's first frame until it closes (`NewTabSlot.Hold`), and
+    shows again when it stays. Before, it came back beside the chat for the seconds the take over ran.
+  - Claude Code and Codex: the chat opens as the terminal's watch first, then takes over (acpmux ends a
+    terminal on adopt only where one process runs the conversation). A terminal whose agent is already over
+    has nothing to watch: its chat adopts the conversation and the terminal closes at once.
+  - The terminal closes only when its daemon's read agrees that no agent runs (`runsNoAgent`), not on a report
+    that went away alone.
+  - Work below (`terminal.works_below`) still opens the chat beside the terminal, with no question.
+  - Open Terminal as Chat (the CLI's, MCP's) asks for nothing: it leaves the terminal and its agent running.
   - A terminal of another machine (this Mac's acpmux cannot end its agent: `hands_over` false) still shows its
     chat beside it as a View Only watch.
 - **The agent quits by itself in the hand-off's terminal:** the chat's run takes the conversation back with no
