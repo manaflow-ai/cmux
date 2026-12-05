@@ -181,7 +181,7 @@ extension NewTabPage {
             pane.newTerminalTab(cwd: cwd, typingAhead: key, then: closePage)
         case .terminal:
             guard let command = command(request.text) else { return }
-            pane.newTerminalTab(cwd: cwd, typing: command, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, then: closePage))
+            pane.newTerminalTab(cwd: cwd, typing: command, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: (machine: pane.daemon.machineID, key: key), then: closePage))
         case .browser:
             let url = browserURL(request, services: services)
             let engine = BrowserEngineTag.engine(for: url)
@@ -211,7 +211,7 @@ extension NewTabPage {
     /// ``LinkOpener`` (the pane on the right, else a new split), then the page closes.
     private static func openBeside(_ key: String, with request: AgentPaneOpenTab, cwd: String?, from pane: PaneController,
                                    closesPage: Bool = true) {
-        let services = pane.services
+        let services = pane.services, chat = (machine: pane.daemon.machineID, key: key) // chat: the Cloud v2 chat a machine terminal opens from
         let closePage = closesPage ? closingPage(key, in: pane) : {}
         let make: LinkOpener.Make = { target, placed in
             let landed: @MainActor (SurfaceID) -> Void = { surface in
@@ -226,7 +226,7 @@ extension NewTabPage {
                 return true
             case .terminal:
                 guard let command = command(request.text) else { return false }
-                target.newTerminalTab(cwd: cwd, typing: command, placementOwner: placed != nil, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, then: landed))
+                target.newTerminalTab(cwd: cwd, typing: command, placementOwner: placed != nil, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: chat, then: landed))
                 return true
             case .browser:
                 let url = browserURL(request, services: services)
