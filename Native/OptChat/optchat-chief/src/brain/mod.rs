@@ -60,6 +60,7 @@ mod spawn_text;
 pub use spawn_text::{NO_TEXT_TAG, no_text_note};
 mod spawns;
 mod steer;
+mod tell_files;
 mod transcript;
 mod turn_actions;
 mod turns;
@@ -68,6 +69,7 @@ mod watches;
 pub use reaction_wake::{JudgeAsk, ReactionJudge};
 pub use replies::{REACTIONS, reaction, tapback};
 pub use steer::STEER_DEADLINE;
+pub use tell_files::{attached_lines, tell_attachments};
 pub use transcript::{TRANSCRIPT_DEFAULT, TRANSCRIPT_MAX};
 pub use turns::{stuck_notice, stuck_notice_for};
 

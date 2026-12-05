@@ -11,6 +11,9 @@ public nonisolated enum AgentPaneReplyError: String, Error, Equatable, Sendable 
     case pathDenied = "link.path_denied"
     /// A path outside the session's folders that the setting does not open.
     case pathOutsideRoots = "link.path_outside_roots"
+    /// The chat runs on another machine, so this Mac's file of that path is not its file (#44852:
+    /// the card says so instead of a bare "Image unavailable").
+    case pathElsewhere = "link.path_elsewhere"
     /// The user did not confirm an open outside the project.
     case notConfirmed = "link.not_confirmed"
     /// Not a path, nothing there, or the app could not open it.

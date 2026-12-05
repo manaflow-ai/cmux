@@ -802,7 +802,8 @@ macro_rules! home_rule {
   task or in notes/agents.md; else the agent's own defaults apply). Never
   `workspace create` first: it adds a terminal. One agent per task: look
   in `cmux --json workspace list` first and send to the chat already on it
-  (`cmux agents chat send`) instead of a second one. Its prompt holds the
+  (`cmux agents chat send`; a screenshot or file goes with `--attach FILE`,
+  never as a path in the text) instead of a second one. Its prompt holds the
   user's words for the task and the standing rules for agents the skill
   lists (do the work itself, with no other chats or workspaces; make a
   complete fix, not only an investigation; work on its own without asking

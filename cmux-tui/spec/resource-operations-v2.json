@@ -3673,6 +3673,52 @@
       },
       "extra": false
     },
+    "AgentMessageAttachment": {
+      "kind": "object",
+      "fields": {
+        "kind": {
+          "required": true,
+          "type": {
+            "kind": "enum",
+            "values": [
+              "image",
+              "file"
+            ]
+          },
+          "description": "image: the chat's acpmux gives the agent the image to see; file: the agent gets its path."
+        },
+        "upload_id": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 128
+          },
+          "description": "A finished upload the sender made to the receiving chat."
+        },
+        "file_name": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 255
+          }
+        },
+        "mime_type": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 128
+          },
+          "description": "An image's type, read from its bytes."
+        }
+      },
+      "extra": false
+    },
     "AgentMessageSnapshot": {
       "kind": "object",
       "fields": {
@@ -3783,6 +3829,18 @@
             }
           },
           "description": "Ancestor message ids, oldest first."
+        },
+        "attachments": {
+          "required": false,
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "AgentMessageAttachment"
+            },
+            "max_items": 64
+          },
+          "description": "The upload references the message carries (agent.message.send attachments); absent when it carries none."
         },
         "deliveries": {
           "required": true,
@@ -17931,6 +17989,18 @@
               "min_length": 1,
               "max_length": 128
             }
+          },
+          "attachments": {
+            "required": false,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "ref",
+                "name": "AgentMessageAttachment"
+              },
+              "max_items": 64
+            },
+            "description": "Files for acpmux recipients (acp:<session id> only; a terminal recipient is refused with validation.invalid, reason attachments_need_acp_recipient), each an upload the sender already made to the receiving chat, never the file's bytes. The delivery puts them after the text, and the chat's acpmux resolves each to the image the agent sees or the file's path."
           },
           "expected_revision": {
             "required": false,

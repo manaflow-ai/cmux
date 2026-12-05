@@ -105,6 +105,63 @@ mod agent_message_pump {
         assert!(text.contains("hello b"), "{text}");
     }
 
+    /// `cmux agents chat send --attach` (#44852): the message carries references to files the
+    /// sender uploaded to the chat, and the pump puts them after the text, so the chat's acpmux
+    /// resolves an image to an image block its agent sees. The daemon stores references only.
+    #[test]
+    fn the_pump_hands_over_a_message_s_file_references_after_its_text() {
+        let (daemon, a) = two_agents("pump-attach");
+        let mut fields = to("acp:b", "look at this");
+        fields["attachments"] = json!([
+            {"kind": "image", "upload_id": "up_1", "file_name": "shot.png", "mime_type": "image/png"},
+            {"kind": "file", "upload_id": "up_2", "file_name": "build.log"},
+        ]);
+        let message = id(&daemon.sent(Some(&a), fields.clone()));
+        let delivered =
+            daemon.wait_for(&message, "delivery", |m| state(m, "acp:b") == "delivered");
+        assert_eq!(delivered["attachments"], fields["attachments"], "{delivered}");
+        let prompts = daemon.prompts();
+        let prompt = prompts
+            .iter()
+            .find(|p| p["_meta"]["acpmux"]["promptId"] == message.as_str())
+            .unwrap_or_else(|| panic!("no prompt: {prompts:?}"));
+        let blocks = prompt["prompt"].as_array().unwrap();
+        assert_eq!(blocks.len(), 3, "{prompt}");
+        assert!(blocks[0]["text"].as_str().unwrap_or_default().contains("look at this"));
+        // As `acpmux::attach` names an upload: the chat's acpmux resolves each block.
+        assert_eq!(
+            blocks[1],
+            json!({"type": "image", "mimeType": "image/png",
+                   "_meta": {"acpmux": {"upload": {"uploadId": "up_1", "fileName": "shot.png"}}}}),
+            "{prompt}"
+        );
+        assert_eq!(
+            blocks[2],
+            json!({"type": "resource_link", "name": "build.log", "uri": "acpmux-upload:up_2",
+                   "_meta": {"acpmux": {"upload": {"uploadId": "up_2", "fileName": "build.log"}}}}),
+            "{prompt}"
+        );
+
+        // A message without files keeps its shape: no `attachments` key.
+        let plain = delivered_to_b(&daemon, &a, "no files");
+        assert!(plain.get("attachments").is_none(), "{plain}");
+
+        // Bytes, unknown fields and kinds, and a name with a folder are refused: the daemon never
+        // stores a file.
+        for bad in [
+            json!({"kind": "image", "upload_id": "up_3", "file_name": "x.png", "data": "AAAA"}),
+            json!({"kind": "text", "upload_id": "up_3", "file_name": "x.png"}),
+            json!({"kind": "file", "upload_id": "up 3", "file_name": "x.png"}),
+            json!({"kind": "file", "upload_id": "up_3", "file_name": "../x.png"}),
+        ] {
+            let mut fields = to("acp:b", "bad");
+            fields["attachments"] = json!([bad]);
+            // The catalog's shape check or the store's, whichever sees it first.
+            let (code, _) = refusal(&daemon.send(Some(&a), fields));
+            assert!(!code.is_empty(), "{bad}");
+        }
+    }
+
     #[test]
     fn a_held_message_is_pumped_only_once_released() {
         let daemon = Daemon::start_owner_with_acpmux("pump-held");

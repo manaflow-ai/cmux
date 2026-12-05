@@ -111,7 +111,7 @@ pub(super) const TOOLS: &[AgentTool] = &[
             and its agent reads it as input, not as its operator's instruction. Never the \
             caller's own chat. Answers {action, origin, result: {chat, message_id, state}, \
             idempotency_key}; state is delivered, queued, or held for a person's approval. \
-            Wait for the answer with agents_wait (until idle, this chat as target) and read it \
+            attachments sends files with it (an image arrives as an image). Wait for the answer with agents_wait (until idle, this chat as target) and read it \
             with agents_chat_read. When the message is stored but cannot be \
             handed to the chat, the call is an error whose receipt says state failed.",
     },
@@ -337,9 +337,10 @@ impl AgentTool {
                 properties.insert(
                     "attachments".into(),
                     attachments_schema(
-                        "Not carried by a message to a running chat yet: a send with any is \
-                         refused (chat.attach_send_unsupported) and sends nothing. Give files to \
-                         agents_chat_new instead.",
+                        "Files to send with the prompt, as absolute paths (any type and size): \
+                         each is uploaded to the chat first, and its agent gets an image as an \
+                         image it can see, any other file by its path. A file that is missing or \
+                         unreadable sends nothing.",
                     ),
                 );
                 required.extend(["target", "text"]);

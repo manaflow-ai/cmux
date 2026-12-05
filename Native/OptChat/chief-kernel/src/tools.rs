@@ -172,7 +172,7 @@ pub fn tool_list(subagent: bool, allows: &dyn Fn(&str) -> bool) -> Value {
     }
     if !subagent && allows("tell") {
         list.push(json!({"name": "tell", "description": TELL_DESCRIPTION,
-         "inputSchema": {"type": "object", "properties": {"id": text, "message": text, "key": {"type": "string", "minLength": 1, "description": "Optional idempotency key: a repeat with the same key is not sent again."}, "queue": {"type": "boolean", "description": "true: a low-priority FYI that waits for the running turn to end. Default false: it is steered in, else the turn is interrupted and this is its next prompt."}}, "required": ["id", "message"], "additionalProperties": false}}));
+         "inputSchema": {"type": "object", "properties": {"id": text, "message": text, "key": {"type": "string", "minLength": 1, "description": "Optional idempotency key: a repeat with the same key is not sent again."}, "queue": {"type": "boolean", "description": "true: a low-priority FYI that waits for the running turn to end. Default false: it is steered in, else the turn is interrupted and this is its next prompt."}, "attachments": {"type": "array", "items": {"type": "string", "minLength": 2, "pattern": "^/"}, "minItems": 1, "maxItems": 16, "description": "Files to send with the message, as absolute paths on this Mac (a screenshot, a log): an image reaches the subagent as an image it sees, any other file by its path. Never paste a file's path into message to send it."}}, "required": ["id", "message"], "additionalProperties": false}}));
         list.push(json!({"name": "control", "description": CONTROL_DESCRIPTION,
          "inputSchema": {"type": "object", "properties": {
             "action": {"type": "string", "enum": CONTROL_ACTIONS},
