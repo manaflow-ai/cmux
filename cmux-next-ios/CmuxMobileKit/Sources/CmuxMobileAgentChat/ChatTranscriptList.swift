@@ -955,6 +955,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private func spillAroundReader(factor: Int = 1, keeping: Int? = nil) {
         guard steady != nil, source.pagesHistory, loaded, !surface.following, !surface.holdsTranscript,
               steadyWaitingTurns == 0, steadyWaitingBelow == 0, let seen = turnsOnScreen() else { return }
+        let began = CACurrentMediaTime()
+        defer { ChatPerfSignal.count("chat.spillMs", (CACurrentMediaTime() - began) * 1000) }
         let shown = store.shownTurns
         guard let first = shown.firstIndex(where: { $0.id == seen.first }),
               let last = shown.lastIndex(where: { $0.id == seen.last }) else { return }
@@ -2115,6 +2117,11 @@ final class ChatRowLookup {
     func reuseKey(_ id: String) -> String { rows[id]?.hostedReuseKey ?? "other" }
 
     func configureNative(_ cell: ChatNativeRowCell, id: String) {
+        let began = CACurrentMediaTime()
+        defer {
+            ChatPerfSignal.count("chat.cellNative")
+            ChatPerfSignal.count("chat.cellNativeMs", (CACurrentMediaTime() - began) * 1000)
+        }
         stale.remove(id)
         // A reused cell measures nothing for this row until it draws it.
         cell.shown = nil
@@ -2149,6 +2156,11 @@ final class ChatRowLookup {
     }
 
     func configure(_ cell: ChatRowCell, id: String) {
+        let began = CACurrentMediaTime()
+        defer {
+            ChatPerfSignal.count("chat.cellHosted")
+            ChatPerfSignal.count("chat.cellHostedMs", (CACurrentMediaTime() - began) * 1000)
+        }
         stale.remove(id)
         guard let row = rows[id] else { return }
         shownNative[id] = false

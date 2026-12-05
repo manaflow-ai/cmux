@@ -285,7 +285,10 @@ final class ChatScrollBench: NSObject {
         guard stepIndex >= 0 else { return waitUntilLoaded(scrollView, list, now) }
 
         // What is pending is laid out first, as the frame's commit would: rows and offset agree.
+        let layoutBegan = CACurrentMediaTime()
         scrollView.layoutIfNeeded()
+        let layoutMs = (CACurrentMediaTime() - layoutBegan) * 1000
+        stats.counts["chat.benchLayoutMs", default: 0] += layoutMs
         let store = list.store
         let offset = scrollView.contentOffset.y
         let bandTop = port.headerBottom() - scrollView.frame.minY
@@ -316,6 +319,8 @@ final class ChatScrollBench: NSObject {
         }
         lastFrameCounts = frameCounts
         frameCounts = [:]
+        // This tick's own layout pass is part of the frame now starting.
+        frameCounts["chat.benchLayoutMs"] = layoutMs
         if paged { stats.pageEvents += 1 }
         if stepFrames > 0, abs(contentDelta) > 1 {
             if paged {
