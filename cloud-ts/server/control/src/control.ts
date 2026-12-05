@@ -254,13 +254,26 @@ export class Control {
     return waits.length ? Promise.all(waits) : null;
   }
 
+  /**
+   * The name of the next machine a person did not name: `machine-N`, one past the highest N in use. Counting the
+   * machines instead gave two machines one name once any had been deleted.
+   */
+  private nextMachineName(): string {
+    let top = 0;
+    for (const m of this.machines.values()) {
+      const n = m.state === "deleted" ? null : /^machine-(\d{1,9})$/.exec(m.name);
+      if (n) top = Math.max(top, Number(n[1]));
+    }
+    return `machine-${top + 1}`;
+  }
+
   async createMachine(o: CreateMachineOpts): Promise<Machine> {
     const admitted = this.admit({ action: "create", size: o.size, teamId: o.teamId ?? null, pooled: !!o.pooled });
     if (admitted) await admitted;
     const now = Date.now();
     const m: Machine = {
       id: newId("m"),
-      name: o.name ?? `machine-${this.machines.size + 1}`,
+      name: o.name ?? this.nextMachineName(),
       size: o.size,
       state: "creating",
       driver: this.o.driver.name,
@@ -469,7 +482,8 @@ export class Control {
     cands.sort((a, b) => Number(this.links.has(b.id)) - Number(this.links.has(a.id)));
     const m = cands[0];
     if (!m) return null;
-    this.setMachine(m, { pooled: false, name: `chat-${m.id.slice(2, 10)}`, teamId, ownerId });
+    // A spare a chat took is that chat's machine: it is named as one made for the chat would be.
+    this.setMachine(m, { pooled: false, name: this.nextMachineName(), teamId, ownerId });
     this.refillPool();
     return m;
   }
