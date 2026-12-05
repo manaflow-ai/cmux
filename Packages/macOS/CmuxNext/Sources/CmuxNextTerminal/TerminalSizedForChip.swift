@@ -54,7 +54,7 @@ final class TerminalSizedForChip: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityHelp(ModuleResourceBundle.terminal.text("terminal.sizedFor.help", defaultValue: "Shows Connected Devices"))
-        hover.followPointer { [weak self] in self?.applyThemeColors() }
+        hover.followPointer(onChange: { [weak self] in self?.applyThemeColors() })
     }
 
     @available(*, unavailable)
