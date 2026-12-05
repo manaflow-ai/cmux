@@ -128,8 +128,11 @@ final class CEFHostView: NSView {
         super.setFrameSize(newSize)
         // After super: the fork's tracker resized the page window in the frame notice, so its compositor has the new
         // size the window's resize fence asks for (fork API 32, ``CEFLayerHosting/pageViewResized()``).
-        if !wasEmpty, newSize.width > 0, newSize.height > 0 {
-            layerHosting.pageViewResized()
+        if newSize.width > 0, newSize.height > 0 {
+            if !wasEmpty { layerHosting.pageViewResized() }
+            // An in-tree page also joins when its host comes from no size: a tab dropped into a new pane (a split)
+            // lays its host out from zero in that pane, and without the fence the window's commit showed the page's
+            // last frame pinned top-left and clipped, or the pane blank, until Chromium's next frame (CMUX-1178).
             inTree.pageViewResized()
         }
     }
