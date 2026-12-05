@@ -269,7 +269,7 @@ CMUX_SIDE_PLACEMENT=parked "$side" launch trial --env CMUX_NEXT_CLOUD_BACKEND=pr
   >>"$run_dir/out/side.log" 2>&1 || die "side-instance launch"
 "$side" agents-ready trial --timeout 180 >>"$run_dir/out/side.log" 2>&1 || say "agents-ready: $(tail -n 1 "$run_dir/out/side.log")"
 signed=0
-for attempt in 1 2 3; do
+for attempt in $(seq 1 12); do  # the copy's Cloud client can take a minute after launch
   code="$("$ncli" auth handoff mint --device "$run_id" --json 2>/dev/null \
     | python3 -I -c 'import json,sys; b=json.load(sys.stdin); b=b.get("result",b); print(b.get("code",""))' 2>/dev/null)"
   [[ -n "$code" ]] || { sleep 5; continue; }
@@ -277,7 +277,7 @@ for attempt in 1 2 3; do
       --device "$run_id" --json) >"$run_dir/out/handoff.json" 2>&1; then
     signed=1; break
   fi
-  sleep 5
+  sleep 10
 done
 unset code
 [[ "$signed" == 1 ]] || die "sign-in by handoff: $(tail -c 400 "$run_dir/out/handoff.json" 2>/dev/null)" 3
