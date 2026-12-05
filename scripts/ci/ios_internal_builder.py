@@ -5,6 +5,7 @@ Design: plans/cmux-next/ios-testflight-builder-DESIGN.md.
 
   ios_internal_builder.py plan --head SHA [--repo DIR]   decide (GitHub Actions, needs GH_TOKEN)
   ios_internal_builder.py dispatch --sha SHA [--base B]  start the build plan chose (needs GH_TOKEN)
+  ios_internal_builder.py twin --sha SHA [--base B]      from INTERNAL's run: start cmux's TestFlight build of it
   ios_internal_builder.py stamp [--project-yml FILE]     print MARKETING_VERSION and the build number
   ios_internal_builder.py admit                          runner job-started hook; exit 1 refuses
   ios_internal_builder.py watch [--loop]                 one health tick on the builder mini
@@ -350,12 +351,41 @@ def plan(head: str, runs: list[dict], changed: list[str] | None, has_cmux_next_i
     return Decision(False, f"nothing that ships in the app changed since {base[:12]}", base)
 
 
+def twin(sha: str, runs: list[dict], now: dt.datetime) -> Decision:
+    """Whether cmux INTERNAL's build of `sha` starts its cmux TestFlight twin (CMUX_TESTFLIGHT_WORKFLOW).
+
+    INTERNAL's plan already picked the head (its change rules, MIN_UPLOAD_GAP and backoff), so the twin builds the
+    same heads; on its own runs (newest first, as builder_runs reads them) it keeps INTERNAL's head rules: never a
+    head already uploaded, queued or running, a failed head waits FAILURE_BACKOFF_MAX, and failures in a row back
+    off like INTERNAL's (failure_backoff). Aziz, 2026-12-05: "make sure ... that CI for it is set up just exactly
+    like INTERNAL ios"."""
+    runs = sorted((r for r in runs if r.get("conclusion") not in ("cancelled", "skipped")),
+                  key=lambda r: (_parse(r["created_at"]), r.get("id", 0)), reverse=True)
+    mine = [r for r in runs if r["sha"] == sha]
+    if any(r.get("conclusion") == "success" for r in mine):
+        return Decision(False, f"{sha[:12]} is already in cmux (com.cmux.app)", None)
+    if any(r.get("status") != "completed" for r in mine):
+        return Decision(False, f"a cmux build of {sha[:12]} is already queued or running", None)
+    failed = next((r for r in mine if r.get("conclusion") == "failure"), None)
+    if failed and now - _parse(failed["created_at"]) < FAILURE_BACKOFF_MAX:
+        return Decision(False, f"the cmux build of {sha[:12]} failed (run {failed.get('id')}); it retries after "
+                               f"{FAILURE_BACKOFF_MAX}", None)
+    streak, newest = failure_streak(runs)
+    wait = failure_backoff(streak)
+    if newest and now - _parse(newest["created_at"]) < wait:
+        return Decision(False, f"BLOCKED: {streak} cmux builds failed in a row (newest run {newest.get('id')}); "
+                               f"backing off {wait} after it", None)
+    return Decision(True, f"cmux INTERNAL builds {sha[:12]}", None)
+
+
 def admit(env: dict, free_bytes: int, min_free: int = MIN_FREE_BYTES) -> tuple[bool, str]:
-    """Admit only the builder's archive job, dispatched on rc/cnx-ios-builder in manaflow-ai/cmux."""
+    """Admit only a builder's archive job (cmux INTERNAL's, or its cmux TestFlight twin's: the same feat-cmux-next
+    commit, no secret), dispatched on rc/cnx-ios-builder in manaflow-ai/cmux."""
     workflow_ref = env.get("GITHUB_WORKFLOW_REF", "")
     checks = [
         (env.get("GITHUB_REPOSITORY", "") == REPO, f"repository {env.get('GITHUB_REPOSITORY') or '<unset>'} is not {REPO}"),
-        (workflow_ref.startswith(f"{REPO}/{BUILD_WORKFLOW}@"), f"workflow {workflow_ref or '<unset>'} is not {BUILD_WORKFLOW}"),
+        (any(workflow_ref.startswith(f"{REPO}/{w}@") for w in (BUILD_WORKFLOW, CMUX_TESTFLIGHT_WORKFLOW)),
+         f"workflow {workflow_ref or '<unset>'} is not {BUILD_WORKFLOW} or {CMUX_TESTFLIGHT_WORKFLOW}"),
         (env.get("GITHUB_JOB", "") == BUILD_JOB, f"job {env.get('GITHUB_JOB') or '<unset>'} is not {BUILD_JOB}"),
         (env.get("GITHUB_EVENT_NAME", "") == "workflow_dispatch",
          f"event {env.get('GITHUB_EVENT_NAME') or '<unset>'} is not workflow_dispatch"),
@@ -365,7 +395,8 @@ def admit(env: dict, free_bytes: int, min_free: int = MIN_FREE_BYTES) -> tuple[b
     for ok, reason in checks:
         if not ok:
             return False, reason
-    return True, "admitted: cmux-next INTERNAL iOS archive"
+    lane = "cmux TestFlight" if workflow_ref.startswith(f"{REPO}/{CMUX_TESTFLIGHT_WORKFLOW}@") else "INTERNAL"
+    return True, f"admitted: cmux-next {lane} iOS archive"
 
 
 # ---- GitHub Actions side: plan ----
@@ -460,10 +491,11 @@ def with_api_wait(read, budget: dt.timedelta, what: str, runner=subprocess.run, 
     raise GitHubUnavailable(f"{what}: gave up after 10000 tries")
 
 
-def builder_runs(runner=subprocess.run, sleep=time.sleep) -> list[dict]:
-    """Recent builds; each run's title is "cmux-next-ios INTERNAL <sha> ..." (the workflow's run-name)."""
+def builder_runs(runner=subprocess.run, sleep=time.sleep, workflow: str = BUILD_WORKFLOW) -> list[dict]:
+    """Recent builds; each run's title is "cmux-next-ios INTERNAL <sha> ..." (the workflow's run-name), or
+    "cmux-next-ios cmux TestFlight <sha>" for CMUX_TESTFLIGHT_WORKFLOW."""
     try:
-        data = _gh_json([f"repos/{REPO}/actions/workflows/ios-internal-nightly.yml/runs?per_page=50"],
+        data = _gh_json([f"repos/{REPO}/actions/workflows/{Path(workflow).name}/runs?per_page=50"],
                         runner=runner, sleep=sleep)
     except subprocess.CalledProcessError as error:
         # GitHub answers 404 until the workflow's first run registers it.
@@ -773,6 +805,26 @@ def cmd_dispatch(sha: str, base: str, runner=subprocess.run, sleep=time.sleep, c
     return 0
 
 
+def cmd_twin(sha: str, base: str, runner=subprocess.run, sleep=time.sleep,
+             now: dt.datetime | None = None) -> int:
+    """cmux INTERNAL's builder run starts the cmux TestFlight build of the same commit (twin() says whether). An
+    unreadable run list dispatches anyway: the twin's concurrency group keeps one build running and one waiting."""
+    try:
+        runs = builder_runs(runner=runner, sleep=sleep, workflow=CMUX_TESTFLIGHT_WORKFLOW)
+    except (GitHubUnavailable, subprocess.CalledProcessError, OSError, ValueError) as error:
+        print(f"::warning::could not read the cmux TestFlight builds ({str(error)[:200]}); dispatching {sha[:12]}")
+        runs = []
+    decision = twin(sha, runs, now or dt.datetime.now(dt.timezone.utc))
+    print(f"cmux (com.cmux.app) twin of {sha[:12]}: {'build' if decision.build else 'skip'}: {decision.reason}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as fh:
+            fh.write(f"cmux (com.cmux.app) TestFlight twin of {sha[:12]}: {decision.reason}\n")
+    if not decision.build:
+        return 0
+    return cmd_dispatch(sha, base, runner=runner, sleep=sleep, workflow=CMUX_TESTFLIGHT_WORKFLOW)
+
+
 def cmd_stamp(project_yml: Path, last: str | None) -> int:
     version = marketing_version(project_yml.read_text())
     number = next_build_number(dt.datetime.now(dt.timezone.utc), last)
@@ -981,6 +1033,9 @@ def main(argv: list[str]) -> int:
     d.add_argument("--submittable", action="store_true", help="the App Review candidate build (gated internal-submission)")
     d.add_argument("--workflow", default=BUILD_WORKFLOW, choices=(BUILD_WORKFLOW, CMUX_TESTFLIGHT_WORKFLOW),
                    help="the builder to dispatch (default cmux INTERNAL's)")
+    tw = sub.add_parser("twin", help="from cmux INTERNAL's builder run: start the cmux TestFlight build of the same sha")
+    tw.add_argument("--sha", required=True)
+    tw.add_argument("--base", default="")
     s = sub.add_parser("stamp")
     s.add_argument("--project-yml", type=Path, default=Path(PROJECT_YML))
     s.add_argument("--last", default=None)
@@ -995,6 +1050,8 @@ def main(argv: list[str]) -> int:
         return cmd_plan(args.head, args.repo, force=args.force)
     if args.cmd == "dispatch":
         return cmd_dispatch(args.sha, args.base, submittable=args.submittable, workflow=args.workflow)
+    if args.cmd == "twin":
+        return cmd_twin(args.sha, args.base)
     if args.cmd == "stamp":
         return cmd_stamp(args.project_yml, args.last)
     if args.cmd == "admit":

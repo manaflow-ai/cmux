@@ -20,7 +20,7 @@ extension CloudMachineRoute {
 
     /// Appends `claudeAuth`'s flag (with an old-VM fallback) if a pinned FFI predates `claudeAuth`
     /// or the FFI call fell back to ``warmHomeCommand``.
-    nonisolated static func applyingClaudeAuth(_ command: String, claudeAuth: AgentSessionAttachClient.ClaudeAuth?) -> String {
+    public nonisolated static func applyingClaudeAuth(_ command: String, claudeAuth: AgentSessionAttachClient.ClaudeAuth?) -> String {
         let flag: String? = switch claudeAuth {
         case .team: "--claude-team-route"
         case .own: "--claude-machine-login"
