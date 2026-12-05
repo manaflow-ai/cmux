@@ -379,7 +379,8 @@ import Testing
         try await settle(r)
         let (v, spec) = try rootCopy(demo, root: root)
         let body = RowDraw.bodyRect(spec).offsetBy(dx: v.frame.minX, dy: v.frame.minY)
-        let band = demo.convert(CGRect(x: body.maxX - 140, y: body.maxY, width: 140, height: 30), to: nil) // window, y up
+        // Under the root, right of its middle (the receipts; the tail's blue and the replies on the left are not grey ink).
+        let band = demo.convert(CGRect(x: body.midX, y: body.maxY, width: demo.bounds.width - body.midX, height: 30), to: nil) // window, y up
         let screen = try #require(Self.windowServerImage(r.window), "the window server gave no image of the test window")
         let onScreen = try receiptInk(screen, band: band, imageTop: r.window.frame.height, scale: r.window.backingScaleFactor)
         let picture = try render(r.view)
