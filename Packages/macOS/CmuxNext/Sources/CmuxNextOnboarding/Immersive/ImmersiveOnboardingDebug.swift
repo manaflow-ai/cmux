@@ -4,7 +4,8 @@ import Foundation
 /// Drives an active or newly opened `ImmersiveOnboardingController` from `debug.onboarding`
 /// control-socket commands without duplicating parsing or state mutation inside `CmuxNextApp`.
 @MainActor
-public enum ImmersiveOnboardingDebug {
+public struct ImmersiveOnboardingDebug {
+    public init() {}
     public struct Command {
         public let close: Bool
         public let completed: Bool
