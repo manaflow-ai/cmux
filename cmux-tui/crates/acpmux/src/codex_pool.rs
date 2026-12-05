@@ -142,33 +142,86 @@ pub fn serves_unix(program: &str, path: Option<&str>) -> bool {
     if let Some(known) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return *known;
     }
-    let answer = (|| {
-        let mut child = std::process::Command::new(&found)
-            .args(["app-server", "--help"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        loop {
-            if child.try_wait().ok()?.is_some() {
-                break;
-            }
-            if std::time::Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut child.stdout.take()?, &mut text).ok()?;
-        Some(text.contains("unix://"))
-    })()
-    .unwrap_or(false);
+    // The version first: an older `app-server` (before 0.135) has no `--help` and serves stdio
+    // until the deadline.
+    let answer = quick_output(&found, &["--version"]).is_some_and(|v| version_pools(&v))
+        && quick_output(&found, &["app-server", "--help"]).is_some_and(|h| h.contains("unix://"));
     seen.lock().unwrap_or_else(|e| e.into_inner()).insert(key, answer);
     answer
+}
+
+/// The first Codex release whose shared app-server the pool can use: it serves `--listen
+/// unix://` (0.135) and unloads a thread no connection subscribes to after
+/// `thread_unload_delay_secs` (0.154). Before 0.154 an unsubscribed thread stays loaded until the
+/// server ends, so idle chats would never give their memory back and a chat could not move to
+/// another server (an upgrade's): such a Codex keeps an app-server per chat, as before.
+pub const MIN_VERSION: (u64, u64, u64) = (0, 154, 0);
+
+/// Whether `codex --version` output (`codex-cli 0.174.0`) names [`MIN_VERSION`] or later. A
+/// version it cannot read (a development build's `0.0.0`, another program) does not pool.
+pub fn version_pools(text: &str) -> bool {
+    let Some(word) =
+        text.split_whitespace().find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))
+    else {
+        return false;
+    };
+    let core = word.split(['-', '+']).next().unwrap_or_default();
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    let (Some(Some(major)), Some(Some(minor)), patch) = (parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let patch = patch.flatten().unwrap_or(0);
+    (major, minor, patch) >= MIN_VERSION
+}
+
+/// [`serves_unix`] for the relay, kept per binary identity under the pool's folder so a wake
+/// does not ask Codex again.
+#[cfg(unix)]
+fn pools(home: &Path, program: &str, binary: &str) -> bool {
+    let digest = ring::digest::digest(&ring::digest::SHA256, binary.as_bytes());
+    let name: String = digest.as_ref().iter().take(12).map(|b| format!("{b:02x}")).collect();
+    let dir = socket_for(home, uid(), "x").parent().map(Path::to_path_buf);
+    let kept = dir.as_ref().map(|d| d.join(format!("codex-{name}.pools")));
+    if !binary.is_empty()
+        && let Some(answer) = kept.as_ref().and_then(|k| std::fs::read_to_string(k).ok())
+    {
+        return answer.trim() == "1";
+    }
+    let answer = serves_unix(program, None);
+    if !binary.is_empty()
+        && let (Some(dir), Some(kept)) = (dir, kept)
+        && private_dir(&dir).is_ok()
+    {
+        let _ = std::fs::write(kept, if answer { "1" } else { "0" });
+    }
+    answer
+}
+
+/// `program ARGS`'s standard output, when it ends within 3 s.
+fn quick_output(program: &Path, args: &[&str]) -> Option<String> {
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        if child.try_wait().ok()?.is_some() {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut text).ok()?;
+    Some(text)
 }
 
 /// `program` on `path` (the launch's PATH, else this process's) when it names no folder.
@@ -514,9 +567,19 @@ fn uid() -> u32 {
 fn link_main(args: &[OsString]) -> Result<()> {
     let (program, launch) = after_dashes(args)?;
     let split = split_env(std::env::vars());
+    let binary = fingerprint(&program, None);
+    // The daemon pools only a Codex that can (`serves_unix`); a relay started another way, or
+    // after Codex was replaced by an older one, asks too (once per binary: the answer is kept).
+    if !pools(&crate::config::home(), &program, &binary) {
+        eprintln!(
+            "acpmux codex-link: this Codex cannot serve the shared app-server (it needs {}.{}.{} or later); running this chat's own",
+            MIN_VERSION.0, MIN_VERSION.1, MIN_VERSION.2
+        );
+        return Err(exec_own(&program, &launch));
+    }
     // The binary's identity keys the server too (upgrades), not its env.
     let mut keyed = split.server.clone();
-    keyed.insert("\0codex-binary".into(), fingerprint(&program, None));
+    keyed.insert("\0codex-binary".into(), binary);
     let key = key(uid(), &program, &launch, &keyed);
     let chat = ["ACPMUX_SESSION_ID", "CMUX_AGENT_SESSION"]
         .iter()

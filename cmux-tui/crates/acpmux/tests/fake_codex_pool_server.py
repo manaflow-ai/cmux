@@ -13,7 +13,9 @@ FAKE_POOL_LOG (one JSON line each, with the connection's number and this process
 `initialize` answers the pid and the keeper's (the parent's).
 
 Without `--listen` it is a plain stdio app-server whose `initialize` answers `{"mode": "stdio"}`.
-FAKE_POOL_NO_LISTEN=1 exits at once when asked to listen (a Codex too old for it).
+FAKE_POOL_NO_LISTEN=1 exits at once when asked to listen (a Codex too old for it), and its
+`app-server --help` names no `unix://`. `--version` answers `codex-cli $FAKE_CODEX_VERSION`
+(0.174.0 by default), as the pool's version gate asks.
 """
 import asyncio
 import base64
@@ -176,6 +178,13 @@ async def listen(path):
 
 def main():
     args = sys.argv[1:]
+    if args == ["--version"]:
+        print(f"codex-cli {os.environ.get('FAKE_CODEX_VERSION', '0.174.0')}")
+        return
+    if "--help" in args:
+        no_listen = os.environ.get("FAKE_POOL_NO_LISTEN") == "1"
+        print("--listen <URL>  stdio://" + ("" if no_listen else ", unix://, unix://PATH"))
+        return
     if "--listen" in args:
         if os.environ.get("FAKE_POOL_NO_LISTEN") == "1":
             sys.exit(2)

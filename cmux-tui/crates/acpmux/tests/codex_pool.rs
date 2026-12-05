@@ -27,7 +27,7 @@ struct Link {
 impl Link {
     fn start(home: &Path, log: &Path, session: &str, extra: &[(&str, &str)]) -> Self {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_acpmux"));
-        cmd.args(["codex-link", "--", "python3", FAKE, "app-server"])
+        cmd.args(["codex-link", "--", FAKE, "app-server"])
             .env("ACPMUX_HOME", home)
             .env("FAKE_POOL_LOG", log)
             .env("ACPMUX_SESSION_ID", session)
@@ -404,4 +404,29 @@ fn past_32_chats_a_launch_gets_another_server() {
         // SAFETY: the test's own keepers.
         unsafe { libc::kill(keeper as i32, libc::SIGTERM) };
     }
+}
+
+#[test]
+fn a_codex_before_0_154_keeps_an_app_server_per_chat() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("h");
+    let log = tmp.path().join("pool.log");
+    std::fs::create_dir_all(&home).unwrap();
+    // It listens on a socket, but keeps a thread no chat subscribes to loaded.
+    let mut a = Link::start(&home, &log, "chat-a", &[("FAKE_CODEX_VERSION", "0.153.0")]);
+    let (ia, _) = a.call("initialize", json!({}));
+    assert_eq!(ia["result"]["mode"], "stdio", "{ia}");
+    let (s, _) = a.call("thread/start", json!({}));
+    assert!(s["result"]["thread"]["id"].as_str().unwrap().starts_with("stdio-thread-"));
+    let (t, _) = a.call("turn/start", json!({"threadId": "x", "input": []}));
+    assert!(t.get("result").is_some());
+    a.end();
+    let socks = std::fs::read_dir(pool_socket_dir(&home))
+        .map(|d| {
+            d.filter_map(Result::ok)
+                .filter(|e| e.path().extension().is_some_and(|x| x == "sock"))
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(socks, 0, "no shared server started");
 }

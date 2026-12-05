@@ -159,11 +159,34 @@ fn only_a_codex_that_listens_on_a_socket_is_pooled() {
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p
     };
-    let new =
-        write("codex-new", "#!/bin/sh\necho '--listen <URL>  stdio://, unix://, unix://PATH'\n");
-    let old = write("codex-old", "#!/bin/sh\necho '--listen <URL>  stdio://, ws://IP:PORT'\n");
+    let codex = |name: &str, version: &str, help: &str| {
+        write(
+            name,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli {version}'; else echo '{help}'; fi\n"
+            ),
+        )
+    };
+    let unix = "--listen <URL>  stdio://, unix://, unix://PATH";
+    let new = codex("codex-new", "0.174.0", unix);
+    let old = codex("codex-old", "0.130.0", "--listen <URL>  stdio://, ws://IP:PORT");
+    // Listens on a socket but keeps unsubscribed threads loaded (0.135 to 0.153).
+    let no_unload = codex("codex-no-unload", "0.153.0", unix);
+    let first = codex("codex-first", "0.154.0", unix);
+    let dev = codex("codex-dev", "0.0.0", unix);
+    // Before 0.135, `app-server --help` serves stdio and never ends.
+    let hangs = write(
+        "codex-hangs",
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 0.120.0' && exit 0\nexec sleep 30\n",
+    );
     assert!(serves_unix(new.to_str().unwrap(), None));
+    assert!(serves_unix(first.to_str().unwrap(), None));
     assert!(!serves_unix(old.to_str().unwrap(), None));
+    assert!(!serves_unix(no_unload.to_str().unwrap(), None));
+    assert!(!serves_unix(dev.to_str().unwrap(), None));
+    let began = std::time::Instant::now();
+    assert!(!serves_unix(hangs.to_str().unwrap(), None));
+    assert!(began.elapsed() < std::time::Duration::from_secs(1), "the version decides first");
     let path = dir.path().to_str().unwrap();
     assert!(serves_unix("codex-new", Some(path)));
     assert!(!serves_unix("codex-missing", Some(path)));
@@ -358,4 +381,21 @@ fn a_resume_refused_while_another_server_holds_the_thread_is_sent_again() {
     rejoin.from_client(&mut list);
     let (pass, _, _) = server(&mut rejoin, json!({"id": 8, "error": {"message": "active writer"}}));
     assert!(pass);
+}
+
+#[test]
+fn the_pool_needs_codex_0_154_or_later() {
+    for (text, pools) in [
+        ("codex-cli 0.174.0", true),
+        ("codex-cli 0.154.0", true),
+        ("codex-cli 0.154.0-alpha.2", true),
+        ("codex-cli 1.0.0", true),
+        ("codex-cli 0.153.0", false),
+        ("codex-cli 0.140.0", false),
+        ("codex-cli 0.0.0", false),
+        ("codex-cli", false),
+        ("", false),
+    ] {
+        assert_eq!(version_pools(text), pools, "{text}");
+    }
 }
