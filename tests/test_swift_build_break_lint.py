@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -25,6 +26,7 @@ SCRIPT = ROOT / "scripts" / "ci" / "swift_build_break_lint.py"
 spec = importlib.util.spec_from_file_location("swift_build_break_lint", SCRIPT)
 lint = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
+sys.modules[spec.name] = lint  # Python 3.12's @dataclass looks its module up here
 spec.loader.exec_module(lint)
 
 PACKAGE = """// swift-tools-version: 6.0
