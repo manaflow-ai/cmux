@@ -233,6 +233,10 @@ import UIKit
         var waitingOnScreen = 0
     }
 
+    /// The frame budgets are checked: this suite runs alone, so the main thread's CPU time is the transcript's own
+    /// (`denseMathTakesNoWebViewAndNoFrameOverBudgetWhileTheTranscriptMoves`, #72506).
+    static var checksFrameBudget: Bool { ProcessInfo.processInfo.environment["CMUX_CHATMATH_FRAME_BUDGET"] == "1" }
+
     static func mainThreadCPUSeconds() -> Double {
         let thread = mach_thread_self()
         defer { mach_port_deallocate(mach_task_self_, thread) }
@@ -408,6 +412,12 @@ import UIKit
     /// frame it moves in takes more than a 60 Hz frame of main-thread time. Once it rests, the bodies on screen
     /// take the web views the bodies that left gave back, a few a frame, and no frame that does takes more than a
     /// 60 Hz frame either; at rest every web view is on screen (a body there waits only when more show than the cap).
+    ///
+    /// The two frame budgets charge a frame with the whole main thread's CPU time. In the kit's parallel run other
+    /// suites' main-actor work runs on that same thread, inside this test's frames (#72506: 15 moving frames from
+    /// 18.9 ms in kit 46603275249, settle frames 16.8 to 18.4 ms in a 6-suite shard), so the budgets are checked only
+    /// when this suite runs alone: `cmux-next-ios-sim.sh test only=CmuxMobileAgentChatTests/ChatMathScrollFrameTests`
+    /// (that one filter sets `CMUX_CHATMATH_FRAME_BUDGET=1`). The rest of the test holds in every run.
     @Test func denseMathTakesNoWebViewAndNoFrameOverBudgetWhileTheTranscriptMoves() async throws {
         let salt = " (\(UUID().uuidString.prefix(8)))"
         let rig = try await Self.rig(turns: 40, salt: salt, turn: Self.denseTurn, dense: true)
@@ -494,6 +504,10 @@ import UIKit
         let rested = rests.filter { $0.waiting > 0 && $0.drawnOnScreen < cap }
         #expect(rested.isEmpty, "at rest, bodies on screen waited while fewer than \(cap) on screen held a web view: \(rested)")
         #expect(takingMoving.isEmpty, "\(takingMoving.count) moving frames gave a math body a web view: \(takingMoving.prefix(4).map(describe).joined(separator: "; "))")
+        guard Self.checksFrameBudget else {
+            print("CHATMATH-DENSE budget not checked: other suites share the main thread (run this suite alone to check it)")
+            return
+        }
         #expect(overBudgetSettle.isEmpty, "\(overBudgetSettle.count) frames that gave waiting bodies web views at rest took more than \(String(format: "%.1f", budgetMs)) ms of main-thread time: \(overBudgetSettle.prefix(4).map(describe).joined(separator: "; "))")
         #expect(overBudgetMoving.isEmpty, "\(overBudgetMoving.count) moving frames took more than \(String(format: "%.1f", budgetMs)) ms of main-thread time: \(overBudgetMoving.prefix(4).map(describe).joined(separator: "; "))")
     }
