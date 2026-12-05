@@ -13,7 +13,7 @@ extension SidebarListViewComponents {
         SidebarPerfCounters.add(.listReloads, from: file, line: line)
         let signpost = Signposter.stall.begin(.stallSidebarRows, "kind=reload")
         defer { Signposter.stall.end(.stallSidebarRows, signpost) }
-        if animated, !fromModel { model.noteUserIntent() }
+        guard beginReload(animated: animated, adopt: adopt, fromModel: fromModel) else { return } // the gesture; a Pin's halves (+PinFlight)
         reloads &+= 1
         holdsModelChange = false // this reload shows the model as it is now
         // One loose row added (a create): spliced in, its row cached; nothing else is listed again (SIDEBAR INSERT 2).
@@ -61,7 +61,7 @@ extension SidebarListViewComponents {
         spliceBase = plain.map { (model.sectionsRevision, $0) } // after the apply, which forgets any other base
         // The metrics and the model structure of that full layout, for the page kept from it.
         spacePages.showsFullLayout(metrics: plain == nil ? nil : metrics, structure: model.structureRevision)
-        if let settled { landSettled(settled) } else { followLanding() }
+        if let settled { landSettled(settled) } else { followLanding(); followPinFlight() }
         inlineRename.follow()
         groupEditor.follow(groups)
         if let shown = groupEditor.shownGroup { (rowViews[.group(shown)] as? GroupHeaderRowView)?.isEditing = true }

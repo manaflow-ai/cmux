@@ -52,7 +52,7 @@ import UIKit
         let make = item ?? { mathItem($0, salt: $1) }
         list.update(items: (0 ..< n).map { make($0, salt) }, header: AnyView(EmptyView()), signature: AnyHashable(0),
                     headerContent: AnyHashable(0))
-        await FeedVisibleRowsTests.settle(window, list, rows: shown ?? n)
+        await FeedListSettle.settle(window, list, rows: shown ?? n)
         if waitsForRest { await settled(window, list) }
         return Rig(list: list, window: window)
     }

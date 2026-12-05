@@ -41,8 +41,6 @@ public struct CmuxMobileMetrics: Sendable {
     public var composerMinHeight: CGFloat = 96
     public var composerSideMargin: CGFloat = 12
     public var smallCircle: CGFloat = 36
-    /// A mini working spinner's backing disc, kept clear of a control's main symbol.
-    public var workingIndicatorBadge: CGFloat = 16
     public var ctaLargeHeight: CGFloat = 52
     /// The welcome's sign-in rows: their minimum height (they grow with
     /// Dynamic Type) and the gap between them.
@@ -149,7 +147,7 @@ public final class CmuxMobileHaptics: Sendable {
     public init() {}
 
     public var isEnabled: Bool {
-        if CmuxMobileLowPowerMode.isOn { return false }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return false }
         return UserDefaults.standard.object(forKey: settingKey) as? Bool ?? true
     }
 

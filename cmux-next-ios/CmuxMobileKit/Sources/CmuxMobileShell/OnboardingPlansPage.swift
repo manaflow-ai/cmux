@@ -2,6 +2,7 @@
 import CmuxMobileBilling
 import CmuxMobileBillingUI
 import CmuxMobileDesign
+import CmuxSpinner
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -23,8 +24,11 @@ struct OnboardingPlansPage: View {
     /// The tier the switcher shows; nil until offers load, then Pro (or the first sold).
     @State private var tier: BillingPlanID?
     @State private var left = false
-    /// Plans that didn't load load again on their own while the page shows (no Try again button).
-    @State private var autoRetry = AutoRetry()
+    /// Plans that didn't load load again on their own while the page shows (no Try again button):
+    /// the waiting retry, and how many ran since the plans last loaded.
+    @State private var retry: Task<Void, Never>?
+    @State private var retries = 0
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,10 +69,17 @@ struct OnboardingPlansPage: View {
             }
         }
         .background(theme.colors.bg.color.ignoresSafeArea())
-        // Plans that didn't load load again on their own (AutoRetry, jittered backoff while the
-        // page shows), with no Try again button. On the page, which stays while an attempt runs,
-        // not on the failure row, which leaves during each attempt and would retry at once.
-        .autoRetry(autoRetry, failing: plansFailed) { await billing.refresh() }
+        // Plans that didn't load load again on their own while the page shows in the foreground
+        // (1 s, 2 s, 4 s ... 30 s apart), with no Try again button. On the page, which stays while
+        // an attempt runs, not on the failure row, which leaves during each attempt.
+        .onChange(of: plansFailed, initial: true) { _, failed in
+            if failed { scheduleRetry() } else if retry == nil { retries = 0 }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            stopRetry()
+            if phase == .active { scheduleRetry(now: true) }
+        }
+        .onDisappear { stopRetry() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Not now") { leave() }
@@ -182,7 +193,7 @@ struct OnboardingPlansPage: View {
 
     private var loadingRow: some View {
         HStack(spacing: 10) {
-            ProgressView()
+            CmuxSpinner(.inline)
             Text("Loading plans")
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
@@ -302,6 +313,29 @@ struct OnboardingPlansPage: View {
                 // retry-prompt-ok: buying again re-sends a paid request, the person's choice.
                 : "The purchase didn't go through. Try again, or start on Free."
         }
+    }
+
+    /// Loads the plans again after the backoff, then again while they still fail.
+    private func scheduleRetry(now: Bool = false) {
+        guard retry == nil, plansFailed, scenePhase == .active, !left else { return }
+        let wait: Duration = now ? .zero : .seconds(min(30, 1 << min(retries, 5)))
+        // An intentional, bounded backoff; leaving the page or the foreground cancels it.
+        retry = Task {
+            if wait > .zero {
+                do { try await Task.sleep(for: wait) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            retries += 1
+            await billing.refresh()
+            guard !Task.isCancelled else { return }
+            retry = nil
+            if plansFailed { scheduleRetry() } else { retries = 0 }
+        }
+    }
+
+    private func stopRetry() {
+        retry?.cancel()
+        retry = nil
     }
 
     private func leave() {

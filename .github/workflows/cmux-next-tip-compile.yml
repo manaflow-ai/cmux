@@ -176,7 +176,7 @@ jobs:
         with:
           name: tip-compile-result
           path: ${{ runner.temp }}/tip-compile-result.json
-          retention-days: 7
+          retention-days: 1  # retention-class: handoff
 
       - name: Red when the tip does not compile
         if: ${{ steps.watch.outputs.verdict != 'green' }}

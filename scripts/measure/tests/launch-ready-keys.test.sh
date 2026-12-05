@@ -24,13 +24,13 @@ fail() { echo "launch-ready keys: $*" >&2; exit 1; }
 } >"$root/runs.jsonl"
 
 out="$(python3 -I "$here/launch-ready-summary.py" "$root/runs.jsonl" --state kept --keys 1)"
-grep -qx 'LR-KEYS head 1000.0 2/3' <<<"$out" || fail "head: want 'LR-KEYS head 1000.0 2/3' in: $out"
-grep -qx 'LR-KEYS base None 0/1' <<<"$out" || fail "base: want 'LR-KEYS base None 0/1' in: $out"
+grep -qx 'LR-KEYS head 1000.0 2/3' < <(printf '%s\n' "$out") || fail "head: want 'LR-KEYS head 1000.0 2/3' in: $out"
+grep -qx 'LR-KEYS base None 0/1' < <(printf '%s\n' "$out") || fail "base: want 'LR-KEYS base None 0/1' in: $out"
 echo 'launch-ready keys: LR-KEYS prints the median first key and the launches that kept one'
 
 out="$(python3 -I "$here/launch-ready-summary.py" "$root/runs.jsonl" --state kept --keys 0)"
-grep -q '^LR-KEYS' <<<"$out" && fail "keys=0 printed LR-KEYS: $out"
-grep -q '^LR-USABLE head' <<<"$out" || fail "keys=0 lost LR-USABLE: $out"
+grep -q '^LR-KEYS' < <(printf '%s\n' "$out") && fail "keys=0 printed LR-KEYS: $out"
+grep -q '^LR-USABLE head' < <(printf '%s\n' "$out") || fail "keys=0 lost LR-USABLE: $out"
 echo 'launch-ready keys: no LR-KEYS without keys=1'
 
 LR_STATE=bare LR_KEYS=1

@@ -6,7 +6,8 @@ name: cmux-next merged before compile
 # no owner (2026-11-30). On each merge this reads the head's compile jobs. One that was red or still running at the
 # merge and ends red pages the merging pull request's lane on the pull request; with no ack within 15 min it opens a
 # revert pull request of the merge commit (scripts/ci/merged_before_compile.py, tests/test_merged_before_compile.py).
-# A merge whose compiles were green at merge time ends in one API read.
+# A merge whose compiles were green at merge time ends in one API read. A merge whose `compile (changed Swift and Rust)`
+# status was still pending (cmux#73303: cheap tier, its merge did not compile) gets one warning comment.
 #
 # pull_request, not pull_request_target: a fork's run gets a read-only token, and the job skips forks.
 on:

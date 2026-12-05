@@ -322,10 +322,12 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
             with self.subTest(call=call):
                 self.assertIn('--jobs "$workers"', call)
                 self.assertNotIn("--jobs 8", call)
-        # getconf, not nproc: a mini (macOS) has no GNU coreutils. The count is the slot's: cores, CPU quota, memory.
+        # getconf, not nproc: a mini (macOS) has no GNU coreutils. The count is the slot's: cores, CPU quota (never
+        # under 4: a cpu.max can read 1 CPU for a tick), memory.
         self.assertIn('workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 --cpu-quota '
-                      '--max "$(getconf _NPROCESSORS_ONLN)")', run)
-        self.assertIn("|| workers=$(getconf _NPROCESSORS_ONLN)", run)
+                      '--quota-floor 4 --max "$(getconf _NPROCESSORS_ONLN)")', run)
+        # A failed sizing (no count) runs 8, never the host's threads: the empty-output guard and the fallback together.
+        self.assertIn('$(getconf _NPROCESSORS_ONLN)") \\\n  && [ -n "$workers" ] || workers=8\n', run)
         # The passes' deadline is the job's own timeout less 3 minutes, so the two cannot drift apart again.
         deadline = re.search(r"GUARD_JOB_STARTED:-\$step_started\} \+ \((\d+) - 3\) \* 60", run)
         self.assertIsNotNone(deadline, "no job deadline counted from the job's timeout-minutes")

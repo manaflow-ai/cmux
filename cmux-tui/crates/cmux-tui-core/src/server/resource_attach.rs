@@ -56,6 +56,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
+#[path = "app_terminal_attach.rs"]
+pub(crate) mod app_terminal_attach;
+
 pub(super) struct ResourceSurfaceAttachStart {
     pub(super) stream_id: StreamPublicId,
     pub(super) outbound: OutboundStream,
@@ -287,7 +290,7 @@ pub(super) fn prepare_terminal_resource_attach(
     ))
 }
 
-fn terminal_resource_snapshot(
+pub(super) fn terminal_resource_snapshot(
     render_service: &RenderService,
     terminal_id: &TerminalPublicId,
     frame: &SurfaceRenderFrame,
@@ -305,7 +308,7 @@ fn terminal_resource_snapshot(
     })
 }
 
-fn terminal_resource_patch(
+pub(super) fn terminal_resource_patch(
     terminal_id: &TerminalPublicId,
     state: &mut RenderClientState,
     frame: &SurfaceRenderFrame,
@@ -324,7 +327,11 @@ fn terminal_resource_patch(
     })
 }
 
-fn terminal_resource_scroll(terminal_id: &TerminalPublicId, offset: u64, at_bottom: bool) -> Value {
+pub(super) fn terminal_resource_scroll(
+    terminal_id: &TerminalPublicId,
+    offset: u64,
+    at_bottom: bool,
+) -> Value {
     json!({
         "kind":"scroll",
         "terminal_id":terminal_id,

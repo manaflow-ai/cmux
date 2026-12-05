@@ -60,11 +60,17 @@ public struct WorkspaceScreen: View {
     @State private var renameText = ""
     @State private var renameID: String?
     @State private var renamePlaceholder = "Name"
-    /// A navigation transition moves this screen (a swipe back, Back): the composer holds its
-    /// place on the page while it slides (`tabsKitHoldsKeyboard`).
-    @State private var inNavigationTransition = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    /// Developer switch `devswitch.shell.toolbarPlacement`: one toolbar at the top, or the bottom thumb row.
+    @AppStorage(CmuxMobilePreferences.Key.toolbarPlacement) private var toolbarPlacementName = CmuxMobilePreferences.defaultToolbarPlacement
+    private var toolbarPlacement: WorkspaceToolbarPlacement { .named(toolbarPlacementName) }
+    /// Settings › Horizontal tabs: the top bar's paged strip of the workspace's tabs, pane by pane.
+    @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
+    /// Developer switch `devswitch.tabs.quickSlide`: the strip's quick slide prototype.
+    @AppStorage(CmuxMobilePreferences.Key.quickSlide) private var quickSlide = CmuxMobilePreferences.defaultQuickSlide
+    /// Developer switch `devswitch.tabs.quickSlideLanding`: how the dock's card becomes the page.
+    @AppStorage(CmuxMobilePreferences.Key.quickSlideLanding) private var quickSlideLanding = CmuxMobilePreferences.defaultQuickSlideLanding
     #if DEBUG
     private let director = WorkspaceDemoDirector.shared
     #endif
@@ -91,9 +97,18 @@ public struct WorkspaceScreen: View {
 
     private var source: WorkspaceTabsSource { holder.source(makeSource) }
 
+    private var tabsTheme: TabsKitTheme {
+        var theme = TabsKitTheme.mobile
+        theme.metrics.controlsEdge = toolbarPlacement.controlsEdge
+        theme.metrics.toolbarStyle = horizontalTabs ? .pagedTabs : .address
+        theme.metrics.quickSlide = TabsKitQuickSlide(rawValue: quickSlide) ?? .off
+        theme.metrics.quickSlideLanding = TabsKitQuickSlideLanding(rawValue: quickSlideLanding) ?? .snapshot
+        return theme
+    }
+
     public var body: some View {
         TabsView(source: source, isShowingOverview: $showsGrid)
-            .tabsKitTheme(.mobile)
+            .tabsKitTheme(tabsTheme)
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
                 if showsGrid, !source.isSelectingTabs {
@@ -111,12 +126,8 @@ public struct WorkspaceScreen: View {
                 source.openedTab = nil
                 if showsGrid { showsGrid = false }
             }
-            .environment(\.tabsKitHoldsKeyboard, inNavigationTransition)
             .background(theme.colors.bg.color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            // Its own layer: the Workspaces bar (title, Macs online, Search) never
-            // draws over it through a swipe back (Leo, 2026-11-24); it slides with the list.
-            .cmuxMobilePaneLayer(inTransition: $inNavigationTransition)
             .background(InteractivePopEnabler())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
@@ -143,8 +154,7 @@ public struct WorkspaceScreen: View {
             // New Agent Chat With…: the Mac's agents and models.
             .sheet(isPresented: Binding(get: { source.choosingAgent }, set: { source.choosingAgent = $0 })) {
                 AgentChooser(load: { [source] in try await source.agentCatalog() },
-                             start: { [source] start in source.startAgentChat(start) },
-                             macID: source.workspace?.macID ?? "")
+                             start: { [source] start in source.startAgentChat(start) })
                     .presentationDetents([.medium, .large])
             }
             // + › Screen Sharing: the account's Macs; this workspace's Mac connects at once.
@@ -166,6 +176,12 @@ public struct WorkspaceScreen: View {
                             }
                     }
                 }
+            }
+            // Screen Sharing turned on or off while this workspace shows (its DEV switch, sign-out):
+            // + and the tab follow, and a hidden tab on screen falls back to the opening tab.
+            .onChange(of: screenSharing.map(ObjectIdentifier.init)) { _, _ in
+                source.screenSharing = screenSharing
+                source.offersScreenSharing = screenSharing != nil
             }
             // Rename Tab… (page and card menus), as the Mac's.
             .onChange(of: source.renamingTab?.id) { _, id in
@@ -276,6 +292,12 @@ public struct WorkspaceScreen: View {
             }
         case .close(let id): Task { _ = await source.close(id) }
         case .exit: source.exit()
+        case .palette(let shown): source.palette = shown ? .actions : nil
+        case .agentChooser(let shown): source.choosingAgent = shown
+        case .agentChats(let shown): source.showsAgentChats = shown
+        case .chatFace(let id, let chat): source.swapTerminalChat(id, to: chat ? .chat : .terminal)
+        case .rename(let id, let shown): source.renamingTab = shown ? source.workspaceTab(id) : nil
+        case .screenSharing(let shown): source.showingScreenSharing = shown
         case nil: break
         }
     }
@@ -296,6 +318,18 @@ public final class WorkspaceDemoDirector {
         case newTab(String)
         case close(String)
         case exit
+        /// The command palette's sheet, open or closed.
+        case palette(Bool)
+        /// New Agent Chat With…'s sheet, open or closed.
+        case agentChooser(Bool)
+        /// The Chats list pushed over the workspace, or popped.
+        case agentChats(Bool)
+        /// A Claude Code or Codex terminal tab's chat face (true) or terminal face.
+        case chatFace(String, Bool)
+        /// A tab's Rename sheet, open or closed.
+        case rename(String, Bool)
+        /// The Screen Sharing sheet, open or closed.
+        case screenSharing(Bool)
     }
 
     public private(set) var command: Command?
@@ -363,16 +397,7 @@ private struct InteractivePopEnabler: UIViewControllerRepresentable {
             // Not from the terminal's key bar (R4-1): its keys scroll and its
             // joystick drags sideways.
             let window = view.window
-            let start = NavigationPopExclusion.startPoint(of: recognizer, in: window)
-            if NavigationPopExclusion.shared.excludes(start, in: window) { return false }
-            // This delegate replaces UIKit's own for the full-width content pop, so it
-            // also keeps it off views with their own sideways drag: the composer's text
-            // (a caret drag, a long draft), a wide terminal or code view, a web page.
-            if #available(iOS 26.0, *), recognizer === navigationController?.interactiveContentPopGestureRecognizer,
-               NavigationPopExclusion.startsOnOwnDrag(start, in: window) {
-                return false
-            }
-            return true
+            return !NavigationPopExclusion.shared.excludes(NavigationPopExclusion.startPoint(of: recognizer, in: window), in: window)
         }
     }
 }
@@ -390,10 +415,14 @@ struct WorkspaceGridHeader: View {
         ZStack {
             VStack(spacing: 1) {
                 Text(source.workspace?.title ?? "").font(.headline)
+                    // UI tests wait on it to know the grid is up (ToolbarPlacement, TopScrollEdge, GridBottomBar).
                     .accessibilityIdentifier("workspace.grid.title")
                 Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
             }
             .lineLimit(1)
+            // A navigation title's size: past xLarge the title would outgrow the 48 pt control row
+            // and push Back off the row More sits on (VoiceOver still reads it whole).
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .frame(maxWidth: 220)
             HStack {
                 Button {
@@ -411,6 +440,8 @@ struct WorkspaceGridHeader: View {
                 Spacer()
             }
         }
+        // One control row tall, like TabsKit's top row, so Back stays level with its trailing controls.
+        .frame(height: metrics.overviewTopControl)
         .padding(.horizontal, 20)
         .padding(.top, 4)
     }

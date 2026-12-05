@@ -135,10 +135,10 @@ extension CloudMachineRequest {
     /// the plan's largest size and the folder's bytes, which keep the vCPUs and memory asked within the plan (``atLeast(cpu:memoryMb:diskMb:)``).
     /// `environment`: the Cloud environment the chat picked (`env_…`), which boots the machine in it (`cloud.environment.boot`,
     /// never the person's generic spare); nil (the chip's Auto) keeps the plain create. `footprint`: the size a projected
-    /// folder wants, within the plan (``chatFootprint``).
+    /// folder wants, within the plan (``chatFootprint``). `pick`: the size the person picked (``chatPick``).
     public init(startChatKey key: String, sizedFor pick: CloudWorkPick?, team: String?, size: CloudChatSize? = nil, diskMb: Int? = nil,
                 planMax: CloudChatSize? = nil, bytes: Int64? = nil, plan: CloudMoveCLI.StartChatPlan? = nil, environment: String? = nil,
-                footprint: CloudChatSize? = nil) {
+                footprint: CloudChatSize? = nil, pick picked: CloudChatSize? = nil) {
         self.init()
         self.environment = environment
         autosize = pick?.autosize
@@ -146,6 +146,7 @@ extension CloudMachineRequest {
         chatDiskMb = diskMb
         (chatPlanMax, chatFolderBytes) = (planMax, bytes)
         chatFootprint = footprint
+        chatPick = picked
         idempotencyKey = key
         self.team = team
         wasSent = plan?.createSent ?? false

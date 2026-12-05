@@ -36,6 +36,52 @@ import Testing
         return rows.map { ($0 - floor) / max(top - floor, 0.001) }
     }
 
+    /// Each pixel row's most opaque pixel (from the top, at 2x) in `view` drawn alone.
+    static func alphaProfile(_ view: NSView) throws -> [Double] {
+        view.layoutSubtreeIfNeeded()
+        let size = view.bounds.size
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
+                                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        rep.size = size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return (0..<rep.pixelsHigh).map { y in (0..<rep.pixelsWide).map { Double(rep.colorAt(x: $0, y: y)?.alphaComponent ?? 0) }.max() ?? 0 }
+    }
+
+    /// Lucas 2026-11-17: "maybe make the search icon 1px taller too for default", and Compact's stays exactly as it is
+    /// ("its perfect"). Measured from the search glyph's own pixels at 2x (an empty tab; a loaded page draws its
+    /// page-info glyph): Default's ink is 2 rows (1 pt) taller than Compact's, and Compact's glyph keeps its 17 pt box.
+    /// Then Lucas 2026-11-18: "the search glyph on default density can be 0.5px shorter in height". The box snaps to half
+    /// points: an 18 pt box draws 1.5 rows over Compact's (0.36 pt under the 18.5 box), the nearest to 0.5 pt under it.
+    @Test func defaultsSearchGlyphIsALittleTaller() throws {
+        func ink(_ preset: DensityPreset) throws -> (rows: Double, side: CGFloat) {
+            let design = DesignSettings.shared
+            let saved = design.densityTokens
+            defer { design.densityTokens = saved }
+            design.densityTokens = preset.tokens
+            _ = NSApplication.shared
+            let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: nil))
+            let chrome = BrowserChromeView(tab: tab)
+            chrome.frame = NSRect(x: 0, y: 0, width: 900, height: 500)
+            window.contentView = chrome
+            chrome.layoutSubtreeIfNeeded()
+            let icon = try #require(chrome.addressBar.chip.subviews.compactMap { $0 as? NSImageView }.first { !$0.isHidden })
+            let alpha = try Self.alphaProfile(icon), top = alpha.max() ?? 1
+            // Each row's share of the glyph's full ink (its tint is not opaque): the glyph's height in rows.
+            let rows = alpha.reduce(0) { $0 + $1 / max(top, 0.001) }
+            print("SEARCH|\(preset.rawValue)|side \(icon.frame.height)|rows \(rows)|\(alpha.map { Int($0 / max(top, 0.001) * 100) })")
+            return (rows, icon.frame.height)
+        }
+        let compact = try ink(.compact), cozy = try ink(.cozy)
+        #expect(compact.side == 17, "Compact's search glyph keeps its 17 pt box: \(compact.side)")
+        #expect(cozy.side == 18, "Default's search glyph has an 18 pt box: \(cozy.side)")
+        #expect(abs(cozy.rows - compact.rows - 1.5) <= 0.25,
+                "Default's search glyph is \(cozy.rows) rows at 2x, Compact's \(compact.rows): want 1.5 rows more")
+    }
+
     @Test(arguments: DensityPreset.allCases)
     func theURLsCapitalsCenterOnTheSearchGlyph(preset: DensityPreset) throws {
         let design = DesignSettings.shared

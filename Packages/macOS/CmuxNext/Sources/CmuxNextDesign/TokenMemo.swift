@@ -4,7 +4,7 @@ import CmuxNextCompat
 import CmuxNextDesignTokens
 import CmuxNextWakeups
 
-/// One composite token (`Metrics.tabStripHeight`, `PaneChromeMetrics.current`), computed once and kept
+/// One composite token (`Metrics.tabStripHeight`, `PaneChromeMetrics.current`, `OmnibarMetrics.current`), computed once and kept
 /// until an input changes, so a live window resize that lays out every strip and row many times a
 /// frame reads a stored value instead of re-walking dozens of tunables and settings. A window
 /// resize's main-thread sample (2026-11-22, Debug) had these composites at about a fifth of the busy
@@ -23,7 +23,7 @@ import CmuxNextWakeups
 /// - A scoped density (`DensityTokens.$scoped`, previews and tests) and the store's activation (not
 ///   observable: it flips once at launch) bypass or re-key the memo.
 @MainActor
-final class TokenMemo<Value> {
+package final class TokenMemo<Value> {
     private let tracking = SingleArmedTracking()
     private var stored: Value?
     private var storedEpoch = -1
@@ -34,13 +34,13 @@ final class TokenMemo<Value> {
     nonisolated private let settling = Atomic<Int>(0)
     nonisolated private let signal = TokenMemoSignal()
     /// Times ``value(_:)`` ran its `compute` (a miss, a scoped density or a settling change): tests read it.
-    private(set) var computes = 0
+    package private(set) var computes = 0
 
-    init() {}
+    package init() {}
     nonisolated deinit {}
 
     /// The kept value, else `compute()` (kept when nothing changed while it ran).
-    func value(_ compute: () -> Value) -> Value {
+    package func value(_ compute: () -> Value) -> Value {
         signal.access()
         guard DensityTokens.scoped == nil else { return counted(compute) }
         let active = TunableStore.shared.isActive

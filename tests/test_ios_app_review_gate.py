@@ -471,6 +471,11 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("subscriptions", self.run_lint("internal-submission").checked)
 
     def test_the_internal_notes_in_the_repository_pass_the_inverted_rule(self) -> None:
+        gate_file = ROOT / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift"
+        if gate_file.is_file() and gate.billing_enabled({gate_file: gate_file.read_text()}) is False:
+            # Billing off hides Settings > Plan in every build: the notes name no Plan row
+            # (test_the_repository_notes_pass_while_billing_is_off judges them).
+            self.skipTest("billing is off (BillingGate)")
         self.write_no_sale((ROOT / self.INTERNAL_NOTES).read_text())
         self.assertEqual(self.iap_findings("internal-submission"), {})
 
@@ -500,6 +505,66 @@ class AppReviewGateTests(unittest.TestCase):
         write(self.root, "Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBillingUI/MobilePlansView.swift",
               'import StoreKit\nText("Plans")\n')
         self.assertTrue({"iap.restore", "iap.disclosure", "iap.manage"} <= set(self.iap_findings("appstore")))
+
+    BILLING_GATE = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift"
+
+    def write_billing_off(self, notes: str, enabled: str = "false") -> None:
+        """A selling tree (write_billing) whose BillingGate turns billing off (v1)."""
+        self.write_billing(notes=notes)
+        write(self.root, self.BILLING_GATE, f"public enum BillingGate {{\n    public static let billingEnabled = {enabled}\n}}\n")
+
+    def test_billing_off_notes_that_promise_a_purchase_block(self) -> None:
+        selling = ('Settings > "Plan" opens "Plans". "Subscribe" buys in the Sandbox.\n'
+                   '"Restore Purchases" is there; "Manage Subscription" opens Apple\'s settings.\n')
+        self.write_billing_off(selling)
+        write(self.root, self.INTERNAL_NOTES, selling)
+        for lane in ("appstore", "internal-submission", "internal"):
+            with self.subTest(lane=lane):
+                found = self.iap_findings(lane)
+                self.assertEqual(set(found), {"iap.review-notes"}, found)
+                message = found["iap.review-notes"][0]
+                self.assertTrue(message.startswith("blocker: "), message)
+                for word in ('"Subscribe"', '"Restore Purchases"', '"Manage Subscription"', "Sandbox", "BillingGate"):
+                    self.assertIn(word, message)
+
+    def test_billing_off_with_truthful_notes_owes_no_selling_rule(self) -> None:
+        # StoreKit still linked, no restore, terms or listing Terms link: billing off owes none of them.
+        self.write_billing_off("This version offers no purchase, no subscription and no external purchase link.\n")
+        write(self.root, "cmux-next-ios/AppStoreReview/review-notes-asc-internal.txt",
+              "This version offers no purchase, no subscription and no external purchase link.\n")
+        write(self.root, "Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBillingUI/MobilePlansView.swift", 'import StoreKit\nText("Plans")\n')
+        write(self.root, "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json",
+              json.dumps({"description": "cmux for iPhone", "supportUrl": "https://cmux.com/support"}))
+        for lane in ("appstore", "internal-submission"):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.iap_findings(lane), {})
+
+    def test_billing_on_keeps_every_selling_rule(self) -> None:
+        self.write_billing_off("This version offers no purchase.\n", enabled="true")
+        self.assertIn("iap.review-notes", self.iap_findings("appstore"))
+
+    def test_the_repository_notes_pass_while_billing_is_off(self) -> None:
+        if gate.billing_enabled({ROOT / self.BILLING_GATE: (ROOT / self.BILLING_GATE).read_text()}) is not False:
+            self.skipTest("billing is on in this tree")
+        self.write_billing_off((ROOT / "cmux-next-ios/AppStoreReview/review-notes-asc.txt").read_text())
+        write(self.root, self.INTERNAL_NOTES, (ROOT / self.INTERNAL_NOTES).read_text())
+        for lane in ("appstore", "internal-submission"):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.iap_findings(lane), {})
+
+    def test_billing_off_blocks_a_listing_that_sells(self) -> None:
+        self.privacy_link()
+        self.write_billing_off("Sign in with the demo account {{DEMO_ACCOUNT_EMAIL}}.\n")
+        rel = "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json"
+        write(self.root, rel, json.dumps({"description": "cmux Go and cmux Pro are optional monthly subscriptions."}))
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_common_rejection_rules({})
+        claims = [f for f in lint.findings if f.rule == "metadata.iap-claim"]
+        self.assertEqual([f.severity for f in claims], ["blocker"], claims)
+        write(self.root, rel, json.dumps({"description": "cmux for iPhone. Terms of Use: https://cmux.com/terms-of-service"}))
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_common_rejection_rules({})
+        self.assertEqual([f for f in lint.findings if f.rule == "metadata.iap-claim"], [])
 
     def test_the_ordinary_internal_lane_keeps_the_appstore_notes_rule(self) -> None:
         # The TestFlight nightly lane submits nothing: it judges as it did before.
@@ -550,6 +615,67 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "Info.plist")
         self.assertIn("privacy.purpose-string", self.rules(lint))
         self.assertTrue(any("NSMicrophoneUsageDescription" in f.message for f in lint.findings))
+
+    def voice_package(self) -> None:
+        """The real tree's shape (I56): the recorder compiled only into DEBUG builds, a comment
+        that names it, and the judged source's store rules (their ``shipped_swift``)."""
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/AudioSessionRecorder.swift",
+              "#if os(iOS) && DEBUG\nimport AVFoundation\nlet r = try AVAudioRecorder(url: u, settings: [:])\n"
+              "let ok = await AVAudioApplication.requestRecordPermission()\n#endif\n")
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/VoiceBuild.swift",
+              "/// Release links no AVAudioRecorder or SFSpeechRecognizer.\n#if os(iOS) && !DEBUG\n"
+              "struct CompiledOutRecorder {}\n#endif\n")
+        rules = self.root / gate.STORE_RULES
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        rules.write_text((ROOT / gate.STORE_RULES).read_text())
+
+    def voice_findings(self, lint) -> list[str]:
+        return [f.message for f in lint.findings if f.rule == "privacy.purpose-string"
+                and ("NSMicrophoneUsageDescription" in f.message or "NSSpeechRecognitionUsageDescription" in f.message)]
+
+    def test_voice_compiled_out_of_release_needs_no_voice_keys(self) -> None:
+        # Source: DEBUG-only voice code and a comment ask for no key in project.yml.
+        self.voice_package()
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "project.yml")
+        self.assertEqual(self.voice_findings(lint), [])
+        # Built app: a Release binary with voice compiled out, no keys, passes (WebRTC's
+        # playback session category is not the microphone API).
+        app = self.bundle()
+        (app / "CmuxMobileApp").write_bytes(b"\x00_OBJC_CLASS_$_AVAudioPlayer\x00")
+        (app / "Frameworks/WebRTC.framework").mkdir(parents=True)
+        (app / "Frameworks/WebRTC.framework/WebRTC").write_bytes(b"\x00_AVAudioSessionCategoryPlayAndRecord\x00")
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_app_bundle(app, "a" * 40)
+        self.assertEqual(self.voice_findings(lint), [])
+
+    def test_shipped_voice_code_still_needs_its_key(self) -> None:
+        self.voice_package()
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/Dictation.swift",
+              "#if os(iOS)\nlet s = SFSpeechRecognizer()\n#endif\n")
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "project.yml")
+        self.assertEqual(len(self.voice_findings(lint)), 1)
+        self.assertIn("NSSpeechRecognitionUsageDescription", self.voice_findings(lint)[0])
+
+    def test_a_binary_that_links_voice_without_its_keys_blocks(self) -> None:
+        self.voice_package()
+        for marker, key in ((b"_OBJC_CLASS_$_AVAudioRecorder", "NSMicrophoneUsageDescription"),
+                            (b"requestRecordPermissionWithCompletionHandler:", "NSMicrophoneUsageDescription"),
+                            (b"_OBJC_CLASS_$_SFSpeechRecognizer", "NSSpeechRecognitionUsageDescription")):
+            app = self.bundle()
+            (app / "CmuxMobileApp").write_bytes(b"\x00" + marker + b"\x00")
+            lint = gate.Lint(self.root, "appstore")
+            lint.check_app_bundle(app, "a" * 40)
+            self.assertEqual(len(self.voice_findings(lint)), 1, marker)
+            self.assertIn(key, self.voice_findings(lint)[0])
+        # A DEV binary that links both, with both keys, passes.
+        app = self.bundle(NSMicrophoneUsageDescription="Record audio messages for Chief and your agents.",
+                          NSSpeechRecognitionUsageDescription="Turn your voice notes for Chief into text on this device.")
+        (app / "CmuxMobileApp").write_bytes(b"_OBJC_CLASS_$_AVAudioRecorder _OBJC_CLASS_$_SFSpeechRecognizer")
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_app_bundle(app, "a" * 40)
+        self.assertEqual(self.voice_findings(lint), [])
 
     def test_a_package_the_app_does_not_link_is_not_judged(self) -> None:
         write(self.root, "cmux-next-ios/CmuxMobileKit/Package.swift", "let p = Package()\n")

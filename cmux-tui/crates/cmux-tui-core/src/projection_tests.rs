@@ -1189,7 +1189,7 @@ fn sync_status_answers_the_contract_for_the_mounted_overlay() {
         barrier: Mutex::new(None),
         away: cmux_projection::away::Away::new(|_| {}),
     });
-    projections().lock().unwrap().insert(name.into(), projected.clone());
+    projections().lock().unwrap().insert(name.into(), projected);
 
     let status = sync_status::answer(&pin_line(name, None)).unwrap();
     assert_eq!(status["schema"], "cmux.sync-status.v1");

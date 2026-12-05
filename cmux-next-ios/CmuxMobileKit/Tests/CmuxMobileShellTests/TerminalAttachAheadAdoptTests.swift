@@ -71,7 +71,7 @@ import UIKit
         Self.show(rig.content, tab, in: rig.workspace)
         #expect(rig.made().count == 1, "the page asked for its own session instead of adopting the one started ahead")
         let model = try #require(rig.content.model(forTabID: tab.id))
-        #expect(model.session.underlyingSession === rig.made()[0])
+        #expect((model.session as AnyObject) === rig.made()[0])
         #expect(rig.made()[0].stops == 0)
         #expect(rig.content.ahead.count == 0)
         #expect(rig.content.ahead.taken == 1)
@@ -86,7 +86,7 @@ import UIKit
         #expect(rig.made()[0].stops == 1)
         Self.show(rig.content, tab, in: rig.workspace)
         #expect(rig.made().count == 2)
-        #expect(rig.content.model(forTabID: tab.id)?.session.underlyingSession === rig.made()[1])
+        #expect(rig.content.model(forTabID: tab.id).map { $0.session as AnyObject } === rig.made()[1])
     }
 
     @Test func aWarmTabStartsNothingAndTheCapHolds() throws {

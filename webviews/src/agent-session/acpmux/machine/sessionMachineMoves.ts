@@ -10,7 +10,7 @@ import { machinePlaceModes, machinePlaceOpen, MACHINE_PLACE_KEYS } from "../hybr
 import type { PlaceState } from "../place/placeModel";
 import type { Translate } from "../i18n";
 import type { MachineChipActions, MachineChoices } from "./MachineChip";
-import { moveDestinationName, shownMachineName } from "./machineChipModel";
+import { failedText, moveDestinationName, shownMachineName } from "./machineChipModel";
 import type { OffloadReasons } from "../environments";
 
 /// The moves the chat's right-click menu offers now (`pane.tabState` `moves`): the composer's picker offers the same.
@@ -74,14 +74,17 @@ export function machineMenuEntries(
     const to = moveDestinationName(move, shownMachineName(localName) ?? t("place.thisMac"), t("place.cloud"));
     out.push({ id: "cancel", label: t("machineChip.cancelMove", { to }), run: actions.cancel });
   }
-  if (!moving && !(stopped && move.canRetry) && !onCloud && offloads.includes("move"))
+  // The place choices are the moves (`chatPlace.set`): with Cloud among them there is no second Move to Cloud row,
+  // and with Local among them no second Bring Back row (the web chooser's rule, MachineChip.tsx).
+  const choiceModes = choices ? machinePlaceModes(choices.modes) : [];
+  if (!moving && !(stopped && move.canRetry) && !onCloud && offloads.includes("move") && !choiceModes.includes("cloud"))
     out.push({
       id: "move",
       label: t("composer.moveToCloud"),
       ...(offloadReasons.move ? { disabled: true } : {}),
       run: () => actions.move("move"),
     });
-  if (!moving && onCloud && offloads.includes("bringBack"))
+  if (!moving && onCloud && offloads.includes("bringBack") && !choiceModes.includes("local"))
     out.push({
       id: "bringBack",
       label: t("composer.bringBackLocal"),
@@ -93,7 +96,7 @@ export function machineMenuEntries(
   if (stopped)
     out.push({
       id: "failed",
-      label: move.reason ? t("machineChip.lastFailed", { reason: move.reason }) : t("machineChip.lastFailedPlain"),
+      label: failedText(move, t, shownMachineName(localName) ?? t("place.thisMac")),
       disabled: true,
       run: () => undefined,
     });

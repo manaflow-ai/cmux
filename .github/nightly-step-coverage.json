@@ -380,6 +380,10 @@
       "await-nightly-tree-marker": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Wait for the build commit's tree-commit marker": {"pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"}},
+      "macos-matrix-nightly": {
+        "Check every supported macOS, one at a time": {"nightly_only": "launches the final notarized DMG the nightly hands over in a Tart VM of each supported macOS on the VM host, one image at a time; only a release run has one (tests/test_ci_macos_matrix_gate.py runs the gate with a stand-in Tart)"},
+        "macOS matrix passed": {"plumbing": true},
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"}},
       "publish-nightly": {
         "Mint the private-names read token": {"nightly_only": "mints a GitHub App token with contents read on the private cmuxterm-hq repository for the release notes' private-names checker (#70739); continue-on-error, and a pull request gets no App key"},
         "Fetch the private-names checker for the notes": {"nightly_only": "reads the private-names checker from the private cmuxterm-hq repository with that token (#70739); a pull request has no token for it, and the step exits 0 on any failure. release-notes.py --private-names runs on fixtures in tests/test_cmux_next_release_notes.py"},
@@ -399,6 +403,7 @@
         "Send this job's gh calls as the release App, github.token as the fallback": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly publish jobs send gh calls as the release App first"},
         "Wait through GitHub API rate limits in this job's gh calls": {"pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"},
         "Select the build to publish": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next pending notarization continuation"},
+        "Refuse a build the macOS matrix did not check": {"pr": "ci-guards.yml:workflow-guard-tests:The NIGHTLY macOS VM matrix gate holds a build that fails on a supported macOS"},
         "Require every DMG to match a tested digest": {"nightly_only": "inline shell over the verify jobs' tested/*.sha256 and the signed DMGs; no pull-request dry run yet. Follow-up: tests/test_nightly_tested_dmg_gate.py runs this run block on fixture DMGs"},
         "Recheck the recovered build against both feeds": {"pr": "ci-guards.yml:workflow-guard-tests:Validate nightly version numbers per track"},
         "Verify SSH daemon assets survived artifact transfer": {"pr": "pr-pipeline.yml:linux:Run the routed linux steps (ci/steps.toml)", "note": "ci/steps.toml step remote-daemon-packaging, the commands of cmux-next-remote-daemon.yml step 'Reject broken app bundles and daemon artifacts'"},
@@ -675,6 +680,10 @@
         "Bundle the cmux-tui client": {"pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"},
         "Pack the prebuilt app": {"plumbing": true}
       },
+      "place-nightly-next-hedge": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
+        "Place the hedge off nightly-next-one's Mac": {"nightly_only": "reads this run's jobs until nightly-next-one has a signer Mac, then pins the hedge elsewhere; pull requests run neither (tests/test_nightly_next_hedge_place.py exercises it with fixtures)"}
+      },
       "nightly-next-hedge-verdict": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Write one row per signer and flag a split verdict": {"nightly_only": "compares nightly-next-one's and the hedge compile's results on the two signer Macs; pull requests run neither (scripts/ci/nightly_next_hedge_verdict.py, docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-hedge.md)"}
@@ -771,6 +780,7 @@
         "Refuse stray processes before secrets (publication)": {"nightly_only": "reads the signing Mac's own process table (ps -E, lsof); tests/test_refuse_stray_processes.py runs scripts/ci/refuse_stray_processes.py on fixtures and on a real detached child"},
         "Start the nearest deltas and the notes fetch (no key, no token)": {"nightly_only": "downloads the live feed's nearest earlier DMGs from R2 and runs BinaryDelta on the notarized DMG on the signing Mac; tests/test_nightly_next_one_job.py holds its place and that it gets no secret"},
         "Wait for the nearest deltas and the notes fetch": {"plumbing": true},
+        "Wait for the macOS matrix job's verdict": {"nightly_only": "waits for this run's macos-matrix-nightly job, which launches the final notarized DMG in a VM of each supported macOS on the VM host, and fails closed on anything but its pass; only a release run has a DMG (tests/test_ci_macos_matrix_gate.py runs the wait on fixtures)"},
         "Package unsigned app for signer shadow": {"plumbing": true},
         "Record unsigned app digest for signer shadow": {"plumbing": true},
         "Refuse stray processes before the Sparkle key": {"nightly_only": "reads the signing Mac's own process table (ps -E, lsof); tests/test_refuse_stray_processes.py runs scripts/ci/refuse_stray_processes.py on fixtures and on a real detached child"},

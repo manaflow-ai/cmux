@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/macho_minos.py"
+FLOOR_14 = ROOT / "scripts/ci/macos-floor/swift-exports-14.bin"
 FLOOR_15 = ROOT / "scripts/ci/macos-floor/swift-exports-15.bin"
 sys.path.insert(0, str(SCRIPT.parent))
 import macho_minos  # noqa: E402
@@ -23,6 +24,8 @@ import macho_minos  # noqa: E402
 LOGGER_IS_ENABLED = "_$s2os6LoggerV9isEnabled4typeSbSo0a5_log_E2_ta_tF"
 LOGGER_INIT = "_$s2os6LoggerV9subsystem8categoryACSS_SStcfC"
 LIBSWIFTOS = "/usr/lib/swift/libswiftos.dylib"
+# MutableCollection.moveSubranges(_:to:) with RangeSet: libswiftCore exports it from macOS 15 (Swift 6), not on 14.
+MOVE_SUBRANGES = "_$sSMsE13moveSubranges_2toSny5IndexQzGs8RangeSetVyADG_ADtF"
 
 
 def dylib_command(cmd: int, name: str) -> bytes:
@@ -52,16 +55,18 @@ def macho(symbol: str, weak_import: bool = False, weak_library: bool = False) ->
 
 
 class FloorSymbolsTest(unittest.TestCase):
-    def scan(self, binary: bytes, floor_symbols: list[str]) -> subprocess.CompletedProcess:
+    def scan(self, binary: bytes, floor_symbols: list[str] | None = None, exports_dir: Path | None = None) -> subprocess.CompletedProcess:
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         app = tmp / "Probe.app"
         (app / "Contents/MacOS").mkdir(parents=True)
         (app / "Contents/Info.plist").write_bytes(
             b'<?xml version="1.0"?><plist version="1.0"><dict><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>')
         (app / "Contents/MacOS/probe").write_bytes(binary)
-        floor = tmp / "floor"
-        floor.mkdir()
-        (floor / "swift-exports-14.bin").write_bytes(b"".join(sorted(macho_minos.symbol_hash(s) for s in floor_symbols)))
+        floor = exports_dir
+        if floor is None:
+            floor = tmp / "floor"
+            floor.mkdir()
+            (floor / "swift-exports-14.bin").write_bytes(b"".join(sorted(macho_minos.symbol_hash(s) for s in floor_symbols)))
         return subprocess.run([sys.executable, "-I", str(SCRIPT), "scan", str(app), "--exports-dir", str(floor)],
                               capture_output=True, text=True)
 
@@ -89,13 +94,24 @@ class FloorSymbolsTest(unittest.TestCase):
         self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
 
     def test_the_checked_in_list_lacks_logger_is_enabled(self):
-        """The 14.0 floor is checked against the list made on macOS 15.7.4 by `macho_minos.py exports` (CI has no macOS
-        14 runner): it has Logger but not isEnabled(type:)."""
-        self.assertEqual(macho_minos.floor_list("14.0"), FLOOR_15)
+        """The 14.0 floor is checked against the list made on macOS 14.8.7 by `macho_minos.py exports` (a macOS 14
+        VM): it has Logger but not isEnabled(type:)."""
+        self.assertEqual(macho_minos.floor_list("14.0"), FLOOR_14)
         exports = macho_minos.load_floor_exports("14.0")
-        self.assertIsNotNone(exports, FLOOR_15)
+        self.assertIsNotNone(exports, FLOOR_14)
         self.assertIn(macho_minos.symbol_hash(LOGGER_INIT), exports)
         self.assertNotIn(macho_minos.symbol_hash(LOGGER_IS_ENABLED), exports)
+
+    def test_a_symbol_new_in_macos_15_fails_the_14_floor(self):
+        """The class the macOS 15 list could not catch: a Swift symbol that macOS 15 adds. macOS 15's own list has
+        it, so a scan against that list passes; the checked-in list for the 14.0 floor fails it and names it."""
+        floor15 = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (floor15 / "swift-exports-15.bin").write_bytes(FLOOR_15.read_bytes())
+        self.assertEqual(self.scan(macho(MOVE_SUBRANGES), exports_dir=floor15).returncode, 0)
+        run = self.scan(macho(MOVE_SUBRANGES), exports_dir=FLOOR_14.parent)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn(MOVE_SUBRANGES, run.stdout)
+        self.assertIn("swift-exports-14.bin", run.stdout)
 
 
 if __name__ == "__main__":

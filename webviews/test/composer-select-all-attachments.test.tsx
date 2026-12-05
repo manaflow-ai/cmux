@@ -16,7 +16,7 @@ import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { inlineToken } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
-const { composerCopy, forgetCopy, pastePlan, rememberCopy, writeComposerCopy } = await importWithDom(
+const { composerCopy, forgetCopy, immediateCopyHtml, pastePlan, rememberCopy, writeComposerCopy } = await importWithDom(
   () => import("../src/agent-session/acpmux/composer/composerCopy"),
 );
 
@@ -541,4 +541,59 @@ test("composerCopy: a whole selection carries the strip's attachments before the
   expect(copy.parts).toEqual([{ item: 0, id: "strip" }, { text: "a " }, { item: 1, id: IMAGE.id }]);
   // Not whole: the strip's stay out.
   expect(composerCopy([{ text: "a " }, { id: IMAGE.id }], false, [IMAGE, strip])!.items).toHaveLength(1);
+});
+
+// https://github.com/manaflow-ai/cmux/issues/74005: "sometimes we only copy the text or we only
+// copy the image when we paste". The host writes a copy's files to the pasteboard only after it read
+// and wrote each one; until then (or for good, when it refused) the pasteboard held what the copy
+// event wrote, the text alone. The copy event now writes the images beside the text itself.
+for (const [order, draft] of [
+  ["an image before the text", `${inlineToken(IMAGE.id)} the menu bar should likely disappear`],
+  ["text around an image", `the menu bar ${inlineToken(IMAGE.id)} should likely disappear`],
+] as const)
+  test(`a copy of ${order} pasted before the host's write lands brings the image and the text`, async () => {
+    // The host never answers: only the copy event's own clipboard exists.
+    pendingCopies();
+    const first = await openComposer();
+    await act(async () => first.current!.restore(draft, [IMAGE]));
+    await until(() => Boolean(field().querySelector("[data-inline-attachment]")), "the placed attachment");
+    await act(async () => markdownField().selectAll());
+    const { written } = await clip("copy");
+    const text = written.get("text/plain")!;
+    expect(text.replace(/\s+/g, " ").trim()).toBe("the menu bar should likely disappear");
+    expect(written.get("text/html")).toContain(`<img src="data:image/png;base64,${pngBase64}"`);
+    // Chief's or another chat's composer: the paste is exactly what the copy event wrote.
+    act(() => root?.unmount());
+    root = undefined;
+    const second = await openComposer();
+    const data = {
+      files: [],
+      types: ["text/plain", "text/html"],
+      getData: (type: string) => written.get(type) ?? "",
+    };
+    const event = new dom.window.Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: data });
+    await act(async () => {
+      field().dispatchEvent(event);
+    });
+    await until(() => (second.current!.wakeState().attachments ?? []).length === 1, "the pasted image");
+    await until(() => Boolean(field().querySelector("[data-inline-attachment]")), "the image in the prompt");
+    expect(markdownField().plainText().replace(/\s+/g, " ").trim()).toBe("the menu bar should likely disappear");
+    expect(second.current!.wakeState().attachments![0]!.mimeType).toBe("image/png");
+  });
+
+test("immediateCopyHtml: each image with bytes in order with the text; none without one", () => {
+  const second = { ...IMAGE, id: "two", name: 'a"<b>.png', mimeType: "image/jpeg" };
+  const copy = composerCopy([{ text: "x <y> " }, { id: IMAGE.id }, { text: " & z" }, { id: second.id }], false, [
+    IMAGE,
+    second,
+  ])!;
+  expect(immediateCopyHtml(copy)).toBe(
+    `<span style="white-space: pre-wrap">x &lt;y&gt; <img src="data:image/png;base64,${pngBase64}" alt="Screenshot.png"> &amp; z` +
+      `<img src="data:image/jpeg;base64,${pngBase64}" alt="a&quot;&lt;b&gt;.png"></span>`,
+  );
+  // A file by its path (no bytes here) or an SVG stays the host's to write.
+  expect(immediateCopyHtml(composerCopy([{ text: "a" }, { id: LINK.id }], false, [LINK])!)).toBeUndefined();
+  const svg = { ...IMAGE, id: "svg", mimeType: "image/svg+xml" };
+  expect(immediateCopyHtml(composerCopy([{ id: "svg" }], false, [svg])!)).toBeUndefined();
 });

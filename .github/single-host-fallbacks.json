@@ -506,6 +506,12 @@
       "after_minutes": 25,
       "served_by": "Kept in the maintainers' notes.",
       "note": "Kept in the maintainers' notes."
+    },
+    "cmux-lawrence-2": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
     }
   },
   "nightly_job_outputs": {

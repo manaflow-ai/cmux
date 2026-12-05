@@ -225,6 +225,16 @@ def trusted_runner_line(workflow: str, line: str) -> bool:
         workflow in LEGACY_TRUSTED_RUNNER_WORKFLOWS and LEGACY_TRUSTED_RUNNER_LINE.match(line)))
 
 
+# An outsider-started job holding a token or key may also name one one-job GCP JIT label as a literal right after the
+# fork branch (tests/test_ci_write_token_jit_label.py; #67653 wrote the switch out): a VM made for that one job and
+# deleted after it, which no persistent runner carries and no variable moves. Outsider-triggered jobs only; a
+# merge-gating job still takes trusted_runner_line.
+OUTSIDER_JIT_LABELS = ("cmux-gcp-secret-jit-x64", "cmux-gcp-pr-control-jit-x64")
+OUTSIDER_JIT_LINE = re.compile(r"^\s*runs-on:\s*(?:" + "|".join(
+    re.escape(f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{label}' }}}}")
+    for label in OUTSIDER_JIT_LABELS) + r")\s*(?:#.*)?$")
+
+
 # Merge-gating checks: a ruleset requires them, so they must not depend on one runner provider.
 # Derived, not hand-kept: every job that reports a context in REQUIRED_CHECKS
 # (scripts/ci/required_status_checks.py, kept honest by required-checks-drift.yml), plus the
@@ -745,9 +755,10 @@ FORK_WRAPPED_POOL_READ = re.compile(
 # to that branch so the detector does not mistake the guarded owner route for
 # an unguarded fork path. Since #43860 the fallback of some routes starts with
 # the switch's `pr-rescue` read: that clause is optional here, as an exact text.
+# The fork's label is Blacksmith or, since #68244 retired those, GitHub-hosted macos-NN.
 FORK_WRAPPED_GUARDED_POOL_READ = re.compile(
     r"\((github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != "
-    r"github\.repository && 'blacksmith-[^']+') \|\| "
+    r"github\.repository && '(?:blacksmith-[^']+|macos-\d+)') \|\| "
     r"\((?:\(vars\.CI_BLACKSMITH_MACOS != 'pr-rescue' \|\| github\.run_attempt < 2 \|\| "
     r"github\.event_name != 'pull_request' && \(github\.event_name != 'workflow_dispatch' \|\| "
     r"!contains\(fromJSON\('\[\"github-actions\[bot\]\",\"cmux-bot\[bot\]\"\]'\), github\.triggering_actor\) \|\| "
@@ -883,10 +894,6 @@ FORK_SAFE_PICKER_OUTPUTS = {
     ("ci-macos.yml", "macos-compile-admission"): (
         "its `runner` output is CMUX_PRODUCT_RUNNER, which restates admission's own runs-on; that runs-on reads "
         "inputs.pr_runner, so the gate above already holds it to the fork branch first (Blacksmith for a fork)"
-    ),
-    ("test-ios.yml", "runner"): (
-        "ios_runner_pool.py --fork returns its ephemeral Blacksmith pool for a fork head before reading any "
-        "variable (tests/test_ci_pr_runner_pool.py test_a_fork_pull_request_never_routes_or_reads)"
     ),
 }
 
@@ -1030,7 +1037,7 @@ def outsider_runner_errors(name: str, text: str) -> list[str]:
         if OWNED_RUNNER_SELECTOR.search(line):
             errors.append(f"{name}:{number} reads a runner selector: {line.strip()}")
         elif (re.match(r"^\s*runs-on:", line) and not HOSTED_LITERAL_RUNNER.match(line)
-              and not trusted_runner_line(name, line)):
+              and not trusted_runner_line(name, line) and not OUTSIDER_JIT_LINE.match(line)):
             errors.append(f"{name}:{number} is not a GitHub-hosted label: {line.strip()}")
     return errors
 
@@ -1528,8 +1535,14 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         checked = 0
         failures = []
         for path in fork_exercised_workflows():
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            text = path.read_text(encoding="utf-8")
+            # A job whose own `if` keeps every fork pull request out never reads its pin for one (#45778's PagedList
+            # stress route job).
+            excluded_lines = fork_excluded_job_lines(text)
+            for number, line in enumerate(text.splitlines(), start=1):
                 if line.lstrip().startswith("#") or not re.search(r"vars\.CMUX_(?:CI|CI_HELPER)_XCODE_APP_PR\b", line):
+                    continue
+                if number in excluded_lines:
                     continue
                 checked += 1
                 if not any(clause in line for clause in (same_repository, trusted_repository, trusted_input)):
@@ -1889,6 +1902,13 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         legacy = f"jobs:\n  a:\n    runs-on: {LEGACY_TRUSTED_RUNNER_EXPRESSION}\n"
         self.assertNotEqual(outsider_runner_errors("x.yml", legacy), [])
         self.assertEqual(outsider_runner_errors("language-boundaries.yml", legacy), [])
+        # A one-job JIT literal after the fork branch passes; a persistent label or a missing fork branch does not.
+        jit = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}"
+        self.assertEqual(outsider_runner_errors("x.yml", f"jobs:\n  a:\n    runs-on: {jit} # ephemeral-required\n"), [])
+        for variant in (jit.replace("cmux-gcp-secret-jit-x64", "cmux-linux"),
+                        jit.replace("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ", "")):
+            with self.subTest(variant=variant):
+                self.assertNotEqual(outsider_runner_errors("x.yml", f"jobs:\n  a:\n    runs-on: {variant}\n"), [])
 
     def test_no_workflow_falls_back_to_blacksmith_outside_manaflow_ai(self) -> None:
         """Scheduled, dispatched and push-only workflows need a fork branch too.

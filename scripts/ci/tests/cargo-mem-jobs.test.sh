@@ -78,4 +78,40 @@ echo "200000 100000" > "$tmp/cg/ci.slice/r2.service/cpu.max"; echo max > "$tmp/c
 check "quota, no memory figure" "$(CARGO_GROUPS_MEMINFO="$tmp/none" bash "$script" --gib-per-job 1 --cpu-quota --max 96 \
   2>/dev/null)" 2
 
+# 8. --mib-per-job (the release-notary guards' workers, 130-200 MiB each): a 2 GiB slot holds 8 at 256 MiB where
+#    --gib-per-job 1 gives it 2, still capped by the cores and the quota.
+rm -f "$tmp/cg/ci.slice/r2.service/cpu.max" "$tmp/cg/ci.slice/cpu.max"
+echo $((2 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
+check "256 MiB at 2 GiB" "$(bash "$script" --mib-per-job 256 --cpu-quota --max 96 2>/dev/null)" 8
+check "1 GiB at 2 GiB" "$(bash "$script" --gib-per-job 1 --cpu-quota --max 96 2>/dev/null)" 2
+check "256 MiB, 4 cores" "$(FAKE_NPROC=4 bash "$script" --mib-per-job 256 --max 4 2>/dev/null)" 4
+echo "300000 100000" > "$tmp/cg/ci.slice/r2.service/cpu.max"
+check "256 MiB under a 3-CPU quota" "$(bash "$script" --mib-per-job 256 --cpu-quota --max 96 2>/dev/null)" 3
+rm -f "$tmp/cg/ci.slice/r2.service/cpu.max"
+echo $((100 * 1048576)) > "$tmp/cg/ci.slice/r2.service/memory.max"
+check "256 MiB at 100 MiB" "$(bash "$script" --mib-per-job 256 --max 96 2>/dev/null)" 1
+
+# 9. --quota-floor F: a quota under F counts as F (a cpu.max can read 1 CPU for a tick, cmuxterm-hq#47481); memory and
+#    the cores still cap the count. Bad sizes are refused (exit 2), so the workflow falls back to its own count.
+echo $((2 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
+echo "100000 100000" > "$tmp/cg/ci.slice/r2.service/cpu.max"
+check "quota 1, floor 8" "$(bash "$script" --mib-per-job 256 --cpu-quota --quota-floor 8 --max 96 2>/dev/null)" 8
+check "quota 1, no floor" "$(bash "$script" --mib-per-job 256 --cpu-quota --max 96 2>/dev/null)" 1
+echo $((8 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
+echo "300000 100000" > "$tmp/cg/ci.slice/r2.service/cpu.max"
+check "quota 3, floor 4" "$(bash "$script" --gib-per-job 1 --cpu-quota --quota-floor 4 --max 96 2>/dev/null)" 4
+echo "1200000 100000" > "$tmp/cg/ci.slice/r2.service/cpu.max"
+check "quota 12, floor 4, 8 GiB" "$(bash "$script" --gib-per-job 1 --cpu-quota --quota-floor 4 --max 96 2>/dev/null)" 8
+echo $((1 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
+echo "100000 100000" > "$tmp/cg/ci.slice/r2.service/cpu.max"
+check "floor over memory" "$(bash "$script" --mib-per-job 256 --cpu-quota --quota-floor 8 --max 96 2>/dev/null)" 4
+rm -f "$tmp/cg/ci.slice/r2.service/cpu.max"
+echo $((2 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
+check "floor, no quota, 4 cores" "$(FAKE_NPROC=4 bash "$script" --mib-per-job 256 --cpu-quota --quota-floor 8 --max 96 \
+  2>/dev/null)" 4
+for bad in "--mib-per-job 0" "--mib-per-job x" "--gib-per-job 1 --mib-per-job 256" "--cpu-quota --quota-floor 0"; do
+  rc=0; bash "$script" $bad --max 96 >/dev/null 2>&1 || rc=$?
+  check "refused: $bad" "$rc" 2
+done
+
 echo PASS
