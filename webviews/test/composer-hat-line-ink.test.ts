@@ -56,9 +56,7 @@ await requireBrowserLane("composer-hat-line-ink.test.ts", async () => {
   const read = (page: Page) =>
     page.evaluate(() => {
       const tray = document.querySelector<HTMLElement>(".acpmux-running-tray[data-line]")!;
-      const title = tray.querySelector<HTMLElement>(
-        ":scope > .acpmux-running-tray__head > .acpmux-running-tray__title",
-      )!;
+      const title = tray.querySelector<HTMLElement>(":scope > .acpmux-running-tray__head > .acpmux-running-tray__title")!;
       const resolve = (value: string) => {
         const probe = document.createElement("span");
         probe.style.color = value;
@@ -92,8 +90,7 @@ await requireBrowserLane("composer-hat-line-ink.test.ts", async () => {
     });
 
   type Box = { left: number; right: number; top: number; bottom: number };
-  const meets = (a: Box, b: Box) =>
-    a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+  const meets = (a: Box, b: Box) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
 
   for (const scheme of ["light", "dark"] as const)
     for (const [width, widthName] of [

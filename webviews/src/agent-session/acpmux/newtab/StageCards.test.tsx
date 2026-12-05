@@ -45,7 +45,8 @@ test("the card's rows stay put as recency and the host's answer reorder its proj
   const host = dom.window.document.createElement("div");
   dom.window.document.body.append(host);
   const root = createRoot(host);
-  const shown = () => [...host.querySelectorAll(".nt-stage-row .nt-stage-text")].map((row) => row.textContent);
+  const shown = () =>
+    [...host.querySelectorAll(".nt-stage-row .nt-stage-text")].map((row) => row.textContent);
   const draw = (order: string[]) =>
     act(() =>
       root.render(

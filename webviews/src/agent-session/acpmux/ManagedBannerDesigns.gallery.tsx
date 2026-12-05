@@ -30,7 +30,7 @@ export default componentEntry<ManagedBannerDesignsProps>({
   styles: () => import("./styles.css"),
   load: () => import("./ManagedBannerDesigns").then((module) => module.ManagedBannerDesigns),
   variants: {
-    pill: {
+    "pill": {
       note: "Jump to latest's glass pill with the sentence and Hide.",
       props: { design: "pill", manager: chief },
     },
