@@ -20,8 +20,8 @@ public final class ScrollEdgeProbe: UIView {
 
     static func install(in window: UIWindow?) {
         guard enabled, let window, !window.subviews.contains(where: { $0 is ScrollEdgeProbe }) else { return }
-        // At the window's leading edge, halfway down: a tap here reaches the probe, not a page.
-        let probe = ScrollEdgeProbe(frame: CGRect(x: 0, y: window.bounds.midY, width: 2, height: 2))
+        // Halfway down, off the screen's edge (where the system defers touches for its own gestures).
+        let probe = ScrollEdgeProbe(frame: CGRect(x: 60, y: window.bounds.midY, width: 4, height: 4))
         probe.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin]
         probe.isAccessibilityElement = true
         probe.accessibilityIdentifier = "edge.probe"
@@ -36,19 +36,24 @@ public final class ScrollEdgeProbe: UIView {
             // Over a sheet presented since (its container is a later subview of the window), so a tap
             // still reaches the probe and not the sheet's dimming view.
             superview?.bringSubviewToFront(self)
-            return window.map { "edges=\(Self.hidden.count > 0 ? "hidden" : "shown")\n" + Self.report($0) } ?? ""
+            return window.map { "edges=\(Self.hidden.allObjects.isEmpty && Self.masked.allObjects.isEmpty ? "shown" : "hidden")\n" + Self.report($0) } ?? ""
         }
         set {}
     }
 
     private static let hidden = NSHashTable<UIScrollView>.weakObjects()
+    private static let masked = NSHashTable<UIView>.weakObjects()
 
     /// A tap hides every top edge effect on screen; the next shows them again. A UI test takes a
-    /// frame without the edge at the same scroll place this way.
+    /// frame without the edge at the same scroll place this way. Each scroll view's top edge is
+    /// hidden, and each edge effect view in the top third of the screen is masked out too: SwiftUI
+    /// sets its lists' edge again on its next update.
     @objc private func toggle() {
-        guard Self.hidden.count == 0 else {
+        guard Self.hidden.allObjects.isEmpty, Self.masked.allObjects.isEmpty else {
             for scroll in Self.hidden.allObjects { scroll.topEdgeEffect.isHidden = false }
+            for view in Self.masked.allObjects { view.layer.mask = nil }
             Self.hidden.removeAllObjects()
+            Self.masked.removeAllObjects()
             return
         }
         guard let window else { return }
@@ -56,6 +61,11 @@ public final class ScrollEdgeProbe: UIView {
             if let scroll = view as? UIScrollView, !scroll.topEdgeEffect.isHidden {
                 scroll.topEdgeEffect.isHidden = true
                 Self.hidden.add(scroll)
+            }
+            if NSStringFromClass(type(of: view)) == "UIKit.ScrollEdgeEffectView",
+               view.convert(view.bounds, to: window).minY < window.bounds.height / 3 {
+                view.layer.mask = CALayer()
+                Self.masked.add(view)
             }
             view.subviews.forEach(walk)
         }
