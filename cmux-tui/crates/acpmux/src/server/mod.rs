@@ -78,6 +78,7 @@ mod client_request;
 mod compressed_link_tests;
 pub(crate) mod computer_use_relay;
 pub mod conn_auth;
+pub(crate) mod conn_capture;
 pub(crate) mod conn_handover;
 mod connection_loop;
 #[cfg(test)]
@@ -477,6 +478,8 @@ enum Transport {
     LocalStream {
         /// The verified root peer of a Cloud VM's non-root daemon (daemon/provision.rs).
         provisioner: bool,
+        /// What a take-over needs to capture this connection (`conn_capture.rs`).
+        movable: Option<Arc<conn_handover::Movable>>,
     },
 }
 
@@ -1407,6 +1410,18 @@ pub(crate) fn serve_accepted(
     stream: tokio::net::UnixStream,
     v2: Option<Arc<acpmux_core::life::V2>>,
 ) {
+    serve_accepted_restored(hub, stream, v2, None);
+}
+
+/// [`serve_accepted`] of a connection handed over with the state its initialized client had
+/// (`conn_capture.rs`).
+#[cfg(unix)]
+pub(crate) fn serve_accepted_restored(
+    hub: Arc<Hub>,
+    stream: tokio::net::UnixStream,
+    v2: Option<Arc<acpmux_core::life::V2>>,
+    restored: Option<serde_json::Value>,
+) {
     // The socket's mode admits this user only; the peer's uid says so again (one
     // getsockopt, its pid read from the same answer below).
     let cred = stream.peer_cred();
@@ -1440,7 +1455,7 @@ pub(crate) fn serve_accepted(
             .and_then(|c| c.pid())
             .and_then(|p| u32::try_from(p).ok())
             .map_or(SocketPeer::Unknown, SocketPeer::Pid);
-        stream::serve_stream(hub, stream, peer, provisioner, socket_peer, v2).await;
+        stream::serve_stream_from(hub, stream, peer, provisioner, socket_peer, v2, restored).await;
     });
 }
 

@@ -1836,7 +1836,10 @@ async fn dispatch_method(
                 // The VM provisioning exec (root) gives an unsigned daemon its key
                 // (`daemon/provision.rs`); an agent, the daemon's own user, never can.
                 (false, _)
-                    if matches!(conn.transport, Transport::LocalStream { provisioner: true }) =>
+                    if matches!(
+                        conn.transport,
+                        Transport::LocalStream { provisioner: true, .. }
+                    ) =>
                 {
                     return hub.person.provision(key);
                 }
@@ -4213,7 +4216,12 @@ async fn dispatch_method(
                         .get(crate::daemon::listener_handover::PARAM_CONNS)
                         .and_then(Value::as_bool)
                         == Some(true);
+                    let initialized = params
+                        .get(crate::daemon::listener_handover::PARAM_INIT)
+                        .and_then(Value::as_bool)
+                        == Some(true);
                     match tokio::task::spawn_blocking(move || {
+                        crate::daemon::listener_handover::accept_initialized(conns && initialized);
                         crate::daemon::listener_handover::hand(&home, &side, asker, conns)
                     })
                     .await

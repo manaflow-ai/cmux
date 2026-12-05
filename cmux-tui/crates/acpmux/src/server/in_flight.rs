@@ -245,6 +245,11 @@ impl InFlight {
         ticket.claim.as_ref().is_none_or(|claim| self.claim(claim))
     }
 
+    /// Whether no request is in flight.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.map().is_empty()
+    }
+
     /// How many requests are in flight now.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
