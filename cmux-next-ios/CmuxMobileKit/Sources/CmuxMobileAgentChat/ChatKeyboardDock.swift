@@ -125,6 +125,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// button appears (a hosting view that grew from its empty size inside a
     /// layout animation flew the circle in from the host's old frame).
     static let jumpHostSize: CGFloat = 44
+    /// From the jump button's host down to the stack's top edge.
+    static let jumpGap: CGFloat = 8
     /// The external stack's bottom with the keyboard down, view coordinates.
     private var externalRest: CGFloat?
     /// The keyboard's last notified frame is docked on screen (`keyboardWillChangeFrame`).
@@ -456,7 +458,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             jump.isUserInteractionEnabled = surface.showJump
             NSLayoutConstraint.activate([
                 jump.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                jump.bottomAnchor.constraint(equalTo: dockGuide.topAnchor, constant: -8),
+                jump.bottomAnchor.constraint(equalTo: dockGuide.topAnchor, constant: -Self.jumpGap),
                 jump.widthAnchor.constraint(equalToConstant: Self.jumpHostSize),
                 jump.heightAnchor.constraint(equalToConstant: Self.jumpHostSize),
             ])
@@ -979,7 +981,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         dockContainer?.interactiveHeight = height
         dockHeightConstraint?.constant = height
         view.setNeedsLayout()
-        UIView.performWithoutAnimation { updateInsets() }
+        UIView.performWithoutAnimation {
+            updateInsets()
+            // The jump button sits on the stack's top edge. Its constraint moves it in the next
+            // layout pass, a frame or more after the stack drew at this height (it trailed the
+            // composer as it grew and shrank): it is put where that pass will put it, now.
+            if let jump = jumpHost?.view {
+                let y = dockGuide.layoutFrame.maxY - height - Self.jumpGap - Self.jumpHostSize / 2
+                if abs(jump.center.y - y) > 0.01 { jump.center.y = y }
+            }
+        }
         // The stack's own spring landed: its bottom is where it rests now (if nothing else moves it).
         if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 { externalMetricsChanged() }
     }
