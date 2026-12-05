@@ -120,22 +120,32 @@ fn open_pty(
     size: &mut libc::winsize,
 ) -> io::Result<()> {
     let mut second_tries: u32 = 0;
+    // A test's full table refuses every try of this open, as a real one does.
+    let injected = injected_open_failure();
     loop {
-        // SAFETY: out-pointers to live locals; no name buffer, default termios.
-        let opened = unsafe {
-            libc::openpty(
-                master,
-                slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                // A raw pointer: macOS takes `*mut winsize`, Linux `*const`.
-                std::ptr::from_mut(size),
-            )
+        let opened = if injected {
+            -1
+        } else {
+            // SAFETY: out-pointers to live locals; no name buffer, default termios.
+            unsafe {
+                libc::openpty(
+                    master,
+                    slave,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    // A raw pointer: macOS takes `*mut winsize`, Linux `*const`.
+                    std::ptr::from_mut(size),
+                )
+            }
         };
         if opened == 0 {
             return Ok(());
         }
-        let error = io::Error::last_os_error();
+        let error = if injected {
+            io::Error::from_raw_os_error(libc::ENXIO)
+        } else {
+            io::Error::last_os_error()
+        };
         let code = error.raw_os_error().unwrap_or(0);
         if code == libc::EINTR {
             continue;
@@ -150,6 +160,20 @@ fn open_pty(
             format!("open a PTY: {error}, {} tries ({})", second_tries + 1, pty_table()),
         ));
     }
+}
+
+/// Whether this open stands for one a full PTY table refuses
+/// ([`crate::TEST_OPENPTY_FAILURES_ENV`]): true for the first N opens.
+fn injected_open_failure() -> bool {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static LEFT: OnceLock<AtomicU32> = OnceLock::new();
+    LEFT.get_or_init(|| {
+        let left = std::env::var(crate::TEST_OPENPTY_FAILURES_ENV).ok();
+        AtomicU32::new(left.and_then(|value| value.trim().parse().ok()).unwrap_or(0))
+    })
+    .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| left.checked_sub(1))
+    .is_ok()
 }
 
 /// "N PTYs open of LIMIT": the `/dev/ttys*` nodes (macOS makes one per open
