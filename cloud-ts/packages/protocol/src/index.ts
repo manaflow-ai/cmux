@@ -300,6 +300,11 @@ export type CreateThreadRequest = {
    * letters, digits and `_`; a feature's own variable of the same name wins. Not kept on the thread.
    */
   env?: Record<string, string>;
+  /**
+   * What the agent is told in front of the first prompt and the person is not shown (at most 200,000
+   * characters): the conversation a fork continues. Not kept on the thread; its log holds the prompt alone.
+   */
+  context?: string;
 };
 export type CreateThreadResponse = { thread: ThreadInfo };
 
