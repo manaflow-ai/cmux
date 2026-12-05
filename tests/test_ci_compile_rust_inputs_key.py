@@ -139,6 +139,13 @@ class WorkflowTest(unittest.TestCase):
         at = ids.index("inputs-key")
         self.assertEqual(ids[at + 1], "inputs")
         self.assertLess(names.index("Set up pinned Rust"), at)
+        for native_setup in ("Install Linux build dependencies",
+                             "Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)",
+                             "Install zig"):
+            setup_at = names.index(native_setup)
+            self.assertGreater(setup_at, at + 1, native_setup)
+            self.assertIn("steps.tree.outputs.hit != 'true'", steps[setup_at]["if"])
+            self.assertIn("steps.inputs.outputs.hit != 'true'", steps[setup_at]["if"])
         self.assertIn("github.event_name == 'pull_request'", steps[at]["if"])
         self.assertEqual(steps[at + 1]["with"]["job"], "compile-rust-inputs")
         for step in steps[at + 2:]:
