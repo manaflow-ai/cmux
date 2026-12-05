@@ -1000,7 +1000,12 @@ pub fn offline_verdict(link: &Link, hub_beat: Option<u64>, now: u64) -> bool {
 pub const COMING_BACK_MS: u64 = 30_000;
 
 /// How long a link stays down before its automatic retries park on an hourly schedule.
-pub const PARK_AFTER_MS: u64 = 24 * 60 * 60 * 1_000;
+///
+/// 15 minutes, not a day: a peer that is paused or deleted (a stopped VM) was redialed about
+/// every minute for a whole day, each dial a fresh `ssh` trying to become that host's master. A
+/// laptop with 33 such peers kept dozens of ssh processes starting at a load of 140 (2026-12-05).
+/// A person's own reconnect, or a request for that peer, still dials at once.
+pub const PARK_AFTER_MS: u64 = 15 * 60 * 1_000;
 
 /// The link's history, in wall-clock milliseconds (`store::now_ms`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1088,7 +1093,7 @@ impl Link {
         }
     }
 
-    /// A day without a successful handshake parks automatic retries. The first attempt
+    /// [`PARK_AFTER_MS`] without a successful handshake parks automatic retries. The first attempt
     /// still runs immediately; an explicit reconnect replaces the instance and also runs
     /// immediately. Existing rows and dead-link request refusal are independent of this delay.
     pub fn retry_delay(&self, backoff: &mut Backoff, now: u64, jitter: f64) -> Duration {
@@ -1108,7 +1113,7 @@ impl Link {
         delay
     }
 
-    /// Down a day or more without a successful handshake, and not trying one now: automatic
+    /// Down [`PARK_AFTER_MS`] or more without a successful handshake, and not trying one now: automatic
     /// retries are hourly (`parked` on the wire), and a list shows it as gone quiet rather than
     /// failing. A link whose WebSocket is open is retrying this moment, so it is not parked
     /// while that handshake runs.
