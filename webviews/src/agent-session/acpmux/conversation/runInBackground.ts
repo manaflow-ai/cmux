@@ -8,6 +8,7 @@
 import { createContext, useEffect, useRef } from "react";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import { continuesTurn } from "../turnStart";
+import { chordKey } from "../../../ui/keyStyle";
 
 /// Moves the chat's foreground work to the background: only the call `toolCallId` started, or all
 /// of it. Absent when the chat cannot (another harness, or no acpmux to ask).
@@ -47,7 +48,7 @@ export function foregroundCalls(rows: readonly AcpmuxRow[]): string[] {
 export function isBackgroundKey(
   event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">,
 ): boolean {
-  return event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b";
+  return event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && chordKey(event) === "b";
 }
 
 /// Takes Ctrl-B on the whole page while `active` (a foreground call or subagent runs), before the composer's

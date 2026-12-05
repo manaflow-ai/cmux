@@ -9,6 +9,7 @@ import type { ComposerAttachment } from "../attachments";
 import { readLinkedImage } from "../chips/host";
 import { linkedImagePath } from "../conversation/userBubbleModel";
 import { postNative } from "../native";
+import { chordKey } from "../../../ui/keyStyle";
 
 type Post = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 type Read = (path: string) => Promise<string | undefined>;
@@ -65,5 +66,5 @@ export async function dragAttachmentImage(
 
 /// Cmd-C alone (no Shift, Option or Control): the chip's Copy when the chip has focus.
 export function isCopyKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): boolean {
-  return event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c";
+  return event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && chordKey(event) === "c";
 }

@@ -102,6 +102,7 @@ import { FADE_BAND_PX } from "./markdownFieldModel";
 import { blockwiseMarkdown } from "./blockwiseMarkdown";
 import { draftFoot } from "./draftFoot.experiment";
 import { focusRoute } from "../../ui/focusRoute";
+import { chordKey } from "../../ui/keyStyle";
 
 /// Names for the draft's known cmux links (composer/deeplinkTitles.ts) in the sent message's look
 /// (chips/cmuxLinkLook.experiment.ts); none in the `link` arm.
@@ -1199,7 +1200,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   const modA = event.metaKey || (event.ctrlKey && !macPlatform);
                   if (
                     plainInputNow.current &&
-                    event.key.toLowerCase() === "a" &&
+                    chordKey(event) === "a" &&
                     modA &&
                     !event.altKey &&
                     !event.shiftKey &&

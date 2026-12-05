@@ -13,14 +13,13 @@ public import AppKit
 extension NSEvent {
     /// The edit action this key asks for in a menu's text field (`selectAll:`, `copy:`, `paste:`, `cut:`,
     /// `undo:`, `redo:`), nil for any other key. Read from the typed character, so a Dvorak ⌘A is still
-    /// Select All; a layout whose letters aren't Latin falls back to the ANSI key.
+    /// Select All; a key that types a non-ASCII character reads its US key (``shortcutCharactersIgnoringModifiers``).
     public var menuEditAction: Selector? {
         guard type == .keyDown else { return nil }
         let modifiers = modifierFlags.intersection([.command, .shift, .option, .control])
         let shifted = modifiers == [.command, .shift]
         guard modifiers == .command || shifted else { return nil }
-        let typed = charactersIgnoringModifiers?.lowercased() ?? ""
-        let key = typed.count == 1 && typed.unicodeScalars.allSatisfy(\.isASCII) ? typed : Self.ansiEditLetters[keyCode] ?? ""
+        let key = shortcutCharactersIgnoringModifiers?.lowercased() ?? ""
         switch (key, shifted) {
         case ("a", false): return #selector(NSText.selectAll(_:))
         case ("c", false): return #selector(NSText.copy(_:))
@@ -31,9 +30,6 @@ extension NSEvent {
         default: return nil
         }
     }
-
-    /// The letters on the ANSI keys the edit shortcuts use (kVK_ANSI_A, _C, _V, _X, _Z).
-    private static let ansiEditLetters: [UInt16: String] = [0: "a", 8: "c", 9: "v", 7: "x", 6: "z"]
 }
 
 extension NSTextView {

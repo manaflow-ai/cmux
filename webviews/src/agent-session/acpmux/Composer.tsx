@@ -225,6 +225,7 @@ import {
 import { AnnotationChip } from "./annotations/AnnotationChip";
 import type { ComposerEditCommand } from "./composerEditCommand";
 import { ComposerCustomizer } from "./ComposerCustomizer";
+import { chordKey } from "../../ui/keyStyle";
 
 /// Composer copy: English defaults until the host passes localized labels.
 /// How long the Stop button that replaces Send ignores clicks after a send.
@@ -3253,7 +3254,8 @@ function ComposerFrame({
     };
     promptCaret.current = promptRef.current.setCaret;
     promptKeyDown.current = (event) => {
-      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      const typed = chordKey(event);
+      const key = typed.length === 1 ? typed : event.key;
       const edits = event.metaKey
         ? CMD_EDIT_KEYS.has(key)
         : event.ctrlKey

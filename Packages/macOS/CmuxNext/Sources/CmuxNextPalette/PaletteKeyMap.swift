@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextActions
 import Foundation
 
@@ -70,7 +71,7 @@ public struct PaletteKeyMap {
     static func shortcuts(for event: NSEvent) -> [Shortcut] {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         if let key = keysByCode[event.keyCode] { return [Shortcut(key, modifiers: flags)] }
-        guard let key = event.charactersIgnoringModifiers?.lowercased(), !key.isEmpty else { return [] }
+        guard let key = event.shortcutCharactersIgnoringModifiers?.lowercased(), !key.isEmpty else { return [] }
         return [Shortcut(key, modifiers: flags)]
     }
 
@@ -79,19 +80,19 @@ public struct PaletteKeyMap {
     /// before a main-menu item with the same chord (a terminal's Clear).
     public static func isActionsKey(_ event: NSEvent) -> Bool {
         event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
-            && event.charactersIgnoringModifiers?.lowercased() == "k"
+            && event.shortcutCharactersIgnoringModifiers?.lowercased() == "k"
     }
 
     /// Cmd-1, Cmd-2 or Cmd-3: the v2 scope bar's segment of that place (`PaletteScopeSegment`), taken only while
     /// the bar shows (Tab and Shift-Tab already enter and leave scopes).
     public static func scopeSegment(for event: NSEvent) -> PaletteScopeSegment? {
         guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
-              let key = event.charactersIgnoringModifiers, let number = Int(key) else { return nil }
+              let key = event.shortcutCharactersIgnoringModifiers, let number = Int(key) else { return nil }
         return PaletteScopeSegment(rawValue: number - 1)
     }
 
     public static func isCloseItem(_ event: NSEvent) -> Bool {
         event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
-            && event.charactersIgnoringModifiers?.lowercased() == "w"
+            && event.shortcutCharactersIgnoringModifiers?.lowercased() == "w"
     }
 }

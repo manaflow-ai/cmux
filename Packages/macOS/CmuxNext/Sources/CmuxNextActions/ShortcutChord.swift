@@ -1,6 +1,7 @@
 import Foundation
 #if canImport(AppKit)
 public import AppKit
+import CmuxNextCompat
 #endif
 
 /// A two-key shortcut (`["ctrl+b", "c"]` in cmux.json), as the old app's
@@ -79,8 +80,8 @@ extension ActionRegistry {
         let flags = event.modifierFlags.intersection(Shortcut.relevantModifiers)
         if let key = Shortcut.qwertyKey(for: event, qwerty: qwerty) { return [Shortcut(key, modifiers: flags)] }
         var keys: [String] = []
-        if let key = event.charactersIgnoringModifiers?.lowercased() { keys.append(key) }
-        if let base = event.characters(byApplyingModifiers: [])?.lowercased(), !keys.contains(base) { keys.append(base) }
+        if let key = event.shortcutCharactersIgnoringModifiers?.lowercased() { keys.append(key) }
+        if let base = event.shortcutUnshiftedCharacters?.lowercased(), !keys.contains(base) { keys.append(base) }
         // The Enter key (keypad Enter, fn-Return: U+0003) is Return for a shortcut, as in Chrome; no binding names Enter.
         if keys.contains("\u{3}"), !keys.contains("\r") { keys.append("\r") }
         return keys.map { Shortcut($0, modifiers: flags) }

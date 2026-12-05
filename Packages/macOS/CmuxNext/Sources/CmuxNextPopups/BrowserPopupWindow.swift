@@ -209,7 +209,7 @@ public final class BrowserPopupWindow: NSWindow {
     /// True when `event` is one (taken even with no entry to go to, as Chrome does).
     public func performNavigationKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown,
-              let key = Self.navigationKey(characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags) else { return false }
+              let key = Self.navigationKey(characters: event.shortcutCharactersIgnoringModifiers, modifiers: event.modifierFlags) else { return false }
         switch key {
         case .back: goBack()
         case .forward: goForward()
