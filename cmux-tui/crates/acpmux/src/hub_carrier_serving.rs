@@ -96,13 +96,21 @@ impl HubCarrier {
         }
         // Beside it, the nearest placed relay, held as long as this registration lives
         // (`hub_carrier_placed.rs`); none placed, none measured reachable: nothing more.
-        let _placed = match self.nearest.nearest(&answer.placed).await {
-            Some(_) => Some(self.clone().hold_placed(
+        // `ACPMUX_HUB_REGISTER_ALL=1`: one hold on each placed relay measured reachable, so a
+        // client dials whichever is nearest to it, not to this host.
+        let _placed: Vec<_> = match self.nearest.nearest(&answer.placed).await {
+            Some(_) if placed::register_all() => self
+                .nearest
+                .ranked(&answer.placed)
+                .into_iter()
+                .map(|relay| self.clone().hold_placed(websocket, vec![relay], answer.clone()))
+                .collect(),
+            Some(_) => vec![self.clone().hold_placed(
                 websocket,
                 self.nearest.ranked(&answer.placed),
                 answer.clone(),
-            )),
-            None => None,
+            )],
+            None => Vec::new(),
         };
         let mut first = Some(Zeroizing::new(answer.ticket.clone()));
         let mut full = rehome::Full::default();
