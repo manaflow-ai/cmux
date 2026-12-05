@@ -43,6 +43,8 @@ import Testing
         var supersededResizes = false
         /// `ping` is never answered (its answer stuck behind the terminal's output).
         var silentPings = false
+        /// `resize-surface` reaches the daemon but its answer never comes (stuck behind output).
+        var unansweredResizes = false
 
         init(id: UInt32, daemon: FakeTerminalDaemon, log: ClosingLog) {
             self.id = id
@@ -58,6 +60,10 @@ import Testing
                 let object = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any]
                 let cmd = object?["cmd"] as? String
                 if cmd == "ping", silentPings { continue }
+                if cmd == "resize-surface", unansweredResizes {
+                    _ = daemon.respond("daemon", lineData)
+                    continue
+                }
                 if cmd == "resize-surface", supersededResizes, let id = object?["id"] as? String {
                     _ = daemon.respond("daemon", lineData)
                     continuation.yield(FakeTerminalDaemon.line(["id": id, "ok": true, "data": ["accepted": false, "reservation_id": NSNull(), "outcome": "superseded"]]))
@@ -162,6 +168,45 @@ import Testing
         try await waitUntil { commands(daemon, "attach-surface").count >= 2 && session.isAttached }
         #expect(log.closeCodes.first ?? nil == DaemonClient.reattachCloseCode)
         #expect(commands(daemon, "release-surface-size").isEmpty)
+        session.stop()
+    }
+
+    /// A lease renewal left unanswered while output keeps coming: its answer waits behind that
+    /// output, so the screen is at least that far behind the Mac. The liveness check pings, and
+    /// when the ping is not answered either, the session attaches again with the same size,
+    /// closing as a reattach. Before, any output counted as proof of life: on a link slower than
+    /// the agent's output the phone drew a backlog tens of seconds old, the Mac dropped the
+    /// stalled connection, and its pane went back to its own grid (T12, real-daemon run).
+    @Test func aRenewalLeftUnansweredUnderOutputAttachesAgain() async throws {
+        let daemon = leasedDaemon()
+        let log = ClosingLog()
+        let session = session(daemon, log) { channel in
+            if channel.id == 1 {
+                channel.unansweredResizes = true
+                channel.silentPings = true
+            }
+        }
+        session.livenessQuietWait = .seconds(3600)
+        session.livenessSendWait = .milliseconds(300)
+        session.livenessPingTimeout = .milliseconds(200)
+        session.shortLeaseRefresh = .milliseconds(100)
+        session.resize(columns: 54, rows: 42)
+        session.start { _ in }
+        try await waitUntil { session.isAttached }
+        let first = try #require(log.last)
+        let output = Task { @MainActor in
+            while !Task.isCancelled {
+                first.push(["event": "output", "surface": 7, "data": Data("x".utf8).base64EncodedString()])
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+        }
+        defer { output.cancel() }
+        try await waitUntil { commands(daemon, "attach-surface").count >= 2 && session.isAttached }
+        #expect(log.closeCodes.first ?? nil == DaemonClient.reattachCloseCode)
+        #expect(commands(daemon, "release-surface-size").isEmpty, "the reattach released the size")
+        let reattach = try #require(commands(daemon, "attach-surface").last)
+        #expect(reattach["cols"] as? Int == 54)
+        #expect(reattach["rows"] as? Int == 42)
         session.stop()
     }
 
