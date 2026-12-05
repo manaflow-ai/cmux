@@ -1813,23 +1813,12 @@ def test_tree_publish_and_nightly_promotion_do_not_wait_for_daemon_tests() -> No
     script_text = (ROOT / marker_script).read_text()
     assert "daemon-tests.json" in script_text
     assert "--write-once" in script_text
-    promote = jobs["request-nightly-next"]
-    assert "publish-tree-tested" in promote["needs"]
-    assert "needs.publish-tree.result" not in promote["if"]
-    assert "needs.publish-tree-tested.result == 'success'" in promote["if"]
-    # Neither request-nightly-next.sh nor the tree-commit marker writer asks for
-    # the daemon tests; the marker job follows the publish, not them.
-    script = (ROOT / "scripts/cmux-next/request-nightly-next.sh").read_text()
-    assert "daemon-tested" not in script
+    assert "request-nightly-next" not in jobs
+    # The mark-tree-commits job follows the publish, not the daemon tests.
     mark = jobs["mark-tree-commits"]
     assert "publish-tree" in mark["needs"]
     assert not {"cmux-next-daemon-tests", "publish-tree-tested"} & set(mark["needs"])
     assert "daemon" not in mark["if"]
-    checker = (ROOT / "scripts/cmux-next/tree-commit-marker.sh").read_text()
-    # The daemon-tested subcommand stays for its callers.
-    assert "daemon-tests.json" in checker and '"separate"' in checker
-    tree_ready = checker.split("tree_ready() {", 1)[1].split("\n}\n", 1)[0]
-    assert "verify-key" in tree_ready and "daemon_tested" not in tree_ready
 
 
 

@@ -113,7 +113,6 @@ SHORT_JOBS = (
     "point-feat-channel",
     "point-machine-channel",
     "mark-tree-commits",
-    "request-nightly-next",
     "notify-unpublished-tree",
 )
 LINUX_RUNNER_VALUES = (

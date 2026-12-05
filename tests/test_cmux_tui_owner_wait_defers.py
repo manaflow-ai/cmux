@@ -488,13 +488,6 @@ def main():
            "the hand-off runs after the jobs that keep the owner in progress")
     _check(int(job("tree-owner-wait")["timeout-minutes"]) <= 10, "the owner check holds a runner for at most 10 minutes")
 
-    promote = job("request-nightly-next")
-    condition = promote["if"]
-    _check("refs/heads/feat-cmux-next" in condition and "github.ref != 'refs/heads/feat-cmux-next' && needs.publish-tree-tested.result == 'success'" in condition,
-           "a publishing run on another branch asks for the nightly-next promotion of the feat-cmux-next head that shares its key")
-    checkout = next(s for s in promote["steps"] if "checkout" in str(s.get("uses", "")))
-    _check("feat-cmux-next" in str(checkout["with"]["ref"]), "that request runs from the feat-cmux-next head's own checkout")
-
     # The hand-off's ordering, marker use, re-run cap and quota skip are tested in
     # tests/test_cmux_tui_tree_handoff.py, which runs the script with a fake gh.
     try:

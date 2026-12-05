@@ -234,7 +234,6 @@ _NON_RUNNING_FILES = frozenset({
     ".github/nightly-known-bad.json",
     # The NIGHTLY's gate list (#71944): tests/test_nightly_next_gates.py reads it against
     # request-nightly-next.sh's refusals; the scripts it names in prose run from elsewhere.
-    ".github/nightly-next-gates.toml",
     ".github/nightly-step-coverage.json",
     ".github/piece-swap.json",
     ".github/post-merge-batch.json",
