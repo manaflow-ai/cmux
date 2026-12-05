@@ -22,9 +22,9 @@ import Foundation
 /// its x shows (captures of the row's hover).
 @MainActor
 enum DebugHomeSidebarFixture {
+    static func page(_ services: AppServices) -> TopHomePageView? { let pages = [HomeDockTab.view(services)?.messages, services.windows.active?.topPages.views[.home] as? TopHomePageView].compactMap { $0 }; return pages.first { $0.window != nil && $0.window == services.windows.active?.window && !$0.isHiddenOrHasHiddenAncestor } ?? pages.first } // the Home page on screen: docked Home or classic Home (both can exist; a hidden one shares the rows)
     static func handle(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
-        let pages = [HomeDockTab.view(services)?.messages, services.windows.active?.topPages.views[.home] as? TopHomePageView].compactMap { $0 } // both can exist; the one on screen
-        guard let page = pages.first(where: { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor }) ?? pages.first else {
+        guard let page = Self.page(services) else {
             return .object(["error": .string("no Home page in the active window")])
         }
         if let raw = params["intro"]?.stringValue, let kind = ChiefIntroKind(rawValue: raw) { page.host?.transcript.showFirstRunIntro(kind) }
