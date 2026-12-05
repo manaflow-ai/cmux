@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_launch import require_no_person_mac  # noqa: E402
 require_no_person_mac("chat-link-real-click")  # it posts real input (CGEventPost): never on a person's Mac
 os.makedirs(opts.out, exist_ok=True)
-SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
+SOCKET = os.path.expanduser(f"~/.local/state/cmux-next/cmux-debug-{opts.tag}.sock")  # ControlSocketPath.swift
 SCRATCH = os.path.realpath(tempfile.mkdtemp(prefix=f"chat-link-real-{opts.tag}-"))
 CONFIG = os.path.join(SCRATCH, "cmux.json")
 CLI = os.path.join(opts.app, "Contents/Resources/bin/cmux")

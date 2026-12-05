@@ -17,7 +17,7 @@ import json, os, socket, subprocess, sys, tempfile, time
 
 TAG, APP, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 CLI = os.path.join(APP, "Contents/Resources/bin/cmux")
-SOCKET = "/tmp/cmux-debug-%s.sock" % TAG
+SOCKET = os.path.expanduser("~/.local/state/cmux-next/cmux-debug-%s.sock" % TAG)  # ControlSocketPath.swift
 SESSION = "cmux-app-%s" % TAG
 # webviews/src/agent-session/acpmux/linkFixture.ts LINK_KINDS (`seed_rows {fixture: "link-kinds"}`).
 GITHUB = "https://github.com/manaflow-ai/cmux/pull/37660"
