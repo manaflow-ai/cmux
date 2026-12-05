@@ -431,6 +431,25 @@ export function cloudV2Terminal(summary: { harness?: string; cloudV2?: CloudV2Me
   return isCloudV2Chat(summary) ? summary?.cloudV2?.terminal : undefined;
 }
 
+/// A v2 chat's machine shell, as `tab.open`'s params: a terminal on the chat's right that runs the bridge's command
+/// (`cloudV2Terminal`) and names its machine, so the tab wears the cloud as a Cloud machine's terminal does
+/// (AgentPaneOpenTab `cloudTerminal`). The local shell clears its login lines and becomes the command (`exec`): the
+/// screen shows only the machine's prompt, and leaving the machine's shell ends the tab. Undefined for any other chat
+/// and for a v2 chat whose machine has no shell to open yet.
+export function cloudV2TerminalOpen(
+  summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
+  machineName: string,
+): { kind: "terminal"; text: string; run: true; machine: { id: string; name: string } } | undefined {
+  const command = cloudV2Terminal(summary);
+  if (!command) return undefined;
+  return {
+    kind: "terminal",
+    text: `clear; exec ${command}`,
+    run: true,
+    machine: { id: summary?.cloudV2?.machineId || "cloud", name: machineName },
+  };
+}
+
 /// A v2 chat's Cloud browser, as `tab.open`'s params: a browser tab beside the chat whose localhost is the chat's
 /// machine (a dev server the agent started there opens at `localhost:PORT`), every other page loading from this
 /// computer. `"starting"` for a v2 chat whose machine has no route yet (the header says so and opens nothing: a

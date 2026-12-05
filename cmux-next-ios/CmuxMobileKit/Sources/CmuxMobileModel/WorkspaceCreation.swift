@@ -966,6 +966,9 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     public var failNext: String?
     /// The Macs' folders as the mock store lists them (MockMacFolders.swift).
     public let folderHost = MockMacFolderHost()
+    /// The workspace groups each Mac lists (`WorkspaceGroupBackend.groups(on:)`), by Mac id: none
+    /// unless a mock fixture sets them (`CMUX_MOBILE_MOCK_EMPTY_GROUPS=1`).
+    public var listedGroups: [String: [MacWorkspaceGroup]] = [:]
     /// The refusal is the Mac's words for the person (a live chat refusal), shown as they are.
     public var failNextForPerson = false
     /// The next tab create is refused with these words (a workspace create is not).
