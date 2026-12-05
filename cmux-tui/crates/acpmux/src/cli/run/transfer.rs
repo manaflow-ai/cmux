@@ -85,11 +85,23 @@ pub(super) struct Staged {
     pub(super) history_later: bool,
 }
 
+/// Default tail turns kept in the freeze when `ACPMUX_MOVE_HISTORY_LATER` is unset.
+pub(super) const DEFAULT_HISTORY_LATER_TURNS: u64 = 4;
+
 /// How many of a chat's last turns a move carries in its freeze when its history follows the
-/// chat (`hub/transfer_history.rs`): `ACPMUX_MOVE_HISTORY_LATER=<turns>`. Unset (or zero), every
-/// move pre-copies the whole history first, as before.
+/// chat (`hub/transfer_history.rs`): `ACPMUX_MOVE_HISTORY_LATER=<turns>`. Defaults to
+/// [`DEFAULT_HISTORY_LATER_TURNS`] when unset; `0`, `off` or `false` disables it and pre-copies
+/// the whole history first.
 fn history_later_turns() -> Option<u64> {
-    std::env::var("ACPMUX_MOVE_HISTORY_LATER").ok()?.trim().parse().ok().filter(|turns| *turns > 0)
+    parse_history_later_turns(std::env::var("ACPMUX_MOVE_HISTORY_LATER").ok().as_deref())
+}
+
+fn parse_history_later_turns(env: Option<&str>) -> Option<u64> {
+    match env.map(str::trim).filter(|raw| !raw.is_empty()) {
+        None => Some(DEFAULT_HISTORY_LATER_TURNS),
+        Some(raw) if raw.eq_ignore_ascii_case("off") || raw.eq_ignore_ascii_case("false") => None,
+        Some(raw) => raw.parse::<u64>().ok().filter(|turns| *turns > 0),
+    }
 }
 
 /// Freezes the chat `id` on `src` and makes its bundle (`_acpmux/transfer_begin`). `watch` is
@@ -816,4 +828,22 @@ pub(super) async fn connect_target(
 /// `v[k]` without the indexing lint: Null when absent.
 fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
     v.get(k).unwrap_or(&Value::Null)
+}
+
+#[cfg(test)]
+mod history_later_tests {
+    use super::{DEFAULT_HISTORY_LATER_TURNS, parse_history_later_turns};
+
+    #[test]
+    fn defaults_on_and_honors_opt_out() {
+        assert_eq!(parse_history_later_turns(None), Some(DEFAULT_HISTORY_LATER_TURNS));
+        assert_eq!(parse_history_later_turns(Some("")), Some(DEFAULT_HISTORY_LATER_TURNS));
+        assert_eq!(parse_history_later_turns(Some("   ")), Some(DEFAULT_HISTORY_LATER_TURNS));
+        assert_eq!(parse_history_later_turns(Some("12")), Some(12));
+        assert_eq!(parse_history_later_turns(Some(" 3\n")), Some(3));
+        assert_eq!(parse_history_later_turns(Some("0")), None);
+        assert_eq!(parse_history_later_turns(Some("off")), None);
+        assert_eq!(parse_history_later_turns(Some("FALSE")), None);
+        assert_eq!(parse_history_later_turns(Some("yes")), None);
+    }
 }
