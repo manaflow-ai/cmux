@@ -20,6 +20,11 @@ public final class TelemetryUplink: TelemetrySubmitting, Sendable {
 
     public init() {}
 
+    /// A short code the person can read to support (Settings → Help → Diagnostics): the first
+    /// eight characters of the install id, upper case, as `ABCD-1234`. Empty until the uplink body
+    /// persists an install id.
+    public var diagnosticCode: String { "" }
+
     /// Accepts one record. Returns at once; never throws, never blocks on I/O.
     public func submit(_ record: TelemetryRecord) {
         held.withLock { records in
