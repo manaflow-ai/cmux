@@ -69,6 +69,10 @@ final class PageState {
     var highlightedItemID: String?
     /// A closing command of this page ran: leaving it is not a cancel.
     var committed = false
+    /// The page was left (``PaletteModel/leave(_:)``): its owner heard the cancel or the commit. A hide leaves every
+    /// page it hid over and the next open closes their levels, so without this the owner heard a second cancel for
+    /// one close (PaletteStepAsideTests). Showing the page again (``PaletteModel/didShowAgain()``) clears it.
+    var wasLeft = false
 
     /// Merged provider items, their section table, and the Sendable search
     /// entries handed to the searcher. `version` bumps on every rebuild so
