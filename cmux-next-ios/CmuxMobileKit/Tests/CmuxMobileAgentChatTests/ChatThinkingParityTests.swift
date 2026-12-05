@@ -38,30 +38,6 @@ import Testing
 
     // MARK: Thoughts draw no row
 
-    /// A finished turn: its thoughts draw nothing, and the calls on either side of one are one
-    /// group ("Read 2 files"), as the Mac groups them once its thoughts are gone.
-    @Test func aFinishedTurnDrawsNoThoughtAndKeepsItsRunWhole() {
-        let store = Self.store([
-            .update(.agentThoughtChunk(text: "The dialer keeps one attempt in flight; check how it schedules retries.")),
-            Self.read("a"),
-            .update(.agentThoughtChunk(text: "Now the relay path.")),
-            Self.read("b"),
-            .update(.agentMessageChunk(text: "Fixed the retry.", messageId: "m1")),
-            .turnResult(turnId: "t1", status: .completed, errorText: nil, at: Self.at),
-        ])
-        let rows = Self.rows(store)
-        #expect(!rows.contains(where: Self.isThought), "no thought row: \(rows.map(\.id))")
-        let groups = rows.compactMap { row -> [String]? in
-            if case .toolGroup(let calls, _) = row.kind { return calls.map(\.id) }
-            return nil
-        }
-        #expect(groups == [["a", "b"]], "the two reads are one group: \(rows.map(\.id))")
-        #expect(!rows.contains { if case .tool = $0.kind { true } else { false } })
-        #expect(store.turns[0].rows.count == 2, "a group and the answer")
-        // The thoughts are still kept for a view that shows them.
-        #expect(store.turns[0].rows(thoughts: true).filter { if case .thought = $0 { true } else { false } }.count == 2)
-    }
-
     /// A running turn that is thinking: no thought row and none of its text, only the live line
     /// under the work, reading "Thinking" as the Mac's does.
     @Test func aLiveThoughtShowsOnlyTheThinkingLine() {
@@ -109,16 +85,23 @@ import Testing
         #expect(store.turns[0].lastAnswerMarkdown == "The retry backs off now.")
     }
 
-    /// Gemini's `<thought>` with words after it on its line, and a reply between two blocks.
+    /// Gemini's `<thought>` with words after it on its line, and a reply between two blocks: the
+    /// replies keep their order, the last one the message's id; the reasoning draws no row.
     @Test func reasoningBetweenRepliesKeepsTheRepliesInOrder() {
         let rows = TurnRowBuilder.rows([
             .message(id: "m", markdown: "<thought>**Planning**\nRead the code.</thought>First look done.\n<think>\nmore\n</think>\nAll fixed."),
-        ], hidden: [], permissionTools: [], thoughts: true).rows
-        #expect(rows.map(\.id) == ["t-m:thought-0", "m-m:said-1", "t-m:thought-2", "m-m"])
-        let quiet = TurnRowBuilder.rows([
-            .message(id: "m", markdown: "<thought>**Planning**\nRead the code.</thought>First look done.\n<think>\nmore\n</think>\nAll fixed."),
-        ], hidden: [], permissionTools: [], thoughts: false).rows
-        #expect(quiet == [.message(id: "m:said-1", markdown: "First look done.\n"), .message(id: "m", markdown: "All fixed.")])
+        ], hidden: [], permissionTools: []).rows
+        #expect(rows == [.message(id: "m:said-1", markdown: "First look done.\n"), .message(id: "m", markdown: "All fixed.")])
+    }
+
+    /// Reasoning between two calls splits no run, as a thought splits none.
+    @Test func reasoningOnlyMessageSplitsNoRun() {
+        let rows = TurnRowBuilder.rows([
+            .tool(ACPToolCall(id: "a", title: "Read a.swift", kind: .read, status: .completed, locations: [.init(path: "a.swift")])),
+            .message(id: "m", markdown: "<think>\nNow the relay path.\n</think>"),
+            .tool(ACPToolCall(id: "b", title: "Read b.swift", kind: .read, status: .completed, locations: [.init(path: "b.swift")])),
+        ], hidden: [], permissionTools: []).rows
+        #expect(rows.count == 1, "one run of two reads: \(rows.map(\.id))")
     }
 
     /// A reply still streaming inside its `<think>` block draws no answer yet: the Thinking line.

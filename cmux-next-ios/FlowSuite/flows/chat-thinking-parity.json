@@ -13,6 +13,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/TurnDisplay.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/InlineThoughts.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptRows.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/MacTurnFold.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/Subagents.swift",
     "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/ChatThinkingParityTests.swift"
   ]
