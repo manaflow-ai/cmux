@@ -497,6 +497,7 @@ extension TerminalController {
             methods.removeAll { workspaceChangesMethods.contains($0) }
         }
         methods.append(contentsOf: ControlCommandExecutionPolicy.simulatorMethods)
+        methods.append(contentsOf: Self.androidEmulatorMethods.sorted())
 #if DEBUG
         methods.append("chief.approve")
         methods.append("chief.answer")

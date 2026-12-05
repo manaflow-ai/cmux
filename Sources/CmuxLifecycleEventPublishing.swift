@@ -220,6 +220,8 @@ extension Workspace {
             return "custom_sidebar"
         case .simulator:
             return "simulator"
+        case .androidEmulator:
+            return "android_emulator"
         case .agentSession:
             return "agent_session"
         case .project:

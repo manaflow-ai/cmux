@@ -13,7 +13,7 @@ extension VerticalTabsSidebar {
             return .filePreview
         case .rightSidebarTool:
             return .rightSidebarTool
-        case .customSidebar, .simulator, .extensionBrowser, .workspaceTodo, .coderouterGuide, .notifications, .cloudVMLoading,
+        case .customSidebar, .simulator, .androidEmulator, .extensionBrowser, .workspaceTodo, .coderouterGuide, .notifications, .cloudVMLoading,
              .mobilePairing, .accountSignIn, .cloudVPNSetup, .chief:
             return .unknown
         case .agentSession:

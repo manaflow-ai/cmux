@@ -29,6 +29,8 @@ extension ClosedItemHistoryStore {
             return String(localized: "menu.history.recentlyClosed.panel.customSidebar", defaultValue: "Custom Sidebar")
         case .simulator:
             return String(localized: "menu.history.recentlyClosed.panel.simulator", defaultValue: "Simulator")
+        case .androidEmulator:
+            return String(localized: "menu.history.recentlyClosed.panel.androidEmulator", defaultValue: "Android Emulator")
         case .agentSession:
             return String(localized: "menu.history.recentlyClosed.panel.agentSession", defaultValue: "Agent")
         case .project:

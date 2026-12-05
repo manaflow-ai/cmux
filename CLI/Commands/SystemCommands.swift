@@ -350,6 +350,20 @@ struct IOSCommand: SharedLegacyFacadeCommand {
     )
 }
 
+struct AndroidCommand: SharedLegacyFacadeCommand {
+    @Option(name: .customLong("surface"), completion: surfaceCompletion) var surfaceID: String?
+    @Argument(parsing: .allUnrecognized) var arguments: [String] = []
+
+    static let configuration = CommandConfiguration(
+        commandName: "android",
+        abstract: String(
+            localized: "cli.help.android",
+            defaultValue: "android <subcommand> [args] [--surface <id|ref|index>]"
+        ),
+        helpNames: []
+    )
+}
+
 struct MobileCommand: SharedLegacyFacadeCommand {
     @Option(name: .customLong("surface"), completion: surfaceCompletion) var surfaceID: String?
     @Option(name: .customLong("workspace"), completion: workspaceCompletion) var workspaceID: String?

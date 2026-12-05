@@ -20,6 +20,7 @@ import Testing
         .rightSidebarTool: "rightSidebarTool",
         .customSidebar: "customSidebar",
         .simulator: "simulator",
+        .androidEmulator: "androidEmulator",
         .agentSession: "agentSession",
         .project: "project",
         .extensionBrowser: "extensionBrowser",
