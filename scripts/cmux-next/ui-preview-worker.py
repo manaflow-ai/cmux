@@ -241,7 +241,30 @@ BUILD_SECONDS = 15 * 60
 # No index store: a preview build is never opened in an editor, and Apple clang 21 segfaults in the index writer
 # (ModuleMap::addHeader under writeUnitData) on swift-atomics' _AtomicsShims module, leaving a crash reproducer
 # (.c/.sh/.cache) in the account's TMPDIR on every look.
-SWIFT_BUILD_FLAGS = ("--disable-index-store",)
+# No debug info: a preview build is never debugged or symbolicated (a crash is the look's error text, and the symbol
+# table stays), and DWARF is much of every object, module and binary the warm .build keeps. swift build spells this
+# flag with one dash.
+SWIFT_BUILD_FLAGS = ("--disable-index-store", "-debug-info-format", "none")
+
+
+def drop_stale_build_trees(pkg: Path) -> list[Path]:
+    """PKG's .build/<triple> trees of SwiftPM's native build system, removed once the default build system (swiftbuild,
+    writing .build/out) owns the package: `.build/debug` then points into out/, and the native tree the toolchain last
+    wrote before it moved is never read again (on a preview Mac in 2026-12 it held the warm build's objects and dSYMs a
+    second time, days stale). A native build would write it afresh."""
+    build = pkg / ".build"
+    try:
+        current = (build / "debug").resolve(strict=True)
+    except OSError:
+        return []
+    if not current.is_relative_to((build / "out").resolve()):
+        return []
+    dropped = []
+    for tree in sorted(build.glob("*-apple-macosx")):
+        if tree.is_dir() and not tree.is_symlink():
+            shutil.rmtree(tree, ignore_errors=True)
+            dropped.append(tree)
+    return dropped
 SHOOT_SECONDS = 180
 # A peer's /shoot: its fetch, checkout, incremental build and shoot of one side (a cold build answers past it, and that
 # look names the timeout; the next push finds the Mac's .build warm).
@@ -1223,6 +1246,8 @@ class Worker:
             raise LookError(f"{SHELL_PACKAGE} has no {product} at this commit")
         if product in GHOSTTY_PRODUCTS:
             self.ensure_ghosttykit()
+        for tree in drop_stale_build_trees(pkg):
+            log(f"removed {tree}: the native build system's tree, stale since swiftbuild took the package")
         run(["swift", "build", *SWIFT_BUILD_FLAGS, "--product", product], cwd=pkg,
             timeout=COLD_BUILD_SECONDS if cold else BUILD_SECONDS, what=f"the {product} swift build")
 
