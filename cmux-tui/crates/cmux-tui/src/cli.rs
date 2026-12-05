@@ -154,13 +154,13 @@ mod command;
 mod completion;
 #[cfg(unix)]
 mod env_command;
+#[cfg(unix)]
+mod feedback;
 mod intent;
 #[cfg(unix)]
 mod key_broker;
 #[cfg(unix)]
 mod mac_screen_view;
-#[cfg(unix)]
-mod feedback;
 #[cfg(unix)]
 mod notification_banners;
 #[cfg(unix)]
