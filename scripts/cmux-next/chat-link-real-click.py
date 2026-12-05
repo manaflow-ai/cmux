@@ -5,7 +5,7 @@ Lawrence, 2026-12-04: "clicking open dev build does not work". His recording: a 
 `## [▶ Open dev build](http://127.0.0.1:17320/<tag>)` selected the heading and opened nothing; a click on Open in the
 link's hover card opened nothing either. chat-link-click-live.py checks every link kind with clicks the debug socket
 posts; this script makes the same clicks with real pointer events at the HID tap (CGEventPost, the window server's
-own path; the job owns the GUI session, `--needs input`), and records the window while it clicks:
+own path; the job owns the GUI session, `--needs input`), and records the screen while it clicks (CuaDriver; OUT/window.json is the window's place in it):
 
   heading   a click on the heading link (a loopback page) opens it in a cmux browser tab
   card      the pointer rests on a plain link, its hover card shows, a click on the card's Open opens the link
@@ -17,7 +17,7 @@ put the link under the pointer (`:hover`) before the click, so a wrong point fai
 
 Usage (nx-remote --needs input --app-from-fleet cmux --tag T --ref SHA, or a job that builds the tag first):
   chat-link-real-click.py --app "$NX_APP" --tag "$NX_APP_TAG" --out "$NX_ARTIFACTS/proof"
-Exit 0 only when every check passes. OUT gets clip.mov (the window, clicks shown), stills and results.json.
+Exit 0 only when every check passes. OUT gets recording/*.mp4, stills and results.json.
 """
 import argparse, base64, json, os, socket, subprocess, sys, tempfile, time
 
@@ -25,7 +25,6 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
 parser.add_argument("--tag", required=True)
 parser.add_argument("--out", required=True)
-parser.add_argument("--record-seconds", type=int, default=40)
 opts = parser.parse_args()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_launch import require_no_person_mac  # noqa: E402
@@ -174,13 +173,19 @@ def screen_point(selector, pane, reset=True):
         check(False, "the main window is on screen")
         return None
     b = win["bounds"]
-    for origin in page_origins(pane):
-        x, y = b["x"] + origin[0] + where["x"], b["y"] + origin[1] + where["y"]
+    # The chat's page starts below its pane's top: the pane's content frame, plus a bar the pane may show over the page
+    # (the pane chrome does not report it). The first offset a real pointer move proves (the link is :hover) is kept.
+    global PAGE_OFFSET
+    tries = [PAGE_OFFSET] if PAGE_OFFSET else []
+    tries += [(origin[0], origin[1] + dy) for origin in dict.fromkeys(tuple(o[:2]) for o in page_origins(pane)) for dy in range(0, 120, 6)]
+    for dx, dy in tries:
+        x, y = b["x"] + dx + where["x"], b["y"] + dy + where["y"]
         if reset:
             move(b["x"] + 8, b["y"] + b["height"] - 8)
-            wait(lambda: not hovered(selector), 2)
+            wait(lambda: not hovered(selector), 1)
         move(x, y)
-        if wait(lambda: hovered(selector), 2):
+        if wait(lambda: hovered(selector), 0.6, 0.1):
+            PAGE_OFFSET = (dx, dy)
             return (x, y)
     check(False, f"a real pointer move hovers {selector}", {"page_point": where, "origins": page_origins(pane), "window": b})
     return None
@@ -208,7 +213,7 @@ def opens(url):
     return any(o.endswith(url) for o in opened()) or url in topology()
 
 
-app = recorder = INSTANCE = None
+app = recorder = INSTANCE = PAGE_OFFSET = None
 try:
     open(CONFIG, "w").write("{}\n")
     if os.path.exists(SOCKET):
@@ -250,11 +255,17 @@ try:
     if win:
         cua("bring_to_front", {"pid": app.pid, "window_id": win["window_id"]})
         b = win["bounds"]
-        clip = os.path.join(opts.out, "clip.mov")
-        # screencapture -v: the window's region, clicks shown (-k), no sound (-x), a fixed length (-V).
-        recorder = subprocess.Popen(["screencapture", "-v", "-k", "-x", "-V", str(opts.record_seconds),
-                                     "-R%d,%d,%d,%d" % (b["x"], b["y"], b["width"], b["height"]), clip],
-                                    stdout=subprocess.DEVNULL, stderr=open(os.path.join(opts.out, "screencapture.log"), "w"))
+        # The main display, recorded by CuaDriver (the one app the fleet grants Screen Recording; a fresh recorder
+        # gets no grant and records no other app's layers). window.json gives the window's place to crop it to.
+        json.dump({"bounds": b}, open(os.path.join(opts.out, "window.json"), "w"))
+        try:
+            from tab_switch_capture import CuaSession
+            recorder = CuaSession(*([] if os.path.exists("/Applications/CuaDriver.app") else [CUA]))
+            recorder.open()
+            recorder.start(os.path.join(opts.out, "recording"))
+        except Exception as error:  # a clip is evidence, not a check: say why it is missing
+            print("no recording:", error, flush=True)
+            recorder = None
     rpc("debug.terminal.links", {"clear": True})
     shot("0-chat")
 
@@ -287,9 +298,10 @@ try:
 finally:
     if recorder:
         try:
-            recorder.wait(timeout=opts.record_seconds + 30)
-        except subprocess.TimeoutExpired:
-            recorder.terminate()
+            print("recording:", recorder.stop(os.path.join(opts.out, "recording")), flush=True)
+        except Exception as error:
+            print("recording failed:", error, flush=True)
+        recorder.close()
     print("quit:", json.dumps(rpc("action.run", {"action": "quit", "args": {"endSessions": True}}, timeout=10))[:200], flush=True)
     if app:
         try:
