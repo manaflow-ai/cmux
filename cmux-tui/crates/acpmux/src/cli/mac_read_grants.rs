@@ -56,24 +56,34 @@ pub(crate) fn text(value: &Value) -> String {
         out.push_str(if revoked { "revoked\n" } else { "no such grant or ask\n" });
         return out;
     }
-    let field = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let field =
+        |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
     let grants = value.get("grants").and_then(Value::as_array).cloned().unwrap_or_default();
     if grants.is_empty() {
         out.push_str("no other machine may read a folder here\n");
     }
     for g in &grants {
-        let who = Some(field(g, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| field(g, "machine"));
+        let who =
+            Some(field(g, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| field(g, "machine"));
         let until = when(g.get("expires_at").and_then(Value::as_u64));
-        out.push_str(&format!("{}  {who}  reads {}  {until}\n", field(g, "id"), field(g, "folder")));
+        out.push_str(&format!(
+            "{}  {who}  reads {}  {until}\n",
+            field(g, "id"),
+            field(g, "folder")
+        ));
     }
     for a in value.get("asks").and_then(Value::as_array).into_iter().flatten() {
-        let who = Some(field(a, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| field(a, "machine"));
+        let who =
+            Some(field(a, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| field(a, "machine"));
         let what = if field(a, "kind") == "owner" {
             format!("asks to {} {} once", field(a, "action"), field(a, "folder"))
         } else {
             format!("asks to read {}", field(a, "folder"))
         };
-        out.push_str(&format!("{}  {who}  {what}  (answer it in the cmux app here)\n", field(a, "id")));
+        out.push_str(&format!(
+            "{}  {who}  {what}  (answer it in the cmux app here)\n",
+            field(a, "id")
+        ));
     }
     out
 }
@@ -94,7 +104,10 @@ mod tests {
         let shown = text(&value);
         assert!(shown.contains("g1  cloud-1  reads /Users/p/src  until revoked"), "{shown}");
         assert!(shown.contains("a1  vm-2  asks to read /Users/p/doc"), "{shown}");
-        assert!(shown.contains("a2  cloud-1  asks to fs.read /Users/p/.ssh/config once"), "{shown}");
+        assert!(
+            shown.contains("a2  cloud-1  asks to fs.read /Users/p/.ssh/config once"),
+            "{shown}"
+        );
         assert_eq!(text(&json!({"revoked": false})), "no such grant or ask\n");
         assert!(text(&json!({"grants": [], "asks": []})).starts_with("no other machine"));
     }
@@ -102,7 +115,8 @@ mod tests {
     #[test]
     fn mac_grants_and_revoke_parse() {
         use clap::Parser;
-        let cli = crate::cli::command::Cli::try_parse_from(["acpmux", "mac", "revoke", "g1"]).unwrap();
+        let cli =
+            crate::cli::command::Cli::try_parse_from(["acpmux", "mac", "revoke", "g1"]).unwrap();
         assert!(matches!(
             cli.command,
             Some(crate::cli::command::Command::Mac(MacCmd::Revoke { ref id })) if id == "g1"

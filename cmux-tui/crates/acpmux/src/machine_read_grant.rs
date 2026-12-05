@@ -366,8 +366,10 @@ impl Store {
     /// Takes the person's one-call approval of exactly this call, when there is a live one.
     pub fn take_approval(&mut self, machine: &str, call: &str, now: u64) -> bool {
         self.prune(now);
-        let Some(at) =
-            self.approvals.iter().position(|a| a.machine == machine && a.call == call && !call.is_empty())
+        let Some(at) = self
+            .approvals
+            .iter()
+            .position(|a| a.machine == machine && a.call == call && !call.is_empty())
         else {
             return false;
         };

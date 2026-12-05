@@ -297,8 +297,10 @@ impl MachineCallGate for ConfiguredGate {
                     let hub = weak.upgrade().ok_or_else(|| refused("service.off", "stopping"))?;
                     return crate::server::mesh_direct::run_from(&hub, &from, &params).await;
                 }
-                let asker =
-                    crate::machine_files::Asker { machine: from.clone(), name: Some(machine.clone()) };
+                let asker = crate::machine_files::Asker {
+                    machine: from.clone(),
+                    name: Some(machine.clone()),
+                };
                 // A read a read grant covers runs under that grant alone (`machine_read_grant.rs`).
                 if method == FILES_CALL && crate::machine_files::read_grant_covers(&from, &params) {
                     return crate::machine_files::run_read_granted(asker, &params).await;

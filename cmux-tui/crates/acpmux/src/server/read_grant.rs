@@ -23,9 +23,9 @@ pub(super) async fn dispatch(
 ) -> Option<Result<Value, RpcError>> {
     let narrowing = match m {
         method::MUX_READ_GRANT_REVOKE => true,
-        method::MUX_READ_GRANTS_GET | method::MUX_READ_GRANT_SET | method::MUX_READ_GRANT_ANSWER => {
-            false
-        }
+        method::MUX_READ_GRANTS_GET
+        | method::MUX_READ_GRANT_SET
+        | method::MUX_READ_GRANT_ANSWER => false,
         _ => return None,
     };
     if let Err(refused) = allowed(conn.is_person(), conn.origin, narrowing) {

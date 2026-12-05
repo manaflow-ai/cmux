@@ -180,6 +180,8 @@ final class AppServices {
     private(set) lazy var signInEnroll = CloudSignInEnroll.overAcpmux(auth: cloud.auth, identity: cloud.installIdentity, buildTag: environment.tag, windows: chatsFeed?.windows) { [weak self] in self.flatMap(QuitAgents.environment) }
     /// This Mac's join consent (Settings > Devices' switches, the one-time sheet): all labs.machineJoin still gates.
     private(set) lazy var joinConsent = JoinConsentModel.app(self)
+    /// The card for another of the person's machines asking to read a folder here, or to run one protected call.
+    private(set) lazy var readGrantAsk = ReadGrantAskModel.app(self)
     /// The app's latest key or mouse input and whether it was the person's (HID system), over the app's one
     /// table of posting processes (`personInput.sources`): backs a consent grant made in a page. Started at launch.
     let personInput = PersonInputLedger(sources: EventSourceProcesses())

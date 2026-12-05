@@ -312,7 +312,9 @@ pub(crate) async fn ask_read(asker: Asker, params: &Value) -> RpcError {
         ),
         Err(why) => refused(
             NOT_GRANTED,
-            format!("no read grant covers this for this machine, and it could not be asked ({why})"),
+            format!(
+                "no read grant covers this for this machine, and it could not be asked ({why})"
+            ),
         ),
     }
 }
@@ -334,9 +336,8 @@ fn read_grants() -> Vec<crate::machine_read_grant::ReadGrant> {
 /// Whether the call `params` asks for is a read (`fs.read`, `fs.list`, `fs.glob`, `fs.grep`).
 #[cfg(feature = "hub-carrier")]
 pub(crate) fn is_read(params: &Value) -> bool {
-    parse(params).is_ok_and(|(action, _)| {
-        crate::machine_read_grant::READ_ACTIONS.contains(&action.as_str())
-    })
+    parse(params)
+        .is_ok_and(|(action, _)| crate::machine_read_grant::READ_ACTIONS.contains(&action.as_str()))
 }
 
 /// Whether a live read grant of `machine`'s covers the call `params` asks for.

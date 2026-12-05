@@ -3195,6 +3195,30 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/read_grants_get",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_set",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_answer",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/read_grant_revoke",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/machine_consent_refused",
       "params": true,
       "result": true
