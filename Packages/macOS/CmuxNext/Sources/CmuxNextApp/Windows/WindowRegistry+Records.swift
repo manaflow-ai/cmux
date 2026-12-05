@@ -28,7 +28,7 @@ extension WindowRegistry {
             machine: state.flatMap { $0.machineID == MachineRegistry.localID ? nil : $0.machineID },
             screenID: state?.activeScreenID.map(ResourceID.init(rawValue:)),
             frame: window.frame.map(WindowFrame.init(rect:)),
-            display: window.display,
+            display: window.display, displayFrame: window.displayFrame.map(WindowFrame.init(rect:)),
             isFullScreen: isFullScreen,
             sidebarWidth: state?.sidebarWidth,
             sidebarHidden: state?.sidebarHidden ?? false,

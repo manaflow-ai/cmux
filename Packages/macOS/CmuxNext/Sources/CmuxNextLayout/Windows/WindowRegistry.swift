@@ -51,15 +51,20 @@ public struct WindowRegistry: Equatable, Sendable {
         public var frame: CGRect?
         /// Display the window was on (`CGDisplayCreateUUIDFromDisplayID`).
         public var display: String?
+        /// That display's frame when `frame` was taken: a restore moves the window with its display when the display sits
+        /// elsewhere in the arrangement now (#74725). Kept on this side only: Rust's registry answers carry no copy.
+        public var displayFrame: CGRect?
         /// False after the user closed it: kept so its workspaces stay
         /// restorable (one closed group).
         public var isOpen = true
 
-        public init(id: String, workspaceIDs: [String] = [], frame: CGRect? = nil, display: String? = nil, isOpen: Bool = true) {
+        public init(id: String, workspaceIDs: [String] = [], frame: CGRect? = nil, display: String? = nil,
+                    displayFrame: CGRect? = nil, isOpen: Bool = true) {
             self.id = id
             self.workspaceIDs = workspaceIDs
             self.frame = frame
             self.display = display
+            self.displayFrame = displayFrame
             self.isOpen = isOpen
         }
     }
@@ -244,10 +249,14 @@ public struct WindowRegistry: Equatable, Sendable {
     /// Window `id` was ordered in behind the app's other windows.
     public mutating func moveToBack(_ id: String) { if window(id) != nil { recency.removeAll { $0 == id }; recency.append(id) } }
 
-    public mutating func setGeometry(_ id: String, frame: CGRect?, display: String?) {
+    /// Window `id`'s frame and, when known, the display it is on with that display's frame.
+    public mutating func setGeometry(_ id: String, frame: CGRect?, display: String?, displayFrame: CGRect? = nil) {
         guard let index = windows.firstIndex(where: { $0.id == id }) else { return }
         windows[index].frame = frame
-        if let display { windows[index].display = display }
+        if let display {
+            windows[index].display = display
+            windows[index].displayFrame = displayFrame
+        }
     }
 
     /// Moves `workspaceIDs` into window `id`, before `anchor` when it is already there (else appended). Windows left
@@ -310,8 +319,10 @@ public struct WindowRegistry: Equatable, Sendable {
                                                   incognito: incognito.sorted(), discarding: discarding.sorted()), action: action)
         guard let reply: Wire.Reply<Value> = LayoutRules.call("registry_apply", request) else { return nil }
         let wire = reply.registry
+        let displayFrames = Dictionary(windows.map { ($0.id, $0.displayFrame) }, uniquingKeysWith: { first, _ in first })
         windows = wire.windows.map { window in
-            var next = Window(id: window.id, workspaceIDs: window.workspaceIds, display: window.display, isOpen: window.isOpen ?? true)
+            var next = Window(id: window.id, workspaceIDs: window.workspaceIds, display: window.display,
+                              displayFrame: displayFrames[window.id] ?? nil, isOpen: window.isOpen ?? true)
             next.frame = window.frame.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
             next.guests = Set(window.guests ?? [])
             return next

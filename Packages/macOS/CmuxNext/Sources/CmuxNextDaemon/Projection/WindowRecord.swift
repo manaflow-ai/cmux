@@ -47,6 +47,10 @@ public struct WindowRecord: Codable, Sendable, Hashable, Identifiable {
     /// Display UUID the window was on, to re-place it when the frame is off
     /// every connected screen.
     public var display: String?
+    /// That display's frame (AppKit points) when `frame` was saved: a relaunch moves the window
+    /// with the display when it sits elsewhere in the arrangement now (#74725). Nil in records
+    /// from older builds.
+    public var displayFrame: WindowFrame?
     public var isFullScreen: Bool
     public var sidebarWidth: Double?
     /// The sidebar is hidden (zero width). Records from older builds store
@@ -91,7 +95,8 @@ public struct WindowRecord: Codable, Sendable, Hashable, Identifiable {
     public var chiefPanel: WindowChiefPanelRecord?
 
     public init(id: String, workspaceKey: WorkspaceKey? = nil, workspaceKeys: [WorkspaceKey] = [], machine: String? = nil,
-                screenID: ResourceID? = nil, frame: WindowFrame? = nil, display: String? = nil, isFullScreen: Bool = false,
+                screenID: ResourceID? = nil, frame: WindowFrame? = nil, display: String? = nil, displayFrame: WindowFrame? = nil,
+                isFullScreen: Bool = false,
                 sidebarWidth: Double? = nil, sidebarHidden: Bool = false,
                 selectedTabs: [String: String] = [:], order: Int = 0, profile: ProfileID? = nil,
                 profileWorkspaces: [String: WorkspaceKey] = [:], page: String? = nil, isClosed: Bool = false) {
@@ -103,6 +108,7 @@ public struct WindowRecord: Codable, Sendable, Hashable, Identifiable {
         self.screenID = screenID
         self.frame = frame
         self.display = display
+        self.displayFrame = displayFrame
         self.isFullScreen = isFullScreen
         self.sidebarWidth = sidebarWidth
         self.sidebarHidden = sidebarHidden
@@ -118,6 +124,7 @@ public struct WindowRecord: Codable, Sendable, Hashable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, frame, order, machine, display, profile, page
+        case displayFrame = "display_frame"
         case isClosed = "closed"
         case profileWorkspaces = "profile_workspaces"
         case workspaceKey = "workspace_key"
@@ -148,6 +155,7 @@ public struct WindowRecord: Codable, Sendable, Hashable, Identifiable {
         workspaceKey = try c.decodeIfPresent(WorkspaceKey.self, forKey: .workspaceKey)
         workspaceKeys = try c.decodeIfPresent([WorkspaceKey].self, forKey: .workspaceKeys) ?? []
         display = try c.decodeIfPresent(String.self, forKey: .display)
+        displayFrame = try c.decodeIfPresent(WindowFrame.self, forKey: .displayFrame)
         machine = try c.decodeIfPresent(String.self, forKey: .machine)
         workspaceMachines = try c.decodeIfPresent([String: String].self, forKey: .workspaceMachines) ?? [:]
         screenID = try c.decodeIfPresent(ResourceID.self, forKey: .screenID)
