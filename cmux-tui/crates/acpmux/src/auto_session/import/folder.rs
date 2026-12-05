@@ -12,7 +12,8 @@
 //!   tracked changes are kept under `refs/cmux/auto/before/<label>` first, and an untracked
 //!   file where the snapshot has a file is set aside (`reconcile.rs`): dropped when it is the
 //!   same file, kept when it differs. A patch that does not apply changes nothing. A folder
-//!   that is no repository is not handed back over (`PLAIN_BLOCKED`).
+//!   that is no repository is not laid over: the folder here stays as it is and the Cloud's
+//!   copy is unpacked beside it ([`set_aside`]), so the chat comes home and nothing is lost.
 //!
 //! A new folder is made under a hidden name beside its place and renamed there once whole, so
 //! nobody sees it half made; one that cannot be finished is removed.
@@ -44,7 +45,7 @@ pub(super) fn place(
         return Err(format!("the chat's folder {} is gone", dir.display()));
     }
     match cwd {
-        Cwd::Folder { .. } => Err(PLAIN_BLOCKED.to_owned()),
+        Cwd::Folder { .. } => set_aside(dir, first, label),
         Cwd::Git { remote, branch, base, .. } => {
             Git { remote, branch, base, bundle: first, patch }.lay_out(dir, false, label)
         }
@@ -99,12 +100,52 @@ pub(super) const ARRIVING: &str = ".arriving-";
 
 /// A tar holds the files the Cloud has, not which ones it deleted, so laid over a folder that is
 /// here it would bring back what the Cloud removed, and a delete-what-is-absent rule would
-/// remove what the laptop made after the copy. Neither is safe, so a folder that is no
-/// repository is not handed back over an existing one: it stays as it is (the first release is
-/// git folders only).
-const PLAIN_BLOCKED: &str = "the chat's folder is not a git repository, so the Cloud's copy \
-    cannot be laid over it without bringing back files the Cloud deleted; the folder is left \
-    as it is";
+/// remove what the laptop made after the copy. Neither is safe, so the folder here stays as it
+/// is and the Cloud's copy is unpacked beside it, at `<folder>.cloud-<label>`, for the person to
+/// compare. Refusing instead left the chat "coming back" for good: the import failed the same
+/// way on every retry, and the chat never answered again (NIGHTLY, 2026-12-03). The label is the
+/// chat's id and epoch, so a retry of the same import finds its copy and is done.
+fn set_aside(dir: &Path, tar: &[u8], label: &str) -> Result<(), String> {
+    let aside = aside_path(dir, label)?;
+    if aside.is_dir() {
+        return Ok(());
+    }
+    let (Some(parent), Some(name)) = (aside.parent(), aside.file_name()) else {
+        return Err(format!("the Cloud copy's place {} has no parent", aside.display()));
+    };
+    let pid = std::process::id();
+    let partial = parent.join(format!("{ARRIVING}{}.{pid}", name.to_string_lossy()));
+    let _ = home_fs::remove_dir_all(&partial);
+    make_empty(&partial)?;
+    let placed = unpack(&partial, tar).and_then(|()| {
+        home_fs::rename(&partial, &aside)
+            .map_err(|e| format!("move the Cloud's copy into place: {e}"))
+    });
+    if placed.is_err() {
+        let _ = home_fs::remove_dir_all(&partial);
+    }
+    if placed.is_ok() {
+        tracing::warn!(
+            folder = %dir.display(),
+            cloud_copy = %aside.display(),
+            "auto session: the chat's folder is not a git repository; it stays as it is and the \
+             Cloud's copy is beside it"
+        );
+    }
+    placed
+}
+
+/// Where [`set_aside`] puts the Cloud's copy of `dir`: `<dir>.cloud-<label>`, beside it.
+fn aside_path(dir: &Path, label: &str) -> Result<PathBuf, String> {
+    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
+        return Err(format!("the chat's folder {} has no parent", dir.display()));
+    };
+    plain(label, "the copy's label")?;
+    if label.contains(['/', '\\']) || label.contains("..") {
+        return Err(format!("the copy's label {label:?} is not a file name"));
+    }
+    Ok(parent.join(format!("{}.cloud-{label}", name.to_string_lossy())))
+}
 
 /// Removes a folder this import made, when what came after it failed. Best effort.
 pub(super) async fn discard(dir: PathBuf) {
