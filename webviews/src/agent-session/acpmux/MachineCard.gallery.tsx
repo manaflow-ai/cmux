@@ -2,10 +2,9 @@
 //
 // The machine card of a started chat on a Cloud machine (MachineCard.tsx): the location chip's
 // popover opens on it. The chip carries the machine's dot; the card names the machine and its size,
-// says Awake, Asleep, Waking or Failed, shows the last load and memory reading while awake (acpmux's
-// cached one-minute health of the machine; no disk reading reaches the page, so there is no Disk
-// row), offers Wake machine while asleep, and lists where the chat can go under Continue on, a
-// machine that is down greyed with why.
+// says Awake, Asleep, Waking or Failed, shows the last load, memory and disk reading while awake
+// (acpmux's cached one-minute health of the machine), offers Wake machine while asleep, and lists
+// where the chat can go under Continue on, a machine that is down greyed with why.
 //
 // References: claude/live/usage-status-popover and claude/live/sidebar-usage-limits-card (labelled
 // rows, the value at the end, a thin bar under each: this pane's PlanUsageCard rows reused),
@@ -129,7 +128,7 @@ export default componentEntry<StageProps>({
       props: awake,
     },
     awake: {
-      note: "Awake: name, size, Awake; load against cores and free memory of its size, each with a bar; Continue on.",
+      note: "Awake: name, size, Awake; load against cores and used memory of its size, each with a bar; Continue on.",
       props: awake,
       play: openCard,
     },
