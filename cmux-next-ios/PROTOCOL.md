@@ -2019,6 +2019,31 @@ Nothing here changes the wire; it is how a phone keeps a dial short.
 - `cmux-mobile-host` reconnects a socket that was up for 20 s or more 150 ms after
   it drops (a Worker deploy resets every socket), instead of 1 s.
 
+## A Mac that is still starting (`mac-starting`; added 2026-12-04, backward compatible)
+
+The cold Mac app: cmux NEXT launched at login with no window, or the first launch after a reboot. Its
+cmux-tui daemon restores the Mac's workspaces before it answers (seconds, minutes for a large session).
+
+- The Mac app starts `cmux-mobile-host` at once, on the daemon socket the last launch used
+  (`DaemonSocketMemory`), instead of after its daemon connects. Phones see the Mac online and link to it
+  while the daemon still starts. No window opens and nothing takes focus: hostd is a child process the
+  app already runs.
+- The app tells hostd its daemon's state on stdin, first before any other line and again on each change:
+  `{"type":"daemon","state":"starting"|"restoring"|"ready","waited_ms":N}` (the app's restore progress
+  arrives every 5 s while the daemon restores). hostd that never hears it (an older app) is `ready`.
+- A phone's `daemon` channel for the app's own session waits in hostd until `ready`, and gets each state
+  meanwhile as a daemon event line before anything else on the channel:
+  `{"event":"mac-starting","state":"starting"|"restoring","waited_ms":N}`. Then the channel splices to the
+  daemon as usual and the phone's setup batch (written into the channel meanwhile) is answered in order.
+  With no new word from the app for 120 s hostd refuses the channel `unavailable` ("cmux on this Mac is
+  still starting; try again in a moment").
+- The phone says "Starting cmux on <Mac>…" or "Restoring workspaces on <Mac>…" over its placeholder or
+  last-known rows, and its list deadline becomes 135 s from each event (hostd's bound and a margin). A
+  phone that does not know the event reads it as an unknown event and ignores it; its 10 s deadline then
+  applies as before.
+- hostd's terminal push watch and its machine link socket wait for `ready` too (the socket's folder is the
+  daemon's). When the daemon answers on another socket than the last launch's, the app restarts hostd on it.
+
 ## One link per Mac (phone)
 
 Nothing here changes the wire. A phone holds one link per Mac at once, so the
