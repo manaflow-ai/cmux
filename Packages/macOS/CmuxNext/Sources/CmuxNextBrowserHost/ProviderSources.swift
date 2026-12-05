@@ -26,7 +26,8 @@ public protocol ProviderTabSource: AnyObject {
     /// The questions tab `targetID`'s page asks now (`BrowserTab.pendingPrompts`), read inside Observation
     /// tracking: the provider tells the agent that drives the tab (`BrowserHostProvider+Prompts`). The read must also
     /// observe the page's coming and going (a Chromium page is made asynchronously; an agent-driven tab's page is
-    /// rebuilt), else a page made after the watch started is never seen (the app reads its page install counter).
+    /// rebuilt), else a page made after the watch started is never seen (the app reads its page install counter, only
+    /// while the tab exists, so a closed tab leaves no counter slot behind).
     func prompts(ofTab targetID: String) -> [BrowserPrompt]
 }
 
