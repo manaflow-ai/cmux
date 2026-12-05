@@ -699,7 +699,7 @@ class IosLiveDiskCap(unittest.TestCase):
 
 
 class IosLiveSimLoadGuards(unittest.TestCase):
-    """Guards added after 2026-12-05 Mac load >900 incidents (cmux10/11/aws-m4pro-7)."""
+    """Guards added after 2026-12-05 macOS simulator host load >900 incidents."""
 
     def test_sim_boot_and_wait_serializes_concurrent_boots(self) -> None:
         with tempfile.TemporaryDirectory() as td:

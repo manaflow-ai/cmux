@@ -390,7 +390,7 @@ sys.exit(4 if passed else 3)
 
 # --- checkout, toolchain, device ---------------------------------------------------------------
 # pick_xcode: match the installed CoreSimulator.framework version when xcode-select lags behind it.
-# On cmux10s-mac-mini and cmux11s-mac-mini (2026-12-05), xcode-select pointed at Xcode_26.6 (simctl
+# On macOS hosts where xcode-select lags behind CoreSimulator.framework (2026-12-05), bare
 # EXPECTED_VERSION=1051.55) while CoreSimulator.framework was 1174.21 (Xcode_27.2), so every bare
 # `xcrun simctl` triggered `xcodebuild -runFirstLaunch` and hung supervise-host.sh for 23-78 min.
 pick_xcode() {
@@ -420,7 +420,7 @@ pick_xcode() {
 # all callers on this host (ios-live and cmux-build-fleet CI steps share /tmp/cmux-ios-sim-boot.d).
 # A fresh iOS simulator boot spawns ~245 processes (~200 runnable simultaneously); 4-5 concurrent
 # boots on a 14-core Mac Mini drove load past 900 and stretched 15 s boots past 12 min
-# (cmux10s-mac-mini, cmux11s-mac-mini, aws-m4pro-7, 2026-12-05). Releases once bootstatus -b returns.
+# (14-core macOS simulator hosts, 2026-12-05). Releases once bootstatus -b returns.
 sim_boot_and_wait() {
   pick_xcode
   local set_dir="${1:-}" udid="${2:?}" boot_to="${3:-0}" wait_to="${4:-0}"
@@ -1291,7 +1291,7 @@ supervise_all() {
   pick_xcode
   # Held slots stay up. Slots held by the disk cap, or unleased/expired slots above warm_cap_slots,
   # have their idle booted simulators shut down so capped/unleased slots do not accumulate launchd_sim
-  # trees for 20+ hours (cmux10s-mac-mini, cmux11s-mac-mini, cmux13s-mac-mini, 2026-12-05).
+  # trees for 20+ hours (macOS simulator hosts, 2026-12-05).
   for d in "$base_root"/slots/*/; do
     n="$(basename "$d")"
     [[ "$n" =~ ^[1-9][0-9]?$ ]] || continue
