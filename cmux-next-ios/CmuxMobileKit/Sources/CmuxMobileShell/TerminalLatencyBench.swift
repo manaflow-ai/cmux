@@ -130,7 +130,10 @@ struct TerminalLatencyBench {
         let marks = trace.tally(.fed).marks
         // `; cat`: the keys typed during the flood stay in the terminal's line (echoed once, by the kernel),
         // never read back by the shell's line editor, which would draw them again; Ctrl-C drops them.
-        type(#"perl -MTime::HiRes=time -e '$|=1;printf "\e]7777;%d\a",time*1000;$b="y\n" x 8192;print $b for 1..1280;printf "\e]7777;%d\a",time*1000'; cat"# + "\r")
+        // Bench branch: `-CmuxMobileBenchFloodMB N` (default 20) MiB of `y` lines.
+        let asked = UserDefaults.standard.integer(forKey: "CmuxMobileBenchFloodMB")
+        let mib = asked > 0 ? asked : 20
+        type(#"perl -MTime::HiRes=time -e '$|=1;printf "\e]7777;%d\a",time*1000;$b="y\n" x 8192;print $b for 1..\#(mib * 64);printf "\e]7777;%d\a",time*1000'; cat"# + "\r")
         await pause(0.1)
         var keys: [Double] = []
         // Keys until the flood's end mark reached the screen (or 30 of them).
@@ -218,7 +221,8 @@ struct TerminalLatencyBench {
             var row = ["name": "reattach", "start": start, "end": TerminalLatencyTrace.now(), "keys": [Double]()] as [String: Any]
             row["attached"] = attached.map { $0 as Any } ?? NSNull()
             phases.append(row)
-            await pause(0.5)
+            // Bench branch: reattaches more than 5 s apart (`autoReattachCalm`), each a lone one.
+            await pause(5.5)
         }
     }
 

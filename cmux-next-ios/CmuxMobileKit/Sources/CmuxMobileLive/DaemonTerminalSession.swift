@@ -841,7 +841,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// again at once (no backoff), so the reattach's own requests and replay are what it times.
     public func benchDropAttachChannel() {
         guard let client else { return }
-        resyncAfterClose = true
+        // Bench branch: the channel ends as the Mac ending it would, so the reattach goes
+        // through the automatic path (``scheduleAutoReattach``) a person gets.
         Task { await client.close() }
     }
     #endif
@@ -1068,7 +1069,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             // drawn at once (``keepsAttachAnswer``), not after the reclaim hold's wait: every
             // open waited 1.5 s there (terminal-speed 2026-12-04: attached in 0.6 s, first frame
             // at 2.2 s, the Mac answering 53x39 to the phone's 53x40).
-            attachAnswerPending = claimsSize && attachedWithSize != nil
+            attachAnswerPending = !TerminalOutputBurst.benchBefore && claimsSize && attachedWithSize != nil
             if !resumesHybrid {
                 hybridResume = nil
                 reclaimHold.restart(alternate: isAlternateScreen)
@@ -1384,7 +1385,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// its page then claimed and waited the whole 1.5 s whenever the Mac's
     /// window set the grid (terminal-speed 2026-12-04).
     private func claimAnswered(_ reply: Data, generation: Int, client: DaemonClient) {
-        guard self.client === client, attached, claimsSize, generation == claimGeneration, reclaimHold.isHolding,
+        guard !TerminalOutputBurst.benchBefore, self.client === client, attached, claimsSize, generation == claimGeneration, reclaimHold.isHolding,
               Self.sizeNotTaken(reply), let owner = hostGridOwnerName else { return }
         log.notice("surface \(self.surface, privacy: .public): the claim was not taken (\(owner, privacy: .public) sets the grid): the Mac's grid shows now")
         macKeepsGrid = true
@@ -1962,7 +1963,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         let now = ContinuousClock.now
         let again = lastAutoReattachAt.map { now - $0 < Self.autoReattachCalm } ?? false
         lastAutoReattachAt = now
-        let delay = again ? (reattachBackoff.first ?? 0.25) : 0
+        let delay = again || TerminalOutputBurst.benchBefore ? (reattachBackoff.first ?? 0.25) : 0
         log.notice("surface \(self.surface, privacy: .public): \(why, privacy: .public); reattaching in \(delay, privacy: .public) s")
         onLinkSuspect?()
         autoReattach = Task { [weak self] in

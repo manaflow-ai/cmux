@@ -47,6 +47,11 @@ public struct TerminalOutputBurst: Sendable, Equatable {
         lastArrival = now - Self.quiet
     }
 
+    /// BENCH-ONLY BRANCH (never merged): `-CmuxMobileBenchBefore` puts back the old behavior of
+    /// all three I29 fixes (reclaim wait on open, burst hold on every echo, 250 ms first
+    /// reattach delay), so one build measures before and after on the same pair and minutes.
+    public static let benchBefore = CommandLine.arguments.contains("-CmuxMobileBenchBefore")
+
     /// How long after a key its echo may come and skip the hold.
     public static let echoWindow: TimeInterval = 0.5
     /// The most bytes a lone echo has (a typed character, a short completion).

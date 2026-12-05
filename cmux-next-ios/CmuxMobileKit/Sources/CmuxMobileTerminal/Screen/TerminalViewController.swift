@@ -1541,7 +1541,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
             replayGate.received(data.count, isReset: isReset, at: CACurrentMediaTime())
             // A key's lone echo is fed at once; anything else waits for its burst to end.
-            pacer.arrived(at: CACurrentMediaTime(), bytes: data, keyAt: model.session.lastKeyAt)
+            pacer.arrived(at: CACurrentMediaTime(), bytes: data, keyAt: TerminalOutputBurst.benchBefore ? nil : model.session.lastKeyAt)
             #if DEBUG
             if TerminalFrameLog.isEnabled { frameLog.outputArrived() }
             #endif

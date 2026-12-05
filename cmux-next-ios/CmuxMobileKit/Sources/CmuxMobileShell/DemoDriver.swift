@@ -869,10 +869,25 @@ struct DemoDriver {
         guard await until(120, { shell.live?.link.phase.isConnected == true }), let link = shell.live?.link else {
             return step("terminal-bench no link")
         }
-        guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
-              let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
-              let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("terminal-bench no terminal") }
+        // Bench branch: `-CmuxMobileBenchTarget X` picks the workspace titled X, or the terminal tab whose id has X.
+        let want = UserDefaults.standard.string(forKey: "CmuxMobileBenchTarget")
+        func picks(_ ws: Workspace) -> Bool {
+            guard let want else { return true }
+            return ws.title == want || ws.tabs.contains { $0.id.contains(want) }
+        }
+        guard await until(60, { shell.store.workspaces.contains { picks($0) && $0.tabs.contains { $0.kind == .terminal } } }),
+              let ws = shell.store.workspaces.first(where: { picks($0) && $0.tabs.contains { $0.kind == .terminal } }),
+              let tab = ws.tabs.first(where: { $0.kind == .terminal && (want == nil || ws.title == want || $0.id.contains(want!)) })
+        else { return step("terminal-bench no terminal") }
+        step("terminal-bench target \(ws.title) \(tab.id)")
         let openedAt = TerminalLatencyTrace.now()
+        // Bench branch: `-CmuxMobileBenchAhead` opens the way a tap on a Workspaces row does: the press
+        // starts an attach ahead (no size), the lift ~120 ms later builds the page, which adopts it and claims.
+        if CommandLine.arguments.contains("-CmuxMobileBenchAhead") {
+            shell.terminalTabs.attachAhead(for: tab, in: ws)
+            try? await Task.sleep(for: .milliseconds(120))
+            step("terminal-bench opened through an attach ahead")
+        }
         shell.store.requestOpen(tabID: tab.id, in: ws.id)
         shell.workspacesPath = [ws]
         WorkspaceDemoDirector.shared.post(.activate(tab.id))
