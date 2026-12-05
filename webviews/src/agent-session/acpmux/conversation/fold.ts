@@ -5,6 +5,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
 import { isAgentMotionOff } from "../../shared/motion";
+import { declareMove } from "../../../layout/motionContract";
 import { EXIT_EASING, exitLeadMs } from "./exitLead";
 
 /// The fold's duration token, set by conversation.css from `--cmux-motion-settle` (the shared web fold length, schemas/motion-scale); the chevron reads it too.
@@ -100,6 +101,18 @@ export function markHeightFold(node: Element, ms: number): void {
   heightFoldsUntil = Math.max(heightFoldsUntil, until);
 }
 
+/// Declares the fold of `node` to the layout-motion contract (schemas/layout-motion/contract.json) for
+/// its `ms` and settle: an expand of the row that holds it, so the row, what it holds and the rows it
+/// pushes down move as the fold's, whatever started it (a person's click, a key, a script's click).
+/// The body takes its new height in one frame (at the open, or after a close's exit lead), so the
+/// declared window covers the whole fade.
+function declareFold(node: Element, ms: number): void {
+  declareMove(
+    { event: "expand", scope: "targets", targets: [node.closest(".acpmux-row") ?? node], by: "fold" },
+    { ms: ms + HEIGHT_FOLD_SETTLE_MS },
+  );
+}
+
 const always = () => true;
 
 /// Folds playing now (a body's fade), each with the step that lands it at once (`settleFoldsIn`). Each leaves when it ends, so a walk is O(folds playing).
@@ -183,6 +196,7 @@ export function useFold(open: boolean, animates: () => boolean = always, fadeIn 
     if (node) pin(node, undefined);
     // A row a bottom fold slides as whole rows (App.tsx, `data-bottom-fold`: "Worked for") plays no fade; the thread's slide is the motion.
     const full = node && !node.closest("[data-bottom-fold]") && animates() ? foldMs(node) : 0;
+    if (node && !node.closest("[data-bottom-fold]")) declareFold(node, full);
     const shut = () => {
       if (node) pin(node, 0);
       setClosing(false);
