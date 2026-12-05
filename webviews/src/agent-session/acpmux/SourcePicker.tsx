@@ -589,7 +589,8 @@ function cloudRows(
       if (folder.peer !== machine.peer || !matchesSourceQuery(`${folder.label} ${folder.id}`, typed)) continue;
       rows.push({
         id: folder.id,
-        label: folder.label,
+        // The machine's home reads as that, not as a bare "~".
+        label: folder.home ? t("source.cloudHome") : folder.label,
         status: folder.id,
         icon: "folder",
         path: folder.id,
@@ -603,11 +604,12 @@ function cloudRows(
     for (const folder of folders) {
       if (peers.has(folder.peer)) continue;
       peers.add(folder.peer);
-      if (!matchesSourceQuery(folder.machine, typed)) continue;
+      if (!matchesSourceQuery(`${folder.machine} ${folder.note ?? ""}`, typed)) continue;
       rows.push({
         id: folder.peer,
         label: folder.machine,
-        status: folder.stage,
+        // The chat the machine ran last tells it from the others; then its state, when it is not up.
+        status: [folder.note, folder.stage].filter(Boolean).join(" · ") || undefined,
         icon: "folder",
         ...(folder.disabled ? { disabled: true } : {}),
         onAction: () => onMachine(folder),
