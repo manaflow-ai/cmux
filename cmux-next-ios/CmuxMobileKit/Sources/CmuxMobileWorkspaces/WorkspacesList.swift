@@ -740,7 +740,7 @@ public struct WorkspacesList: View {
         case let .title(title):
             AnyView(SectionTitle(title: title))
         case .asleep:
-            AnyView(WorkspacesAsleepNote())
+            AnyView(asleepNote)
         case let .group(header):
             AnyView(groupHeader(header))
         case let .folder(header):
@@ -1056,6 +1056,33 @@ public struct WorkspacesList: View {
     }
 
 
+    /// "Your Macs are offline" over the offline Macs' kept rows (`WorkspaceInbox.asleepNote`
+    /// `.overRows`): the list's first item. It keeps the floating banner's band clear above its moon
+    /// (`ClearOfFloatingBanner`): with every Mac offline that banner is the moon "Offline · Retry" pill,
+    /// which covered the moon (Aziz, TestFlight, 2026-12-04).
+    private var asleepNote: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "moon.zzz")
+                .font(.system(size: 28))
+                .foregroundStyle(theme.colors.label)
+                .accessibilityHidden(true)
+            // The service only knows no Mac has cmux connected (quit, restarting, no network
+            // or asleep): never claim the Mac sleeps (Aziz, 2026-11-25: "it says mac is asleep incorrect").
+            Text("Your Macs are offline")
+                .font(theme.type.emptyTitle)
+                .foregroundStyle(theme.colors.label)
+            Text("Open cmux on a Mac and make sure it's awake and online to open its workspaces.")
+                .font(theme.type.rowSubtitle)
+                .foregroundStyle(theme.colors.label2)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .modifier(ClearOfFloatingBanner())
+        .padding(.bottom, 28)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("workspaces.asleep.note")
+    }
+
     /// The list's empty state. Every Mac offline is the inbox's call (`asleepNote`): here only
     /// when it kept no row, so it never shows under the list's own note.
     @ViewBuilder private func emptyState(_ inbox: WorkspaceInbox) -> some View {
@@ -1178,37 +1205,16 @@ public struct WorkspacesList: View {
     }
 }
 
-/// "Your Macs are offline" over the offline Macs' kept rows (`WorkspaceInbox.asleepNote`
-/// `.overRows`): the list's first item. The connection banner floats over the list's top (SPEC 7.4;
-/// the rows stay put when it comes and goes, WorkspacesBannerReaderTests), and with every Mac offline
-/// it is the moon "Offline · Retry" pill, so the note keeps the pill's band clear above its moon at
-/// every text size: the pill covered the moon (Aziz, TestFlight, 2026-12-04). The band is always
-/// kept, pill or not, so nothing moves when the pill comes or goes.
-struct WorkspacesAsleepNote: View {
-    /// The pill's band from the list's top: 8 pt above the 36 pt capsule and 8 below it, plus 12 of air.
+/// Room for the connection banner over the list's top. The banner floats over the list (SPEC 7.4;
+/// the rows stay put when it comes and goes, WorkspacesBannerReaderTests), so the list's first item
+/// keeps the banner's band clear at every text size. The band is always kept, banner or not, so
+/// nothing moves when it comes or goes.
+struct ClearOfFloatingBanner: ViewModifier {
+    /// The banner's band from the list's top: 8 pt above the 36 pt capsule and 8 below it, plus 12 of air.
     @ScaledMetric(relativeTo: .footnote) private var bannerBand: CGFloat = 64
 
-    var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "moon.zzz")
-                .font(.system(size: 28))
-                .foregroundStyle(theme.colors.label)
-                .accessibilityHidden(true)
-            // The service only knows no Mac has cmux connected (quit, restarting, no network
-            // or asleep): never claim the Mac sleeps (Aziz, 2026-11-25: "it says mac is asleep incorrect").
-            Text("Your Macs are offline")
-                .font(theme.type.emptyTitle)
-                .foregroundStyle(theme.colors.label)
-            Text("Open cmux on a Mac and make sure it's awake and online to open its workspaces.")
-                .font(theme.type.rowSubtitle)
-                .foregroundStyle(theme.colors.label2)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, bannerBand)
-        .padding(.bottom, 28)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("workspaces.asleep.note")
+    func body(content: Content) -> some View {
+        content.padding(.top, bannerBand)
     }
 }
 
