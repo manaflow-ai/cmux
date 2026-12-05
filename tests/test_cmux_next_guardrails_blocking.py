@@ -8,6 +8,7 @@ python3 tests/test_cmux_next_guardrails_blocking.py
 import collections
 import dataclasses
 import importlib.util
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -321,8 +322,11 @@ class BlockingRuleTests(unittest.TestCase):
 
     def test_sites_refuses_other_modes(self):
         for extra in (["--base", "HEAD"], ["--list"], ["--main-thread-counts"]):
-            with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit) as raised, \
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
                 guardrails.main(["--sites", "main-blocking", *extra])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("--sites judges HEAD's whole tree", stderr.getvalue())
 
     def test_sites_fails_closed_when_the_generic_signature_context_fails(self):
         with self.assertRaises(SystemExit) as raised:

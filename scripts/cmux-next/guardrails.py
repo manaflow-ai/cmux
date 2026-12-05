@@ -3674,11 +3674,11 @@ def tree_sites(repo: Path, head: str, rule_id: str) -> list[str]:
     if failed:
         raise SystemExit("guardrails --sites: no count, the rule did not run on the whole tree:\n" + "\n".join(failed))
     refusals, _ = settle(found, [])
-    sites = [f"{h.path}:{h.number}: {h.text.strip()}" for rule, hits in refusals if rule.id == rule_id for h in hits]
-    sites += [f"{h.path}:{h.number}: {h.text.strip()}" for rule, hits in found if rule.id == rule_id
+    sites = [(h.path, h.number, h.text.strip()) for rule, hits in refusals if rule.id == rule_id for h in hits]
+    sites += [(h.path, h.number, h.text.strip()) for rule, hits in found if rule.id == rule_id
               for h in hits if getattr(h, "warn", False) and not (isinstance(h, NetHit) and h.additive and h.excess <= 0)]
-    # Numeric line order: File.swift:34 before File.swift:161.
-    return sorted(sites, key=lambda site: (site.split(":", 2)[0], int(site.split(":", 2)[1]), site))
+    # Numeric line order (File.swift:34 before File.swift:161), sorted before formatting so a ':' in a path is fine.
+    return [f"{path}:{number}: {text}" for path, number, text in sorted(sites)]
 
 
 def main(argv: list[str] | None = None) -> int:
