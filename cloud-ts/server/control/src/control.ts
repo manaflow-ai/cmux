@@ -1,0 +1,1125 @@
+import type {
+  AgentKind,
+  ChatEvent,
+  CreateThreadRequest,
+  Ext,
+  FromControl,
+  FromMachine,
+  MachineInfo,
+  MachineSize,
+  Principal,
+  StartMarks,
+  StartStage,
+  StoredEvent,
+  ThreadInfo,
+  ToMachine,
+} from "@cloud-ts/protocol";
+import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
+import { newId } from "@cloud-ts/protocol";
+import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
+import { compact, type Store } from "./db.ts";
+import type { MachineBoot, MachineDriver, MachineOwner } from "./drivers/types.ts";
+import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
+import { Refused, refusalFields } from "./refusal.ts";
+import { processRuntime, type Runtime } from "./runtime.ts";
+
+export type Subscriber = LiveClient;
+type Link = {
+  send(m: ToMachine): void;
+  sendBin?(frame: Uint8Array): void;
+  warm: Partial<Record<AgentKind, number>>;
+  connectedAt: number;
+  harnesses?: HarnessInfo[];
+  /** When the machine last sent anything on this link. */
+  lastRx?: number;
+  /** Close the socket (a link gone silent). */
+  close?(): void;
+};
+
+/** Pickers a client may change on a thread: model, effort, mode, and other harness settings by config id. */
+export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
+export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
+
+/** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). Never sent to clients. */
+export type Machine = MachineInfo & { providerId: string; token: string; ownerId?: string | null };
+
+export type ControlOpts = {
+  store: Store;
+  driver: MachineDriver;
+  controlUrl: () => string; // ws://…/v1/machine, known once the server listens
+  pool: Partial<Record<MachineSize, number>>; // warm machines kept per size
+  warmAgents: string; // CLOUD_TS_WARM for new machines, e.g. "claude:1"
+  idlePauseMs: number; // pause a non-pooled machine idle this long; 0: never
+  /** How long a request for a thread waits for its machine to dial in before it is refused (default 60 s). */
+  linkWaitMs?: number;
+  features?: Feature[];
+  env?: Record<string, string | undefined>;
+  /** Timers and keep-alive of the host runtime. Default: a long-lived process. */
+  runtime?: Runtime;
+  /**
+   * Ping every linked machine this often and drop a link silent for three periods, so a link a
+   * relay between the two dropped without a close is noticed on both ends (the agent redials when
+   * pings stop). 0 or unset: no pings (an edge object that must be free to sleep).
+   */
+  linkPingMs?: number;
+  /** One line per machine lifecycle event (link up and down, create failures). */
+  log?: (line: string) => void;
+  /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
+  routeTag?: () => string;
+  /** Live sockets carry a `LiveClient.id` that outlives memory (edge): features may store state under it. */
+  socketNames?: boolean;
+  /** `FeatureCtx.localFetch`. */
+  localFetch?: (req: Request) => Promise<Response>;
+};
+
+export type CreateMachineOpts = {
+  size: MachineSize;
+  pooled?: boolean;
+  name?: string;
+  snapshot?: string;
+  teamId?: string | null;
+  environmentId?: string | null;
+  /** The person it is made for; a driver that acts for a person reads it from the record (drivers/types.ts MachineOwner). */
+  ownerId?: string | null;
+};
+
+type ExtReply = Extract<FromMachine, { op: "ext" }>;
+
+/** The team of the built-in local/operator principal (no accounts, or CLOUD_TS_API_TOKEN). */
+export const LOCAL_TEAM = "local";
+
+/**
+ * True when a principal may see a team-scoped record. No principal is an internal caller and
+ * sees everything. A record without a team (a pool spare, anything an internal caller made)
+ * belongs to the operator: only the local principal sees it, never a signed-in team.
+ */
+export function visibleTo(p: Principal | null | undefined, teamId: string | null | undefined) {
+  if (!p) return true;
+  return teamId ? p.teamId === teamId : p.teamId === LOCAL_TEAM;
+}
+
+/**
+ * The control plane's logic, independent of the HTTP server: machines and their links,
+ * the warm pool, threads and their event logs, the start path with its marks, and the
+ * feature hooks (see features/types.ts).
+ */
+export class Control {
+  readonly machines = new Map<string, Machine>();
+  private links = new Map<string, Link>();
+  private linkWaiters = new Map<string, { res: (l: Link) => void; rej: (e: Error) => void }[]>();
+  /**
+   * The last numbered session message taken from each machine (see LinkSeq). Also in SQL (`link_seq`): a plane
+   * that restarted while a machine's link was down still knows what it has, so the agent sends the rest again
+   * (a turn end lost with the link would otherwise leave its chat working for ever).
+   */
+  private linkSeq = new Map<string, LinkSeq>();
+  /**
+   * The session start each thread still waits on (sent, not yet answered by `session.ready`). Memory only: it
+   * carries the session's environment. A machine that links again gets it again (its agent joins a start under
+   * way, and answers one it already finished), so a start sent into a dying link, or to an agent that restarted,
+   * is not lost.
+   */
+  private pendingStart = new Map<string, { machineId: string; msg: Extract<ToMachine, { op: "session.start" }>; sends: number }>();
+  private startSweep: (() => void) | null = null;
+  private threads = new Map<string, ThreadInfo>();
+  private bySession = new Map<string, string>(); // sessionId -> threadId
+  private subs = new Map<string, Set<Subscriber>>(); // threadId -> subscribers
+  private globalSubs = new Set<Subscriber>();
+  private clients = new Map<string, Subscriber>(); // LiveClient.id -> the connected socket (runtimes that name sockets)
+  private t0= new Map<string, number>(); // threadId -> start time (performance.now)
+  private termOwners = new Map<string, { machineId: string; sub: Subscriber }>();
+  private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private idleTimer: (() => void) | null = null;
+  private pingTimer: (() => void) | null = null;
+  private readonly rt: Runtime;
+  readonly features: Feature[];
+  private binFeatures = new Map<string, Feature>(); // binNs -> feature
+  readonly ctx: FeatureCtx;
+
+  constructor(private readonly o: ControlOpts) {
+    this.features = o.features ?? [];
+    for (const f of this.features) if (f.binNs) this.binFeatures.set(f.binNs, f);
+    this.rt = o.runtime ?? processRuntime;
+    for (const m of o.store.machines()) if (m.state !== "deleted") this.machines.set(m.id, m as Machine);
+    for (const t of o.store.threads(1000)) {
+      this.threads.set(t.id, t);
+      this.bySession.set(t.sessionId, t.id);
+    }
+    o.store.sql.exec("CREATE TABLE IF NOT EXISTS link_seq (machine_id TEXT PRIMARY KEY, epoch TEXT NOT NULL, n INTEGER NOT NULL) WITHOUT ROWID");
+    for (const r of o.store.sql.all<{ machine_id: string; epoch: string; n: number }>("SELECT machine_id, epoch, n FROM link_seq")) {
+      if (this.machines.has(r.machine_id)) this.linkSeq.set(r.machine_id, [r.epoch, r.n]);
+      else o.store.sql.run("DELETE FROM link_seq WHERE machine_id = ?", r.machine_id);
+    }
+    const self = this;
+    this.ctx = {
+      control: this,
+      sql: o.store.sql,
+      driver: o.driver,
+      env: o.env ?? process.env,
+      timers: this.rt.timers,
+      waitUntil: (p) => this.rt.waitUntil(p),
+      ...(o.socketNames ? { clientById: (id: string) => self.clients.get(id) } : {}),
+      ...(o.localFetch ? { localFetch: o.localFetch } : {}),
+      routeTag: () => o.routeTag?.() ?? "",
+      sendToMachine: (id, m) => {
+        const l = self.links.get(id);
+        if (!l) return false;
+        l.send(m);
+        return true;
+      },
+      sendBinToMachine: (id, ns, payload) => {
+        const l = self.links.get(id);
+        if (!l?.sendBin) return false;
+        l.sendBin(binFrame(ns, payload));
+        return true;
+      },
+      requestMachine: <T>(id: string, ns: string, type: string, body?: unknown, timeoutMs = 120_000) => {
+        const p = self.requestMachine<T>(id, ns, type, body, timeoutMs);
+        // The answer comes on the machine's socket: stay in memory for it (a no-op on a long-lived process).
+        self.rt.waitUntil(p);
+        return p;
+      },
+      broadcast: (m, teamId) => {
+        for (const s of self.globalSubs) if (teamId === undefined || visibleTo(s.principal, teamId)) s.send(m);
+      },
+    };
+    if (o.linkPingMs)
+      this.pingTimer = this.rt.timers.every(o.linkPingMs, async () => {
+        this.pingLinks(o.linkPingMs!);
+        await this.republish();
+        await this.nudgeUnlinked();
+      });
+    // A start whose session was sent by an earlier life of this plane has nothing here that could send it again.
+    this.startSweep = this.rt.timers.every(15_000, () => this.endLostStarts(), { when: () => this.lostStarts().length > 0 });
+    if (o.idlePauseMs)
+      this.idleTimer = this.rt.timers.every(Math.min(o.idlePauseMs, 30_000), () => this.pauseIdle(), {
+        when: () => [...this.machines.values()].some((m) => m.state === "ready" && !m.pooled && !m.keep),
+      });
+  }
+
+  /** Runs every feature's init. Call once after construction, before serving. */
+  async init() {
+    for (const f of this.features) await f.init?.(this.ctx);
+  }
+
+  // ---------- machines ----------
+
+  private async boot(m: Machine): Promise<MachineBoot> {
+    // CLOUD_TS_MACHINE_ENV: a JSON object of extra env for every machine's agent. A local machine
+    // inherits this process's env; a real one only gets what its boot carries. Features win.
+    const env: Record<string, string> = {};
+    try {
+      for (const [k, v] of Object.entries(JSON.parse(this.ctx.env.CLOUD_TS_MACHINE_ENV || "{}") as Record<string, unknown>)) if (typeof v === "string") env[k] = v;
+    } catch {
+      // not JSON: no extra env
+    }
+    for (const f of this.features) Object.assign(env, (await f.machineEnv?.(this.machineInfo(m), this.ctx)) ?? {});
+    return { machineId: m.id, token: m.token, controlUrl: this.o.controlUrl(), warm: this.o.warmAgents, env };
+  }
+
+  private setMachine(m: Machine, patch: Partial<Machine>) {
+    Object.assign(m, patch);
+    this.o.store.putMachine(m);
+    for (const s of this.globalSubs) if (visibleTo(s.principal, m.teamId)) s.send({ op: "machine", machine: this.machineInfo(m) });
+  }
+
+  /** Patch a machine's record (name, keep, ttlAt, …) and tell clients. */
+  updateMachine(id: string, patch: Partial<MachineInfo>) {
+    const m = this.machines.get(id);
+    if (!m) throw new Error(`no machine ${id}`);
+    this.setMachine(m, patch);
+    return this.machineInfo(m);
+  }
+
+  getMachine(id: string): MachineInfo | undefined {
+    const m = this.machines.get(id);
+    return m && this.machineInfo(m);
+  }
+
+  providerId(id: string): string | undefined {
+    return this.machines.get(id)?.providerId;
+  }
+
+  isLinked(id: string) {
+    return this.links.has(id);
+  }
+
+  /** Features may refuse a create or resume (caps). Synchronous hooks run with no yield before the record exists. */
+  private admit(a: MachineAdmission): Promise<unknown> | null {
+    const waits: Promise<void>[] = [];
+    for (const f of this.features) {
+      const r = f.admitMachine?.(a, this.ctx);
+      if (r) waits.push(r);
+    }
+    return waits.length ? Promise.all(waits) : null;
+  }
+
+  /**
+   * The name of the next machine a person did not name: `machine-N`, one past the highest N in use. Counting the
+   * machines instead gave two machines one name once any had been deleted.
+   */
+  private nextMachineName(): string {
+    let top = 0;
+    for (const m of this.machines.values()) {
+      const n = m.state === "deleted" ? null : /^machine-(\d{1,9})$/.exec(m.name);
+      if (n) top = Math.max(top, Number(n[1]));
+    }
+    return `machine-${top + 1}`;
+  }
+
+  async createMachine(o: CreateMachineOpts): Promise<Machine> {
+    const admitted = this.admit({ action: "create", size: o.size, teamId: o.teamId ?? null, pooled: !!o.pooled });
+    if (admitted) await admitted;
+    const now = Date.now();
+    const m: Machine = {
+      id: newId("m"),
+      name: o.name ?? this.nextMachineName(),
+      size: o.size,
+      state: "creating",
+      driver: this.o.driver.name,
+      createdAt: now,
+      lastActiveAt: now,
+      pooled: !!o.pooled,
+      teamId: o.teamId ?? null,
+      environmentId: o.environmentId ?? null,
+      providerId: "",
+      token: `${newId("tok")}${this.ctx.routeTag()}`,
+      ownerId: o.ownerId ?? null,
+    };
+    this.machines.set(m.id, m);
+    this.setMachine(m, {});
+    let providerId: string;
+    try {
+      ({ providerId } = await this.o.driver.create({ size: o.size, boot: await this.boot(m), snapshot: o.snapshot, owner: this.ownerOf(m) }));
+    } catch (e) {
+      // A machine whose create failed is gone (the driver deletes what it made of it): a pool
+      // spare stuck in "creating" would hold its place in the pool for ever. The pool tries
+      // again a little later, not in a tight loop against a provider that is failing.
+      this.log(`machine ${m.id} create failed: ${(e as Error).message}`);
+      this.machines.delete(m.id);
+      this.setMachine(m, { state: "deleted" });
+      if (m.pooled) (setTimeout(() => this.refillPool(), 10_000) as { unref?: () => void }).unref?.();
+      throw e;
+    }
+    this.log(`machine ${m.id} created (${providerId})${m.pooled ? " for the pool" : ""}`);
+    this.setMachine(m, { providerId, state: this.links.has(m.id) ? "ready" : "booting" });
+    return m;
+  }
+
+  private log(line: string) {
+    this.o.log?.(line);
+  }
+
+  /** Whose machine a driver call is about, from its record (so it survives a memory drop). */
+  ownerOf(m: Machine): MachineOwner {
+    return { machineId: m.id, teamId: m.teamId ?? null, ownerId: m.ownerId ?? null };
+  }
+
+  /** `ownerOf` by machine id, for a feature that calls the driver itself. */
+  machineOwner(id: string): MachineOwner | undefined {
+    const m = this.machines.get(id);
+    return m && this.ownerOf(m);
+  }
+
+  /** A live socket that has a name (`LiveClient.id`): found again by it after a memory drop. */
+  registerClient(sub: Subscriber) {
+    if (sub.id) this.clients.set(sub.id, sub);
+  }
+
+  private publishedUrl = "";
+  /** Since when each machine has had no link (the plane's start counts as a loss), and when it was last nudged. */
+  private unlinkedSince = new Map<string, number>();
+  private nudgedAt = new Map<string, number>();
+  private readonly startedAt = Date.now();
+
+  /**
+   * A running machine without a link for a minute gets its boot written again, with the current
+   * address: the agent takes that as "dial now", and as the new address when it changed. This
+   * reaches an agent holding an address that no longer answers, e.g. after the plane restarted
+   * behind a relay with a new name. Not for local machines: they are this process's children.
+   */
+  private async nudgeUnlinked() {
+    if (this.o.driver.name === "local") return;
+    const now = Date.now();
+    for (const m of [...this.machines.values()]) {
+      if (!m.providerId || this.links.has(m.id) || !(m.state === "ready" || m.state === "booting" || m.state === "busy")) continue;
+      const since = Math.max(this.unlinkedSince.get(m.id) ?? this.startedAt, m.createdAt);
+      if (m.pooled && now - since > 5 * 60_000) {
+        // A spare nobody uses that has not dialed in for minutes will not: make a new one.
+        this.log(`pool machine ${m.id} has had no link for ${Math.round((now - since) / 1000)} s: replacing it`);
+        await this.deleteMachine(m.id).catch((e) => this.log(`machine ${m.id}: not deleted: ${(e as Error).message}`));
+        continue;
+      }
+      if (now - since < 60_000 || now - (this.nudgedAt.get(m.id) ?? 0) < 120_000) continue;
+      this.nudgedAt.set(m.id, now);
+      this.log(`machine ${m.id} has had no link for ${Math.round((now - since) / 1000)} s: writing its boot again`);
+      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch(async (e) => {
+        this.log(`machine ${m.id}: boot not written: ${(e as Error).message}`);
+        // The provider no longer has the VM: a spare is replaced now, not after five more minutes.
+        if (m.pooled && (e as { status?: number }).status === 404) await this.deleteMachine(m.id).catch(() => {});
+      });
+    }
+  }
+  /**
+   * The address machines dial changed (the relay in front of this plane came back under a new
+   * name): rewrite the boot of every running machine, so its agent dials the new one. A paused
+   * machine gets it when it resumes.
+   */
+  private async republish() {
+    const u = this.o.controlUrl();
+    if (!u || u === this.publishedUrl) return;
+    const first = !this.publishedUrl;
+    this.publishedUrl = u;
+    if (first) return;
+    this.log(`machine address is now ${u}: telling the running machines`);
+    for (const m of [...this.machines.values()]) {
+      if (!m.providerId || m.state === "paused" || m.state === "pausing" || m.state === "deleted") continue;
+      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch((e) => this.log(`machine ${m.id}: new address not written: ${(e as Error).message}`));
+    }
+  }
+
+  /** Ping every link; drop one that has said nothing for three periods (the agent redials). */
+  private pingLinks(every: number) {
+    const now = Date.now();
+    for (const [id, l] of this.links) {
+      if (now - (l.lastRx ?? l.connectedAt) > 3 * every + 5000) {
+        this.unlinkedSince.set(id, now);
+        this.log(`machine ${id} link silent for ${Math.round((now - (l.lastRx ?? l.connectedAt)) / 1000)} s: dropped`);
+        this.links.delete(id);
+        l.close?.();
+        continue;
+      }
+      l.send({ op: "ping", at: now });
+    }
+  }
+
+  machineInfo(m: Machine): MachineInfo {
+    const { providerId: _p, token: _t, ownerId: _o, ...info } = m;
+    return info;
+  }
+
+  listMachines(p?: Principal | null): MachineInfo[] {
+    return [...this.machines.values()]
+      .filter((m) => m.state !== "deleted" && visibleTo(p, m.teamId))
+      .map((m) => this.machineInfo(m));
+  }
+
+  async pauseMachine(id: string) {
+    const m = this.machines.get(id);
+    if (!m || m.state === "paused") return;
+    this.setMachine(m, { state: "pausing" });
+    await this.o.driver.pause(m.providerId, this.ownerOf(m));
+    this.setMachine(m, { state: "paused" });
+  }
+
+  async resumeMachine(id: string) {
+    const m = this.machines.get(id);
+    if (!m) throw new Error("no such machine");
+    if (m.state !== "paused") return;
+    const admitted = this.admit({ action: "resume", size: m.size, teamId: m.teamId ?? null, pooled: m.pooled, machine: this.machineInfo(m) });
+    if (admitted) await admitted;
+    if (m.state !== "paused") return;
+    this.setMachine(m, { state: "resuming" });
+    await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+    // A memory-resumed agent may keep its socket; one that closed it before the pause, or that
+    // booted from disk, says hello again (and that hello sets the state). A resume is done when
+    // the machine can be used, so wait for the link, but not forever on a machine that never dials.
+    if (!this.links.has(m.id)) await Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, 60_000))]);
+    if (this.links.has(m.id) && (m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "ready" });
+  }
+
+  async deleteMachine(id: string) {
+    const m = this.machines.get(id);
+    if (!m) return;
+    await this.o.driver.destroy(m.providerId, this.ownerOf(m));
+    // Whoever waits for this machine's agent to dial in (a thread being placed on it) waits for nothing now.
+    for (const w of this.linkWaiters.get(id) ?? []) w.rej(new Refused(MACHINE_DELETED, "the machine was deleted before its agent connected", undefined, 410));
+    this.linkWaiters.delete(id);
+    this.links.delete(id);
+    this.linkSeq.delete(id);
+    this.o.store.sql.run("DELETE FROM link_seq WHERE machine_id = ?", id);
+    for (const [tid, p] of this.pendingStart) if (p.machineId === id) this.pendingStart.delete(tid);
+    this.setMachine(m, { state: "deleted" });
+    this.machines.delete(id);
+    // Its chats ended with it: each says so, where the person reads it when they open the chat again.
+    for (const t of [...this.threads.values()]) if (t.machineId === id) this.endWithMachine(t);
+    this.refillPool();
+  }
+
+  /** The thread's machine is gone: said once in the chat, and the thread is in its end state. */
+  private endWithMachine(t: ThreadInfo) {
+    // Its newest word is this one already: a request that came again is not said twice.
+    const last = this.o.store.events(t.id, Math.max(0, t.lastSeq - 1)).at(-1);
+    if (last?.ev.t === "error" && last.ev.code === MACHINE_DELETED) return;
+    // A start that failed has said why, with what the start card offers (Retry); the machine made for it is deleted
+    // right after. Its reason stays the chat's newest word: this one would replace it on the card.
+    if (t.status === "error" && last?.ev.t === "error" && last.ev.code === "cloud_start_failed") return;
+    this.append(t.id, { t: "error", message: machineDeleted().message, code: MACHINE_DELETED });
+    this.setThread(t, { status: "error" });
+  }
+
+  async snapshotMachine(id: string) {
+    const m = this.machines.get(id);
+    if (!m) throw new Error("no such machine");
+    return this.o.driver.snapshot(m.providerId, this.ownerOf(m));
+  }
+
+  /** Keep `pool[size]` booted, linked, agent-warm machines waiting. */
+  refillPool() {
+    for (const [size, want] of Object.entries(this.o.pool) as [MachineSize, number][]) {
+      const have = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted").length;
+      for (let i = have; i < want; i++) void this.createMachine({ size, pooled: true, name: `pool-${size}` }).catch(() => {});
+    }
+  }
+
+  private claimPooled(size: MachineSize, teamId: string | null, ownerId: string | null = null): Machine | null {
+    // Prefer one whose link is up and whose agents are warm; else any booting one.
+    // One with no link is taken only while it can still be booting: a spare that has not dialed in for a minute
+    // (its VM gone, or one this plane found in its store after a restart) would hold the chat on "machine" forever.
+    const now = Date.now();
+    const booting = (m: Machine) => now - Math.max(m.createdAt, this.unlinkedSince.get(m.id) ?? 0) < 60_000;
+    const cands = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted" && (this.links.has(m.id) || booting(m)));
+    cands.sort((a, b) => Number(this.links.has(b.id)) - Number(this.links.has(a.id)));
+    const m = cands[0];
+    if (!m) return null;
+    // A spare a chat took is that chat's machine: it is named as one made for the chat would be.
+    this.setMachine(m, { pooled: false, name: this.nextMachineName(), teamId, ownerId });
+    this.refillPool();
+    return m;
+  }
+
+  waitLink(machineId: string): Promise<Link> {
+    const l = this.links.get(machineId);
+    if (l) return Promise.resolve(l);
+    // A machine that is gone never dials in: whoever asks is told so, and does not wait for ever.
+    if (!this.machines.has(machineId)) return Promise.reject(machineDeleted());
+    return new Promise((res, rej) => {
+      const arr = this.linkWaiters.get(machineId) ?? [];
+      arr.push({ res, rej });
+      this.linkWaiters.set(machineId, arr);
+    });
+  }
+
+  private async pauseIdle() {
+    const now = Date.now();
+    for (const m of this.machines.values()) {
+      if (m.pooled || m.keep || m.state !== "ready") continue;
+      const limit = m.idlePauseMs ?? this.o.idlePauseMs;
+      if (!limit) continue;
+      const busy = [...this.threads.values()].some((t) => t.machineId === m.id && t.status === "working");
+      if (!busy && now - m.lastActiveAt > limit) await this.pauseMachine(m.id);
+    }
+  }
+
+  // ---------- machine links ----------
+
+  machineToken(machineId: string): string | undefined {
+    return this.machines.get(machineId)?.token;
+  }
+
+  onMachineOpen(_machineId: string, send: (m: ToMachine) => void, sendBin?: (frame: Uint8Array) => void, close?: () => void): Link {
+    return { send, sendBin, close, warm: {}, connectedAt: Date.now() };
+  }
+
+  /** A binary frame from a machine: handed to the feature that owns its namespace. */
+  onMachineBin(machineId: string, raw: Uint8Array) {
+    const f = binParse(raw);
+    if (f) this.binFeatures.get(f.ns)?.onMachineBin?.(machineId, f.payload, this.ctx);
+  }
+
+  /** A binary frame from a live client. */
+  onClientBin(sub: Subscriber, raw: Uint8Array) {
+    const f = binParse(raw);
+    if (f) this.binFeatures.get(f.ns)?.onClientBin?.(sub, f.payload, this.ctx);
+  }
+
+  /** Warm harness counts the machine last reported. */
+  warmCounts(machineId: string): Partial<Record<AgentKind, number>> {
+    return this.links.get(machineId)?.warm ?? {};
+  }
+
+  onMachineMessage(machineId: string, link: Link, msg: FromMachine) {
+    link.lastRx = Date.now();
+    const m = this.machines.get(machineId);
+    if (!m) return;
+    if ((msg.op === "session.event" || msg.op === "session.ready") && msg.seq) {
+      // Sent again after a redial: taken already.
+      const last = this.linkSeq.get(machineId);
+      if (last && last[0] === msg.seq[0] && msg.seq[1] <= last[1]) return;
+      this.linkSeq.set(machineId, msg.seq);
+      this.o.store.sql.run("INSERT OR REPLACE INTO link_seq (machine_id, epoch, n) VALUES (?, ?, ?)", machineId, msg.seq[0], msg.seq[1]);
+    }
+    switch (msg.op) {
+      case "hello": {
+        link.warm = msg.warm;
+        if (msg.harnesses) link.harnesses = msg.harnesses;
+        this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
+        this.links.set(machineId, link);
+        link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null });
+        if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
+        for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
+        this.linkWaiters.delete(machineId);
+        this.resendStarts(machineId, link);
+        return;
+      }
+      case "warm":
+        link.warm = msg.warm;
+        if (msg.harnesses) link.harnesses = msg.harnesses;
+        return;
+      case "session.ready": {
+        const tid = this.bySession.get(msg.sessionId);
+        if (!tid) return;
+        const t = this.threads.get(tid)!;
+        // The harness's own session id: what a machine that lost the session loads it by.
+        if (msg.acpSessionId) t.acpSessionId = msg.acpSessionId;
+        if (msg.options) t.options = msg.options;
+        this.pendingStart.delete(tid);
+        if (msg.resumed) this.setThread(t, {});
+        else this.mark(tid, "session_ready");
+        return;
+      }
+      case "session.event": {
+        const tid = this.bySession.get(msg.sessionId);
+        if (!tid) return;
+        m.lastActiveAt = Date.now();
+        const t = this.threads.get(tid)!;
+        if (msg.ev.t === "text" && t.marks.first_text === undefined) this.mark(tid, "first_text");
+        if (msg.ev.t === "turn_end" && t.marks.turn_end === undefined) this.mark(tid, "turn_end");
+        if (msg.ev.t === "status") this.setThread(t, { status: msg.ev.status });
+        // The start failed on the machine (no such harness, a harness that would not start): nothing to send again.
+        if (msg.ev.t === "status" && msg.ev.status === "error") this.pendingStart.delete(tid);
+        // The pickers and the context numbers ride on the thread too, so a list or a
+        // composer shows them without reading the log.
+        if (msg.ev.t === "config") this.setThread(t, { options: msg.ev.options });
+        if (msg.ev.t === "usage") this.setThread(t, { usage: { ...t.usage, ...msg.ev.usage } });
+        this.append(tid, msg.ev);
+        return;
+      }
+      case "term.data":
+      case "term.exit": {
+        const owner = this.termOwners.get(msg.termId);
+        owner?.sub.send(msg);
+        if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
+        return;
+      }
+      case "exec.result":
+        this.execWaiters.get(msg.reqId)?.(msg);
+        this.execWaiters.delete(msg.reqId);
+        return;
+      case "pong":
+        return;
+      case "ext":
+        return this.onMachineExt(machineId, msg);
+    }
+  }
+
+  private onMachineExt(machineId: string, msg: ExtReply) {
+    if (msg.id && msg.type.endsWith(".result")) {
+      const w = this.extWaiters.get(msg.id);
+      if (w) {
+        this.extWaiters.delete(msg.id);
+        const b = msg.body as { error?: string } | undefined;
+        if (b && typeof b === "object" && typeof b.error === "string") w.reject(new Error(b.error));
+        else w.resolve(msg.body);
+        return;
+      }
+    }
+    for (const f of this.features) f.onMachineExt?.(machineId, msg, this.ctx);
+  }
+
+  private async requestMachine<T>(machineId: string, ns: string, type: string, body: unknown, timeoutMs: number): Promise<T> {
+    const link = await this.waitLink(machineId);
+    const id = newId("rq");
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.extWaiters.delete(id);
+        reject(new Error(`${ns}/${type} timed out`));
+      }, timeoutMs);
+      this.extWaiters.set(id, {
+        resolve: (v) => {
+          clearTimeout(timer);
+          resolve(v as T);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      });
+      link.send({ op: "ext", ns, type, id, body });
+    });
+  }
+
+  onMachineClose(machineId: string, link: Link) {
+    if (this.links.get(machineId) === link) {
+      this.links.delete(machineId);
+      this.unlinkedSince.set(machineId, Date.now());
+      this.log(`machine ${machineId} link down after ${Math.round((Date.now() - link.connectedAt) / 1000)} s`);
+    }
+  }
+
+  // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
+
+  /** A machine socket that had said hello before memory was dropped: its link, without a new hello. */
+  adoptLink(machineId: string, link: Link, warm: Link["warm"]) {
+    link.warm = warm;
+    if (this.machines.has(machineId)) this.links.set(machineId, link);
+  }
+
+  /** A client socket's subscriptions, without sending a snapshot again. */
+  adoptSubscriber(sub: Subscriber, a: { all?: boolean; threads?: string[]; terms?: { termId: string; machineId: string }[] }) {
+    if (a.all) this.globalSubs.add(sub);
+    for (const id of a.threads ?? []) {
+      let set = this.subs.get(id);
+      if (!set) this.subs.set(id, (set = new Set()));
+      set.add(sub);
+    }
+    for (const t of a.terms ?? []) this.termOwners.set(t.termId, { machineId: t.machineId, sub });
+  }
+
+  /** Threads whose first turn was cancelled before their session start went out. */
+  private cancelledStart = new Set<string>();
+  private execWaiters = new Map<string, (r: Extract<FromMachine, { op: "exec.result" }>) => void>();
+  async exec(machineId: string, cmd: string[], cwd?: string) {
+    const link = await this.waitLink(machineId);
+    const reqId = newId("x");
+    const p = new Promise<Extract<FromMachine, { op: "exec.result" }>>((res) => this.execWaiters.set(reqId, res));
+    link.send({ op: "exec", reqId, cmd, cwd, timeoutMs: 120_000 });
+    return p;
+  }
+
+  // ---------- threads ----------
+
+  private mark(threadId: string, k: Exclude<keyof StartMarks, "path">) {
+    const t = this.threads.get(threadId);
+    const t0 = this.t0.get(threadId);
+    if (!t) return;
+    // A plane that restarted since the start no longer has its clock: the wall clock since the record was made.
+    t.marks[k] = t0 !== undefined ? Math.round((performance.now() - t0) * 10) / 10 : Math.max(0, Date.now() - t.createdAt);
+    this.setThread(t, {});
+  }
+
+  private setThread(t: ThreadInfo, patch: Partial<ThreadInfo>) {
+    Object.assign(t, patch);
+    this.o.store.putThread(t);
+    const msg: FromControl = { op: "thread", thread: t };
+    for (const s of this.subs.get(t.id) ?? []) s.send(msg);
+    for (const s of this.globalSubs) if (visibleTo(s.principal, t.teamId)) s.send(msg);
+  }
+
+  /** Patch a thread's record (title, projectId, …) and tell clients. */
+  updateThread(id: string, patch: Partial<ThreadInfo>) {
+    const t = this.threads.get(id);
+    if (!t) throw new Error(`no thread ${id}`);
+    this.setThread(t, patch);
+    return t;
+  }
+
+  /** Append a chat event to a thread's log (also usable by features, e.g. a system note). */
+  append(threadId: string, ev: ChatEvent) {
+    const t = this.threads.get(threadId)!;
+    const e: StoredEvent = { seq: ++t.lastSeq, ts: Date.now(), ev };
+    this.o.store.appendEvent(threadId, e);
+    const msg: FromControl = { op: "event", threadId, e };
+    for (const s of this.subs.get(threadId) ?? []) s.send(msg);
+    for (const f of this.features) f.onThreadEvent?.(t, e, this.ctx);
+  }
+
+  events(threadId: string, since = 0) {
+    return this.o.store.events(threadId, since);
+  }
+
+  listThreads(p?: Principal | null): ThreadInfo[] {
+    return [...this.threads.values()].filter((t) => visibleTo(p, t.teamId)).sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  getThread(id: string) {
+    return this.threads.get(id);
+  }
+
+  /**
+   * The start path. Answers as soon as the thread exists (the page can render and subscribe),
+   * then places the machine and starts the agent with the first prompt pipelined into the
+   * same message, so no round trip separates "agent ready" from "prompt sent".
+   */
+  createThread(req: CreateThreadRequest, principal: Principal | null = null): ThreadInfo {
+    // A chat is one thread: a start sent twice under the same `clientRef` by the same person (a client that
+    // retried a request whose answer it lost) answers the thread the first one made, and makes no second
+    // machine. One that failed does not count: starting the chat again is how a person retries it.
+    const ref = typeof req.clientRef === "string" && req.clientRef ? req.clientRef.slice(0, 200) : undefined;
+    if (ref) {
+      for (const had of this.threads.values()) {
+        if (had.clientRef === ref && had.status !== "error" && (had.createdBy ?? null) === (principal?.userId ?? null) && (had.teamId ?? null) === (principal?.teamId ?? null)) return had;
+      }
+    }
+    const t0 = performance.now();
+    const id = newId("th");
+    const t: ThreadInfo = {
+      id,
+      title: req.title ?? (req.prompt ? req.prompt.slice(0, 60) : "New thread"),
+      machineId: null,
+      sessionId: newId("s"),
+      agent: req.agent ?? "claude",
+      model: req.model ?? null,
+      createdAt: Date.now(),
+      lastSeq: 0,
+      status: "starting",
+      marks: { received: 0 },
+      teamId: principal?.teamId ?? null,
+      createdBy: principal?.userId ?? null,
+      projectId: req.projectId ?? null,
+      effort: req.effort ?? null,
+      mode: req.mode ?? null,
+      repo: req.repo ?? null,
+      cwd: req.cwd ?? null,
+      ...(typeof req.clientRef === "string" && req.clientRef ? { clientRef: req.clientRef.slice(0, 200) } : {}),
+      config: req.config ?? null,
+    };
+    this.threads.set(id, t);
+    this.bySession.set(t.sessionId, id);
+    this.t0.set(id, t0);
+    this.o.store.putThread(t);
+    const promptId = req.prompt || req.content?.length ? newId("p") : undefined;
+    if (promptId) this.append(id, { t: "user", text: req.prompt ?? "", id: promptId, ...(req.content?.length ? { content: req.content } : {}) });
+    for (const s of this.globalSubs) if (visibleTo(s.principal, t.teamId)) s.send({ op: "thread", thread: t });
+    for (const f of this.features) f.onThreadCreated?.(t, principal, this.ctx);
+    this.rt.waitUntil(
+      this.place(t, req, principal, promptId).catch((e) => {
+        // A start something already ended (a host's own limit on a start, say) has said why.
+        if (t.status === "error") return;
+        this.append(id, { t: "error", message: (e as Error).message, ...refusalFields(e) });
+        this.setThread(t, { status: "error" });
+      }),
+    );
+    return t;
+  }
+
+  private async place(t: ThreadInfo, req: CreateThreadRequest, principal: Principal | null, promptId?: string) {
+    const size = req.size ?? "sm";
+    let m: Machine | null = null;
+    let path: StartMarks["path"];
+    // The stage a start is in, for a client that shows progress (StartStage).
+    const stage = (detail: StartStage) => this.append(t.id, { t: "status", status: "starting", detail });
+    stage("machine");
+    for (const f of this.features) {
+      const r = await f.placeThread?.(req, principal, this.ctx);
+      if (r) {
+        m = this.machines.get(r.machineId) ?? null;
+        path = m && this.links.has(m.id) ? "warm" : "cold";
+        break;
+      }
+    }
+    if (m) {
+      // placed by a feature
+    } else if (req.machineId) {
+      m = this.machines.get(req.machineId) ?? null;
+      if (!m || !visibleTo(principal, m.teamId)) throw new Error(`no machine ${req.machineId}`);
+      path = m.state === "paused" ? "resume" : "warm";
+      if (m.state === "paused") await this.resumeMachine(m.id);
+    } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null))) {
+      path = "pool";
+    } else {
+      m = await this.createMachine({ size, teamId: principal?.teamId ?? null, ownerId: principal?.userId ?? null });
+      path = "cold";
+      // The start was ended while its machine was being made: it does not come back, and the machine made for it goes.
+      if (t.status === "error") return void this.deleteMachine(m.id).catch(() => {});
+    }
+    t.marks.path = path;
+    this.setThread(t, { machineId: m.id });
+    this.mark(t.id, "machine_claimed");
+    const link = await this.waitLink(m.id);
+    this.mark(t.id, "machine_ready");
+    m.lastActiveAt = Date.now();
+    let cwd = req.cwd;
+    // The person's own variables first: what a feature sets (a repo token) wins over them.
+    let env: Record<string, string> | undefined;
+    for (const [k, v] of Object.entries(req.env && typeof req.env === "object" ? req.env : {})) {
+      if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) env = { ...env, [k]: v };
+    }
+    const context: string[] = [];
+    if (t.repo) stage("clone");
+    for (const f of this.features) {
+      const r = await f.beforeSessionStart?.({ thread: t, machine: this.machineInfo(m), req }, this.ctx);
+      if (r?.cwd) cwd = r.cwd;
+      if (r?.env) env = { ...env, ...r.env };
+      if (r?.context) context.push(r.context);
+    }
+    if (cwd && cwd !== t.cwd) this.setThread(t, { cwd });
+    stage("harness");
+    // Cancelled while the machine was still coming up: the session starts, the first prompt does not run.
+    const dropPrompt = this.cancelledStart.delete(t.id) && !!promptId;
+    if (dropPrompt) {
+      this.sendStart(t, m.id, link, { op: "session.start", sessionId: t.sessionId, agent: t.agent, model: t.model ?? undefined, effort: t.effort ?? undefined, mode: t.mode ?? undefined, cwd, env, config: t.config ?? undefined });
+      this.mark(t.id, "session_sent");
+      this.append(t.id, { t: "turn_end", stop: "cancelled" });
+      this.setThread(t, { status: "idle" });
+      return;
+    }
+    this.sendStart(t, m.id, link, {
+      op: "session.start",
+      sessionId: t.sessionId,
+      agent: t.agent,
+      model: t.model ?? undefined,
+      effort: t.effort ?? undefined,
+      mode: t.mode ?? undefined,
+      cwd,
+      env,
+      // What features add for the agent (`context`) rides in front of the first prompt's text.
+      prompt: promptId && context.length ? [...context, req.prompt].filter(Boolean).join("\n\n") : req.prompt,
+      content: req.content?.length ? req.content : undefined,
+      promptId,
+      config: t.config ?? undefined,
+    });
+    this.mark(t.id, "session_sent");
+    if (promptId) this.mark(t.id, "prompt_sent");
+  }
+
+  /** Sends a session's start on the machine's link as it is now, and keeps it until the machine says the session is ready. */
+  private sendStart(t: ThreadInfo, machineId: string, link: Link, msg: Extract<ToMachine, { op: "session.start" }>) {
+    this.pendingStart.set(t.id, { machineId, msg, sends: 1 });
+    // The link the placement waited for may have been replaced while the folder, repository or environment was readied.
+    (this.links.get(machineId) ?? link).send(msg);
+  }
+
+  /** A machine linked (again): the starts it has not answered go again. Its agent takes the same start once. */
+  private resendStarts(machineId: string, link: Link) {
+    for (const [tid, p] of this.pendingStart) {
+      if (p.machineId !== machineId) continue;
+      const t = this.threads.get(tid);
+      if (!t || t.status === "error" || t.marks.session_ready !== undefined) {
+        this.pendingStart.delete(tid);
+        continue;
+      }
+      // An agent that keeps losing the start is not going to take it: the start's own limit ends the thread.
+      if (p.sends >= 4) continue;
+      p.sends++;
+      this.log(`machine ${machineId} linked again before session ${t.sessionId} was ready: its start is sent again`);
+      link.send(p.msg);
+    }
+  }
+
+  /** Threads whose session start was sent by an earlier life of this plane and never answered. */
+  private lostStarts(): ThreadInfo[] {
+    const out: ThreadInfo[] = [];
+    for (const t of this.threads.values())
+      if (t.status === "starting" && t.marks.session_sent !== undefined && t.marks.session_ready === undefined && !this.pendingStart.has(t.id)) out.push(t);
+    return out;
+  }
+
+  /**
+   * Ends a start this plane cannot finish: it restarted after the session's start went out, so it no longer holds
+   * what to send again. The agent gets a while to answer on its own (it may have taken the start before the
+   * restart); after that the thread says so, in the code a client offers Retry for, instead of starting for ever.
+   */
+  private endLostStarts(graceMs = Number(this.ctx.env.CLOUD_TS_LOST_START_GRACE_MS) || 150_000) {
+    if (Date.now() - this.startedAt < graceMs) return;
+    for (const t of this.lostStarts()) {
+      this.append(t.id, { t: "error", message: "The start was interrupted by a control plane restart. Send the prompt again.", code: "cloud_start_failed", details: { retryable: true } });
+      this.setThread(t, { status: "error" });
+    }
+  }
+
+  /** The thread's machine link, resuming a paused machine first. */
+  private async threadLink(t: ThreadInfo): Promise<Link> {
+    if (!t.machineId) throw new Error("thread has no machine yet");
+    const m = this.machines.get(t.machineId);
+    if (!m) {
+      // Deleted (now, or before this control plane said so in the chat): the request is answered, not left waiting.
+      this.endWithMachine(t);
+      throw machineDeleted();
+    }
+    if (m.state === "paused") await this.resumeMachine(m.id);
+    // A machine that never dials in (it did not come back from pause) is an answer too, not a request that never ends.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, rej) => {
+      timer = setTimeout(() => rej(new Refused("cloud_machine_unreachable", "This chat's machine did not answer. Try again in a moment.", { retryable: true }, 503)), this.o.linkWaitMs ?? 60_000);
+    });
+    try {
+      return await Promise.race([this.waitLink(t.machineId), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** What a machine that no longer holds the thread's session loads it from (after a restart from disk). */
+  private resumeOf(t: ThreadInfo): SessionResume | undefined {
+    if (!t.acpSessionId) return undefined;
+    let env: Record<string, string> | undefined;
+    for (const f of this.features) {
+      const more = f.sessionEnv?.(t, this.ctx);
+      if (more) env = { ...env, ...more };
+    }
+    return {
+      ...(env ? { env } : {}),
+      agent: t.agent,
+      acpSessionId: t.acpSessionId,
+      cwd: t.cwd ?? undefined,
+      model: t.model ?? undefined,
+      effort: t.effort ?? undefined,
+      mode: t.mode ?? undefined,
+      config: t.config ?? undefined,
+    };
+  }
+
+  /**
+   * Sends a prompt. While a turn runs it waits in the machine's queue (a `queue` event lists
+   * it); with `steer` it goes into the running turn instead. Returns the prompt's id.
+   */
+  async prompt(threadId: string, text: string, extra: PromptExtras = {}) {
+    const t = this.threads.get(threadId);
+    if (!t) throw new Error(`no thread ${threadId}`);
+    const link = await this.threadLink(t);
+    const promptId = newId("p");
+    const content = extra.content?.length ? extra.content : undefined;
+    this.append(threadId, { t: "user", text, id: promptId, ...(content ? { content } : {}), ...(extra.steer ? { steer: true } : {}) });
+    link.send({ op: "session.prompt", sessionId: t.sessionId, text, content, promptId, steer: extra.steer || undefined, resume: this.resumeOf(t) });
+    return promptId;
+  }
+
+  /**
+   * Changes a thread's model, effort, mode or another harness setting mid-thread. The record
+   * keeps what was asked for; the machine answers with a `config` event (what is in effect,
+   * also on `thread.options`) or an `error` event when the harness refused.
+   */
+  async configure(threadId: string, patch: ThreadConfig) {
+    const t = this.threads.get(threadId);
+    if (!t) throw new Error(`no thread ${threadId}`);
+    const link = await this.threadLink(t);
+    const resume = this.resumeOf(t);
+    const next: Partial<ThreadInfo> = {};
+    if (patch.model !== undefined) next.model = patch.model;
+    if (patch.effort !== undefined) next.effort = patch.effort;
+    if (patch.mode !== undefined) next.mode = patch.mode;
+    if (patch.config) next.config = { ...t.config, ...patch.config };
+    this.setThread(t, next);
+    link.send({ op: "session.config", sessionId: t.sessionId, model: patch.model, effort: patch.effort, mode: patch.mode, config: patch.config, resume });
+  }
+
+  /** Answers an ask-user question (`question` event). */
+  answer(threadId: string, requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) {
+    const t = this.threads.get(threadId);
+    if (t?.machineId) this.links.get(t.machineId)?.send({ op: "session.answer", sessionId: t.sessionId, requestId, action, content });
+  }
+
+  /** Drops a prompt that is still queued behind the running turn. */
+  unqueue(threadId: string, promptId: string) {
+    const t = this.threads.get(threadId);
+    if (t?.machineId) this.links.get(t.machineId)?.send({ op: "session.unqueue", sessionId: t.sessionId, promptId });
+  }
+
+  /**
+   * Every harness with what the machines report about it: installed, its models, efforts,
+   * modes and slash commands. A machine that has started the harness knows its pickers; ask
+   * one (`probeHarness`) when none has. With `machineId`, that machine's view only;
+   * with a principal, its team's machines only.
+   */
+  harnesses(machineId?: string, principal: Principal | null = null): HarnessInfo[] {
+    const out = new Map<string, HarnessInfo>();
+    const score = (h: HarnessInfo) => (h.options ? 2 : 0) + (h.available ? 1 : 0);
+    for (const [id, link] of this.links) {
+      if (machineId && id !== machineId) continue;
+      if (!this.harnessVisible(id, principal)) continue;
+      for (const h of link.harnesses ?? []) {
+        const have = out.get(h.id);
+        if (!have || score(h) > score(have)) out.set(h.id, h);
+      }
+    }
+    return [...out.values()];
+  }
+
+  /** A team sees its own machines' harnesses and the shared pool's (pool machines belong to no team yet). */
+  private harnessVisible(machineId: string, principal: Principal | null) {
+    const m = this.machines.get(machineId);
+    return !!m && (m.pooled || visibleTo(principal, m.teamId));
+  }
+
+  /** Asks machines to start a harness once, so its pickers are known before a thread uses it. */
+  probeHarness(agent: AgentKind, machineId?: string, principal: Principal | null = null) {
+    for (const [id, link] of this.links) {
+      if (machineId && id !== machineId) continue;
+      if (!this.harnessVisible(id, principal)) continue;
+      link.send({ op: "harness.probe", agent });
+    }
+  }
+
+  cancel(threadId: string) {
+    const t = this.threads.get(threadId);
+    if (!t) return;
+    // Before the session start has gone out there is nothing on a machine to cancel yet: remember it.
+    if (t.status === "starting" && t.marks.session_sent === undefined) return void this.cancelledStart.add(threadId);
+    if (t.machineId) this.links.get(t.machineId)?.send({ op: "session.cancel", sessionId: t.sessionId });
+  }
+
+  permission(threadId: string, requestId: string, optionId: string) {
+    const t = this.threads.get(threadId);
+    if (t?.machineId) this.links.get(t.machineId)?.send({ op: "session.permission", sessionId: t.sessionId, requestId, optionId });
+  }
+
+  // ---------- subscribers ----------
+
+  subscribe(threadId: string, sub: Subscriber, since = 0) {
+    const t = this.threads.get(threadId);
+    if (!t || !visibleTo(sub.principal, t.teamId)) return sub.send({ op: "error", message: `no thread ${threadId}` });
+    let set = this.subs.get(threadId);
+    if (!set) this.subs.set(threadId, (set = new Set()));
+    set.add(sub);
+    // Snapshot and live tail in one message on the already-open socket: one round trip.
+    sub.send({ op: "snapshot", threadId, thread: t, events: compact(this.o.store.events(threadId, since)) });
+  }
+
+  unsubscribe(threadId: string, sub: Subscriber) {
+    this.subs.get(threadId)?.delete(sub);
+  }
+
+  subscribeAll(sub: Subscriber) {
+    this.globalSubs.add(sub);
+  }
+
+  onClientExt(sub: Subscriber, msg: Ext) {
+    for (const f of this.features) f.onClientExt?.(sub, msg, this.ctx);
+  }
+
+  dropSubscriber(sub: Subscriber) {
+    if (sub.id && this.clients.get(sub.id) === sub) this.clients.delete(sub.id);
+    this.globalSubs.delete(sub);
+    for (const set of this.subs.values()) set.delete(sub);
+    for (const [termId, o] of this.termOwners) if (o.sub === sub) this.termClose(termId);
+    for (const f of this.features) f.onClientClose?.(sub, this.ctx);
+  }
+
+  // ---------- terminals ----------
+
+  /** The client socket that opened a terminal; only it may drive the terminal. */
+  termOwner(termId: string): Subscriber | undefined {
+    return this.termOwners.get(termId)?.sub;
+  }
+  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber) {
+    const link = await this.waitLink(machineId);
+    this.termOwners.set(termId, { machineId, sub });
+    link.send({ op: "term.open", termId, cols, rows });
+  }
+  termInput(termId: string, data: string) {
+    const o = this.termOwners.get(termId);
+    if (o) this.links.get(o.machineId)?.send({ op: "term.input", termId, data });
+  }
+  termResize(termId: string, cols: number, rows: number) {
+    const o = this.termOwners.get(termId);
+    if (o) this.links.get(o.machineId)?.send({ op: "term.resize", termId, cols, rows });
+  }
+  termClose(termId: string) {
+    const o = this.termOwners.get(termId);
+    if (o) this.links.get(o.machineId)?.send({ op: "term.close", termId });
+    this.termOwners.delete(termId);
+  }
+
+  shutdown() {
+    this.idleTimer?.();
+    this.pingTimer?.();
+    this.startSweep?.();
+    for (const f of this.features) f.shutdown?.(this.ctx);
+    this.o.store.flush();
+  }
+}
+
+/** The code of the end of a chat whose machine was deleted: an `error` event's, and a refused request's. */
+export const MACHINE_DELETED = "cloud_machine_deleted";
+const machineDeleted = () => new Refused(MACHINE_DELETED, "This chat's machine was deleted, and the chat ended with it. Start a new chat to go on.", undefined, 410);

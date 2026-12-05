@@ -37,6 +37,19 @@ pub(crate) fn trust_cwd(request: &Value) -> Option<&str> {
     request.pointer("/toolCall/_meta/acpmux/trust/cwd").and_then(Value::as_str)
 }
 
+/// The id of a chat-move ask (`hub/move_ask.rs`): a card the daemon raises when an agent asks to
+/// move its chat and only the person may say yes. It renders like the folder-trust card.
+pub(crate) fn move_ask(request: &Value) -> Option<&str> {
+    request.pointer("/toolCall/_meta/acpmux/moveAsk/askId").and_then(Value::as_str)
+}
+
+/// A card the daemon raises for the person alone (folder trust, a chat move): answered by its
+/// picked option with no `answers`, never by a policy, full access, a parent agent or a remote
+/// browser.
+pub(crate) fn person_card(request: &Value) -> bool {
+    trust_cwd(request).is_some() || move_ask(request).is_some()
+}
+
 /// True when policy and batches must not answer the request: a question.
 /// Other interactive requests (plan approval) keep their policy behavior.
 pub(crate) fn needs_person(request: &Value) -> bool {
@@ -59,7 +72,7 @@ pub(crate) fn needs_person(request: &Value) -> bool {
 /// shape is unverified) and the folder-trust card (`trust_cwd`) stay the person's.
 pub(crate) fn ancestor_answerable(request: &Value, from_agent: bool) -> bool {
     let asks = question(request).is_some()
-        && trust_cwd(request).is_none()
+        && !person_card(request)
         && (!from_agent
             || request.pointer("/toolCall/_meta/claude/tool").and_then(Value::as_str)
                 == Some("AskUserQuestion"));
@@ -84,7 +97,7 @@ pub(crate) fn check_reply(
     match answers {
         Some(_) if !allows => Err(RpcError::invalid_params("answers go only with an allow option")),
         Some(answers) => check_answers(request, answers),
-        None if allows && needs_person(request) && trust_cwd(request).is_none() => {
+        None if allows && needs_person(request) && !person_card(request) => {
             Err(RpcError::invalid_params(
                 "this is a question: answer it with `acpmux answer <session> --answer \"<question or id>=<choice>\"` (one --answer per question), in the agent tab or Home card, or decline it with `acpmux deny <session>`",
             ))

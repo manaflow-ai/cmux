@@ -32,7 +32,7 @@ if [ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 ] && [ "${CMUX_CI_FLEET_CACHE
         COMPILATION_CACHE_REMOTE_SERVICE_PATH=/*) fleet_remote_ok=1 ;;
         COMPILATION_CACHE_CAS_PATH=/*) ;;
       esac
-    done <<< "$fleet_settings"
+    done < <(printf '%s\n' "$fleet_settings")
     if [ "$fleet_plugin_ok" -eq 1 ] && [ "$fleet_remote_ok" -eq 1 ]; then
       fleet_cache_setting+=("COMPILATION_CACHE_CAS_PATH=$fleet_cas_root/cas")
       while IFS= read -r setting; do
@@ -41,7 +41,7 @@ if [ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 ] && [ "${CMUX_CI_FLEET_CACHE
             fleet_cache_setting+=("$setting")
             ;;
         esac
-      done <<< "$fleet_settings"
+      done < <(printf '%s\n' "$fleet_settings")
     fi
   fi
 fi

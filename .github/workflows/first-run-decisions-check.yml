@@ -124,7 +124,7 @@ jobs:
         with:
           name: first-run-decisions-app-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/app/app.zip
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
           if-no-files-found: error
 
@@ -152,12 +152,18 @@ jobs:
             scripts/measure/first-run-setup-walk.swift
             scripts/measure/cu-driver-eval/tcc-grant.sh
             scripts/cmux-next/
+            scripts/select-ci-xcode.sh
+            scripts/ci/xcode-pins.txt
+            .xcode-version
             .gitmodules
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: first-run-decisions-app-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/app
+      # The walk compiles its Accessibility reader with `xcrun swiftc` on a VM without CuaDriver: the pool's pinned Xcode.
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
       - name: Walk first run to the composer
         id: walk
         run: |
@@ -190,15 +196,18 @@ jobs:
             3) echo "::warning title=first run decisions::the walk could not judge (see the log); not judged"; exit 0 ;;
             *) echo "::error title=first run decisions::the walk failed (exit $status)"; exit "$status" ;;
           esac
+      # The walk's directory (its Accessibility reads, logs and screenshots, a few MB), not report.tgz: the same files
+      # packed again, which the retention guard counts as a large kind by its .tgz (tests/test_ci_upload_artifact_retention.py).
       - name: Keep the walk's report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: first-run-decisions-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            .build/first-run-setup-walk/report.tgz
+            .build/first-run-setup-walk/
+            !.build/first-run-setup-walk/report.tgz
             ${{ runner.temp }}/walk.log
-          retention-days: 14
+          retention-days: 3  # retention-class: report
           if-no-files-found: ignore
 
   post:
@@ -217,6 +226,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             scripts/ci/pr_status.py
+            .gitmodules
             scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
       - name: Put the count in the PR's status comment

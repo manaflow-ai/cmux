@@ -18,7 +18,7 @@ import UIKit
     /// Event `index`, one to four lines (plus `extra`), each in its own tab: the Feed folds a chat's run
     /// of events into one row and a fold line, so rows of one tab would fold into one stack.
     static func item(_ index: Int, extra: Int = 0, id: String? = nil) -> FeedItem {
-        var item = FeedVisibleRowsTests.item(index, extra: extra)
+        var item = FeedListSettle.item(index, extra: extra)
         if let id { item.id = id }
         item.tabID = "t-\(item.id)"
         return item
@@ -32,7 +32,7 @@ import UIKit
 
         func show() async {
             list.update(items: items, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
-            await FeedVisibleRowsTests.settle(window, list, rows: items.count)
+            await FeedListSettle.settle(window, list, rows: items.count)
             await Self.endUpdates(window)
         }
 
@@ -66,16 +66,16 @@ import UIKit
         // As when the person scrolled down to it: every row above the reader was on screen, so the
         // table holds its height (a jump there would leave them at the 140 pt guess).
         for row in 0 ..< reader { _ = rig.table.rectForRow(at: IndexPath(row: row, section: 1)) }
-        await FeedVisibleRowsTests.settle(window, list, rows: rows)
+        await FeedListSettle.settle(window, list, rows: rows)
         list.scrollTo(id: "e\(reader)", animated: false)
-        await FeedVisibleRowsTests.settle(window, list, rows: rows)
+        await FeedListSettle.settle(window, list, rows: rows)
         if above > 0 {
             // The row before the reader straddles the top edge: `above` points of it are above the screen.
             let table = rig.table
             let path = IndexPath(row: reader - 1, section: 1)
             let top = table.contentOffset.y + table.adjustedContentInset.top
             table.contentOffset.y += table.rectForRow(at: path).minY + above - top
-            await FeedVisibleRowsTests.settle(window, list, rows: rows)
+            await FeedListSettle.settle(window, list, rows: rows)
         }
         await Rig.endUpdates(window)
         let placed = Self.reader(rig.table)
@@ -147,7 +147,7 @@ import UIKit
         let table = rig.table
         let top = -table.adjustedContentInset.top
         table.contentOffset.y = top + 12
-        await FeedVisibleRowsTests.settle(rig.window, rig.list, rows: Self.rows)
+        await FeedListSettle.settle(rig.window, rig.list, rows: Self.rows)
         await Rig.endUpdates(rig.window)
         let before = Self.reader(table)
         try #require(before != nil, "no row on screen 12 pt below the top")
@@ -184,17 +184,17 @@ import UIKit
 
     // MARK: Rows above the screen hold their own height (c, the cause)
 
-    /// Every row above the screen: the table's figure for it (the estimate) and its height. A row the
-    /// list never laid out holds the 140 pt estimate, and the table takes its height later.
+    /// Every row above the screen: the table's figure for it and the height the list gives it. This list gives
+    /// the table every row's exact height (no estimates), so the table's figure is its row rect; a row held at
+    /// any other figure would take its height later.
     static func wrongEstimatesAbove(_ rig: Rig) -> [String] {
         let table = rig.table
         let list = rig.list
         let above = rowsAbove(table)
-        // Estimates first: a height query lays the row out and records it.
-        let estimates = above.map { list.tableView(table, estimatedHeightForRowAt: $0) }
-        return zip(above, estimates).compactMap { path, estimate in
+        let held = above.map { table.rectForRow(at: $0).height }
+        return zip(above, held).compactMap { path, estimate in
             let height = list.tableView(table, heightForRowAt: path)
-            return abs(estimate - height) > 0.5 ? "row \(path.row): estimate \(Int(estimate)), height \(Int(height))" : nil
+            return abs(estimate - height) > 0.5 ? "row \(path.row): held at \(Int(estimate)), height \(Int(height))" : nil
         }
     }
 
@@ -226,58 +226,6 @@ import UIKit
         #expect(wrong.isEmpty, "rows above the screen held a guess, not their height: \(wrong.prefix(4))")
         await Self.measureAbove(rig)
         Self.expectStays(before, rig.table, "the table measured the rows above")
-    }
-
-    // MARK: Any height the table takes in on its own (the class)
-
-    /// A rotation lays out only the rows on screen at the new width: the rows above hold a guess until
-    /// the table measures them (an accessibility walk, a scroll up). That measure moves no row on screen.
-    @Test func aLateMeasureAboveTheScreenMovesNothing() async throws {
-        let (rig, before) = try await Self.lateMeasure()
-        defer { rig.window.isHidden = true }
-        Self.expectStays(before, rig.table, "the table measured rows above the screen held at a guess")
-    }
-
-    /// The late-measure case: the list rotated with the reader mid-list, then the table measures every
-    /// row above the screen (each held at the 140 pt guess) and lays out. The rig and where the reader's
-    /// row was before the measure.
-    static func lateMeasure(configure: (FeedListController) -> Void = { _ in }) async throws -> (Rig, (id: String, y: CGFloat)) {
-        let rig = try await Self.rig(reader: 60)
-        configure(rig.list)
-        rig.window.frame = CGRect(x: 0, y: 0, width: 874, height: 402)
-        await FeedVisibleRowsTests.settle(rig.window, rig.list, rows: rows)
-        await Rig.endUpdates(rig.window)
-        guard let before = Self.reader(rig.table) else {
-            rig.window.isHidden = true
-            throw RigError("no row on screen after the rotation")
-        }
-        // The guess is there to be corrected: at least one row above holds the estimate.
-        try #require(!Self.wrongEstimatesAboveNoLayout(rig).isEmpty, "every row above already held its height: the case tests nothing")
-        await Self.measureAbove(rig)
-        return (rig, before)
-    }
-
-    /// The layout pass is what keeps the reader in `aLateMeasureAboveTheScreenMovesNothing`: with its
-    /// guard off (``FeedListController/keepsReaderInLayout``) the same case moves the reader's row by
-    /// the rows' heights less their 140 pt guesses, so that test fails without the guard.
-    @Test func withoutTheLayoutGuardALateMeasureMovesTheReader() async throws {
-        let (rig, before) = try await Self.lateMeasure { $0.keepsReaderInLayout = false }
-        defer { rig.window.isHidden = true }
-        let after = Self.y(of: before.id, rig.table)
-        #expect(abs((after ?? .infinity) - before.y) > 0.5, "without the guard the late measure moved the reader's row \((after ?? .infinity) - before.y) pt")
-    }
-
-    struct RigError: Error, CustomStringConvertible {
-        let description: String
-        init(_ description: String) { self.description = description }
-    }
-
-    /// Rows above the screen whose estimate is a guess (no height recorded), read without laying any out.
-    static func wrongEstimatesAboveNoLayout(_ rig: Rig) -> [Int] {
-        let table = rig.table
-        return rowsAbove(table)
-            .filter { rig.list.tableView(table, estimatedHeightForRowAt: $0) == FeedListController.estimatedRowHeight }
-            .map(\.row)
     }
 }
 #endif

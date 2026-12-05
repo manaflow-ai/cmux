@@ -66,6 +66,10 @@ public struct ChiefSettingsView: View {
     }
 
     private var hasControl: Bool { session.control != nil }
+    /// The App Review demo account's Chief (``ReviewDemoChiefBackend``): it answers in the phone, so it has no
+    /// Mac control channel and no model to pick, yet it is not offline. Its page says where it runs and shows
+    /// no "Connect to your Mac" row (App Review reads that as a broken Chief, I31 reviewer walk 2026-12-05).
+    private var isReviewDemo: Bool { session.backend is ReviewDemoChiefBackend }
     private var name: String { session.title ?? session.identity.title }
 
     public var body: some View {
@@ -103,7 +107,7 @@ public struct ChiefSettingsView: View {
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
-        .toolbar(.visible, for: .navigationBar)
+        .navigationBarOwned(.visible)
         .toolbar {
             // Messages' Edit: Chief's name and avatar, on a Mac that sets them.
             if hasControl {
@@ -194,11 +198,14 @@ public struct ChiefSettingsView: View {
                 ChiefQuickAction(symbol: "message.fill", title: String(localized: "Message"), enabled: true) { onMessage() }
                     .accessibilityIdentifier("chief.settings.message")
             }
-            ChiefQuickAction(symbol: "phone.fill", title: String(localized: "Call"), enabled: true) {
-                // This Chief's page: the call is to this Chief only.
-                ChiefCallLauncher.shared.call(session)
+            // No calls for v1 (UnfinishedFeature.chiefCalls).
+            if UnfinishedFeature.chiefCalls.isEnabled() {
+                ChiefQuickAction(symbol: "phone.fill", title: String(localized: "Call"), enabled: true) {
+                    // This Chief's page: the call is to this Chief only.
+                    ChiefCallLauncher.shared.call(session)
+                }
+                .accessibilityIdentifier("chief.settings.call")
             }
-            .accessibilityIdentifier("chief.settings.call")
             if !session.runsInCloud {
                 ChiefQuickAction(symbol: "stop.fill", title: String(localized: "Stop"),
                                  enabled: hasControl && session.isWorking && !stopping,
@@ -215,12 +222,11 @@ public struct ChiefSettingsView: View {
             if !session.isConnected { return session.unavailableReason ?? String(localized: "Connecting to cmux Cloud") }
             return session.isWorking ? String(localized: "Working in cmux Cloud") : String(localized: "Runs in cmux Cloud")
         }
+        let mac = session.macName ?? String(localized: "your Mac")
+        if isReviewDemo { return String(localized: "Runs on \(mac)") }
         guard hasControl else {
-            // The Mac's link up (the shared ``MacPresence``): it is Chief, not the Mac, that is missing.
-            if session.macPresence.isUp { return session.unavailableReason ?? String(localized: "Chief isn't answering on your Mac") }
             return session.unavailableReason ?? String(localized: "Not connected to your Mac")
         }
-        let mac = session.macName ?? String(localized: "your Mac")
         // A run with tools and no typing is work too (``ChiefSession/isWorking``).
         if session.isWorking { return String(localized: "Working on \(mac)") }
         return String(localized: "Runs on \(mac)")
@@ -231,6 +237,9 @@ public struct ChiefSettingsView: View {
             if session.runsInCloud {
                 Text("This Chief runs in cmux Cloud.")
                     .foregroundStyle(.secondary)
+            } else if isReviewDemo {
+                // No model row: the demo Chief answers in the phone (the header keeps its name and status).
+                EmptyView()
             } else if !hasControl {
                 Text("Connect to your Mac to choose Chief's model.")
                     .foregroundStyle(.secondary)
@@ -266,7 +275,7 @@ public struct ChiefSettingsView: View {
                 }
             } else if session.engineProblem == nil {
                 // The spinner trails, as on Try Again: the text keeps the rows' x (no icons here).
-                HStack { Text("Asking Chief on the Mac…").foregroundStyle(.secondary); Spacer(); CmuxSpinner() }
+                HStack { Text("Asking Chief on the Mac…").foregroundStyle(.secondary); Spacer(); CmuxSpinner(role: .connecting) }
             }
             // A failed read never replaces the model: it is said under it,
             // with Try Again (the page also retries on its own).
@@ -280,7 +289,7 @@ public struct ChiefSettingsView: View {
                 } label: {
                     HStack {
                         Text("Try Again")
-                        if retrying { Spacer(); CmuxSpinner() }
+                        if retrying { Spacer(); CmuxSpinner(role: .button) }
                     }
                 }
                 .disabled(retrying)
@@ -481,10 +490,10 @@ public struct ChiefSettingsView: View {
             default: break
             }
         }
-        if let backend = error as? ConversationBackendError, backend.code == -1 { return backend.message }
+        // The offline Chief's own reason: -1 while its link comes back, -3 with no Mac to take it.
+        if let backend = error as? ConversationBackendError, backend.code == -1 || backend.code == -3 { return backend.message }
         // No answer from the Mac is not Chief refusing (the old copy blamed Chief for a dropped link).
         switch ChiefEngineProblem(error) {
-        // retry-prompt-ok: a failed settings change or stop the person made
         case .macUnreachable: return String(localized: "Can't reach your Mac. Make sure it's awake and connected, then try again.")
         case .chiefBusy: return String(localized: "mobile.chief.busy", defaultValue: "Chief is busy. Try again.", bundle: .module)
         default: break
@@ -608,7 +617,7 @@ struct ChiefQuickAction: View {
             ZStack {
                 Circle().fill(Color(uiColor: .tertiarySystemFill))
                 if busy {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .button)
                 } else {
                     Image(systemName: symbol)
                         .font(.body)
@@ -791,7 +800,7 @@ struct ChiefFieldEditor: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 if saving {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .button)
                 } else {
                     Button("Save") { Task { await commit() } }
                         .disabled(!canSave)

@@ -290,6 +290,7 @@ impl Mux {
     /// edge leaf beside the new pane is `pane` (a closed pane reopened beside
     /// the sibling split it left); off `pane` alone when `around` is None or
     /// no longer such a split.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn move_tab_to_split_around_as(
         self: &Arc<Self>,
         actor: &Actor,
@@ -298,13 +299,17 @@ impl Mux {
         edge: TabDropEdge,
         ratio: Option<f32>,
         around: Option<SplitId>,
+        reopen_chain: Option<crate::state::closed_pane_chain::ReopenChainPlan>,
     ) -> anyhow::Result<TabDragOutcome> {
         validate_split_ratio(ratio)?;
-        self.commit_tab_drag(
+        self.commit_tab_drag_keyed(
             actor,
             surface,
             TabDragDestination::Split { pane, edge, ratio, keep_focus: false, around },
             None,
+            None,
+            None,
+            reopen_chain,
         )
     }
 
@@ -459,6 +464,7 @@ impl Mux {
             transaction,
             Some(guard),
             pane_id,
+            None,
         ) {
             Ok(outcome) => Ok(outcome),
             Err(error) => {
@@ -516,6 +522,7 @@ impl Mux {
             transaction,
             None,
             pane_id,
+            None,
         )
     }
 
@@ -539,11 +546,12 @@ impl Mux {
         transaction: Option<String>,
         guard: Option<SourceGuard>,
     ) -> anyhow::Result<TabDragOutcome> {
-        self.commit_tab_drag_keyed(actor, surface, destination, transaction, guard, None)
+        self.commit_tab_drag_keyed(actor, surface, destination, transaction, guard, None, None)
     }
 
     /// [`Self::commit_tab_drag_guarded`] whose new pane takes the caller-minted public id
     /// `pane_id`, refused with `pane_id_exists` when a live or deleted resource has it.
+    #[allow(clippy::too_many_arguments)]
     fn commit_tab_drag_keyed(
         self: &Arc<Self>,
         actor: &Actor,
@@ -552,6 +560,7 @@ impl Mux {
         transaction: Option<String>,
         guard: Option<SourceGuard>,
         pane_id: Option<PanePublicId>,
+        reopen_chain: Option<crate::state::closed_pane_chain::ReopenChainPlan>,
     ) -> anyhow::Result<TabDragOutcome> {
         let keyed = pane_id.is_some();
         let ids = TabDragIds::reserve_keyed(self, pane_id)?;
@@ -581,8 +590,15 @@ impl Mux {
                     )?;
                 }
                 let mut projected = state.clone();
-                let outcome =
-                    apply_tab_drag(&mux, &mut projected, surface, destination, &ids, true)?;
+                let outcome = apply_tab_drag(
+                    &mux,
+                    &mut projected,
+                    surface,
+                    destination,
+                    &ids,
+                    true,
+                    reopen_chain.as_ref(),
+                )?;
                 let source_key = state
                     .pane_of(surface)
                     .and_then(|pane| state.screen_of(pane))
@@ -792,6 +808,7 @@ pub(crate) fn apply_tab_drag(
     destination: TabDragDestination,
     ids: &TabDragIds,
     record_undo: bool,
+    reopen_chain: Option<&crate::state::closed_pane_chain::ReopenChainPlan>,
 ) -> anyhow::Result<TabDragOutcome> {
     let target_pane = destination.pane();
     let source_pane =
@@ -825,48 +842,24 @@ pub(crate) fn apply_tab_drag(
     .then(|| KeptFocus::read(state, target_wi, target_si));
     let before = state.workspaces[target_wi].screens[target_si].layout_snapshot();
     {
+        let pane_ids = &state.resource_indexes.pane_ids;
         let screen = &mut state.workspaces[target_wi].screens[target_si];
         match destination {
             TabDragDestination::Split { edge, ratio, around, .. } => {
                 let (dir, before_target) = edge.split();
-                let in_column = screen.layout_columns_active();
-                let (root, around) = if in_column {
-                    let column = screen
-                        .layout_column_for_pane_mut(target_pane)
-                        .context("target pane has no viewport column")?;
-                    column.creation_order_auto_layout = None;
-                    // A row's chain split is no subtree to wrap (rows-v1).
-                    let around = around.filter(|split| !column.is_row_split(*split));
-                    (&mut column.root, around)
-                } else {
-                    (&mut screen.root, around)
-                };
-                // Around a whole split, the new pane is already on its side.
-                let wrapped = around.is_some_and(|split| {
-                    root.split_around(split, target_pane, ids.split, dir, ids.pane, before_target)
-                });
-                anyhow::ensure!(
-                    wrapped || root.split_leaf(target_pane, ids.split, dir, ids.pane),
-                    "target pane disappeared from its layout"
-                );
-                if before_target && !wrapped {
-                    anyhow::ensure!(
-                        root.swap_leaves(target_pane, ids.pane),
-                        "new split leaves could not be ordered"
-                    );
-                }
-                if let Some(ratio) = ratio {
-                    let split_ratio = if before_target { ratio } else { 1.0 - ratio };
-                    anyhow::ensure!(
-                        root.set_split_ratio(ids.split, split_ratio),
-                        "new split ratio could not be applied"
-                    );
-                }
-                if in_column {
-                    screen.sync_layout_column_projection();
-                } else {
-                    screen.creation_order_auto_layout = None;
-                }
+                crate::state::closed_pane_chain::apply_split_in_screen(
+                    screen,
+                    target_pane,
+                    around,
+                    ids.split,
+                    ids.pane,
+                    dir,
+                    before_target,
+                    ratio,
+                    false,
+                    reopen_chain,
+                    pane_ids,
+                )?;
             }
             TabDragDestination::Column { after_column, width, dock, .. } => {
                 let anchor = match after_column {

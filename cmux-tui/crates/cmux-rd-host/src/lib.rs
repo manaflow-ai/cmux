@@ -48,6 +48,12 @@ mod bench;
 mod bench_rx;
 #[cfg(target_os = "linux")]
 mod browser;
+// `__browser-capture`: web pages' screen capture in cmux, under the Screen Sharing helper's grant.
+#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+pub mod browser_capture;
+// Location for web pages in cmux, in the same worker, under the helper's Location Services grant.
+#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+mod browser_location;
 #[cfg(target_os = "linux")]
 mod capture;
 mod capture_backend;
@@ -315,6 +321,12 @@ pub fn run_cli(args: &[String]) -> i32 {
     // helper's Screen Recording and Accessibility grants; stdio is the app's, passed through.
     if cmd == webrtc_child::MODE {
         return webrtc_child::run(&args[1..]);
+    }
+    // Web pages' screen capture for the cmux app that started this helper: its stdin and stdout are
+    // the app's control socket, so nothing else may print there.
+    #[cfg(all(target_os = "macos", feature = "browser-capture"))]
+    if cmd == browser_capture::MODE {
+        return browser_capture::run(&args[1..]);
     }
     if matches!(cmd.as_str(), "-h" | "--help" | "help") {
         println!("{USAGE}");

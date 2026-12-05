@@ -113,10 +113,12 @@ enum TabGroupHandlers {
             let controller = ctx.services.paneController(for: pane)
             let workspace = ctx.services.workspaceKey(of: pane)
             guard let connection = connection(for: pane, ctx) else { return }
-            let logger = ctx.services.daemon(for: pane).logger
+            let daemon = ctx.services.daemon(for: pane)
+            let logger = daemon.logger
             Task {
                 do {
-                    let created = try await connection.newTab(in: handle, options: SpawnOptions(cwd: cwd, workspace: workspace))
+                    let target = try await daemon.store.daemonTarget(handle)
+                    let created = try await connection.newTab(in: target, options: SpawnOptions(cwd: cwd, workspace: workspace))
                     _ = try await connection.addTabs([created.surface], toGroup: group)
                     if let controller {
                         controller.selectWhenReported(surface: created.surface)

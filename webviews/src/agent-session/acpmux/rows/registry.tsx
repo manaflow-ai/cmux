@@ -20,6 +20,8 @@ import { BtwAside } from "../aside/BtwAside";
 import { OFFER_RESULT } from "../offer/offersShown";
 import { STARTED_SESSIONS } from "../started/startedSessions";
 import { PLAN_BUILD_KIND } from "../planBuild/planBuild";
+import { HOOK_RUN } from "../conversation/hookRun";
+import { HookRunRow } from "./HookRunRow";
 import { type NativeRegistry } from "./rowProps";
 import { MessageRow } from "./MessageRow";
 import { QueuedMessageRow } from "./QueuedMessageRow";
@@ -38,6 +40,7 @@ import { SummaryRow } from "./SummaryRow";
 import { BackgroundTaskRow } from "./BackgroundTaskRow";
 import { CompactionRow } from "./CompactionRow";
 import { FailoverRow } from "./FailoverRow";
+import { MovedRow } from "./MovedRow";
 import { ReadOnlyRecapRow, ReadOnlySinceRow, RecapRow, SinceRow } from "./RecapRow";
 import { MemoryOfferRow } from "./MemoryOfferRow";
 import { MEMORY_OFFER } from "../conversation/memoryInbox";
@@ -93,12 +96,14 @@ export const defaultRegistry: NativeRegistry = {
   backgroundTask: BackgroundTaskRow,
   compaction: CompactionRow,
   failover: FailoverRow,
+  moved: MovedRow,
   recap: RecapRow,
   [SINCE_DIVIDER]: SinceRow,
   [MEMORY_OFFER]: MemoryOfferRow,
   [PROMPT_COACH]: PromptCoachRow,
   [PRESET_APPROVAL]: PresetApprovalRow,
   policyUnenforced: PolicyUnenforcedRow,
+  [HOOK_RUN]: HookRunRow,
   agentPair: AgentPairRow,
   sessionStart: SessionStartRow,
   sessionOffer: SessionOfferRow,

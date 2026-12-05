@@ -29,7 +29,8 @@ final class InternalPageTabStore {
     @ObservationIgnored var createStoreTab: @MainActor (PaneID, DaemonService, String, String?, ClientTransactionID, ConversationTabSplit?) async throws
         -> (created: PageTabCreated, sequence: UInt64?) = { pane, daemon, page, route, transaction, split in
         guard let connection = daemon.connection else { throw DaemonError.notConnected }
-        var request = NewConversationTabRequest(page: page, route: route, pane: pane, origin: InternalPageTabStore.createOrigin,
+        let target = try await daemon.store.daemonTarget(pane)
+        var request = NewConversationTabRequest(page: page, route: route, pane: target, origin: InternalPageTabStore.createOrigin,
                                                 mutationID: UUID().uuidString.lowercased(), transaction: transaction)
         request.split = split // in a new pane right of `pane`, one daemon commit (`conversation-tab-split-v1`)
         let response = try await connection.request(request)

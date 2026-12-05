@@ -30,7 +30,7 @@ trap 'rm -f "$err"' EXIT
 # A transient network error is read again, bounded, as publish-final-gate.sh's var() does: a TLS
 # handshake timeout there (run 46222275131, 2026-11-29) refused a good build, and here one would
 # tag a build cmux-next while the ring is on. An answer GitHub gave on purpose (401/403/404) is not.
-read -r -a backoff <<< "${DEV_RING_READ_BACKOFF_SECONDS:-5 15 30}"
+read -r -a backoff < <(printf '%s\n' "${DEV_RING_READ_BACKOFF_SECONDS:-5 15 30}")
 ok=1
 for delay in "${backoff[@]}" ""; do
   if value="$(GH_TOKEN="$RING_TOKEN" gh api "repos/${GITHUB_REPOSITORY:?}/actions/variables/NIGHTLY_NEXT_DEV_RING" --jq .value 2>"$err")"; then
@@ -41,7 +41,7 @@ for delay in "${backoff[@]}" ""; do
   sleep "$delay"
 done
 if [ "$ok" = 0 ]; then
-  value="$(tr -d '[:space:]' <<<"$value")"
+  value="$(tr -d '[:space:]' < <(printf '%s\n' "$value"))"
   if [ "$value" = on ]; then
     emit on "NIGHTLY_NEXT_DEV_RING read live is 'on'"
   else

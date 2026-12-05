@@ -61,7 +61,11 @@ jobs:
     # (scripts/ci/ui_proof_verdict.py FIX_TITLE) reads the title, and before this a retitle never reached it
     # (cmux#66469, 2026-11-29). startsWith is case-insensitive in Actions expressions.
     if: ${{ (github.event.action != 'edited' || github.event.changes.base || github.event.changes.title && (startsWith(github.event.pull_request.title, 'fix') || startsWith(github.event.changes.title.from, 'fix') || startsWith(github.event.pull_request.title, 'hotfix') || startsWith(github.event.changes.title.from, 'hotfix') || startsWith(github.event.pull_request.title, 'bugfix') || startsWith(github.event.changes.title.from, 'bugfix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # The land queue waits on what this job posts (cmux/land-tier, cmux/ios-fast, cmux/ui-proof), so it runs on the
+    # reserved gate label, which the owned scaler starts ahead of the bulk queue, never on cmux-linux: on 2026-12-05
+    # 06:54Z..07:57Z cmux#74890's router run sat queued behind cmux-linux's ~1,200-job backlog, 151 router runs with
+    # it, and land-judge cycled ready-to-land on a cmux/land-tier pending that nothing posted (land_tier_cycle).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -100,6 +104,9 @@ jobs:
       # `true` when no changed path reaches an iOS target (pr_router.py ios_fast_skip): pr-pipeline.yml's ios fast verdict
       # runner skips instead of taking a runner to plan nothing.
       ios_fast_skip: ${{ steps.route.outputs.ios_fast_skip }}
+      # The fast gates' heavy jobs' Linux label (scripts/ci/fast_gates_runner.py): the overflow switch's label while the
+      # owned queue is long and the overflow holds under its cap, else empty (they keep cmux-linux).
+      fast_gates_linux: ${{ steps.fast-gates-runner.outputs.linux }}
       # The machine channel's plan for this head (scripts/ci/cmux-machine-channel-pr-plan.sh), when the route
       # starts it; empty when it does not or the step failed, and cmux-machine-channel.yml's plan job answers then.
       machine_channel_build: ${{ steps.machine-channel.outputs.build }}
@@ -157,9 +164,11 @@ jobs:
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt
+            ci/shell-guard-reads.txt
             .github/workflows/
             .gitmodules
             scripts/ci/github_refusal.py
+            scripts/ci/fast_gates_runner.py
           sparse-checkout-cone-mode: false
       # A workflow whose reusable-workflow call asks for more permissions than its caller grants fails at startup on
       # every run, and a startup failure posts no check: #55503 merged green over two such calls to base-coalesce.yml
@@ -266,6 +275,18 @@ jobs:
           # Read on the App's own hour first, off the repository's shared GITHUB_TOKEN hour (head_tier.READ_FIRST_VAR).
           CI_ROUTER_READ_FIRST: ${{ steps.route-read-token.outputs.token }}
         run: python3 -I scripts/ci/pr_router.py route
+      # Where the fast gates' heavy jobs run: decided once per head from the controller's cached queue summary, never a
+      # GitHub call per job. The overflow switch (vars.CI_OVERFLOW_LINUX) must be on, the owned queue long and the
+      # overflow under its cap (scripts/ci/fast_gates_runner.py); any failure answers no label and the jobs keep cmux-linux.
+      - name: Pick the fast gates' Linux runner
+        id: fast-gates-runner
+        if: ${{ vars.CI_OVERFLOW_LINUX != '' && contains(fromJSON(steps.route.outputs.start || '[]'), 'cmux-next-fast-gates.yml') }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          OVERFLOW_LABEL: ${{ vars.CI_OVERFLOW_LINUX }}
+          CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
+        run: python3 -I scripts/ci/fast_gates_runner.py pick
       # One plan per push, in shadow (cmuxterm-hq RFD 0217 part 3, RFD 0013 slice 4): which pull request workflows
       # outside this plan (pr_router.json) GitHub starts themselves on this head, written to the summary. It changes
       # nothing and reads only the workflows' `on:` blocks (about 0.4 s). CI_PLAN_SHADOW=0 turns it off.
@@ -501,7 +522,14 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Each its own API hour, tried in order: github.token, then the CI pool tokens (CI_POOL_TOKEN_1/2), as the
+          # status posts above; a missing one drops out. tests/test_ci_pr_dispatch_pool.py refuses a pull request's
+          # dispatch on github.token alone: that hour is every workflow's, and a spent one dropped the report.
+          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          # This step hands a spent identity to the next itself, one POST each. The gh shim's pace
+          # (scripts/ci/api_call_log/gh) would first sleep up to 120 s on a spent github.token, past this 2-minute
+          # step, so no pool token would ever be tried.
+          API_CALL_LOG_PACE: 'off'
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
@@ -514,8 +542,20 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -c 'import json, os; print(json.dumps({"ref": "feat-cmux-next", "inputs": {"pr": os.environ["PR"], "sha": os.environ["SHA"], "action": os.environ["ACTION"], "before": os.environ["BEFORE"], "size_edit": os.environ["SIZE_EDIT"], "ui_edit": os.environ["UI_EDIT"], "draft": os.environ["DRAFT"]}}))' > "$RUNNER_TEMP/advisory-dispatch.json"
-          gh api -X POST "repos/$REPO/actions/workflows/pr-checks.yml/dispatches" --input "$RUNNER_TEMP/advisory-dispatch.json"
-          echo "advisory report dispatched on feat-cmux-next for #$PR $ACTION at $SHA"
+          read -r -a tokens <<< "$TOKENS"
+          err="$(mktemp)"
+          for t in "${tokens[@]}"; do
+            if GH_TOKEN="$t" gh api -X POST "repos/$REPO/actions/workflows/pr-checks.yml/dispatches" --input "$RUNNER_TEMP/advisory-dispatch.json" 2>"$err"; then
+              echo "advisory report dispatched on feat-cmux-next for #$PR $ACTION at $SHA"
+              exit 0
+            fi
+            cat "$err" >&2
+            # A spent hour, a bad token or one this repository does not grant moves to the next identity at once.
+            # Any other refusal stops: a 5xx may have dispatched already, and a second dispatch runs the report twice.
+            grep -qiE 'rate limit|HTTP 429|HTTP 401|Bad credentials|Resource not accessible' "$err" || exit 1
+          done
+          echo "::warning::advisory report not dispatched for #$PR at $SHA: every identity refused ($(tail -n 1 "$err"))"
+          exit 1
 
   land-tier-status:
     # Runs only when the route job's post did not get through (spent budget, a refused description): when every
@@ -527,7 +567,7 @@ jobs:
     name: land tier status post
     needs: [route]
     if: ${{ needs.route.outputs.land_status_unposted == 'true' }}
-    runs-on: cmux-linux
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}  # the route's gate label: land waits on it
     timeout-minutes: 14
     permissions:
       statuses: write
@@ -761,6 +801,29 @@ jobs:
     permissions:
       contents: read
 
+  cmux-next-guards:
+    name: cmux-next guards
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-guards.yml') }}
+    uses: ./.github/workflows/cmux-next-guards.yml
+    # By name, never `secrets: inherit` (tests/test_ci_pull_request_caches_are_read_only.py): the pinned asset
+    # store check, the base-red tooling check's pool tokens and app keys.
+    secrets:
+      CMUX_CEF_R2_ACCOUNT_ID: ${{ secrets.CMUX_CEF_R2_ACCOUNT_ID }}
+      CMUX_CEF_R2_ACCESS_KEY_ID: ${{ secrets.CMUX_CEF_R2_ACCESS_KEY_ID }}
+      CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY }}
+      CI_POOL_TOKEN_1: ${{ secrets.CI_POOL_TOKEN_1 }}
+      CI_POOL_TOKEN_2: ${{ secrets.CI_POOL_TOKEN_2 }}
+      CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
+      GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+      BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: write
+      statuses: read
+
   swift-linux-packages:
     name: Swift packages on Linux
     # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
@@ -781,6 +844,16 @@ jobs:
     needs: [route, fast-gates]
     if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'ios-link-ffi-linux.yml') }}
     uses: ./.github/workflows/ios-link-ffi-linux.yml
+    permissions:
+      contents: read
+
+  # Advisory (its job name says so): the iPhone app's pure source scanners, about a minute on Linux, on every head that
+  # touches cmux-next-ios/, drafts included. Not behind fast gates: it is cheaper than waiting for them.
+  ios-source-scanners-linux:
+    name: iPhone source scanners on Linux
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'ios-source-scanners-linux.yml') }}
+    uses: ./.github/workflows/ios-source-scanners-linux.yml
     permissions:
       contents: read
 
@@ -815,6 +888,8 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-fast-gates.yml') }}
     uses: ./.github/workflows/cmux-next-fast-gates.yml
+    with:
+      linux_runner: ${{ needs.route.outputs.fast_gates_linux }}
     # Reusable workflows do not receive repository secrets implicitly (including status-post fallbacks).
     secrets:
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
@@ -892,7 +967,7 @@ jobs:
     # A head whose runner the route skipped (ios_fast_skip: CI_IOS_FAST_AT_LAND defers it to land's label) keeps the
     # route's pending, which names that label: this job would post `error` for a verdict that was never to run.
     if: ${{ !cancelled() && needs.route.outputs.ios_status == 'pending' && needs.route.outputs.ios_fast_skip != 'true' && (needs.pipeline.result != 'skipped' || contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml')) && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}  # the route's gate label: land waits on it
     # Long enough to wait out an hourly budget window: a post refused for every token's rate limit waits for the
     # soonest reset (scripts/ci/ios_fast_verdict.py post_status) instead of going red at 240 s while the reset is
     # 5-25 min out (8 false reds in the 24 h to 2026-11-30 11Z; jobs 141764218409, 141701361944, 141697724686).
@@ -921,6 +996,7 @@ jobs:
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt
+            ci/shell-guard-reads.txt
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -999,7 +1075,7 @@ jobs:
     name: ui proof status
     needs: route
     if: ${{ !cancelled() && needs.route.outputs.ui_status == 'pending' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}  # the route's gate label: land waits on it
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -1038,7 +1114,11 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
-      - name: Mint the status token (routing App)
+      # The routing App is granted statuses: read only: asking it for statuses: write was refused with HTTP 422
+      # ("The level of access for permissions requested are not granted to this installation") on every visual
+      # head (cmux#44292, #62655, #73636), and that error led each job log. Its token is a read token here: the
+      # gate's reads use its hour, and the status post moves past its 403 to the next token.
+      - name: Mint the read token (routing App)
         id: route-token
         if: ${{ vars.GLAEDA_ROUTE_APP_ID != '' }}
         continue-on-error: true
@@ -1049,7 +1129,10 @@ jobs:
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
-          permission-statuses: write
+          permission-contents: read
+          permission-issues: read
+          permission-pull-requests: read
+          permission-statuses: read
       - name: Post the verdict
         env:
           T_BOT: ${{ steps.bot-token.outputs.token }}

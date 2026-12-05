@@ -69,7 +69,7 @@ sys_dirs=${DISK_READBACK_SYS_DIRS-/Users/Shared/cmux-build-fleet
 /opt}
 while IFS= read -r d; do
   [ -n "$d" ] && [ -d "$d" ] && du -xsk "$d" 2>/dev/null | while read -r k _; do echo "top sys dir=$d mib=$((k / 1024))"; done
-done <<<"$sys_dirs"
+done < <(printf '%s\n' "$sys_dirs")
 xcrun simctl runtime list -j 2>/dev/null | python3 -c '
 import json, sys
 try:

@@ -17,6 +17,8 @@ extension HomeChiefProfileView {
         if let label = shown.label { gateLabel.stringValue = words(label) }
         if let button = shown.button { gateButton.title = words(button) }
         if let hidden = shown.buttonHidden { gateButton.isHidden = hidden }
+        // The pinned FFI's rule still names Try Again for an unread plan; the tab reads it again on its own (``planRetry``).
+        if shown.button == .retryPlan { gateButton.isHidden = true }
     }
 
     /// The note's words, with the Chief's name.
@@ -42,8 +44,22 @@ extension HomeChiefProfileView {
         case .upgrade: HomeEngineStrings.computerUpgrade
         case .move: HomeEngineStrings.computerMove
         case .provision: HomeEngineStrings.computerProvision
-        case .retryPlan: HomeEngineStrings.computerRetryPlan
+        case .retryPlan: ""  // never shown (``showGate(_:)``)
         }
+    }
+
+    /// A plan that could not be read is read again on its own while its note shows (``planRetry``, the shared backoff), never
+    /// a Try Again (Leo, 2026-11-22: "vacuous decisions like that should be just done"); a plan that reads ends it.
+    func followPlanRead(_ gate: Gate?) {
+        guard gate == .planUnreadable else { return planRetry.succeeded() }
+        if !planRetry.isFailing { planRetry.failed() }
+        planRetry.setInSight(isOpen && tabs.selected == .computer)
+    }
+
+    /// One read of the plan; the next waits for the backoff unless a plan reads first.
+    func readPlanAgain() {
+        planRetry.failed()
+        onRetryPlan()
     }
 
     /// The bar shows under a computer it can change; the screen takes the person's input only while

@@ -53,6 +53,14 @@ export function githubSource(state: GitHubPickerState): {
   return { status: "composer.envConnected" };
 }
 
+/// Add project's GitHub row, on its right: the status's words, and the connected account's name once the
+/// repositories are read (Cloud v2 answers the account of this Mac's gh login, cloudV2GitHub.ts).
+export function githubRowStatus(state: GitHubPickerState, t: (key: StringKey) => string): string {
+  const status = githubSource(state).status;
+  const account = status === "composer.envConnected" ? state.status?.account : undefined;
+  return account ? `${t(status)} · ${account}` : t(status);
+}
+
 export function matchesSourceQuery(text: string, query: string): boolean {
   const lower = text.toLowerCase();
   return query
@@ -105,6 +113,17 @@ export function cloudRepositoryPick(folder: string | undefined, remote?: string)
   if (isGitURLFolder(folder)) return folder;
   const repo = githubFolderRepo(folder) ?? githubRepository(remote);
   return repo ? githubFolder(repo) : undefined;
+}
+
+/// Cloud v2 only: the folder of this Mac the folder chip names without a pick here (the tab's own project, the
+/// host's start folder) goes to Cloud as itself, as it would start on This Mac. The bridge serves a folder to the
+/// machine as it is read, so a large one costs nothing up front; the current Cloud copies a folder whole, so there
+/// an unpicked one still goes as none (it once went as a 23 GB copy, cmux#53186). Never a repository or Git URL
+/// (those are cloned), nor a path that is not this Mac's.
+export function cloudV2ChipFolder(on: boolean, folder: string | undefined): string | undefined {
+  return on && folder !== undefined && folder.startsWith("/") && !isGitURLFolder(folder) && !githubFolderRepo(folder)
+    ? folder
+    : undefined;
 }
 
 /// Why a typed Git URL names no repository to clone, or nothing when it is an https URL with an owner and a name.

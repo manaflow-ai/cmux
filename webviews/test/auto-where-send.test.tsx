@@ -221,6 +221,9 @@ async function mount(ready: Record<string, unknown> = {}) {
   });
   const { createRoot } = await import("react-dom/client");
   const { AcpmuxApp } = await import("../src/agent-session/acpmux/App");
+  // AutoCloud is behind its feature flag (`labs.autoCloud`, default off): Auto's Where row shows only with it on.
+  const { setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
+  setChatDisplay({ "labs.autoCloud": true });
   root = createRoot(host);
   await act(async () => root!.render(<AcpmuxApp />));
   await until(() => actions() !== undefined && promptField() !== undefined, "the new chat connects");

@@ -25,7 +25,7 @@ extension AddressBarView: OmnibarPopupSurface {
     var cardClipView: NSView? {
         let chain = sequence(first: superview, next: { $0?.superview })
         if let row = chain.lazy.compactMap({ $0 as? OmnibarToolbarView }).first, let clip = row.cardClip { return clip }
-        return chain.lazy.compactMap { $0 as? BrowserChromeView }.first
+        return chain.lazy.compactMap { $0 as? BrowserChromeView }.first.map { $0.cardClip ?? $0 }
     }
 
     func highlightRow(_ row: Int?) { panel.highlight(row) }

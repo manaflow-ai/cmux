@@ -4,7 +4,7 @@ import Foundation
 /// The two-tone frame and the gooey tab's states as one material: the content card's surface, and the theme's ink
 /// washed over it at the design system's ladder shares (hq `docs/design/design-system-decisions.md`, Fills: frame 4,
 /// hover 8, selected 12, every state the share of ink in the result). Leo, 2026-11-23: "proper contrast that is only
-/// as contrasty as necessary and probably not much more to not fuck up themes and bgs, and then simply properly
+/// as contrasty as necessary and probably not much more to not mess up themes and bgs, and then simply properly
 /// unifying the transparency and/or translucency and/or highlighting of the gooey things so that it all looks
 /// consistent and good".
 ///

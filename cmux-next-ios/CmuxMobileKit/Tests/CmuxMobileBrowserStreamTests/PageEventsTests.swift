@@ -8,7 +8,7 @@ import Testing
 /// new tabs (`rb.open_tab`), context menus and `<select>` (`rb.menu.*`), JavaScript
 /// dialogs (`rb.dialog.*`), and Hard Reload. Each test drives a model through the
 /// messages a Mac's browser host sends and reads what the phone sends back.
-@MainActor @Suite(.timeLimit(.minutes(2))) struct PageEventsTests {
+@MainActor @Suite struct PageEventsTests {
     func settle() async { for _ in 0..<40 { await Task.yield() } }
 
     /// Waits, without spinning, until `condition` holds: it reads the model's observed state

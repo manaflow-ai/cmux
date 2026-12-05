@@ -3,10 +3,7 @@ import Testing
 @testable import CmuxMobileModel
 
 /// Parity round 3: the Mac's workspace groups on the phone
-/// (verify/parity-mac.md, Workspaces, "Workspace groups"). The order and
-/// hold rules are Rust's workspace_groups (its tests hold every case); these
-/// check the bridge, on the iOS simulator where the Rust library links.
-#if os(iOS)
+/// (verify/parity-mac.md, Workspaces, "Workspace groups").
 @Suite struct WorkspaceGroupArrangementTests {
     private func workspaces(_ ids: [String]) -> [Workspace] {
         ids.map { id in
@@ -104,11 +101,8 @@ import Testing
         #expect(try JSONDecoder().decode(Workspace.self, from: JSONSerialization.data(withJSONObject: object)).group == nil)
     }
 }
-#endif
 
 /// The creator's group actions: at once on the phone, undone when the Mac refuses.
-/// The Recorder is shared with WorkspaceRowActionsTests on every platform; the
-/// tests themselves run where the Rust library links (iOS).
 @MainActor
 @Suite struct WorkspaceGroupCreatorTests {
     final class Recorder: WorkspaceCreationBackend, WorkspaceArrangementBackend, WorkspaceGroupBackend {
@@ -155,12 +149,12 @@ import Testing
         /// Group updates wait here until a test resumes them (a Mac round trip in flight).
         var holds = false
         var held: [CheckedContinuation<Void, Never>] = []
-        /// Only a collapse (true) or an expand (false) is refused.
-        var refuseCollapsed: Bool?
+        /// Only a change to this color is refused.
+        var refuseColor: WorkspaceColor?
         func updateGroup(_ group: MacWorkspaceGroup, on macID: String, name: String?, color: WorkspaceColor?, collapsed: Bool?) async throws {
             if holds { await withCheckedContinuation { held.append($0) } }
-            if let refuseCollapsed, collapsed == refuseCollapsed {
-                calls.append("refused \(group.id) \(refuseCollapsed)")
+            if let refuseColor, color == refuseColor {
+                calls.append("refused \(group.id) \(refuseColor.rawValue)")
                 throw WorkspaceCreationError("no")
             }
             try record("update \(group.id) \(name ?? "-") \(color?.rawValue ?? "-") \(collapsed.map(String.init) ?? "-")")
@@ -168,12 +162,11 @@ import Testing
 
         /// Waits until `count` updates are in flight.
         func waitHeld(_ count: Int) async {
-            await yieldUntil { !(held.count < count) }
+            while held.count < count { await Task.yield() }
         }
         func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) async throws { try record("delete \(group.id)") }
     }
 
-    #if os(iOS)
     let red = MacWorkspaceGroup(id: "grp_r", name: "Red", color: "red")
 
     private func setup() -> (AppStore, WorkspaceCreator, Recorder, String) {
@@ -211,7 +204,9 @@ import Testing
         #expect(ws(store, "b").group?.isCollapsed == true && ws(store, "c").group?.isCollapsed == true)
         creator.setAllGroupsCollapsed(on: mac, false)
         await creator.settle()
-        #expect(recorder.calls == ["update grp_g - - true", "update grp_r - - true", "update grp_g - - false", "update grp_r - - false"])
+        #expect(ws(store, "a").group?.isCollapsed == false && ws(store, "b").group?.isCollapsed == false)
+        // Folds are this phone's own: none of them goes to the Mac.
+        #expect(recorder.calls.isEmpty)
     }
 
     /// Close All in Group / Close Other Groups: a pinned group stays, folded; another goes; then
@@ -287,11 +282,11 @@ import Testing
         #expect(ws(store, "c").group?.color == "cyan")
         creator.setGroupCollapsed(ws(store, "b").group!, on: mac, true)
         #expect(ws(store, "b").group?.isCollapsed == true)
-        // Nothing to change: nothing sent.
+        // Nothing to change: nothing sent. A fold is the phone's own: never sent.
         creator.renameGroup(red, on: mac, to: "  ")
         creator.setGroupColor(ws(store, "b").group!, on: mac, .cyan)
         await creator.settle()
-        #expect(recorder.calls == ["update grp_r Release - -", "update grp_r - cyan -", "update grp_r - - true"])
+        #expect(recorder.calls == ["update grp_r Release - -", "update grp_r - cyan -"])
         #expect(ws(store, "a").group == nil)
     }
 
@@ -312,8 +307,10 @@ import Testing
 
     /// What a background refresh publishes while the Mac's arrangement is
     /// still the cached one: every member with the group as it was.
-    private func staleRefresh(_ store: AppStore, mac: String, collapsed: Bool = false) {
+    private func staleRefresh(_ store: AppStore, mac: String, name: String = "Red", color: String = "red", collapsed: Bool = false) {
         var group = red
+        group.name = name
+        group.color = color
         group.isCollapsed = collapsed
         let rows = store.workspaces.filter { $0.macID == mac }.map { ws -> Workspace in
             var ws = ws
@@ -323,68 +320,66 @@ import Testing
         store.replaceWorkspaces(macID: mac, with: rows)
     }
 
-    /// "Disclosure groups not being properly closable": a terminal title or
-    /// agent event refreshes the list while the collapse is on its way to the
-    /// Mac, from the arrangement cached before it; the group must stay closed.
-    @Test func aRefreshDuringACollapseKeepsTheGroupClosed() async {
+    /// A terminal title or agent event refreshes the list while a rename is on its way to the Mac,
+    /// from the arrangement cached before it: the new name stays.
+    @Test func aRefreshDuringARenameKeepsTheName() async {
         let (store, creator, recorder, mac) = setup()
         recorder.holds = true
-        creator.setGroupCollapsed(red, on: mac, true)
+        creator.renameGroup(red, on: mac, to: "Release")
         await recorder.waitHeld(1)
         staleRefresh(store, mac: mac)
-        #expect(ws(store, "b").group?.isCollapsed == true && ws(store, "c").group?.isCollapsed == true)
+        #expect(ws(store, "b").group?.name == "Release" && ws(store, "c").group?.name == "Release")
         recorder.held.removeFirst().resume()
         await creator.settle()
         // The Mac said yes, but a refresh can still carry the old arrangement.
         staleRefresh(store, mac: mac)
-        #expect(ws(store, "b").group?.isCollapsed == true)
-        // The Mac's list shows it closed: the edit is confirmed.
-        staleRefresh(store, mac: mac, collapsed: true)
-        #expect(ws(store, "b").group?.isCollapsed == true)
-        // From then on the Mac's state wins (another device expanded it).
-        staleRefresh(store, mac: mac, collapsed: false)
-        #expect(ws(store, "b").group?.isCollapsed == false)
+        #expect(ws(store, "b").group?.name == "Release")
+        // The Mac's list shows the new name: the edit is confirmed.
+        staleRefresh(store, mac: mac, name: "Release")
+        #expect(ws(store, "b").group?.name == "Release")
+        // From then on the Mac's state wins (another device renamed it back).
+        staleRefresh(store, mac: mac)
+        #expect(ws(store, "b").group?.name == "Red")
     }
 
     @Test func anUnconfirmedEditGivesWayToTheMacAfterAWhile() async {
         let (store, creator, _, mac) = setup()
         var now = Date(timeIntervalSince1970: 1_000)
         store.now = { now }
-        creator.setGroupCollapsed(red, on: mac, true)
+        creator.renameGroup(red, on: mac, to: "Release")
         await creator.settle()
         staleRefresh(store, mac: mac)
-        #expect(ws(store, "b").group?.isCollapsed == true)
+        #expect(ws(store, "b").group?.name == "Release")
         now += 30
         staleRefresh(store, mac: mac)
-        #expect(ws(store, "b").group?.isCollapsed == false)
+        #expect(ws(store, "b").group?.name == "Red")
     }
 
     /// Two quick taps: the second one is what shows, whatever the first one's answer.
     @Test func quickTapsEndOnTheLastTap() async {
         let (store, creator, recorder, mac) = setup()
         recorder.holds = true
-        recorder.refuseCollapsed = true
-        creator.setGroupCollapsed(red, on: mac, true)
-        creator.setGroupCollapsed(ws(store, "b").group!, on: mac, false)
-        #expect(ws(store, "b").group?.isCollapsed == false)
-        // One request at a time: the expand waits for the collapse.
+        recorder.refuseColor = .blue
+        creator.setGroupColor(red, on: mac, .blue)
+        creator.setGroupColor(ws(store, "b").group!, on: mac, .cyan)
+        #expect(ws(store, "b").group?.color == "cyan")
+        // One request at a time: the second waits for the first.
         await recorder.waitHeld(1)
         recorder.held.removeFirst().resume()
         await recorder.waitHeld(1)
-        // The collapse was refused before the expand went: its rollback
-        // must not undo the later tap.
-        #expect(ws(store, "b").group?.isCollapsed == false)
+        // The first was refused before the second went: its rollback must not undo the later tap.
+        #expect(ws(store, "b").group?.color == "cyan")
         recorder.held.removeFirst().resume()
         await creator.settle()
-        #expect(recorder.calls == ["refused grp_r true", "update grp_r - - false"])
-        #expect(ws(store, "b").group?.isCollapsed == false && ws(store, "c").group?.isCollapsed == false)
-        staleRefresh(store, mac: mac, collapsed: true)
-        #expect(ws(store, "b").group?.isCollapsed == false)
+        #expect(recorder.calls == ["refused grp_r blue", "update grp_r - cyan -"])
+        #expect(ws(store, "b").group?.color == "cyan" && ws(store, "c").group?.color == "cyan")
+        staleRefresh(store, mac: mac, color: "blue")
+        #expect(ws(store, "b").group?.color == "cyan")
     }
 
-    /// Quick folder taps, every one refused (2026-11-28: the list's channel closed under eight taps):
-    /// the folder ends as the Mac has it, never on an earlier tap the Mac refused too, and a refusal
-    /// is said only when undoing it changes what shows.
+    /// Quick taps, every one refused (2026-11-28: the list's channel closed under eight taps): the
+    /// group ends as the Mac has it, never on an earlier tap the Mac refused too, and a refusal is
+    /// said only when undoing it changes what shows.
     @Test(arguments: [2, 3, 8]) func quickTapsAllRefusedEndOnTheMacsGroup(taps: Int) async {
         let (store, creator, recorder, mac) = setup()
         recorder.holds = true
@@ -392,35 +387,35 @@ import Testing
         var failures: [String] = []
         creator.onManageFailure = { _, what, _ in failures.append(what) }
         for tap in 0..<taps {
-            creator.setGroupCollapsed(ws(store, "b").group!, on: mac, tap % 2 == 0)
+            creator.setGroupColor(ws(store, "b").group!, on: mac, tap % 2 == 0 ? .blue : .red)
         }
-        #expect(ws(store, "b").group?.isCollapsed == (taps % 2 == 1))
+        #expect(ws(store, "b").group?.color == (taps % 2 == 1 ? "blue" : "red"))
         for _ in 0..<taps {
             await recorder.waitHeld(1)
             recorder.held.removeFirst().resume()
         }
         await creator.settle()
-        // The Mac has Red open: an even run asked for that last, so nothing is undone and nothing
-        // is said; an odd run's last tap (a collapse) is undone, said once.
-        #expect(ws(store, "b").group?.isCollapsed == false && ws(store, "c").group?.isCollapsed == false)
-        #expect(failures == (taps % 2 == 1 ? ["Couldn't collapse Red"] : []))
+        // The Mac has Red red: an even run asked for that last, so nothing is undone and nothing
+        // is said; an odd run's last tap (blue) is undone, said once.
+        #expect(ws(store, "b").group?.color == "red" && ws(store, "c").group?.color == "red")
+        #expect(failures == (taps % 2 == 1 ? ["Couldn't change the color of Red"] : []))
     }
 
-    /// Both taps accepted: the Mac gets them in tap order, so it ends where the phone does.
+    /// All taps accepted: the Mac gets them in tap order, so it ends where the phone does.
     @Test func quickTapsReachTheMacInOrder() async {
         let (store, creator, recorder, mac) = setup()
         recorder.holds = true
-        creator.setGroupCollapsed(red, on: mac, true)
-        creator.setGroupCollapsed(ws(store, "b").group!, on: mac, false)
-        creator.setGroupCollapsed(ws(store, "b").group!, on: mac, true)
+        creator.setGroupColor(red, on: mac, .blue)
+        creator.setGroupColor(ws(store, "b").group!, on: mac, .cyan)
+        creator.setGroupColor(ws(store, "b").group!, on: mac, .blue)
         for _ in 0..<3 {
             await recorder.waitHeld(1)
             #expect(recorder.held.count == 1)
             recorder.held.removeFirst().resume()
         }
         await creator.settle()
-        #expect(recorder.calls == ["update grp_r - - true", "update grp_r - - false", "update grp_r - - true"])
-        #expect(ws(store, "b").group?.isCollapsed == true)
+        #expect(recorder.calls == ["update grp_r - blue -", "update grp_r - cyan -", "update grp_r - blue -"])
+        #expect(ws(store, "b").group?.color == "blue")
     }
 
     @Test func anUnansweredEditGivesWayToTheMac() async {
@@ -428,14 +423,14 @@ import Testing
         var now = Date(timeIntervalSince1970: 1_000)
         store.now = { now }
         recorder.holds = true
-        creator.setGroupCollapsed(red, on: mac, true)
+        creator.renameGroup(red, on: mac, to: "Release")
         await recorder.waitHeld(1)
         now += 5
         staleRefresh(store, mac: mac)
-        #expect(ws(store, "b").group?.isCollapsed == true)
+        #expect(ws(store, "b").group?.name == "Release")
         now += 60
         staleRefresh(store, mac: mac)
-        #expect(ws(store, "b").group?.isCollapsed == false)
+        #expect(ws(store, "b").group?.name == "Red")
         recorder.held.removeFirst().resume()
         await creator.settle()
     }
@@ -446,16 +441,16 @@ import Testing
         var now = Date(timeIntervalSince1970: 1_000)
         store.now = { now }
         recorder.holds = true
-        creator.setGroupCollapsed(red, on: mac, true)
-        creator.setGroupCollapsed(ws(store, "b").group!, on: mac, false)
+        creator.renameGroup(red, on: mac, to: "One")
+        creator.renameGroup(ws(store, "b").group!, on: mac, to: "Two")
         await recorder.waitHeld(1)
         now += 25
         recorder.held.removeFirst().resume()
         await recorder.waitHeld(1)
-        // The expand left 25 s after its tap; 10 s later it still holds.
+        // The second rename left 25 s after its tap; 10 s later it still holds.
         now += 10
-        staleRefresh(store, mac: mac, collapsed: true)
-        #expect(ws(store, "b").group?.isCollapsed == false)
+        staleRefresh(store, mac: mac, name: "One")
+        #expect(ws(store, "b").group?.name == "Two")
         recorder.held.removeFirst().resume()
         await creator.settle()
     }
@@ -478,16 +473,6 @@ import Testing
         #expect(ws(store, "a").group?.id == "grp_new")
     }
 
-    @Test func aRefusedCollapseOpensAgainAndARefreshKeepsIt() async {
-        let (store, creator, recorder, mac) = setup()
-        recorder.refuseCollapsed = true
-        creator.setGroupCollapsed(red, on: mac, true)
-        await creator.settle()
-        #expect(ws(store, "b").group?.isCollapsed == false)
-        staleRefresh(store, mac: mac)
-        #expect(ws(store, "b").group?.isCollapsed == false)
-    }
-
     @Test func aRefusedRenameComesBack() async {
         let (store, creator, recorder, mac) = setup()
         recorder.fail = "no"
@@ -495,5 +480,4 @@ import Testing
         await creator.settle()
         #expect(ws(store, "b").group?.name == "Red" && ws(store, "c").group?.name == "Red")
     }
-    #endif
 }

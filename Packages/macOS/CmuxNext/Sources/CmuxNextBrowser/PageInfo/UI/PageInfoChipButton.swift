@@ -64,7 +64,6 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         case .notSecure: PageInfoStrings.notSecure
         case .dangerous: PageInfoStrings.dangerous
         case .file: PageInfoStrings.file
-        case .product: PageInfoStrings.product
         case .keyword(let name): name
         case nil: nil
         }

@@ -416,7 +416,7 @@ final class FilePageService: InternalPageProvider {
         provider.reveal = tab.reveal
         tab.reveal = nil
         let native = AppPageNativeProvider(services: services, page: kind.descriptor)
-        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
+        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)] + annotationRoutes(provider, key: key)
         guard let page = PageWebView(descriptor: kind.descriptor, routes: routes, options: Self.engineOptions, surface: kind.surface,
                                      dynamicResources: kind == .markdown ? provider : nil) else {
             return NSView()
@@ -427,7 +427,7 @@ final class FilePageService: InternalPageProvider {
         }
         page.onOpenExternal = { [weak self] url in self?.openExternal(url, from: key) }
         page.fileDrop = fileDrop(provider: provider, page: page, key: key)
-        // One menu: Copy; Comment…, Quote in Chat, Send to Chief and Send To… on a selection; Reset
+        // One menu: Copy; Comment…, Quote in Chat and Send To… on a selection; Reset
         // Column Widths on a table (viewer-comments-DESIGN.md).
         installSelectionMenu(on: page, key: key, then: kind == .markdown ? Self.tableMenu(provider: provider, page: page) : nil)
         // Unsaved edits app health's reload must keep: reported ones no save has covered (a remote file's has no crash draft) or the shared quit document's.

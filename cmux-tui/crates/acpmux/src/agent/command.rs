@@ -574,6 +574,19 @@ fn build_harness_command(
             cmd.env("PATH", path);
         }
     }
+    // The collate shims first (`collate.rs`): with `agents.collate.enabled`, one `git fetch` or
+    // `ls-remote` serves every session on this machine asking the same, and whole-tree searches
+    // and history scans take turns, for every process of the session, whatever harness.
+    if session.is_some() && !remote_environment {
+        let current = command_env_with(&cmd, true)
+            .into_iter()
+            .find(|(k, _)| k == "PATH")
+            .map(|(_, v)| v)
+            .unwrap_or_default();
+        if let Some(path) = crate::collate::session_path(&current) {
+            cmd.env("PATH", path);
+        }
+    }
     // A machine a Mac lends GitHub: git's helper and the gh shim ask the Mac for a short-lived
     // App token (`github_session_env.rs`). The person's own git and gh auth still answer first.
     #[cfg(unix)]

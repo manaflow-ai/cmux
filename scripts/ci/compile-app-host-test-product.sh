@@ -216,8 +216,8 @@ build() {
   # selects it; see PRODUCT_PROFILES in product_input_identity.py, which also
   # documents the ordering.
   local -a schemes=() actions=()
-  read -r -a schemes <<<"$(python3 "$SCRIPT_DIR/product_input_identity.py" schemes)"
-  read -r -a actions <<<"$(python3 "$SCRIPT_DIR/product_input_identity.py" actions)"
+  read -r -a schemes < <(printf '%s\n' "$(python3 "$SCRIPT_DIR/product_input_identity.py" schemes)")
+  read -r -a actions < <(printf '%s\n' "$(python3 "$SCRIPT_DIR/product_input_identity.py" actions)")
   [ "${#schemes[@]}" -gt 0 ] || { echo "empty product profile scheme list" >&2; exit 1; }
   [ "${#schemes[@]}" -eq "${#actions[@]}" ] || { echo "product profile schemes and actions disagree" >&2; exit 1; }
   # shellcheck disable=SC2016 # Xcode expands $(TARGET_NAME), not the shell

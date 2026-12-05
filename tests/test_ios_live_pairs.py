@@ -16,6 +16,14 @@ import time
 import unittest
 from pathlib import Path
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "scripts" / "ios-live"
 SESSION_VARS = ("IOS_LIVE_REPO_URL", "IOS_LIVE_OWNER", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID",
@@ -40,9 +48,11 @@ class IosLivePairs(unittest.TestCase):
                     GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1")
         mirror = self.tmp / "fleet-git" / "cmux.git"
         for cmd in (["init", "-q", "-b", "feat-cmux-next", str(repo)], ["-C", str(repo), "add", "-A"],
-                    ["-C", str(repo), "commit", "-q", "-m", "ios-live"],
-                    ["clone", "-q", "--mirror", str(repo), str(mirror)],
-                    ["-C", str(repo), "remote", "add", "origin", str(mirror)], ["-C", str(repo), "fetch", "-q", "origin"]):
+                    ["-C", str(repo), "commit", "-q", "-m", "ios-live"]):
+            subprocess.run(["git", *cmd], check=True, capture_output=True, env=genv)
+        git_fixture_env.clone_repo(repo, mirror, "--mirror", env=genv)
+        for cmd in (["-C", str(repo), "remote", "add", "origin", str(mirror)],
+                    ["-C", str(repo), "fetch", "-q", "origin"]):
             subprocess.run(["git", *cmd], check=True, capture_output=True, env=genv)
         self.client = repo / "scripts" / "ios-live" / "ios-live"
         self.env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}
@@ -171,6 +181,57 @@ class MacShot(unittest.TestCase):
         self.assertLess(body.index("window screenshot --out"), body.index("screencapture -x"))
         self.assertIn('die "no Mac screenshot', body)
 
+
+class Axe(unittest.TestCase):
+    """host.sh: AXe is pinned and fetched like xcodegen; setup and tap/type/tree make sure of it."""
+
+    def test_axe_is_ensured_by_setup_and_every_command_that_uses_it(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        self.assertRegex(text, r"axe_sha256=[0-9a-f]{64}")
+        self.assertIn('[[ "$cmd" == pair-start ]] && ensure_axe', text)
+        for cmd in ("  tap) ensure_device; ensure_axe;", "  type) ensure_device; ensure_axe;"):
+            self.assertIn(cmd, text)
+        self.assertNotIn("brew install cameroncooke", text)
+        client = (ROOT / "scripts" / "ios-live" / "ios-live").read_text()
+        self.assertIn('pull_file() {\n  rm -f "$2"', client)
+
+    def test_pair_install_waits_out_the_bootout_and_retries_the_bootstrap(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("  pair-install)"):]
+        body = body[:body.index(";;")]
+        self.assertIn('launchctl print "$domain/$label"', body)
+        self.assertIn('launchctl bootstrap "$domain" "$plist" 2>/dev/null && { loaded=1; break; }', body)
+
+
+
+class SupervisePair(unittest.TestCase):
+    """host.sh supervise_one: a pair's phone is relaunched only while its hold has pair.json, checked again right
+    before the launch (cmux13s-mac-mini pair 1, 2026-12-05: a phone launched under a hold that had just stopped it
+    paired before the hold asked, so the hold said NOT paired and started again, over and over)."""
+
+    def test_the_launch_is_skipped_once_the_hold_moved_pair_json_aside(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("supervise_one() {"):]
+        body = body[:body.index("\n}\n")]
+        guard = body.index('[[ -z "$pair" || -f "$root/pair.json" ]] || return 0')
+        self.assertLess(body.index("! app_running; then"), guard)
+        self.assertLess(guard, body.index('bash "$self" _launch'))
+
+
+class StaleSimService(unittest.TestCase):
+    """host.sh sim_create: a device create that says "runtime path not found" restarts this user's stale
+    CoreSimulatorService once and creates again, only while no simulator of the user runs (cmux25, 2026-12-05)."""
+
+    def test_the_service_restarts_only_with_no_simulator_running(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("sim_create() {"):]
+        body = body[:body.index("\n}\n")]
+        guard = body.index('grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim')
+        restart = body.index('pkill -u "$(id -u)" -f com.apple.CoreSimulator.CoreSimulatorService')
+        self.assertLess(guard, restart)
+        self.assertLess(restart, body.rindex('simctl create "$@"'))
+        self.assertIn('udid="$(sim_create "$device_name" "$dtype" "$runtime")"', text)
+        self.assertNotIn('udid="$(simctl create ', text)
 
 if __name__ == "__main__":
     sys.exit(unittest.main())

@@ -122,7 +122,8 @@ extension AgentCatalog {
         return !["session-recap", "prompt-suggestions"].contains(option.id)
     }
 
-    /// acpmux `lastPicks` (`{lastAgent?, global?: {harness, model}, folders: [{folder, harness, model}]}`).
+    /// acpmux `lastPicks` (`{lastAgent?, global?: {harness, model}, folders: [{folder, harness, model}],
+    /// harnesses?: [{harness, model}]}`).
     static func lastPicks(_ value: JSONValue?) -> AgentLastPicks? {
         guard let value, case .object = value else { return nil }
         func pick(_ v: JSONValue?) -> AgentLastPicks.Pick? {
@@ -133,8 +134,14 @@ extension AgentCatalog {
         for row in value["folders"]?.arrayValue ?? [] {
             if let folder = row["folder"]?.stringValue, let p = pick(row) { folders[folder] = p }
         }
-        let picks = AgentLastPicks(lastAgent: value["lastAgent"]?.stringValue, global: pick(value["global"]), folders: folders)
-        return picks.lastAgent == nil && picks.global == nil && picks.folders.isEmpty ? nil : picks
+        var harnesses: [String: String] = [:]
+        for row in value["harnesses"]?.arrayValue ?? [] {
+            if let p = pick(row), let model = p.model, !model.isEmpty { harnesses[p.harness] = model }
+        }
+        let picks = AgentLastPicks(
+            lastAgent: value["lastAgent"]?.stringValue, global: pick(value["global"]), folders: folders, harnesses: harnesses
+        )
+        return picks.lastAgent == nil && picks.global == nil && picks.folders.isEmpty && picks.harnesses.isEmpty ? nil : picks
     }
 
     static func launcherReason(_ value: JSONValue?) -> String? {

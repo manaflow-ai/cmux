@@ -1627,6 +1627,25 @@ pub struct ProcessInfoResult {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgramResumeRecord {
+    pub accepted_at_ms: u64,
+    pub argv: Vec<String>,
+    pub cwd: Nullable<String>,
+    pub cwd_from_key: bool,
+    pub exited_at_ms: Nullable<u64>,
+    pub owner_pid: u32,
+    pub state: String,
+    pub terminal_id: String,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgramResumeRecordsResult {
+    pub records: Vec<ProgramResumeRecord>,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProgramStatusState {
     #[serde(rename = "working")]

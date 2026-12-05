@@ -4,6 +4,7 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowser
+import CmuxNextPages
 import CmuxNextResources
 import CmuxNextSettings
 import CmuxNextWakeups
@@ -70,13 +71,15 @@ enum DebugNewTab {
         let pool = services.newTabSpares
         let omnibar = NewTabPage.omnibar(services, excluding: nil)
         // Ready: the page asked for its handshake, so it is loaded and rendered.
-        let parked = pool.spares.map { (["window": $0.window.map { .number(Double($0.windowNumber)) } ?? .null, "ready": .bool($0.model.hasHandshake)] as [String: JSONValue], WebContentProcess.identifier(of: $0.webView)) }
+        let parked = pool.spares.map { (["window": $0.window.map { .number(Double($0.windowNumber)) } ?? .null, "ready": .bool($0.model.hasHandshake)] as [String: JSONValue], $0.webKitViewIfLoaded.flatMap(WebContentProcess.identifier(of:))) }
         var report: [String: JSONValue] = [
             "openings": .array(pool.openings.map(opening)),
             "capacity": .number(Double(pool.capacity)),
             "target_window": pool.target.map { .number(Double($0.windowNumber)) } ?? .null,
             "last_retarget_ms": pool.lastRetargetMilliseconds.map { .number($0) } ?? .null,
-            "last_recycle_refusal": pool.lastRecycleRefusal.map { .string($0) } ?? .null,
+            "last_recycle_refusal": pool.lastRecycleRefusal.map { .string($0) } ?? .null, "memory_pressure": .bool(pool.pressured), // no spare until a warm reads normal
+            "cef_pages_total": .number(Double(PageRegistry.pages().filter { $0.engineDecision.engine == .cef }.count)),
+            "cef_pages_with_webkit": .number(Double(PageRegistry.pages().filter { $0.engineDecision.engine == .cef && $0.webKitViewIfLoaded != nil }.count)),
             // How many times the app made the JSON text of a New Tab context's shared part since its launch.
             "context_encodes": .number(Double(services.agentTabs.paneShared.newTabText.encodes)),
             // What a New Tab page opened now would suggest: its open tabs, other workspaces, and recent pages (address, has an icon).

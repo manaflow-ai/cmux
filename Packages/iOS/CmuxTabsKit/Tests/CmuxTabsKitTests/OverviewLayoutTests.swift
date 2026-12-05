@@ -1,9 +1,5 @@
 @testable import CmuxTabsKit
-#if canImport(CoreGraphics)
 import CoreGraphics
-#else
-import Foundation
-#endif
 import Testing
 
 /// iPhone 17 Pro Max: 440 x 956 pt, 62 pt top / 34 pt bottom safe area.
@@ -135,29 +131,45 @@ struct OverviewLayoutTests {
         #expect(abs(g.cardPageHeight - 402 * 249.3 / 177) < 1e-9)
     }
 
-    /// An unfolded foldable's detail pane (643 pt wide, assumed): three
-    /// columns, the outer ones at the 16 pt insets, evenly spaced, three to a row.
-    @Test func threeColumnsOnAWidePage() {
-        let g = OverviewLayout(size: CGSize(width: 643, height: 992), safeTop: 24, safeBottom: 20, count: 7, columns: 3)
-        #expect(g.cardWidth == ((643 - 64) / 3).rounded(.down))
-        #expect(g.card(0).minX == 16)
-        #expect(abs(g.card(2).maxX - (643 - 16)) < 1e-9)
-        #expect(abs((g.card(1).minX - g.card(0).maxX) - (g.card(2).minX - g.card(1).maxX)) < 1e-9)
-        #expect(g.card(3).minX == 16 && g.card(3).minY == g.card(0).minY + g.pitch)
-        #expect(g.rows == 3)
-        for i in 0..<7 {
-            let c = g.card(i)
-            #expect(g.slot(at: CGPoint(x: c.midX, y: c.midY)) == i)
-        }
+    /// The bars' bands the grid scrolls under (T29, Aziz 2026-12-05: "affected by top and
+    /// bottom boundaries"): the top band ends where the first row starts and the bottom band
+    /// starts where the last row stops, so a resting grid has no card under either.
+    @Test func edgeBandsMeetTheFirstAndLastRows() {
+        let g = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 173)
+        #expect(g.topEdgeBand == g.card(0).minY)
+        #expect(g.topEdgeBand == 122)
+        let last = g.card(172).maxY + OverviewLayout.titleRow
+        // Scrolled to the end, the last title row ends where the bottom band starts.
+        #expect(abs((last - g.maxOffset) - (g.size.height - g.bottomEdgeBand)) < 0.5)
+        #expect(g.size.height - g.bottomEdgeBand == g.barRect.minY - 12)
     }
 
-    /// Two columns stay Safari's measured geometry, and a count below two is two.
-    @Test func twoColumnsAreTheMeasuredLayout() {
-        for columns in [0, 1, 2] {
-            let g = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 5, columns: columns)
-            #expect(g.card(0) == CGRect(x: 16, y: 122, width: 177, height: 177 * OverviewLayout.cardAspect))
-            #expect(g.card(1).minX == 209)
-            #expect(g.rows == 3)
+    /// The live page (the active card, drawn above the grid) fades into the bars as the scroll
+    /// edge softens the other cards: no cut at a line, all of it at rest between the bars, and
+    /// none of the fade on the page or partway with the zoom.
+    @Test func livePageFadesIntoTheBarsWithoutACut() {
+        let g = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 20)
+        // On the page: all of it, everywhere.
+        for y in stride(from: CGFloat(0), through: 874, by: 1) { #expect(g.pageAlpha(atY: y, shown: 0) == 1) }
+        // On the grid: all of it between the bars (rows at rest), none under the top row and the bar.
+        #expect(g.pageAlpha(atY: g.topEdgeBand, shown: 1) == 1)
+        #expect(g.pageAlpha(atY: g.size.height - g.bottomEdgeBand, shown: 1) == 1)
+        #expect(g.pageAlpha(atY: 90, shown: 1) == 0)
+        #expect(g.pageAlpha(atY: g.barRect.midY, shown: 1) == 0)
+        // No step: one point never changes it by more than 1 / edgeFade.
+        var previous = g.pageAlpha(atY: 0, shown: 1)
+        for y in stride(from: CGFloat(0.5), through: 874, by: 0.5) {
+            let a = g.pageAlpha(atY: y, shown: 1)
+            #expect(abs(a - previous) <= 0.5 / OverviewLayout.edgeFade + 1e-9, "a step at y \(y)")
+            previous = a
         }
+        // Halfway through the zoom, halfway faded.
+        #expect(abs(g.pageAlpha(atY: g.barRect.midY, shown: 0.5) - 0.5) < 1e-9)
+        // The mask's stops are the same function.
+        for stop in g.pageFadeStops(shown: 1) {
+            #expect(abs(stop.alpha - g.pageAlpha(atY: stop.location * 874, shown: 1)) < 1e-9)
+        }
+        let locations = g.pageFadeStops(shown: 1).map { $0.location }
+        #expect(locations == locations.sorted())
     }
 }

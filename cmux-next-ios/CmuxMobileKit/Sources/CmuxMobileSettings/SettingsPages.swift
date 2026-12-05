@@ -3,6 +3,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileOnboarding
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -174,7 +175,6 @@ struct AccountPage: View {
         } catch let error as CmuxMobileAuthModel.AccountDeletionError {
             deletionError = error.message
         } catch {
-            // retry-prompt-ok: deleting the account is permanent; asking again is the person's choice
             deletionError = "Your account couldn't be deleted. Try again."
         }
     }
@@ -225,18 +225,7 @@ struct TeamPage: View {
     let auth: CmuxMobileAuthModel
     let edit: () -> Void
     let invite: () -> Void
-    private let cache: LastKnownList?
-    @State private var members: SettingsLoad<[TeamMember]>
-    @State private var memberRequest = 0
-
-    init(team: Team, auth: CmuxMobileAuthModel, cache: LastKnownList?, edit: @escaping () -> Void, invite: @escaping () -> Void) {
-        self.team = team
-        self.auth = auth
-        self.cache = cache
-        self.edit = edit
-        self.invite = invite
-        _members = State(initialValue: cache?.read([TeamMember].self).map(SettingsLoad.loaded) ?? .loading)
-    }
+    @State private var members: SettingsLoad<[TeamMember]> = .loading
 
     var body: some View {
         List {
@@ -261,10 +250,8 @@ struct TeamPage: View {
                 switch members {
                 case .loading:
                     CmuxMobileGutterRow {
-                        // placeholder-ok: No member list has ever been received for this account and team.
                         CmuxSpinner()
                     } content: {
-                        // placeholder-ok: First load of this team's member list.
                         Text("Loading members").foregroundStyle(theme.colors.label2)
                     }
                 case .failed(let message):
@@ -299,23 +286,15 @@ struct TeamPage: View {
         }
         .settingsPage(LocalizedStringKey(team.name))
         .task(id: team.id) { await loadMembers() }
-        .refreshable { await loadMembers() }
+        .cmuxRefreshable { await loadMembers() }
     }
 
     private func loadMembers() async {
-        memberRequest += 1
-        let request = memberRequest
         if case .loaded = members {} else { members = .loading }
-        let userID = auth.user?.id
         do {
-            let list = try await auth.teamMembers(teamID: team.id)
-            guard !Task.isCancelled, request == memberRequest, userID == auth.user?.id else { return }
-            members = .loaded(list)
-            cache?.save(list)
+            members = .loaded(try await auth.teamMembers(teamID: team.id))
         } catch is CancellationError {
         } catch {
-            guard !Task.isCancelled, request == memberRequest, userID == auth.user?.id else { return }
-            if case .loaded = members { return }
             members = .failed("Couldn't load the team's members.")
         }
     }
@@ -348,25 +327,10 @@ struct TerminalPage: View {
                 Text("Choose which device controls the shared terminal's size.")
             }
             Section {
-                Toggle(isOn: $settings.terminalFitToPhone) { SettingsLabel("Fit to Phone", symbol: "iphone") }
-                    .accessibilityIdentifier("settings.terminalFitToPhone")
-            } footer: {
-                Text("Off: the phone re-wraps the Mac's terminal at its own width and the Mac keeps its size. On: the Mac's terminal resizes to the phone. Applies to terminals opened next.")
-            }
-            Section {
                 Toggle(isOn: $settings.predictiveEcho) { SettingsLabel("Predictive echo", symbol: "bolt.horizontal") }
                     .accessibilityIdentifier("settings.predictiveEcho")
             } footer: {
                 Text("On a slow connection, what you type shows at once, underlined until the remote confirms it.")
-            }
-            Section {
-                Toggle(isOn: $settings.predictiveEchoFullScreen) {
-                    SettingsLabel("Predictive Echo in Full-Screen Apps", symbol: "bolt.horizontal.circle")
-                }
-                .accessibilityIdentifier("settings.predictiveEchoFullScreen")
-                .disabled(!settings.predictiveEcho)
-            } footer: {
-                Text("Also predicts typing into full-screen apps such as Claude Code and Codex. A key shows only after the app printed the two before it where they were typed.")
             }
             Section {
                 Toggle(isOn: $settings.terminalJumpToBottom) {
@@ -375,30 +339,6 @@ struct TerminalPage: View {
                 .accessibilityIdentifier("settings.terminalJumpToBottom")
             } footer: {
                 Text("Shows a Jump to bottom button above the composer when you scroll up. Full-screen apps such as vim never show it.")
-            }
-            Section {
-                Toggle(isOn: $settings.terminalPlainScroll) {
-                    SettingsLabel("Plain Scroll in Full-Screen Apps", symbol: "scroll")
-                }
-                .accessibilityIdentifier("settings.terminalPlainScroll")
-            } footer: {
-                Text("Scrolling up in a full-screen app such as Claude Code moves through the rows this phone already has, like any page, instead of asking the app to scroll.")
-            }
-            Section {
-                Toggle(isOn: $settings.terminalZoomFullScreenApps) {
-                    SettingsLabel("Zoom Full-Screen Apps", symbol: "plus.magnifyingglass")
-                }
-                .accessibilityIdentifier("settings.terminalZoomFullScreenApps")
-            } footer: {
-                Text("Shows vim, htop or Codex at the Mac's size: pinch to zoom, drag to pan, and the Mac pane keeps its size. Typing into one fits it to the phone, which remembers that program. Applies to terminals opened next.")
-            }
-            Section {
-                Toggle(isOn: $settings.terminalHistoryFind) {
-                    SettingsLabel("Find in Whole History", symbol: "doc.text.magnifyingglass")
-                }
-                .accessibilityIdentifier("settings.terminalHistoryFind")
-            } footer: {
-                Text("Find searches the terminal's whole history on the Mac, not only the lines on this phone.")
             }
             Section {
                 Toggle(isOn: $settings.wrapCode) { SettingsLabel("Wrap code and diff lines", symbol: "text.word.spacing") }
@@ -415,8 +355,6 @@ struct TerminalPage: View {
 
 struct ComposerPage: View {
     let settings: SettingsStore
-    /// `ComposerFooterFactsMode` (CmuxMobileAgentChat), stored by its raw value.
-    @AppStorage(CmuxMobilePreferences.Key.composerFooterFacts) private var footerFacts = "off"
 
     var body: some View {
         @Bindable var settings = settings
@@ -425,19 +363,6 @@ struct ComposerPage: View {
                 Toggle(isOn: $settings.dismissKeyboardAfterSend) {
                     SettingsLabel("Dismiss keyboard after sending", symbol: "keyboard.chevron.compact.down")
                 }
-                Toggle(isOn: $settings.swipeDownCollapsesComposer) {
-                    SettingsLabel("Swipe down to collapse", symbol: "chevron.compact.down")
-                }
-                // RFD 0130: the session's facts in the composer, off by default ("default MAY need a call").
-                Picker(selection: $footerFacts) {
-                    Text("Off").tag("off")
-                    Text("Counters").tag("pulse")
-                    Text("Card Only").tag("door")
-                } label: {
-                    SettingsLabel("Session Facts", symbol: "info.circle")
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("settings.composer.sessionFacts")
                 Picker(selection: $settings.followUp) {
                     ForEach(FollowUpBehavior.allCases) { Text($0.title).tag($0) }
                 } label: {
@@ -577,9 +502,15 @@ struct NotificationsPage: View {
     }
 }
 
-/// Settings → Transport: how this iPhone reaches your Macs. DEBUG and Demo
-/// builds add the Relay only developer switch.
+/// Settings → Connection: how this iPhone reaches your Macs first, then the connection's settings, and
+/// last the path each connected Mac's link rides now (``LinkReportSection``). DEBUG and Demo builds add
+/// the Relay only developer switch.
 struct TransportPage: View {
+    /// The page's title and its Settings row's: "Connection" (TransportKind's note on the words).
+    static var title: String {
+        String(localized: "mobile.settings.connection", defaultValue: "Connection", bundle: .module)
+    }
+
     let settings: SettingsStore
     let store: AppStore
     /// Whether the service has a relay (nil: not known yet).
@@ -595,14 +526,14 @@ struct TransportPage: View {
     @AppStorage(DeveloperOptions.proxyOnlyKey) private var proxyOnly = false
     @AppStorage(DeveloperOptions.dropWireGuardKey) private var dropWireGuard = false
     @AppStorage(DeveloperOptions.browserVideoOnChannelKey) private var browserVideoOnChannel = false
-    @AppStorage(DeveloperOptions.paintLatencyOverlayKey) private var paintLatencyOverlay = false
     #endif
 
     var body: some View {
         @Bindable var settings = settings
         List {
             Section {
-                ForEach(TransportKind.allCases) { kind in
+                // No WebRTC while it is hidden for v1 (UnfinishedFeature.webrtcTransport).
+                ForEach(TransportKind.offered()) { kind in
                     Button {
                         guard settings.transport != kind else { return }
                         settings.transport = kind
@@ -661,47 +592,12 @@ struct TransportPage: View {
                 Text("Sends every connection's keepalive at the same moments, every 10 seconds, so the radio wakes once for all of them instead of for each. Applies at the next connection.")
             }
             Section {
-                Toggle(isOn: $settings.lanDirect) {
-                    Text("Direct on Wi-Fi")
-                }
-                .accessibilityIdentifier("settings.transport.lanDirect")
-            } footer: {
-                Text("Talk to your Mac directly when you share a network. Off: always use the relay.")
-            }
-            Section {
-                Picker(selection: $settings.tailnetCarrier) {
-                    ForEach(TailnetCarrier.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    Text("Tailscale Carrier")
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("settings.transport.tailnetCarrier")
-            } footer: {
-                Text("Race your Mac's direct Tailscale address with the other paths when this phone and your Mac share a Tailscale network. Your Mac needs Tailscale Carrier on too, in Settings → Transport. Off makes no Tailscale call. Applies at the next connection.")
-            }
-            Section {
-                Toggle(isOn: $settings.quietCloudConnect) {
-                    Text("Quiet Cloud Connections")
-                }
-                .accessibilityIdentifier("settings.transport.quietCloudConnect")
-            } footer: {
-                Text("Cloud chats and machines that answer within 10 seconds show no loading or connecting message, and a short outage behind Cloud lists you already see shows no alert. Longer waits and failures still show.")
-            }
-            Section {
                 Toggle(isOn: $settings.agentCLIHybrid) {
                     Text("Agent CLI Screen Changes")
                 }
                 .accessibilityIdentifier("settings.transport.agentCLIHybrid")
             } footer: {
-                Text("A terminal running an agent CLI such as Claude Code or Codex, or a plain shell, comes from your Mac as the parts of its screen that changed, at most 10 times a second, instead of everything it writes. Full-screen programs still come as they are. It looks the same and uses less data. Applies when a terminal opens or reconnects.")
-            }
-            Section {
-                Toggle(isOn: $settings.macScreenOverLink) {
-                    Text("Mac Screen over Link")
-                }
-                .accessibilityIdentifier("settings.transport.macScreenOverLink")
-            } footer: {
-                Text("Screen Sharing shows a Mac's screen over the connection this iPhone already has to it, view only, when the Mac offers it. Otherwise, or if that stream fails, it connects the usual way. Applies when you open a Mac.")
+                Text("A terminal running an agent CLI such as Claude Code or Codex comes from your Mac as the parts of its screen that changed, at most 10 times a second, instead of everything it writes. It looks the same and uses less data. Applies when a terminal opens or reconnects.")
             }
             #if !DEBUG
             Section {
@@ -740,16 +636,18 @@ struct TransportPage: View {
                     Text("Browser video on channel")
                 }
                 .accessibilityIdentifier("settings.transport.browserVideoOnChannel")
-                Toggle(isOn: $paintLatencyOverlay) {
-                    Text("Paint latency overlay")
-                }
-                .accessibilityIdentifier("settings.transport.paintLatencyOverlay")
             } header: {
                 Text("Developer")
             }
             #endif
+            // Last, below every setting (Aziz, 2026-12-05: "This status section should go at the very last
+            // row. mode selection should be first."): each connected Mac's path, round trip and keystroke
+            // echo; absent with no Mac linked.
+            LinkReportSection(store: store)
         }
-        .settingsPage("Transport")
+        .settingsPage(LocalizedStringKey(Self.title))
+        // The link reports the Connection section shows, read once a second only while this page shows.
+        .task { await store.followLinkReports() }
         .task(id: settings.transport) {
             // The Tailscale app connects and disconnects outside cmux: keep the row current.
             guard settings.transport == .tailscale else { return }
@@ -796,16 +694,20 @@ struct TransportPage: View {
                 .accessibilityIdentifier("settings.transport.tailscale.open")
             }
             Toggle(isOn: fallback) {
-                Text("Fall back to WireGuard")
+                Text(verbatim: String(localized: "mobile.transport.tailscale.fallback", defaultValue: "Fall back to built-in", bundle: .module))
             }
             .accessibilityIdentifier("settings.transport.tailscale.fallback")
         } header: {
             Text("Tailscale")
         } footer: {
             if tailscaleUp {
-                Text("Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to WireGuard on, a Mac that isn't on your tailnet is reached the built-in way instead.")
+                Text(verbatim: String(localized: "mobile.transport.tailscale.footerUp",
+                                      defaultValue: "Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to built-in on, a Mac that isn't on your tailnet is reached the built-in way instead.",
+                                      bundle: .module))
             } else {
-                Text("Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to WireGuard is on.")
+                Text(verbatim: String(localized: "mobile.transport.tailscale.footerDown",
+                                      defaultValue: "Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to built-in is on.",
+                                      bundle: .module))
             }
         }
     }
@@ -914,21 +816,23 @@ struct Acknowledgement: Sendable {
         self.url = URL(string: url)!
     }
 
-    static let groups: [Group] = [
+    static var groups: [Group] { [
         Group(title: "Terminal", items: [
             Acknowledgement("Ghostty", "MIT", "Terminal emulation and rendering", "https://github.com/ghostty-org/ghostty"),
         ]),
+        // Uses say what each library does for the built-in connection, in the words the Connection
+        // page uses, never WireGuard/tunnel/VPN (App Review, 2026-12-05: TransportKind's note).
         Group(title: "Connection", items: [
             Acknowledgement("webrtc-rs", "MIT or Apache 2.0", "WebRTC data channels to your Mac", "https://github.com/webrtc-rs/webrtc"),
-            Acknowledgement("BoringTun", "BSD 3-Clause", "WireGuard® protocol", "https://github.com/cloudflare/boringtun"),
-            Acknowledgement("smoltcp", "0BSD", "TCP/IP inside the WireGuard tunnel", "https://github.com/smoltcp-rs/smoltcp"),
+            Acknowledgement("BoringTun", "BSD 3-Clause", "Built-in connection protocol", "https://github.com/cloudflare/boringtun"),
+            Acknowledgement("smoltcp", "0BSD", "TCP/IP for the built-in connection", "https://github.com/smoltcp-rs/smoltcp"),
             Acknowledgement("x25519-dalek", "BSD 3-Clause", "Key exchange", "https://github.com/dalek-cryptography/curve25519-dalek"),
             Acknowledgement("rustls", "Apache 2.0, ISC or MIT", "TLS", "https://github.com/rustls/rustls"),
             Acknowledgement("ring", "Apache 2.0 and ISC", "Cryptography", "https://github.com/briansmith/ring"),
             Acknowledgement("Tokio", "MIT", "Asynchronous runtime", "https://github.com/tokio-rs/tokio"),
             Acknowledgement("reqwest", "MIT or Apache 2.0", "HTTP client", "https://github.com/seanmonstar/reqwest"),
             Acknowledgement("tokio-tungstenite", "MIT", "WebSockets", "https://github.com/snapview/tokio-tungstenite"),
-            Acknowledgement("ip_network", "BSD 2-Clause", "Tunnel addressing", "https://github.com/JakubOnderka/ip_network"),
+            Acknowledgement("ip_network", "BSD 2-Clause", "Network addressing", "https://github.com/JakubOnderka/ip_network"),
             Acknowledgement("Serde", "MIT or Apache 2.0", "Serialization", "https://github.com/serde-rs/serde"),
             Acknowledgement("UniFFI", "MPL 2.0", "Swift bindings for the connection library", "https://github.com/mozilla/uniffi-rs"),
         ]),
@@ -938,11 +842,11 @@ struct Acknowledgement: Sendable {
             Acknowledgement("swift-asn1", "Apache 2.0", "Used by swift-crypto", "https://github.com/apple/swift-asn1"),
         ]),
         Group(title: "Rendering", items: [
-            Acknowledgement("marked", "MIT", "Markdown in the Feed", "https://github.com/markedjs/marked"),
+            Acknowledgement("marked", "MIT", FeedGate.isEnabled() ? LocalizedStringResource("Markdown in the Feed") : LocalizedStringResource("Markdown"), "https://github.com/markedjs/marked"),
             Acknowledgement("Temml", "MIT", "Math", "https://github.com/ronkok/Temml"),
             Acknowledgement("highlight.js", "BSD 3-Clause", "Code highlighting", "https://github.com/highlightjs/highlight.js"),
-            Acknowledgement("Geist", "SIL OFL 1.1", "The welcome screen's wordmark and tagline", "https://github.com/vercel/geist-font"),
+            Acknowledgement("Geist", "SIL OFL 1.1", "The welcome screen's wordmark", "https://github.com/vercel/geist-font"),
         ]),
-    ]
+    ] }
 }
 #endif
