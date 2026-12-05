@@ -113,14 +113,18 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
         }
     }
 
-    /// The edges cover To: and the message bar (T1, 2026-12-05, after T25's audit of the top bars):
-    /// mid-list, rows pass under both, and the system's edges must soften them under To:'s lower
-    /// half and the bar's upper half too, as a titled navigation bar's edge covers its title. Three
-    /// places 40 pt apart, each taken with the edges and with every edge hidden (the edge probe,
-    /// `-cmux-scroll-edge-probe`); ``EdgeProfile`` gives how much of the content still shows (1 = as
-    /// sharp as with no edge). With the soft style the blur ended about halfway down To: and the bar
-    /// (ConversationComposeViewController.edgeStyle). The probe's report names the two edge
-    /// containers: each holds its element (To:, the bar) and serves an edge in the automatic style.
+    /// The system's edges soften the rows under To: and the message bar (T1, 2026-12-05, after T25's
+    /// audit of the top bars). Mid-list, three places 40 pt apart, each taken with the edges and with
+    /// every edge hidden (the edge probe, `-cmux-scroll-edge-probe`); ``EdgeProfile`` gives how much
+    /// of the rows still shows (1 = as sharp as with no edge). To: and the bar are glass capsules
+    /// with their text inside the glass: UIKit shapes an edge under glass alone to end at the glass's
+    /// middle, seen from the screen's edge (Home's bar of glass buttons, T25), so the rows soften
+    /// from the title down to To:'s middle and from the keyboard up to the bar's middle, and show
+    /// through the glass's far half. Asserted, from the probe's report: each edge container holds
+    /// its element (To:, the bar) and serves an edge in the automatic style
+    /// (ConversationComposeViewController.edgeStyle); UIKit's edge views reach past To:'s bottom and
+    /// over the whole bar; and the rows fade in the 24 pt over To: (under the title) and under the
+    /// bar's lower half. On the base sheet no row ever passed under either, so nothing there moved.
     @MainActor func testTheEdgesCoverToAndTheMessageBar() {
         for look in ["light", "dark"] {
             XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
@@ -177,29 +181,52 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
                 XCTAssertGreaterThan(edge.elements, 0, "\(look): the \(edge.edge) edge container \(edge.container) holds no element")
                 XCTAssertEqual(edge.style, "automatic", "\(look): the list's \(edge.edge) edge style under \(edge.container)")
             }
+            // UIKit's edge views (the list's, frontmost; the sheet's Home list has its own behind it).
+            let effects = reports.flatMap(Self.edgeViews)
+            XCTAssertTrue(effects.contains { $0.minY <= to.frame.minY && $0.maxY >= to.frame.maxY + 4 },
+                          "\(look): no edge view runs from over To: to past its bottom (\(Int(to.frame.maxY)) pt): \(effects)")
+            XCTAssertTrue(effects.contains { $0.minY <= bar.frame.minY - 4 && $0.maxY >= bar.frame.maxY },
+                          "\(look): no edge view covers the message bar (\(Int(bar.frame.minY))-\(Int(bar.frame.maxY)) pt): \(effects)")
             let profile = EdgeProfile(pairs: pairs, points: app.frame.size, through: bar.frame.maxY + 16)
-            let underTo = profile.mean(from: to.frame.maxY - 24, to: to.frame.maxY)
-            let overBar = profile.mean(from: bar.frame.minY, to: bar.frame.minY + 24)
+            let overTo = profile.mean(from: to.frame.minY - 24, to: to.frame.minY)
+            let barLower = profile.mean(from: bar.frame.midY, to: bar.frame.maxY)
             func f(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "-" }
             let line = "to=\(Int(to.frame.minY))-\(Int(to.frame.maxY)) bar=\(Int(bar.frame.minY))-\(Int(bar.frame.maxY)) "
-                + "under_to=\(f(underTo)) below_to=\(f(profile.mean(from: to.frame.maxY + 16, to: to.frame.maxY + 48))) "
-                + "over_bar=\(f(overBar)) above_bar=\(f(profile.mean(from: bar.frame.minY - 48, to: bar.frame.minY - 16))) profile="
+                + "over_to=\(f(overTo)) to_upper=\(f(profile.mean(from: to.frame.minY, to: to.frame.midY))) "
+                + "under_to=\(f(profile.mean(from: to.frame.maxY - 24, to: to.frame.maxY))) "
+                + "below_to=\(f(profile.mean(from: to.frame.maxY + 16, to: to.frame.maxY + 48))) "
+                + "over_bar=\(f(profile.mean(from: bar.frame.minY, to: bar.frame.minY + 24))) bar_lower=\(f(barLower)) "
+                + "above_bar=\(f(profile.mean(from: bar.frame.minY - 48, to: bar.frame.minY - 16))) profile="
                 + profile.bands.map { "\(Int($0.y)):\(f($0.shown))" }.joined(separator: ",")
             print("CMUX_EDGE_PROFILE \(look)-new-message-edges \(line)")
             attach(text: line, "profile-\(look)-new-message-edges.txt")
-            if let underTo {
-                XCTAssertLessThanOrEqual(underTo, EdgeProfile.footLimit,
-                                         "\(look): \(f(underTo)) of the rows still shows under To:'s lower 24 pt (\(line))")
+            if let overTo {
+                XCTAssertLessThanOrEqual(overTo, EdgeProfile.footLimit,
+                                         "\(look): \(f(overTo)) of the rows still shows in the 24 pt over To: (\(line))")
             } else {
-                XCTFail("\(look): no row moved under To: to measure (\(line))")
+                XCTFail("\(look): no row moved under the title, over To:, to measure (\(line))")
             }
-            if let overBar {
-                XCTAssertLessThanOrEqual(overBar, EdgeProfile.footLimit,
-                                         "\(look): \(f(overBar)) of the rows still shows under the message bar's upper 24 pt (\(line))")
+            if let barLower {
+                XCTAssertLessThanOrEqual(barLower, EdgeProfile.footLimit,
+                                         "\(look): \(f(barLower)) of the rows still shows under the message bar's lower half (\(line))")
             } else {
                 XCTFail("\(look): no row moved under the message bar to measure (\(line))")
             }
             app.terminate()
+        }
+    }
+
+    /// UIKit's edge effect views on screen in the probe's report
+    /// (`effect;UIKit.ScrollEdgeEffectView;X,Y,W,H;alpha=A;...`): near x 0, most of the screen wide,
+    /// alpha over 0.5.
+    nonisolated static func edgeViews(_ report: String) -> [CGRect] {
+        report.split(separator: "\n").compactMap { line -> CGRect? in
+            guard line.hasPrefix("effect;UIKit.ScrollEdgeEffectView;") else { return nil }
+            let fields = line.split(separator: ";")
+            let frame = fields[2].split(separator: ",").compactMap { Double($0) }
+            let alpha = fields.count > 3 && fields[3].hasPrefix("alpha=") ? Double(fields[3].dropFirst(6)) ?? 0 : 0
+            guard frame.count == 4, abs(frame[0]) < 1, frame[2] > 200, alpha > 0.5 else { return nil }
+            return CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
         }
     }
 

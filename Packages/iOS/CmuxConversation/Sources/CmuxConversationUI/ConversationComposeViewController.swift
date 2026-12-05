@@ -311,13 +311,13 @@ public final class ConversationComposeViewController: UIViewController {
 
     /// The style of the list's edges under To: and the message bar, and of a conversation's under
     /// To:. iOS 27: the automatic style, a navigation bar's. Apple's guidance: "Prefer the automatic
-    /// scroll edge effect style ... This style provides a more opaque visual separation for top
-    /// toolbars that contain a large number of controls, text that appears outside of Liquid Glass
-    /// controls, and pinned table headers" (HIG, Scroll views). On iOS 27.2 the soft style under a
-    /// glass element ends its blur about halfway down the element: rows ran sharp behind the lower
-    /// half of To: and the upper half of the message bar (iPhone 17 Pro Max: 0.98 of the content
-    /// showed under To:'s lower 24 pt). The automatic style covers each to its edge, as a titled
-    /// navigation bar's covers its title. iOS 26 keeps the soft style (not measured there).
+    /// scroll edge effect style. Where possible, use the default automatic style of the scroll edge
+    /// effect" (HIG, Scroll views). To: and the bar are glass capsules with their text inside the
+    /// glass, and UIKit ends an edge under glass alone at the glass's middle in either style; within
+    /// that, the automatic style fades the rows further than the soft one (iOS 27.2, iPhone 16e and
+    /// 17 Pro Max, light and dark: 0.15-0.25 of the rows showed just over To: against 0.36-0.51,
+    /// 0.66-0.80 over To:'s upper half against 0.88-0.98, 0.40-0.67 under the bar's lower half
+    /// against 0.59-0.84). iOS 26 keeps the soft style (not measured there).
     @available(iOS 26.0, *)
     static var edgeStyle: UIScrollEdgeEffect.Style {
         if #available(iOS 27.0, *) { return .automatic }
