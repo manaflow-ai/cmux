@@ -37,6 +37,12 @@
     {"case": "frontendBrowserTabEngine", "wire": "frontend-browser-tab-engine-v1", "tier": "optional", "doc": [
       "`engine` on `update-frontend-browser-tab`: the tab moves to the other engine in place."
     ]},
+    {"case": "frontendBrowserTabAgent", "wire": "frontend-browser-tab-agent-v1", "tier": "optional", "doc": [
+      "`agent` on `update-frontend-browser-tab`: the tab is that agent's own (browser list `extra.agent`, closed after 30 minutes unused)."
+    ]},
+    {"case": "frontendBrowserTabPerson", "wire": "frontend-browser-tab-person-v1", "tier": "optional", "doc": [
+      "`in_view` and `person` on `update-frontend-browser-tab`: a shown agent tab is never closed; one the person used becomes theirs."
+    ]},
     {"case": "tabDrag", "wire": "tab-drag-v1", "tier": "optional"},
     {"case": "sharedSizing", "wire": "shared-sizing-v1", "tier": "optional", "doc": [
       "`set-size-counts` (protocol 12): a hidden view keeps its lease and stops counting toward",

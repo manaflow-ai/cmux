@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "5c08ee70b73b7355443928772373c3954daec0c32981a0a298819b93db287a4b";
+inline constexpr std::string_view kProtocolIrSha256 = "b9b612c359c6f0697c90a88f4e053b50685e0c8120a85e4a681726da07a003e3";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -6874,9 +6874,12 @@ struct UpdateBrowserProfileRequest {
 };
 
 struct UpdateFrontendBrowserTabRequest {
+    Field<std::string> agent{};
     Field<std::string> engine{};
     Field<std::string> favicon_url{};
+    Field<bool> in_view{};
     Field<std::string> owner{};
+    Field<bool> person{};
     Field<std::string> profile_id{};
     Id surface{};
     Field<std::string> title{};

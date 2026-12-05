@@ -21,6 +21,9 @@ use std::thread::JoinHandle;
 
 use super::*;
 
+#[path = "agent_browser_tabs.rs"]
+mod agent_browser_tabs;
+
 /// Kept for API compatibility: the reaper no longer ticks. It wakes at the
 /// next policy deadline or when a policy or an attachment changes.
 pub const IDLE_CLOSE_REAP_INTERVAL: Duration = Duration::from_secs(15);
@@ -49,6 +52,9 @@ struct Unattached {
 #[derive(Debug, Default)]
 pub(crate) struct IdleCloseTracker {
     unattached: HashMap<String, Unattached>,
+    /// Browser tabs agents opened with `--agent` (`agent_browser_tabs.rs`),
+    /// closed on this reaper's thread too.
+    agent_tabs: agent_browser_tabs::AgentBrowserTabs,
 }
 
 impl IdleCloseTracker {
@@ -299,10 +305,9 @@ pub fn start_idle_terminal_reaper(
             let (_, next) = owner.reap_idle_terminals_until_next(now);
             // The freeing timer shares this thread and its one deadline (`idle_freeing.rs`).
             let freeing = owner.free_idle_terminals_until_next(now);
-            let next = match (next, freeing) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            // So do agents' idle browser tabs (`agent_browser_tabs.rs`).
+            let (_, agent_tabs) = owner.reap_agent_browser_tabs_until_next(now);
+            let next = [next, freeing, agent_tabs].into_iter().flatten().min();
             drop(owner);
             let message = match next {
                 None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),

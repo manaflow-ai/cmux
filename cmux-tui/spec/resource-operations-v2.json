@@ -19252,6 +19252,16 @@
             },
             "default": true,
             "description": "False keeps the pane's selected tab."
+          },
+          "agent": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            },
+            "description": "The agent that opens the tab (`--agent NAME`). The tab is that agent's: browser.list shows the name as extra.agent, an open of the same page by the same agent answers the tab it already has (reused: true) instead of a new one, and the tab closes after 30 minutes unused. Absent: the person's tab, never reused or closed."
           }
         },
         "extra": false,

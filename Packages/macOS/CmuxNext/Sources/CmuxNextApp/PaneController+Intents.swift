@@ -72,7 +72,7 @@ extension PaneController {
                                           viewChangeAllowed: ActionRunScope.viewChangeAllowed(), personsAction: ActionRunScope.isPersonsAction())
         if plan.timesSwitch { DebugTabSwitch.began(self) }
         if plan.endsOpeners { services.cache.pageRequests.openers.userActivated(from: selectedTab?.surface, to: tab(id)?.surface) }
-        if plan.personSelects { state?.selection.closeRule.personSelects(id.rawValue, in: paneKey) }
+        if plan.personSelects { state?.selection.closeRule.personSelects(id.rawValue, in: paneKey); daemon.personUsed(tab(id)) }
         switch plan.route {
         case .focus: workspace?.focus.send(.selectTab(pane: paneKey, tab: id.rawValue, source: source))
         case .apply: applySelection(id)

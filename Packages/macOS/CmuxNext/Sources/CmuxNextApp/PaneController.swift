@@ -394,7 +394,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
 
     /// Selects `id` on the strip; a newly selected tab is viewed (its title attention dot goes).
     func setStripSelection(_ id: StripTabID?) {
-        if stripModel.selectedID != id { stripModel.selectedID = id }
+        if stripModel.selectedID != id { daemon.reportShownBrowserTab(from: selectedTab, to: id.flatMap(tab)); stripModel.selectedID = id }
         guard stripSelection != id?.rawValue else { return }
         stripSelection = id?.rawValue
         if let key = id?.rawValue, services.cache.pageRequests.titleAttention.viewed(key) { remapsViewedTab = true }

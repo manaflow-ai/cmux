@@ -36480,10 +36480,16 @@ func (value *UpdateBrowserProfileOptions) UnmarshalJSON(data []byte) error {
 
 // UpdateFrontendBrowserTabRequest is the exact update-frontend-browser-tab wire payload.
 type UpdateFrontendBrowserTabRequest struct {
+	// frontend-browser-tab-agent-v1: the tab is this agent's own (the app sends it for the tab `cmux browser right --agent NAME` opened): browser list shows it as extra.agent and it closes after 30 minutes unused. 1-128 bytes, no control character.
+	Agent Presence[string] `json:"-"`
 	// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
 	Engine     Presence[string] `json:"-"`
 	FaviconURL Presence[string] `json:"-"`
-	Owner      Presence[string] `json:"-"`
+	// frontend-browser-tab-person-v1: the app shows the tab now (true) or stopped (false). A shown agent tab is never closed; off screen its 30-minute idle period starts again.
+	InView Presence[bool]   `json:"-"`
+	Owner  Presence[string] `json:"-"`
+	// frontend-browser-tab-person-v1: true when the person used the tab (selected, focused, clicked or typed in it): it becomes theirs, with no agent, never claimed, reused or closed by one again.
+	Person Presence[bool] `json:"-"`
 	// Move the frontend browser tab to this browser profile; null clears its profile.
 	ProfileID Presence[string] `json:"-"`
 	Surface   ID               `json:"surface"`
@@ -36500,6 +36506,18 @@ func (value UpdateFrontendBrowserTabRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.Agent.IsAbsent() {
+		delete(object, "agent")
+	} else if value.Agent.IsNull() {
+		object["agent"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Agent.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabRequest.Agent: %w", err)
+		}
+		object["agent"] = encodedField
 	}
 	if value.Engine.IsAbsent() {
 		delete(object, "engine")
@@ -36525,6 +36543,18 @@ func (value UpdateFrontendBrowserTabRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["favicon_url"] = encodedField
 	}
+	if value.InView.IsAbsent() {
+		delete(object, "in_view")
+	} else if value.InView.IsNull() {
+		object["in_view"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.InView.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabRequest.InView: %w", err)
+		}
+		object["in_view"] = encodedField
+	}
 	if value.Owner.IsAbsent() {
 		delete(object, "owner")
 	} else if value.Owner.IsNull() {
@@ -36536,6 +36566,18 @@ func (value UpdateFrontendBrowserTabRequest) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabRequest.Owner: %w", err)
 		}
 		object["owner"] = encodedField
+	}
+	if value.Person.IsAbsent() {
+		delete(object, "person")
+	} else if value.Person.IsNull() {
+		object["person"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Person.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabRequest.Person: %w", err)
+		}
+		object["person"] = encodedField
 	}
 	if value.ProfileID.IsAbsent() {
 		delete(object, "profile_id")
@@ -36581,9 +36623,12 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode UpdateFrontendBrowserTabRequest: expected object")
 	}
 	var fields struct {
+		Agent      Presence[string] `json:"agent"`
 		Engine     Presence[string] `json:"engine"`
 		FaviconURL Presence[string] `json:"favicon_url"`
+		InView     Presence[bool]   `json:"in_view"`
 		Owner      Presence[string] `json:"owner"`
+		Person     Presence[bool]   `json:"person"`
 		ProfileID  Presence[string] `json:"profile_id"`
 		Surface    *ID              `json:"surface"`
 		Title      Presence[string] `json:"title"`
@@ -36594,9 +36639,12 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 	}
 	type wire UpdateFrontendBrowserTabRequest
 	var decoded wire
+	decoded.Agent = fields.Agent
 	decoded.Engine = fields.Engine
 	decoded.FaviconURL = fields.FaviconURL
+	decoded.InView = fields.InView
 	decoded.Owner = fields.Owner
+	decoded.Person = fields.Person
 	decoded.ProfileID = fields.ProfileID
 	if fields.Surface == nil {
 		return fmt.Errorf("decode UpdateFrontendBrowserTabRequest: required field surface is missing or null")
@@ -36611,10 +36659,16 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 type UpdateFrontendBrowserTabResult = JSONValue
 
 type UpdateFrontendBrowserTabOptions struct {
+	// frontend-browser-tab-agent-v1: the tab is this agent's own (the app sends it for the tab `cmux browser right --agent NAME` opened): browser list shows it as extra.agent and it closes after 30 minutes unused. 1-128 bytes, no control character.
+	Agent Presence[string] `json:"-"`
 	// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
 	Engine     Presence[string] `json:"-"`
 	FaviconURL Presence[string] `json:"-"`
-	Owner      Presence[string] `json:"-"`
+	// frontend-browser-tab-person-v1: the app shows the tab now (true) or stopped (false). A shown agent tab is never closed; off screen its 30-minute idle period starts again.
+	InView Presence[bool]   `json:"-"`
+	Owner  Presence[string] `json:"-"`
+	// frontend-browser-tab-person-v1: true when the person used the tab (selected, focused, clicked or typed in it): it becomes theirs, with no agent, never claimed, reused or closed by one again.
+	Person Presence[bool] `json:"-"`
 	// Move the frontend browser tab to this browser profile; null clears its profile.
 	ProfileID Presence[string] `json:"-"`
 	Title     Presence[string] `json:"-"`
@@ -36630,6 +36684,18 @@ func (value UpdateFrontendBrowserTabOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.Agent.IsAbsent() {
+		delete(object, "agent")
+	} else if value.Agent.IsNull() {
+		object["agent"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Agent.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabOptions.Agent: %w", err)
+		}
+		object["agent"] = encodedField
 	}
 	if value.Engine.IsAbsent() {
 		delete(object, "engine")
@@ -36655,6 +36721,18 @@ func (value UpdateFrontendBrowserTabOptions) MarshalJSON() ([]byte, error) {
 		}
 		object["favicon_url"] = encodedField
 	}
+	if value.InView.IsAbsent() {
+		delete(object, "in_view")
+	} else if value.InView.IsNull() {
+		object["in_view"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.InView.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabOptions.InView: %w", err)
+		}
+		object["in_view"] = encodedField
+	}
 	if value.Owner.IsAbsent() {
 		delete(object, "owner")
 	} else if value.Owner.IsNull() {
@@ -36666,6 +36744,18 @@ func (value UpdateFrontendBrowserTabOptions) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabOptions.Owner: %w", err)
 		}
 		object["owner"] = encodedField
+	}
+	if value.Person.IsAbsent() {
+		delete(object, "person")
+	} else if value.Person.IsNull() {
+		object["person"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Person.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabOptions.Person: %w", err)
+		}
+		object["person"] = encodedField
 	}
 	if value.ProfileID.IsAbsent() {
 		delete(object, "profile_id")
@@ -36711,9 +36801,12 @@ func (value *UpdateFrontendBrowserTabOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode UpdateFrontendBrowserTabOptions: expected object")
 	}
 	var fields struct {
+		Agent      Presence[string] `json:"agent"`
 		Engine     Presence[string] `json:"engine"`
 		FaviconURL Presence[string] `json:"favicon_url"`
+		InView     Presence[bool]   `json:"in_view"`
 		Owner      Presence[string] `json:"owner"`
+		Person     Presence[bool]   `json:"person"`
 		ProfileID  Presence[string] `json:"profile_id"`
 		Title      Presence[string] `json:"title"`
 		URL        Presence[string] `json:"url"`
@@ -36723,9 +36816,12 @@ func (value *UpdateFrontendBrowserTabOptions) UnmarshalJSON(data []byte) error {
 	}
 	type wire UpdateFrontendBrowserTabOptions
 	var decoded wire
+	decoded.Agent = fields.Agent
 	decoded.Engine = fields.Engine
 	decoded.FaviconURL = fields.FaviconURL
+	decoded.InView = fields.InView
 	decoded.Owner = fields.Owner
+	decoded.Person = fields.Person
 	decoded.ProfileID = fields.ProfileID
 	decoded.Title = fields.Title
 	decoded.URL = fields.URL

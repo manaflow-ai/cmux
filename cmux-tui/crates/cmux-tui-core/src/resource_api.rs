@@ -697,7 +697,7 @@ fn session_snapshot_with_journal_head(
                     Some([surface]) => Some(*surface),
                     _ => None,
                 };
-                Some(public_browser_snapshot(tab, durable, surface))
+                Some(mux.with_browser_agent(public_browser_snapshot(tab, durable, surface), surface))
             })
             .collect::<Vec<_>>();
 

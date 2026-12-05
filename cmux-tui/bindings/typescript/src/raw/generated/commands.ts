@@ -3098,10 +3098,16 @@ export type UpdateBrowserProfileResult = T.JsonValue;
 /** Protocol v12; authority: control. */
 export interface UpdateFrontendBrowserTabRequest extends CmuxRequestBase {
   cmd: "update-frontend-browser-tab";
+  /** frontend-browser-tab-agent-v1: the tab is this agent's own (the app sends it for the tab `cmux browser right --agent NAME` opened): browser list shows it as extra.agent and it closes after 30 minutes unused. 1-128 bytes, no control character. */
+  "agent"?: (string) | null;
   /** frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile. */
   "engine"?: (string) | null;
   "favicon_url"?: (string) | null;
+  /** frontend-browser-tab-person-v1: the app shows the tab now (true) or stopped (false). A shown agent tab is never closed; off screen its 30-minute idle period starts again. */
+  "in_view"?: (boolean) | null;
   "owner"?: (string) | null;
+  /** frontend-browser-tab-person-v1: true when the person used the tab (selected, focused, clicked or typed in it): it becomes theirs, with no agent, never claimed, reused or closed by one again. */
+  "person"?: (boolean) | null;
   /** Move the frontend browser tab to this browser profile; null clears its profile. */
   "profile_id"?: (string) | null;
   "surface": T.Id;

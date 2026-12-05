@@ -100,6 +100,10 @@ impl Mux {
         }
         // tab-attention-v1: the page the agent asked the person to act on is gone.
         let navigated_to = url.clone().filter(|url| previous_url.as_ref() != Some(url));
+        if navigated_to.is_some() {
+            // An agent's tab that navigates is in use (`agent_browser_tabs.rs`).
+            self.touch_agent_browser_tab(surface);
+        }
         if changed {
             if let Some(browser) = runtime.as_browser() {
                 browser.set_frontend_location(url, title.clone());
