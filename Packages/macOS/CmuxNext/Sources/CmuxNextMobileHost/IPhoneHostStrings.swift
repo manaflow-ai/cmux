@@ -172,8 +172,14 @@ enum IPhoneHostStrings {
         String(localized: "iphone.standby.needsApproval",
                defaultValue: "Waiting for you to allow cmux in System Settings > General > Login Items.", table: "IPhone", bundle: .localizedModule)
     }
+    /// A failure that passes (the login item, the service, the key's files): the app and hostd retry on their own.
     static var standbyFailed: String {
-        String(localized: "iphone.standby.failed", defaultValue: "Couldn't turn this on. Turn the setting off and on again to retry.",
+        String(localized: "iphone.standby.failed", defaultValue: "Not working yet. cmux keeps trying while this setting is on.",
+               table: "IPhone", bundle: .localizedModule)
+    }
+    /// A build without the login item or the helper (a bare dev build): nothing to retry.
+    static var standbyUnsupported: String {
+        String(localized: "iphone.standby.unsupported", defaultValue: "This copy of cmux can't be started from a phone.",
                table: "IPhone", bundle: .localizedModule)
     }
     static func standbyLastStarted(_ phone: String) -> String {
@@ -186,8 +192,8 @@ enum IPhoneHostStrings {
     static var sleepTitle: String {
         String(localized: "iphone.sleep.title", defaultValue: "When This Mac Sleeps", table: "IPhone", bundle: .localizedModule)
     }
-    static var sleepUnreachable: String {
-        String(localized: "iphone.sleep.unreachable", defaultValue: "Your phone can't reach or wake this Mac while it's asleep.",
+    static var sleepNoWake: String {
+        String(localized: "iphone.sleep.noWake", defaultValue: "While this Mac is asleep, your phone can't wake it or start cmux on it.",
                table: "IPhone", bundle: .localizedModule)
     }
     static var sleepWompOn: String {

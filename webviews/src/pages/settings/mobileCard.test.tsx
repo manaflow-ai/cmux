@@ -284,7 +284,7 @@ const standbyOff: IPhoneStandbyState = {
   line: null,
   state: null,
   sleep_title: "When This Mac Sleeps",
-  sleep: "Your phone can't reach or wake this Mac while it's asleep. Wake for network access is off.",
+  sleep: "While this Mac is asleep, your phone can't wake it or start cmux on it. Wake for network access is off.",
 };
 
 test("the standby line shows only while it applies, and the sleep line says a phone cannot wake the Mac", async () => {
@@ -315,7 +315,7 @@ test("the standby line shows only while it applies, and the sleep line says a ph
   expect(row.dataset.mobileStandby).toBe("on");
   expect(row.textContent).toContain("Starting cmux From Your Phone");
   expect(row.textContent).toContain("Last started from “Aziz's iPhone”.");
-  expect(element.querySelector("[data-mobile-sleep]")!.textContent).toContain("can't reach or wake this Mac");
+  expect(element.querySelector("[data-mobile-sleep]")!.textContent).toContain("your phone can't wake it");
   const waiting = "Waiting for you to allow cmux in System Settings > General > Login Items.";
   await act(async () =>
     page.provider.setHost({

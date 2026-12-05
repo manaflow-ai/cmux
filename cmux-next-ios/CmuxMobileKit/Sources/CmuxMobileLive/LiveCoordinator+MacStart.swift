@@ -21,7 +21,9 @@ extension LiveCoordinator {
     }
 
     /// Asks `macID` to start cmux. It stays "Starting" until the Mac comes online (presence), the Mac
-    /// refuses, or ``MacStarts/patience`` passes.
+    /// refuses, or ``MacStarts/patience`` passes. A request that does not get through is sent again on its own
+    /// (``MacStarts/retryDelay(after:jitter:)``), each time freshly signed with a new nonce: it reached no Mac, so
+    /// nothing started.
     func startMac(_ macID: String) {
         guard let pairing else {
             let start = store.macStarts.begin(macID)
@@ -29,20 +31,29 @@ extension LiveCoordinator {
             return
         }
         let start = store.macStarts.begin(macID)
-        let wake = MacWake.now(macID: macID, phoneID: pairing.phoneID)
         let (api, store) = (api, store)
         let log = Logger(subsystem: "dev.cmux.mobile", category: "mac-start")
-        // task-owner: one request per Start cmux tap, then one patience wait; a later tap supersedes it (its id)
+        // task-owner: one request per Start cmux tap (plus its bounded retries), then one patience wait; a later tap
+        // supersedes it (its id)
         Task {
-            let failure: MacStarts.Failure?
-            do {
-                let signature = try pairing.keys.signIdentity(wake.message)
-                let reply = try await api.wakeMac(wake, signature: signature)
-                log.info("start answered \(reply.result, privacy: .public) \(reply.reason ?? "", privacy: .public)")
-                failure = reply.failure
-            } catch {
-                log.error("start failed: \(String(describing: error), privacy: .public)")
-                failure = MacWake.failure(error)
+            var failure: MacStarts.Failure?
+            var attempt = 0
+            while true {
+                let wake = MacWake.now(macID: macID, phoneID: pairing.phoneID)
+                do {
+                    let signature = try pairing.keys.signIdentity(wake.message)
+                    let reply = try await api.wakeMac(wake, signature: signature)
+                    log.info("start answered \(reply.result, privacy: .public) \(reply.reason ?? "", privacy: .public)")
+                    failure = reply.failure
+                } catch {
+                    log.error("start failed: \(String(describing: error), privacy: .public)")
+                    failure = MacWake.failure(error)
+                }
+                attempt += 1
+                guard failure == .unreachable, store.macStarts.isCurrent(macID, start: start),
+                      let delay = MacStarts.retryDelay(after: attempt, jitter: .random(in: 0.5...1.5)) else { break }
+                try? await Task.sleep(for: delay)
+                guard store.macStarts.isCurrent(macID, start: start) else { return }
             }
             store.macStarts.answered(macID, start: start, failure: failure)
             guard failure == nil else { return }

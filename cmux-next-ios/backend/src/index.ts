@@ -441,7 +441,8 @@ const standbySocket = async (req: Request, env: Env, ctx: ExecutionContext, url:
     })
   })
   if (res.status === 101) return res
-  if (res.status === 429) return fail(429, "rate_limited", "too many standby connections; try again in a minute")
+  // Read by the standby helper, never a person: it backs off on its own (standby_helper.rs).
+  if (res.status === 429) return fail(429, "rate_limited", "too many standby connections in a minute")
   if (res.status === 401) return refused()
   throw new HttpError(502, "hub_unavailable", "standby is unavailable")
 }
