@@ -13,6 +13,10 @@ public final class ReviewDemoChiefBackend: ConversationBackend, Sendable {
     public typealias Sleep = @Sendable (Duration) async -> Void
     private let engine: Engine
 
+    /// The simulated Mac's Chief runs Chief's default engine, Claude Code: its info page names the AI
+    /// service a default Chief uses (``ChiefSession/aiProviders``), as a real account's does. It still asks nothing.
+    static let engineReport = ChiefEngineReport(engine: .init(harness: ChiefAIProviders.claude))
+
     /// `sleep` paces the replies (a no-op in tests); `now` stamps the first message.
     public init(identity: ChiefIdentity, now: Date = Date(),
                 sleep: @escaping Sleep = { try? await Task.sleep(for: $0) }) {

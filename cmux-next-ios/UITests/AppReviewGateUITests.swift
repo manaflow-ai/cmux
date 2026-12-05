@@ -228,8 +228,9 @@ final class AppReviewGateUITests: XCTestCase {
                       "the first send to Chief must ask to share with the AI providers (5.1.2(i)); on screen: \(onScreen(app))")
         if consent.exists {
             let text = consent.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
-            XCTAssertTrue(text.contains("Anthropic") && text.contains("OpenAI"),
-                          "the AI sharing question must name the providers (5.1.2(i)); it says: \(text)")
+            // The mock Chief reports Chief's default engine, Claude Code: the question names its company.
+            XCTAssertTrue(text.contains("Anthropic"),
+                          "the AI sharing question must name the provider of Chief's engine (5.1.2(i)); it says: \(text)")
             // v1 shows no Cloud anywhere: the question must not send the reviewer looking for one.
             XCTAssertFalse(text.localizedCaseInsensitiveContains("cloud"),
                            "the AI sharing question must not name cmux Cloud (hidden in v1); it says: \(text)")
