@@ -12,28 +12,28 @@ public extension DaemonService {
     @MainActor
     func currentRelaunchBlockers(quietInput: Duration? = nil) -> UpdateRelaunchBlockers {
         let quietInput = quietInput ?? UpdateRelaunchBlockers.quietInputPeriod
-        guard store.isLoaded,
-              case .connected = store.connectionState,
-              connection != nil else {
-            return .daemonUnavailable
-        }
-        let tabs = store.workspaces.flatMap { workspace in
-            workspace.screens.flatMap { screen in
-                screen.panes.flatMap(\.tabs)
-            }
-        }
+        guard relaunchMirrorAvailable else { return .daemonUnavailable }
+        // Walks the mirror in place: the updater asks once a second while an install waits, and
+        // flattening every workspace's tabs into one array first copied them all each time
+        // (Sentry CMUXTERM-MACOS-52M8, a 2 s main-thread hang in this walk).
         var busyAgents = Set<String>()
         var runningCommands = Set<String>()
-        for tab in tabs {
-            for report in StatusMapping.shared.reports(tab) {
-                switch report.source {
-                case .agent where report.state.isWorking:
-                    busyAgents.insert(tab.id)
-                case .command, .run, .program, .terminalProgress:
-                    guard report.state.isLoading || report.state.isWorking else { continue }
-                    runningCommands.insert(tab.id)
-                default:
-                    break
+        for workspace in store.workspaces {
+            for screen in workspace.screens {
+                for pane in screen.panes {
+                    for tab in pane.tabs {
+                        for report in StatusMapping.shared.reports(tab) {
+                            switch report.source {
+                            case .agent where report.state.isWorking:
+                                busyAgents.insert(tab.id)
+                            case .command, .run, .program, .terminalProgress:
+                                guard report.state.isLoading || report.state.isWorking else { continue }
+                                runningCommands.insert(tab.id)
+                            default:
+                                break
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -42,6 +42,15 @@ public extension DaemonService {
         return UpdateRelaunchBlockers(busyAgentCount: busyAgents.count,
                                       runningCommandCount: runningCommands.count,
                                       userInputActive: userInputActive)
+    }
+
+    /// Whether the daemon's tab mirror can be trusted for a relaunch decision (loaded, connected),
+    /// without walking it. ``currentRelaunchBlockers(quietInput:)`` answers ``UpdateRelaunchBlockers/daemonUnavailable``
+    /// when this is false; Update When Idle needs only this, not the per-tab counts.
+    @MainActor
+    var relaunchMirrorAvailable: Bool {
+        guard store.isLoaded, case .connected = store.connectionState else { return false }
+        return connection != nil
     }
 
     /// Seconds since the last keyboard, pointer or scroll input anywhere in this login session.
