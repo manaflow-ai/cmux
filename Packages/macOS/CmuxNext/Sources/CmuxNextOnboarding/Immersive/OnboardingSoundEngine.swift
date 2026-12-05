@@ -581,21 +581,31 @@ public final class OnboardingSoundEngine {
 
 /// Thread-safe holder for the live `AVAudioEngine` mutated exclusively on `audioQueue`.
 private nonisolated final class AudioEngineBox: Sendable {
+    /// The engine as the lock holds it. `AVAudioEngine` is not `Sendable`, so a bare one stored into the lock's
+    /// `inout sending` state joins the caller's region, which the fleet's strict region check refuses ("'inout
+    /// sending' parameter 'state' cannot be task-isolated at end of function"); held this way, no region is merged.
+    /// The box takes the engine from `install`'s `sending` parameter, so no other owner keeps it.
+    // crash-allow: the engine comes in through `sending` (no other owner) and is only used under the lock.
+    private struct HeldEngine: @unchecked Sendable {
+        let engine: AVAudioEngine
+    }
+
     private struct Slot {
-        var engine: AVAudioEngine?
+        var held: HeldEngine?
         var generation: UInt64 = 0
     }
 
     private let slot = Mutex(Slot())
 
     var isEngineRunning: Bool {
-        slot.withLock { $0.engine?.isRunning ?? false }
+        slot.withLock { $0.held?.engine.isRunning ?? false }
     }
 
     func install(_ next: sending AVAudioEngine, generation: UInt64) {
+        let incoming = HeldEngine(engine: next)
         slot.withLock { state in
-            state.engine?.stop()
-            state.engine = next
+            state.held?.engine.stop()
+            state.held = incoming
             state.generation = generation
         }
     }
@@ -603,22 +613,22 @@ private nonisolated final class AudioEngineBox: Sendable {
     func stopIfMatching(generation: UInt64) {
         slot.withLock { state in
             guard state.generation == generation else { return }
-            state.engine?.stop()
-            state.engine = nil
+            state.held?.engine.stop()
+            state.held = nil
         }
     }
 
     func stopAndClear() {
         slot.withLock { state in
-            state.engine?.mainMixerNode.outputVolume = 0
-            state.engine?.stop()
-            state.engine = nil
+            state.held?.engine.mainMixerNode.outputVolume = 0
+            state.held?.engine.stop()
+            state.held = nil
         }
     }
 
     func setVolume(_ volume: Float) {
         slot.withLock { state in
-            state.engine?.mainMixerNode.outputVolume = volume
+            state.held?.engine.mainMixerNode.outputVolume = volume
         }
     }
 }
