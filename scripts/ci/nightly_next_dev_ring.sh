@@ -20,6 +20,28 @@ emit() {
   [ -z "$out" ] || echo "mode=$1" >> "$out"
   [ -n "$out" ] || echo "$1"
 }
+switches_py="$(dirname "$0")/nightly_next_switches.py"
+if [ -n "${R2_ENDPOINT:-}" ] && [ -n "${NIGHTLY_NEXT_R2_BUCKET:-}" ] \
+    && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] \
+    && [ -f "$switches_py" ]; then
+  r2_err="$(mktemp)"
+  r2_status=0
+  r2_value="$(python3 "$switches_py" read dev_ring 2>"$r2_err")" || r2_status=$?
+  if [ "$r2_status" = 0 ]; then
+    rm -f "$r2_err"
+    r2_value="$(tr -d '[:space:]' < <(printf '%s\n' "$r2_value"))"
+    if [ "$r2_value" = on ]; then
+      emit on "R2 switches.json dev_ring read live is 'on'"
+    else
+      emit off "R2 switches.json dev_ring read live is '${r2_value}'; off"
+    fi
+    exit 0
+  elif [ "$r2_status" != 3 ]; then
+    r2_reason="$(head -c 300 "$r2_err" | tr '\r\n' '  ')"
+    echo "::warning title=DEV ring::R2 switches.json read failed (${r2_reason:-unknown error}); falling back to GitHub variable"
+  fi
+  rm -f "$r2_err"
+fi
 if [ -z "${RING_TOKEN:-}" ]; then
   echo "::warning title=DEV ring::DEV ring: live read refused (no release App token), using off"
   emit off "no token; off"
