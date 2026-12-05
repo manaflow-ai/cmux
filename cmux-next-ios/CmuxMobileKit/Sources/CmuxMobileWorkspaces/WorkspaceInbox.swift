@@ -404,6 +404,9 @@ public struct WorkspaceInbox: Hashable, Sendable {
         var membership = false
         /// Rows at the ends of a Move Up / Down run, before or after (their menu changes).
         var runEnds: Set<String> = []
+        /// The recent rows' ids as they were before the first row moved (nil: none moved, so
+        /// they are in the order they were).
+        var recentBeforeMoves: [String]?
     }
 
     mutating func patch(ids: Set<String>, old: [Workspace], new: [Workspace], order: [String: Int],
@@ -412,6 +415,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var moved = false
         var membership = false
+        // Rows that only change in place, by their list: written in one pass over each list after
+        // the loop. A busy Mac changes dozens of rows a frame, and finding each one by a scan of
+        // the list made an update cost rows changed x rows listed.
+        var replaced: [Place: [String: Workspace]] = [:]
+        var recentBeforeMoves: [String]?
         for id in ids {
             guard let position = order[id], position < new.count, position < old.count,
                   new[position].id == id, old[position].id == id, old[position].macID == new[position].macID else { return nil }
@@ -447,7 +455,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
                 case .needsYou, .recent: samePlace = Self.sortsAlike(was, ws)
                 }
                 if samePlace {
-                    replace(ws, in: to)
+                    replaced[to, default: [:]][id] = ws
                     rowsByID[id] = ws
                     continue
                 }
@@ -457,6 +465,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
             // those, and moves like a row of a newest-first list (the sections are made again below).
             if isMacOrder, from == .recent || to == .recent, ws.sidebarIndex != nil { return nil }
             if to == .recent, ws.sidebarIndex != nil { return nil }
+            if recentBeforeMoves == nil { recentBeforeMoves = recent.map(\.id) }
             if let from { remove(id, from: from) }
             if let to {
                 insert(ws, into: to, order: order)
@@ -467,12 +476,13 @@ public struct WorkspaceInbox: Hashable, Sendable {
             moved = true
             if from != to { membership = true }
         }
+        for (place, rows) in replaced where !rows.isEmpty { replace(rows, in: place, sections: !moved) }
         if !isMacOrder {
             recentSections = recent.isEmpty ? [] : [RecentSection(macID: "", group: nil, workspaces: recent)]
         } else if moved {
             recentSections = RecentSection.runs(recent)
         }
-        var result = PatchResult(moved: moved, membership: membership)
+        var result = PatchResult(moved: moved, membership: membership, recentBeforeMoves: recentBeforeMoves)
         if moved {
             var runs: [MoveRunKey: MoveRun] = [:]
             for ws in recent where statuses[ws.id] != .needsYou {
@@ -502,6 +512,41 @@ public struct WorkspaceInbox: Hashable, Sendable {
             isLoading = firstAnswerPending && needsYou.isEmpty && pinned.isEmpty && recent.isEmpty && query.isEmpty
         }
         return result
+    }
+
+    /// Writes `rows` (by id) over the rows they replace in `place`'s list: one row by a scan for
+    /// it, more in one pass over the list. `sections`: the Mac-order sections too (not when the
+    /// caller builds them again from the list).
+    private mutating func replace(_ rows: [String: Workspace], in place: Place, sections: Bool) {
+        if rows.count == 1, sections, let ws = rows.values.first {
+            replace(ws, in: place)
+            return
+        }
+        func write(_ list: inout [Workspace]) {
+            var left = rows.count
+            for index in list.indices {
+                guard let ws = rows[list[index].id] else { continue }
+                list[index] = ws
+                left -= 1
+                if left == 0 { return }
+            }
+        }
+        switch place {
+        case .needsYou: write(&needsYou)
+        case .pinned: write(&pinned)
+        case .recent:
+            write(&recent)
+            guard sections, isMacOrder else { return }
+            var left = rows.count
+            for s in recentSections.indices {
+                for index in recentSections[s].workspaces.indices {
+                    guard let ws = rows[recentSections[s].workspaces[index].id] else { continue }
+                    recentSections[s].workspaces[index] = ws
+                    left -= 1
+                    if left == 0 { return }
+                }
+            }
+        }
     }
 
     private mutating func replace(_ ws: Workspace, in place: Place) {
@@ -702,23 +747,31 @@ extension WorkspaceInbox {
         /// input changed (scope, Macs, search, context) and the memo saw the revision they
         /// changed since; nil: build it whole.
         private func patched(_ input: Input) -> WorkspaceInbox? {
-            guard let last, let order, let changes = input.changedRows, let previous = last.input.workspacesRevision,
+            guard let order, let changes = input.changedRows, let lastInput = last?.input,
+                  let previous = lastInput.workspacesRevision,
                   changes.since == previous, input.workspacesRevision != nil,
-                  last.input.scope == input.scope, last.input.query == input.query, last.input.macs == input.macs,
-                  last.input.context == input.context, last.input.workspaces.count == input.workspaces.count else { return nil }
-            var inbox = last.inbox
-            guard let result = inbox.patch(ids: changes.ids, old: last.input.workspaces, new: input.workspaces, order: order,
+                  lastInput.scope == input.scope, lastInput.query == input.query, lastInput.macs == input.macs,
+                  lastInput.context == input.context, lastInput.workspaces.count == input.workspaces.count,
+                  var inbox = last?.inbox else { return nil }
+            // What the update is compared with after it, read before it: the last inbox is then
+            // the memo's only hold on its rows, so the update writes them in place. Updating a
+            // copy copied every list and index of the inbox each time (the memo held the other).
+            let before = (needsYou: inbox.needsYou.map(\.id), pinned: inbox.pinned.map(\.id),
+                          recent: inbox.recent.count, moveRuns: inbox.moveRuns, showsMacNames: inbox.showsMacNames)
+            last = nil
+            guard let result = inbox.patch(ids: changes.ids, old: lastInput.workspaces, new: input.workspaces, order: order,
                                            macs: input.macs, query: input.query, context: input.context) else { return nil }
             rowsEvaluated += changes.ids.count
-            lastPatch = result.membership || inbox.showsMacNames != last.inbox.showsMacNames ? nil
+            lastPatch = result.membership || inbox.showsMacNames != before.showsMacNames ? nil
                 : Patch(rows: changes.ids, moved: result.moved, runEnds: result.runEnds)
             // A row that moved or changed lists changes the sections: the list's model is built again.
-            let sameShape = inbox.needsYou.map(\.id) == last.inbox.needsYou.map(\.id)
-                && inbox.pinned.map(\.id) == last.inbox.pinned.map(\.id)
-                && inbox.recent.count == last.inbox.recent.count
-                && inbox.moveRuns == last.inbox.moveRuns
-                && inbox.showsMacNames == last.inbox.showsMacNames
-            lastPatchedRows = sameShape && Self.sameOrder(inbox.recent, last.inbox.recent, changed: changes.ids) ? changes.ids : nil
+            let sameShape = inbox.needsYou.map(\.id) == before.needsYou
+                && inbox.pinned.map(\.id) == before.pinned
+                && inbox.recent.count == before.recent
+                && inbox.moveRuns == before.moveRuns
+                && inbox.showsMacNames == before.showsMacNames
+            let sameOrder = result.recentBeforeMoves.map { Self.sameOrder(inbox.recent, $0, changed: changes.ids) } ?? true
+            lastPatchedRows = sameShape && sameOrder ? changes.ids : nil
             let needsYou = inbox.needsYou.map(\.id)
             if needsYou != lastNeedsYou {
                 lastNeedsYou = needsYou
@@ -729,10 +782,10 @@ extension WorkspaceInbox {
 
         /// Whether `a` and `b` list the same ids in the same order, checking only where a changed
         /// row was or is (an update that kept every row's place moves none).
-        private static func sameOrder(_ a: [Workspace], _ b: [Workspace], changed: Set<String>) -> Bool {
+        private static func sameOrder(_ a: [Workspace], _ b: [String], changed: Set<String>) -> Bool {
             guard a.count == b.count else { return false }
-            for (x, y) in zip(a, b) where changed.contains(x.id) || changed.contains(y.id) {
-                if x.id != y.id { return false }
+            for (x, y) in zip(a, b) where changed.contains(x.id) || changed.contains(y) {
+                if x.id != y { return false }
             }
             return true
         }

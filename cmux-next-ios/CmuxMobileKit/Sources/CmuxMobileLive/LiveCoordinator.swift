@@ -274,6 +274,14 @@ public final class LiveCoordinator {
     @ObservationIgnored private let snapshots: LiveSnapshotStore
     @ObservationIgnored private var snapshot: LiveSnapshot?
     @ObservationIgnored private var snapshotSavePending = false
+    /// The save a busy Mac's row changes wait for (`scheduleSnapshotSave(paced:)`), and when the last one ran.
+    @ObservationIgnored private var pacedSnapshotSave: Task<Void, Never>?
+    @ObservationIgnored private var lastSnapshotSave: ContinuousClock.Instant?
+    /// The least time between two saves that only rows changing in place ask for. A Mac with 40
+    /// working agents publishes rows 20 to 60 times a second, and each save encodes every row of
+    /// the Mac (up to 5,000) and writes its files: one save a frame kept a core and the flash busy
+    /// for a cache only the next launch reads.
+    static let snapshotSavePace: Duration = .seconds(2)
     /// Reads the cached rows past each Mac's first screen, after launch (`restoreRest`).
     @ObservationIgnored private var restTask: Task<Void, Never>?
     #if DEBUG
@@ -626,13 +634,31 @@ public final class LiveCoordinator {
         ConnectTimeline.shared.mark("snapshot_rest_restored", detail: "\(added) workspaces")
     }
 
-    /// Saves what the phone sees now (coalesced to one write per main-queue turn).
-    func scheduleSnapshotSave() {
+    /// Saves what the phone sees now (coalesced to one write per main-queue turn). `paced`: the
+    /// caller is a busy Mac's rows changing in place, which saves at once when the last save is
+    /// `snapshotSavePace` old, and otherwise once when it is (the newest rows, whatever came between).
+    func scheduleSnapshotSave(paced: Bool = false) {
+        if paced, let last = lastSnapshotSave {
+            let since = ContinuousClock.now - last
+            if since < Self.snapshotSavePace {
+                guard pacedSnapshotSave == nil, !snapshotSavePending else { return }
+                pacedSnapshotSave = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: Self.snapshotSavePace - since)
+                    guard let self, !Task.isCancelled else { return }
+                    pacedSnapshotSave = nil
+                    saveSnapshot()
+                }
+                return
+            }
+        }
         guard !snapshotSavePending else { return }
         snapshotSavePending = true
         Task { @MainActor [weak self] in
             guard let self else { return }
             snapshotSavePending = false
+            // This save holds everything the waiting one would.
+            pacedSnapshotSave?.cancel()
+            pacedSnapshotSave = nil
             saveSnapshot()
         }
     }
@@ -656,6 +682,7 @@ public final class LiveCoordinator {
                                 linkedMacID: focusedMacID ?? snapshot?.linkedMacID, workspaces: saved)
         guard next != snapshot else { return }
         snapshot = next
+        lastSnapshotSave = .now
         snapshots.save(next, accountID: userID)
     }
 

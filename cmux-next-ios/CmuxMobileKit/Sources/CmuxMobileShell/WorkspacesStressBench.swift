@@ -46,6 +46,9 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
     var thermalMax = 0
     /// Seconds of the run the list was on screen (the list's numbers count only those).
     var shownSeconds = 0
+    /// From the start to the list's first rows, and to its whole list (-1: it never came).
+    var firstRowsMs: Double = -1
+    var wholeListMs: Double = -1
     var verdicts: [Verdict] = []
 
     /// The bars a run is held to. They are the bench's own, written here so a number has a reading.
@@ -59,9 +62,14 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
         static let cpuAverage = 80.0
         /// How long a change waits for the list to show it (p95).
         static let writeToApplyMs = 250.0
+        /// From asking for the list to its first rows on screen.
+        static let firstRowsMs = 1000.0
     }
 
-    init(id: String, load: PerfTools.Load, startedAt: Double, seconds: Double, samples: [PerfSample]) {
+    init(id: String, load: PerfTools.Load, startedAt: Double, seconds: Double, samples: [PerfSample],
+         firstRowsMs: Double? = nil, wholeListMs: Double? = nil) {
+        self.firstRowsMs = (firstRowsMs ?? -1).rounded()
+        self.wholeListMs = (wholeListMs ?? -1).rounded()
         self.id = id
         preset = load.id
         title = load.title
@@ -116,6 +124,11 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
                     text: "\(cpuAvg)% of one core on average (bar \(Bar.cpuAverage.formatted())), peak \(cpuMax)%; the main thread \(cpuMainAvg)%."),
             Verdict(name: "Memory held", pass: availMinMB <= 0 || availMinMB >= memPeakMB,
                     text: "\(memStartMB) MB at the start, peak \(memPeakMB), \(memEndMB) at the end; iOS left \(availMinMB) MB at the least."),
+            Verdict(name: "Pages in at once", pass: self.firstRowsMs >= 0 && self.firstRowsMs <= Bar.firstRowsMs,
+                    text: self.firstRowsMs < 0 ? "The list never arrived."
+                        : "First rows after \(Int(self.firstRowsMs)) ms (bar \(Bar.firstRowsMs.formatted())); "
+                        + (self.wholeListMs < 0 ? "the whole list was still being read at the end."
+                            : "all \(load.rows) rows after \(Int(self.wholeListMs)) ms, in pages of \(load.pageRows).")),
             Verdict(name: "List keeps up", pass: listSeen && writeToApplyP95 <= Bar.writeToApplyMs,
                     text: "A change waited at most \(writeToApplyP95) ms (p95) for the list (bar \(Bar.writeToApplyMs.formatted())); \(appliesPerSecond) applies a second, \(applyAvgMs) ms each."),
         ]
@@ -180,19 +193,24 @@ final class WorkspacesStressBench {
         store.macConnection[Self.macID] = .connected
         store.handleMacData(.connecting, macID: Self.macID)
         let flood = LiveFloodRig.Load(workspaces: load.agents, rows: load.rows, titleHz: load.titleHz, addEvery: load.addEvery,
-                                      notifyEvery: 0, burst: load.burst, closeEvery: load.closeEvery, moveEvery: load.moveEvery)
+                                      notifyEvery: 0, burst: load.burst, closeEvery: load.closeEvery, moveEvery: load.moveEvery,
+                                      pageRows: load.pageRows, pageDelay: load.pageDelay)
         let rig = LiveFloodRig(store: store, feedStore: FeedStore(items: []), macID: Self.macID, load: flood, list: "workspaces")
+        // The Mac is live from its first rows, as a linked Mac is: its list pages in on screen.
+        rig.onList = { [weak self] count in
+            guard let self, self.serial == serial else { return }
+            store.handleMacData(.received(count: count), macID: Self.macID)
+        }
         self.rig = rig
         shell.tab = .workspaces
-        await rig.start()
-        guard self.serial == serial else { return nil }
-        store.handleMacData(.received(count: store.workspaces.count { $0.macID == Self.macID }), macID: Self.macID)
-
+        // The run starts with the list's first read: its pages coming in are part of what is measured.
         monitor.start()
         monitor.resetWatch()
         startSeq = monitor.seq
         startedAt = Date().timeIntervalSince1970
         startedUptime = ProcessInfo.processInfo.systemUptime
+        await rig.start()
+        guard self.serial == serial else { return nil }
         monitor.bench = { [weak self] in
             guard let self, let rig = self.rig else { return nil }
             return (runID, rig.lastSecond.writes, rig.lastSecond.p95)
@@ -228,7 +246,8 @@ final class WorkspacesStressBench {
         monitor.codeScrolls = false
         let seconds = ProcessInfo.processInfo.systemUptime - startedUptime
         let run = PerfRun(id: runID, load: load, startedAt: startedAt, seconds: seconds,
-                          samples: monitor.samples.filter { $0.seq > startSeq })
+                          samples: monitor.samples.filter { $0.seq > startSeq },
+                          firstRowsMs: rig?.firstRowsAfter.map { $0 * 1000 }, wholeListMs: rig?.wholeListAfter.map { $0 * 1000 })
         monitor.bench = nil
         monitor.event("bench", detail: "stop \(load.title): " + run.verdicts.map { "\($0.name) \($0.pass ? "pass" : "FAIL")" }.joined(separator: ", "))
 

@@ -26,9 +26,17 @@ extension WorkspaceSync {
     /// `unchanged` in O(1)), then each page from its `next`, joined into the whole reply's shape
     /// with no `total`, `next` or `tree_revision`. An error, `unchanged` or a whole-tree answer
     /// comes back as the daemon sent it.
+    ///
+    /// `firstRows` gets the pages read so far, joined the same way, while the rest are read: after
+    /// the first page, then each time the pages read have doubled (1, 2, 4, 8, ...), so a tree of
+    /// any length is shown a handful of times and its rows are joined about twice in all. It never
+    /// gets fewer rows than it got before (a read that starts again shows nothing until it is
+    /// past what was shown), and never the last page: the whole tree is the return value.
     nonisolated static func wholeList(params: Data, pages: Bool,
+                                      firstRows: (@Sendable (Data) async -> Void)? = nil,
                                       request: @Sendable (Data) async throws -> Data) async throws -> Data {
         guard pages else { return try await request(params) }
+        var shown = 0
         var fields = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
         fields["limit"] = wholeListPageLimit
         let first = try JSONSerialization.data(withJSONObject: fields)
@@ -41,6 +49,12 @@ extension WorkspaceSync {
             var last = start
             var position = 0
             var count = 1
+            var showAt = 1
+            if let firstRows, rows.count > shown {
+                shown = rows.count
+                showAt = 2
+                await firstRows(start.joined(rows))
+            }
             while let next = last.next {
                 guard next > position, count < wholeListMaxPages else {
                     throw DaemonReplyError(message: "list-workspaces pages did not advance", code: nil)
@@ -55,6 +69,11 @@ extension WorkspaceSync {
                 rows += page.workspaces
                 last = page
                 count += 1
+                if let firstRows, page.next != nil, count >= showAt, rows.count > shown {
+                    shown = rows.count
+                    showAt = count * 2
+                    await firstRows(start.joined(rows))
+                }
             }
             if last.registryID != start.registryID || last.generation != start.generation
                 || last.workspaceRevision != start.workspaceRevision {

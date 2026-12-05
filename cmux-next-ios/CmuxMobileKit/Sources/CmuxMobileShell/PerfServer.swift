@@ -75,9 +75,8 @@ final class PerfServer: @unchecked Sendable {
             report(nil)
             return
         }
-        let parameters = NWParameters.tcp
-        parameters.allowLocalEndpointReuse = true
-        guard let listener = try? NWListener(using: parameters, on: endpoint) else {
+        // No address reuse: no other app shares the port; one already on it sends this to the next.
+        guard let listener = try? NWListener(using: .tcp, on: endpoint) else {
             listen(on: port + 1)
             return
         }

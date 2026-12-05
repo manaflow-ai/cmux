@@ -36,9 +36,17 @@ public final class LiveFloodRig {
         /// Mac's order every `moveEvery` seconds (0: never; the stress bench's structure churn).
         public var closeEvery: Double
         public var moveEvery: Double
+        /// The Mac answers its list in pages of this many workspaces (`list-workspaces-page-v1`),
+        /// each `pageDelay` seconds after it is asked, as a long list over a relay arrives
+        /// (0: one whole reply, at once).
+        public var pageRows: Int
+        public var pageDelay: Double
 
         public init(workspaces: Int, rows: Int? = nil, titleHz: Double = 3, addEvery: Double = 2, notifyEvery: Double = 0.5,
-                    burst: Int = 0, burstEvery: Double = 5, closeEvery: Double = 0, moveEvery: Double = 0) {
+                    burst: Int = 0, burstEvery: Double = 5, closeEvery: Double = 0, moveEvery: Double = 0,
+                    pageRows: Int = 0, pageDelay: Double = 0) {
+            self.pageRows = max(0, pageRows)
+            self.pageDelay = max(0, pageDelay)
             self.workspaces = max(1, workspaces)
             self.rows = max(self.workspaces, rows ?? workspaces)
             self.titleHz = titleHz
@@ -73,6 +81,13 @@ public final class LiveFloodRig {
     /// The last whole second: the list's applies, the store writes it had to show, and how long a
     /// write waited for its apply (the stress bench's dashboard reads it).
     public private(set) var lastSecond = (applies: 0, writes: 0, p95: 0.0, max: 0.0)
+    /// The Mac's list reached the store: its first rows (a part of a paged list), then the whole
+    /// list, with the rows it holds. The stress bench marks its Mac live on it.
+    public var onList: (@MainActor (Int) -> Void)?
+    /// Seconds from `start()` to the list's first rows in the store, and to the whole list.
+    public private(set) var firstRowsAfter: Double?
+    public private(set) var wholeListAfter: Double?
+    private var startedAt: TimeInterval?
 
     public init(store: AppStore, feedStore: FeedStore, macID: String, load: Load, list: String) {
         self.store = store
@@ -99,6 +114,19 @@ public final class LiveFloodRig {
             self.store.replaceWorkspaces(macID: self.macID, with: tree.workspaces)
             if self.list == "workspaces", self.store.workspacesRevision != revision { self.noteWrite() }
             terminalFeed.treeChanged(tree, macID: self.macID, connection: self.sync.connectionSerial)
+            if wholeListAfter == nil, let startedAt {
+                let after = ProcessInfo.processInfo.systemUptime - startedAt
+                wholeListAfter = after
+                if firstRowsAfter == nil { firstRowsAfter = after }
+                onList?(tree.workspaces.count)
+            }
+        }
+        // As `LiveCoordinator`: a long list's first pages are drawn while the rest are read.
+        sync.onFirstRows = { [weak self] part in
+            guard let self, !part.workspaces.isEmpty else { return }
+            self.store.replaceWorkspaces(macID: self.macID, with: part.workspaces)
+            if firstRowsAfter == nil, let startedAt { firstRowsAfter = ProcessInfo.processInfo.systemUptime - startedAt }
+            onList?(part.workspaces.count)
         }
         sync.onRows = { [weak self] tree, ids, agentChanged in
             guard let self else { return }
@@ -153,6 +181,7 @@ public final class LiveFloodRig {
 
     /// Binds the fake Mac and waits for its first list, then starts the flood.
     public func start() async {
+        startedAt = ProcessInfo.processInfo.systemUptime
         // No link carries the fake Mac: an in-process one stands in as the line's owner.
         await sync.bind(daemon, macID: macID, owner: MockMacLink())
         log.notice("FRAMELOG list-stress flood bound workspaces=\(self.store.workspaces.count, privacy: .public)")
@@ -314,11 +343,31 @@ actor LiveFloodDaemon: LinkChannel {
             var reply: [String: Any] = ["id": id, "ok": true, "data": [String: Any]()]
             switch request["cmd"] as? String ?? request["operation"] as? String {
             case "identify":
-                reply["data"] = ["app": "cmux-tui", "version": "rig", "protocol": 1, "capabilities": [WorkspaceSync.knownCapability]]
+                reply["data"] = ["app": "cmux-tui", "version": "rig", "protocol": 1,
+                                 "capabilities": [WorkspaceSync.knownCapability] + (load.pageRows > 0 ? [WorkspaceSync.pagesCapability] : [])]
             case "list-workspaces":
                 if let known = request["known"] as? [String: Any], !known.isEmpty {
                     // Every change went out as an event: the phone's tree is current.
                     reply["data"] = ["unchanged": true]
+                } else if load.pageRows > 0, request["limit"] != nil {
+                    // A page, as the real daemon bounds one: the next `pageRows` in the Mac's order,
+                    // `next` while more follow, and a tree revision only when the page is the tree.
+                    let after = min(order.count, max(0, request["after"] as? Int ?? 0))
+                    let end = min(order.count, after + load.pageRows)
+                    var page: [String: Any] = ["workspace_revision": revision, "total": order.count,
+                                               "workspaces": order[after..<end].map(row)]
+                    if end < order.count { page["next"] = end }
+                    if after == 0, end == order.count { page["tree_revision"] = "rig-\(revision)" }
+                    reply["data"] = page
+                    if load.pageDelay > 0, var bytes = try? JSONSerialization.data(withJSONObject: reply) {
+                        bytes.append(0x0A)
+                        let delay = load.pageDelay
+                        Task { [weak self] in
+                            try? await Task.sleep(for: .seconds(delay))
+                            await self?.push(bytes: bytes)
+                        }
+                        continue
+                    }
                 } else {
                     // A tree revision, as the real daemon sends: the phone's next list carries
                     // it back as `known` and gets the short `unchanged` answer.
@@ -357,6 +406,11 @@ actor LiveFloodDaemon: LinkChannel {
     private func push(_ object: [String: Any]) {
         guard !closed, var bytes = try? JSONSerialization.data(withJSONObject: object) else { return }
         bytes.append(0x0A)
+        push(bytes: bytes)
+    }
+
+    private func push(bytes: Data) {
+        guard !closed else { return }
         if let receiver {
             self.receiver = nil
             receiver.resume(returning: bytes)

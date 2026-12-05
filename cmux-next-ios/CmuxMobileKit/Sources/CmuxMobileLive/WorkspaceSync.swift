@@ -35,6 +35,12 @@ public final class WorkspaceSync {
     @ObservationIgnored var onChannelLost: (@MainActor (_ owner: any MacLink) -> Void)?
 
     @ObservationIgnored public var onTree: (@MainActor (DaemonTree) -> Void)?
+    /// The first rows of a line's first list, while its later pages are read (`WholeListPages`): a
+    /// part of the Mac's tree, in its order from the top, each call holding the rows of the one
+    /// before and more. Only for a line that holds no tree yet; the whole tree follows in `onTree`.
+    /// A consumer may draw them where it draws nothing for this Mac, so a long list shows its
+    /// first screen after one page instead of after every page.
+    @ObservationIgnored public var onFirstRows: (@MainActor (DaemonTree) -> Void)?
     /// Metadata-only changes; consumers can update just these workspace rows.
     @ObservationIgnored public var onRows: (@MainActor (DaemonTree, Set<String>, Bool) -> Void)?
     /// A notification was posted on the Mac (terminal agents, `cmux notify`).
@@ -690,6 +696,13 @@ public final class WorkspaceSync {
         }
     }
 
+    /// Hands a part of the line's first list on, while the line is still the bound one and holds
+    /// no whole tree.
+    private func showFirstRows(_ part: DaemonTree, of client: DaemonClient) {
+        guard self.client === client, tree == nil, pendingPublication == nil else { return }
+        onFirstRows?(part)
+    }
+
     /// A whole tree (a list or a bind) replaces what the frame gathered: it holds every row.
     private func dropPendingPublication() {
         pendingPublication = nil
@@ -758,7 +771,19 @@ public final class WorkspaceSync {
                     // relay, past the fixed 15 s deadline, and held every other request on the
                     // link behind it.
                     let params = try JSONSerialization.data(withJSONObject: Self.listParams(known: held, sendsKnown: sendsKnown))
-                    let reply = try await Self.wholeList(params: params, pages: listsPages) { json in
+                    // A line with no tree yet shows the pages as they come (`onFirstRows`); one
+                    // that holds a tree keeps showing it until the whole new one is read.
+                    var firstRows: (@Sendable (Data) async -> Void)?
+                    if tree == nil, pendingPublication == nil, onFirstRows != nil {
+                        let (macID, agents, activity, arrangement) = (self.macID, self.agents, self.activity, self.arrangement)
+                        firstRows = { [weak self] rows in
+                            // Mapped here, off the main actor, as the projection maps the whole tree.
+                            guard var part = try? DaemonTree(reply: rows, macID: macID, agents: agents, activity: activity) else { return }
+                            part.apply(arrangement)
+                            await self?.showFirstRows(part, of: client)
+                        }
+                    }
+                    let reply = try await Self.wholeList(params: params, pages: listsPages, firstRows: firstRows) { json in
                         let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
                         return try await client.requestReceiving("list-workspaces", params: fields).data
                     }

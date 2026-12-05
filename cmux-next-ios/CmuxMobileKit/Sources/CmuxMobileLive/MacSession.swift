@@ -88,6 +88,9 @@ final class MacSession {
     var workspacesRebindHeldSince: ContinuousClock.Instant?
     /// The link fed this Mac's data and connection state (cleared when it closes).
     var fedData = false
+    /// The Mac's first list is being drawn page by page (`WorkspaceSync.onFirstRows`): set when its
+    /// first rows went into a store that held none of this Mac, cleared by the whole tree.
+    var showsFirstRows = false
     /// The Mac's host predates the `version` service (link protocol 1).
     var outdated = false
 
