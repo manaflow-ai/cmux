@@ -498,12 +498,14 @@ the folder holds. `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words 
   a kernel overlay puts a folder of the machine's own on top: `~/chats/folders/<session>/<name>` is the chat's
   cwd, everything the agent writes lands in `~/.cloud-ts/projection/<id>/upper`. A directory is asked for once
   while the machine holds it: the agent keeps a bounded number of entries (`CLOUD_TS_PROJECTION_NODES`, by default
-  an eighth of the machine's memory at about 400 bytes each, 1.28 million on a 4 GB machine), and past that
+  a twelfth of the machine's memory at about 400 bytes each, 855,000 on a 4 GB machine), and past that
   forgets directories a walk is done with, deepest first, then ones that came unasked and were never opened (it
   tells the computer, which sends them again); never the newest answer's, and a directory the kernel was told
   of stays the same one when its parent is read again. The kernel holds on to every name it looked up (a `du`
-  or `ls -l` of everything: every file): when it holds more than the cap, the agent has it drop the names
-  nothing is using (`vm.drop_caches=2`, at most once a minute). The order in which the file server sees directories opened tells
+  or `ls -l` of everything: every file): when it holds more than the cap, or its names fill a fifth of the
+  machine's memory, the agent has it drop the ones nothing is using (`vm.drop_caches=2`, at most once a minute).
+  Messages between the kernel and the file server are 128 KiB at most (`msize`): the kernel needs one unbroken
+  piece of memory that big per call, and at 1 MiB a `du` of ten million files ended in "Cannot allocate memory". The order in which the file server sees directories opened tells
   it how the folder is being walked, and each question says so (`walk`). `stats.json` beside the mounts says what
   the projection did (questions, time in them, entries held and forgotten, the agent's longest stall and memory).
   A file's bytes are asked for once, in 256 KiB blocks kept in sparse files on the machine's disk (a file read through gets
