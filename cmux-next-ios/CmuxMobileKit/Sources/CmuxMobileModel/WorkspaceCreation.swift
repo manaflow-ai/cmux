@@ -1394,14 +1394,18 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         }
         if let kind = failNextKind {
             failNextKind = nil
-            throw WorkspaceCreationError(kind == .macBusy ? "The Mac was busy and didn't make it. Try again."
-                                                          : "The connection to the Mac dropped before it answered. Try again.",
-                                         isForPerson: true, kind: kind, retrySafe: true)
+            let message = switch kind {
+            case .macBusy: "The Mac was busy and didn't make it. Try again."
+            case .notConnected: "This iPhone isn't connected to the Mac right now. Try again."
+            case .lostConnection: "The connection to the Mac dropped before it answered. Try again."
+            }
+            throw WorkspaceCreationError(message, isForPerson: true, kind: kind, retrySafe: true)
         }
     }
 
     /// The next creation fails this way, as a live Mac's keyed create does after its retries
-    /// (`-cmux-mobile-lose-next-create`: the link dropped; Retry then makes it).
+    /// (`-cmux-mobile-lose-next-create`: the link dropped; Retry then makes it;
+    /// `-cmux-mobile-busy-next-create`, `-cmux-mobile-unreachable-next-create` likewise).
     public var failNextKind: WorkspaceCreationError.Kind?
 }
 
