@@ -42,7 +42,7 @@ cd webviews || exit 0
 # The head shards' retry rule: a file counts red only when it also fails once more, alone.
 CMUX_NEXT_STYLE_GUARDS=warn \
   CMUX_WEB_TEST_JOBS="${WEB_BISECT_JOBS:-4}" \
-  CMUX_WEB_TEST_FILES="$(cat "$present")" \
+  CMUX_WEB_TEST_FILES="" CMUX_WEB_TEST_FILES_FROM="$(grep -q . "$present" && echo "$present")" \
   CMUX_WEB_TEST_RESULTS="$out" \
   CMUX_WEB_TEST_STATES="$out.states" \
   env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
