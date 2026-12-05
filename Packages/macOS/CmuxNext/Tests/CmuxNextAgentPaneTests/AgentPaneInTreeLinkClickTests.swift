@@ -77,6 +77,28 @@ struct AgentPaneInTreeLinkClickTests {
         #expect(opened == [link], "one click opened two links")
     }
 
+    /// Lawrence, 2026-12-04: Open in a link's hover card opened nothing either. The card asks the host
+    /// (`browser.openIn`, browserId `cmux`) and the host spends the same gesture, so the card's Open needs the person's
+    /// click on the Chromium page too.
+    @Test func thePersonsClickOnTheCardsOpenOpensTheLinkInACmuxTab() async throws {
+        let (view, window) = try await inTreeChat()
+        defer { view.close(); window.close() }
+        var opened: [URL] = []
+        view.model.onOpenPreview = { url in
+            opened.append(url)
+            return true
+        }
+        let link = try #require(URL(string: "http://127.0.0.1:17320/pr-74357-40e5355b"))
+        let open = AgentPaneReplyRequest.openIn(url: link, browserId: "cmux")
+
+        #expect(await view.model.respond(to: open)["ok"] as? Bool == false, "the card opened a link with no click")
+        #expect(opened.isEmpty)
+
+        view.judge(try AgentPanePostedClickTests.click(in: window, source: 0), eventWindow: window)
+        #expect(await view.model.respond(to: open)["ok"] as? Bool == true, "the person's click on Open did not open the link")
+        #expect(opened == [link])
+    }
+
     @Test func aKeyPressWhileTheChromiumChatHasTheKeyboardIsTheGesture() async throws {
         let (view, window) = try await inTreeChat()
         defer { view.close(); window.close() }
