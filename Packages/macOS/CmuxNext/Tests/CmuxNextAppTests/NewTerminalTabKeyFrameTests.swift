@@ -7,7 +7,7 @@ import Foundation
 import Testing
 
 /// TERMINAL CREATE COST (STATUS 11073, 11080): New Terminal Tab (Ctrl-`, `newSurface`) reached its committed frame
-/// in about 27 ms p50 and 30 ms p95 on the fleet (cmux19, Release), against the 10 ms action budget. The key's
+/// in about 27 ms p50 and 30 ms p95 on the fleet (a fleet host, Release), against the 10 ms action budget. The key's
 /// turn put the stand-in tab in the store and selected it (instant create), and then also made the stand-in's
 /// Ghostty surface, its host view and its terminal session, in that same turn. As Chrome shows a new tab's strip
 /// item before its renderer attaches, the key's frame now shows the stand-in tab selected on its themed pane, and

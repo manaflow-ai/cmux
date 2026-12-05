@@ -1462,7 +1462,7 @@ def positive(text):
 
 
 def pace_args(p, default):
-    # gradient defaults to spin: on a fleet mini (job 0a364ec0ef40, cmux21, 30 s each) sleep and hybrid
+    # gradient defaults to spin: on a fleet mini (job 0a364ec0ef40, a fleet host, 30 s each) sleep and hybrid
     # woke in bursts (frame interval p50 0.4 ms, p95 47 / 43 ms, about 1100-1300 wake-ups for 3600
     # frames; taskpolicy -t0 -l0, taskpolicy -B and caffeinate -i did not change it), while spin held
     # p50 8.33 / p95 8.33 / max 8.34 ms at one core. A load that is meant to draw at 120 fps spins.

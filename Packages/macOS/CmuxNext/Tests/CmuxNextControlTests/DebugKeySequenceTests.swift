@@ -66,7 +66,7 @@ import Testing
         #expect(stamp.retimed(flags, seconds: 5).timestamp == 5)
     }
 
-    /// macOS 27 (cmux18, 2026-10-31): a fresh probe event carries timestamp 0, so every sequence was refused
+    /// macOS 27 (a fleet host, 2026-10-31): a fresh probe event carries timestamp 0, so every sequence was refused
     /// ("no event timestamp"). The start then comes from the host clock: mach ticks now, at the timebase's rate.
     @Test func startFallsBackToTheHostClockWhenTheProbeHasNoTimestamp() throws {
         // A probe with a timestamp: its own ticks and rate, as before.
@@ -86,7 +86,7 @@ import Testing
                                             timebaseNumer: 0, timebaseDenom: 1) == nil)
     }
 
-    /// macOS 27 (cmux20 and cmux26, 2026-11-29): a never-activated app's window does not become key, so every burst
+    /// macOS 27 (fleet hosts, 2026-11-29): a never-activated app's window does not become key, so every burst
     /// bench sequence was refused and `tab_close.*` never measured. A call that allows it is addressed to its window.
     @Test func aWindowThatCannotBeKeyIsAddressedOnlyWhenTheCallAllowsItAndTheAppIsInactive() {
         typealias Delivery = DebugKeySequence.Delivery

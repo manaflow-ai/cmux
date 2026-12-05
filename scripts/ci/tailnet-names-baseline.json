@@ -1,6 +1,4 @@
 {
- ".github/workflows/ios-e2e.yml": 1,
- ".github/workflows/pr-checks.yml": 1,
  "Native/OptChat/chief-turn/src/bin/chief-turn-runner.rs": 1,
  "Native/OptChat/optchat-chief/deploy/cloud-vm/README.md": 3,
  "Native/OptChat/optchat-chief/deploy/cloud-vm/tests/mac_app_relay_test.py": 1,
@@ -46,7 +44,6 @@
  "backend/chief-cc/apply-shell-defaults.sh": 1,
  "backend/chief-cc/bake.sh": 1,
  "backend/scripts/chief-durable-evals.ts": 2,
- "ci/steps.toml": 1,
  "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefFailure.swift": 1,
  "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/CloudBackendOverride.swift": 2,
  "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefFailureTests.swift": 3,
@@ -188,7 +185,6 @@
  "tests/fixtures/base_red_excuse_other_pr_setup/job-132891012539.log": 8,
  "tests/fixtures/base_red_excuse_other_pr_setup/job-132891012731.log": 14,
  "tests/test_base_red_excuse.py": 3,
- "tests/test_check_team_hosts.py": 4,
  "tests/test_ci_ios_verify_scrub_tailnet.py": 1,
  "tests/test_hung_test_watchdog.py": 1,
  "tests/test_outbound_hosts.py": 2,

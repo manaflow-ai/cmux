@@ -6,7 +6,7 @@ import CmuxNextDesign
 import Foundation
 import Testing
 
-/// P0 close-then-type (STATUS 1333 and 1353; journey r3-after-switch round s3, cmux19, build a0f707a2): the journey
+/// P0 close-then-type (STATUS 1333 and 1353; journey r3-after-switch round s3, a fleet host, build a0f707a2): the journey
 /// clicked into the right pane, pressed Cmd-W, and typed `echo r3fc-...` at once. The right pane closed, the left pane got
 /// the keys, and its shell ran `cho r3fc-...`: the first key went into the closing terminal. A person's Cmd-W on a live
 /// terminal first asks the daemon what the terminal runs (`TabCloseGuard`, the close warning), and until that read

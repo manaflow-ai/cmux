@@ -12,7 +12,7 @@ import Testing
 /// - The refresh period changes mid-motion (ProMotion at 120 or 60 Hz, a window moved to a 60 Hz display, Low Power
 ///   Mode). A frame that shows 1/60 s after its vsync stepped by the 1/120 s the frame before it took: every frame
 ///   after the change showed the curve a refresh behind (or ahead), for the rest of the motion.
-/// - A late frame: the main thread missed refreshes (film pp-drag-browser, cmux22 120 Hz: 45 display-link ticks in
+/// - A late frame: the main thread missed refreshes (film pp-drag-browser, a fleet host 120 Hz: 45 display-link ticks in
 ///   1205 ms, gaps of 35-44 ms). A gap over 33 ms stepped the springs by 33 ms only, so the motion fell behind its
 ///   curve and stayed behind; Chrome advances an animation to its frame's time.
 /// The first frame of a motion from rest shows one refresh of it (`FrameSchedulerFirstTickTests`): the curve starts

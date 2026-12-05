@@ -25,7 +25,7 @@ import Testing
         #expect(abs(wake.tolerance - 0.0016) < 1e-9)
     }
 
-    /// Chromium's housekeeping timers ask for a second or more (cmux20-bench, 2026-11-28, one idle
+    /// Chromium's housekeeping timers ask for a second or more (a fleet host, 2026-11-28, one idle
     /// minute of the browser process: the disk-space check every 5 s, CpuHealthTracker every 15 s,
     /// each tab strip's scrubbing metrics every 30 s, the CPU probe, the idle poll). Each came at
     /// its own time with 8 ms of leeway, so each was a wake of its own. A long delay gets a tenth

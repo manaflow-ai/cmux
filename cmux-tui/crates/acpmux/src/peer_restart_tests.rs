@@ -85,7 +85,7 @@ async fn restart_summary_and_notice_keep_real_failure_backoff() {
     assert_eq!(peer.summary()["state"], "connected");
 }
 
-/// huge-blue's daemon restarts at each update: its links were ready for minutes, but the
+/// a fleet host's daemon restarts at each update: its links were ready for minutes, but the
 /// failures after each restart added up across restarts, so the next one waited 32-57 s.
 #[tokio::test]
 async fn a_stable_link_that_restarts_starts_its_backoff_over() {

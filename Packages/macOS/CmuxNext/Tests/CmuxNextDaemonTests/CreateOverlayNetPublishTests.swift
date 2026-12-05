@@ -7,7 +7,7 @@ import Testing
 /// takes its stand-in workspace out of `workspaces` before every daemon batch and puts it back after
 /// (`withOverlayLifted`). Each round trip wrote the observed list twice and the stand-in's screens twice, so every
 /// tracked reader of them (the sidebar's rows pass, window membership) was cancelled and ran again on each batch,
-/// though nothing a person sees changed: 15.6 ms of cancels and 19.0 ms of willSet per Cmd-N at 200 rows (cmux21,
+/// though nothing a person sees changed: 15.6 ms of cancels and 19.0 ms of willSet per Cmd-N at 200 rows (a fleet host,
 /// 120 Hz). CLAUDE.md: a burst coalesces to one model update. A batch publishes only its net change, once.
 @MainActor
 struct CreateOverlayNetPublishTests {

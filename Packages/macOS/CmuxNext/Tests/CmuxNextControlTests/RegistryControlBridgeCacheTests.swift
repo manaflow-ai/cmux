@@ -163,7 +163,7 @@ import Testing
         #expect(fixture.router.catalog.resolve("splitRight")?.unavailableReason == "no workspace")
     }
 
-    /// SWITCH STALL (cmux22, macOS 27, 60 Hz): each workspace switch fired the one reason observation,
+    /// SWITCH STALL (a fleet host, macOS 27, 60 Hz): each workspace switch fired the one reason observation,
     /// which re-read every action's reason (4.6-5 ms) and rebuilt the published catalog (3.5 ms) on the
     /// main thread inside the switch's stall. A change re-reads only the reasons of the actions that read
     /// it, and the published catalog stays equal to a fresh build.

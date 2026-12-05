@@ -22,7 +22,7 @@ public nonisolated struct SidebarWorkspaceDetail: Hashable, Sendable {
     public var commandSince: Date?
     /// What the row's agent chat carries per model call and the window it fits in, in tokens,
     /// and what it spent in the last 24 hours, in US dollars (acpmux `usageStats`); nil when
-    /// acpmux has not read them. Leo 2026-10-30: "that visibility into huge-blue guys was (and
+    /// acpmux has not read them. Leo 2026-10-30: "that visibility into a fleet host guys was (and
     /// is?) pretty bad".
     public var contextTokens: Int?
     public var contextWindow: Int?

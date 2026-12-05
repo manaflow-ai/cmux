@@ -4,7 +4,7 @@ import CmuxNextDesign
 import CmuxNextLayout
 import Testing
 
-/// REOPEN-F2 (reopen film, cmux24, 2026-11-02): after Cmd-Q (keep sessions) and reopen, the window came in
+/// REOPEN-F2 (reopen film, a fleet host, 2026-11-02): after Cmd-Q (keep sessions) and reopen, the window came in
 /// with AppKit's document-window zoom (about 3 frames, its content scaled by a few pixels). The main window
 /// never set `animationBehavior`, so AppKit's default open animation ran outside every motion gate. A window
 /// the launch restores shows in place, in its first frame, with no animation at all.

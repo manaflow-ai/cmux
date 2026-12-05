@@ -206,7 +206,7 @@ marker_remove() { [[ -n "$MARKER" ]] && rm -f "$MARKER"; MARKER=""; }
 
 # cua_pick DIR: CUA, the console's CuaDriver as a shim in DIR that reaches its daemon. cua-driver finds the daemon's
 # socket under $HOME/Library/Caches/cua-driver, and a fleet step's HOME is the step's own home, so every press there
-# failed with "Cua Driver daemon is not running" (cmux21, rows q and m, 2026-11-22). The shim runs it with the HOME
+# failed with "Cua Driver daemon is not running" (a fleet host, rows q and m, 2026-11-22). The shim runs it with the HOME
 # whose socket exists: this HOME, this user's own home, or the console user's.
 cua_pick() {
   local real=/Applications/CuaDriver.app/Contents/MacOS/cua-driver home="" h u
@@ -258,9 +258,9 @@ first() {
   # hdiutil carries that onto the volume's files, so the copy (q) and the mounted app (m) are quarantined as a
   # download's are. -noautofsck: hdiutil checks a quarantined image with fsck_apfs before mounting it, and fsck_apfs
   # reading the image's device asks "would like to access files on a removable volume" in the worker's name
-  # (cmux-austin-mini-0, 2026-11-19 10:53Z, tccd: accessing fsck_apfs, responsible the worker). Never `open DMG`: DiskImageMounter mounts it under /Volumes, where a walk of the job (or of anything
+  # (a fleet host, 2026-11-19 10:53Z, tccd: accessing fsck_apfs, responsible the worker). Never `open DMG`: DiskImageMounter mounts it under /Volumes, where a walk of the job (or of anything
   # else on the Mac) asks "would like to access files on a removable volume" in the worker's name, and it stayed mounted
-  # after the run (cmux-austin-mini-0, 2026-11-19, job c5408b53).
+  # after the run (a fleet host, 2026-11-19, job c5408b53).
   if [[ "$name" == q || "$name" == m ]]; then
     quarantine "$dmgfile"
     marker_refresh
@@ -273,7 +273,7 @@ first() {
     q) dir="$APPS/cmux-fresh-install-$RUN_ID-$tag"
        console /bin/mkdir -p "$dir"
        # ditto keeps the volume's quarantine, as a drag's copy does. Never Finder's copy through osascript: an Apple
-       # event to Finder asks "wants access to control Finder" on a screen nobody answers (cmux-austin-mini-0,
+       # event to Finder asks "wants access to control Finder" on a screen nobody answers (a fleet host,
        # 2026-11-19), and the row fell back to ditto anyway.
        console /usr/bin/ditto "$found" "$dir/$(basename "$found")" && copied_by=ditto
        app="$dir/$(basename "$found")" ;;

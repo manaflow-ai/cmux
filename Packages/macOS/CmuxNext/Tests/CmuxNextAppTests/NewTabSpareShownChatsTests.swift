@@ -10,7 +10,7 @@ import Testing
 
 /// The launch's New Tab spare waits for the restored chat pages on screen to draw. Started beside
 /// them, its page loaded in WebKit at the same time, and on a NIGHTLY relaunch where the spare went
-/// first the shown chat drew at 1814 ms instead of 1094 ms (L5, cmux20, 2026-11-09). Leo,
+/// first the shown chat drew at 1814 ms instead of 1094 ms (L5, a fleet host, 2026-11-09). Leo,
 /// 2026-11-05: "It should take a lot faster of a time to be loading, like within a few seconds."
 /// The native spare stands in for the web one: both are made by the same launch warm.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)))

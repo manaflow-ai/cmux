@@ -161,7 +161,7 @@ not carry a socket per viewer. If it restarts, clients resend presence in 2 s.
 | Placement | Where | Cost | Made by |
 |---|---|---|---|
 | `local` | this Mac's daemon (`host_…` of this Mac) | 0 | New Workspace in a cloud group (default when this Mac is online) |
-| `mini` | an enrolled host: a Mac mini, a Linux box, a teammate's Mac with a consented grant | 0 new | "Move to > cmux15" |
+| `mini` | an enrolled host: a Mac mini, a Linux box, a teammate's Mac with a consented grant | 0 new | "Move to > a fleet host" |
 | `cloud_vm` | a Freestyle VM through the cmux Cloud VM API wrapper (a205), one VM per workspace or a shared pool VM | about $0.13 per running hour for the 4 GB VM, about $0.26 for the 4 vCPU / 8 GiB pool VM; paused = storage only | "Move to > Cloud", or New Workspace with "Run in Cloud" |
 
 Rules:

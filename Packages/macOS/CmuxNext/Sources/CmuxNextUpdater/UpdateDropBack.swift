@@ -66,7 +66,7 @@ public struct UpdateDropBack {
     /// The kept build is in place: one relaunch, with every session. The quit takes the windows off
     /// the screen at once. It does not hand the agent daemon over (``UpdaterService/relaunchesIntoUpdate``
     /// stays false): Restart to Update prepares that handoff while the update stages, a rollback has
-    /// nothing staged, and starting it at the click cost 3.9 s of the quit (update harness, cmux20,
+    /// nothing staged, and starting it at the click cost 3.9 s of the quit (update harness, a fleet host,
     /// 2026-11-11); the running daemon keeps every agent and the kept build reconnects to it. A helper
     /// that cannot start leaves cmux running and says how to finish (the next launch opens the
     /// picked build: the bundles are already swapped).

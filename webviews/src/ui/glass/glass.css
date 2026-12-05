@@ -208,7 +208,7 @@
   --glass-gloss: 0;
 }
 
-/* THE CONTRAST EDGE (light glass over a light wallpaper; fs-agent-lane-17's readback on cmux#59205:
+/* THE CONTRAST EDGE (light glass over a light wallpaper; a fleet host's readback on cmux#59205:
    "with the light theme over a light (snow) photo, the hover card almost disappears. It is white glass
    over white with no visible edge"). The hairline ring sits inside the glass, over its own white tint,
    and elevation 2 is a 6 px blur at 11%, so over snow nothing marks where the glass ends. Every

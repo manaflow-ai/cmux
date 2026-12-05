@@ -4,7 +4,7 @@ import CmuxNextWakeupsTestSupport
 import Testing
 
 /// Timers that may run a little early ride a wake that already happened (``WakeCoalescer``), so four idle
-/// checks no longer wake the app four times (app idle, 2026-11-25 on cmux20-bench: app.health.tick 0.22/s,
+/// checks no longer wake the app four times (app idle, 2026-11-25 on a fleet host: app.health.tick 0.22/s,
 /// the starvation probe 0.20/s, BusyWatchdog's window 0.10/s and the daemon heartbeat 0.07/s, each its own wake).
 @Suite(.timeLimit(.minutes(1)))
 struct WakeCoalescerTests {

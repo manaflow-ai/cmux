@@ -3,7 +3,7 @@ import AppKit
 import CmuxNextTestSupport
 import Testing
 
-/// SWITCH STALL 3 (cmux22 xctrace, 2026-11-06): a Cmd-N's `LayoutRootView.sync` (6.6 ms per press) was the new
+/// SWITCH STALL 3 (a fleet host xctrace, 2026-11-06): a Cmd-N's `LayoutRootView.sync` (6.6 ms per press) was the new
 /// workspace's own screen, flat as the session grew, not a walk of the session. But that one new screen reconciled three
 /// times in the sync's turn: when it joined the window (`viewDidChangeBackingProperties`, at viewport zero: every pane
 /// host made and placed at a zero rect), when it took the root's size (`setFrameSize`), and from `update(layout:)`. A new

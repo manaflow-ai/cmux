@@ -3424,7 +3424,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_app_token_steps.py
 
-      - name: Validate nightly-next signs and publishes on cmux15 first
+      - name: Validate nightly-next signs and publishes on the signing Mac first
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_signing_on_cmux15.py
 

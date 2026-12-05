@@ -40,7 +40,7 @@ on:
         description: "window and OCR repeats (each number is their median)"
         default: "3"
       worker:
-        description: "fleet worker (empty: vars.SCREEN_STREAM_EVAL_WORKER, else a granted console measure worker, cmux20-bench first)"
+        description: "fleet worker (empty: vars.SCREEN_STREAM_EVAL_WORKER, else a granted console measure worker, vars.PERF_BENCH_WORKER first)"
         default: ""
       budget:
         description: "budget overrides for this run, STAGE=MS separated by spaces (proving the gate; the daily run passes none)"
@@ -215,10 +215,10 @@ jobs:
               except (TypeError, ValueError):
                   return 0.0
           names = sorted((n for n, w in rows.items() if ok(w)),
-                         key=lambda n: (n != "cmux20-bench", bool(rows[n].get("claim_paused")), load(rows[n]), n))
+                         key=lambda n: (n != "${{ vars.PERF_BENCH_WORKER }}", bool(rows[n].get("claim_paused")), load(rows[n]), n))
           print(names[0] if names else "")
           ' "$TARGETS" || true)
-            [ -n "$WORKER" ] || WORKER=cmux20-bench
+            [ -n "$WORKER" ] || WORKER="${{ vars.PERF_BENCH_WORKER }}"
             echo "screen-stream-eval: no worker named; resolved the granted worker $WORKER"
           fi
           target=()

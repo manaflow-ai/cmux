@@ -12,7 +12,7 @@
 # public repository (CMUX_MEASURE_FETCH_URL), then the controller's git proxy when the fleet worker names it
 # (CMUX_CI_GIT_PROXY, hq worker github_proxy.go withStepGitProxyBase). A step's shallow source has no history of its own and
 # its promisor bundle omits it too, so a GitHub that stalls left the look nowhere to go: steps 89f83cfe (cmuxs-Mac-mini)
-# and 61c58ce4 (cmux14) died deepening from GitHub, "curl 28 Operation too slow", on 2026-12-01.
+# and 61c58ce4 (a fleet host) died deepening from GitHub, "curl 28 Operation too slow", on 2026-12-01.
 measure_fetch_remotes() {
   git -C "$1" remote get-url origin >/dev/null 2>&1 && echo origin
   echo "${CMUX_MEASURE_FETCH_URL:-https://github.com/manaflow-ai/cmux.git}"

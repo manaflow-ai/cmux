@@ -44,9 +44,9 @@ What of the panel can block the main thread, measured with
 | --- | --- | --- | --- | --- |
 | mac26, macOS 26.5, 60 Hz, build 71cdd837537, light | made ahead | 0.18 ms p50, 0.35 max | 284 ms p50, 355 p95 | 312 ms p50, 401 max |
 | same | new `NSOpenPanel()` per click | 298 to 376 ms | 317 to 325 ms | 650 to 738 ms |
-| cmux17/cmux21 macOS 27.0, cmux-app-review-mac 26.5.1, a fresh process (JXA) | first panel | 316 to 386 ms | | |
+| a fleet host/a fleet host macOS 27.0, cmux-app-review-mac 26.5.1, a fresh process (JXA) | first panel | 316 to 386 ms | | |
 | mac26 (loaded), a fresh process | first panel | 1 510 ms | | |
-| aws-m4pro-3, macOS 27.0.1, no console session | any | about 40 s (10 + 10 + 20 s of `HostCallsAuxiliary` waits), then prompt nil | | |
+| a fleet host, macOS 27.0.1, no console session | any | about 40 s (10 + 10 + 20 s of `HostCallsAuxiliary` waits), then prompt nil | | |
 
 What blocks: `NSOpenPanel()` itself. Its init waits synchronously on the panel's view service (about 300 ms for a
 process's first panel, 40 s and a dead panel when the service never answers). `beginSheetModal` returns after the sheet's

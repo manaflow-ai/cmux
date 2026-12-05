@@ -6,7 +6,7 @@ import CmuxNextBridge
 import Testing
 import CmuxNextTestSupport
 
-/// Leo 2026-10-13 (cosmic-gray): moving the pointer from one workspace row to
+/// Leo 2026-10-13 (a fleet host): moving the pointer from one workspace row to
 /// the next snapped the hover state. Hover entry is immediate; clearing the
 /// fill uses the hover-out token (instant by default), and nothing in the row
 /// moves or resizes. Since Leo 2026-10-20 the controls clear at once too: no

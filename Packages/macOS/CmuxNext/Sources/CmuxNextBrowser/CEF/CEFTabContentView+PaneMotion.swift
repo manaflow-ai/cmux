@@ -73,7 +73,7 @@ extension CEFTabContentView: BrowserPagePaneMotionHolding {
 extension CEFTabContentView {
     /// A divider drag of this container's pane moved its page for the first time (``pageWillMoveInMotion()``) or landed: the shown page's window detaches for it unless
     /// the page holds the keys (``CEFLayerHosting/resizeMotion(active:)``). A key resize keeps the page attached (RESIZE P0
-    /// 5, cmux21 120 Hz: detached, its spring's first tick paid the detach, 1-4 ms, and a page in a pane that grew upward
+    /// 5, a fleet host 120 Hz: detached, its spring's first tick paid the detach, 1-4 ms, and a page in a pane that grew upward
     /// showed at its old place for about 25 frames; attached, it showed at its pane's size in every frame with the same
     /// missed refreshes). One share per container; a start while one is held and an end with none are ignored.
     func paneMotion(active: Bool) {

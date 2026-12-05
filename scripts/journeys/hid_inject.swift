@@ -9,7 +9,7 @@
 // Python makes no timestamp on a timed path (cmux-ad 2026-11-02 03:40Z). This compiled tool posts each event with
 // CGEventPost at the HID tap at a mach_absolute_time deadline, sets the event's own timestamp to the moment it is
 // posted, and logs that timestamp: the clock of NSEvent.timestamp, CACurrentMediaTime and ScreenCaptureKit's
-// displayTime. What unit AppKit reads a CGEvent timestamp in differs by macOS (#30257 saw HID ticks; on cmux19,
+// displayTime. What unit AppKit reads a CGEvent timestamp in differs by macOS (#30257 saw HID ticks; on a fleet host,
 // macOS 27, 2026-11-02, AppKit read a stamp as nanoseconds), so the tool calibrates once at start: it stamps a
 // probe event, reads it back through NSEvent, and from then on stamps each event so that NSEvent.timestamp reads
 // the posting instant on CLOCK_UPTIME_RAW. The log holds that instant in ns.

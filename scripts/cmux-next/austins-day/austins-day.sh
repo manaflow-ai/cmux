@@ -89,7 +89,7 @@ preferred_host=
 current_lease=
 # The staged builds of this run ("HOST|STAGE"), each one marked in STAGE/users/<run id>. The rounds of one
 # run share a stage, and so may a second run of the same build on the same mini; at the end each run drops
-# its mark and the last one removes the stage, so no build stays behind (1 GB each: 7 builds on cmux24,
+# its mark and the last one removes the stage, so no build stays behind (1 GB each: 7 builds on a fleet host,
 # 2026-11-02). Both steps hold the job's lock (STAGE.lock, flock), so a run that marks while another
 # removes either keeps the stage or stages it again.
 run_id="$(hostname -s 2>/dev/null || echo local)-$$-$(date +%s)"

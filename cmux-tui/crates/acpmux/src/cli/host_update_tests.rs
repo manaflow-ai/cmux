@@ -159,7 +159,7 @@ fn each_peer_row_says_what_happened() {
 }
 
 /// The fake peers' daemon builds: before, after, and the stale binary
-/// huge-blue keeps at the standard path while its daemon runs another.
+/// a fleet host keeps at the standard path while its daemon runs another.
 const OLD: &str = "0b3a76d55 2026-10-20";
 const NEW: &str = "a1b2c3d4e 2026-10-21";
 #[cfg(unix)]
@@ -280,7 +280,7 @@ struct FakePeer {
     /// Set once the host went away ([`FakePeer::gone_after_copy`]).
     gone: std::cell::Cell<Option<&'static str>>,
     /// The next restart runs, then ssh's link drops before it reports (a
-    /// keepalive timeout through a ProxyJump, huge-blue 2026-11-06); `true`:
+    /// keepalive timeout through a ProxyJump, a fleet host 2026-11-06); `true`:
     /// the host stays gone after.
     link_drops_on_restart: std::cell::Cell<Option<bool>>,
 }
@@ -386,7 +386,7 @@ impl FakePeer {
         peer
     }
 
-    /// huge-blue's shape: the daemon (build OLD, from its own binary)
+    /// a fleet host's shape: the daemon (build OLD, from its own binary)
     /// runs under a hand-written unit with a memory drop-in and
     /// `--listen 127.0.0.1:47822`, as its home's config.json says, while
     /// the standard path holds a STALE binary. Its home
@@ -649,7 +649,7 @@ fn a_pushed_update_names_its_caller_on_the_host() {
     assert_eq!(row["why"], caller.builds().as_str());
 }
 
-/// A host set up before the unit stopped giving up (huge-blue's
+/// A host set up before the unit stopped giving up (a fleet host's
 /// `StartLimitBurst=5`) gets the new unit text from the update, and keeps
 /// its own drop-ins; an edited unit is the user's and stays.
 #[test]

@@ -6,7 +6,7 @@ import CmuxNextTerminal
 import Foundation
 import Testing
 
-/// P0 1193 (tip watcher smoke on feat 5097a275a876, granted mini cmux18, 2 of 3 rounds): Cmd-D, a line typed at once,
+/// P0 1193 (tip watcher smoke on feat 5097a275a876, granted mini a fleet host, 2 of 3 rounds): Cmd-D, a line typed at once,
 /// Cmd-D again, a line typed at once. Both lines ran in the FIRST new terminal and the second new terminal got
 /// nothing: while the second creation's focus was on its way, the first creation's early view still had the keyboard
 /// and took the keys typed for the second one. A key belongs to the terminal the focus named when it was typed, and goes

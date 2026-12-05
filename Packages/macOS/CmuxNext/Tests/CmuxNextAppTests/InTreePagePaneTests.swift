@@ -10,7 +10,7 @@ import Testing
 /// The container used to name its pane itself, from the browser's pane key: the Chromium tab key (`tab-…`), never the
 /// cmux pane id (`pane_…`). So the focus model's move to a page's pane never matched, and the gate refused cmux's own
 /// focus (keyboard pane moves reached a page only by a click), and `debug.layers` found no census for any page:
-/// `rwhv_in_window: false`, `widget_drawing: -1` (live step 9d6f7f59, cmux19, 2026-11-20).
+/// `rwhv_in_window: false`, `widget_drawing: -1` (live step 9d6f7f59, a fleet host, 2026-11-20).
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"), .closesItsWindows)
 struct InTreePagePaneTests {
     /// A page container as the browser makes one (`CEFInTreePageView`): it names no pane.

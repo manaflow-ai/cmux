@@ -14,7 +14,7 @@ nonisolated extension SidebarSection {
     /// drops: a window that lists every workspace it is given (one window, the usual case) gets `sections` back as
     /// they are, no copy, and otherwise only the sections that lose a row are rebuilt. It copied every group and
     /// every node of the tree each pass, and those allocations, through CEF's PartitionAlloc, stalled the main
-    /// thread in `madvise` for 3.0-3.6 s on Air-Blue (hang-watch f06f1d232a), and in `memmove` for 2.5-2.7 s (b802606168).
+    /// thread in `madvise` for 3.0-3.6 s on a fleet host (hang-watch f06f1d232a), and in `memmove` for 2.5-2.7 s (b802606168).
     public static func filter(_ sections: [SidebarSection], members: Set<String>) -> [SidebarSection] {
         guard lists(sections, outside: members) else { return sections }
         var parents: [GroupID: GroupID?] = [:]

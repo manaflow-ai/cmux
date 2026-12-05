@@ -7,7 +7,7 @@ import Foundation
 /// its web view. Making a `WKWebView` (its process pool and data store the first time, then
 /// the page's load and policy calls) ran on the main thread inside the first frame of every
 /// workspace open whose active tab sat next to a browser tab: 60 to 130 ms of a 0.8 s open
-/// in the 2026-12-04 hang tour (cmux15, 500-agent flood). Its card stands in (the page as
+/// in the 2026-12-04 hang tour (a fleet host, 500-agent flood). Its card stands in (the page as
 /// last seen, `isContentReady`) until the web view comes: once the screen has been still for
 /// `neighbourWebViewDelay`, at once when a touch or swipe heads to the tab (`warmAhead`), or
 /// when it becomes the active tab (its page makes it, as before).

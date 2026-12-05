@@ -186,7 +186,7 @@ describe("cmux-dns-check", () => {
   });
 
   test("only the first 10 minutes of a long tailscaled run are read, where it logs its DNS mode", async () => {
-    // huge-blue, 8 h into a run: the whole run's journal (380k lines) outlasted the 10 s read.
+    // a fleet host, 8 h into a run: the whole run's journal (380k lines) outlasted the 10 s read.
     const started = "Sun 2026-10-25 20:41:14 UTC";
     const at = Math.floor(Date.parse("2026-10-25T20:41:14Z") / 1000);
     const r = await check({ resolves: ["github.com", "huge-blue.tail1234.ts.net"], tailscale: { status: LOGGED_IN, dnsLog: RESOLVED_MODE, started } });

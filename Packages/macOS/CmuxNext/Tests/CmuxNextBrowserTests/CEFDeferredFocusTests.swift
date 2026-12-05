@@ -840,7 +840,7 @@ import Testing
     /// Lawrence 2026-11-19: "i did cmd n and started typing and it didnt have focus". Cmd-N typed in a page (a New Tab
     /// page, a chat) left that page's own window key, a child of the same cmux window. The new workspace's New Tab page was
     /// granted focus (its renderer took it and reported its field ready), but its window did not become key. The keys held
-    /// for it went on to the key window, the old page, which the switch hid (cmux23 bench, cmdn-typing: "hllo world 123",
+    /// for it went on to the key window, the old page, which the switch hid (a fleet host bench, cmdn-typing: "hllo world 123",
     /// "lo world 123"). The page window takes the keys from another page window of the cmux window that shows it: one key
     /// change.
     @Test func aGrantTakesTheKeysFromAnotherPageWindowOfTheSameCmuxWindow() throws {
@@ -922,7 +922,7 @@ import Testing
 
     /// The page of the workspace Cmd-N built before its key (#36962) is unhidden in the key's turn and the focus applier
     /// asks for focus in that turn. Granted then, the grant and the page window's order-in ran before the first frame
-    /// (Time Profiler, cmux22: 10 ms of the swap turn, the key window changed 18-25 ms after the key). A page that becomes
+    /// (Time Profiler, a fleet host: 10 ms of the swap turn, the key window changed 18-25 ms after the key). A page that becomes
     /// shown in a turn takes no focus in that turn and exactly one grant after its commit; a page shown before the turn
     /// still takes it at once.
     @Test func aPageShownInThisTurnTakesFocusOnlyAfterTheCommit() throws {
@@ -954,7 +954,7 @@ import Testing
     /// The cmux window that shows a test's page, as on screen unless a test says it is not (``onScreen``). A grant waits
     /// while its window is not on screen (`CEFTab.grantFocus`, #55174: Restart to Update shows its windows one per frame).
     /// Ordering a test window in (#70291) does not make it on screen under `swift test` on the fleet: 17 tests still
-    /// failed with `FocusSpyShim.granted == []`, on aws-m4pro-2 (step a81076b9) and on the display worker cmux32
+    /// failed with `FocusSpyShim.granted == []`, on a fleet host (step a81076b9) and on the display worker a fleet host
     /// (e3ff31dd). The agent render window sits off every screen by design, so it needs this to reach its guard either way.
     final class ShownWindow: NSWindow {
         /// Whether the window is on screen. A change is reported to ``occlusionChanged``, as AppKit reports a window
@@ -1041,7 +1041,7 @@ import Testing
     /// SWITCH STALL 5: Cmd-N's page (built before the key, hidden) is unhidden in the key's turn. The fork orders its
     /// input window in (addChildWindow, then the overlay panel's re-add above it) from a run-loop observer it means for
     /// after the commit, but on macOS 27 that observer fires on the key pass's exit, before the commit: 7.6 ms of
-    /// window-server work before the first frame on every press (Time Profiler, cmux22, macOS 27.0, 60 Hz, 2a93dae4).
+    /// window-server work before the first frame on every press (Time Profiler, a fleet host, macOS 27.0, 60 Hz, 2a93dae4).
     /// A hosted page shown in a turn stays detached for that turn (its pixels show from the hosted context, no window is
     /// ordered), attaches after the turn's commit, and a focus ask in the turn is granted only after the attach.
     @Test func aHostedPageShownInThisTurnOrdersItsWindowInOnlyAfterTheCommit() throws {
@@ -1091,7 +1091,7 @@ import Testing
     /// content lifecycle reveals the tab after (`TabContentCache.reveal`). The page took no first-frame hold: the
     /// show saw a hidden host, and the leaving page's window at the same rect passed for the incoming page's. The fork
     /// then ordered the window in from its run-loop exit observer, 6.7 ms of window-server work per switch that ran
-    /// before the turn's commit in 18 of 40 switches (aws-m4pro-7, macOS 26.7, 120 Hz: commit 17.8 ms after the key
+    /// before the turn's commit in 18 of 40 switches (a fleet host, macOS 26.7, 120 Hz: commit 17.8 ms after the key
     /// against 5.3 ms, first frame 49 to 66 ms against 16 to 25 ms).
     @Test func aPageSwitchedToInItsPaneOrdersItsWindowInOnlyAfterTheFrame() throws {
         let (runtime, root) = try FocusSpyShim.runtime()

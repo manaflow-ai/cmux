@@ -51,7 +51,7 @@ the before and after frames in the PR body ([cmux-next-ios/CLAUDE.md](../cmux-ne
 ## Slots
 
 - `ios-live slots` lists every slot, its base and its holder. Hosts: `IOS_LIVE_HOSTS` (default the reserved ios
-  pool: aws-m4pro-1, aws-m4pro-7, cmux25 to cmux33), 3 slots each.
+  pool: fleet hosts to a fleet host), 3 slots each.
 - A supervisor on each slot host keeps the first slot built at the tip of `feat-cmux-next` (rebuilt nice'd within
   30 min of a base move, its test tree warmed too), and `lease take` hands out an already built slot before a cold
   one. A cold slot costs an FFI and app build first (over 15 min on a loaded host, 2026-11-29).

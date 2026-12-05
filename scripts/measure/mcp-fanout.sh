@@ -80,7 +80,7 @@ fi
 [[ -x "$bin" ]] || { echo "MCP-FANOUT no acpmux at $bin" >&2; exit 3; }
 echo "MCP-FANOUT-ACPMUX $("$bin" --version 2>&1 | head -1)"
 
-# A bench Mac may have no npm (cmux20-bench had none): measure_ensure_npm fetches a pinned Node, checked against
+# A bench Mac may have no npm (a fleet host had none): measure_ensure_npm fetches a pinned Node, checked against
 # nodejs.org's SHASUMS256 (scripts/measure/pinned-node.sh).
 . "$root/scripts/measure/pinned-node.sh"
 measure_ensure_npm "$work/node" MCP-FANOUT

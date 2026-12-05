@@ -14,7 +14,7 @@
 # 2 readers. Fleet Macs only, never an interactive machine:
 #   scripts/measure/qos-load-bench.sh DIR [SECONDS=30] [ROUNDS=3] [SPIN_X=1] [TIERS=agent_tier]
 # SPIN_X multiplies the spinner threads (1: ~1.2 per core; 8: ~8.4 per core, a load average near
-# 8x cores, as air-blue and cosmic-gray report at their starved hangs: field-hang-seconds-tenth).
+# 8x cores, as fleet hosts report at their starved hangs: field-hang-seconds-tenth).
 # TIERS is a comma- or space-separated list of load cells after load_default: agent_tier (`taskpolicy -c
 # utility -d utility`), nice10 (`nice -n 10`, what reach and air-blue-build-guard give a build) and
 # bg (`taskpolicy -b`, PRIO_DARWIN_BG: throttled CPU and disk).

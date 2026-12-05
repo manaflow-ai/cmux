@@ -7,7 +7,7 @@ import CmuxNextDaemonService
 import Foundation
 import Testing
 
-/// `cmux cloud new-machine --persistent --size medium --name lane-vm-1 --bootstrap lane
+/// `cmux cloud new-machine --persistent --size medium --name a fleet host --bootstrap lane
 /// --bootstrap-script FILE` makes a lane host in one call (leo-workspace machines/lane-vms.md):
 /// the options parse into one request, the create sends its size and idle pause, and the
 /// bootstrap goes over the file API and starts with one short exec.

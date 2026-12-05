@@ -32,7 +32,7 @@ def plan(path):
 def timed(stamp, cwd, label, argv, n):
     # A -### plan names the driver's temporary folders, which only a real run makes.
     # Only output-like paths: a plugin spec (`-load-plugin-executable DIR/plugins#Module`) or a toolchain
-    # path is not one, and Xcode.app is read-only (PermissionError on cmux23, 2026-11-23).
+    # path is not one, and Xcode.app is read-only (PermissionError on a fleet host, 2026-11-23).
     for arg in argv[1:]:
         parent = os.path.dirname(arg)
         if not os.path.isabs(arg) or "#" in arg or os.path.exists(parent) or ".app/Contents/" in arg:

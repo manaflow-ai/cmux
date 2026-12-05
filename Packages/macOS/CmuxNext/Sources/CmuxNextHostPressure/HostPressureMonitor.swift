@@ -64,7 +64,7 @@ public actor LocalHostPressureSource: HostPressureSource {
 /// its window comes back into sight), then again only on a memory pressure
 /// event or a `refresh()`, never on a timer: the 15 s read it
 /// had woke the idle app and asked its acpmux for `_acpmux/status` every 15 s
-/// (cmux20-bench 2026-12-02). Stop condition: `stop()`,
+/// (a fleet host 2026-12-02). Stop condition: `stop()`,
 /// which the app calls when its last window closes or it quits; cleanup:
 /// it cancels the dispatch source and any read in flight, and ends
 /// the run, so a hop or a level change already queued from it is dropped.

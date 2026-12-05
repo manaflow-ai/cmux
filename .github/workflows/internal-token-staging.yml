@@ -67,7 +67,7 @@ jobs:
       - name: Mint INTERNAL_TOKEN, seal it, put it on cmux-platform-staging and cmux-api-staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
           # manaflow-ai/cmux environment cloud-vm-staging's public key (not a secret), read from
           # repos/manaflow-ai/cmux/environments/cloud-vm-staging/secrets/public-key on 2026-11-10. `put` checks it
           # against the live key and writes nothing when GitHub has rotated it: update the pin and rerun.

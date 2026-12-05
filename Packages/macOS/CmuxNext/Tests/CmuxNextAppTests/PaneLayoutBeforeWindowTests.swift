@@ -4,7 +4,7 @@ import CmuxNextTestSupport
 import Testing
 
 /// moveWorkspaceToNewWindow in STRESS stalled the main thread 4.77 s (every-action sweep, macOS 27,
-/// cmuxs-Mac-mini-4): the new window's workspace content builds its layout before the root has a window or a
+/// a fleet host): the new window's workspace content builds its layout before the root has a window or a
 /// size, and `applyPresentation` laid every pane's subtree out synchronously at the empty viewport's frames,
 /// so Auto Layout broke unsatisfiable constraints in every pane's strip and content (NSISEngine
 /// handleUnsatisfiableRow). Content is laid out at a real size only: by the window's layout pass once the root

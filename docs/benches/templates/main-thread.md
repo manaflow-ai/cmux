@@ -39,4 +39,4 @@ import Testing
 ```
 
 Copy from: `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/AcpmuxChatRowsBench.swift` (100k rows, ratio <= 1.2).
-Rendering and main-thread findings go to the Chrome-model RFD lane (fs-agent-lane-4/chrome-model-rfd).
+Rendering and main-thread findings go to the Chrome-model RFD lane (a fleet host/chrome-model-rfd).

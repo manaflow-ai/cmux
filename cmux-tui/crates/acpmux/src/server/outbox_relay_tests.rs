@@ -12,7 +12,7 @@ use futures::future::BoxFuture;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering::SeqCst;
 
-/// The id huge-blue's last list gave its session `lane`.
+/// The id a fleet host's last list gave its session `lane`.
 const LANE: &str = "0190f2a4-7c1e-7d3a-9f00-0123456789ab";
 
 #[derive(Default)]
@@ -89,7 +89,7 @@ fn receipt(state: &str, to: Target) -> Receipt {
     receipt
 }
 
-/// This daemon with the relay on, and huge-blue a peer that is down after it listed `lane`.
+/// This daemon with the relay on, and a fleet host a peer that is down after it listed `lane`.
 fn setup(fake: FakeHub) -> (Arc<Hub>, Arc<FakeHub>) {
     let (hub, fake, _) = setup_peer(fake);
     (hub, fake)

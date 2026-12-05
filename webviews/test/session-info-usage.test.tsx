@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture chat titles and hosts.
 // Session Info's Usage (inspector/UsageSection.tsx): what a chat spent in the last 24 hours, from
 // acpmux's `usageStats` on the session summary, and every session acpmux lists, this Mac's and its
-// peers', sorted by 24h cost or by context. Leo, 2026-10-30: "that visibility into huge-blue guys
+// peers', sorted by 24h cost or by context. Leo, 2026-10-30: "that visibility into a fleet host guys
 // was (and is?) pretty bad i feel like we can make more improvements to acpmux/cmux-next".
 // Every section in view (`setSessionInfoMore(true)`): the panel's compact default view is
 // session-info-compact-default.test.tsx's.

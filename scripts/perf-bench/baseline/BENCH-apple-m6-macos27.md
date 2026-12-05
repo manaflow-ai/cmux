@@ -1,9 +1,9 @@
-<!-- cmux20 (Apple M6, macOS 27.0), fleet step 6dd1020ca6392079a618a734 at feat-cmux-next 3330ea7facf0, 2026-10-20,
+<!-- a fleet host (Apple M6, macOS 27.0), fleet step 6dd1020ca6392079a618a734 at feat-cmux-next 3330ea7facf0, 2026-10-20,
      cmux NEXT nightly 3944134600801, 3 rounds. Tab switch rows: tagged Debug build at the same commit. -->
 
 # xbench, 2026-10-20: cmux NEXT against Chrome, Helium, Ardia, Dia, Safari
 
-Apple M6 (Mac18,5), 12 cores, 16 GB, macOS 27.0 (26A425), host cmux20, cmux ref `3330ea7facf0`. Medians over runs (n per cell in results.json, min-max there too). Lower is better.
+Apple M6 (Mac18,5), 12 cores, 16 GB, macOS 27.0 (26A425), host a fleet host, cmux ref `3330ea7facf0`. Medians over runs (n per cell in results.json, min-max there too). Lower is better.
 
 Versions: cmux NEXT (Chromium tab) 1.0.0-nightly.3944134600801, cmux NEXT (WebKit tab) 1.0.0-nightly.3944134600801, cmux NEXT (terminals) 1.0.0-nightly.3944134600801, Chrome 155.0.8059.85, Helium 0.19.4.1, Ardia 0.2.38, Dia 1.53.0, Safari 27.0.
 
@@ -65,7 +65,7 @@ tab-switch-matrix.py: one pane holding N tabs of a kind, warm; end-to-end = OS i
 - dia tab-switch: no visibilitychange seen
 - dia launch-window: no window within 30 s
 
-## Tab switch before and after (cmux20, Debug)
+## Tab switch before and after (a fleet host, Debug)
 
 Same host, same matrix, end-to-end p50 / p90 ms. Before: step 914d13021d593bfc1910ebc7 at [e775c2af222](https://github.com/manaflow-ai/cmux/commit/e775c2af222689df9d64549912b3f6f46384e7ce). After: a168's tab-switch rewrite, step 8a623e17ed6f5d146dc9718b at [0bb9f3250e3](https://github.com/manaflow-ai/cmux/commit/0bb9f3250e36a5521114b63beb9476eec1dbfaf4) (Markdown and chat were not in that run). Δ = after p50 − before p50.
 

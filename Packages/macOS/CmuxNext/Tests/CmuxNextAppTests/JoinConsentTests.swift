@@ -913,7 +913,7 @@ import Testing
         #expect(image.size.width >= 300 && image.size.height >= 80)
     }
 
-    /// Leo 2026-11-22 on air-blue: "i also couldnt find settings devices control". The sheet's Settings… opens
+    /// Leo 2026-11-22 on a fleet host: "i also couldnt find settings devices control". The sheet's Settings… opens
     /// Settings > Devices at the switch it asks about (``SettingsPageAnchor``). It answers nothing and grants
     /// nothing, from any press (a click, Accessibility): the sheet stays up with nothing written, and Allow
     /// still answers only the person's own click (``allowAnswersOnlyThePersonsOwnClickOnAllow()``).

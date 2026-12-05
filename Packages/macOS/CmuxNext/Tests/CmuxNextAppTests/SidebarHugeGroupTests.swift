@@ -62,7 +62,7 @@ struct SidebarHugeGroupTests {
     }
 
     @Test func oneGroup1k() { _ = Self.measure("one-group", count: 1_000, shape: .oneGroup) }
-    /// 10,000 in one group on an M4 Pro (aws-m4pro-3). Before: open 647, fold 94, unfold 222, reorder 334 ms (a
+    /// 10,000 in one group on an M4 Pro (a fleet host). Before: open 647, fold 94, unfold 222, reorder 334 ms (a
     /// `DateComponentsFormatter` per row's age; a fold copied and sorted every member row). After: open 452, fold 58,
     /// unfold 129, reorder 235. The ceilings sit between the two, so they fail on the old code; the rest of the cost
     /// is row content made for every row of a layout (the next step: build only the rows in view).

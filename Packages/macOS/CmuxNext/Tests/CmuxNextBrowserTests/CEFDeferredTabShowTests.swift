@@ -51,7 +51,7 @@ import Testing
     /// `CEFAgentRelay.createBrowser`), before the creation after the frame. The page is shown as one made after the
     /// frame is: Chromium's active tab in the one `tab_add`, layer hosting showing it, its page window placed over the
     /// pane's view. The creation after the frame found the browser made and skipped the show, so the rebuilt page kept
-    /// no keyboard (in-tree-pages first-load-focus, ofe-before3-side page 3 and the cmux17 run's page 3).
+    /// no keyboard (in-tree-pages first-load-focus, ofe-before3-side page 3 and the fleet host run's page 3).
     @Test func aPageAnAgentMakesInTheTurnItShowsIsShownAndPlacedAsOneMadeAfterTheFrame() throws {
         let (runtime, root) = try Self.runtime()
         defer { try? FileManager.default.removeItem(at: root) }

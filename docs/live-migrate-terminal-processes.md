@@ -88,7 +88,7 @@ and Terminal.app have no such API.
   `Platform identifier=26` (platform binary). With SIP on, even root cannot get
   the task port of a platform binary. Hardened binaries refuse debuggers that
   lack Apple's restricted entitlements.
-- aws-m4pro-3 (SIP **disabled**, root): `task_for_pid` succeeded for every
+- a fleet host (SIP **disabled**, root): `task_for_pid` succeeded for every
   target. `sudo lldb -p PROBE` ran `open("/dev/ttys001")`, `dup2` onto 0, 1
   and 2, and `signal(SIGHUP, SIG_IGN)`. Then the stand-in emulator was killed.
   The probe stayed alive and its output went to the new pty (`beat 13..16`,

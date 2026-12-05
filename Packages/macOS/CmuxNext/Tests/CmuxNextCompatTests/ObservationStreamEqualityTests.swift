@@ -26,7 +26,7 @@ import Testing
         var mark = Mark(value: 0)
     }
 
-    /// REOPEN-F7 (9 of 10 sampled stalls of the turn after a reopen's first window commit, cmux18 job cea96828): the
+    /// REOPEN-F7 (9 of 10 sampled stalls of the turn after a reopen's first window commit, a fleet host job cea96828): the
     /// lookup ran in `makeAsyncIterator` for every stream of an app type. The first value needs no `==`: the lookup
     /// waits for the second, and then dedupes as before.
     @Test func anAppTypeStreamLooksUpEqualityOnlyWhenASecondValueComes() async {

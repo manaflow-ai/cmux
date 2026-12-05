@@ -14,7 +14,7 @@
 // style and layout left for the frame. Frame intervals are reported, not held: they measure the host as much as the
 // page, and CI runs the dev-server browser files side by side (one frame in twelve came 33 ms apart
 // there, job 119122855521). Pierre highlighting a closed fence (120 ms in Chromium, 1.1 s in WebKit
-// on cmux16) is not the page's work and the frames it held are reported apart: this dev page has no
+// on a fleet host) is not the page's work and the frames it held are reported apart: this dev page has no
 // highlight worker, and the app's page highlights in one (highlightPool.ts).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
@@ -33,7 +33,7 @@ await requireBrowserLane("streaming-text-frames.test.ts", async () => {
   /// The budget a streaming reply keeps.
   const BUDGET = {
     /// The 95th percentile of a frame's work while the reply streams, and the most any frame takes.
-    /// On cmux16 at load 20: 9-11 and 15-20 ms in Chromium, 6-7 and 15-26 ms in WebKit.
+    /// On a fleet host at load 20: 9-11 and 15-20 ms in Chromium, 6-7 and 15-26 ms in WebKit.
     p95WorkMs: 16.7,
     maxWorkMs: 50,
     /// Blocks above the one being written that move or change height.
@@ -152,7 +152,7 @@ await requireBrowserLane("streaming-text-frames.test.ts", async () => {
       expect(overLayout(report)).toEqual([]);
       expect(report.longTasks?.duringStream ?? []).toEqual([]);
       // A frame's work is wall-clock time, so a host that starves the page can break it once (on
-      // cmux16 at load 25, one run's grammar load took 850 ms, 40 times its usual 20). The work
+      // a fleet host at load 25, one run's grammar load took 850 ms, 40 times its usual 20). The work
       // budget fails when two runs in a row break it.
       if (overWork(report).length === 0) return;
       console.warn(`streaming-text-frames ${label}: over the work budget once (${overWork(report).join("; ")}); again`);

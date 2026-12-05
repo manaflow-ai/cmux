@@ -13,7 +13,7 @@ import Foundation
 import QuartzCore
 import Testing
 
-/// REOPEN-F1 (reopen film, cmux24, 5 of 5 cycles, 2026-11-02): after Cmd-Q (keep sessions) and reopen, the
+/// REOPEN-F1 (reopen film, a fleet host, 5 of 5 cycles, 2026-11-02): after Cmd-Q (keep sessions) and reopen, the
 /// window's first frame showed the first terminal with its last content, but the other visible terminal pane
 /// was empty for 125-200 ms. The app makes at most one new surface per display frame
 /// (`ContentPresentationScheduler`), and a terminal's saved frame showed only on its surface, so every pane after

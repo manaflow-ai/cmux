@@ -50,7 +50,7 @@ Range on feat-cmux-next: 33dbf5d73136..88507c515693 (launchd fix 7912a1fa3c51, `
   After that it still refuses and removes nothing.
 - Test: `tests/service_ownership.rs`
   `uninstall_waits_for_launchd_to_drop_the_job_after_its_bootout` (red run 44960533335). Real
-  launchd install and uninstall twice on cmux15: no plist, no job, no hold folder left.
+  launchd install and uninstall twice on a fleet host: no plist, no job, no hold folder left.
 
 ### Known gaps (closed below, in "Follow-up: the two known gaps")
 
@@ -81,12 +81,12 @@ Two gaps left open by R-002/R-004/R-005 are now closed at their root.
   any ACL allow entry (a folder that passes `allow read,file_inherit` on) is removed and the command
   refuses, naming `chmod -N` for the folder: another account could have opened it.
 - Tests: `tests/service_ownership.rs` (10 new). Red on the code before the fix: Linux runs
-  44972866606 and 44974778143; macOS on cmux15 (5 of 5 red, the two macOS ACL tests included).
+  44972866606 and 44974778143; macOS on a fleet host (5 of 5 red, the two macOS ACL tests included).
   Codex r28 (BLOCK, 3 findings, fixed), r28b, r28c and r28d (BLOCK, 1 finding each, fixed).
 
 ## Follow-up: the two known gaps (cmux-server, cmux-server-core, cmux-tui-core, cmux-tui)
 
-Real runs on cmux15 (launchd, macOS 27) and Linux fleet runners (systemd 255) found the causes.
+Real runs on a fleet host (launchd, macOS 27) and Linux fleet runners (systemd 255) found the causes.
 
 - **Uninstall left the shells, on macOS and on Linux.** A terminal host (`cmux-tui __terminal-host`)
   runs in a session of its own and ignores a SIGTERM that does not come from PID 1
@@ -103,7 +103,7 @@ Real runs on cmux15 (launchd, macOS 27) and Linux fleet runners (systemd 255) fo
     so uninstall reads nothing of its process: no environment, no arguments (cmux-next does not
     scan processes, `plans/cmux-next/pty-holder.md` section 4; an earlier version of this change
     read `/proc/PID/environ` and `KERN_PROCARGS2`, and the push gate refused it). The daemon exits
-    0. launchd starts a new one at once (the session plist has `KeepAlive=true`; a probe on cmux15
+    0. launchd starts a new one at once (the session plist has `KeepAlive=true`; a probe on a fleet host
     showed that `launchctl disable` does not stop that for a loaded job); the bootout ends it, and
     the sweep below ends any terminal it started. The `disable --now` that follows cancels
     systemd's restart (`RestartSec=3`). Another pid, another session, or no answer (a
@@ -161,7 +161,7 @@ Real runs on cmux15 (launchd, macOS 27) and Linux fleet runners (systemd 255) fo
     `daemon start` runs `--headless`, and a headless owner reaps only with
     `--terminal-reap-grace-seconds` (`daemon ensure` passes 30). Now the session unit passes it too
     (`cmux-server-core` `units/session.rs` `SESSION_REAP_GRACE_SECONDS`, in the plist and in
-    `ExecStart`; a unit without it still parses as cmux's). Seen on cmux15: refused at +13 s, stopped
+    `ExecStart`; a unit without it still parses as cmux's). Seen on a fleet host: refused at +13 s, stopped
     at +32 s.
   - The refusal also says which live terminals belong to closed tabs and will be reaped
     (`error_details.closed_tabs`, message "... of closed tabs, which end after the reap grace unless
@@ -199,12 +199,12 @@ Real runs on cmux15 (launchd, macOS 27) and Linux fleet runners (systemd 255) fo
   `-D warnings` on cmux-server and cmux-server-core, clippy on cmux-tui-core and cmux-tui with `-A
   unused_qualifications` because `language_packs.rs` fails it at the base, the cmux-server and
   cmux-server-core tests, the core idle-stop and reaper tests, the cmux-tui `local_owner` tests);
-  macOS on cmux15 (the same tests).
+  macOS on a fleet host (the same tests).
 - Real runs, two cycles of install, `daemon stop --if-idle` and uninstall each, lock file included:
-  - launchd on cmux15. Before the fix (0412ec9b): hosts left after uninstall, and the next install's
+  - launchd on a fleet host. Before the fix (0412ec9b): hosts left after uninstall, and the next install's
     daemon refused `--if-idle` with "1 live terminal". After: no daemon, host, shell, plist or lock
     file left in either cycle; the lock file is 0600 while installed and gone after uninstall.
-    In two of the later runs, under load average 9 to 10 (another build on cmux15), `workspace
+    In two of the later runs, under load average 9 to 10 (another build on a fleet host), `workspace
     create` answered `mutation.outcome_unknown` (exit 3) though it made the workspace and its
     terminal; the checks after it passed. Not looked into here: it is outside this change.
   - systemd on Linux (systemd 255): [44981182362](https://github.com/manaflow-ai/cmux/actions/runs/44981182362) and, with the

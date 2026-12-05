@@ -4,7 +4,7 @@ import Testing
 @testable import CmuxNextAgentPane
 
 /// A launch that loses the start race to another client (Leo, 2026-10-24: "clicking the allow
-/// buttons didn't do anything. Restarting it did something."). On cosmic-gray the app handed off
+/// buttons didn't do anything. Restarting it did something."). On a fleet host the app handed off
 /// an old daemon after an update; its own launch exited because the old one still held
 /// `daemon.lock`, and the daemon that won took the socket. The app then used the winner without
 /// enrolling its person key: a signed daemon gets the key only from `_acpmux/person_enroll`, so

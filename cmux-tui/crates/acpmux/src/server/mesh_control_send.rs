@@ -99,7 +99,7 @@ pub(super) fn start_error(e: HubError, asked: &Asked) -> RpcError {
     // host's refusal. An automatic `new` moves on to the next candidate (`place::try_next`), and
     // the same `new` again leaves `host` out of the pick, so it is retryable. Before, it read
     // `retryable: false` with `candidates: null`, and a caller that trusted it stopped while
-    // naming any idle listed machine worked (2026-11-29 10:14Z, fs-agent-lane-59).
+    // naming any idle listed machine worked (2026-11-29 10:14Z, a fleet host).
     let unlisted = code == crate::cli::place::HUB_UNLISTED;
     let retryable = unlisted || crate::mesh_retry::transient(&e, false);
     // A failure that passes (a 5xx, a 429, no answer) is the hub's: `host` was never asked, and

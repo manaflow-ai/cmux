@@ -11,7 +11,7 @@
 #   head=SHA     arm B, the measured commit (40 hex)
 #   rounds=N     measurements per arm (default 2, at most 6)
 #   anything else goes to both arms' split-spring.sh (--suite=..., --quick, --vdisplay=HZ, --config=..., ...).
-# Why (goal instant-splits, 2026-11-28): every splits A/B was pinned --pin-strict to cmux20-bench, the one Mac with the
+# Why (goal instant-splits, 2026-11-28): every splits A/B was pinned --pin-strict to a fleet host, the one Mac with the
 # `bench` label, so one lane's 12 pins, 6 urgent person steps and 7 per-PR split tables queued 9-16 h for one host
 # while the other gui measure Macs took none of them. One step that measures both arms needs no particular Mac.
 # Leo, 2026-11-28: "Ok well we can't be letting important rfds like that take breaks unless I put in fleet wide

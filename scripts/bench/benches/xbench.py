@@ -111,7 +111,7 @@ class XBench(Bench):
         "idle_wakeups_20", "idle_wakeups_home", "tab_switch_e2e", "palette_open",
         "budget_memory_total", "budget_memory_home", "budget_idle_cpu", "budget_idle_cpu_home",
         "budget_idle_wakeups", "budget_idle_wakeups_home")}
-    # The resource budget on the newest NIGHTLY: one round, no build (about 15 minutes on cmux20-bench).
+    # The resource budget on the newest NIGHTLY: one round, no build (about 15 minutes on a fleet host).
     nightly = True
     nightly_args = {"browsers": "cmux-budget", "launches": "0", "rounds": "1"}
 

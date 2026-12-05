@@ -5,7 +5,7 @@
 # judges recovery, the page's text and the turn's words. It kills only its own tagged app and that app's daemon:
 #   cmux-ci run --class light --display --script scripts/measure/agent-conn-chaos.sh \
 #     --ref <sha> --artifact artifacts/agent-conn-chaos/result.json [--arg=--cases=daemon-sigkill,app-sigkill]
-# Fleet Macs only: it refuses cosmic-gray, air-blue, huge-blue and big-red by name, before building.
+# Fleet Macs only: it refuses fleet hosts and a fleet host by name, before building.
 # The log prints one AGENT-CONN-CHAOS line per case and the table between AGENT-CONN-CHAOS-TABLE-BEGIN and -END.
 # Exit status: the suite's (0 only when every case passed or failed as its XFAIL mark says).
 set -euo pipefail

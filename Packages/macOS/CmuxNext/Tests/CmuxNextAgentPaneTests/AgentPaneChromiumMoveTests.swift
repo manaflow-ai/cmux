@@ -312,7 +312,7 @@ struct AgentPaneChromiumMoveTests {
         return values.count == 2 ? NSSize(width: values[1], height: values[0]) : nil
     }
 
-    /// SPLIT OPEN (2026-11-10, films of #39993 on aws-m4pro-8, 120 Hz): Cmd-Shift-D's new pane showed no chat for 75 to
+    /// SPLIT OPEN (2026-11-10, films of #39993 on a fleet host, 120 Hz): Cmd-Shift-D's new pane showed no chat for 75 to
     /// 84 frames (about 650 ms). Its New Tab spare is moved into the pane while the pane is on its split's spring, so
     /// its first layout there is at a size the pane leaves in the next frame (242 pt of 459 in the film's trace). The
     /// page waited outside the window for a frame at THAT size, got each later size of the spring and never drew

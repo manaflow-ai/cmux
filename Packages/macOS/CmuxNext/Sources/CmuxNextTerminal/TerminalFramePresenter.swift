@@ -56,7 +56,7 @@ final class TerminalFramePresenter {
     /// Refreshes from the grid's send a resize's new size waits for the program's redraw at that grid (RESIZE P0 12).
     /// From the refresh the grid went in, not the request's (RESIZE P0 23): a grid the coalescer held to the next refresh
     /// gave the program one refresh less (P0 22, film 034647).
-    /// Send -> first presented program frame, cmux21 1x 120 Hz (diag 2b50b18e): px-keys-held p99 11.7 ms, px-keys-single
+    /// Send -> first presented program frame, a fleet host 1x 120 Hz (diag 2b50b18e): px-keys-held p99 11.7 ms, px-keys-single
     /// p99 17.4 ms, about 2 refreshes; 3 covers p99 with one refresh of slack (m55: at most 3 refreshes from the send). A
     /// grid the coalescer held waits at most one refresh more (or its 25 ms backstop when no refresh comes), so from the
     /// request the worst case is 4 refreshes.

@@ -511,7 +511,7 @@ jobs:
             echo "::notice title=perf cron::the build-fleet client is not installed on runner $RUNNER_NAME; no part ran"
             exit 0
           fi
-          python3 -I scripts/cmux-next/perf-cron.py fleet-check --client "$client" --worker "${WORKER:-cmux20-bench}" --yield-mode "$YIELD_MODE" \
+          python3 -I scripts/cmux-next/perf-cron.py fleet-check --client "$client" --worker "${WORKER:-${{ vars.PERF_BENCH_WORKER }}}" --yield-mode "$YIELD_MODE" \
             --not-started "$out/not-started.json" --output "$RUNNER_TEMP/fleet.out" | tee "$RUNNER_TEMP/fleet.log"
           { echo "### perf cron fleet check"; echo; sed -n 's/^perf-cron fleet: //p' "$RUNNER_TEMP/fleet.log"; } >> "$GITHUB_STEP_SUMMARY"
           if ! grep -qx 'ok=true' "$RUNNER_TEMP/fleet.out"; then
@@ -521,7 +521,7 @@ jobs:
             exit 0
           fi
           python3 -I scripts/cmux-next/perf-cron.py run-part --client "$client" --sha "$SHA" --args "$PART_ARGS" \
-            --artifact "$PART_ARTIFACT" --run-seconds "$RUN_SECONDS" --worker "${WORKER:-cmux20-bench}" --key "perf-cron-${SHA:0:12}-${PART}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --artifact "$PART_ARTIFACT" --run-seconds "$RUN_SECONDS" --worker "${WORKER:-${{ vars.PERF_BENCH_WORKER }}}" --key "perf-cron-${SHA:0:12}-${PART}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --out "$out" | tee "$RUNNER_TEMP/part.log"
           { echo "### perf cron part $PART at ${SHA:0:12}"; echo; sed -n 's/^perf-cron part: //p' "$RUNNER_TEMP/part.log"; } >> "$GITHUB_STEP_SUMMARY"
 

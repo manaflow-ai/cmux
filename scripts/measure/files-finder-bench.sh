@@ -8,7 +8,7 @@
 # session with Automation allowed, so it runs only with CMUX_FILES_BENCH_FINDER_EVENTS=1, from a
 # session whose person answers the Automation ask. A fleet job never sends it: macOS asks
 # "wants access to control Finder" in the worker's name on a screen nobody answers
-# (cmux-austin-mini-0, 2026-11-19); the row says n/a.
+# (a fleet host, 2026-11-19); the row says n/a.
 set -euo pipefail
 RUNS="${CMUX_FILES_BENCH_RUNS:-7}"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

@@ -5,7 +5,7 @@ import Testing
 /// A fleet kit moves the app's downloads out of the account's real ~/Downloads with
 /// `CMUX_NEXT_DOWNLOADS_DIR` (Debug and bench builds). Without it every kit that
 /// checks a download made macOS ask for Downloads folder access, in prompts that
-/// covered the capture minis' screens (cmux18, 21, 22, 23) and broke mouse journeys.
+/// covered the capture minis' screens (a fleet host, 21, 22, 23) and broke mouse journeys.
 @MainActor
 @Suite struct DownloadsFolderTests {
     private let userDownloads = URL(filePath: "/Users/someone/Downloads", directoryHint: .isDirectory)

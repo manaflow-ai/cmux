@@ -24,7 +24,7 @@
 # check-pool-whole.txt), so a PR still lowers the row before it merges and the
 # ratchet only goes down. The pre-push gate runs it without the flag, like the
 # sibling ratchets (check-no-raw-spawn.py, check-no-process-scan.py): a push
-# that removed a site is never refused for it (fs-agent-lane-39, 2026-11-27:
+# that removed a site is never refused for it (a fleet host, 2026-11-27:
 # lane/shrink-census-r3's WIP checkpoint refused 18 h for two stale
 # classic-ids rows, "no longer has com.cmuxterm.app: delete its row").
 #

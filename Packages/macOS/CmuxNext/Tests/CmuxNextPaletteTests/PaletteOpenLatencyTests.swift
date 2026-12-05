@@ -68,7 +68,7 @@ struct PaletteOpenLatencyTests {
 
     /// The main thread's CPU time for `body`: work elsewhere on the host (another app, the next job on a shared
     /// fleet runner) delays the main thread without adding to this. The wall clock counted those delays: under
-    /// threads at the highest QoS taking every core, a 1 ms sidebar toggle read 70-90 ms (aws-m4pro-1, 2026-10-21).
+    /// threads at the highest QoS taking every core, a 1 ms sidebar toggle read 70-90 ms (a fleet host, 2026-10-21).
     private static func mainThreadCPU(_ body: () -> Void) -> Duration {
         func now() -> Duration {
             var spent = timespec()

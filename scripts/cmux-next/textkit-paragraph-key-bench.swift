@@ -1,7 +1,7 @@
 import AppKit
 // The key cost at the end of one long paragraph, TextKit 2 against TextKit 1 (offscreen NSTextView; a key's insert,
 // layout and display). Run on a fleet Mac with a GUI session: swiftc -O -o /tmp/tk-para textkit-paragraph-key-bench.swift && /tmp/tk-para
-// cmux21, macOS 27, p50: TextKit 2 0.59 / 0.97 / 2.10 / 2.82 ms at 250 / 1000 / 3000 / 6000 characters; TextKit 1 0.33 / 0.32 / 0.34 / 0.45 ms.
+// a fleet host, macOS 27, p50: TextKit 2 0.59 / 0.97 / 2.10 / 2.82 ms at 250 / 1000 / 3000 / 6000 characters; TextKit 1 0.33 / 0.32 / 0.34 / 0.45 ms.
 @MainActor func run(tk2: Bool, chars: Int) -> (Double, Double) {
     let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
     let sv = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 295))

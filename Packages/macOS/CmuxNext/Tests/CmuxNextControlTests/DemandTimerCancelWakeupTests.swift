@@ -4,7 +4,7 @@ import Darwin
 import Foundation
 import Testing
 
-/// A cancelled or replaced deadline must not wake the process later (app idle, cmux20-bench, 2026-11-27: the app at
+/// A cancelled or replaced deadline must not wake the process later (app idle, a fleet host, 2026-11-27: the app at
 /// 3.14/s against a 1.0/s budget). A `DemandTimer` slept in a `Task`, and Swift's `Task.sleep` cannot take back
 /// the dispatch timer under it: cancel ends the sleep at once, yet that timer still fires at the old deadline and
 /// wakes a thread, which macOS counts as a timer wakeup of the app. So every reset, cancel and ride on another wake

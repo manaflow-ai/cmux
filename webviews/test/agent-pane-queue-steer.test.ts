@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
-// Queued and steering prompts as Leo saw them on cosmic-gray (2026-10-13): the queued prompts drew
+// Queued and steering prompts as Leo saw them on a fleet host (2026-10-13): the queued prompts drew
 // under the chat's pull request bar, one truncated line each, a prompt sent now looked like any
 // queued one, and a steer's bubble never said whether the agent took it. The page is the pane's dev
 // entry (vite.config.acpmux-pane.mjs) with its browser host, talking JSON-RPC over a WebSocket to a
@@ -319,7 +319,7 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
     });
 
     test("the queue takes its own place in the stack: nothing is cut off or drawn over", async () => {
-      // The pane's size in a cmux window (Leo's recording, cosmic-gray).
+      // The pane's size in a cmux window (Leo's recording, a fleet host).
       // The next command waits for an answer while the queue holds a long prompt.
       const asks: Step[] = [
         [

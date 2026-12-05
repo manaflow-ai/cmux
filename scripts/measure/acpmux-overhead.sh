@@ -118,7 +118,7 @@ done
 [[ "$crate" =~ ^[a-z0-9_-]{1,64}$ ]] || { echo "acpmux-overhead.sh: crate= is a cmux-tui package name" >&2; exit 2; }
 [[ "$bench" != build-turn || "$harness" == claude ]] || { echo "acpmux-overhead.sh: bench=build-turn runs harness=claude only" >&2; exit 2; }
 # Every tool this bench always calls, checked before anything runs, so a worker without one says
-# which at once instead of failing after a build. npm is not one: a worker without it (cmux20-bench, ultra2) gets
+# which at once instead of failing after a build. npm is not one: a worker without it (a fleet host, ultra2) gets
 # a pinned Node from measure_ensure_npm (scripts/measure/pinned-node.sh), which needs curl, shasum and tar. Build tools are checked
 # where a build happens: cargo for the cmux fallback below, cargo and rustup in build-acpmux.sh when
 # no acpmux is cached, so a worker with cached builds is never refused for lacking them.

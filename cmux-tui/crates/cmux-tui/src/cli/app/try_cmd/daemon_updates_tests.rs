@@ -73,7 +73,7 @@ impl Inputs {
 }
 
 /// The updater's thread looked every 15 s plus jitter for as long as its daemon ran, also in an app that can never
-/// take a daemon update: cmux20-bench 2026-12-02, System Trace of an idle DEV app, `daemon-updates` ran 13 to 15
+/// take a daemon update: a fleet host 2026-12-02, System Trace of an idle DEV app, `daemon-updates` ran 13 to 15
 /// times every ~16 s in both cmux-tui daemons (each look reads the bundle's Info.plist, the managed policy and the
 /// settings, then the gate says no). A refusal that holds for the process's whole life (its bundle, build, session
 /// and environment never change) now ends the thread; one the person can change (the setting, the managed policy)

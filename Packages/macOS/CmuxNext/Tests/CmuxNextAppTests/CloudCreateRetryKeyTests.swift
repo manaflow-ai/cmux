@@ -170,7 +170,7 @@ import Testing
     }
 
     /// A create whose machine was gone before it answered (`cloud.machine.not_found {machine}`) is asked again with a new key,
-    /// at most twice; a gone snapshot, a quota refusal or a cancelled-out third try ends it (cosmic-gray 2026-11-27:
+    /// at most twice; a gone snapshot, a quota refusal or a cancelled-out third try ends it (a fleet host 2026-11-27:
     /// "Couldn't create Cloud machine X (no such machine in this team)").
     @Test func aCreateWhoseMachineWasGoneIsAskedAgainWithANewKey() {
         let gone = CloudAppOpFailure(code: "cmux.cloud.not_found", message: "no such machine in this team")

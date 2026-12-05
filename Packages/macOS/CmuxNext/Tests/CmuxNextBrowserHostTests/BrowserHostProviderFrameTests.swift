@@ -13,7 +13,7 @@ import Testing
 ///
 /// `FrameScheduler.app` is the one frame scheduler of the test process, and the suites of a run share that process:
 /// a window of a suite that runs beside this one ticks it too. The first form of this test compared its count over
-/// one call and failed whenever a window suite ran beside it (2026-11-10, aws-m4pro-9: green alone, red beside
+/// one call and failed whenever a window suite ran beside it (2026-11-10, a fleet host: green alone, red beside
 /// CmdTTabListReadersTests, `frames` 1 against 0); CI runs this target in one process with CmuxNextAppTests suites.
 /// So the proof is over a run of calls: ONE call that is answered while the scheduler delivered no frame shows
 /// that a reply needs none. A provider that handles host frames on this scheduler's frames again gets at least one

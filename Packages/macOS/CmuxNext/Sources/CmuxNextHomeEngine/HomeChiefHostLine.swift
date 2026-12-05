@@ -1,6 +1,6 @@
 /// Where a Chief conversation runs and the other host its card offers
 /// (the app's `HomeService.chiefHost(of:)`, ``HomeChiefSettingsView/setHost(place:switchTo:)``):
-/// "Runs in the cloud" with "Switch to cmux20", or nils for a Chief with one host.
+/// "Runs in the cloud" with "Switch to a fleet host", or nils for a Chief with one host.
 public nonisolated struct HomeChiefHostLine: Equatable, Sendable {
     /// The line under the Chief's name; nil keeps the engine's own line.
     public var place: String?

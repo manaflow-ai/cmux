@@ -918,7 +918,7 @@ def run(args):
                             for arm in order:
                                 busy = chrome_arm.load1()
                                 if busy >= args.max_host_load:
-                                    # Measured on aws-m4pro-8: at a 1-min load of 37 the capture had no callback for 13% of
+                                    # Measured on a fleet host: at a 1-min load of 37 the capture had no callback for 13% of
                                     # the refreshes, and the app's own frame clock did not show it. No number from such a run.
                                     record({"row": row, "load": load, "arm": arm, "status": "invalid", "round": rnd,
                                             "load1_before": busy, "method": METHOD,

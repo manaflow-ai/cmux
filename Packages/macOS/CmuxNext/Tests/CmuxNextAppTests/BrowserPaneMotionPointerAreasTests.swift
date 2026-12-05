@@ -11,7 +11,7 @@ import Testing
 /// RESIZE MAIN BUDGET (cmux-ad m16 item 5 / m18 SMOOTH), pointer areas PR 2. After the terminals and tab strips took
 /// their pointer from the screen's one tracking area (PaneMotionPointerAreasTests), a STRESS drag with browser panes
 /// still spent 0.33 ms per frame in AppKit cursor-rect invalidations of the views inside moved panes, and 0.61 ms in the
-/// window drag-margin rebuild they schedule (Time Profiler of job 4e9aca87, cmux19, 120 Hz); keys-held STRESS 0.50 and
+/// window drag-margin rebuild they schedule (Time Profiler of job 4e9aca87, a fleet host, 120 Hz); keys-held STRESS 0.50 and
 /// 0.83 ms. With the app's real pane content (a terminal pane and a WebKit browser pane, live daemon), one key resize
 /// makes AppKit invalidate no cursor rects and re-add no tracking areas. Prints the inventory by class (HPA-COUNT).
 /// Needs a display worker: off screen AppKit tracks nothing.

@@ -22,7 +22,7 @@ extension PageWebView {
     /// ``WebDevOverrideWatcher``'s reload of every served view, crash recovery, an app health repair) or any
     /// load WebKit began. App health reads the page as loading, not hung, until the document loads: a web source
     /// change reloaded every chat at once on a loaded Mac, the documents took 44 s and 72 s, and health reloaded
-    /// them 8 s in and then restarted their renderer (cosmic-gray, 2026-11-22 06:41:33Z).
+    /// them 8 s in and then restarted their renderer (a fleet host, 2026-11-22 06:41:33Z).
     func documentStarted() {
         navigationPending = true
         healthFeed?.pageNavigationStarted(self)

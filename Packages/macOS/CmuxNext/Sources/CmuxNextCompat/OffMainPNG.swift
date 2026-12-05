@@ -6,7 +6,7 @@ public import Observation
 /// The one place cmux NEXT encodes a PNG, off the main thread (hang-watch 3cbda935f7).
 ///
 /// `NSBitmapImageRep.representation(using: .png)` on the main actor hung NIGHTLY 2.1 s twice on 2026-11-28
-/// (cosmic-gray, build 59518be): a main-actor async job encoding a favicon wrote the PNG's color profile
+/// (a fleet host, build 59518be): a main-actor async job encoding a favicon wrote the PNG's color profile
 /// (`ColorSyncProfileCopyData`, a `memmove`) out of pages the system had swapped (20 GB swap), so the main
 /// thread waited on page-ins for 2 s while using 1% CPU. The encode's cost is not its pixels: any PNG encode
 /// can wait that long under memory pressure, so none runs on the main thread. A caller takes the

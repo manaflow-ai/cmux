@@ -19,7 +19,7 @@ on:
         description: "browsers"
         default: "cmux-chromium,cmux-webkit,cmux-terminal,cmux-budget,chrome,helium,ardia,dia,safari"
       worker:
-        description: "fleet worker (empty: any idle bench worker, today cmux20-bench)"
+        description: "fleet worker (empty: any idle bench worker, the repository variable PERF_BENCH_WORKER)"
         default: ""
       gate:
         description: "1: fail on a cmux row regressed past the baseline; 0: report only (a budget-only run has no baseline rows)"

@@ -177,7 +177,7 @@ def cat_file(repo: Path, specs: list[str], env: dict[str, str] | None = None, id
     if not honors_no_lazy_fetch(env):
         # A git before 2.44 (2.43: the GCP lane VMs') ignores GIT_NO_LAZY_FETCH, so the probe below would fetch blob
         # by blob itself. Ask rev-list which blobs the clone lacks instead, fetch those in one fetch, then read.
-        # fs-agent-lane-10, 2026-11-24: reads blob by blob wrote a pack a second, 2372 in an hour, into the host's
+        # a fleet host, 2026-11-24: reads blob by blob wrote a pack a second, 2372 in an hour, into the host's
         # shared wt mirror.
         fetch_blobs(repo, remote, specs, env, only_missing=True)
         return _cat_file_batch(repo, specs, env, ids, set(), queries)

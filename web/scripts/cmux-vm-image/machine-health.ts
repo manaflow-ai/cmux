@@ -1,7 +1,7 @@
 /**
  * The machine health loop and guard drop-ins (images/cmux-vm/machine-health/cmux-machine-health):
  * the bake installs them with the script's own `install` entry point, the same one a persistent
- * machine such as huge-blue runs, and the smoke checks them on a clone.
+ * machine such as a fleet host runs, and the smoke checks them on a clone.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";

@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixtures.
-// A title-only row in the New Tab's Chats list runs to the time column (Leo 2026-10-13, cosmic-gray):
-// it cut "well we have cosmic-gray which is pr..." at 45% of the row with half the row empty, the cap
+// A title-only row in the New Tab's Chats list runs to the time column (Leo 2026-10-13, a fleet host):
+// it cut "well we have a fleet host which is pr..." at 45% of the row with half the row empty, the cap
 // meant to leave room for a preview it did not have. A row with a preview keeps its title capped.
 //
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).

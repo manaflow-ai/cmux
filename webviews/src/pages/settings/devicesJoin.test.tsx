@@ -176,7 +176,7 @@ const resultSwitches = (container: HTMLElement) =>
     .map((row) => row.getAttribute("data-row-key")?.slice("devices.join.".length) ?? null)
     .filter((surface): surface is string => surface !== null);
 
-// Leo 2026-11-22 on air-blue: "i also couldnt find settings devices control". The switches are the
+// Leo 2026-11-22 on a fleet host: "i also couldnt find settings devices control". The switches are the
 // host's page content, not schema rows, so search finds them by their titles and the host's words.
 test("search finds the join consent switches by their titles and the words people use, under Devices", async () => {
   const page = await renderPage({ path: "/settings/general", mock: { devicesJoin: mockDevicesJoin } });

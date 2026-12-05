@@ -64,7 +64,7 @@ SAMPLE_KINDS = re.compile(r"^(acpmux-.*|tui-daemon.*|optchat-chief)$")
 
 
 # The bench's Chromium runs without its component updater. A fresh home (every run's) downloads and unpacks every
-# Chromium component in its first minutes; on one build on cmux20-bench, 2 runs with it and 2 without, it was about
+# Chromium component in its first minutes; on one build on a fleet host, 2 runs with it and 2 without, it was about
 # half the app's idle CPU (0.47-0.54 % against 0.24-0.28 %) and of the renderer's (0.37-0.45 % against 0.13-0.18 %),
 # and runs of one build varied with it. 'none' turns it back on.
 BENCH_CEF_SWITCHES = "disable-component-update"

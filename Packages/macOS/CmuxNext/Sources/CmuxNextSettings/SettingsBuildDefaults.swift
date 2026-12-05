@@ -25,7 +25,7 @@ public nonisolated struct SettingsBuildDefaults: Sendable, Equatable {
     /// NIGHTLY and stable keep the schema's off.
     ///
     /// `updates.automatic` is Install When Idle in cmux NEXT's NIGHTLY (`UpdateTrack.installsWhenIdleByDefault`;
-    /// Leo 2026-11-22: "cosmic-gray was supposed to auto-update when i was away from the keyboard. like, auto be
+    /// Leo 2026-11-22: "a fleet host was supposed to auto-update when i was away from the keyboard. like, auto be
     /// de facto able to click the restart button") and off (the schema's default) in release.
     public static func channel(downloadsAutomatically: Bool, devBuild: Bool = false, installsWhenIdle: Bool = false) -> SettingsBuildDefaults {
         var values: [[String]: JSONValue] = [:]

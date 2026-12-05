@@ -19,7 +19,7 @@ frame, and a move-to-top every 60 frames. `SidebarScrollProfile` samples the mai
 
 Before (fleet, feat-cmux-next ed7e0348206 + bench; two hosts):
 
-| case (500 workspaces)          | aws-m4pro-7 p50 / p95 ms | cmux9s p50 / p95 ms |
+| case (500 workspaces)          | a fleet host p50 / p95 ms | cmux9s p50 / p95 ms |
 |--------------------------------|--------------------------|---------------------|
 | quiet scroll (100 workspaces)  | 3.4 / 8.1                | 1.1 / 2.9           |
 | quiet scroll                   | 5.4 / 10.1               | 3.2 / 6.5           |
@@ -68,7 +68,7 @@ per text).
   test that fails before the fix on every host.
 - `SidebarScrollCostTests.scrollingFiveHundredWorkspacesStaysInsideTheFrameBudget`: p95 frame
   under 8 ms at 500 workspaces (quiet, pointer over, ticking agents) and no list reload. On
-  fast hosts the before build passes this too (p95 1.7 ms on aws-m4pro-6), so it is a budget
+  fast hosts the before build passes this too (p95 1.7 ms on a fleet host), so it is a budget
   guard, not the red test.
 
 ## After
@@ -76,7 +76,7 @@ per text).
 Same bench, 500 workspaces, p50 / p95 ms (one run per build; hosts differ, so compare the
 row-view count and the ratio, not hosts):
 
-| case                           | before, aws-m4pro-6 | after, aws-m4pro-3 |
+| case                           | before, a fleet host | after, a fleet host |
 |--------------------------------|---------------------|--------------------|
 | quiet scroll                   | 1.12 / 1.74         | 0.72 / 1.14        |
 | pointer over the list          | 1.21 / 1.76         | 0.79 / 1.23        |

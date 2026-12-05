@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture prompts, replies and machine names, not shipped UI.
 //
-// A chat on another machine (huge-blue, a Cloud VM) opens on its history while that machine is
+// A chat on another machine (a fleet host, a Cloud VM) opens on its history while that machine is
 // paused or offline: the Mac's acpmux keeps a copy of what it saw (`_acpmux/peer_snapshot`,
 // acpmux hub/peer_snapshot.rs), the pane draws it at once, marked possibly stale, and reads the
 // chat from the machine once it is back (peerCopy.ts). Lawrence: "decouple persistence of acp
@@ -94,7 +94,7 @@ const record = (seq: number, text: string) => ({
 const turn = (from: number, to: number, label: string) =>
   Array.from({ length: to - from + 1 }, (_, at) => record(from + at, `${label} ${from + at}. `));
 
-/// The Mac's acpmux with one chat on peer huge-blue (or on this Mac, `peer: undefined`): `down`
+/// The Mac's acpmux with one chat on peer a fleet host (or on this Mac, `peer: undefined`): `down`
 /// refuses its attach as acpmux does for a machine that does not answer, `copy` is what
 /// `_acpmux/peer_snapshot` answers, `log` the machine's own records, `createdAt` its session.
 class Daemon {
@@ -1051,7 +1051,7 @@ test("an attach reply that comes after the session moved to another machine is r
   const daemon = new Daemon();
   daemon.down = false;
   daemon.log = turn(1, 3, "vm");
-  // The row names cloud-vm before the attach is answered; the answer is huge-blue's journal.
+  // The row names cloud-vm before the attach is answered; the answer is a fleet host's journal.
   daemon.onAttach = () => {
     daemon.peer = "cloud-vm";
     daemon.announce();

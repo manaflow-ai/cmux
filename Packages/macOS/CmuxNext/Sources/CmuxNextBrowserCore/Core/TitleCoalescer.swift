@@ -2,7 +2,7 @@
 ///
 /// A page that changes its title every frame (a timer, a counter) made every
 /// state observer run each frame: the browser toolbar, the tab's rows and the
-/// record writer (about 89 app wakeups/s on cmux14, msg 2654). The first change
+/// record writer (about 89 app wakeups/s on a fleet host, msg 2654). The first change
 /// after a quiet `interval` applies at once; changes inside the interval wait,
 /// and only the latest applies when it ends. Pure: the tab owns the timer.
 package nonisolated struct TitleCoalescer: Equatable, Sendable {

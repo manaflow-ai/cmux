@@ -296,7 +296,7 @@ fn an_empty_daemon_and_an_all_hidden_list_say_so() {
 
 #[test]
 fn a_filter_that_matches_nothing_still_names_the_down_peers() {
-    // `acpmux ls --host air-blue` with air-blue down and no rows cached from it.
+    // `acpmux ls --host a fleet host` with a fleet host down and no rows cached from it.
     let peers = [json!({"name": "air-blue", "state": "offline"})];
     let out = render(&[], Some(&peers), View::default(), true, NOW);
     assert!(out.starts_with("no sessions match these filters\n"), "{out}");

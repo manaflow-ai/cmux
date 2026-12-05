@@ -4,7 +4,7 @@ import Testing
 /// A launch must never crash because an XPC service is missing (2026-10-23). With no GUI session (a fleet
 /// worker whose account is not the console user) `NSOpenPanel()` waits on its view service, gets no answer,
 /// and comes back with a nil prompt and message (`String!`); the made-ahead warm-up read them into `String`
-/// and the app died at launch (MadeAheadOpenPanel.swift:62, aws-m4pro-3, -4 and -6). These panels stand in
+/// and the app died at launch (MadeAheadOpenPanel.swift:62, a fleet host, -4 and -6). These panels stand in
 /// for `NSOpenPanel`, which this test host cannot make without that service. What the made-ahead store does with
 /// such a panel (keeps none, arms no other warm-up) is in `MadeAheadPanelStoreTests`.
 @MainActor

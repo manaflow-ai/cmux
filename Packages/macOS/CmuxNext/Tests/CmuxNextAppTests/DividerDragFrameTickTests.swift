@@ -9,7 +9,7 @@ import Testing
 /// the layout out once per display frame, in the window's frame tick, at the newest pointer (Chrome aligns input to
 /// the begin-frame: one input batch per frame). Each drag event wrote the model in its own turn and the layout synced
 /// it in the next turn (the observation hop); a row edge reconciled in the event's turn. In a real HID drag (film
-/// pp-drag-browser, cmux22 120 Hz: 110 drag events in 1.2 s beside two Chromium pages) the geometry committed from
+/// pp-drag-browser, a fleet host 120 Hz: 110 drag events in 1.2 s beside two Chromium pages) the geometry committed from
 /// mouse events between the frame ticks, and the window's display link ticked 45 times in 1205 ms. Now an event only
 /// keeps the pointer and its keys, and the frame tick applies the newest one before the springs step: one model write,
 /// one layout pass and at most one overlay sync per frame, however many events came in it.

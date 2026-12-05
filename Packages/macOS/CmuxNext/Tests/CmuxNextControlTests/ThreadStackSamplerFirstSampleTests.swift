@@ -12,7 +12,7 @@ import Testing
 /// thread state, the `(UInt, UInt)` tuple metadata and unspecialized generics. The first call fills those
 /// caches under the runtime's locks. When the suspended main thread held such a lock at launch, the watchdog
 /// thread waited for it forever and never resumed the main thread: the reopened app hung with no log line and
-/// no hang report (STATUS 6990: smoke relaunch on cmux24, 2026-11-02; the same signature on cmux18, 2026-10-31).
+/// no hang report (STATUS 6990: smoke relaunch on a fleet host, 2026-11-02; the same signature on a fleet host, 2026-10-31).
 ///
 /// Each case is a fresh process (an exit test), so its sample is that process's first. A victim thread makes
 /// new tuple types without end: each new type takes the runtime's tuple metadata lock and allocates. The sample

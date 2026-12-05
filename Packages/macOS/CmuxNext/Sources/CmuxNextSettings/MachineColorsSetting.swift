@@ -2,7 +2,7 @@ public import CmuxNextDesign
 
 /// `appearance.machineColors` in cmux.json: the color of a machine's marks (its sidebar rows and
 /// tab badges), keyed by the machine's name as cmux shows it, in any case and with any surrounding
-/// space: `{"big-red": "#d0453a", "build-mac": "cyan"}`. A value is `#RRGGBB`, or one of the
+/// space: `{"a fleet host": "#d0453a", "build-mac": "cyan"}`. A value is `#RRGGBB`, or one of the
 /// accents MachineColor picks from (red, green, yellow, purple, cyan, orange, pink, blue), which
 /// follows the theme. A machine with no entry keeps its automatic color (MachineColor). The
 /// Machines card in Settings writes one entry per machine.

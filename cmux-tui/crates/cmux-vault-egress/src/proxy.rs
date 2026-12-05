@@ -169,7 +169,7 @@ async fn connect(
     // not read): its model requests then wait for the fill and are answered 503 with
     // `Retry-After` when it never comes (`vault.egress_unfilled`). A blind tunnel there carried
     // the placeholder on every request for the connection's life, each answered 503 "sent the
-    // call without its machine credential" (fs-agent-lane-10, 2026-11-29: 23 503s in 4
+    // call without its machine credential" (a fleet host, 2026-11-29: 23 503s in 4
     // sessions, retried every 5-6 min for 40 min, after one daemon restart).
     let held = dns_name(&host) && config.holds(&host, port);
     let served = dns_name(&host) && (config.policy)().intercepts(&host, port);

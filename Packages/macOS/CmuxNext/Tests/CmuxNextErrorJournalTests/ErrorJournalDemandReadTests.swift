@@ -6,7 +6,7 @@ import Testing
 /// Idle CPU (2026-11-10): three apps at rest for 15 hours each had an `OSLogService.xpc` at 8.6 %
 /// of a core over its whole life, about 26 CPU seconds in each read of the unified log, one read
 /// every 300 s. One `OSLogStore` query costs the same for a 5 s window and for a 24 h window
-/// (2.0 s wall on aws-m4pro-5, macOS 26.5.2, a 2.1 GB log store), so a read is paid for by a demand
+/// (2.0 s wall on a fleet host, macOS 26.5.2, a 2.1 GB log store), so a read is paid for by a demand
 /// (`errors.list`, Copy Logs) only, one at a time, for a window with an end.
 ///
 /// Sizes do not apply here: the cost is per read of the log store, not per workspace or tab.

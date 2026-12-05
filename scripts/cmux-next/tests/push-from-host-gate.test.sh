@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # push-from-host.sh pushes only from a clone whose pre-push runs cmux's own gate (prepush-gate). Before this check it
-# accepted any executable pre-push in core.hooksPath: on 2026-11-16 cmux16's clones had a shared hooks folder whose
+# accepted any executable pre-push in core.hooksPath: on 2026-11-16 a fleet host's clones had a shared hooks folder whose
 # pre-push ran no prepush-gate (no cmux pre-push in cmux-git-hooks), and a merge that dropped settings exports' keys
 # was pushed from there unchecked (cmux#43562 885211f5).
 set -euo pipefail
@@ -13,7 +13,7 @@ tmp="$(mktemp -d)"
 git_fixture_trap_exit 'rm -rf "$tmp"'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# Host selection is registry-owned. A hand-kept fallback once sent work to Leo's cmux16 when the fleet host was full.
+# Host selection is registry-owned. A hand-kept fallback once sent work to Leo's a fleet host when the fleet host was full.
 grep -q 'CMUX_FLEET_REGISTRY' "$script" || fail "push-from-host.sh does not read the fleet registry"
 if grep -Eq 'DEFAULT_HOSTS=.*cmux16|cmux16:Projects/cmux' "$script"; then
   fail "push-from-host.sh still hard-codes cmux16 as a fallback"
@@ -41,7 +41,7 @@ printf 'run_repo_hooks() {\n  :\n}\n' >"$shared/repo-hook"
 gate_line='python3 scripts/cmux-next/prepush-gate.py --pre-push'
 shared_line='. "$(dirname "$0")/repo-hook"; run_repo_hooks pre-push'
 
-# cmux16 on 2026-11-16: a shared hooks folder, no cmux pre-push in cmux-git-hooks.
+# a fleet host on 2026-11-16: a shared hooks folder, no cmux pre-push in cmux-git-hooks.
 hook "$shared/pre-push" "$shared_line"
 set_hooks "$shared"
 runs && fail "a clone with no cmux pre-push passed"

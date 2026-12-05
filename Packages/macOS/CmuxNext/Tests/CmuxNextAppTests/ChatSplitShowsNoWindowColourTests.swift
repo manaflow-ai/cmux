@@ -13,7 +13,7 @@ import Testing
 /// flash at the end"). Split Down on a pane that shows a chat: the chat takes its rest height on the spring's first
 /// frame (Leo 2026-11-05: it lays out once, at the start), and its pane comes to that height over the spring. Between
 /// the chat's bottom edge and the pane's, nothing painted: the WINDOW colour showed there for 2 to 7 frames at 120 Hz
-/// (films head-chat-1..3 of hold f7a, aws-m4pro-7; trace head-chat-1: pane 658 pt high, chat 490 pt). Chromium shows a
+/// (films head-chat-1..3 of hold f7a, a fleet host; trace head-chat-1: pane 658 pt high, chat 490 pt). Chromium shows a
 /// resized page's old content on the page's own ground until the new frame comes; so does a pane here: in each frame
 /// of the split, the part of the old pane its held chat does not cover shows the chat's own ground, and so does the
 /// new pane's rect.

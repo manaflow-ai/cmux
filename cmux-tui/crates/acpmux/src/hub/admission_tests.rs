@@ -205,7 +205,7 @@ fn this_machine_is_found_by_name_alias_or_origin_hostname() {
 
 #[test]
 fn each_host_warns_at_its_own_max_lanes_and_never_refuses() {
-    // huge-blue at its 12 refused the stall reconciler's PONG (2026-10-26):
+    // a fleet host at its 12 refused the stall reconciler's PONG (2026-10-26):
     // a cap only warns.
     let r = registry();
     let source = Path::new("/r/fleet-registry.json");

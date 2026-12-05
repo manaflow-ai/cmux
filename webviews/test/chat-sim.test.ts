@@ -148,7 +148,7 @@ test("chat simulator: a sanitized replay of a recorded lane chat draws no two ro
 });
 
 // Leo, 2026-11-22 22:10Z, on the six minutes from 22:05 to 22:11Z this fixture replays (his acpmux
-// chat on cosmic-gray, sanitized): "IMMENSE BULLSHIT JUST HAPPENED. ENTIRE THING FUCKING BLANKED AND
+// chat on a fleet host, sanitized): "IMMENSE BULLSHIT JUST HAPPENED. ENTIRE THING FUCKING BLANKED AND
 // FUCKING SHIFTED AND PLAYED SOME BULLSHIT ANIMATIONS WHEN YOU STARTED A SUBAGENT AND THE PANE JUST WENT
 // CRAZY STUPID". His screenshots showed ~15 "started working" rows a turn, each 6-12 chips, the chips
 // squeezed empty or to one or two letters. Rule (d): a turn has one start line, it names at most three

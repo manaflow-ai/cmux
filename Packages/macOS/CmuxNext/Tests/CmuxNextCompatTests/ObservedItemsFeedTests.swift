@@ -2,7 +2,7 @@ import CmuxNextCompat
 import Observation
 import Testing
 
-/// SIDEBAR MISSES (cmux21, 120 Hz, 200 workspaces, Release 150d97817df9, xctrace): every Cmd-N and Cmd-Shift-W
+/// SIDEBAR MISSES (a fleet host, 120 Hz, 200 workspaces, Release 150d97817df9, xctrace): every Cmd-N and Cmd-Shift-W
 /// re-read the key of all 200 workspaces for the New Tab page's places (NewTabPlacesFeed: one observation over every
 /// workspace, pane and tab), and the store's list change first cancelled that observation's whole access list. Inside
 /// the missed refreshes of each insert that was 2 ms of the feed, a large share of the 4-10 ms of

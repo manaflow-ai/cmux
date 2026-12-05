@@ -252,7 +252,7 @@ fn tailscales_asks_are_left_for_a_person() {
     }
 }
 
-/// As read on a fleet mini (cmuxs-mac-mini-6, 2026-11-22): the warning is a
+/// As read on a fleet mini (a fleet host, 2026-11-22): the warning is a
 /// layer 0 window with a title, no static text and these three buttons.
 #[test]
 fn the_screen_recording_warning_as_a_fleet_mini_showed_it() {

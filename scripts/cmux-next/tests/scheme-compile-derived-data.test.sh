@@ -3,7 +3,7 @@
 # run left on the host. Its old default, /tmp/cmux-scheme-compile, was shared by
 # every fleet step on a host and kept explicit precompiled modules from older
 # xcframework headers (the same failure as check-release-compile.sh on
-# cmuxs-Mac-mini-4, 2026-10-06). With no path argument a run gets a new empty
+# a fleet host, 2026-10-06). With no path argument a run gets a new empty
 # DerivedData in $TMPDIR and removes it. The stale-PCM retry stays only for a
 # caller's kept path (the glaeda job's per-runner cache), where it still has a
 # purpose; a fresh directory has no earlier modules to clear. A stub xcodebuild

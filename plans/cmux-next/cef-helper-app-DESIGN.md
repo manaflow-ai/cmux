@@ -23,7 +23,7 @@ the "not now" in [browser-isolation.md](browser-isolation.md). Paths: `S/` = `Pa
 | Pages: a child `NSWindow` per page (fork `CmuxParentViewTracker`), or with fork API 26 the page's `DisplayCALayerTree` in a tracker-owned `CAContext` that cmux shows with a `CALayerHost` | `fork:libcef/browser/chrome/views/chrome_child_window_mac.mm:961-1006`, `S/CEFLayerHosting.swift`, `S/CEFHostedPageView.swift` | the context is made on `CGSMainConnectionID()` and the app gets only its id: this part already works across processes |
 | Shim ABI: 132 C exports, one event callback, 4 synchronous callbacks (key with an `NSEvent*`, focus request, window request, DevTools key), `NSView*` arguments (`create_window`, `devtools_set_placement`, `popup_window_attach`) | `S/Shim/cmux_cef_shim.h` | pointers and synchronous answers cannot cross a process |
 | Chromium's own UI (bubbles, `<select>`, autofill, JS dialogs, HTTP auth, file pickers, print preview, extension popups, DevTools windows, WebAuthn sheets) | Views widgets of the browser process | they are `NSWindow`s of the browser process |
-| Chromium's own main-thread blocking at launch and quit (blocking probe, PL-threading item 1 slice c, step 6ebef007, cmux20-bench, macOS 27.0, Debug at 91f2976c551; launch, settle and quit, no actions): `ChromeWebAppShortcutCopierMain` 23.2 ms (5120 `stat`/`access`/`fcntl` calls, longest 11.4 ms), `CefShutdown` 22.7 ms at quit (`waitpid`, `usleep`, longest 10.1 ms) | Chromium's browser-process code on cmux's main thread | host-process work: it leaves cmux's main thread with the browser process (no in-process change, lead 2026-10-25); the host must not add a synchronous wait on it at quit |
+| Chromium's own main-thread blocking at launch and quit (blocking probe, PL-threading item 1 slice c, step 6ebef007, a fleet host, macOS 27.0, Debug at 91f2976c551; launch, settle and quit, no actions): `ChromeWebAppShortcutCopierMain` 23.2 ms (5120 `stat`/`access`/`fcntl` calls, longest 11.4 ms), `CefShutdown` 22.7 ms at quit (`waitpid`, `usleep`, longest 10.1 ms) | Chromium's browser-process code on cmux's main thread | host-process work: it leaves cmux's main thread with the browser process (no in-process change, lead 2026-10-25); the host must not add a synchronous wait on it at quit |
 | Chromium's child-process waits in the pump (the same probe, step 6ebef007): 32 `waitpid` calls, 19.3 ms of the 20.1 ms the probe gave the pump closure in `CEFRuntime.initialize` (`cmux_shim_do_work` -> `CefDoMessageLoopWork`), inside Chromium's own code (no symbols: the child is not named) | `CefDoMessageLoopWork` on cmux's main thread, today | one more measured reason for the host move: the pump's work, waits included, leaves cmux's main thread with the browser process |
 
 ## 3. Design
@@ -186,8 +186,8 @@ emulation in process is not a substitute: the page view then has no text input c
 
 ### Prototype numbers
 
-Tests: the three suites passed on aws-m4pro-2/4/5/6/7 (macOS 27.0.1), 5 runs in all. The bench numbers (Debug build,
-macOS 27 measure hosts cmux-austin-mini-0, cmuxs-Mac-mini-3, cmux20-bench; the CEF cmux.33 pin, API 27) are pending
+Tests: the three suites passed on a fleet host/4/5/6/7 (macOS 27.0.1), 5 runs in all. The bench numbers (Debug build,
+macOS 27 measure hosts fleet hosts; the CEF cmux.33 pin, API 27) are pending
 in the measure queue and go into perf-lead.md section 5 when they arrive.
 
 ## 5. Remaining work and estimate
@@ -241,7 +241,7 @@ token, drag source, WebAuthn delegate, capture) as one CEF release.
 | Slice | Who | What | Done when |
 |---|---|---|---|
 | 0 | PL-cef-helper | Design + prototype behind `browserHost.helperPrototype` (landed 6ed76900e56, cc7bc02aef0) | done 2026-10-24 |
-| 1 | PL-cef-helper | Numbers: pump-share baseline (cmux20-bench, cmuxs-Mac-mini-3), prototype latency and pacing, stall test 9a, typing across a kill 9e | about 2026-10-26 (measure queue) |
+| 1 | PL-cef-helper | Numbers: pump-share baseline (fleet hosts), prototype latency and pacing, stall test 9a, typing across a kill 9e | about 2026-10-26 (measure queue) |
 | 2 | PL-cef-helper | Input ring, coalescing per frame, wheel phase, user-input queue, IME, cursor; proof 9b, 9d; then the resize fence and 9c | about 2026-11-07 (needs fork items 1-3) |
 | 3 | helper agent A | The shim behind the wire (132 calls: host side over the shim sources, cmux side in Swift), supervisor for every tab, crash page, CDP proxy, launch and spare page | about 2026-11-07 |
 | 4 | helper agent B | Native UI from data, AX token, drag and drop, DevTools and popups hosted | about 2026-11-10 (needs fork items 7, 9-11) |

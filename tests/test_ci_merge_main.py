@@ -552,7 +552,7 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(merge_main.cmux_remote(repo), "origin")
 
     def test_detects_a_partial_clone_remote(self) -> None:
-        # 2026-11-15 huge-blue: a blobless clone's `git remote -v` prints "origin URL (fetch) [blob:none]", four
+        # 2026-11-15 a fleet host: a blobless clone's `git remote -v` prints "origin URL (fetch) [blob:none]", four
         # words, and the old parser skipped that line: "no git remote points at github.com/manaflow-ai/cmux".
         with tempfile.TemporaryDirectory() as scratch, mock.patch.dict(os.environ, GIT_ENV):
             repo = Path(scratch)

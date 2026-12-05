@@ -533,7 +533,7 @@ public final class TerminalSurfaceView: NSView {
         // that presents the frame, and redraws at it in the refresh between (its output parsed about 3.5 ms after the
         // send, a 120 Hz refresh is 8.3 ms). Sent only when the size showed (STATUS 14461), the program redrew after its
         // frame was on screen, and every drawn-ahead frame showed the program's picture of the previous grid, clipped or
-        // banded at the new edge (diag 2b50b18e, cmux21, macOS 26, 1x 120 Hz, px-keys-held-2-s1r: 35 of 37 judged edge
+        // banded at the new edge (diag 2b50b18e, a fleet host, macOS 26, 1x 120 Hz, px-keys-held-2-s1r: 35 of 37 judged edge
         // frames). A retarget can leave one such grid unshown; the next refresh sends the grid it asks for. A divider drag
         // and a pane's split, close, zoom or unzoom move (one final size from its first frame,
         // ``TerminalFramePresenter/ridesCommitMotion(_:)``) send it the same way (RESIZE P0 12, m55; Aziz, 2026-12-01).

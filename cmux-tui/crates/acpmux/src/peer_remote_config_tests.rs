@@ -80,7 +80,7 @@ fn only_a_loopback_listener_with_a_port_is_dialed() {
     }
 }
 
-/// cosmic-gray 2026-11-27: its daemon found 47811 taken at a restart and serves on 62698.
+/// a fleet host 2026-11-27: its daemon found 47811 taken at a restart and serves on 62698.
 /// A peer whose URL names no port forwards to the recorded address; one whose URL names its
 /// own port keeps it.
 #[test]

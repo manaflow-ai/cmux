@@ -3,7 +3,7 @@
 #   measure_ensure_npm DIR TAG
 # puts npm on PATH for a measure script whose worker has none: when npm is already on PATH it does nothing;
 # otherwise it fetches a pinned Node into DIR, checks it against nodejs.org's SHASUMS256 and prepends DIR/bin to
-# PATH, printing "TAG-NODE pinned VERSION ARCH". Fleet Macs differ: cmux20-bench had no npm, and on 2026-11-30 the
+# PATH, printing "TAG-NODE pinned VERSION ARCH". Fleet Macs differ: a fleet host had no npm, and on 2026-11-30 the
 # acpmux harness parity gate (run 46337548148) went red on ultra2 with "ACPMUX-OVERHEAD-MISSING-TOOL npm" while
 # mcp-fanout.sh, which fetched its own Node, ran there. So every measure script that installs harness CLIs uses this
 # one helper instead of refusing the worker. Needs curl, shasum and tar (the caller checks them). Exits 2 for an

@@ -72,7 +72,7 @@ worker with `scripts/cef/test-embedder-step.sh <package> <sources> <fork ref> pr
 
 ### Results (2026-11-15, cef-157.0.0-cmux.51 arm64, fork b1cef88, tests 07ddaa65)
 
-Enter -> first contentful paint, shared slots on fleet capture minis (cmux21, cmuxs-mac-mini-3):
+Enter -> first contentful paint, shared slots on fleet capture minis (fleet hosts):
 
 | Case | Cold | Preconnect only | Prerendered |
 | --- | --- | --- | --- |

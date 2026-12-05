@@ -2,7 +2,7 @@
 // (Session Info's Environment, web and native, and its Save), so they cannot drift apart. The chat
 // runs on this Mac only when its daemon is this Mac's and acpmux names no peer for it; a peer's chat,
 // a Cloud machine's or one reached over the app's wire to another machine names that machine (Leo,
-// 2026-11-07, on a huge-blue chat whose Session Info said "cosmic-gray · Local": "hmm is the session
+// 2026-11-07, on a fleet host chat whose Session Info said "a fleet host · Local": "hmm is the session
 // info not accurately describing machine provenance?").
 import type { AcpmuxSnapshot } from "./model";
 

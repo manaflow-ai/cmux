@@ -53,7 +53,7 @@ public struct WindowTitlebar {
     /// user's action, any other press moves the window with the pointer.
     /// One press runs once: a press on a view that handles its own titlebar
     /// row (Home's header strip) also reaches the window's `sendEvent`, and a
-    /// second zoom put the window back where it was (Leo, cosmic-gray 2026-10-13).
+    /// second zoom put the window back where it was (Leo, a fleet host 2026-10-13).
     public static func handleMouseDown(_ event: NSEvent, in window: NSWindow?) {
         let press = (event.windowNumber, event.timestamp, event.clickCount)
         if let handledPress, handledPress == press { return }

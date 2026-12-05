@@ -22,7 +22,7 @@ import CmuxNextCompat
 /// bridged connection, whose daemon this Mac cannot see, still closes after its
 /// misses, which emits `.disconnected` and reconnects.
 ///
-/// A local connection asks only while a request waits on a reply (cmux20-bench, 2026-12-02: an idle app asked
+/// A local connection asks only while a request waits on a reply (a fleet host, 2026-12-02: an idle app asked
 /// `identify` every ~10.3 s and woke its reader and the daemon's two connection threads each time). A daemon
 /// that exits closes its socket, and EOF ends the connection with no ask; a stopped or wedged one matters only
 /// to a request that waits on it, and the first such request starts the asks (``LineTransport/onFirstPending(_:)``).
@@ -54,7 +54,7 @@ final class ConnectionHeartbeat: Sendable {
 
     init(clock: any Clock<Duration> = ContinuousClock()) {
         // An ask may go up to 5 s early on a wake that already happened (``WakeCoalescer``): at idle the
-        // heartbeat costs no wake of its own (0.07/s on cmux20-bench, 2026-11-25).
+        // heartbeat costs no wake of its own (0.07/s on a fleet host, 2026-11-25).
         timer = DemandTimer(owner: "DaemonConnection.heartbeat", clock: clock, early: .seconds(5))
     }
 

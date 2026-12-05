@@ -4,7 +4,7 @@ import Foundation
 import Security
 import Testing
 
-/// A signed-in Mac stays signed in across an update (probe cloud-signed-in-after-update-production, cmux24,
+/// A signed-in Mac stays signed in across an update (probe cloud-signed-in-after-update-production, a fleet host,
 /// 2026-11-15T04:06Z and 04:49Z): the install key's blob is a login Keychain item, which another build of the
 /// same bundle id may read but not delete (SecItemDelete answered errSecInvalidOwnerEdit, -25244). The key's
 /// rotation then failed, the next sign-in registered the retired key, its owner refused it, and every mint failed

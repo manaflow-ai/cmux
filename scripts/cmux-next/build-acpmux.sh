@@ -95,7 +95,7 @@ cache_bin="$cache_dir/acpmux"
 sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
 
 # A binary's architectures, space separated: `lipo -archs`, else what file(1) names (a Mac with only the
-# /usr/bin/lipo stub, no developer tools: air-blue, 2026-11-21, where the fetched acpmux was skipped in silence).
+# /usr/bin/lipo stub, no developer tools: a fleet host, 2026-11-21, where the fetched acpmux was skipped in silence).
 binary_archs() {
   local out
   if out="$(lipo -archs "$1" 2>/dev/null)" && [[ -n "$out" ]]; then printf '%s\n' "$out"; return 0; fi

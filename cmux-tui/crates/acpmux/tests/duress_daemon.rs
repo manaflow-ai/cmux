@@ -59,13 +59,13 @@
 //!
 //! Writes `duress-bench.json` (schema `acpmux.duress-bench.v1`) and `duress-bench.md` to
 //! `$FAST_CHECKS_OUT` (else a scratch folder it prints) and prints the table. No gate yet.
-//! Refuses to run unless `ACPMUX_DURESS=1`, and on any host whose name contains `cosmic-gray`.
+//! Refuses to run unless `ACPMUX_DURESS=1`, and on any host whose name contains `a fleet host`.
 //! Linux and macOS; on macOS the `disk`, `bigchat`, `all`, `host150` and `starved` legs refuse
 //! (they need tmpfs, prlimit or cgroups) and `os` in the report says which. Each leg prints `DURESS-SUMMARY <line>`, and the daemon's own log (kept in the
 //! scratch folder, off the home) is searched for ENOSPC, panics and socket loss
 //! (`daemonLogFindings`; the disk leg also reads `home/daemon.log` a CLI-started daemon wrote).
 //!
-//! How to run it (a fleet Linux host through cmux-ci, never on a lane VM or cosmic-gray), from
+//! How to run it (a fleet Linux host through cmux-ci, never on a lane VM or a fleet host), from
 //! the checkout root; `legs=a,b` after `--nocapture` picks legs for a before/after:
 //!
 //! ```text

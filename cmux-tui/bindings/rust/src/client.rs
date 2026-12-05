@@ -640,7 +640,7 @@ impl CmuxStream {
     /// The next event, however long the stream stays quiet: it ends only with an event, the stream's
     /// [`StreamCloser`], or the daemon closing it, never at the client's request timeout. That timeout ended a
     /// quiet stream's read every 10 s with a `Timeout` its reader ignored and read again: a wake every 10 s for
-    /// each idle subscriber (optchat-chief's daemon link, cmux20-bench 2026-12-02). [`Self::recv_timeout`] bounds
+    /// each idle subscriber (optchat-chief's daemon link, a fleet host 2026-12-02). [`Self::recv_timeout`] bounds
     /// a read.
     pub fn recv(&mut self) -> Result<Event> {
         if self.finished || self.control.closed.load(Ordering::Acquire) {
