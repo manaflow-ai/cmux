@@ -97,7 +97,7 @@ struct CloudChatFocusPathsTests {
     /// model and level with Cloud picked. Nothing is opened on the machine.
     @Test func cmdDFromTheCloudChatOpensTheNewTabPageAsTheChat() throws {
         let f = try Fixture()
-        // Exercise the unrecorded-tab fallback even though AppActions.bind wires lookupScoped to tab.agentSession.
+        // Exercise the unrecorded-tab fallback even though AgentTabStore.wired(to:) wires lookupScoped to tab.agentSession.
         f.services.agentTabs.lookupScoped = { _ in nil }
         let macTab = try #require(f.pane.tabs.first)
         #expect(!f.services.agentTabs.isAgentTab("mac-1"))

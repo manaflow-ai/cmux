@@ -15,7 +15,7 @@ import Observation
 import Testing
 
 /// Regression coverage for Track C: atomic New Tab sizing/binding, fast browser tab-to-tab switching,
-/// `drawsInHostLayer` for in-tree pages, `inTreePages` default off pending fork API 41, and in-tree
+/// `drawsInHostLayer` for in-tree pages, `inTreePages` default on, and in-tree
 /// post-close Cmd+W focus return on already-loaded tabs.
 @MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesHeld)
 struct AtomicNewTabAndSwitchTests {
