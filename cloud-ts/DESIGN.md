@@ -136,8 +136,9 @@ tokens, by model and thread), which is what the usage page shows.
 stateless front that authenticates and routes plus one object per team that holds that team's SQLite, sockets
 and a single wake-up. Sockets hibernate; a periodic task whose `when` is false arms no wake-up, so an idle team
 costs nothing. Machines are reached through a driver that speaks HTTP. A feature lists the runtimes it runs on:
-activity, harnesses, knowledge, machines-lifecycle, projects and repos run on both; accounts, environments, fs,
-github, host, mcp, model-route, move, net and term run on Bun only for now.
+every feature runs on both except accounts, which is global data (who a caller is and which team they are in)
+and so belongs to whatever fronts the team objects. How the features that hold sockets, waits and secrets
+run where memory is dropped is in `server/edge/README.md`.
 
 ### cmux bridge
 
@@ -309,7 +310,7 @@ Rows with no tag are covered by `bun test` and the smoke.
 | | host calls (a machine calls into the person's computer) | ✅ | L, F. |
 | | CLI | ✅ | Smoke drives every verb through the compiled binary. |
 | | MCP over stdio and HTTP | ✅ | HTTP on the Bun build only. |
-| | edge runtime | 🟡 | Core plus six features run in a local simulator. Ten features are Bun-only. Never deployed. |
+| | edge runtime | 🟡 | Core plus every feature but accounts run in a local simulator. Never deployed from here. |
 | | composer bridge | 🟡 | Chat through the bridge and a real agent daemon passes its tests. Not yet: moves, the GitHub login card, environments and snapshots in the options, the terminal button. |
 | Web app | sign in, sign up, sign out | ✅ | web. |
 | | device-code approval page | ✅ | web. Server-rendered. |
@@ -334,7 +335,7 @@ Rows with no tag are covered by `bun test` and the smoke.
 1. Run the driver conformance suite and the smoke on real machines, then measure cold and resume against the
    current Cloud on the same provider.
 2. Notice a machine that died: a link that stays down marks the machine and fails what waits on it.
-3. Deploy the edge build, and move the Bun-only features to it one by one.
+3. Deploy the edge build (its features are ported; accounts stays with the front that names the caller).
 4. Email verification for password accounts, so an invite works for them.
 5. The rest of the composer bridge: moves, the GitHub card, environments in the options.
 6. A real turn for every registered harness, behind the same opt-in as the Claude one.
