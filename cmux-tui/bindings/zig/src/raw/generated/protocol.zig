@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "cc2e150719a481f80f0df636a1c629c5f014ac6055977df0d994c467d75018fe";
+pub const ir_sha256 = "48544f8534ca64e325c98128fd1e6a48a393557765581a3ff5986d52565f227d";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -12553,6 +12553,8 @@ pub const ScreenChangedEvent = struct {
     event: []const u8,
     index: wire.Field(u64) = .absent,
     screen: Id,
+    /// The numeric transaction of the request that changed the screen (set-column-dock, set-row-heights, float-pane), as a decimal string, when it sent one.
+    transaction: wire.Field([]const u8) = .absent,
     workspace: Id,
 };
 

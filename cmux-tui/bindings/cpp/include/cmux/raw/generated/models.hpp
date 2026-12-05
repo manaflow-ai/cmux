@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "cc2e150719a481f80f0df636a1c629c5f014ac6055977df0d994c467d75018fe";
+inline constexpr std::string_view kProtocolIrSha256 = "48544f8534ca64e325c98128fd1e6a48a393557765581a3ff5986d52565f227d";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -5441,6 +5441,7 @@ struct ScreenChangedEvent {
     Screen entity{};
     Field<std::uint64_t> index{};
     Id screen{};
+    Field<std::string> transaction{};
     Id workspace{};
     friend bool operator==(const ScreenChangedEvent&, const ScreenChangedEvent&) = default;
 };
