@@ -126,6 +126,15 @@ fn file() -> PathBuf {
         .unwrap_or_else(|| crate::config::home().join(FILE_NAME))
 }
 
+/// The file's text, read through `home_fs` (`home_writers_by_path_tests.rs`): a home replaced
+/// after this daemon locked its own is never the one read.
+fn read(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    crate::home_fs::OpenOptions::new().read(true).open(path)?.read_to_string(&mut text)?;
+    Ok(text)
+}
+
 /// The deployment's gateway in `text`; none when it does not parse.
 pub fn parse(text: &str) -> Gateway {
     serde_json::from_str(text).unwrap_or_default()
@@ -135,14 +144,14 @@ pub fn parse(text: &str) -> Gateway {
 #[cfg(not(test))]
 pub fn get() -> &'static Gateway {
     static GATEWAY: OnceLock<Gateway> = OnceLock::new();
-    GATEWAY.get_or_init(|| std::fs::read_to_string(file()).map(|t| parse(&t)).unwrap_or_default())
+    GATEWAY.get_or_init(|| read(&file()).map(|t| parse(&t)).unwrap_or_default())
 }
 
 /// Unit tests read one fixed gateway, never the machine's file.
 #[cfg(test)]
 pub fn get() -> &'static Gateway {
     static GATEWAY: OnceLock<Gateway> = OnceLock::new();
-    let _ = file;
+    let _ = (file, read);
     GATEWAY.get_or_init(fixture)
 }
 
