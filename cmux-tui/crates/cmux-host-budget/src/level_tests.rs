@@ -230,16 +230,32 @@ fn levels_have_the_c_abi_numbers() {
     assert_eq!(Level::from_code(-1), None);
 }
 
-#[test]
-fn a_leaking_launchd_alone_is_a_warning() {
+fn launchd_at(ports: u64) -> Level {
     let sample = crate::Sample {
         load1: Some(2.0),
         logical_cpus: 12,
         vm_pressure_level: Some(NORMAL),
         available_ram_fraction: Some(0.5),
-        launchd_ports: Some(150_000),
+        launchd_ports: Some(ports),
         ..crate::Sample::default()
     };
     let v = crate::evaluate("gray", &sample, None, &Budget::default());
-    assert_eq!(level_for(&Reading::from(&v), Level::Normal), Level::Warning);
+    level_for(&Reading::from(&v), Level::Normal)
+}
+
+#[test]
+fn a_leaking_launchd_is_a_warning_then_critical_at_half_the_cap() {
+    assert_eq!(launchd_at(5_891), Level::Normal);
+    // Dec 5, 01:00 PT and 02:20 PT on the way to the panic.
+    assert_eq!(launchd_at(86_000), Level::Warning);
+    assert_eq!(launchd_at(crate::launchd_ports::CRITICAL - 1), Level::Warning);
+    assert_eq!(launchd_at(crate::launchd_ports::CRITICAL), Level::Critical);
+    assert_eq!(launchd_at(206_000), Level::Critical);
+}
+
+#[test]
+fn an_older_reading_without_launchd_ports_still_parses() {
+    let r: Reading =
+        serde_json::from_str(r#"{"pressure":"normal","over":[],"load_limit":12.0}"#).unwrap();
+    assert_eq!(r.launchd_ports, None);
 }
