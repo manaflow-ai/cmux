@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextActions
 import CmuxNextDesign
 
 /// Shows the Send Feedback composer centered over a window with a scrim (the app host without one), one at a
@@ -11,6 +12,12 @@ public final class SendFeedbackPresenter {
 
     public init(window: @escaping @MainActor () -> NSWindow?) {
         self.window = window
+    }
+
+    /// `sendFeedback`'s effect: shows the composer on this turn.
+    public func effect(_ invocation: ActionInvocation) -> ActionEffect {
+        present(allowsViewChange: invocation.allowsViewChange)
+        return .done
     }
 
     /// Shows the composer, or gives the keyboard back to the one already shown. A run that may not change

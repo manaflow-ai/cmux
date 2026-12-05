@@ -17,4 +17,16 @@ public nonisolated enum StaticURL: String, CaseIterable {
     case blank = "about:blank"
 
     public var url: URL { URL(string: rawValue) ?? URL(fileURLWithPath: rawValue) }
+
+    /// Help > Documentation's page: cmux.com/docs, or `topic`'s page under it when the topic is a plain path
+    /// (letters, digits, `-`, `_`, `/`); anything else opens the docs home.
+    public static func documentationURL(topic: String?) -> URL {
+        var url = StaticURL.documentation.url
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_/"))
+        if let topic = topic?.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")), !topic.isEmpty,
+           topic.unicodeScalars.allSatisfy(allowed.contains) {
+            url.append(path: topic)
+        }
+        return url
+    }
 }
