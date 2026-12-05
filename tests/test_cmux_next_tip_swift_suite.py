@@ -784,6 +784,78 @@ class CloudBringBackNoVerdictStep(unittest.TestCase):
         self.assertIn("""bash -c 'echo "::error title=CloudBringBack no verdict::$CLOUD_BRING_BACK_NO_VERDICT"; exit 1'""", after)
 
 
+def run_fleet_swift_tests(build_exit: int, broad_exit: int = 0) -> tuple[int, str, list[tuple[str, str]]]:
+    """Run the fleet step through its gateway, replacing the commands that require a Mac."""
+    steps = ROOT / "scripts/ci/cmux-next-steps"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "scripts/ci").mkdir(parents=True)
+        (root / "Packages/macOS/CmuxNext").mkdir(parents=True)
+        (root / "cmux-tui").mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        (root / "scripts/ci/timeout.sh").write_text(
+            'shift 2\n'
+            'case "$*" in\n'
+            '  "swift build --build-tests") exit "$BUILD_EXIT" ;;\n'
+            '  *swift-test-find-the-main-thread-heavy-suites.sh*)\n'
+            '    echo "CMUX_NEXT_MAIN_THREAD_HEAVY=HeavyTests" >> "$GITHUB_ENV" ;;\n'
+            '  *swift-test-package-tests.sh*)\n'
+            '    touch "$RUNNER_TEMP/cmux-next-spilled-shards.json"\n'
+            '    exit "$BROAD_EXIT" ;;\n'
+            'esac\n'
+        )
+        client = root / "fleet-client"
+        client.write_text('#!/usr/bin/env bash\nexec bash "$FLEET_STEP"\n')
+        client.chmod(0o755)
+        output, summary = root / "output", root / "summary"
+        done = subprocess.run(
+            ["bash", str(steps / "swift-test-fleet-wait.sh")],
+            cwd=root,
+            env={
+                "PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(summary), "CMUX_CI_CLIENT": str(client), "REF": "f" * 40,
+                "FLEET_STEP": str(steps / "swift-test-fleet-step.sh"), "SWIFT_TARGETS": "all",
+                "BUILD_EXIT": str(build_exit), "BROAD_EXIT": str(broad_exit),
+            },
+            capture_output=True, text=True, timeout=15,
+        )
+        rows = re.findall(r"^- (.*): exit (\d+) \(\d+s\)$", summary.read_text(), re.MULTILINE)
+        return done.returncode, output.read_text().strip(), rows
+
+
+class FleetSwiftTestReceipt(unittest.TestCase):
+    def test_failed_build_stops_before_package_test_setup(self):
+        status, verdict, rows = run_fleet_swift_tests(build_exit=47)
+        self.assertEqual((status, verdict), (1, "verdict=fail"))
+        self.assertEqual(rows, [
+            ("Select Xcode", "0"),
+            ("Test sidebar layout reducer", "0"),
+            ("Script tests (bundle-server-helper)", "0"),
+            ("Web bundles", "0"),
+            ("Build package and tests", "47"),
+        ])
+
+    def test_successful_build_runs_spilled_shards_even_if_the_broad_pass_fails(self):
+        broad = "Run package tests (changed suites first, then selected targets)"
+        for broad_exit, verdict in ((0, "pass"), (7, "fail")):
+            with self.subTest(broad_exit=broad_exit):
+                status, output, rows = run_fleet_swift_tests(build_exit=0, broad_exit=broad_exit)
+                self.assertEqual((status, output), (int(broad_exit != 0), f"verdict={verdict}"))
+                self.assertEqual(rows[4:], [
+                    ("Build package and tests", "0"),
+                    ("Compile string catalogs into the resource bundles", "0"),
+                    ("Find the main-thread-heavy suites", "0"),
+                    (broad, str(broad_exit)),
+                    ("Run package test shards the broad pass spilled", "0"),
+                    ("Run CloudBringBack cases in fresh processes", "0"),
+                    ("Run the commit-boundary audit in its own process", "0"),
+                    ("Run main-thread-heavy suites in their own process", "0"),
+                    ("Run control package tests and callback regressions", "0"),
+                    ("Run CLI parity tests", "0"),
+                    ("Run state-resource regressions", "0"),
+                ])
+
+
 def tip_daemon_branch() -> str:
     route = job("path_route")
     match = re.search(r'elif \[\[ "\$EVENT_NAME" == workflow_dispatch && "\$TIP_DAEMON_SUITE" == true \]\]; then\n(.*?)\n          else\n',
