@@ -416,6 +416,26 @@ class InternalNotesTests(FakeAscCase):
         def body(text: str) -> str:
             text = pkg.TEMPLATE_COMMENT.sub("", text).replace("Launch cmux INTERNAL", "Launch cmux")
             text = text.replace(" A screen recording of the whole flow is attached.", "")
+            # Only the App Store notes say which agent Chief runs (Aziz, 2026-12-05). To fit that under App Store
+            # Connect's 4,000 characters they word a few steps shorter; INTERNAL (3,998 characters) keeps its text.
+            text = text.replace(" Chief runs on the user's own Mac and uses the AI coding agent the user has set up there, by default their own signed-in Claude Code or Codex. The iPhone app contacts no AI model and holds no AI key.", "")
+            for internal, app_store in (
+            ('open "Home" and tap Chief, the agent on the Mac that runs the other agents. Send',
+             'open "Home" and tap Chief. Send'),
+            ('If "See what needs you, as it happens" appears, tap "Turn on notifications" or "Not now". Either works.',
+             'If "See what needs you, as it happens" appears, tap "Turn on notifications" or "Not now".'),
+            ('then "Delete Account" again on "Delete your cmux account?" ("Cancel" keeps it). The account and its data are deleted and the app signs out.',
+             'then "Delete Account" again on "Delete your cmux account?". The app deletes the account and its data, then signs out.'),
+            ('Permissions, each optional and asked only when first used:',
+             'Permissions (optional, asked on first use):'),
+            ('- Photos: attaching images to a message, and saving an image.',
+             '- Photos: attaching or saving images.'),
+            ('- Face ID: only when "Require Face ID" is on in Settings.',
+             '- Face ID: only with "Require Face ID" on in Settings.'),
+            ("- Local Network: a direct link to the user's own Mac on the same network.",
+             '- Local Network: a direct link to a Mac on the same network.'),
+            ):
+                text = text.replace(internal, app_store)
             return re.sub(r"\n(In-app purchases|Purchases):\n(- [^\n]*\n)+\n?", "\n", text)
         self.assertEqual(body(self.TEMPLATE), body(NotesTests.TEMPLATE))
 

@@ -9,7 +9,15 @@ import type { ClientOpts } from "@cloud-ts/client";
 // (CLOUD_TS_JWT_*) takes the JWT as the person. A token given outright (CMUX_CLOUD_V2_TOKEN) wins.
 
 /** What a token command printed: a token and, when it said so, the seconds it stays good. */
-export type Minted = { token: string; expiresIn?: number };
+export type Minted = { token: string; expiresIn?: number; team?: string };
+
+/** A person's own team (`team_` and 20 hex digits): the token alone names it, so no team is sent for it. */
+const PERSONAL_TEAM = /^team_[0-9a-f]{20}$/;
+
+/** The team to name beside an account token: the one the token command printed, unless it is the person's own. */
+export function teamToSend(team: string | undefined): string | undefined {
+  return team && !PERSONAL_TEAM.test(team) && /^[\w.:-]{1,128}$/.test(team) ? team : undefined;
+}
 
 /** Runs a token command and answers what it printed, or undefined when it failed or printed none. */
 export type RunTokenCommand = (argv: string[]) => Promise<string | undefined>;
@@ -34,10 +42,14 @@ export function parseMinted(out: string | undefined): Minted | undefined {
   if (!text) return undefined;
   if (text.startsWith("{")) {
     try {
-      const j = JSON.parse(text) as { access_token?: unknown; token?: unknown; expires_in?: unknown };
+      const j = JSON.parse(text) as { access_token?: unknown; token?: unknown; expires_in?: unknown; team?: unknown };
       const token = typeof j.access_token === "string" ? j.access_token : typeof j.token === "string" ? j.token : "";
       if (!token) return undefined;
-      return { token, ...(typeof j.expires_in === "number" && j.expires_in > 0 ? { expiresIn: j.expires_in } : {}) };
+      return {
+        token,
+        ...(typeof j.expires_in === "number" && j.expires_in > 0 ? { expiresIn: j.expires_in } : {}),
+        ...(typeof j.team === "string" && j.team ? { team: j.team } : {}),
+      };
     } catch {
       return undefined;
     }
@@ -92,12 +104,16 @@ export function accountAuth(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   const state = { signedOut: false };
+  // A team set outright (CMUX_CLOUD_V2_TEAM) stays; else the team is the one the app's token acts in, read again
+  // with every token (the person switches teams in the app).
+  const fixedTeam = opts.team;
 
   const mint = (): Promise<void> => {
     minting ??= (async () => {
       const minted = parseMinted(await run(command));
       state.signedOut = !minted;
       opts.token = minted?.token;
+      if (!fixedTeam) opts.team = teamToSend(minted?.team);
       const life = minted ? (minted.expiresIn ?? DEFAULT_LIFE_S) : 0;
       goodUntil = minted ? now() + Math.max(life - EARLY_S, 5) * 1000 : 0;
       deps.log?.(minted ? `auth: account token for ${life}s` : "auth: the token command gave no token");

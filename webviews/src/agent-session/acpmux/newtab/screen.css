@@ -135,7 +135,7 @@
 /* A template with a prompt glyph (the Console's `>`) reserves its text column before the first key:
    changing only the textarea's inner inset still shifts its anonymous text box. The shared icon size
    is independent of the mode's font. With no prompt glyph the text starts one lead gap after +
-   (Leo 2026-10-31: "composer still looks like shit with the + spacing indent to the text"), and
+   (Leo 2026-10-31: "composer still looks bad with the + spacing indent to the text"), and
    shell mode's `!` stands in that gap, right before the command, so entering it moves no text. The
    row without chips has no + and no gap before the field, so it keeps the reserved
    column for `!` there too: `!pwd` never draws `!` over the `p`. */
@@ -444,7 +444,7 @@
   margin-bottom: var(--nt-input-pad-block);
 }
 /* The split row's controls, as the chat composer's (composerLocation.css; leo-workspace
-   design/composer.md, Controls; Leo 2026-10-31: "why is our shit not vertically centered like
+   design/composer.md, Controls; Leo 2026-10-31: "why is our stuff not vertically centered like
    claude's is??? applies to the send and mic buttons"): +, the mic and Send one 28 px control, each
    the same inset off every box edge it meets, and every center on the field's line. The row keeps
    its font-scaled padding (newtab-input-scale), so the inset is derived from the one-line row:
@@ -908,7 +908,7 @@
   ) {
   display: none;
 }
-/* The icon-treatment arms (Leo 2026-11-15: "theese are kinda crappy looking icons and stuff"). The
+/* The icon-treatment arms (Leo 2026-11-15: "theese are kinda poor looking icons and stuff"). The
    bare column (pad) is thin 16 px line glyphs in the muted text color, the same weight and size as every
    other control, so nothing in it reads as an icon. These arms change what carries the glyph, never
    the glyph's place: each tile is drawn around the glyph's own box (below), so its center stays on

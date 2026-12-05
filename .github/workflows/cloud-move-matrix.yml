@@ -14,6 +14,14 @@ name: Cloud move matrix (signed in)
 # Empty build_at and build test the newest NIGHTLY.
 
 on:
+  # GitHub dispatches a workflow only once it is registered: from the default branch (main), or by a run of
+  # it. A dispatch-only file on feat-cmux-next got HTTP 404 "workflow cloud-move-matrix.yml not found on the
+  # default branch" after #74952 merged. A push of this file registers it; the job skips on push, so that
+  # costs no display Mac (cloud-mvp-nightly-readback.yml registers the same way).
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/cloud-move-matrix.yml
   workflow_dispatch:
     inputs:
       build_at:
@@ -49,6 +57,11 @@ on:
           - default
           - prod
           - staging
+      worker:
+        description: "Run only on this fleet worker (a name from cmux-ci status); empty = any display Mac"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -65,7 +78,7 @@ jobs:
   # The job id ends in -fleet: the gateway runner hook takes a home-repo job on mac-gateway only as a thin cmux-ci
   # client, named so (cloud-mvp-nightly-readback.yml, run 46199736166).
   matrix-fleet:
-    if: github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
     environment:
       name: cmux-next-cloud-journey
       deployment: false
@@ -93,6 +106,7 @@ jobs:
           SCENARIOS: ${{ inputs.scenarios }}
           HARNESS: ${{ inputs.harness }}
           BACKEND: ${{ inputs.backend }}
+          WORKER: ${{ inputs.worker }}
           REF_SHA: ${{ github.sha }}
           CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
@@ -118,7 +132,12 @@ jobs:
           fi
           out="$RUNNER_TEMP/cloud-move-matrix"
           mkdir -p "$out"
+          if [ -n "$WORKER" ] && ! printf '%s' "$WORKER" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9.-]{0,62}'; then
+            echo "::error::worker takes one fleet worker name"; exit 1
+          fi
           args=("--arg=scenarios=$SCENARIOS" "--arg=harness=$HARNESS" "--arg=backend=$BACKEND")
+          # A pinned worker never moves: the run measures that Mac or waits for it (cmux-ci --pin-strict).
+          if [ -n "$WORKER" ]; then args+=(--target-worker "$WORKER" --pin-strict); fi
           if [ -n "$BUILD_AT" ]; then args+=("--arg=build-at=$BUILD_AT")
           elif [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
           args+=(--urgent --reason "Cloud move matrix (${BUILD_AT:-${BUILD:-newest NIGHTLY}}): a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")

@@ -642,7 +642,8 @@ public final class TerminalModel {
         composerFocusRequest += 1
     }
 
-    /// The send button: text plus Return; empty is a bare Return (Enter).
+    /// The send button: text plus Return; empty is a bare Return (Enter), which
+    /// the button offers over a full-screen app only (`ComposerSendAction`).
     /// With attachments, each is uploaded to the Mac first, then the real
     /// paths (shell-quoted) and the text go as one paste; Return follows when
     /// there was text (a prompt to run), not for paths alone, which the

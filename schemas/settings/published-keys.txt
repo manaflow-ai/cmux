@@ -357,6 +357,7 @@ appearance.toolbarButtonStyle
 appearance.twoTone
 appearance.wallpaperLighting
 appearance.wallpaperTint
+browser.addressBarLayout
 browser.agentMouse.maxMoveMs
 browser.agentMouse.motion
 browser.agents.openSignedOut

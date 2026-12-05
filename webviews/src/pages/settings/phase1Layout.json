@@ -20,7 +20,7 @@
     {
       "id": "ai",
       "label": "AI & Cloud",
-      "categories": ["agents", "chief", "models", "cloud", "computerUse"]
+      "categories": ["agents", "chief", "models", "cloud", "projects", "computerUse"]
     },
     {
       "id": "system",
@@ -923,6 +923,7 @@
         "layout.paneSeparation",
         "tabs.plusButton",
         "browser.toolbarPosition",
+        "browser.addressBarLayout",
         "tabs.barOrder",
         "layout.defaultColumnWidth",
         "layout.stripScrollbar",

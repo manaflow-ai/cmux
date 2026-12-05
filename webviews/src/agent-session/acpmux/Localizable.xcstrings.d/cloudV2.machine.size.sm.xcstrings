@@ -8,25 +8,25 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "صغير"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Mali"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Lille"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Klein"
           }
         },
         "en" : {
@@ -38,97 +38,97 @@
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Pequeña"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Petite"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Piccola"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "小"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "តូច"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "소형"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Liten"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Mała"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Pequena"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Малая"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "เล็ก"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Küçük"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Мала"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "Nhỏ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "小型"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Small"
+            "value" : "小型"
           }
         }
       }

@@ -723,6 +723,7 @@
               "tabs.plusButton",
               "tabs.barPosition",
               "browser.toolbarPosition",
+              "browser.addressBarLayout",
               "tabs.barOrder",
               "appearance.metrics.tabFontSize",
               "appearance.metrics.tabStripHeight",
@@ -1942,13 +1943,36 @@
         "id" : "cloud",
         "lead" : [
           "cloudModels",
-          "cloudEnvironments",
+          "environmentVault",
           "cloudCompute"
         ],
         "symbol" : "cloud",
         "title" : {
           "key" : "settings.category.cloud",
           "text" : "Cloud"
+        },
+        "trail" : [
+
+        ]
+      },
+      {
+        "actions" : [
+
+        ],
+        "aliases" : [
+
+        ],
+        "groups" : [
+
+        ],
+        "id" : "projects",
+        "lead" : [
+          "cloudEnvironments"
+        ],
+        "symbol" : "folder",
+        "title" : {
+          "key" : "settings.category.projects",
+          "text" : "Projects & Setup"
         },
         "trail" : [
 
@@ -2950,6 +2974,7 @@
           "chief",
           "models",
           "cloud",
+          "projects",
           "automations"
         ],
         "id" : "ai",
@@ -7334,6 +7359,160 @@
       "title" : {
         "key" : "settings.browser.toolbarPosition",
         "text" : "Browser Toolbar Position"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "separate",
+        "compact"
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.addressBarLayout.separate",
+            "text" : "Separate"
+          },
+          "value" : "separate"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.addressBarLayout.compact",
+            "text" : "Compact"
+          },
+          "value" : "compact"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "separate",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.tabs",
+        "text" : "Tabs"
+      },
+      "help" : {
+        "key" : "settings.browser.addressBarLayout.help",
+        "text" : "Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "browser.addressBarLayout",
+      "keywords" : [
+        "omnibar",
+        "address bar",
+        "url bar",
+        "browser",
+        "tab row",
+        "tabs",
+        "compact",
+        "separate",
+        "layout"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "browser",
+        "addressBarLayout"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:browser.addressBarLayout"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.browser.addressBarLayout",
+        "text" : "Search Bar Layout"
       },
       "validation" : "portable"
     },
@@ -19716,157 +19895,6 @@
       "title" : {
         "key" : "settings.cloud.defaultMachineSize",
         "text" : "Default Machine Size"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        "v1",
-        "v2"
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "choices" : [
-        {
-          "title" : {
-            "key" : null,
-            "text" : "Cloud"
-          },
-          "value" : "v1"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.cloudBackendV2",
-            "text" : "Cloud v2 (Experimental)"
-          },
-          "value" : "v2"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "v1",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.cloudWorkspaces",
-        "text" : "Cloud Workspaces"
-      },
-      "help" : {
-        "key" : "settings.cloud.backend.help",
-        "text" : "Which Cloud new Cloud chats start on. Cloud v2 is experimental."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "cloud.backend",
-      "keywords" : [
-        "cloud",
-        "backend",
-        "v2",
-        "experimental",
-        "bridge",
-        "control plane"
-      ],
-      "kind" : "choice",
-      "page_hidden" : true,
-      "path" : [
-        "cloud",
-        "backend"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "machines",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:cloud.backend"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.cloud.backend",
-        "text" : "Cloud Backend"
       },
       "validation" : "portable"
     },
