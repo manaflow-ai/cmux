@@ -212,7 +212,7 @@ import WebKit
         }
 
         func automationTabs(all: Bool) -> [AutomationTab] { [AutomationTab(tab: tab, windowID: "test", isActive: true)] }
-        func openAutomationTab(url: URL?) async throws -> WebKitTab { tab }
+        func openAutomationTab(url: URL?, place: AutomationTabPlace) async throws -> WebKitTab { tab }
         func closeAutomationTab(_ id: BrowserTabID) {}
         func endSessionTab(_ id: String) async -> Bool { false }
         func activateAutomationTab(_ id: BrowserTabID) {}
