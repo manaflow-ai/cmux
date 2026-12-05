@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Exercise pair-e2e attachment selection without launching the expensive payload leg."""
 
+import builtins
 import importlib.util
+import inspect
 import subprocess
+import symtable
 import tempfile
 import unittest
 from pathlib import Path
@@ -224,6 +227,55 @@ class TerminalBenchReport(unittest.TestCase):
         self.assertAlmostEqual(report["phases"]["resize"]["replay_parsed_ms"]["p50"], 400.0, places=3)
         self.assertAlmostEqual(report["phases"]["reattach"]["first_present_ms"]["p50"], 70.0, places=3)
         self.assertAlmostEqual(report["phases"]["pager-step"]["first_frame_ms"]["p50"], 20.0, places=3)
+
+
+class PairHoldRepairTests(unittest.TestCase):
+    """cmux13s-mac-mini pair 1, base 43b33970, 2026-12-05: a hold that started again with the phone still
+    running from the hold before saw the phone pair before its own launch, said NOT paired, then died on
+    NameError `url` in the not-paired branch, and launchd started it again, over and over."""
+
+    def test_quiet_phone_terminates_the_phone_app(self):
+        calls = []
+        PAIR.quiet_phone(["xcrun", "simctl", "--set", "/sims"], "UDID-1", "dev.cmux.mobile.livepair-h-1",
+                         run=lambda argv, **kw: calls.append((argv, kw)))
+        self.assertEqual(calls, [(["xcrun", "simctl", "--set", "/sims", "terminate", "UDID-1",
+                                   "dev.cmux.mobile.livepair-h-1"], {"capture_output": True})])
+
+    def test_the_phone_is_quiet_before_the_mac_app_starts(self):
+        main = inspect.getsource(PAIR.main)
+        quiet = main.find("quiet_phone(simctl, a.udid, a.bundle_id)")
+        mac_start = main.find('app_out = Stream([exe], os.path.join(a.out, "mac-app.log"), env=env)')
+        self.assertGreater(quiet, 0, "main() must stop the phone's app before the Mac app starts")
+        self.assertGreater(mac_start, 0, "the Mac app's launch moved: update this guard")
+        self.assertLess(quiet, mac_start, "a phone left running reconnects to the new Mac app before the run launches it")
+
+    def test_not_paired_evidence_names_the_focused_mac(self):
+        with tempfile.TemporaryDirectory() as root:
+            log = Path(root, "phone-pairing.log")
+            log.write_text("timing x macs_loaded +12ms (3ms) 0\nteam t1 registered, 0 Macs\n")
+            why = PAIR.phone_dial_evidence(str(log), "c440bbde-1111-2222-3333-444455556666")
+            self.assertIn("macs_loaded counts ['0']", why)
+            self.assertIn("the Mac c440bbde...", why)
+            self.assertIn("the Mac ?...", PAIR.phone_dial_evidence(str(log), None))
+            self.assertEqual(PAIR.phone_dial_evidence(str(Path(root, "none.log")), "c440bbde"), "no phone log")
+
+    def test_main_reads_no_undefined_name(self):
+        """Every global name main() and its inner functions read is defined (the `url` NameError's class)."""
+        table = symtable.symtable(PAIR_E2E.read_text(), str(PAIR_E2E), "exec")
+        known = set(vars(PAIR)) | set(dir(builtins))
+        missing = []
+
+        def walk(t):
+            missing.extend(f"{t.get_name()}: {s.get_name()}" for s in t.get_symbols()
+                           if s.is_referenced() and s.is_global() and s.get_name() not in known)
+            for child in t.get_children():
+                walk(child)
+
+        for child in table.get_children():
+            if child.get_name() == "main":
+                walk(child)
+        self.assertEqual(missing, [])
+
 
 if __name__ == "__main__":
     unittest.main()
