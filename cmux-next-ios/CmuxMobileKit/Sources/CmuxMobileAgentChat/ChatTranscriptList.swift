@@ -502,6 +502,14 @@ final class ChatTranscriptCollectionView: UICollectionView {
         }
         super.scrollRectToVisible(rect, animated: animated)
     }
+
+    // The scroll bench (`ChatScrollBench`) moves the offset as a finger or a fling does: while it
+    // does, the transcript's own code reads the tracking and decelerating state it reads under one.
+    var benchTracking = false
+    var benchDecelerating = false
+    override var isTracking: Bool { benchTracking || super.isTracking }
+    override var isDragging: Bool { benchTracking || super.isDragging }
+    override var isDecelerating: Bool { benchDecelerating || super.isDecelerating }
     #endif
 }
 

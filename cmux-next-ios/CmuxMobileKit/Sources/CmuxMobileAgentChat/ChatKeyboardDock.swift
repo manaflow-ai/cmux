@@ -488,6 +488,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         super.viewDidAppear(animated)
         // The push has landed: warm the rows' first draws now, not under the push animation.
         list.allowWarmUp()
+        #if DEBUG
+        // `CMUX_MOBILE_CHAT_BENCH=1`: the scroll bench drives this transcript once it has loaded.
+        if ChatScrollBench.isRequested { ChatScrollBench.start(benchPort()) }
+        #endif
     }
 
     override func viewDidLayoutSubviews() {
@@ -1570,6 +1574,27 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 /// What the DEBUG keyboard pin trace measures `ChatBottomPin` by: the transcript and the bottom
 /// stack's top edge as drawn this frame (the stack's height is reported once per drawn frame,
 /// `stackHeightFrame`).
+#if DEBUG
+extension ChatTranscriptController {
+    /// What the scroll bench (`ChatScrollBench`) reads and drives: this controller's own list,
+    /// geometry and jump entry points.
+    fileprivate func benchPort() -> ChatScrollBench.Port {
+        ChatScrollBench.Port(
+            scrollView: scrollView, list: list, surface: surface,
+            isPositioned: { [weak self] in self?.positionedInitially ?? false },
+            headerBottom: { [weak self] in self?.headerBottom ?? 0 },
+            stackTop: { [weak self] in self.map { $0.view.bounds.height - $0.pinnedBottom } ?? 0 },
+            layOut: { [weak self] in self?.view.layoutIfNeeded() },
+            // Jump to bottom is the jump button's action; Jump to top the transcript's own entry point.
+            jump: { [weak self] toTop in
+                guard let self else { return }
+                if toTop { self.scrollTranscript(toTop: true, animated: true) } else { self.surface.scrollToBottom() }
+            },
+            animateJumps: { [weak self] in self?.reducesMotion = { false } })
+    }
+}
+#endif
+
 extension ChatTranscriptController: ChatBottomPinSource {
     var chatPinTranscript: UIScrollView? { scrollView }
 
