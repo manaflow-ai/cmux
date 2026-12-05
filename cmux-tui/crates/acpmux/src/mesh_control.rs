@@ -29,6 +29,11 @@ pub(crate) struct MoveOutParams {
     pub interrupt: bool,
     #[serde(default = "move_timeout_secs")]
     pub timeout_secs: u64,
+    /// `--cwd`: the folder on the target the chat moves into, which the target already has (a
+    /// checkout with no owner/name origin moves over the hub only this way). Sent only when
+    /// named, so a holder older than it still takes every other move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 fn move_timeout_secs() -> u64 {
@@ -47,6 +52,9 @@ impl MoveOutParams {
         }
         if args.after_turn && args.interrupt {
             return Err("move_out cannot combine afterTurn and interrupt".into());
+        }
+        if args.cwd.as_deref().is_some_and(|cwd| !cwd.starts_with('/')) {
+            return Err("move_out cwd must be an absolute path".into());
         }
         Ok(args)
     }
