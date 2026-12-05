@@ -307,6 +307,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.contentInsetAdjustmentBehavior = .never
+        // The indicator's insets are the whole of its track (`runIndicator`): no safe area on top.
+        scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         scrollView.keyboardDismissMode = .interactive
         scrollView.alwaysBounceVertical = true
         scrollView.backgroundColor = .cmuxMobileBackground
@@ -725,10 +727,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // there first while the old range still holds it, so it never passes through that end.
         if writesOffset, Self.holds(y, insets: scrollView.contentInset, in: scrollView) { scrollView.contentOffset.y = y }
         if scrollView.contentInset != insets { scrollView.contentInset = insets }
-        if let headerBottom {
-            let indicators = UIEdgeInsets(top: headerBottom, left: 0, bottom: pinnedBottom, right: 0)
-            if scrollView.verticalScrollIndicatorInsets != indicators { scrollView.verticalScrollIndicatorInsets = indicators }
-        }
+        if let headerBottom { runIndicator(headerBottom: headerBottom) }
         if writesOffset, abs(scrollView.contentOffset.y - y) > 0.001 { scrollView.contentOffset.y = y }
         placedY = writesOffset || abs(scrollView.contentOffset.y - y) <= 0.5 ? y : nil
     }
@@ -958,12 +957,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         pinnedTop = top
         pinnedBottom = bottom
         slack = .zero
-        if scrollView.contentInset != insets {
-            scrollView.contentInset = insets
-            scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: headerBottom, left: 0, bottom: bottom, right: 0)
-        }
+        if scrollView.contentInset != insets { scrollView.contentInset = insets }
+        runIndicator(headerBottom: headerBottom)
         lastOffsetY = scrollView.contentOffset.y
         updateJump()
+    }
+
+    /// The scroll indicator runs from the header's bottom edge to the stack's top edge
+    /// (`ScrollIndicatorEdges`, T28): the content's `contentGap` above the stack and its slack are
+    /// the content's own. Set in the pass that sets the insets, so the thumb rides the keyboard and
+    /// the composer's growth in the same animation as the content.
+    private func runIndicator(headerBottom: CGFloat) {
+        scrollView.runVerticalIndicator(chromeBottom: indicatorTop(headerBottom: headerBottom),
+                                        composerTop: view.bounds.maxY - max(0, pinnedBottom - Self.contentGap))
     }
 
     /// Where the indicator starts: the tab chrome's bottom edge when the host names it (its
