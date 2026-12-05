@@ -117,7 +117,8 @@ import Testing
     }
 
     /// A stand-in hostd: reports online and one phone once it has a token,
-    /// asks for acpmux, and exits when stdin closes (as hostd does).
+    /// asks for acpmux, and exits when stdin closes (as hostd does). With no site-data
+    /// exporter the token is its first line: no `site_data_handoff` comes before it.
     @Test(.timeLimit(.minutes(1))) func supervisorRunsHostdAndStops() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-sup-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

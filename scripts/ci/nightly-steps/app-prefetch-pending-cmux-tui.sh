@@ -10,6 +10,9 @@
 # cached slice only when its sha256 matches the attested manifest, so a prefetch of another commit only downloads.
 #   start   start the background wait and install
 #   run     (the background command) wait for the tree's client, then install it on a scratch bundle
+#   fallback  (the background command) the newest published tree within 24 h, the two looks resolve-tree-pending.sh
+#             ran in the build's gate (104 s ahead of the build in run 47451759537), now beside the compile; its
+#             answer goes to cmux-tui-prefetch/fallback.out only on success, and app-bundle-cmux-tui-client.sh reads it
 set -euo pipefail
 # nightly-next compiles arm64 only (NIGHTLY_COMPILE_ARCHS); thin-app-bundle.sh drops any x86_64 slice
 # before signing, so fetch only the slices the variants ship. Run 42675465011 failed on an x86_64 slice
@@ -27,6 +30,21 @@ case "${1:-}" in
       python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-client -- \
       bash "$0" run \
       || echo "::warning title=cmux-tui prefetch::could not start; Bundle the cmux-tui client downloads it"
+    GH_TOKEN="${PREFETCH_GH_TOKEN:-}" \
+      python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-fallback -- \
+      bash "$0" fallback \
+      || echo "::warning title=cmux-tui prefetch::could not start the fallback search; Bundle the cmux-tui client searches itself"
+    ;;
+  fallback)
+    out="${scratch%/*}/fallback.out"
+    cache="$(mktemp -d)"
+    look() {
+      CMUX_TUI_TREE_PROBE_CACHE="$cache" CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_SAME_PATHS="" CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
+        CMUX_TUI_TREE_SEARCH_COMMITS="$1" bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null
+    }
+    { look "${CMUX_TUI_TREE_SEARCH_COMMITS:-50}" \
+        || CMUX_TUI_TREE_CHANNEL_LOOK=1 look "${CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS:-300}"; } >"$out.part"
+    mv "$out.part" "$out"
     ;;
   run)
     read -r -a candidates < <(printf '%s\n' "$TREE_CANDIDATES")
@@ -38,5 +56,5 @@ case "${1:-}" in
       --require-capability wireguard-hub \
       --require-acpmux
     ;;
-  *) echo "usage: $0 start | run" >&2; exit 2 ;;
+  *) echo "usage: $0 start | run | fallback" >&2; exit 2 ;;
 esac

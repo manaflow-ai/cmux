@@ -123,38 +123,28 @@ extension ShellModel {
     /// Shows a decided target: a named conversation on Home, a chat on the Feed, or a workspace.
     func open(target: NotificationTarget) {
         switch target {
+        // Each opens through `navigate` (ShellModel+Navigation.swift): the tab, then its stack once
+        // the tab is drawn and no push or pop runs.
         case .chief(let conversationID):
-            tab = .home
             // The notification's own conversation: the Mac Chief, the Cloud
             // Chief, or another conversation of the Mac's Home list.
-            homePath = NavigationPath(chiefConversation: conversationID)
+            navigate([.tab(.home), .home(NavigationPath(chiefConversation: conversationID))])
         case .chat(let destination):
             if feedEnabled {
-                tab = .feed
-                feedPath = [destination]
+                navigate([.tab(.feed), .feed([destination])])
             } else {
                 // The Feed is hidden: the chat opens on Home, which shows agent chats too.
-                tab = .home
-                homePath = NavigationPath([destination])
+                navigate([.tab(.home), .home(NavigationPath([destination]))])
             }
         case .workspace(let id, let tabID):
             guard let workspace = store.workspace(id: id) else { return }
             if let tabID { store.requestOpen(tabID: tabID, in: workspace.id) }
             store.markSeen(workspace.id)
-            tab = .workspaces
-            if !workspacesPath.isEmpty {
-                // A workspace page is up (this one, maybe on another tab, or another
-                // workspace's): build the stack again with this page. Replacing the
-                // shown page in place leaves the old one on screen while the app is
-                // in front (a link tapped in a chat).
-                workspacesPath = []
-                Task { @MainActor [weak self] in self?.workspacesPath = [workspace] }
-            } else {
-                workspacesPath = [workspace]
-            }
+            // A workspace page may be up (this one, maybe on another tab, or another
+            // workspace's): it is built again with this page, in one change of the path.
+            route(toWorkspace: workspace)
         case .workspaces:
-            tab = .workspaces
-            workspacesPath = []
+            navigate([.tab(.workspaces), .workspaces([], rebuild: false)])
         case .wait, .feed:
             tab = routeFallbackTab
         }

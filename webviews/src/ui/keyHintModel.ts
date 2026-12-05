@@ -1,7 +1,7 @@
 // The one key hint: how every shortcut in the web UI is drawn (tooltips, menus, the command palette,
-// buttons, cards). Leo 2026-11-22, on a tooltip's "^⌘M" plate: "such a bullshit long hover and a
-// bullshit looking fucking command icon. the fuck are we styling our key input hints as? fucking go
-// pick the best and centralize our shit."
+// buttons, cards). Leo 2026-11-22, on a tooltip's "^⌘M" plate: "such a nonsense long hover and a
+// nonsense looking command icon. what are we styling our key input hints as? go
+// pick the best and centralize our stuff."
 //
 // The look is macOS's menu shortcut column: the keys as plain text in the host's secondary ink, the
 // UI font at the caption size and regular weight, no plate (keyHint.css; the looks considered are in
