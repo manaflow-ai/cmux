@@ -134,6 +134,7 @@ let package = Package(
                 "CmuxMobileAuth",
                 "CmuxMobileDesign",
                 "CmuxMobileModel",
+                .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxSpinner", package: "CmuxSpinner"),
             ],
             resources: [.process("Resources")]

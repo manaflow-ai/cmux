@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxEgress
 import Darwin
 import Foundation
 import Network
@@ -104,7 +105,8 @@ public enum LocalNetworkPrompt {
         private var denied = false
 
         init(host: IPv4Address) {
-            connection = NWConnection(host: .ipv4(host), port: 9, using: .udp)
+            // Through the egress gate (docs/privacy.md): an IPv4 literal on the phone's own subnet passes it.
+            connection = CmuxEgress.connection(host: .ipv4(host), port: 9, using: .udp, site: "onboarding.localNetworkPrompt")
         }
 
         func run(wait: Duration) async -> Outcome {
