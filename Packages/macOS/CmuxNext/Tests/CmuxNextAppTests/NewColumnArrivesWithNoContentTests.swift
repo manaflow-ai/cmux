@@ -296,7 +296,8 @@ import Testing
         let notes = MotionTrace.notes.map { $0.text }.filter { $0.hasPrefix("layout.commit") }
         #expect(!notes.contains { $0.contains("ends early") }, "the echo ended the motion in flight: \(notes)")
         // The motion lets an echo pass when each column and row keeps its panes in the same shape (only its id changes).
-        #expect(slots.hasSamePaneSlots(as: screen.layout), "the echo changes more than the ids of the columns and rows: \(notes)")
+        // The test builds this echo itself, so the line checks the test's setup; the expectations around it check the motion.
+        try #require(slots.hasSamePaneSlots(as: screen.layout), "SETUP: the echo changes more than the ids of the columns and rows: \(notes)")
         #expect(PaneCommitMotionTests.inFlight(screen), "the motion is not in flight after the echo")
         #expect(PaneCommitMotionTests.move(of: layer).moves, "the new pane lost its move at the echo: it shows whole from the echo's frame")
         for (kind, view) in lines {

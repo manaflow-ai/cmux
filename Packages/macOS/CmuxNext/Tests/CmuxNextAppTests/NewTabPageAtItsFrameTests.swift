@@ -126,7 +126,7 @@ struct NewTabPageAtItsFrameTests {
             await Self.frame(services)
             #expect(pane.currentTabKey == made.rawValue, "the pane does not show the new tab at its frame")
             let page = try #require(services.agentTabs.existingView(made.rawValue), "no page view was made for the new tab at its frame")
-            #expect(pane.view.displayedAgentPaneView === page, "the pane does not draw the new tab's page view at its frame")
+            #expect(pane.view.displayedAgentPaneView === page, "the pane's content is not the new tab's page view at its frame")
             #expect(strip.presentedTabIDs.contains(made), "the strip does not show the new tab's cell at its page's frame: \(strip.presentedTabIDs)")
         }
     }
