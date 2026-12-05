@@ -18,7 +18,7 @@ extension RemoteTmuxControlConnection {
             switch command {
             case .paneRects(let pendingWindowId, _), .perWindowSize(let pendingWindowId):
                 return pendingWindowId == windowId
-            case .listWindows:
+            case .listWindows, .sessionPaneRects:
                 return true
             default:
                 return false
