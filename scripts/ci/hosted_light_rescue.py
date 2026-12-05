@@ -1065,8 +1065,8 @@ def reads_left(client: Any) -> float:
 # backend-migrations.yml on the gate label) name it on every attempt; a re-run there would only rejoin the queue at
 # its tail, so such a run stays queued at its head.
 MOVED_JIT_LABELS: Mapping[str, frozenset[str]] = {
-    "cmux-gcp-pr-control-jit-x64": frozenset({"cmux-next.yml"}),
-    "cmux-gcp-gate-jit-x64": frozenset(),
+    "cmux-owned-pr-control-jit-x64": frozenset({"cmux-next.yml"}),
+    "cmux-owned-gate-jit-x64": frozenset(),
 }
 
 
