@@ -347,10 +347,15 @@ public final class LiveCoordinator {
         let apiForIncidents = api
         // A headless coordinator (a notification reply on a cold background launch) never watches: its
         // reporter has no file, so it neither sends nor recovers the app's own open incidents.
+        // The connection ledger runs for everyone (the uplink decides what is sent); the reporter feeds it
+        // the same events and its one foreground tick. Instants and sleeps share the injected clock.
+        let ledgerInstants = ClockInstants(clock)
+        let reachabilityCheck = ConnectivityIncidentReporter.liveCheck(serviceBase: api.baseURL)
         incidents = ConnectivityIncidentReporter(
             file: watchesConnectivity ? ConnectivityIncidentReporter.file(account: userID) : nil, clock: clock,
             watches: watchesConnectivity,
-            check: ConnectivityIncidentReporter.liveCheck(serviceBase: api.baseURL),
+            ledger: watchesConnectivity ? ConnectionLedgerRecorder(now: ledgerInstants.now, check: reachabilityCheck) : nil,
+            check: reachabilityCheck,
             send: { incident, simulations, app in
                 try await apiForIncidents.reportConnectivityIncident(incident, simulations: simulations, app: app)
             })
@@ -719,6 +724,7 @@ public final class LiveCoordinator {
                 push.attach(api: api, deviceID: identity.link)
                 checkRelay()
                 ConnectTimeline.shared.mark("macs_loaded", detail: "\(boot.macs.count)")
+                ConnectTimeline.shared.updateLaunchFacts { $0.pairedMacs = boot.macs.count }
                 applyMacs(boot.macs, teamID: teamID, askedAt: asked)
                 store.teamDataState = .loaded
                 if let mine = boot.myMacs { applyDiscovered(mine, askedAt: asked) }
@@ -743,6 +749,7 @@ public final class LiveCoordinator {
             let macs = try await api.macs(teamID: teamID)
             guard !Task.isCancelled, store.activeTeamID == teamID else { return }
             ConnectTimeline.shared.mark("macs_loaded", detail: "\(macs.count)")
+            ConnectTimeline.shared.updateLaunchFacts { $0.pairedMacs = macs.count }
             applyMacs(macs, teamID: teamID, askedAt: askedForMacs)
             store.teamDataState = .loaded
             log.info("team \(teamID, privacy: .private) registered, \(macs.count, privacy: .public) Macs")
@@ -790,6 +797,7 @@ public final class LiveCoordinator {
             // A Mac came or went: discovery looks now (another team's Mac to follow, or the
             // fast wait again) instead of at its backed-off cadence.
             discovery.wake()
+            incidents.macPresence(macID: mac.deviceId, online: mac.online, awake: mac.awake)
             var current = store.teams.first { $0.id == teamID }?.macs ?? []
             let known = current.first { $0.id == mac.deviceId }
             // A Worker that predates machine ids sends none: keep the one the list had. A
@@ -850,6 +858,7 @@ public final class LiveCoordinator {
         }
         store.setMacs(macs.map { MacDevice(id: $0.deviceId, name: $0.name, isOnline: $0.online, lastSeenAt: $0.lastSeenDate,
                                            ownerUserID: $0.ownerUserId, machineID: $0.machineId) }, teamID: teamID)
+        for mac in macs { incidents.macPresence(macID: mac.deviceId, online: mac.online, awake: mac.awake) }
         #if DEBUG
         if let id = dogfoodFocusMacID, macs.contains(where: { $0.deviceId.lowercased() == id.lowercased() }) {
             UserDefaults.standard.set(id, forKey: "cmuxMobile.live.mac.\(teamID)")
@@ -1072,6 +1081,7 @@ public final class LiveCoordinator {
                                  ownerUserID: mac.ownerUserId ?? userID, machineID: mac.machineId)
         }
         store.mergeDiscoveredMacs(found, personal: personal)
+        for mac in macs { incidents.macPresence(macID: mac.deviceId, online: mac.online, awake: mac.awake) }
         if store.accountMacCount != found.count { store.accountMacCount = found.count }
         if let team = store.teamToFollow(found, previouslyOnline: previouslyOnline, pinnedTeamID: pinnedTeamID) {
             follow(team, macName: found.first { $0.teamID == team.id && $0.isOnline }?.name ?? "Your Mac")
@@ -1239,6 +1249,7 @@ public final class LiveCoordinator {
     /// seeded with it now (a sign-in made in front has no scene change to start it).
     public func followApplicationState() {
         incidents.followApplicationState()
+        ConnectTimeline.shared.updateLaunchFacts { $0.signedIn = true }
     }
 
     /// Before sign-out, while the token works: open connectivity incidents end and are sent.
