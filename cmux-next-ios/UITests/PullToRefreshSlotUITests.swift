@@ -1,0 +1,198 @@
+import XCTest
+
+/// Aziz, 2026-12-05, comparing the app with Mail on his iPhone (two recordings): "compare mail app pull
+/// to refresh to ours. the duration over their refresh is graceful even without new content. also, our
+/// pull to refresh spinner overlays over the first list row a bit towards the end in both chiefs and
+/// workspaces lists."
+///
+/// Each test pulls Home's Chiefs list or the Workspaces list all the way while the list rig's read takes
+/// `fetch` seconds, then checks what Mail does:
+/// - while the wheel turns, the rows rest a 60 pt slot lower than before the pull, under the wheel;
+/// - frame by frame (the app's DEBUG ledger, read from the drawn layers), the wheel never drew over the
+///   first row or header while it turned or shrank away;
+/// - the wheel turned at least as long as the read, and a read that answers at once still holds the rows
+///   in the slot for Mail's 0.65 s after the finger lifts;
+/// - once done, the rows are back where they were.
+/// Frames of each moment are attached; the run's video is the frame-by-frame proof.
+final class PullToRefreshSlotUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    // MARK: Home's Chiefs list
+
+    @MainActor func testHomeLight() { home(mode: "light") }
+    @MainActor func testHomeDark() { home(mode: "dark") }
+    /// Aziz's Home: one Chief row.
+    @MainActor func testHomeOneRowLight() { home(mode: "light", rows: 1) }
+    @MainActor func testHomeOneRowDark() { home(mode: "dark", rows: 1) }
+    /// The Mac's link down (kept rows under "Can't reach"): the pull reconnects, the toast it had stays.
+    @MainActor func testHomeLinkDownDark() { home(mode: "dark", demo: "retry-home-offline") }
+
+    // MARK: Workspaces
+
+    @MainActor func testWorkspacesLight() { workspaces(mode: "light") }
+    @MainActor func testWorkspacesDark() { workspaces(mode: "dark") }
+    /// The last refresh failed ("Couldn't refresh · last known").
+    @MainActor func testWorkspacesLinkDownLight() { workspaces(mode: "light", demo: "retry-refresh-failed") }
+    /// The largest accessibility text size: the slot is the same 60 pt, the rows taller.
+    @MainActor func testWorkspacesLargeTypeDark() { workspaces(mode: "dark", largeType: true) }
+    /// A read that answers at once: Mail's hold, not a flick of the wheel.
+    @MainActor func testWorkspacesInstantReadLight() { workspaces(mode: "light", fetch: 0) }
+
+    // MARK: The screens
+
+    @MainActor
+    private func home(mode: String, rows: Int? = nil, demo: String = "home-pull-refresh", fetch: Double = 3) {
+        let app = XCUIApplication()
+        app.launchArguments += ["-cmuxMobile.settings.appearance", mode]
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        if let rows { app.launchEnvironment["CMUX_MOBILE_HOME_PULL_ROWS"] = "\(rows)" }
+        prepare(app, fetch: fetch)
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-demo", demo]
+        app.launch()
+        let choose = app.scrollViews["setup.teams.choose"]
+        if choose.waitForExistence(timeout: 5) { app.buttons.element(boundBy: 0).tap() }
+        defer { app.terminate() }
+        let row = app.buttons[rows == nil ? "home.row.stress-4" : "home.row.stress-0"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "Home's rows\n\(app.debugDescription)")
+        let name = "home\(rows.map { "-\($0)row" } ?? "")\(demo == "home-pull-refresh" ? "" : "-linkdown")-\(mode)"
+        pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.33, dy: 0.25))
+    }
+
+    @MainActor
+    private func workspaces(mode: String, demo: String? = nil, largeType: Bool = false, fetch: Double = 3) {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        prepare(app, fetch: fetch)
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "workspaces",
+                                "-cmuxMobile.settings.appearance", mode]
+        if let demo { app.launchArguments += ["-cmux-mobile-demo", demo] }
+        if largeType { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        app.launch()
+        app.passFirstRunSetup()
+        defer { app.terminate() }
+        let row = app.buttons["workspace.row.ws-cmux"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "the Workspaces rows\n\(app.debugDescription)")
+        let name = "workspaces\(demo == nil ? "" : "-linkdown")\(largeType ? "-largetype" : "")\(fetch == 0 ? "-instant" : "")-\(mode)"
+        pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.5, dy: 0.3))
+    }
+
+    /// The list rig's read (`fetch` seconds) and the refresh ledger.
+    private func prepare(_ app: XCUIApplication, fetch: Double) {
+        app.launchEnvironment["CMUX_MOBILE_LIST_REFRESH_SECONDS"] = "\(fetch)"
+        app.launchEnvironment["CMUX_MOBILE_REFRESH_LEDGER"] = "1"
+    }
+
+    // MARK: The pull
+
+    /// A short pull first opens the search drawer above the rows (it stays open, as on a phone), which
+    /// is where the rows rest; then a full pull, held, and let go.
+    @MainActor
+    private func pull(_ app: XCUIApplication, row: XCUIElement, name: String, fetch: Double, start: CGVector) {
+        sleep(1)
+        attach(app, "\(name)-1-idle")
+        let top = row.frame.minY
+        let reveal = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: top + 10))
+        reveal.press(forDuration: 0.1, thenDragTo: reveal.withOffset(CGVector(dx: 0, dy: 110)),
+                     withVelocity: .slow, thenHoldForDuration: 0.4)
+        sleep(1)
+        let rest = row.frame.minY
+        XCTAssertLessThan(rest - top, 80, "\(name): a short pull refreshed (the rows stayed \(rest - top) pt down)")
+        let before = ledger(app)
+        XCTAssertEqual(before.began, 0, "\(name): a short pull refreshed; \(before)")
+
+        // Top of the list to the bottom of the screen. A read that answers at once is pulled fast, so the
+        // finger lifts before the refresh's own minimum (as a person's does) and Mail's hold shows.
+        let from = app.coordinate(withNormalizedOffset: start)
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: start.dx, dy: 0.995))
+        from.press(forDuration: 0.1, thenDragTo: to, withVelocity: fetch == 0 ? .fast : .slow, thenHoldForDuration: 0.25)
+        let lifted = Date()
+        // The rows spring back into the slot and rest there while the read is out: a slot lower than
+        // before the pull, never back up under the wheel.
+        var during: [CGFloat] = []
+        if fetch > 0 {
+            while Date().timeIntervalSince(lifted) < min(fetch - 0.8, 2) {
+                during.append(row.frame.minY - rest)
+                if during.count == 2 { attach(app, "\(name)-2-refreshing") }
+            }
+            XCTAssertGreaterThanOrEqual(during.count, 2, "\(name): no frame read while the refresh ran")
+            for (index, moved) in during.enumerated() {
+                XCTAssertGreaterThan(moved, 45, "\(name): sample \(index), the rows were \(moved) pt under where they rest, "
+                    + "not a slot lower: they sprang back under the wheel; samples \(during)")
+            }
+            // At rest in the slot by the last sample, not held further down.
+            XCTAssertLessThan(during.last ?? 0, 75, "\(name): the rows were still \(during.last ?? 0) pt down; samples \(during)")
+        } else {
+            attach(app, "\(name)-2-refreshing")
+        }
+        waitFor("\(name): the refresh to end", timeout: fetch + 8) { self.ledger(app).ended - before.ended >= 1 }
+        waitFor("\(name): the rows back where they rest", timeout: 5) { abs(row.frame.minY - rest) < 2 }
+        sleep(1)
+        let after = ledger(app)
+        attach(app, "\(name)-3-done")
+        let record = XCTAttachment(string: "\(name): before \(before.raw) | after \(after.raw) | rows moved during the refresh \(during) | rest \(rest), top \(top)")
+        record.name = "\(name)-ledger"
+        record.lifetime = .keepAlways
+        add(record)
+
+        XCTAssertEqual(after.began - before.began, 1, "\(name): one pull started \(after.began - before.began) refreshes; \(after)")
+        XCTAssertGreaterThan(after.wheelFrames, 20, "\(name): the wheel's frames were not read; \(after)")
+        XCTAssertEqual(after.overlapFrames, 0, "\(name): the wheel drew over the first row in \(after.overlapFrames) frames "
+            + "(closest \(after.minClearance) pt); \(after)")
+        XCTAssertGreaterThanOrEqual(after.minClearance, 0, "\(name): the wheel reached \(-after.minClearance) pt over the first row; \(after)")
+        XCTAssertGreaterThanOrEqual(after.lastTurnMs, Int(fetch * 1_000), "\(name): the wheel stopped before the read answered; \(after)")
+        if fetch == 0 {
+            // Mail's hold: the finger lifted about half a second after the arm, then 0.65 s at rest.
+            XCTAssertGreaterThanOrEqual(after.lastTurnMs, 1_000, "\(name): an instant read flicked the wheel (\(after.lastTurnMs) ms); \(after)")
+        }
+        XCTAssertLessThan(after.lastTurnMs, Int(fetch * 1_000) + 5_000, "\(name): the wheel kept turning; \(after)")
+        XCTAssertLessThan(abs(row.frame.minY - rest), 2, "\(name): the rows did not go back where they rest")
+    }
+
+    // MARK: Readout
+
+    struct Ledger: CustomStringConvertible {
+        var raw: String
+        var values: [String: Int] = [:]
+        var description: String { "ledger: \(raw)" }
+        var began: Int { values["began"] ?? 0 }
+        var ended: Int { values["ended"] ?? 0 }
+        var lastTurnMs: Int { values["lastTurnMs"] ?? -1 }
+        var wheelFrames: Int { values["wheelFrames"] ?? 0 }
+        var overlapFrames: Int { values["overlapFrames"] ?? -1 }
+        var minClearance: Int { values["minClearance"] ?? -999 }
+
+        init(_ raw: String) {
+            self.raw = raw
+            for part in raw.split(separator: " ") {
+                let pair = part.split(separator: "=")
+                if pair.count == 2, let value = Int(pair[1]) { values[String(pair[0])] = value }
+            }
+        }
+    }
+
+    @MainActor
+    private func ledger(_ app: XCUIApplication) -> Ledger {
+        let element = app.descendants(matching: .any)["refresh.ledger"]
+        return Ledger(element.exists ? (element.value as? String ?? "") : "")
+    }
+
+    @MainActor
+    private func waitFor(_ what: String, timeout: TimeInterval, _ condition: @escaping () -> Bool) {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return }
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: what)], timeout: 0.2)
+        }
+        XCTAssertTrue(condition(), "timed out waiting for \(what)")
+    }
+
+    @MainActor
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}

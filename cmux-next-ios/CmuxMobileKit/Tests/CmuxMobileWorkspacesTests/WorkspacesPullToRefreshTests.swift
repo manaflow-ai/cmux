@@ -10,7 +10,9 @@ import UIKit
 /// (verify/pull-to-refresh.md). UIKit moves a list's `UIRefreshControl` into
 /// the navigation bar behind a collapsible search drawer, where it fights the
 /// field: drawn behind it while pulled, then the field jumps 60 pt down and
-/// back up. The refresh must stay in the list.
+/// back up. The refresh must stay in the list, and do there what the system's
+/// control does in a list (Mail, Aziz 2026-12-05): the rows rest in a 60 pt slot
+/// under the turning wheel, never under it, and ride back up with it at the end.
 @MainActor
 @Suite struct WorkspacesPullToRefreshTests {
     /// A refresh that runs until the test lets it finish.
@@ -107,32 +109,32 @@ import UIKit
         #expect(indicator.layer.sublayers?.count == 1, "more than the wheel's layer \(moment)", sourceLocation: sourceLocation)
     }
 
-    /// Aziz, 2026-12-03 ("there's always a weird loading spinner at the top", the rows shifting under
-    /// it): a refresh held a 60 pt slot open above the rows, moving every row down and back up. Now the
-    /// rows never move: the wheel turns over them, with nothing behind it, `overlayCenter` under the field.
-    @Test func voiceOverRefreshTurnsOverTheRowsWithoutMovingThem() async throws {
+    /// VoiceOver's refresh at the top of the list (no finger): the rows move down into the slot to
+    /// show the wheel, which turns in the slot's middle with nothing behind it and never over a row,
+    /// then the slot closes and the list is back where it was. A second request while one runs
+    /// starts nothing.
+    @Test func voiceOverRefreshOpensTheSlotUnderTheWheelThenClosesIt() async throws {
         let gate = Gate()
         let host = host(refresh: { await gate.run() })
         let inset = host.view.contentInset.top
         let offset = host.view.contentOffset.y
         #expect(host.view.accessibilityScroll(.up))
-        await frames { gate.started == 1 }
+        await frames { gate.started == 1 && abs(host.view.contentInset.top - inset - ListPullToRefresh.slotHeight) < 0.5 }
         #expect(gate.started == 1)
-        #expect(host.view.contentInset.top == inset, "the refresh opened a slot above the rows")
-        #expect(host.view.contentOffset.y == offset, "the refresh moved the rows")
+        #expect(abs(host.view.contentInset.top - inset - ListPullToRefresh.slotHeight) < 0.5, "no slot opened above the rows")
+        #expect(abs(host.view.contentOffset.y - (offset - ListPullToRefresh.slotHeight)) < 0.5,
+                "the rows did not move down into the slot")
         let spinning = try #require(wheel(in: host.view))
         #expect(!spinning.isHidden)
         expectNoBackdrop(spinning, "while it turns")
-        #expect(spinning.layer.zPosition == ListRefreshIndicator.overRows, "the wheel is under the rows")
-        let fieldBottom = host.view.contentOffset.y + host.view.adjustedContentInset.top
-        #expect(abs(spinning.center.y - (fieldBottom + ListPullToRefresh.overlayCenter)) < 0.5)
-        // A second request while one runs does not start another.
+        #expect(abs(spinning.center.y + ListPullToRefresh.slotHeight / 2) < 0.5, "the wheel is not in the slot's middle")
+        #expect(spinning.frame.maxY <= 0.5, "the wheel reaches over the first row")
         _ = host.view.accessibilityScroll(.up)
         gate.finish()
-        await frames { spinning.isHidden }
+        await frames { spinning.isHidden && abs(host.view.contentInset.top - inset) < 0.5 }
         #expect(spinning.isHidden, "the wheel never went away")
-        #expect(host.view.contentInset.top == inset)
-        #expect(host.view.contentOffset.y == offset, "the rows moved when the refresh ended")
+        #expect(abs(host.view.contentInset.top - inset) < 0.5, "the slot stayed open")
+        #expect(abs(host.view.contentOffset.y - offset) < 0.5, "the rows did not go back to the list's top")
         #expect(gate.started == 1)
         host.window.isHidden = true
     }
@@ -147,7 +149,8 @@ import UIKit
 
     /// A list under no bars (top inset 0) in a window. `armed`, when given, counts the arm haptic
     /// instead of playing it.
-    private func fingerList(armed: (@MainActor () -> Void)? = nil,
+    private func fingerList(armed: (@MainActor () -> Void)? = nil, pacer: RefreshPacer = RefreshPacer(),
+                            hold: Duration = ListPullToRefresh.holdAfterLift,
                             refresh: @escaping () async -> Void) -> (UIWindow, FingerScrollView, ListPullToRefresh) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         let root = UIViewController()
@@ -157,8 +160,7 @@ import UIKit
         list.contentInsetAdjustmentBehavior = .never
         list.contentSize = CGSize(width: 402, height: 4000)
         root.view.addSubview(list)
-        let control = armed.map { ListPullToRefresh(scrollView: list, pacer: RefreshPacer(), armed: $0, action: refresh) }
-            ?? ListPullToRefresh(scrollView: list, action: refresh)
+        let control = ListPullToRefresh(scrollView: list, pacer: pacer, armed: armed, hold: hold, action: refresh)
         return (window, list, control)
     }
 
@@ -178,7 +180,7 @@ import UIKit
         list.contentOffset.y = -(ListPullToRefresh.triggerDistance - 1)
         refresh.scrolled()
         let before = pulled.center.y
-        #expect(before == list.contentOffset.y + ListPullToRefresh.overlayCenter, "a long pull's wheel is not under the field")
+        #expect(before == list.contentOffset.y + ListPullToRefresh.slotHeight / 2, "a long pull's wheel is not under the field")
         expectNoBackdrop(pulled, "at the threshold")
         #expect(gate.started == 0)
         list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 1)
@@ -271,48 +273,149 @@ import UIKit
         window.isHidden = true
     }
 
-    /// The finger lifts mid-refresh: the list springs back to its own top (no slot holds it down),
-    /// and the wheel stays put on screen while the rows slide up under it; scrolled into the rows it
-    /// stays under the field. The control never writes the list's inset or offset.
-    @Test func theRowsSpringBackUnderTheTurningWheel() async throws {
+    /// The wheel's bottom and the first row's top (y = 0 in a list under no bars), in content
+    /// coordinates: the gap between them, negative when the wheel is over the row.
+    private func clearance(_ wheel: ListRefreshIndicator) -> CGFloat {
+        -(wheel.center.y + ListRefreshIndicator.side / 2)
+    }
+
+    /// Aziz, 2026-12-05, comparing it with Mail: "our pull to refresh spinner overlays over the first
+    /// list row a bit towards the end". The finger lifts mid-refresh: the gap it left becomes the
+    /// list's top inset (the list sits at its top, so UIScrollView's bounce stops), and the rows
+    /// spring up into the 60 pt slot, frame by frame, never under the wheel. When the refresh ends the
+    /// slot closes, the rows and the wheel riding up together until the list is back at its top.
+    @Test func theRowsRestInTheSlotUnderTheWheelThenRideUpWithIt() async throws {
         let gate = Gate()
-        let (window, list, refresh) = fingerList(refresh: { await gate.run() })
-        var written: [CGFloat] = []
-        var expected: [CGFloat] = []
-        let watch = list.observe(\.contentOffset, options: [.new]) { _, change in
-            if let y = change.newValue?.y { MainActor.assumeIsolated { written.append(y) } }
-        }
-        func move(to y: CGFloat) {
-            expected.append(y)
-            list.contentOffset.y = y
-            refresh.scrolled()
-        }
+        let (window, list, refresh) = fingerList(pacer: RefreshPacer(minimum: .zero), hold: .zero,
+                                                 refresh: { await gate.run() })
+        var clock: CFTimeInterval = 0
+        refresh.steppedClock = { clock }
         list.fingerDown = true
-        move(to: -(ListPullToRefresh.triggerDistance + 10))
+        let pulled = ListPullToRefresh.triggerDistance + 10
+        list.contentOffset.y = -pulled
+        refresh.scrolled()
         await frames { gate.started == 1 }
         #expect(gate.started == 1)
-        list.fingerDown = false
-        list.coasting = true
         let spinning = try #require(wheel(in: list))
-        // UIKit's bounce, frame by frame, back to the list's own top.
-        for y in stride(from: -(ListPullToRefresh.triggerDistance + 10), through: 0, by: 14) {
-            move(to: y)
-            #expect(abs(spinning.center.y - (y + ListPullToRefresh.overlayCenter)) < 0.5, "the wheel moved on screen at \(y)")
-            #expect(!spinning.isHidden)
-            #expect(list.contentInset.top == 0, "a slot opened at \(y)")
+        // Held past the refresh distance: the wheel rides under the field, far above the rows.
+        #expect(abs(spinning.center.y - (-pulled + ListPullToRefresh.slotHeight / 2)) < 0.5)
+        list.fingerDown = false
+        refresh.lifted()
+        // The gap is the inset now, with the list at its top: the rows did not move.
+        #expect(abs(list.contentInset.top - pulled) < 0.5)
+        #expect(abs(list.contentOffset.y + pulled) < 0.5, "the rows jumped as the finger lifted")
+        #expect(refresh.slideKind == .settle(velocity: 0))
+        var tops: [CGFloat] = []
+        while refresh.isSliding {
+            clock += 1.0 / 60
+            refresh.stepMotion()
+            let top = -list.contentOffset.y
+            tops.append(top)
+            #expect(clearance(spinning) >= 10, "the wheel is over the first row at \(top) pt")
+            #expect(list.contentInset.top >= ListPullToRefresh.slotHeight - 0.5, "the rows passed the slot")
+            #expect(clock < 2, "the settle never ended")
+            if clock >= 2 { break }
         }
-        list.coasting = false
-        // Scrolled into the rows mid-refresh: the wheel stays under the field, over the rows.
-        move(to: 300)
-        #expect(spinning.center.y == 300 + ListPullToRefresh.overlayCenter)
-        #expect(spinning.layer.zPosition == ListRefreshIndicator.overRows)
+        #expect(tops == tops.sorted(by: >), "the rows did not move up steadily into the slot: \(tops)")
+        #expect(abs(list.contentInset.top - ListPullToRefresh.slotHeight) < 0.5, "the rows are not in the slot")
+        #expect(abs(list.contentOffset.y + ListPullToRefresh.slotHeight) < 0.5)
+        #expect(abs(spinning.center.y + ListPullToRefresh.slotHeight / 2) < 0.5, "the wheel is not in the slot's middle")
+        #expect(refresh.isRefreshing)
+        // The refresh ends: the slot closes over about a third of a second, slow at both ends.
         gate.finish()
-        await frames { spinning.isHidden }
+        await frames { refresh.slideKind == .close }
+        #expect(refresh.slideKind == .close, "the slot did not start to close")
         #expect(!refresh.isRefreshing)
+        let start = clock
+        var steps: [CGFloat] = []
+        var last = ListPullToRefresh.slotHeight
+        while refresh.isSliding {
+            clock += 1.0 / 60
+            refresh.stepMotion()
+            let held = list.contentInset.top
+            steps.append(last - held)
+            last = held
+            #expect(abs(list.contentOffset.y + held) < 0.5, "the list left its top while the slot closed")
+            if !spinning.isHidden { #expect(clearance(spinning) >= 10, "the wheel is over the first row at \(held) pt") }
+            if clock - start > 1 { break }
+        }
+        let took = clock - start
+        #expect(took > 0.25 && took < 0.4, "the slot closed in \(took) s")
+        #expect(steps.first.map { $0 < 1.5 } == true, "the slot did not ease out of rest: \(steps)")
+        #expect(steps.max().map { $0 > 3.5 } == true, "the slot never moved at speed: \(steps)")
+        #expect(abs(list.contentInset.top) < 0.5, "the slot stayed open")
+        #expect(abs(list.contentOffset.y) < 0.5)
+        await frames { spinning.isHidden }
         #expect(spinning.isHidden)
-        watch.invalidate()
-        #expect(list.contentInset.top == 0)
-        #expect(written == expected, "the control moved the list: \(written) for \(expected)")
+        window.isHidden = true
+    }
+
+    /// Mail's hold (Aziz's recording, 2026-12-05): a reload that answers at once still keeps the rows
+    /// resting under the turning wheel until ``ListPullToRefresh/holdAfterLift`` after the lift.
+    @Test func anInstantReloadHoldsTheRowsInTheSlotForMailsHoldAfterTheLift() async throws {
+        var refreshes = 0
+        let (window, list, refresh) = fingerList(pacer: RefreshPacer(minimum: .zero), refresh: { refreshes += 1 })
+        list.fingerDown = true
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 10)
+        refresh.scrolled()
+        list.fingerDown = false
+        let lifted = CACurrentMediaTime()
+        refresh.lifted()
+        await frames { refreshes == 1 }
+        let hold = ListPullToRefresh.holdAfterLift / .seconds(1)
+        while CACurrentMediaTime() - lifted < hold - 0.05 {
+            await Task.yield()
+            #expect(refresh.isRefreshing, "the refresh ended \(CACurrentMediaTime() - lifted) s after the lift")
+            if !refresh.isRefreshing { break }
+        }
+        await frames { !refresh.isRefreshing }
+        let ended = CACurrentMediaTime() - lifted
+        #expect(ended >= hold - 0.02 && ended < hold + 0.5, "the refresh ended \(ended) s after the lift")
+        await frames { abs(list.contentInset.top) < 0.5 && !refresh.isSliding }
+        #expect(abs(list.contentInset.top) < 0.5)
+        window.isHidden = true
+    }
+
+    /// A refresh that ends while the finger still holds the list (it never lifted) ends there, as
+    /// UIKit's: the wheel shrinks away, no slot opens, and the lift lets the list spring to its top.
+    @Test func aRefreshThatEndsUnderTheFingerOpensNoSlot() async throws {
+        let gate = Gate()
+        let (window, list, refresh) = fingerList(pacer: RefreshPacer(minimum: .zero), refresh: { await gate.run() })
+        list.fingerDown = true
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 10)
+        refresh.scrolled()
+        await frames { gate.started == 1 }
+        gate.finish()
+        await frames { !refresh.isRefreshing }
+        #expect(!refresh.isRefreshing, "the refresh waited for the finger")
+        list.fingerDown = false
+        refresh.lifted()
+        #expect(list.contentInset.top == 0, "a slot opened after the refresh ended")
+        #expect(!refresh.isSliding)
+        window.isHidden = true
+    }
+
+    /// Scrolled into the rows mid-refresh, the lift moves nothing: the slot joins the inset above the
+    /// rows, out of sight, and closes there with no row moving.
+    @Test func scrolledIntoTheRowsTheSlotMovesNothing() async throws {
+        let gate = Gate()
+        let (window, list, refresh) = fingerList(pacer: RefreshPacer(minimum: .zero), hold: .zero,
+                                                 refresh: { await gate.run() })
+        list.fingerDown = true
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 10)
+        refresh.scrolled()
+        await frames { gate.started == 1 }
+        list.contentOffset.y = 300
+        refresh.scrolled()
+        list.fingerDown = false
+        refresh.lifted()
+        #expect(list.contentOffset.y == 300, "the lift moved the rows")
+        #expect(abs(list.contentInset.top - ListPullToRefresh.slotHeight) < 0.5)
+        #expect(!refresh.isSliding)
+        gate.finish()
+        await frames { !refresh.isRefreshing }
+        #expect(list.contentOffset.y == 300, "the end moved the rows")
+        #expect(abs(list.contentInset.top) < 0.5)
         window.isHidden = true
     }
 
