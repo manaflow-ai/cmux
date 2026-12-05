@@ -17,8 +17,10 @@ import Testing
 /// (`SpacesOffKeepsCurrentSpaceTests.aHiddenSwitcherKeepsEverySpaceActionInThePalette`).
 @MainActor @Suite(.serialized)
 struct SpacesHiddenByDefaultTests {
-    /// The menu rows that advertise spaces: hidden with one space, shown with two.
-    nonisolated static let windowMenuRows: [String] = ["space.new", "space.previous", "space.next"]
+    /// The menu rows that use spaces: hidden with one space, shown with two.
+    nonisolated static let windowMenuRows: [String] = ["space.previous", "space.next"]
+    /// Never in a menu: the command palette is the only way to make a space (Lawrence 2026-12-03).
+    nonisolated static let paletteOnlyRows: [String] = ["space.new", "space.newIncognito"]
     /// Never in the sidebar's menu (cmux#50116), whatever the space count.
     nonisolated static let sidebarMenuRows: [String] = ["space.new", "space.newIncognito"]
     nonisolated static let workspaceMenuRows: [String] = ["workspace.moveToSpace", "workspace.duplicateToSpace"]
@@ -104,6 +106,7 @@ struct SpacesHiddenByDefaultTests {
         mirror(spaces: 2, into: services)
         let shown = try shownWindowRows(services)
         for id in Self.windowMenuRows { #expect(shown.contains(id), "\(id) is still hidden with two spaces") }
+        for id in Self.paletteOnlyRows { #expect(!shown.contains(id), "\(id) shows in Window: only the palette makes a space") }
         let sidebar = sidebarMenu(services)
         for id in Self.sidebarMenuRows { #expect(!sidebar.contains(id), "\(id) is back in the sidebar's menu (cmux#50116 took it out)") }
         #expect(workspaceMenu(services).contains("workspace.moveToSpace"), "Move Workspace to Space is still hidden with two spaces")
