@@ -15,7 +15,7 @@ import type {
   ModelUsageRow,
   ModelUsageTotals,
 } from "@cloud-ts/protocol/ext/model-route";
-import { MODEL_LOGIN_EVENT, MODEL_LOGIN_NEEDED_CODE, MODEL_ROUTE_NS, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import { MODEL_LOGIN_EVENT, MODEL_LOGIN_NEEDED_CODE, MODEL_ROUTE_NS, MODEL_ROUTE_THREAD_ENV, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { visibleTo } from "../control.ts";
 import type { SqlValue } from "../sql.ts";
 import { UsageMeter, type Usage } from "./model-route/meter.ts";
@@ -121,6 +121,15 @@ export function modelRoute(): ModelRouteFeature {
     const env: Record<string, string> = {};
     if (families.includes("anthropic")) Object.assign(env, { ANTHROPIC_BASE_URL: `${baseUrl()}${PREFIX}/anthropic`, ANTHROPIC_AUTH_TOKEN: token });
     if (families.includes("openai")) Object.assign(env, { OPENAI_BASE_URL: `${baseUrl()}${PREFIX}/openai/v1`, OPENAI_API_KEY: token });
+    return env;
+  };
+
+  /** The route for one thread's session on the person's own login: the route's values and the thread's name. */
+  const ownEnv = (token: string, family: ModelFamily, threadId: string) => {
+    const env = routeEnv(token, [family]);
+    if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${threadId}`;
+    // Codex sends headers from env names (its provider's `env_http_headers`): the machine's agent names this one.
+    else env[MODEL_ROUTE_THREAD_ENV] = threadId;
     return env;
   };
 
@@ -564,9 +573,7 @@ export function modelRoute(): ModelRouteFeature {
       if (mode() !== "off") warm(family, thread);
       // Own login on a machine that was not booted with the route for this family: this session gets it.
       if (mode() === "off" || routed().includes(family) || !pinned.has(`${thread.id}:${family}`)) return;
-      const env = routeEnv(mint(machine.id), [family]);
-      if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}`;
-      return { env };
+      return { env: ownEnv(mint(machine.id), family, thread.id) };
     },
 
     // Own login on a machine not booted with the route: a session the machine lost needs the route again. One
@@ -576,9 +583,7 @@ export function modelRoute(): ModelRouteFeature {
       if (!family || !thread.machineId || mode() === "off" || routed().includes(family) || !pinned.has(`${thread.id}:${family}`)) return undefined;
       let token = resumeTokens.get(thread.machineId);
       if (!token) resumeTokens.set(thread.machineId, (token = mint(thread.machineId)));
-      const env = routeEnv(token, [family]);
-      if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}`;
-      return env;
+      return ownEnv(token, family, thread.id);
     },
 
     onThreadEvent(thread, e) {

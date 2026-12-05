@@ -10,6 +10,9 @@ export const MODEL_ROUTE_ENV_KEYS = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN
 /** Sent on a route request made for one thread, so its usage is counted on exactly that thread. */
 export const MODEL_ROUTE_THREAD_HEADER = "x-cloud-ts-thread";
 
+/** In a session's env beside the route's values: the thread, for a harness that sends headers from env names (Codex). */
+export const MODEL_ROUTE_THREAD_ENV = "CLOUD_TS_MODEL_ROUTE_THREAD";
+
 export type ModelFamily = "anthropic" | "openai";
 
 /**

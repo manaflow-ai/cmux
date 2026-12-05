@@ -207,6 +207,14 @@ function setConfig(s: Session, configId: string, value: string) {
   s.settings[configId as keyof Settings] = value;
 }
 
+// How this process was started, for a test of a harness's own argv and env: argv after the script, and the names
+// (never values) of the model route's variables it has.
+if (process.env.FAKE_ACP_LOG)
+  appendFileSync(
+    process.env.FAKE_ACP_LOG,
+    `spawn ${JSON.stringify({ argv: process.argv.slice(2), env: ["OPENAI_BASE_URL", "OPENAI_API_KEY", "CLOUD_TS_MODEL_ROUTE_THREAD"].filter((k) => process.env[k]), thread: process.env.CLOUD_TS_MODEL_ROUTE_THREAD ?? null, base: process.env.OPENAI_BASE_URL ?? null })}\n`,
+  );
+
 async function handle(m: any): Promise<unknown> {
   const p = m.params ?? {};
   if (process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, `${m.method}\n`);
