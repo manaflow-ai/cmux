@@ -21,6 +21,10 @@ struct TeamSidebar: View {
     @State private var joiningTeam = false
     @State private var newTeamName = ""
     @State private var inviteLink = ""
+    /// The header's extra leading room: the iPad window controls' corner over an iPhone app's
+    /// window (close, minimize, arrange), so "Teams" starts past them as a navigation bar's
+    /// title would. Zero on iPhone.
+    @State private var cornerRoom: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -33,12 +37,11 @@ struct TeamSidebar: View {
                     ForEach(store.teams) { team in
                         row(team)
                     }
-                    if store.teams.isEmpty, !shell.auth.hasKnownTeams, store.awaitsAccountData {
-                        // placeholder-ok: This account has never returned a team list.
+                    if store.teams.isEmpty, store.awaitsAccountData {
+                        // Teams still loading: never "No teams".
                         CmuxSpinner(label: Text("Loading teams…"))
                             .padding(.horizontal, theme.metrics.sideMargin)
                             .padding(.vertical, 8)
-                            .placeholderBound("teams.loading", .milliseconds(2000))
                             .accessibilityIdentifier("sidebar.teams.loading")
                     } else if store.teams.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
@@ -116,8 +119,20 @@ struct TeamSidebar: View {
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel("Add team")
         }
+        .padding(.leading, cornerRoom)
         .padding(.horizontal, theme.metrics.sideMargin)
         .padding(.top, 0)
+        .background {
+            // Up to the window's top-leading corner: the corner's size is the window's, the
+            // header's top is this reader's height less the 44 pt row.
+            GeometryReader { window in
+                let corner = window.containerCornerInsets.topLeading
+                Color.clear.onChange(of: corner.height > window.size.height - 44 ? corner.width : 0, initial: true) { _, room in
+                    cornerRoom = room
+                }
+            }
+            .ignoresSafeArea()
+        }
     }
 
     /// A glass capsule, "Invite", 44 pt tall like the drawer's `+`; it acts on
@@ -132,7 +147,7 @@ struct TeamSidebar: View {
             HStack(spacing: 6) {
                 ZStack {
                     if shell.isFetchingInvite {
-                        CmuxSpinner()
+                        CmuxSpinner(role: .button)
                     } else {
                         Image(systemName: "person.badge.plus")
                             .font(.system(size: theme.metrics.glassSymbol, weight: .regular))

@@ -79,14 +79,14 @@ args=" $(repair CARGO_REPAIRS_DIR="$tmp/cr")"
 # --- The workflow wiring ---
 job="$(awk '/^  cargo-repairs:/{f=1; print; next} f&&/^  [a-z]/{exit} f' "$workflow")"
 [[ -n "$job" ]] || fail "the workflow has no cargo-repairs job"
-grep -qxF "    runs-on: cmux-linux" <<<"$job" || fail "the cargo-repairs job does not run on cmux-linux, where the pool keeps cargo targets"
-grep -qF "pool-warm-target.sh restore base-autofix-cargo" <<<"$job" || fail "the cargo-repairs job does not link the pool's warm target"
-grep -qF "pool-warm-target.sh record base-autofix-cargo" <<<"$job" || fail "the cargo-repairs job does not record its warm target"
-grep -qF "base-autofix.sh --cargo-only" <<<"$job" || fail "the cargo-repairs job does not run base-autofix.sh --cargo-only"
-grep -qF "CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S" <<<"$job" || fail "the cargo-repairs job's cargo steps have no budget"
-grep -qE "contents: write|secrets\." <<<"$job" && fail "the cargo-repairs job must stay read-only"
+grep -qxF "    runs-on: cmux-linux" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not run on cmux-linux, where the pool keeps cargo targets"
+grep -qF "pool-warm-target.sh restore base-autofix-cargo" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not link the pool's warm target"
+grep -qF "pool-warm-target.sh record base-autofix-cargo" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not record its warm target"
+grep -qF "base-autofix.sh --cargo-only" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not run base-autofix.sh --cargo-only"
+grep -qF "CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S" < <(printf '%s\n' "$job") || fail "the cargo-repairs job's cargo steps have no budget"
+grep -qE "contents: write|secrets\." < <(printf '%s\n' "$job") && fail "the cargo-repairs job must stay read-only"
 for flag in acpmuxir phoneapi iosffi sdk locks; do
-  grep -qF "'$flag=true'" <<<"$job" || fail "the cargo-repairs job does not read the $flag area"
+  grep -qF "'$flag=true'" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not read the $flag area"
 done
 grep -qF 'CARGO_REPAIRS_DIR: ${{ runner.temp }}/cargo-repairs' "$workflow" || fail "the Repair step does not hand in the cargo-repairs result"
 grep -qE "^    needs: \[[^]]*\bcargo-repairs\b" <(awk '/^  autofix:/{f=1} f&&/^    needs:/{print; exit}' "$workflow") \

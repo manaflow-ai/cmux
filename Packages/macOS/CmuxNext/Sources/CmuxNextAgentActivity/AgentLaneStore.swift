@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 public import Foundation
 public import Observation
 
@@ -26,7 +27,11 @@ public final class AgentLaneStore {
         }
         set {
             if storage != newValue { revision &+= 1 }
-            stepNoticePending = false
+            // This write tells every whole-map reader: a pending step notice has nothing left to tell.
+            if stepNoticePending {
+                stepNoticePending = false
+                stepNotice.cancel()
+            }
             withMutation(keyPath: \.lanes) { storage = newValue }
             waiting = Set(newValue.compactMap { $0.value.state == .input ? $0.key : nil })
             if waitingSessions != waiting { waitingSessions = waiting }
@@ -103,21 +108,22 @@ public final class AgentLaneStore {
     /// working agent (Leo, 2026-11-30: "i have multi second delays on inputs").
     public static let stepNoticeDelay: Duration = .milliseconds(250)
     @ObservationIgnored private var stepNoticePending = false
+    /// The pending notice's deadline: a one-shot timer that a whole-map write or an early ``noticeSteps()`` takes back,
+    /// so no sleeping task wakes the process for a notice already given (plans/cmux-next/idle-wakeups.md).
+    @ObservationIgnored private let stepNotice = DemandTimer(owner: "agent-lanes.step-notice")
 
     /// Tells whole-map readers of ``lanes`` once, ``stepNoticeDelay`` after the first step not yet told.
     private func noticeStepLater() {
         guard !stepNoticePending else { return }
         stepNoticePending = true
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.stepNoticeDelay)
-            self?.noticeSteps()
-        }
+        stepNotice.schedule(after: Self.stepNoticeDelay, reason: "step-notice") { @MainActor [weak self] in self?.noticeSteps() }
     }
 
     /// Tells whole-map readers of ``lanes`` of the steps written since the last notice, now. Tests call it to skip the delay.
     public func noticeSteps() {
         guard stepNoticePending else { return }
         stepNoticePending = false
+        stepNotice.cancel()
         withMutation(keyPath: \.lanes) {}
     }
 

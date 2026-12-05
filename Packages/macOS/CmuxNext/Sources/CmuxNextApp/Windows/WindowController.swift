@@ -37,9 +37,9 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     var parked: [String: WorkspaceContentController] = [:]
     /// Orders `parked` by when each was parked (`mountedContents`).
     var parkSerial: UInt64 = 0
-    /// The next Cmd-N's view, built before the key in idle steps on the daemon's reserved workspace (its own slot).
+    /// The next Cmd-N's view, built before the key in idle steps on the daemon's reserved workspace (its own slot); none while memory pressure holds it.
     private(set) lazy var reservedContent = WorkspaceSpareSlot<WorkspaceContentController>(owner: "WorkspaceSpare", on: services.mainWork, wanted: { [weak self] in
-        self.map { $0.services.windows.active === $0 && $0.content != nil && $0.services.daemon.reservesWorkspace && $0.services.windows.deferredWindows.isEmpty } ?? false
+        self.map { $0.services.windows.active === $0 && $0.content != nil && $0.services.daemon.reservesWorkspace && $0.services.windows.deferredWindows.isEmpty && $0.services.memoryPressure.allowsWarming() } ?? false
     }, reserve: { [weak self] in
         self.flatMap { $0.services.agentTabs.reserveWorkspace(on: $0.services.daemon, cwd: WorkspaceSpawn().startFolder(roomFolder: $0.services.machines.local.store.profile($0.state.profileID)?.defaults?.cwd, local: true, daemonDefault: NewTerminalStart.defaultFolder(on: $0.services.daemon))) }
     }, build: { [weak self] model in
@@ -333,7 +333,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         // One synchronous swap: the old view leaves (its panes stay mounted, paused) and the new
         // one draws in the same frame, its sidebar row already listed (a listed one pays no walk of every row) and selected.
         DebugWorkspaceSwitch.kind(self, controller === reserved ? "reserved" : controller === warmed ? "prewarmed" : controller === kept ? "warm" : "cold")
-        DebugWorkspaceSwitch.mark(self, "content")
+        DebugWorkspaceSwitch.mark(self, "content"); prewarm.didShow(workspace.id) // a rest's guess came true; resting shown, its sidebar neighbors attach ahead
         sidebar.sameTurn.syncNow(rows: sidebar.sameTurn.listsAnotherSpace(than: state.profileID.rawValue) || ((controller !== kept || controller === reserved) && !sidebar.model.lists(SidebarWorkspaceID(workspace.id))))
         DebugWorkspaceSwitch.mark(self, "sidebar")
         // Catch up parked workspace theme/background before unhiding its view, so no stale color shows on switch.
@@ -546,12 +546,12 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         return super.performKeyEquivalent(with: event)
     }
 
-    /// The Chromium fork adds each page window as a child ordered above
-    /// everything, the overlay panel included. Lift the overlay (and the app
-    /// panels above it) in the same call, before the window server shows a
-    /// frame with the page over the focus ring; the notifications that
-    /// follow the page would come a frame late.
-    override func addChildWindow(_ childWin: NSWindow, ordered place: NSWindow.OrderingMode) {
+    /// The Chromium fork adds each page window as a child ordered above everything, the overlay panel included. Lift the
+    /// overlay (and the app panels above it) in the same call, before the window server shows a frame with the page over the
+    /// focus ring; the notifications that follow the page would come a frame late. The child is optional: macOS 14.0's text
+    /// cursor accessory sends nil, which a nonnull parameter read at launch (SIGSEGV; check-appkit-nil-arguments.py).
+    override func addChildWindow(_ childWin: NSWindow?, ordered place: NSWindow.OrderingMode) {
+        guard let childWin else { return } // AppKit does nothing for a nil child either
         ChildWindowPolicy.admit(childWin, parent: self) // only the overlay host panel and page windows belong here (debug and test builds record the rest); a panel joins full screen Spaces only with this window
         ChromiumPageWindowMissionControl.keepOut(childWin) // a parked page's input window, 100 000 pt off, shrank Mission Control to nothing (cmux#48535)
         super.addChildWindow(childWin, ordered: place)
@@ -559,7 +559,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         WindowOverlayHost.childWindowsDidChange(of: self)
         if childWin.isChromiumPageWindow, let c = windowController as? WindowController { c.services.notifications.focusDidSettle(c.focus.state, in: c) } // a page window that took the keys first (a chat still loading) holds them only now, with no key change: look again (cmux#46908)
     }
-    override func removeChildWindow(_ childWin: NSWindow) { super.removeChildWindow(childWin); ChildWindowPolicy.release(childWin) } // a panel off this window gets its own full screen behavior back
+    override func removeChildWindow(_ childWin: NSWindow?) { if let childWin { super.removeChildWindow(childWin); ChildWindowPolicy.release(childWin) } } // nil from AppKit is ignored; a panel off this window gets its own full screen behavior back
 
     /// The display cycle's layout pass (`-[NSWindow layoutIfNeeded]`).
     /// Work that crosses windows (the overlay panel's planes, Chromium page

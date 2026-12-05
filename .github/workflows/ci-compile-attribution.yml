@@ -15,10 +15,9 @@ name: CI compile attribution
 #             dispatches probes for skipped commits in an ambiguous range. Its
 #             job name is the headline ci-dash reads from the webhook feed.
 #   fix       when main's head is still red, a culprit is named and no open
-#             pull request already fixes it: a Claude run that may only read
-#             and edit files makes a mechanical fix-forward, opened with
-#             auto-merge (its own CI is the check); when it declines, a revert
-#             of a confirmed culprit, labeled compile-revert, for a person.
+#             pull request already fixes it: a revert of a confirmed culprit,
+#             labeled compile-revert, for a person. No model writes a
+#             fix-forward: no LLM is called in CI/CD (Lawrence, 2026-12-03).
 on:
   workflow_run:
     workflows: ["Main compile probe"]
@@ -205,7 +204,7 @@ jobs:
       deployment: false
     needs: [analyze, report]
     if: ${{ needs.analyze.outputs.state == 'red' && needs.analyze.outputs.fix == 'true' && !inputs.dry_run && !inputs.head }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds the Claude token and the fix PR App key
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds the revert PR App key
     timeout-minutes: 30
     concurrency:
       group: ci-compile-attribution-fix
@@ -267,58 +266,11 @@ jobs:
             echo "current=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # Read and Edit only: no shell, no network, no GitHub token. Its diff is
-      # checked below and becomes a pull request whose own CI compiles it.
-      - name: Ask the fixer for a mechanical fix
-        id: fixer
-        if: ${{ steps.head.outputs.current == 'true' }}
-        continue-on-error: true
-        timeout-minutes: 15
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          REPORT: ${{ runner.temp }}/compile-report/compile-report.json
-        run: |
-          set -euo pipefail
-          npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
-          python3 scripts/ci/main_compile_attribution.py prompt --report "$REPORT" --out "$RUNNER_TEMP/prompt.txt"
-          schema='{"type":"object","properties":{"mechanical":{"type":"boolean"},"summary":{"type":"string"}},"required":["mechanical","summary"]}'
-          claude -p "$(cat "$RUNNER_TEMP/prompt.txt")" \
-            --allowedTools "Read,Edit,Glob,Grep" --disallowedTools "Bash,WebFetch,WebSearch" \
-            --max-turns 40 --output-format json --json-schema "$schema" > "$RUNNER_TEMP/fixer.json"
-          python3 - "$RUNNER_TEMP/fixer.json" <<'PY' >> "$GITHUB_OUTPUT"
-          import json, sys
-          data = json.load(open(sys.argv[1]))
-          out = data.get("structured_output") or {}
-          if not out:
-              try:
-                  out = json.loads(data.get("result") or "{}")
-              except ValueError:
-                  out = {}
-          # No structured answer is no decision: neither a fix nor a revert.
-          print(f"decided={'true' if isinstance(out.get('mechanical'), bool) else 'false'}")
-          print(f"mechanical={'true' if out.get('mechanical') else 'false'}")
-          print("summary=" + " ".join(str(out.get("summary") or "").split())[:400])
-          PY
-
-      # A fixer that did not finish (no token, an outage) decides nothing:
-      # no fix and no revert, and the culprit comment still stands.
-      - name: Keep only a small mechanical diff
+      # A revert only: no model proposes a fix-forward (no LLM in CI/CD, Lawrence 2026-12-03).
+      - name: Choose a revert
         id: diff
-        if: ${{ steps.head.outputs.current == 'true' && steps.fixer.outcome == 'success' && steps.fixer.outputs.decided == 'true' }}
-        env:
-          MECHANICAL: ${{ steps.fixer.outputs.mechanical }}
-        run: |
-          set -euo pipefail
-          changed="$(git diff --numstat | awk '{s += $1 + $2} END {print s + 0}')"
-          files="$(git diff --name-only | wc -l | tr -d ' ')"
-          echo "The fixer changed $changed lines in $files files (mechanical: ${MECHANICAL:-unknown})." >> "$GITHUB_STEP_SUMMARY"
-          if [ "${MECHANICAL:-}" = true ] && [ "$changed" -gt 0 ] && [ "$changed" -le 80 ] && [ "$files" -le 8 ] \
-             && ! git diff --name-only | grep -qvE '^(Sources|cmuxTests|cmuxUITests|CLI|Packages)/'; then
-            echo "kind=fix" >> "$GITHUB_OUTPUT"
-          else
-            git checkout -- .
-            echo "kind=revert" >> "$GITHUB_OUTPUT"
-          fi
+        if: ${{ steps.head.outputs.current == 'true' }}
+        run: echo "kind=revert" >> "$GITHUB_OUTPUT"
 
       - name: Mint the fix PR token
         id: app-token
@@ -344,14 +296,13 @@ jobs:
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           KIND: ${{ steps.diff.outputs.kind }}
-          SUMMARY: ${{ steps.fixer.outputs.summary }}
           REPORT: ${{ runner.temp }}/compile-report/compile-report.json
           # The label main_compile_attribution.py names (REVERT_LABEL).
           REVERT_LABEL: compile-revert
         run: |
           set -euo pipefail
           python3 scripts/ci/main_compile_attribution.py pr-text --report "$REPORT" --kind "$KIND" \
-            --summary "${SUMMARY:-}" --out "$RUNNER_TEMP/pr.json"
+            --summary "" --out "$RUNNER_TEMP/pr.json"
           field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$RUNNER_TEMP/pr.json" "$1"; }
           branch="$(field branch)"
           git config user.name "cmux compile attribution"
@@ -392,7 +343,9 @@ jobs:
           else
             gh label create "$REVERT_LABEL" --repo "$GITHUB_REPOSITORY" --color B60205 \
               --description "Reverts a merge that broke main's compile (ci-compile-attribution.yml)" 2>/dev/null || true
-            gh pr edit "$url" --add-label "$REVERT_LABEL" || true
+            # REST, not `gh pr edit` (it reads Projects (classic) fields GitHub refuses, so the label never landed).
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/${url##*/}/labels" -f "labels[]=$REVERT_LABEL" >/dev/null \
+              || echo "::warning::could not label $url"
             echo "revert=$url" >> "$GITHUB_OUTPUT"
           fi
           echo "$KIND pull request: $url" >> "$GITHUB_STEP_SUMMARY"

@@ -54,6 +54,12 @@ AUTH_PROFILE=""
 AUTH_EXPECTED_ACCOUNT=""
 CLI_PATH=""
 NO_GLOBAL_CLI_LINKS="${CMUX_RELOAD_NO_GLOBAL_CLI_LINKS:-0}"
+# A fleet CI step (the worker sets CI_SHARED_CACHE_DIR) shares /tmp with other GUI accounts on the Mac: the global CLI
+# links and last-* pointers there are one account's, so the next account's step died on "Permission denied" (scale
+# fixture). Such a step publishes none unless CMUX_RELOAD_NO_GLOBAL_CLI_LINKS=0 says so.
+if [[ -z "${CMUX_RELOAD_NO_GLOBAL_CLI_LINKS:-}" && -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+  NO_GLOBAL_CLI_LINKS=1
+fi
 # Matches CmuxStateDirectory (non-TCC ~/.local/state/cmux) where the app/CLI now
 # read the last-socket-path markers (https://github.com/manaflow-ai/cmux/issues/5146).
 # Resolve the real account home via getpwuid (the same syscall
@@ -544,7 +550,7 @@ select_cmux_shim_target() {
   local path_entry=""
   local candidate=""
 
-  IFS=':' read -r -a path_entries <<< "${PATH:-}"
+  IFS=':' read -r -a path_entries < <(printf '%s\n' "${PATH:-}")
   for path_entry in "${path_entries[@]}"; do
     [[ -z "$path_entry" ]] && continue
     # PATH may contain a literal ~/ prefix; expand that spelling deliberately.
@@ -1045,6 +1051,19 @@ validate_app_bundle() {
     "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" "$app_path" \
       || echo "warning: the built app's version surfaces disagree (see above)" >&2
   fi
+}
+
+# Points the old `/tmp/cmux-<tag>` path at this build's DerivedData (a convenience for scripts that still read it).
+# Best effort: on a Mac shared by several accounts (fleet minis: cmux and cmuxci-gui-0N), /tmp is sticky and the
+# link may be another account's, so it can be neither removed nor replaced. That must not fail a reload whose build
+# already succeeded (scale-fixture step 3bfccc5e on cmux27, 2026-12-03: `rm: /tmp/cmux-split-spring: Permission
+# denied` after BUILD SUCCEEDED); the warning says why the link is stale.
+link_tmp_compat_derived_data() {
+  local target="$1" link="$2"
+  if ! rm -rf "$link" 2>/dev/null || ! ln -s "$target" "$link" 2>/dev/null; then
+    echo "==> warning: could not point $link at $target (another account's?); left as is" >&2
+  fi
+  return 0
 }
 
 # Prints the rm -rf targets that hold a tag's build, each escaped for a shell. A DerivedData
@@ -2267,8 +2286,7 @@ if [[ "$BUILD_ONLY" -ne 1 && -n "${TAG_SLUG:-}" ]]; then
   TMP_COMPAT_DERIVED_LINK="/tmp/cmux-${TAG_SLUG}"
   if [[ "$DERIVED_DATA" != "$TMP_COMPAT_DERIVED_LINK" ]]; then
     ABS_DERIVED_DATA="$(cd "$DERIVED_DATA" && pwd)"
-    rm -rf "$TMP_COMPAT_DERIVED_LINK"
-    ln -s "$ABS_DERIVED_DATA" "$TMP_COMPAT_DERIVED_LINK"
+    link_tmp_compat_derived_data "$ABS_DERIVED_DATA" "$TMP_COMPAT_DERIVED_LINK"
   fi
 fi
 
@@ -2300,8 +2318,10 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       CMUX_SOCKET_PATH_VALUE="/tmp/cmux-debug-${TAG_SLUG}.sock"
       CMUX_DEBUG_LOG="/tmp/cmux-debug-${TAG_SLUG}.log"
       CMUX_AUTH_CALLBACK_SCHEME_VALUE="cmux-dev-${TAG_SLUG}"
-      if [[ "$BUILD_ONLY" -ne 1 ]]; then
-        echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path || true
+      if [[ "$BUILD_ONLY" -ne 1 && "$NO_GLOBAL_CLI_LINKS" != "1" ]]; then
+        # Best effort and quiet: another account's file here (fleet Macs run jobs as separate GUI users sharing /tmp)
+        # is "Permission denied", which is not this build's failure.
+        { echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
       fi
       /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "$INFO_PLIST" 2>/dev/null || true
       set_plist_url_scheme "$INFO_PLIST" "$CMUX_AUTH_CALLBACK_SCHEME_VALUE"
@@ -2722,8 +2742,8 @@ if [[ "$LAUNCH" -eq 1 ]]; then
       exit 1
     fi
   else
-    echo "/tmp/cmux-debug.sock" > /tmp/cmux-last-socket-path || true
-    echo "/tmp/cmux-debug.log" > /tmp/cmux-last-debug-log-path || true
+    { echo "/tmp/cmux-debug.sock" > /tmp/cmux-last-socket-path; } 2>/dev/null || true
+    { echo "/tmp/cmux-debug.log" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
     if [[ -n "${CMUX_SOCKET_PATH_VALUE:-}" ]]; then
       # Ensure explicit socket paths win even if the caller has CMUX_* overrides.
       LAUNCH_CMD=("${OPEN_CLEAN_ENV[@]}" "${TAG_LAUNCH_ENV[@]}" CMUX_SOCKET_PATH="$CMUX_SOCKET_PATH_VALUE" CMUXD_UNIX_PATH="$CMUXD_SOCKET" open -g "$APP_PATH")

@@ -72,15 +72,13 @@ impl Daemon {
     /// Stops the daemon and starts a new one on the same registry file.
     fn restart(self) -> Self {
         let Self { session, root, mux, terminal } = self;
-        mux.shutdown();
-        drop(mux);
+        stop_test_daemon(mux);
         let mux = Self::open(session, &root);
         Self { session, root, mux, terminal }
     }
 
     fn close(self) {
-        self.mux.shutdown();
-        drop(self.mux);
+        stop_test_daemon(self.mux);
         let _ = std::fs::remove_dir_all(&self.root);
     }
 

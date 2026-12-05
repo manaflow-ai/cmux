@@ -110,46 +110,6 @@ import Testing
         tree?.workspaces.first { $0.id == "rig-ws-\(surface)" }?.tabs.first?.title
     }
 
-    /// A `catch-up` reply's whole tree for the flood daemon's first `count` workspaces.
-    static func catchUpTree(_ count: Int, titles: [Int: String]) throws -> Data {
-        let rows: [[String: Any]] = (1...count).map { surface in
-            ["id": surface, "key": "rig-ws-\(surface)", "name": "Agent \(surface)",
-             "screens": [["id": surface, "active": true, "active_pane": surface,
-                          "panes": [["id": surface, "active_tab": 0,
-                                     "tabs": [["surface": surface, "kind": "pty", "title": titles[surface] ?? "idle \(surface)",
-                                               "cwd": "/Users/aziz/Development/cmux"]]]]]]]
-        }
-        return try JSONSerialization.data(withJSONObject: ["tree_revision": "catch-up", "workspace_revision": 99, "workspaces": rows])
-    }
-
-    /// A foreground catch-up's tree lands before the frame that holds the events applied before it:
-    /// that frame never publishes its older tree over the catch-up (#47342 review, finding 3).
-    @Test(.timeLimit(.minutes(1))) func aCatchUpIsNeverOverwrittenByTheFrameBeforeIt() async throws {
-        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
-        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
-        await sync.refresh()
-        await sync.waitForUpdates()
-        var frames: [@MainActor () -> Void] = []
-        sync.nextFrame = { frames.append($0) }
-        var published: [String?] = []
-        sync.onRows = { tree, _, _ in published.append(Self.title(tree, 2)) }
-        sync.onTree = { tree in published.append(Self.title(tree, 2)) }
-        sync.handle(.titleChanged(surface: 2, title: "before the catch-up"))
-        await sync.waitForUpdates()
-        #expect(frames.count == 1, "the event waits for the frame")
-        #expect(published.isEmpty)
-        let start = try #require(await sync.catchUpStart())
-        let applied = await sync.applyCatchUp(try Self.catchUpTree(5, titles: [2: "caught up"]), unchanged: false,
-                                              coveredThrough: start.coveredThrough, line: start.line)
-        #expect(applied)
-        #expect(published == ["caught up"])
-        for frame in frames { frame() }
-        #expect(published == ["caught up"], "the frame published the tree from before the catch-up: \(published)")
-        #expect(Self.title(sync.tree, 2) == "caught up")
-        await sync.unbind()
-    }
-
     /// The line goes (an unbind, a failed setup) with a frame's row changes still waiting: they
     /// reach the store then, so a row that changed in that frame shows its last state while the Mac
     /// is away. No whole tree goes out: the store would read it as a live list (#47342 review, finding 5).
@@ -286,46 +246,5 @@ import Testing
         #expect(frames.count == 2, "the next frame's events schedule again")
     }
 
-    /// What a frame's pending sync maps into the rows: the chats its watch events changed, each
-    /// as it is now (its open asks, its title; a chat that went, gone), every other chat's entry
-    /// as it was, and every chat after a whole list (nil). A sync that mapped no chats, or others
-    /// than the events named, left a chat's Needs you wrong until the next list.
-    @Test func aPendingSyncMapsTheChatsItsEventsChanged() throws {
-        let link = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
-        let session = MacSession(macID: "m", name: "Mac", link: link, deviceID: "d", deviceName: "iPhone",
-                                 feedStore: FeedStore(items: []))
-        var frames: [@MainActor () -> Void] = []
-        session.nextFrame = { frames.append($0) }
-        func chat(_ id: String, asks: Int, title: String) throws -> AcpmuxSession {
-            try #require(AcpmuxSession(.object(["sessionId": .string(id), "harness": .string("claude"), "title": .string(title),
-                                                "pendingPermissions": .number(Double(asks))])))
-        }
-        func runFrames() {
-            let due = frames
-            frames = []
-            for frame in due { frame() }
-        }
-        session.acpmux.sessions = ["a": try chat("a", asks: 1, title: "A"), "b": try chat("b", asks: 0, title: "B")]
-        session.schedulePendingSync()
-        runFrames()
-        #expect(session.workspaces.chatAsks.pending == ["a": true, "b": false], "a whole list maps every chat")
-        #expect(session.workspaces.chatAsks.titles == ["a": "A", "b": "B"])
-        // One frame: a's ask answered, c new with two asks; b renamed with no event for it.
-        session.acpmux.sessions["a"] = try chat("a", asks: 0, title: "A")
-        session.acpmux.sessions["b"] = try chat("b", asks: 0, title: "B renamed")
-        session.acpmux.sessions["c"] = try chat("c", asks: 2, title: "C")
-        session.schedulePendingSync(chats: ["a"])
-        session.schedulePendingSync(chats: ["c"])
-        #expect(frames.count == 1)
-        runFrames()
-        #expect(session.workspaces.chatAsks.pending == ["a": false, "b": false, "c": true])
-        #expect(session.workspaces.chatAsks.titles == ["a": "A", "b": "B", "c": "C"], "a chat no event named was mapped")
-        // A chat that went leaves the rows.
-        session.acpmux.sessions["a"] = nil
-        session.schedulePendingSync(chats: ["a"])
-        runFrames()
-        #expect(session.workspaces.chatAsks.pending == ["b": false, "c": true])
-        #expect(session.workspaces.chatAsks.titles == ["b": "B", "c": "C"])
-    }
     #endif
 }

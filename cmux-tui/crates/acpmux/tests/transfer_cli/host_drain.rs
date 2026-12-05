@@ -69,13 +69,18 @@ async fn report_of(mut command: tokio::process::Command, bound: u64) -> (bool, V
     (out.status.success(), report)
 }
 
-/// Where each of `ids` is open: on the source, on the target, or both (never both).
+/// Where each of `ids` is open: on the source, on the target, or both (never both). A chat its
+/// move froze on the source (`moving`) takes no prompt there (`hub/queue.rs` `moving_error`), so
+/// it is not open there: a cut between the target's finish and the source's commit leaves it
+/// frozen on the source and open on the target until the move is committed
+/// (`hub/transfer_watch.rs`, or the next run's `cli/run/move_end.rs`).
 async fn open_on(src: &mut Rpc, dst: &mut Rpc, ids: &[String]) -> Vec<(bool, bool)> {
     let mut out = Vec::new();
     for id in ids {
         let here = src.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
         let row = &here["rows"][0];
-        let on_source = row["status"] != "closed" && row["movedTo"].is_null();
+        let on_source =
+            row["status"] != "closed" && row["movedTo"].is_null() && row["moving"] != true;
         let there = dst.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
         let on_target =
             there["rows"][0]["sessionId"] == id.as_str() && there["rows"][0]["status"] != "closed";
@@ -235,6 +240,9 @@ async fn a_drain_cut_mid_way_resumes_and_no_chat_is_lost_or_runs_twice() {
     assert!(at.iter().all(|place| *place == (false, true)), "every chat is on the target: {at:?}");
     for (n, id) in ids.iter().enumerate() {
         assert_eq!(dst.texts(id, "user_message").await, ["hi"], "chat {n} has its history once");
+        // Its move ended: the source does not still hold it frozen, uncommitted.
+        let here = src.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
+        assert_ne!(here["rows"][0]["moving"], true, "chat {n}'s move was committed: {here}");
     }
     eprintln!(
         "host drain cut: 12 chats, {landed} landed before the cut, all 12 on the target after the \

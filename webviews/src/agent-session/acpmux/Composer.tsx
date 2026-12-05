@@ -6,6 +6,7 @@ import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
 import { chatMachine, chatPlace } from "./chatMachine";
+import { cloudV2On, isCloudV2Chat } from "./cloudV2";
 import { MachineChip } from "./machine/MachineChip";
 import React, {
   useCallback,
@@ -94,6 +95,7 @@ import {
   type CmuxCommand,
   type CmuxCommandResult,
 } from "./cmuxCommands";
+import { appTryMessage } from "./appTryCommand";
 import { customizeMessage } from "./customizeCommand";
 import {
   applyCommand,
@@ -146,6 +148,7 @@ import { useT } from "./i18n";
 import { sendsHeldForHost } from "./sendWhenReady";
 import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
+import { useAutoCloudLab } from "./chatDisplay";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
 import { followUpSteers, returnQueues } from "./followUpMode";
@@ -2294,8 +2297,8 @@ function ComposerFrame({
     });
     // Its copy is the prompt as sent: a later send clears a composer that may hold the next draft.
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
-    // `/customize …` goes as the ask it stands for (customizeCommand.ts).
-    const taken = onSend(customizeMessage(marked.text) ?? marked.text, sent, steer, kept);
+    // `/customize …` and `/try …` go as the ask they stand for (customizeCommand.ts, appTryCommand.ts).
+    const taken = onSend(customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text, sent, steer, kept);
     if (taken === false || taken instanceof Promise) keepSendOrigins();
     if (taken === false) return false;
     const written = field.current?.value() ?? "";
@@ -2570,6 +2573,8 @@ function ComposerFrame({
   );
   // A new chat before its first send (locationRow.ts) gets the location strip and suggested prompt; an existing chat opening or loading rows has neither.
   const locationVisible = showsLocationRow(snapshot, chatKnown);
+  // AutoCloud's feature flag (`labs.autoCloud`, default off): off, the machine chip below is not drawn.
+  const autoCloudLab = useAutoCloudLab();
   const suggestion = useMemo<PromptSuggestion | undefined>(
     () =>
       locationVisible &&
@@ -2828,6 +2833,7 @@ function ComposerFrame({
       {...(snapshot.peerLinks ? { peerLinks: snapshot.peerLinks } : {})}
       {...(onRefreshMachines ? { onRefreshMachines } : {})}
       {...(runMode ? { runMode } : {})}
+      cloudV2={cloudV2On(snapshot.catalog)}
       environments={environments}
       {...(onComputer ? { onComputer } : {})}
       {...(onRepick ? { onRepick } : {})}
@@ -3694,7 +3700,10 @@ function ComposerFrame({
         footCenter={
           <>
             {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
-            {!shell && !locationVisible && snapshot.sessionId ? (
+            {/* The machine chip is gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until
+                launch: off, a started chat's composer has no machine picker. A Cloud v2 chat runs on its own
+                machine and does not move from this chip: no chip for it either way. */}
+            {autoCloudLab && !shell && !locationVisible && snapshot.sessionId && !isCloudV2Chat(snapshot.summary) ? (
               <span className="acpmux-machine-chip-slot" data-place="center">
                 <MachineChip
                   session={snapshot.sessionId}
@@ -3704,6 +3713,9 @@ function ComposerFrame({
                   ramFreeGB={chipReading?.ramFreeGB}
                   load1={chipReading?.load1}
                   cores={chipReading?.cores}
+                  connected={chipPeer ? snapshot.peerConnected?.[chipPeer] : undefined}
+                  summaryKnown={Boolean(snapshot.summary || route.origin === "remote" || route.origin === "peer")}
+                  onRefresh={onRefreshMachines}
                   offloads={offloads}
                   offloadReasons={offloadReasons}
                   onOffload={onOffload}

@@ -82,6 +82,8 @@ impl<'a> RecordHead<'a> {
 thread_local! {
     /// Log lines parsed on this thread by `scan` and `scan_heads` (tests count them).
     pub(crate) static PARSED_LINES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Log lines whose head [`line_head`] read on this thread (tests count them).
+    pub(crate) static HEADS_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Parses one log line into its record.
@@ -177,6 +179,8 @@ fn record_host_seq(line: &[u8]) -> Option<u64> {
 /// line that does not start the daemon's way, which the caller parses. A forward page passes a
 /// line its filter surely skips on these (`Hub::events_page`).
 pub fn line_head(line: &[u8]) -> Option<(u64, &[u8], &[u8])> {
+    #[cfg(test)]
+    HEADS_READ.with(|n| n.set(n.get() + 1));
     Some((record_seq(line)?, record_dir(line)?, record_kind(line)?))
 }
 

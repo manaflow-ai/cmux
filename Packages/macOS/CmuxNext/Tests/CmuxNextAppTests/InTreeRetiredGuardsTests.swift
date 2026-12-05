@@ -13,7 +13,7 @@ import Testing
 /// any that still act). Separate windows still exist in the mode: several cmux windows, a `window.open` popup's own cmux
 /// window, sheets and popover hosts. The guards keep their protection for those, and only a real Chromium page window
 /// (`CefNSWindow`) counts as a page window.
-@MainActor @Suite(.closesItsWindows, .serialized) struct InTreeRetiredGuardsTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .inTreePagesHeld) struct InTreeRetiredGuardsTests {
     private struct Harness {
         let services: AppServices
         let a: WindowController

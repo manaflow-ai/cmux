@@ -178,6 +178,12 @@ final class CloseUndoToasts {
         }
         TabCloseGuard.close(tabs, on: daemon, services: services, window: first.view.window, leaving: parts, keeping: selecting) { [weak services] _, hidden in
             hidden?.lift()
+            defer {
+                for part in panes {
+                    guard let pane = part.pane(), let workspace = pane.workspace else { continue }
+                    if workspace.layoutModel.withdrawUnadoptedPaneClose(pane.layoutPaneID) { workspace.applyCurrent() }
+                }
+            }
             guard user, let undo = services?.closedTabs?.undoToasts else { return closeAll(nil, false) }
             closeAll(undo, undo.isCostly(tabs))
         }

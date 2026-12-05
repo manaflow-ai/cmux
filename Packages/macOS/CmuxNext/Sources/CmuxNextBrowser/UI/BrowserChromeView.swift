@@ -118,7 +118,8 @@ public final class BrowserChromeView: NSView {
     /// The shown tab's loads (history, finished pages, the https fallback): its own, or the bound tab's (`BrowserPageLoads`).
     var loads = BrowserPageLoads()
     private var showsStop = false
-    var isToolbarHidden = false
+    var isToolbarHidden = false; var toolbarAnimationGeneration = 0
+    private var findBarPresented = false; var findBarFadingOut = false; private var findBarGeneration = 0
     /// The key-resize hold this chrome follows its pane through (FRAME OWNER S3, `BrowserChromeView+PaneMotion`); nil at rest.
     var paneMotionHold: PaneMotionHold?
     /// The edge the toolbar rows sit on (`browser.toolbarPosition`); the pane sets it.
@@ -131,6 +132,8 @@ public final class BrowserChromeView: NSView {
     public var meetsTabStrip = false {
         didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true; needsLayout = true } }
     }
+    /// A row hosted over another view (the New Tab page's, `init`'s `navigation: false`): its card clip, its navigation.
+    var hosted: HostedRow
     /// The person hid this tab's address bar row (Toggle Omnibar).
     public internal(set) var isOmnibarHidden = false
     let density = DensityBinding()
@@ -184,8 +187,9 @@ public final class BrowserChromeView: NSView {
     /// - Parameter design: the settings the chrome follows live (`browser.showLoadingBar`); the
     ///   app's own by default, a fresh `DesignSettings()` in tests.
     public init(tab: any BrowserTab, suggestionEngine: OmniboxSuggestionEngine = OmniboxSuggestionEngine(),
-                design: DesignSettings = .shared) {
+                design: DesignSettings = .shared, navigation: Bool = true) {
         self.tab = tab
+        hosted = HostedRow(showsNavigation: navigation)
         self.design = design
         addressBar = AddressBarView(suggestionEngine: suggestionEngine)
         // Chromium toolbar glyphs: plain arrows, not chevrons.
@@ -207,21 +211,21 @@ public final class BrowserChromeView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     public func showFindBar() {
-        let findBar = findBar
-        if findBar.isHidden {
-            findBar.isHidden = false
-            findBar.alphaValue = 0
-            Motion.overlays.animate(.fadeIn, in: findBar) { findBar.animator().alphaValue = 1 }
-            updateOcclusion()
-        }
+        let findBar = self.findBar, wasHidden = findBar.isHidden
+        let needsFade = wasHidden || findBarFadingOut || findBar.alphaValue < 1
+        findBarGeneration += 1; findBarPresented = true; findBarFadingOut = false
+        if wasHidden { findBar.isHidden = false; findBar.alphaValue = 0 }
+        if needsFade { Motion.overlays.animate(.fadeIn, in: findBar) { findBar.animator().alphaValue = 1 } }
+        if wasHidden { updateOcclusion() }
         findBar.focus()
     }
 
     public func hideFindBar() {
-        guard let findBar = pageBars.findBarIfMade, !findBar.isHidden else { return }
-        Motion.overlays.animate(.fadeOut, in: findBar, { findBar.animator().alphaValue = 0 }, completion: {
-            findBar.isHidden = true
-            self.updateOcclusion()
+        guard let findBar = pageBars.findBarIfMade, !findBar.isHidden, !findBarFadingOut else { return }
+        findBarPresented = false; findBarFadingOut = true; findBarGeneration += 1; let gen = findBarGeneration
+        Motion.overlays.animate(.fadeOut, in: findBar, { findBar.animator().alphaValue = 0 }, completion: { [weak self] in
+            guard let self, self.findBarGeneration == gen, !self.findBarPresented else { return }
+            self.findBarFadingOut = false; self.pageBars.findBarIfMade?.isHidden = true; self.updateOcclusion()
         })
         returnFocusToPage()
     }
@@ -254,8 +258,7 @@ public final class BrowserChromeView: NSView {
         extensionSlot.orientation = .horizontal
         extensionSlot.setAccessibilityLabel(Strings.extensions)
 
-        let navigation = NSStackView(views: [backButton, forwardButton, reloadButton])
-        navigation.translatesAutoresizingMaskIntoConstraints = false
+        let navigation = hosted.group(of: [backButton, forwardButton, reloadButton])
         // NSStackView hugs through its own API, not content hugging. The
         // address bar has no intrinsic width and takes the remaining space.
         navigation.setHuggingPriority(.required, for: .horizontal)
@@ -308,13 +311,11 @@ public final class BrowserChromeView: NSView {
             toolbarButtons.spacing = OmnibarStyle.buttonSpacing(scale: scale())
             navigation.spacing = OmnibarStyle.buttonSpacing(scale: scale())
         }
+        installNavigation(navigation, scale: scale)
         NSLayoutConstraint.activate([
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
             toolbarHeight,
-            density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { OmnibarStyle.toolbarInset },
-            navigation.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
-            density.bind(addressBar.leadingAnchor.constraint(equalTo: navigation.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) },
             density.bind(extensionSlot.leadingAnchor.constraint(equalTo: addressBar.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) },
             density.bind(toolbarButtons.leadingAnchor.constraint(equalTo: extensionSlot.trailingAnchor)) { OmnibarStyle.buttonSpacing(scale: scale()) },
             // Just under required, the one link of the row that gives: a pane's content area starts at zero size, where
@@ -411,10 +412,8 @@ public final class BrowserChromeView: NSView {
         toolbarButtons.bind(tab)
         addressBar.bindKeywords(of: tab)
         addressBar.bindPreloading(of: tab)
-        if let findBar = pageBars.findBarIfMade, !findBar.isHidden {
-            old?.clearFind()
-            findBar.isHidden = true
-        }
+        findBarGeneration += 1; findBarPresented = false; findBarFadingOut = false
+        if let findBar = pageBars.findBarIfMade, !findBar.isHidden { old?.clearFind(); findBar.isHidden = true }
         observation = ObservationLoop { [weak self] in self?.render() }
         promptObservation = ObservationLoop { [weak self] in
             self?.renderPrompt()

@@ -117,29 +117,12 @@
 .acpmux-header-pr[data-checks]:not([data-checks=none])::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--agent-status-success)}
 .acpmux-header-pr[data-checks][data-checks=pending]::after{background:var(--agent-status-warning)}
 .acpmux-header-pr[data-checks][data-checks=failing]::after{background:var(--agent-status-failure)}
-/* A worktree chat's branch (cx-lyqio.3b): a quiet label beside the PR chip, the full name in its tooltip. */
-.acpmux-header-tool.acpmux-header-worktree{width:auto;gap:var(--ds-space-fixed-1);min-width:0;max-width:180px;padding:0 6px;color:var(--agent-muted);font-size:var(--text-detail);white-space:nowrap;letter-spacing:var(--text-detail--letter-spacing)}
-.acpmux-header-worktree>svg{flex:none}
-.acpmux-header-worktree-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.acpmux-header-worktree-detail{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-/* The default-off live-tree slice: a quiet marker beside the chat's worktree pill. */
+/* The default-off live-tree slice: a quiet marker beside the chat's header tools. */
 .acpmux-header-tool.acpmux-header-live-tree{width:auto;gap:var(--ds-space-fixed-1);min-width:0;padding:0 calc(var(--ds-space-1) + var(--grid-half-step));color:var(--agent-muted);font-size:var(--text-detail);white-space:nowrap;letter-spacing:var(--text-detail--letter-spacing)}
 .acpmux-header-live-tree>svg{flex:none}
 .acpmux-live-tree-status{width:280px}
 /* chat-surface-allow: the default-off live tree experiment (#48507), kept as tried until it ships */
 .acpmux-live-tree-path{display:block;margin-top:calc(var(--ds-space-1) + var(--grid-half-step));padding:calc(var(--ds-space-1) + var(--grid-half-step) / 2) calc(var(--ds-space-1) + var(--grid-half-step));border-radius:var(--ds-radius-control);background:color-mix(in srgb,var(--agent-text) 5%,var(--agent-page-bg));color:var(--agent-text);font:inherit;font-size:var(--text-detail);overflow-wrap:anywhere}
-/* The pill's popover (cx-lyqio.4): the branch, what it is a worktree of, then Apply and where it stands. */
-.acpmux-worktree-status{width:280px}
-.acpmux-worktree-apply{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:2px;padding:8px 6px 2px;border-top:.5px solid var(--acpmux-composer-edge);font-size:var(--text-detail);overflow-wrap:anywhere;letter-spacing:var(--text-detail--letter-spacing)}
-.acpmux-worktree-apply button{height:24px;padding:0 10px;border:0;border-radius:var(--ds-radius-control);background:var(--agent-control,var(--ds-surface-inset));color:var(--agent-text);font:inherit;transition:background-color var(--acpmux-motion-hover) var(--acpmux-motion-ease)}
-.acpmux-worktree-apply button:hover:not(:disabled){background:var(--agent-control-hover,var(--ds-surface-hover-layer), var(--ds-surface-inset))}
-.acpmux-worktree-apply button:focus-visible{outline:2px solid var(--agent-accent);outline-offset:-2px}
-.acpmux-worktree-apply button:disabled{color:var(--agent-muted)}
-.acpmux-worktree-apply>output{color:var(--agent-status-success)}
-.acpmux-worktree-apply>[role=alert]{color:var(--agent-status-failure)}
-.acpmux-worktree-apply+.acpmux-worktree-remove{border-top:0;padding-top:0}
-.acpmux-worktree-remove-confirm{display:flex;gap:6px}
-.acpmux-worktree-apply button.acpmux-worktree-remove-discard{color:var(--agent-status-failure)}
 /* The chip's status (cx-ncc.77.1): the title linking the pull request, its state and review, then each
    check with a dot by its outcome, failing first. Compact rows, the summary popover's surface. */
 .acpmux-pr-status{width:300px;max-height:min(480px,70vh);overflow:auto;padding:8px 6px 6px;box-sizing:border-box;border:0;border-radius:var(--ui-popup-radius);transform-origin:var(--transform-origin);color:var(--agent-text);font-size:var(--text-control);line-height:18px;outline:none;letter-spacing:var(--text-control--letter-spacing)}
@@ -219,7 +202,6 @@
 @media (prefers-reduced-transparency:reduce){.acpmux-stage[data-solo-tab]>.acpmux-header[data-tab-row]::before{content:none}}
 :root[data-reduce-transparency] .acpmux-stage[data-solo-tab]>.acpmux-header[data-tab-row]::before{content:none}
 
-.acpmux-worktree-apply>output{font-variant-numeric:tabular-nums}
 /* The three controls (headerTrio.ts, Debug agentChat.headerControls): "...", the panel toggle and New. Three
    fixed controls never fold or wrap: the title gives way first, at any pane width. */
 .acpmux-header-tools[data-header-controls=trio]{flex:none;flex-wrap:nowrap}

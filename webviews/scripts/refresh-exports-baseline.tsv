@@ -9,7 +9,6 @@ src/agent-session/acpmux/MarkdownField.tsx	1
 src/agent-session/acpmux/MoveLanded.tsx	1
 src/agent-session/acpmux/chips/FactsHoverCard.tsx	1
 src/agent-session/acpmux/composer/attachmentIntake.tsx	1
-src/agent-session/acpmux/conversation/AnchoredTranscript.tsx	1
 src/agent-session/acpmux/conversation/CloudAgentStartLine.tsx	1
 src/agent-session/acpmux/conversation/ForkedFromLine.tsx	1
 src/agent-session/acpmux/conversation/ForumCallCard.tsx	1

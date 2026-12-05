@@ -39,7 +39,7 @@ if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   fi
   ./scripts/download-prebuilt-ghosttykit.sh || { echo "dev-loop-ceiling: GhosttyKit download failed" >&2; exit 1; }
 fi
-IFS=, read -ra list <<<"$loops"
+IFS=, read -ra list < <(printf '%s\n' "$loops")
 # Each loop runs in the background, in its own process group (set -m). Every DLC_HEARTBEAT_S the step prints the
 # loop's last log line, so the silence watchdog sees progress. A loop past DLC_LOOP_MAX_S is stopped and reported
 # UNMEASURED, so the others and bound.py still run. 2026-11-26 step 693ee00d07850816efffd5d2: startup_loop's

@@ -33,7 +33,7 @@ if [[ -n "$installed_key" && "$installed_key" != "$KEY" ]]; then
     echo "::error title=tree marker::fallback tree $installed_key is not published or could not be verified (tree-ready exit $rc); nothing is published"
     exit 1
   fi
-  published_by="$(sed -n 's/^publishedBy=//p' <<<"$out" | head -1)"
+  published_by="$(sed -n 's/^publishedBy=//p' < <(printf '%s\n' "$out") | head -1)"
   if [[ "$published_by" != "$INSTALLED" ]]; then
     echo "::error title=tree marker::fallback tree $installed_key was published by ${published_by:-nobody}, but this build installed the client of $INSTALLED; nothing is published"
     exit 1

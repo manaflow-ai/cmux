@@ -1229,6 +1229,9 @@ fn agent_session_presence(capability: &str) -> bool {
     {
         capability == agent_session_attach::AGENT_SESSION_PRESENCE_CAPABILITY
             || capability == agent_session_attach::AGENT_SESSION_SHARE_EVENTS_CAPABILITY
+            // The app hears a Cloud chat's host calls (agent_session_host_call.rs). Unlisted, its
+            // opt-in was dropped here and every call answered `host_call.no_app` (cmux#66086).
+            || capability == agent_session_attach::AGENT_SESSION_HOST_CALL_CAPABILITY
     }
     #[cfg(not(unix))]
     {
