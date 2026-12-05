@@ -1,0 +1,198 @@
+import UIKit
+import XCTest
+
+/// Aziz, 2026-12-04, on a terminal tab: "no reconnecting or mini-notifications should appear here in
+/// the composer bar, move everything to the top overlaying toast". His screenshot had "Connecting
+/// to Demo Mac… · Retry" between the key row and the Message field.
+///
+/// For each tab kind and appearance: the page's notice is the top toast (above the dock, in the
+/// screen's top third), the key row and the composer stay where they were with it up, its button
+/// works (Retry), and it goes once the link is back. Each step saves a frame: on the tree before the
+/// move the notice sits in the dock and the first frame shows it there.
+///
+/// Scenes: `ws-terminal-reattach` (the terminal's reconnect line with Retry) and the `page-notice-*`
+/// scenes (DemoDriver+PageNotices.swift: the terminal with its Mac offline, the agent tab losing its
+/// Mac and coming back, the agent tab's refused send). Run with the step's `video` argument.
+final class ComposerNoticesToastUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = true
+    }
+
+    @MainActor func testTerminalReconnectLineIsTheTopToastLight() throws { try terminalReconnect(dark: false) }
+    @MainActor func testTerminalReconnectLineIsTheTopToastDark() throws { try terminalReconnect(dark: true) }
+    @MainActor func testTerminalOfflineLineIsTheTopToastLight() throws { try terminalOffline(dark: false) }
+    @MainActor func testTerminalOfflineLineIsTheTopToastDark() throws { try terminalOffline(dark: true) }
+    @MainActor func testAgentConnectionLineIsTheTopToastLight() throws { try agentConnection(dark: false) }
+    @MainActor func testAgentConnectionLineIsTheTopToastDark() throws { try agentConnection(dark: true) }
+    @MainActor func testAgentRefusedSendIsTheTopToastLight() throws { try agentRefused(dark: false) }
+    @MainActor func testAgentRefusedSendIsTheTopToastDark() throws { try agentRefused(dark: true) }
+
+    // MARK: Terminal
+
+    /// "Reconnecting to Demo Mac… · Retry" after the quiet bound; Retry attaches and it goes.
+    @MainActor private func terminalReconnect(dark: Bool) throws {
+        let look = dark ? "dark" : "light"
+        let app = launch("ws-terminal-reattach", dark: dark)
+        defer { app.terminate() }
+        let dock = try terminalDock(app, "terminal-reconnect-\(look)")
+        let line = app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the reconnect line shows past the quiet bound\n\(app.debugDescription)")
+        shot(app, "terminal-reconnect-\(look)-1-showing")
+        assertTopToast(app, line, above: dock, "terminal reconnect \(look)")
+        let retry = app.buttons["terminal.retry"].firstMatch
+        XCTAssertTrue(retry.exists, "\(look): Retry is the toast's button")
+        XCTAssertLessThan(retry.frame.maxY, dock.control.minY, "\(look): Retry sits in the toast, not the dock")
+        retry.tap()
+        XCTAssertTrue(gone(line, within: 10), "\(look): the line goes once the terminal is back")
+        pause(0.8)
+        shot(app, "terminal-reconnect-\(look)-2-gone")
+        assertDockUnmoved(app, dock, "terminal reconnect \(look) after")
+    }
+
+    /// "Demo Mac is offline · Retry", no spinner; Retry attaches and it goes.
+    @MainActor private func terminalOffline(dark: Bool) throws {
+        let look = dark ? "dark" : "light"
+        let app = launch("page-notice-terminal-offline", dark: dark)
+        defer { app.terminate() }
+        let dock = try terminalDock(app, "terminal-offline-\(look)")
+        let line = app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the offline line shows\n\(app.debugDescription)")
+        shot(app, "terminal-offline-\(look)-1-showing")
+        assertTopToast(app, line, above: dock, "terminal offline \(look)")
+        XCTAssertTrue(app.staticTexts["Demo Mac is offline"].firstMatch.exists, "\(look): in plain words")
+        let retry = app.buttons["terminal.retry"].firstMatch
+        XCTAssertTrue(retry.exists, "\(look): Retry is the toast's button")
+        retry.tap()
+        XCTAssertTrue(gone(line, within: 10), "\(look): the line goes once the terminal is back")
+        pause(0.8)
+        shot(app, "terminal-offline-\(look)-2-gone")
+        assertDockUnmoved(app, dock, "terminal offline \(look) after")
+    }
+
+    // MARK: Agent chat
+
+    /// The agent tab loses its Mac: "Connecting to Demo Mac…" past the quiet bound, gone once back.
+    @MainActor private func agentConnection(dark: Bool) throws {
+        let look = dark ? "dark" : "light"
+        let app = launch("page-notice-agent", dark: dark, env: ["CMUX_MOBILE_DEMO_RECONNECT_SECONDS": "18"])
+        defer { app.terminate() }
+        let dock = try agentDock(app, "agent-connection-\(look)")
+        let line = app.descendants(matching: .any)["agentChat.connectionLine"].firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the chat's connection line shows past the quiet bound\n\(app.debugDescription)")
+        shot(app, "agent-connection-\(look)-1-showing")
+        assertTopToast(app, line, above: dock, "agent connection \(look)")
+        XCTAssertTrue(gone(line, within: 20), "\(look): the line goes once the Mac is back")
+        pause(0.8)
+        shot(app, "agent-connection-\(look)-2-gone")
+        assertDockUnmoved(app, dock, "agent connection \(look) after")
+    }
+
+    /// The agent tab's refused send: said at once at the top; a swipe up dismisses it.
+    @MainActor private func agentRefused(dark: Bool) throws {
+        let look = dark ? "dark" : "light"
+        let app = launch("page-notice-agent-error", dark: dark)
+        defer { app.terminate() }
+        let note = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Your message is still in the composer")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 20), "\(look): the refused send says so\n\(app.debugDescription)")
+        pause(0.6)
+        let dock = try agentDock(app, "agent-refused-\(look)")
+        shot(app, "agent-refused-\(look)-1-showing")
+        assertTopToast(app, note, above: dock, "agent refused \(look)")
+        note.swipeUp()
+        XCTAssertTrue(gone(note, within: 5), "\(look): a swipe up dismisses it")
+        pause(0.8)
+        shot(app, "agent-refused-\(look)-2-gone")
+        assertDockUnmoved(app, dock, "agent refused \(look) after")
+    }
+
+    // MARK: Checks
+
+    struct Dock {
+        let control: CGRect
+        let field: CGRect
+    }
+
+    /// The terminal page's dock: its Control key and composer field, on screen.
+    @MainActor private func terminalDock(_ app: XCUIApplication, _ name: String) throws -> Dock {
+        let control = app.buttons["terminal.key.control"].firstMatch
+        let field = app.textViews["terminal.composer.field"].firstMatch
+        XCTAssertTrue(control.waitForExistence(timeout: 25), "\(name): the key row\n\(app.debugDescription)")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "\(name): the composer")
+        pause(0.8)
+        shot(app, "\(name)-0-before")
+        return Dock(control: control.frame, field: field.frame)
+    }
+
+    /// The agent tab's dock: its composer (the field, or its collapsed reply button).
+    @MainActor private func agentDock(_ app: XCUIApplication, _ name: String) throws -> Dock {
+        let field = app.textViews["chat.composer.field"].firstMatch
+        let collapsed = app.buttons["agentChat.composer.collapsed"].firstMatch
+        let deadline = Date().addingTimeInterval(25)
+        while !field.exists, !collapsed.exists, Date() < deadline { pause(0.2) }
+        let composer = field.exists ? field : collapsed
+        XCTAssertTrue(composer.exists, "\(name): the chat's composer\n\(app.debugDescription)")
+        pause(0.8)
+        shot(app, "\(name)-0-before")
+        return Dock(control: composer.frame, field: composer.frame)
+    }
+
+    /// `notice` is the top toast: above the dock, in the screen's top third, and the dock where it was.
+    @MainActor private func assertTopToast(_ app: XCUIApplication, _ notice: XCUIElement, above dock: Dock, _ what: String) {
+        let window = app.windows.firstMatch.frame
+        let facts = XCTAttachment(string: "\(what): notice \(notice.frame); dock control \(dock.control) field \(dock.field); window \(window)")
+        facts.name = "\(what)-frames"
+        facts.lifetime = .keepAlways
+        add(facts)
+        XCTAssertLessThan(notice.frame.maxY, dock.control.minY, "\(what): the notice sits above the dock, not in it")
+        XCTAssertLessThan(notice.frame.minY, window.minY + window.height / 3, "\(what): the notice is the top toast")
+        assertDockUnmoved(app, dock, what)
+    }
+
+    /// The key row and the composer did not move (a notice in the dock pushed the key row up).
+    @MainActor private func assertDockUnmoved(_ app: XCUIApplication, _ dock: Dock, _ what: String) {
+        let control = app.buttons["terminal.key.control"].firstMatch
+        if control.exists, dock.control != dock.field {
+            XCTAssertEqual(control.frame.minY, dock.control.minY, accuracy: 0.5, "\(what): the key row kept its place")
+            XCTAssertEqual(app.textViews["terminal.composer.field"].firstMatch.frame.minY, dock.field.minY, accuracy: 0.5,
+                           "\(what): the composer kept its place")
+            return
+        }
+        let field = app.textViews["chat.composer.field"].firstMatch
+        let collapsed = app.buttons["agentChat.composer.collapsed"].firstMatch
+        let composer = field.exists ? field : collapsed
+        guard composer.exists else { return }
+        XCTAssertEqual(composer.frame.maxY, dock.field.maxY, accuracy: 0.5, "\(what): the composer kept its place")
+        XCTAssertEqual(composer.frame.height, dock.field.height, accuracy: 0.5, "\(what): the composer kept its height")
+    }
+
+    @MainActor private func gone(_ element: XCUIElement, within seconds: TimeInterval) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+        return XCTWaiter.wait(for: [expectation], timeout: seconds) == .completed
+    }
+
+    // MARK: Launch and frames
+
+    @MainActor private func launch(_ demo: String, dark: Bool, env: [String: String] = [:]) -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        for (key, value) in env { app.launchEnvironment[key] = value }
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.settings.appearance", dark ? "dark" : "light",
+                                "-cmux-mobile-demo", demo]
+        app.launch()
+        return app
+    }
+
+    @MainActor private func shot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor private func pause(_ seconds: TimeInterval) {
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle")], timeout: seconds) // test: lets the page draw
+    }
+}

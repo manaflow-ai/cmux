@@ -223,50 +223,66 @@ public struct WorkspaceScreen: View {
 
     private var toast: some View {
         let placement = ToastPlacement(screen: showsGrid ? .grid : .page)
-        return ZStack(alignment: showsGrid ? .bottom : .top) {
-            if let title = source.pendingTabTitle {
-                // A tab on its way: the grid keeps its cards until the Mac lists it.
-                HStack(spacing: 8) {
-                    CmuxSpinner().controlSize(.small)
-                    Text(Self.openingText(title))
-                }
-                .font(theme.type.meta.weight(.semibold))
-                .foregroundStyle(theme.colors.label.color)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 40)
-                .glassEffect(.regular, in: .capsule)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility3)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.updatesFrequently)
-                .padding(showsGrid ? .bottom : .top, placement.inset)
-                .transition(.opacity)
-            } else if let text = source.toastText {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "exclamationmark.circle")
-                    Text(text).fixedSize(horizontal: false, vertical: true)
-                }
-                .font(theme.type.meta.weight(.semibold))
-                .foregroundStyle(theme.colors.label.color)
-                .multilineTextAlignment(.leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(minHeight: 40)
-                .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
-                .dynamicTypeSize(...DynamicTypeSize.accessibility3)
-                .accessibilityElement(children: .combine)
-                .cmuxMobileDismissibleToast(entry: placement.entry, announcement: text) {
-                    withAnimation(theme.motion.snappy.animation.unlessReduceMotion) { source.clearNotice() }
-                }
-                .padding(.horizontal, 20)
-                .padding(showsGrid ? .bottom : .top, placement.inset)
-                .transition(.opacity.combined(with: .offset(y: showsGrid ? 12 : -12)))
-                .id(text)
+        // The page's own notice (a terminal's or a chat's: a send that did not go, the connection's
+        // line with Retry), under the workspace's short-lived one; never in the page's dock.
+        let pageNotice = showsGrid ? nil : source.activePageNotice
+        return VStack(spacing: 0) {
+            ZStack(alignment: showsGrid ? .bottom : .top) { workspaceToast(placement) }
+            if let pageNotice {
+                // Its slot pads itself 8 pt above and below: the page toast's own inset
+                // (`ToastPlacement.inset`), or the gap under the workspace's toast.
+                ConnectionToast(pageNotice)
+                    .id(source.activeTabID)
+                    .transition(.opacity.combined(with: .offset(y: -12)))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: showsGrid ? .bottom : .top)
         .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.toastText)
         .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.pendingTabTitle)
         .animation(theme.motion.snappy.animation.unlessReduceMotion, value: showsGrid)
+        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: pageNotice?.state)
+    }
+
+    @ViewBuilder
+    private func workspaceToast(_ placement: ToastPlacement) -> some View {
+        if let title = source.pendingTabTitle {
+            // A tab on its way: the grid keeps its cards until the Mac lists it.
+            HStack(spacing: 8) {
+                CmuxSpinner().controlSize(.small)
+                Text(Self.openingText(title))
+            }
+            .font(theme.type.meta.weight(.semibold))
+            .foregroundStyle(theme.colors.label.color)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 40)
+            .glassEffect(.regular, in: .capsule)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.updatesFrequently)
+            .padding(showsGrid ? .bottom : .top, placement.inset)
+            .transition(.opacity)
+        } else if let text = source.toastText {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.circle")
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
+            .font(theme.type.meta.weight(.semibold))
+            .foregroundStyle(theme.colors.label.color)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 40)
+            .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+            .accessibilityElement(children: .combine)
+            .cmuxMobileDismissibleToast(entry: placement.entry, announcement: text) {
+                withAnimation(theme.motion.snappy.animation.unlessReduceMotion) { source.clearNotice() }
+            }
+            .padding(.horizontal, 20)
+            .padding(showsGrid ? .bottom : .top, placement.inset)
+            .transition(.opacity.combined(with: .offset(y: showsGrid ? 12 : -12)))
+            .id(text)
+        }
     }
 
     /// "Opening a Claude chat…" for "New Claude Chat".

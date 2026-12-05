@@ -41,6 +41,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     @State private var listMemo = MacHomeList.Memo()
     @State private var query = ""
     @State private var homeRetries = 0
+    /// Holds the toast of a link that is only down for ``LinkNoticeGrace/delay`` (``homeBanner``).
+    @State private var linkGrace = QuietStatusGate(delay: LinkNoticeGrace.delay)
     /// The New Chief name prompt is up.
     @State private var namingChief = false
     @State private var newChiefName = ""
@@ -102,13 +104,17 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     private var keptRowsShow: Bool { !hiddenRows.visible(feed.rows ?? []).isEmpty }
 
     /// The connection toast over kept rows, the states Workspaces' toast uses (``ConnectionBannerState``).
+    /// A link that is only down and redialing says so once it has been down for
+    /// ``LinkNoticeGrace/delay`` (``linkGrace``): a Mac app restart relinks in 2-3 s and says nothing.
     private var homeBanner: ConnectionBannerState? {
         guard let status = connectionStatus, keptRowsShow else { return nil }
         let mac = macTag ?? String(localized: "your Mac")
         if status.isRetrying { return .reconnecting(to: mac, identity: homeMacID) }
         switch status.kind {
         case .macOffline: return .macOffline(mac, identity: homeMacID)
-        case .unreachable: return ConnectionBannerState.connectionFailed.identified(homeMacID)
+        case .unreachable:
+            guard linkGrace.isShown else { return nil }
+            return ConnectionBannerState.connectionFailed.identified(homeMacID)
         case .failed: return .refreshFailed(identity: homeMacID)
         // A retry after the link came back (``HomeConnectionStatus/Kind/connecting``): a reconnect.
         case .connecting: return .reconnecting(to: mac, identity: homeMacID)
@@ -508,6 +514,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         // 2026-11-13: "reuse the toast strategy"). It takes its own room and covers no row; a
         // swipe hides it. With nothing kept, the empty state says it instead.
         .cmuxMobileBanner(homeBanner, retry: { Task { await retryHome() } })
+        .onChange(of: connectionStatus?.kind == .unreachable, initial: true) { _, down in linkGrace.update(down: down) }
         .onChange(of: connectionStatus?.kind, initial: true) { old, kind in
             // VoiceOver hears that Home is not live when it stops being live (also on arriving
             // with the Mac already away), not on each retry.
