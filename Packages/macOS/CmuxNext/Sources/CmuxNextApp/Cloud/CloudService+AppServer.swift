@@ -157,10 +157,7 @@ extension CloudService {
                 // wakeup-allow: bounded same-key retry of a retryable approval.pending after the person approved (cx-t2rz)
                 try await ContinuousClock().sleep(for: CloudMachineCreateFlow.backoff(attempt))
             },
-            validateOptions: { [configuration, work] params in
-                try await CloudEnvironmentBootstrap(work: work).checkCreate(
-                    backend: configuration.ownerAPIBaseURL(), params: JSONEncoder().encode(params))
-            }
+            validateOptions: { [configuration, work] params in try await CloudEnvironmentBootstrap(work: work).checkCreate(backend: configuration.ownerAPIBaseURL(), params: JSONEncoder().encode(params)) }, defaultSize: defaultMachineShape?()
         )
     }
 
@@ -178,7 +175,7 @@ extension CloudService {
     /// when given: only to answer a G8 approval after the person's native confirmation, and for a person's own create
     /// (``CloudPersonCreate``). The session never goes to the daemon or the relay. The bundled `cmux cloud install-post`
     /// sends it. A create (the call with a team) waits for the provider to make the machine; an approval's calls answer at once.
-    private func sessionCall(team: String? = nil, checking check: (@MainActor @Sendable () throws -> Void)? = nil) -> CloudApprovalAnswer.Call {
+    func sessionCall(team: String? = nil, checking check: (@MainActor @Sendable () throws -> Void)? = nil) -> CloudApprovalAnswer.Call {
         let base = FeedService.apiBaseURL(auth: auth), auth = auth, io = auth.machineIO, space = configuration.buildSpace
         let wait = team == nil ? CloudPersonCreate.callTimeout : CloudPersonCreate.createTimeout
         return { path, body in

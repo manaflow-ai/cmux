@@ -31,7 +31,12 @@ REAL_GH=gh # --install writes the real gh's path here
 set -u
 
 dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-app-token"
-ledger_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait"
+# The ledger is this job's alone: a self-hosted runner can keep $RUNNER_TEMP across jobs (2026-12-03: an
+# earlier job's 08:31Z deadline left in it cut RFD 0135 gates (move) at 09:30Z, run 47076421035), so the
+# directory is keyed by the runner's per-job RUNNER_TRACKING_ID (else run, attempt and job). job_deadline.py
+# ledger_dir() is the same; tests/test_job_deadline_ledger_scoped.py holds every copy to it.
+ledger_job="${RUNNER_TRACKING_ID:-${GITHUB_RUN_ID:+$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-}}}"
+ledger_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait${ledger_job:+/job-$ledger_job}"
 max_total="${GH_BUDGET_WAIT_MAX_SECONDS:-3600}"
 attempts="${GH_APP_TOKEN_ATTEMPTS:-4}"
 throttled='rate limit exceeded|secondary rate limit|abuse detection|too many requests|HTTP 429'
@@ -160,7 +165,7 @@ while :; do
   # scripts/ci/job_deadline.sh, inlined since --install runs a copy of this file): a back-off the runner
   # would cut off mid-sleep is not taken; the call fails now, naming when to rerun.
   end=""
-  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(cat "$ledger_dir/deadline" 2>/dev/null)"; do
+  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(l="$(cat "$ledger_dir/deadline" 2>/dev/null || true)"; case "$l" in '' | *[!0-9]*) ;; *) [ "$l" -gt "$(date +%s)" ] && echo "$l" ;; esac)"; do
     case "$at" in '' | *[!0-9]*) continue ;; esac
     if [ -z "$end" ] || [ "$at" -lt "$end" ]; then end="$at"; fi
   done

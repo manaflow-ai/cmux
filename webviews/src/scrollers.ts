@@ -441,15 +441,18 @@ export function nearTrailingEdge(rect: Box, x: number, y: number, lane: number):
   return lane > 0 && x < rect.right && x >= rect.right - lane && y >= rect.top && y < rect.bottom;
 }
 
+// The computed overflow first: it needs only style, while scrollHeight and clientHeight lay the page
+// out. Under a streaming transcript that layout was a forced one every frame for each element on the
+// pointer's path (Leo: "we should be abel to get a buttry 120hz even when shit's going terribly");
+// most elements are not scrollers and now cost no layout at all.
 function overflows(element: Element, axis: "x" | "y"): boolean {
-  const past =
-    axis === "y" ? element.scrollHeight > element.clientHeight : element.scrollWidth > element.clientWidth + 0.5;
-  if (!past) return false;
   const style = element.ownerDocument.defaultView?.getComputedStyle(element);
   if (!style) return false;
   const value = axis === "y" ? style.overflowY : style.overflowX;
   const root = element === element.ownerDocument.documentElement;
-  return root ? value !== "hidden" && value !== "clip" : ["auto", "scroll", "overlay"].includes(value);
+  const scrolls = root ? value !== "hidden" && value !== "clip" : ["auto", "scroll", "overlay"].includes(value);
+  if (!scrolls) return false;
+  return axis === "y" ? element.scrollHeight > element.clientHeight : element.scrollWidth > element.clientWidth + 0.5;
 }
 
 /**
@@ -460,31 +463,61 @@ function overflows(element: Element, axis: "x" | "y"): boolean {
  */
 export function nearScroller(path: readonly EventTarget[], x: number, y: number): Element | null {
   if (path.some(inResizeHandle)) return null;
-  for (const node of path) {
-    const element = node as Element;
-    if (typeof element.getBoundingClientRect !== "function" || typeof element.scrollHeight !== "number") continue;
-    const vertical = overflows(element, "y");
-    const sideways = overflows(element, "x");
-    if (!vertical && !sideways) continue;
-    const view = element.ownerDocument.defaultView;
-    let inside: Box;
-    if (element === element.ownerDocument.documentElement && view) {
-      inside = { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight };
-    } else {
-      const rect = element.getBoundingClientRect();
-      const border = borders(element);
-      inside = {
-        left: rect.left + border.left,
-        right: rect.right - border.right,
-        top: rect.top + border.top,
-        bottom: rect.bottom - border.bottom,
-      };
-    }
-    if (
-      (vertical && nearTrailingEdge(inside, x, y, scrollbarLane(element, "y"))) ||
-      (sideways && nearBottomEdge(inside, x, y, scrollbarLane(element, "x")))
-    )
-      return element;
+  for (const node of path) if (laneHolds(node, x, y)) return node as Element;
+  return null;
+}
+
+/** Whether `node` is a scroller whose vertical or sideways bar lane holds `x`, `y` (one step of `nearScroller`). */
+function laneHolds(node: EventTarget, x: number, y: number): boolean {
+  const element = node as Element;
+  if (typeof element.getBoundingClientRect !== "function" || typeof element.scrollHeight !== "number") return false;
+  const vertical = overflows(element, "y");
+  const sideways = overflows(element, "x");
+  if (!vertical && !sideways) return false;
+  const view = element.ownerDocument.defaultView;
+  let inside: Box;
+  if (element === element.ownerDocument.documentElement && view) {
+    inside = { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight };
+  } else {
+    const rect = element.getBoundingClientRect();
+    const border = borders(element);
+    inside = {
+      left: rect.left + border.left,
+      right: rect.right - border.right,
+      top: rect.top + border.top,
+      bottom: rect.bottom - border.bottom,
+    };
+  }
+  return (
+    (vertical && nearTrailingEdge(inside, x, y, scrollbarLane(element, "y"))) ||
+    (sideways && nearBottomEdge(inside, x, y, scrollbarLane(element, "x")))
+  );
+}
+
+/**
+ * `nearScroller`'s answer when it is one `markable` accepts, else null, reading only what decides
+ * that: each markable element on `path` first (innermost first), and the elements inside it only
+ * once its lane holds the pointer (one of theirs that does too comes first in `nearScroller`, so
+ * the answer is none). Under a hover sweep over a streaming transcript the pointer's path is a few
+ * dozen elements and one markable scroller; reading each one's computed style every frame was the
+ * largest single script cost of a hover frame (Leo, paraphrased: hovering and scrolling the rail should stay
+ * smooth at 120 Hz even under heavy load).
+ */
+export function nearMarkable(
+  path: readonly EventTarget[],
+  x: number,
+  y: number,
+  markable: (element: Element) => boolean,
+): Element | null {
+  const isMarkable = (node: EventTarget) =>
+    typeof (node as Element).hasAttribute === "function" && markable(node as Element);
+  if (!path.some(isMarkable) || path.some(inResizeHandle)) return null;
+  for (let index = 0; index < path.length; index++) {
+    const node = path[index];
+    if (!isMarkable(node) || !laneHolds(node, x, y)) continue;
+    for (let inner = 0; inner < index; inner++)
+      if (!isMarkable(path[inner]) && laneHolds(path[inner], x, y)) return null;
+    return node as Element;
   }
   return null;
 }
@@ -513,15 +546,33 @@ export function installScrollerProximity(document: Document): void {
     marked = next;
     marked?.setAttribute(NEAR_ATTRIBUTE, "");
   };
+  // Read after the frame renders, from a task that frame posts, not in the frame callback: a frame
+  // callback runs before the frame's own style and layout, so under a streaming transcript (a scroll
+  // and new rows every frame) each read recalculated the page's style from script, 177 times in a
+  // 4 s hover sweep at 120 records a second. After rendering the reads find it clean. The mark
+  // lands one frame later, which a widening thumb does not show. Without MessageChannel, in the frame.
+  const afterFrame = (run: () => void) => {
+    const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
+    if (typeof Channel !== "function") return run();
+    const channel = new Channel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      run();
+    };
+    channel.port2.postMessage(null);
+  };
+  const near = () => {
+    frame = 0;
+    if (held || !pointer) return;
+    // Only a marked scroller or one whose thumb shows can be marked (hover alone never shows a
+    // hidden thumb; a marked one holds), so only those, and what lies inside one the pointer is
+    // near, are read: with neither on the path the answer is none, from attributes alone.
+    mark(nearMarkable(pointer.path, pointer.x, pointer.y, (element) => element === marked || thumbShown(element)));
+  };
   const read = () => {
     if (frame || held || !pointer) return;
-    frame = view.requestAnimationFrame(() => {
-      frame = 0;
-      if (held || !pointer) return;
-      const near = nearScroller(pointer.path, pointer.x, pointer.y);
-      // Hover alone never shows a hidden thumb; a marked one holds.
-      mark(near && (near === marked || thumbShown(near)) ? near : null);
-    });
+    // Nonzero from the request until the read: one read per frame however many events.
+    frame = view.requestAnimationFrame(() => afterFrame(near));
   };
   document.addEventListener(
     "pointermove",

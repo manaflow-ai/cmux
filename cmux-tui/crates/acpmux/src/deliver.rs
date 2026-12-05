@@ -95,6 +95,7 @@ pub async fn deliver_attached(
         wake_or_fail: false,
         gather: false,
         within: None,
+        fanout_ok: false,
     };
     queue_prompt(client, session, text, steer, provenance, &prompt).await
 }

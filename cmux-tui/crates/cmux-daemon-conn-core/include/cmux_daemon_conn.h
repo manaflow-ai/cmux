@@ -130,6 +130,46 @@ typedef struct {
 } CmuxDaemonLatencyTotals;
 
 /*
+ The routing fields of one daemon line (`cmux_daemon_conn_line_envelope`).
+ Offsets and lengths are bytes of the line, without quotes.
+ */
+typedef struct {
+    /*
+     `id`, valid when `has_id`.
+     */
+    uint64_t id;
+    /*
+     `data.lines_written_before_read` of an `ok:true` reply, valid when
+     `has_lines_written_before_read`.
+     */
+    uint64_t lines_written_before_read;
+    /*
+     `event`, valid when `has_event`.
+     */
+    size_t event_offset;
+    size_t event_len;
+    /*
+     `stream_id`, valid when `has_stream_id`.
+     */
+    size_t stream_id_offset;
+    size_t stream_id_len;
+    bool has_id;
+    /*
+     `ok` is a bool; its value is `ok` (always true: an `ok:false` line is the caller's).
+     */
+    bool has_ok;
+    bool ok;
+    bool has_event;
+    bool has_stream_id;
+    bool has_lines_written_before_read;
+    /*
+     `type`: 0 none (or not a string), 1 `stream_item`, 2 `stream_end`,
+     3 `refused`, 4 another string.
+     */
+    uint8_t type_kind;
+} CmuxLineEnvelope;
+
+/*
  `ABI_VERSION`.
  */
 uint32_t cmux_daemon_conn_abi_version(void);
@@ -356,5 +396,22 @@ int32_t cmux_daemon_scope_call(const CmuxDaemonScope *scope,
                                const uint8_t *request,
                                size_t request_len,
                                CmuxDaemonConnBytes *out);
+
+/*
+ Reads the routing fields of one daemon line (a JSON object, no newline)
+ in one pass that skips every other value without building it, so a large
+ reply costs a byte scan, not a JSON tree (src/envelope.rs). Returns true
+ and fills `*out` only when they read exactly as the app's general decoder
+ reads them; false (with `*out` zeroed) for every line it must decode
+ itself: an error reply (`ok:false`, an `error` or `error_code` key), a
+ routed string with escapes, a repeated routed key, an `id` that is not a
+ plain unsigned integer or decimal string, invalid JSON or UTF-8, a null
+ pointer or a panic inside.
+
+ # Safety
+ `bytes` points to `len` readable bytes (or is null with `len` 0); `out`
+ is null or points to a writable `CmuxLineEnvelope`.
+ */
+bool cmux_daemon_conn_line_envelope(const uint8_t *bytes, size_t len, CmuxLineEnvelope *out);
 
 #endif  /* CMUX_DAEMON_CONN_H */

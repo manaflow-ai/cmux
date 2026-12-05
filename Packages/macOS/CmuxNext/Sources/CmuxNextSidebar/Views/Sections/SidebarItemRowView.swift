@@ -115,7 +115,7 @@ class SidebarItemRowView: NSView {
             if info.workspace != nil { needsLayout = true }
         }
     }
-    private var pointerHover: PointerHover?
+    private(set) var pointerHover: PointerHover?
     private(set) var isPressed = false { didSet { if isPressed != oldValue { pointerChanged() } } }
     /// A menu opened from this row is open. The profile control's (the whole pill is that control): the pill holds
     /// the selected step (between hover and pressed) until the menu closes. A workspace tile's hover more button's: the
@@ -273,7 +273,7 @@ class SidebarItemRowView: NSView {
                 return info.isActive || style == .tile ? Palette.pressedFill : Palette.selectionFill
             }
             // In the multi-selection (Shift- or Cmd-click), as a selected list row draws.
-            if info.isSecondarySelected, !isPressed { return Palette.secondarySelectionFill }
+            if let fill = !isPressed && info.isSecondarySelected ? Palette.secondarySelectionFill : renameFill { return fill }
             guard style == .tile else { return ChromeHover.fillColor(state) }
             return ChromeHover.fillColor(state, rest: Palette.hoverFill)
         }
@@ -338,7 +338,7 @@ class SidebarItemRowView: NSView {
             : bare && !showsSwatchDot ? .zero : iconFrame
         pin.isHidden = !showsPin
         pin.frame = pinFrame
-        layoutPinToggle(over: pinFrame, shows: showsPin)
+        layoutPinToggle(over: pinFrame, shows: showsPin && !isRenaming)
         // Icon-only items keep their pill around the glyph (a full-width fill reads
         // as a selected row); the profile avatar's pill and click fill its square.
         let pillFrame = style.isIconOnly ? (showsAvatar ? b : iconFrame)

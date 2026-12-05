@@ -2,6 +2,7 @@
 //! dispatch with its cancellation, and the VT-state command reply. Moved out of
 //! server.rs unchanged (cx-6so.3).
 
+use crate::server::remote_relay::MuxRemoteRelayExt;
 mod command_names;
 #[cfg(test)]
 mod command_stats_tests;

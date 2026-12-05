@@ -42,7 +42,9 @@ struct Held {
     until: Instant,
 }
 
-/// The person's sign-in, asked of the cmux app through the `cmux` CLI.
+/// The person's sign-in, asked of the cmux app through the `cmux` CLI. A clone shares what
+/// the app last said.
+#[derive(Clone)]
 pub(super) struct AppSignIn {
     cmux: OsString,
     /// Whether this daemon is a DEV build's own (it runs from inside that app's bundle).
@@ -124,17 +126,39 @@ fn parse(stdout: &[u8], now: Instant, dev_build: bool) -> Held {
     }
 }
 
-/// Runs `cmux --json auth token` and reads its answer.
+/// What the CLI is asked: a token for the team the app makes and lists this Mac's Cloud machines
+/// in (`--machine-routes`), never the app's active team. Auto's store finds the person's Cloud
+/// machine in the token's team: with the active team, an account whose active team is not its
+/// personal one had none, and every move to Cloud was refused `auto.no_machine` (chat-move
+/// readback, run 46827880157: the active team had 0 machines, the personal team 18).
+pub(super) const MINT_ARGS: [&str; 4] = ["--json", "auth", "token", "--machine-routes"];
+
+/// The ask of a CLI before `--machine-routes`, which refuses that flag as a usage error.
+pub(super) const MINT_ARGS_PLAIN: [&str; 3] = ["--json", "auth", "token"];
+
+/// The exit code of a CLI usage error (an older CLI that does not know `--machine-routes`).
+const USAGE_EXIT: i32 = 2;
+
+/// Runs `cmux --json auth token --machine-routes` (an older CLI: without the flag) and reads its answer.
 async fn mint(cmux: &OsString, dev_build: bool) -> Held {
     let refused =
         |why: &str| Held { answer: Err(why.to_owned()), until: Instant::now() + REFUSED_FOR };
-    let run = tokio::process::Command::new(cmux)
-        .args(["--json", "auth", "token"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output();
+    let ask = |args: &'static [&'static str]| {
+        tokio::process::Command::new(cmux)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output()
+    };
+    let run = async {
+        let first = ask(&MINT_ARGS).await?;
+        if first.status.code() == Some(USAGE_EXIT) {
+            return ask(&MINT_ARGS_PLAIN).await;
+        }
+        Ok(first)
+    };
     match tokio::time::timeout(MINT_TIMEOUT, run).await {
         Err(_) => refused("the cmux app did not answer the sign-in request"),
         Ok(Err(_)) => refused("the cmux app is not reachable to sign the request"),

@@ -306,10 +306,7 @@ impl Hub {
         }
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
-        crate::sr2_priority::mark(
-            &mut p.env,
-            meta.created_by.as_ref().is_some_and(|c| c.kind == crate::store::CreatorKind::Person),
-        );
+        crate::sr2_priority::mark(&mut p.env, super::host_level::sr2_person(meta));
         // A remote-origin chat with no answer of its own (a phone or Web client started it; one
         // another Mac's daemon started carries that Mac's, `cmux_tools_answer.rs`) gets none of
         // cmux's servers (`agent_tools::left_out`), and its person's own `cmux` entry gets `off`.
@@ -521,10 +518,8 @@ impl Hub {
                     if crate::codex_signed_out::says_not_logged_in(program, &probe_env).await {
                         let host = crate::hand::pair::hostname();
                         tracing::warn!(session = %meta.id, %host, code = "codex.no_sign_in", "codex has no sign-in, key or provider on this machine");
-                        return Err(RpcError::invalid_params(crate::codex_signed_out::refusal(
-                            &host,
-                            &meta.harness,
-                        )));
+                        let on = (root.as_path(), home.as_path());
+                        return Err(crate::codex_signed_out::refused(&host, meta, on));
                     }
                 }
                 match crate::codex_cloud_auth::own_reason(

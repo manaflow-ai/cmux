@@ -44,7 +44,7 @@ import Testing
         let calls = Calls()
         calls.pending = false
         _ = try await flow(calls).create(name: "box", startedByPerson: true)
-        #expect(calls.ops.map(\.op) == ["cloud.machine.create"])
+        #expect(calls.ops.map(\.op) == ["cloud.machine.place"])
         #expect(calls.ops.first?.args["environment"] == nil)
     }
 

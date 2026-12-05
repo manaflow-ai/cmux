@@ -345,18 +345,20 @@ impl Hub {
                 {
                     Ok(Ok(n)) => {
                         tracing::info!(agent = %name, models = n, "model probe done");
-                        hub.probe_errors.lock().unwrap().remove(&name);
+                        hub.clear_probe_error(&name).await;
                     }
                     Ok(Err(e)) => {
                         tracing::warn!(agent = %name, error = %e, "model probe failed");
-                        hub.probe_errors.lock().unwrap().insert(name, format!("{e:#}"));
+                        let reason = hub.explain_probe_failure(&name, format!("{e:#}"));
+                        hub.record_probe_error(&name, reason).await;
                     }
                     Err(_) => {
                         tracing::warn!(agent = %name, "model probe timed out");
-                        hub.probe_errors
-                            .lock()
-                            .unwrap()
-                            .insert(name, "the model probe timed out after 60 s".into());
+                        let reason = hub.explain_probe_failure(
+                            &name,
+                            "the model probe timed out after 60 s".into(),
+                        );
+                        hub.record_probe_error(&name, reason).await;
                     }
                 }
             }));
@@ -365,6 +367,35 @@ impl Hub {
             for h in handles {
                 let _ = h.await;
             }
+        }
+    }
+
+    /// Records a probe or sign-in start failure for `harness` and notifies watchers if the error
+    /// changed so pickers stop routing new chats or forks to a signed-out harness immediately.
+    pub(super) async fn record_probe_error(&self, harness: &str, error: String) {
+        let changed = self
+            .probe_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(harness.to_owned(), error.clone())
+            .as_deref()
+            != Some(error.as_str());
+        if changed {
+            self.announce_harnesses().await;
+        }
+    }
+
+    /// Clears a recorded probe or sign-in failure for `harness` and notifies watchers if one was
+    /// present.
+    pub(super) async fn clear_probe_error(&self, harness: &str) {
+        let removed = self
+            .probe_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(harness)
+            .is_some();
+        if removed {
+            self.announce_harnesses().await;
         }
     }
 
@@ -490,6 +521,14 @@ impl Hub {
         })
         .await
         .unwrap_or((None, None));
+        // Kept whether or not this probe lists anything: a probe that fails records no list, and
+        // so no fingerprint to compare an update against (`changed_acp_fingerprints`).
+        if let Some(b) = &binary {
+            self.probed_binaries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.to_owned(), b.clone());
+        }
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);
@@ -609,7 +648,13 @@ impl Hub {
                         && self.probes(name)
                 })
                 .filter_map(|(name, profile)| {
-                    let (read_binary, read_auth) = self.model_lists.acp_fingerprint(name)?;
+                    let (read_binary, read_auth) = match self.model_lists.acp_fingerprint(name) {
+                        Some(read) => read,
+                        // No list: its last probe failed or listed nothing (an `agy` older than
+                        // 1.5.0 has no `agy acp`; a signed-out one lists no models). The binary
+                        // that probe ran is the one an update replaces.
+                        None => (Some(self.probed_binary(name)?), None),
+                    };
                     if read_binary.is_none() && read_auth.is_none() {
                         return None;
                     }
@@ -646,6 +691,20 @@ impl Hub {
         .unwrap_or_default();
         let mut changed = std::collections::BTreeSet::new();
         for (harness, read_binary, current_binary, read_auth, current_auth) in now {
+            if self.model_lists.acp_fingerprint(&harness).is_none() {
+                // No list to mark stale: claim the new binary here, once per update.
+                if current_binary.is_some() && current_binary != read_binary {
+                    let mut probed =
+                        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner);
+                    if probed.get(&harness) == read_binary.as_ref() {
+                        if let Some(current) = current_binary {
+                            probed.insert(harness.clone(), current);
+                        }
+                        changed.insert(harness);
+                    }
+                }
+                continue;
+            }
             if self.model_lists.claim_acp_change(
                 &harness,
                 read_binary.as_ref(),
@@ -657,6 +716,24 @@ impl Hub {
             }
         }
         changed
+    }
+
+    /// The binary the last probe of `name` ran (`probed_binaries`).
+    fn probed_binary(&self, name: &str) -> Option<crate::live_models::CacheKey> {
+        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
+    }
+
+    /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
+    /// [`AGY_ACP_SINCE`] has no `agy acp` at all, so the reason is the version and the update,
+    /// not the error its missing subcommand gave. The Antigravity tab otherwise falls back to the
+    /// legacy Gemini CLI route (Default / Auto Edit / YOLO modes, no reasoning level) with nothing
+    /// saying why (#74400).
+    pub(super) fn explain_probe_failure(&self, name: &str, error: String) -> String {
+        let row = self.health.rows().into_iter().find(|row| row.id == name);
+        match row.as_ref().and_then(|row| agy_too_old(name, row.version.as_deref())) {
+            Some(hint) => format!("{hint} ({error})"),
+            None => error,
+        }
     }
 
     /// Stale-while-revalidate for ACP harnesses (Antigravity/Gemini, Gemini CLI, OpenCode, Grok,
@@ -737,6 +814,26 @@ pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
     } else {
         crate::background_cli::Asker::Background
     }
+}
+
+/// The first Antigravity CLI with `agy acp`, the ACP server acpmux runs (its changelog, 1.5.0:
+/// "Added `acp` to `agy --help`"). An older `agy` cannot list models or start a chat.
+pub(super) const AGY_ACP_SINCE: &str = "1.5.0";
+
+/// The hint for an Antigravity harness (`antigravity`) whose installed `agy` (`version`, as its
+/// `--version` printed it) predates [`AGY_ACP_SINCE`].
+pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String> {
+    if harness != "antigravity" {
+        return None;
+    }
+    let version = version?.split_whitespace().next()?;
+    (crate::harness_health::probe::compare_versions(version, AGY_ACP_SINCE)
+        == Some(std::cmp::Ordering::Less))
+    .then(|| {
+        format!(
+            "Antigravity CLI {version} is too old for cmux: `agy acp` needs {AGY_ACP_SINCE} or newer. Update it with `agy update`"
+        )
+    })
 }
 
 /// The longest a kept list's background probe waits after startup for the list's first read

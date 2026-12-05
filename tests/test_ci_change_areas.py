@@ -23,6 +23,7 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -3672,7 +3673,8 @@ def _run_pin_step(script: str, pin: str, value: str | None) -> dict[str, str]:
                 Path(tree, name).write_text((value if name == pin else "0.0.1") + "\n", encoding="utf-8")
         out = Path(tree, "github-output")
         out.write_text("", encoding="utf-8")
-        subprocess.run(["bash", "-c", script], cwd=tree, env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)},
+        subprocess.run(["bash", "-c", script], cwd=tree,
+                       env=git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)}),
                        capture_output=True, timeout=20)
         return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
 
@@ -4928,6 +4930,16 @@ OVERFLOW_ADMISSION = ("(github.run_attempt == 1 && !contains(inputs.pr_owned_job
                       "inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner) || inputs.pr_retry_runner)")
 OVERFLOW_ADMISSION_FIRST = OVERFLOW_ADMISSION.replace("fromJSON(inputs.pr_admission_runner)",
                                                       "fromJSON(inputs.pr_admission_runner)[0]")
+# The side lane's capability array (tests/test_ci_side_lane_capability_labels.py): runs-on reads the array,
+# CMUX_PRODUCT_RUNNER its first label, the side pool label.
+SIDE_LANE_LABELS = "fromJSON(vars.CI_SIDE_LANE_LABELS)"
+
+
+def product_route(restated: str) -> str:
+    """CMUX_PRODUCT_RUNNER read as the runs-on it restates: each array it indexes with [0], whole."""
+    return (restated.replace(WARM_ADMISSION_FIRST, WARM_ADMISSION)
+            .replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
+            .replace(SIDE_LANE_LABELS + "[0]", SIDE_LANE_LABELS))
 
 
 def admission_route(runs_on: str) -> str:
@@ -4962,8 +4974,7 @@ def product_consumer_route_violations(workflow: dict) -> list[str]:
     """
     producer = workflow["jobs"]["macos-compile-admission"]
     violations = []
-    restated = (workflow_jobs.effective_env(workflow, producer).get("CMUX_PRODUCT_RUNNER") or "") \
-        .replace(WARM_ADMISSION_FIRST, WARM_ADMISSION).replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
+    restated = product_route(workflow_jobs.effective_env(workflow, producer).get("CMUX_PRODUCT_RUNNER") or "")
     if [restated] != workflow_jobs.runs_on_cells(producer):
         violations.append("macos-compile-admission: CMUX_PRODUCT_RUNNER does not restate runs-on")
     outputs = producer.get("outputs", {})
@@ -5028,8 +5039,7 @@ def test_product_consumer_guard_follows_a_new_admission_route() -> None:
         assert pull_request in producer_env[key], key
         producer_env[key] = producer_env[key].replace(pull_request, new_route, 1)
     producer["env"] = producer_env
-    producer_route = producer_env["CMUX_PRODUCT_RUNNER"].replace(WARM_ADMISSION_FIRST, WARM_ADMISSION) \
-        .replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
+    producer_route = product_route(producer_env["CMUX_PRODUCT_RUNNER"])
     producer["runs-on"] = producer_route
     assert product_consumer_route_violations(workflow) == []
     consumer = workflow["jobs"]["cli-product-tests"]
@@ -6328,16 +6338,10 @@ def test_trusted_router_reads_new_guard_tests_from_the_pr_head() -> None:
 def _run_named_test(name: str) -> tuple[str, str | None]:
     import traceback
 
-    import time as _t
-    _s = _t.monotonic()
     try:
         globals()[name]()
     except BaseException:
         return name, traceback.format_exc()
-    finally:
-        if os.environ.get("VGAP_TIMES"):
-            with open(os.environ["VGAP_TIMES"], "a") as _f:
-                _f.write(f"{_t.monotonic() - _s:.1f} {name}\n")
     return name, None
 
 
@@ -6433,12 +6437,43 @@ if __name__ == "__main__":
         sys.exit(1)
 
 
+def test_helper_walk_reads_registry_reasons_and_base_red_excuse_strings_as_prose() -> None:
+    # tests/test-execution.d/ci.toml named base_red_excuse only in a manual entry's
+    # `reason`; base_red_excuse.py named app-store-shelf-check only in GUARD_WORKFLOWS'
+    # explanation. Both failed open every script the shelf check runs.
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        registry = "tests/test-execution.d/x.toml"
+        (root / "tests/test-execution.d").mkdir(parents=True)
+        (root / registry).write_text(
+            'version = "1"\n[[test]]\npath = "tests/test_a.py"\nlane = "manual"\n'
+            'reason = "judges helper_x results"\n'
+        )
+        assert module._registry_names(root, registry, "helper_x") is False
+        assert module._registry_names(root, registry, "test_a") is True
+        (root / registry).write_text("not = [toml\n")
+        assert module._registry_names(root, registry, "helper_x") is None
+        (root / registry).write_text('other = 1\n[[test]]\npath = "a"\n')
+        assert module._registry_names(root, registry, "a") is None
+    assert "scripts/ci/base_red_excuse.py" in module._RUNS_NO_SCRIPT_IT_NAMES
+    prose = 'TABLE = {"g": "installs every listing (shelf-check.sh)"}\n'
+    assert module._python_names(prose, "shelf-check", modules_only=True) is False
+    assert module._python_names(prose, "shelf-check") is True
+    loads = 'from pathlib import Path\nP = Path(__file__).with_name("sibling.py")\n'
+    assert module._python_names(loads, "sibling", modules_only=True) is True
+    assert module._python_names("import sibling\n", "sibling", modules_only=True) is True
+
+
 def test_helper_walk_dead_ends_on_fixtures_docs_tables_comments_and_step_table() -> None:
     # Each of these failed every helper it names open (all areas) before the
     # walk placed it: #64464's fixture, #61514's docs table, #48644's comment.
     assert module.referrer_role("tests/fixtures/cmux-63557-acpmux.yml") == "data"
     assert module.referrer_role("docs/benches/relevance-map.toml") == "documentation"
     assert module.referrer_role("ci/steps.toml") == "workflow"
+    # One step of that table per file (scripts/ci/ci_steps.py ENTRIES); only that exact shape.
+    assert module.referrer_role("ci/steps.d/acpmux-skew-matrix.toml") == "workflow"
+    assert module.referrer_role("ci/steps.d/nested/x.toml") is None
+    assert module.referrer_role("ci/steps.d/x.json") is None
     text = "// runs scripts/x.sh\n/* scripts/y.sh */\nconst u = 'https://e.com/z';\n"
     stripped = module._without_slash_comments(text)
     assert "x.sh" not in stripped and "y.sh" not in stripped

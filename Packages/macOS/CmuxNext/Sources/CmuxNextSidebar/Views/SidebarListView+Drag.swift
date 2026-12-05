@@ -342,7 +342,7 @@ extension SidebarListViewComponents {
     }
     /// Flies the lifted view to its row's current frame (or `slot`, the
     /// band slot of a pin drop), then swaps it out and runs `then`.
-    func land(_ drag: Drag, at slot: NSRect? = nil, then: (@MainActor () -> Void)? = nil) {
+    func land(_ drag: Drag, at slot: NSRect? = nil, then: (@MainActor () -> Void)? = nil, alongside: (@MainActor () -> Void)? = nil) {
         let tile = drag.tileSource.flatMap { source in drag.tileRegion?.itemView(source.item).map { convert($0.bounds, from: $0).clippedX(to: bounds) } } // as `dragTile` cut it
         // The dragged rows where the layout just applied puts them (their views' model frames), not the
         // `displayed` geometry: on the document path that can lag the views a held drag moved (ptr5: 36 pt pops).
@@ -357,7 +357,7 @@ extension SidebarListViewComponents {
         drag.flightStart = drag.flightStart.map { $0.union(drag.lift.frame) } ?? drag.lift.frame
         // A row the drop took away (an emptied group's header) goes now if the card is over it or lands on it.
         dropLeavingRows(under: [drag.lift.frame, destination])
-        SidebarReorderLift.land(drag.lift, at: destination) { [weak self] in
+        SidebarReorderLift.land(drag.lift, at: destination, alongside: alongside) { [weak self] in
             guard let self else {
                 drag.lift.removeFromSuperview()
                 then?()

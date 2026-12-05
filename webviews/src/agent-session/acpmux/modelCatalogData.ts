@@ -562,7 +562,7 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     if (hiddenReleases.has(probe.id)) continue;
     models.push(probedModel(probe, harness.id, join));
   }
-  addSessionModels(models, live, harness.id, listed, join, probed, runs, hiddenReleases);
+  addSessionModels(sessionMenu(live, chosen, runs), harness.id, listed, join, probed, runs, hiddenReleases, models);
   const releases = models.filter((model) => listed.some((pinned) => pinned.id === model.id));
   const offered = foldAliases(models, releases, runs, reported, join, (release, alias) =>
     aliasRow(listed, release, alias, harness.id, probed, join),
@@ -632,7 +632,17 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
       continue;
     if (!models.some((row) => row.id === model.id)) models.push(listedModel(model, entry.id, entry.models, join));
   }
-  addSessionModels(models, live, entry.id, listed, join, entry.models, runs, hiddenReleases, kin?.id);
+  addSessionModels(
+    sessionMenu(live, entry, runs),
+    entry.id,
+    listed,
+    join,
+    entry.models,
+    runs,
+    hiddenReleases,
+    models,
+    kin?.id,
+  );
   const releases = listed.map((model) => listedModel(model, entry.id, entry.models, join));
   const offered = kin
     ? foldAliases(models, releases, runs, reported, join, (release, alias) =>
@@ -673,9 +683,15 @@ function menuModels(
   return [
     ...new Set(
       ids.flatMap((id) => {
+        // A 1M option of a release whose own context is 1M (Fable 5.2) is that release's row once
+        // `foldAliases` folds it into the release a session runs.
+        const wide = id.endsWith("[1m]") ? id.slice(0, -4) : undefined;
         const model =
           models.find((choice) => choice.id === id || choice.release === id) ??
-          models.find((choice) => namesRelease(reported.get(id), { ...choice, id: choice.release ?? choice.id }, join));
+          models.find((choice) =>
+            namesRelease(reported.get(id), { ...choice, id: choice.release ?? choice.id }, join),
+          ) ??
+          models.find((choice) => wide !== undefined && choice.id === wide && choice.contextWindow === 1_000_000);
         return model && !isDefaultChoice(model) ? [model.id] : [];
       }),
     ),
@@ -842,18 +858,44 @@ function aliasRow(
 }
 
 /**
+ * The session's options whose model menu the picker merges. Claude Code's session (acpmux's
+ * claude-stdio translator) lists a fixed menu, the one it offers until Claude Code's own list
+ * answers: its aliases ("Opus", "Opus · 1M context", "Opus plan · Sonnet execute") and every catalog
+ * release. Once that list answered (`topModels`: acpmux probed Claude Code's `list_models`), it is
+ * the menu, so a started chat lists what a New Tab's composer lists for the same harness, not that
+ * fallback too (the composer's four models turned into twenty-two once the chat started). Keeping
+ * only the choice matching the running model preserves its friendly name (e.g. `opusplan`) when a
+ * session already runs one of those aliases.
+ */
+function sessionMenu(
+  options: ConfigOptions | undefined,
+  entry: AcpmuxHarness | undefined,
+  current: string | undefined,
+): ConfigOptions | undefined {
+  if (!options || entry?.kind !== CLAUDE_STDIO_KIND || entry.topModels === undefined) return options;
+  return options.map((option) =>
+    option.category === "model" || option.id === "model"
+      ? {
+          ...option,
+          options: current ? (option.options ?? []).filter((choice) => choice.value === current) : [],
+        }
+      : option,
+  );
+}
+
+/**
  * The harness is the authority: every model the running session's own model option lists (and the
  * one it runs) is offered, also when neither the catalog nor acpmux's model list has it.
  */
 function addSessionModels(
-  models: PickerModel[],
   options: ConfigOptions | undefined,
   harnessId: string,
   listed: HarnessModel[],
   join: Join,
   probed: AcpmuxModel[],
   current: string | undefined,
-  hiddenReleases: Set<string> = new Set(),
+  hiddenReleases: Set<string>,
+  models: PickerModel[],
   identityHarnessId = harnessId,
 ): void {
   const option = options?.find((candidate) => candidate.category === "model" || candidate.id === "model");

@@ -22,6 +22,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci" / "oops"))
 import fixit_handoff as fh  # noqa: E402
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 FAKE_CHECK = "! grep -rq BROKEN ."
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
        "GIT_COMMITTER_EMAIL": "t@example.com"}
@@ -175,7 +183,7 @@ class LandTest(unittest.TestCase):
         self.culprit = self.h.commit("webviews/turns.ts", "BROKEN\n", "Agent chat: header (#49052)")
         self.tip = self.h.commit("webviews/b.ts", "fine\n", "later (#49060)")
         self.remote = root / "remote.git"
-        git(root, "clone", "-q", "--bare", str(self.h.repo), str(self.remote))
+        git_fixture_env.clone_repo(self.h.repo, self.remote, "--bare", cwd=root, env=ENV)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -350,7 +358,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(jobs["find"]["permissions"], {"contents": "read"})
         self.assertNotIn("environment", jobs["find"])
         self.assertIn("(vars.FIXIT_HANDOFF || '1') != '0'", jobs["find"]["if"])
-        self.assertEqual(jobs["land"]["environment"], "ci-routing-agent")
+        # A secrets-only environment is a mapping that records no deployment (#67951: deployment: false).
+        environment = jobs["land"]["environment"]
+        self.assertEqual(environment["name"] if isinstance(environment, dict) else environment, "ci-routing-agent")
         self.assertIn("GLAEDA_ROUTE_APP_KEY", json.dumps(jobs["land"]))
         self.assertIn("feat-cmux-next", jobs["land"]["if"])
 
@@ -383,6 +393,30 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("fixit_nofix", (web.get("on") or web[True])["workflow_call"]["outputs"])
         for job in ("web-typecheck", "webviews-typecheck"):
             self.assertIn("fixit_nofix", web["jobs"][job]["outputs"])
+
+    def test_every_nightly_type_check_reaches_the_handoff(self) -> None:
+        """Every nightly.yml job that runs the webview type check hands a red with no machine fix to fixit-handoff.
+
+        2026-11-25 01:59-04:26Z: a TS2339 (`rollingSummary`, #51813 against #49723) failed four NEXT nightlies in
+        early-nightly-webviews, "nightly webview checks before the signer". fixit-compile logged "the red is left for
+        a fix agent", but that job had no fixit_nofix output and fixit-handoff neither needed it nor read it, while
+        the two jobs it does read (check-nightly-webviews, nightly-next-one) are skipped on that path. So
+        fixit-handoff.yml had 0 runs ever, and the feed published nothing for 5 h."""
+        jobs = self.load("nightly.yml")["jobs"]
+        dispatch = jobs["fixit-handoff"]
+        needs = dispatch["needs"] if isinstance(dispatch["needs"], list) else [dispatch["needs"]]
+        checkers = [name for name, job in jobs.items()
+                    if "fast_gate_webviews_checks.py" in json.dumps(job.get("steps", []))
+                    and "--skip typecheck" not in json.dumps(job.get("steps", []))]
+        self.assertIn("early-nightly-webviews", checkers)
+        for name in checkers:
+            with self.subTest(job=name):
+                self.assertIn("fixit_nofix", jobs[name].get("outputs", {}), f"{name} gives the hand-off no signal")
+                steps = jobs[name]["steps"]
+                self.assertTrue(any("fixit_handoff.py signal" in str(step.get("run", "")) for step in steps),
+                                f"{name} never reads fixit-compile's record")
+                self.assertIn(name, needs, f"fixit-handoff does not wait for {name}")
+                self.assertIn(f"needs.{name}.outputs.fixit_nofix == 'true'", dispatch["if"])
 
 
 if __name__ == "__main__":

@@ -499,7 +499,7 @@ extension CloudHandlers {
                 answer["status"] = .string("unchanged")
                 return answer
             }
-            let values = try await KeychainSecrets().values(items)
+            let values = try await CloudChatEnv.withChatValues(KeychainSecrets().values(items), machine: machineID, root: cloud.paths.root) // and chats' variables (CloudChatEnv)
             // Sealed on this Mac to the machine's daemon key and opened only there (`cmux carrier secrets`):
             // no value crosses the platform, a file API, a terminal or a log.
             let delivered = try await cloud.machineAPI.deliverSealedSecrets(machineID, values: values)

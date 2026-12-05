@@ -117,6 +117,9 @@ SWIFT_TEST = (
     "scripts/ci/cargo-mem-env.sh", "scripts/ci/cargo-mem-jobs.sh", "scripts/ci/cargo-giant-lock.sh",
     # Select Xcode sets the job's deadline (#68281) that the main-thread-heavy suites stop before.
     "scripts/ci/job_deadline.sh",
+    # The CloudBringBack step bounds its `swift test list` and its tree fetch, and counts what each case's process
+    # ran and skipped; run_with_timeout.py ends a timed-out command's whole tree through ci_process_tree.py.
+    "scripts/ci/run_with_timeout.py", "scripts/ci/require_swift_test_execution.py", "scripts/ci/ci_process_tree.py",
 ) + route.SWIFT_JOB_INPUTS + route.BUNDLE_INPUTS
 # generated-files-linux.sh: the generated-files steps' bodies, moved out of the workflow. toolchain-r2.sh
 # restores the bun and node both jobs build the web bundles with.

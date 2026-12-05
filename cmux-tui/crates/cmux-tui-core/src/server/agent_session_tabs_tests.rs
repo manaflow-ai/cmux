@@ -5,6 +5,8 @@
 //! record in the closed history is what reopen uses).
 
 use super::super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use crate::state::conversation_tabs::ConversationTabTarget;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 

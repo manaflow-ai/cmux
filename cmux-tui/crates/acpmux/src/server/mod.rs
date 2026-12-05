@@ -99,12 +99,16 @@ mod fanout_encode_tests;
 mod fanout_row_tests;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
+#[path = "ephemeral_restart_tests.rs"]
+mod ephemeral_restart_tests;
+#[cfg(test)]
 #[path = "fanout_interest_tests.rs"]
 mod fanout_interest_tests;
 mod felt;
 mod fill;
 mod fix_from_link;
 mod follow;
+mod fork_merge;
 mod fork_through;
 mod forum;
 mod github_lane;
@@ -116,6 +120,7 @@ mod goal;
 mod harness_admin;
 mod harness_enable;
 mod held_rows;
+mod hidden_list;
 mod history;
 pub(crate) mod host_power;
 mod http_refusal;
@@ -224,6 +229,7 @@ mod requests;
 mod review_queue;
 mod routes;
 mod run_elsewhere;
+pub(crate) mod script_fanout;
 mod secrets;
 mod send_check;
 mod send_hop;
@@ -547,6 +553,13 @@ pub struct Conn {
     /// Changed under `subs`' lock, so the show that ends it (`view.rs`) sends one `_acpmux/lagged`
     /// with `watch: true` that covers every row left out, and the page reads the list again.
     rows_left_out: AtomicU64,
+    /// Page-level hidden flag set by `_acpmux/view` notifications (e.g. a hidden or frozen tab
+    /// before attaching a session, or a hidden New Tab page).
+    page_hidden: AtomicBool,
+    /// Non-zero (`list_seq + 1`) while other chats' list updates are paused because this page is
+    /// hidden (`is_list_hidden_locked`): `interest` stops routing watch events and `outbound`
+    /// drops any in-flight list notices until the page shows again.
+    list_hidden_at: AtomicU64,
     watch_inventory: StdMutex<bool>,
     /// The unix socket peer's audit token, read at accept (macOS); what
     /// `_acpmux/person_enroll` checks. None for WebSocket connections.
@@ -1290,30 +1303,6 @@ impl Conn {
             _ => false,
         }
     }
-    /// Whether another chat's `session_changed` row is left out here: every chat this connection
-    /// attached is hidden from a client that draws nothing then (`SubOpts::quiet_hidden`, the
-    /// app's pane). The app already holds every list notice from a page out of sight
-    /// (`AcpmuxPaneShedding.listNotices`, `setAsleep`), so these rows crossed the socket for
-    /// nothing: 205 kB/s with 8 chats streaming and 6 panes hidden (app-stream-bytes, stream
-    /// duress). Counted under the lock `_acpmux/view` shows a chat under (`rows_left_out`).
-    // perf-hot: 1us acpmux-row-fanout (every row change, per watching connection)
-    fn leaves_out_row(&self) -> bool {
-        let subs = self.subs.lock_or_recover();
-        let mut local = subs.values().filter(|sub| !sub.remote).peekable();
-        if local.peek().is_none() || !local.all(|sub| sub.quiet_hidden && sub.hidden) {
-            // Out of hiding by a detach or a new attach, not a show (`view.rs` covers a show):
-            // the rows left out are owed before this one.
-            let rows = self.rows_left_out.swap(0, Ordering::SeqCst);
-            if rows > 0 {
-                let notice =
-                    json!({"dropped": rows, "reason": "hidden", "watch": true, "sessionIds": []});
-                self.send(&Message::notification("_acpmux/lagged", notice));
-            }
-            return false;
-        }
-        self.rows_left_out.fetch_add(1, Ordering::SeqCst);
-        true
-    }
     /// This daemon's own chats this connection is attached to.
     #[allow(dead_code)]
     fn local_attached_ids(&self) -> Vec<String> {
@@ -1345,17 +1334,6 @@ impl Conn {
         true
     }
 
-    /// Turns its watch on or off (`_acpmux/watch {enabled}`): off, the other chats' changes no
-    /// longer wake its fan-out (`interest.rs`); on, it hears from the next change.
-    pub(super) fn set_watching(&self, on: bool) {
-        if on {
-            self.interest.set_watching(true);
-            self.watch_all.store(true, Ordering::SeqCst);
-        } else {
-            self.watch_all.store(false, Ordering::SeqCst);
-            self.interest.set_watching(false);
-        }
-    }
     fn label(&self) -> String {
         let n = self.name.lock_or_recover().clone();
         if n.is_empty() {
@@ -2279,7 +2257,7 @@ fn mux_meta(params: &Value) -> Option<&Value> {
 pub(crate) use crate::clock_text::{civil_from_days, iso};
 use crate::hub::is_permission_ask;
 pub use crate::ws_auth;
-pub(crate) use agent_login::claude_machine_login_env;
+pub(crate) use agent_login::{claude_machine_login_env, login_store};
 pub(crate) use change_kind::session_change_kind;
 pub use chat_windows::live_tasks as live_chat_window_tasks;
 pub(crate) use chats::usage_upload_loop;

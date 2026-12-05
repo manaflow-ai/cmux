@@ -49,7 +49,8 @@ diff (routing never skips it), the full tier, the step's first label as the even
 results (it always runs). Unlike `run` it exits 1 when the step fails whether or not it blocks, and 2 when the table
 has no such step or the step's job runs on another OS (STEP_JOB_OS). This is the build fleet's entry for any step
 (`cmux-ci run --step NAME --ref SHA`, through scripts/ci/run-step.sh; Leo, 2026-11-19: "can't you... just be able to
-run whatever ci steps?").
+run whatever ci steps?"). It sets CI_STEP_NAMED=NAME, so a step that only runs by name (lifecycle-accounts-walk, a
+walk of the published NIGHTLY, not a check of the change) exits 0 on its first line in a job's routed run.
 
 The table's rules (checked on load): every step names one of the table's jobs, there are
 at most 8 jobs, and a step that does not block runs in the `advisory` job in class `idle`.
@@ -148,6 +149,11 @@ CONTENDED_RETRY_MAX = 2
 CONTROLLER = "http://100.89.225.106:18765"
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
 OIDC_AUDIENCE = "cmux-ci-step-results"
+# A store call that timed out, could not connect or met a gateway's 5xx (Cloudflare's 530: origin unreachable) is
+# asked once more, with RETRY_TIMEOUT, before that phase (lookups, writes) leaves the store alone.
+RETRY_CALLS = 2
+RETRY_TIMEOUT = 12.0
+RETRY_STATUS = frozenset({500, 502, 503, 504, 520, 521, 522, 523, 524, 530})
 USER_AGENT = "cmux-ci-steps/1"
 STEP_KEY_VERSION = 1
 AUDIT_PERCENT = 5
@@ -415,10 +421,16 @@ def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, .
 
 def route(table: Table, paths: list[str] | None, label: str | None = None,
           pr_scope: bool = False, tier: str = "full") -> dict[str, list[str]]:
-    """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"`; "full" keeps every step."""
+    """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"` but not a `land_gate` one; "full"
+    keeps every step.
+
+    A land_gate step is the merge's check, so the pr tier keeps it: cmux#70405's landing head found the step table
+    unreadable on the router's sparse checkout, ran the whole linux route with no --only list at `--tier pr`, and so
+    never ran webviews-checks (push tier, land_gate); it merged 15 unused string keys onto feat-cmux-next
+    (tests/test_ci_step_table.py LandGateStepsInThePrTierTest)."""
     jobs: dict[str, list[str]] = {}
     for step in table.steps.values():
-        if tier == "pr" and step.tier == "push":
+        if tier == "pr" and step.tier == "push" and not step.land_gate:
             continue
         if label is not None and label not in step.labels:
             continue
@@ -565,7 +577,13 @@ class StepResults:
         self.meta = meta
         self.timeout = timeout
         self.error = ""  # the first failed call, for the job's summary line: a silent miss hides a refusal
-        self.down = False  # an unreachable store costs one timeout, not one per step and write
+        # An unreachable store costs one retried call per phase, not one per step and write. Reads and writes are
+        # apart: a lookup that timed out at the job's start (the public route's 530s and read timeouts, 2026-12-01
+        # 01:30Z, 03:07Z) left the store `down` for the whole job, so its writes an hour later never ran, the passes
+        # of a 98-minute post-merge linux leg were never stored, and the next batch reused 0 of 116 steps again.
+        self.down = False  # lookups
+        self.write_down = False  # writes
+        self.stored = 0  # writes the store took
 
     def failed(self, what: str, err: Exception) -> None:
         if not self.error:
@@ -630,34 +648,54 @@ class StepResults:
         if self.down:
             return None
         query = urllib.parse.urlencode({"key": key, "step": step, **({"audit": "1"} if audit else {})})
-        try:
-            req = urllib.request.Request(f"{self.url}?{query}", headers=self.headers())
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                found = json.loads(resp.read())
-        except urllib.error.HTTPError as err:
-            if err.code != 404:  # 404 is the store's plain miss
+        for attempt in range(RETRY_CALLS):
+            try:
+                req = urllib.request.Request(f"{self.url}?{query}", headers=self.headers())
+                with urllib.request.urlopen(req, timeout=self.call_timeout(attempt)) as resp:
+                    found = json.loads(resp.read())
+                break
+            except urllib.error.HTTPError as err:
+                if err.code == 404:  # 404 is the store's plain miss
+                    return None
+                if err.code in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
+                    continue
                 self.failed("lookup", err)
-            return None
-        except (OSError, ValueError) as err:
-            self.failed("lookup", err)
-            self.down = isinstance(err, OSError)
-            return None
+                return None
+            except (OSError, ValueError) as err:
+                if isinstance(err, OSError) and not self.down and attempt + 1 < RETRY_CALLS:
+                    continue
+                self.failed("lookup", err)
+                self.down = isinstance(err, OSError)
+                return None
         return found if isinstance(found, dict) and found.get("key") == key else None
 
     def post(self, key: str, step: str, outcome: str, seconds: float, audit: bool = False) -> None:
-        if not self.write or self.down:
+        if not self.write or self.write_down:
             return
         body = json.dumps({"key": key, "step": step, "outcome": outcome, "seconds": round(seconds, 1),
                            "audit": audit, **self.meta}).encode()
-        try:
-            req = urllib.request.Request(self.url, data=body, method="POST",
-                                         headers={"Content-Type": "application/json", **self.headers()})
-            urllib.request.urlopen(req, timeout=self.timeout).close()
-        except urllib.error.HTTPError as err:
-            self.failed("write", err)
-        except (OSError, ValueError) as err:
-            self.failed("write", err)
-            self.down = isinstance(err, OSError)
+        for attempt in range(RETRY_CALLS):
+            try:
+                req = urllib.request.Request(self.url, data=body, method="POST",
+                                             headers={"Content-Type": "application/json", **self.headers()})
+                urllib.request.urlopen(req, timeout=self.call_timeout(attempt)).close()
+                self.stored += 1
+                return
+            except urllib.error.HTTPError as err:
+                if err.code in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
+                    continue
+                self.failed("write", err)
+                return
+            except (OSError, ValueError) as err:
+                if isinstance(err, OSError) and attempt + 1 < RETRY_CALLS:
+                    continue
+                self.failed("write", err)
+                self.write_down = isinstance(err, OSError)
+                return
+
+    def call_timeout(self, attempt: int) -> float:
+        """The first call's bound, then a longer one: a busy controller answers late, not never."""
+        return self.timeout if attempt == 0 else max(self.timeout * 3, RETRY_TIMEOUT)
 
 
 def audited(key: str, env: dict[str, str]) -> bool:
@@ -1102,7 +1140,8 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                 print(f"::error title=Step results::step {r.step.name} failed its audit: a stored pass of the same "
                       f"inputs did not hold (the key is evicted)", file=out)
         if store.error:
-            print(f"::warning title=Step results::{store.url} {store.error}; nothing reused or stored", file=out)
+            after = "nothing reused or stored" if not store.stored else f"{store.stored} result(s) stored anyway"
+            print(f"::warning title=Step results::{store.url} {store.error}; {after}", file=out)
     return finish(results, job, out, strict=strict)
 
 
@@ -1133,9 +1172,17 @@ def run_named_step(table: Table, name: str, out=sys.stdout, workers: int | None 
         return 2
     label = step.labels[0] if step.labels else None
     print(f"ci/run step: {name} (job {step.job}{', label ' + label if label else ''})", file=out, flush=True)
-    code = run_job(table, step.job, None, label, out=out, workers=workers, only=[name], store=None, root=root,
-                   tier="full", alone_on_red=True, strict=True)
-    return code
+    # The step sees its own name in CI_STEP_NAMED, so a step that runs only by name can tell this run from a routed one.
+    before = os.environ.get("CI_STEP_NAMED")
+    os.environ["CI_STEP_NAMED"] = name
+    try:
+        return run_job(table, step.job, None, label, out=out, workers=workers, only=[name], store=None, root=root,
+                       tier="full", alone_on_red=True, strict=True)
+    finally:
+        if before is None:
+            os.environ.pop("CI_STEP_NAMED", None)
+        else:
+            os.environ["CI_STEP_NAMED"] = before
 
 
 def read_paths(path: str | None) -> list[str] | None:
@@ -1204,6 +1251,8 @@ def main(argv: list[str] | None = None) -> int:
     # The shard is this run's alone: a step's own `ci/run` (a test of the runner) would read it and split its job too
     # (batch 46332777249: tooling-tests-5 lost the steps of its fixture job to "Shard 1/6").
     os.environ.pop("CI_RUN_SHARD", None)
+    # A routed run names no step, even when a step run by name starts it (a test of the runner).
+    os.environ.pop("CI_STEP_NAMED", None)
     # A label event runs only the steps that name the label: those read the event, so none is reused.
     store = None if args.label or args.tools_only else StepResults.from_env(dict(os.environ))
     return run_job(table, args.job, paths, args.label or None, workers=args.workers or None,

@@ -21,6 +21,7 @@ const replacements: Record<string, unknown> = {
   window: dom.window,
   document: dom.window.document,
   navigator: dom.window.navigator,
+  localStorage: dom.window.localStorage,
   HTMLElement: dom.window.HTMLElement,
   Element: dom.window.Element,
   customElements: dom.window.customElements,
@@ -77,6 +78,8 @@ const turn = (index: number) => [
 const TURNS = 22;
 const turns = Array.from({ length: TURNS }, (_, index) => turn(index)).flat();
 const noop = () => {};
+/// The switch between the shipped list and the anchored one (list/listFlag.ts).
+const LIST_FLAG = "cmux.acpmux.anchoredList";
 
 test("a Find jump stays on its match when the transcript measures again before the scroll event", async () => {
   const rows = turnView(turns, new Set());
@@ -240,7 +243,14 @@ test("held input does not apply a browser clamp twice when rows above shrink", a
   }
 });
 
-test("an already visible Find match survives an immediate hide, stream and wake", async () => {
+// On both lists, each by its name. They differ in what the host hears in Find's own turn: from the shipped list
+// that following stopped, and the place once it has rested SCROLL_ANCHOR_SETTLE_MS; from the anchored list the place
+// (a jump rests where it lands), and that following stopped in the next frame, before it paints. The pane hides on
+// the first word either list gives of Find's move.
+// `streams` on the anchored list's case: until that list is the default, it draws only a live chat's transcript.
+const FIND_WAKE = "an already visible Find match survives an immediate hide, stream and wake (%s list)";
+test.each(["shipped", "anchored"] as const)(FIND_WAKE, async (list) => {
+  dom.window.localStorage.setItem(LIST_FLAG, list === "anchored" ? "1" : "0");
   const rows = turnView(turns, new Set());
   const more = turnView([...turns, ...turn(TURNS)], new Set());
   let root = createRoot(dom.window.document.getElementById("root")!);
@@ -264,6 +274,7 @@ test("an already visible Find match survives an immediate hide, stream and wake"
   const render = (shown: AcpmuxRow[], withFind?: ChatFind) =>
     root.render(
       <VirtualTranscript
+        streams={list === "anchored"}
         rows={shown}
         sessionId="find-wake"
         onToggleActivity={noop}
@@ -271,7 +282,14 @@ test("an already visible Find match survives an immediate hide, stream and wake"
         find={withFind}
         anchorNow={anchorNow}
         // The report sink can appear after mount, as a pane's chat becomes known.
-        onAnchor={withFind ? (anchor) => reported.push(anchor) : undefined}
+        onAnchor={
+          withFind
+            ? (anchor) => {
+                reported.push(anchor);
+                if (hideOnFind && list === "anchored") viewport = 0;
+              }
+            : undefined
+        }
         onFollowingChange={(following) => {
           // Hide in Find's own turn, before a subsequent visible placement or scroll event can
           // refresh the wake anchor. A hidden pane must keep the place Find just chose.
@@ -292,7 +310,7 @@ test("an already visible Find match survives an immediate hide, stream and wake"
     expect(parked).toBeTruthy();
     expect(scroller().scrollTop).toBe(atMatch);
     await act(async () => void jest.advanceTimersByTime(SCROLL_ANCHOR_SETTLE_MS - 1));
-    expect(reported).toEqual([]);
+    if (list === "shipped") expect(reported).toEqual([]);
     await act(async () => void jest.advanceTimersByTime(1));
     expect(reported).toEqual([parked!]);
 
@@ -307,6 +325,7 @@ test("an already visible Find match survives an immediate hide, stream and wake"
     await act(async () =>
       root.render(
         <VirtualTranscript
+          streams={list === "anchored"}
           rows={more}
           sessionId="find-wake"
           openAt={wake!}
@@ -320,14 +339,23 @@ test("an already visible Find match survives an immediate hide, stream and wake"
     viewport = VIEWPORT;
     await act(async () => root.unmount());
     jest.useRealTimers();
+    dom.window.localStorage.removeItem(LIST_FLAG);
   }
 });
 
-test("quiet expiry places a final streamed chunk without another token", async () => {
+// On both lists, each by its name: a press holds a followed view still for the press and a second after the
+// reader's last input, and the hold's expiry places what streamed meanwhile (the shipped list's input hold,
+// the anchored list's list/listPress.ts).
+// `streams` on the anchored list's case: until that list is the default, it draws only a live chat's transcript.
+const QUIET_EXPIRY = "quiet expiry places a final streamed chunk without another token (%s list)";
+test.each(["shipped", "anchored"] as const)(QUIET_EXPIRY, async (list) => {
+  dom.window.localStorage.setItem(LIST_FLAG, list === "anchored" ? "1" : "0");
   jest.useFakeTimers();
   const root = createRoot(dom.window.document.getElementById("root")!);
   const render = (shown: AcpmuxRow[]) =>
-    root.render(<VirtualTranscript rows={shown} onToggleActivity={noop} expanded={new Set()} />);
+    root.render(
+      <VirtualTranscript streams={list === "anchored"} rows={shown} onToggleActivity={noop} expanded={new Set()} />,
+    );
   try {
     await act(async () => render(turnView(turns, new Set())));
     const node = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -351,6 +379,7 @@ test("quiet expiry places a final streamed chunk without another token", async (
   } finally {
     await act(async () => root.unmount());
     jest.useRealTimers();
+    dom.window.localStorage.removeItem(LIST_FLAG);
   }
 });
 

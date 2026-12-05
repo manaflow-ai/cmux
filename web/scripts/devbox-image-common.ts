@@ -1580,9 +1580,13 @@ export const DEVBOX_PRE_SNAPSHOT_SETTLE_SECONDS = 10;
  * Service watchdogs off at the snapshot itself, for the system manager and
  * every live user manager (the acpmux daemon's unit has its own WatchdogSec).
  * cmux-devbox-boot's park_housekeeping turns them off once, when the daemon
- * parks, but anything between park and snapshot that reloads or re-executes a
- * manager (a `daemon-reload`, a user manager started for the bake's last
- * steps) brings them back on. A clone then resumes with a clock jump of days
+ * parks, but two later bake steps bring them back on (measured on Ubuntu
+ * 24.04's systemd 255: `no`, then `daemon-reload` or `daemon-reexec`, reads
+ * `yes`, because a reload re-applies system.conf's value; a newly started
+ * user@UID manager comes up `yes`): the machine-health install runs
+ * `systemctl daemon-reload` after cmux-tui-daemon-park, on purpose, so its
+ * timer stays stopped into the snapshot, and home-hygiene's interactive
+ * logins start the work user's manager. A clone then resumes with a clock jump of days
  * and every watchdog fires on its first second: rebakes 46277568098,
  * 46288672116 and 46307639529 shipped `systemd-udevd.service` and
  * `systemd-journald.service: Watchdog timeout (limit 3min)!` into the clone's
