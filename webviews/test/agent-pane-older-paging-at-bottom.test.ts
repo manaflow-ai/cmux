@@ -1,4 +1,4 @@
-// A chat that streams while the reader sits at its latest row reads no older history.
+// A chat that streams while the reader sits at its latest row reads no older history ahead, and never page after page.
 //
 // Under load (a reply at 60 chunks/s and a shell call printing 2,000 lines/s, the composer-typing bench's heavy
 // mode) the client lets go of its oldest held records past `HELD_RECORDS` (`shedOlderHeld`). The records it keeps
@@ -18,6 +18,7 @@ import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { HELD_KEPT } from "../src/agent-session/acpmux/direct/heldRecords";
 
 await requireBrowserLane("agent-pane-older-paging-at-bottom.test.ts", async () => {
   setDefaultTimeout(180_000);
@@ -42,7 +43,7 @@ await requireBrowserLane("agent-pane-older-paging-at-bottom.test.ts", async () =
     await vite?.close();
   });
 
-  test("a chat streaming at its latest row reads no older page and refolds nothing", async () => {
+  test("a chat streaming at its latest row reads no older page ahead, and no page after page", async () => {
     const page = await browser!.newPage({ viewport: { width: 1100, height: 820 } });
     const { port } = vite!.httpServer!.address() as { port: number };
     await page.goto(`http://127.0.0.1:${port}/?mock`);
@@ -168,8 +169,15 @@ await requireBrowserLane("agent-pane-older-paging-at-bottom.test.ts", async () =
     // What it keeps for the rows in view stays bounded: of the records from before the streamed turn, at most a
     // page (`HELD_KEPT`, 2,000). The one call's own records stay while its row spans them, as on base.
     expect(result.held - result.streamed, "records held from before the streamed turn").toBeLessThanOrEqual(2_000);
-    // Nothing read the shed history back, and nothing refolded the held window.
-    expect(result.counts.fetchOlder, "older pages read at the latest row").toBe(0);
-    expect(result.counts.rebuildKeepingLiveState, "refolds of the held window").toBe(0);
+    // No read-ahead reads the shed history back. A page for a band in sight still reads: once the running turn
+    // is all the client holds, its rows can be shorter than the view, and the bare band above them gets its
+    // page (direct.ts `loadOlder`, a read that is not `ahead`). That read holds the next shed off for
+    // `HELD_KEPT` records, so the stream can bring at most one page a shed's span, and each page refolds once.
+    // The loop this test is for read 74 pages in 9.8 s.
+    const spans = Math.ceil(result.streamed / HELD_KEPT);
+    expect(result.counts.fetchOlder, "older pages read at the latest row").toBeLessThanOrEqual(spans);
+    expect(result.counts.rebuildKeepingLiveState, "refolds of the held window").toBeLessThanOrEqual(
+      result.counts.fetchOlder,
+    );
   });
 });
