@@ -638,10 +638,25 @@ def kill_failure(code: int, out: str, err: str) -> dict:
             "raw": {"exit": code, "stdout": raw_output(out), "stderr": raw_output(err)}}
 
 
-def kill_machine(machine: str, *, inspect_status: bool = True, cleanup: bool = False) -> bool:
+# A kill sent while the machine is resuming is refused ("This machine is resuming. Try again once it is
+# running."), and the proof used to give up after one retry: each such refusal leaked a machine, and the
+# leaks filled the account's 20-machine cap (run 46680355774: new-machine refused). A resuming refusal is
+# asked again every RESUME_RETRY_STEP seconds until RESUME_WAIT pass.
+RESUME_WAIT = 300
+RESUME_RETRY_STEP = 15
+
+
+def resuming(failed: dict) -> bool:
+    text = (failed.get("stderr") or "") + " " + json.dumps(failed.get("raw") or {})
+    return "resuming" in text.lower()
+
+
+def kill_machine(machine: str, *, inspect_status: bool = True, cleanup: bool = False,
+                 resume_wait: float = RESUME_WAIT) -> bool:
     """Kill MACHINE (a destructive verb needs --confirm from a script). A failed kill reads one
-    bounded status snapshot and retries once; only the safe status/error summary and the redacted
-    raw output are kept."""
+    bounded status snapshot and retries once; a retry refused because the machine is resuming is
+    asked again until RESUME_WAIT pass. Only the safe status/error summary and the redacted raw
+    output are kept."""
     code_k, out_k, err_k = kill_command(machine, cleanup=cleanup)
     if code_k == 0:
         record("cloud kill-machine", code_k, "", "")
@@ -655,13 +670,20 @@ def kill_machine(machine: str, *, inspect_status: bool = True, cleanup: bool = F
         extra["status_after_failure"] = {"exit": status_code, **status_summary,
                                          **({"error": status_detail} if status_detail else {})}
     record("cloud kill-machine", code_k, "", failed["stderr"], raw=failed["raw"], **extra)
-    code_retry, out_retry, err_retry = kill_command(machine, cleanup=cleanup)
-    if code_retry == 0:
-        record("cloud kill-machine retry", code_retry, "", "")
-        return True
-    failed = kill_failure(code_retry, out_retry, err_retry)
-    record("cloud kill-machine retry", code_retry, "", failed["stderr"], raw=failed["raw"])
-    return False
+    deadline = time.monotonic() + resume_wait
+    attempts = 0
+    while True:
+        if attempts:
+            time.sleep(RESUME_RETRY_STEP)
+        attempts += 1
+        code_retry, out_retry, err_retry = kill_command(machine, cleanup=cleanup)
+        if code_retry == 0:
+            record("cloud kill-machine retry", code_retry, "", "", attempts=attempts)
+            return True
+        failed = kill_failure(code_retry, out_retry, err_retry)
+        if not resuming(failed) or time.monotonic() + RESUME_RETRY_STEP > deadline:
+            record("cloud kill-machine retry", code_retry, "", failed["stderr"], raw=failed["raw"], attempts=attempts)
+            return False
 
 
 def kill_run_machines() -> str:
@@ -1091,23 +1113,68 @@ def poll(seconds: float, step: float, probe):
         time.sleep(step)
 
 
+def made(row: dict) -> float:
+    """ROW's creation time in ms since the epoch (list-machines' `createdAt`, seconds), inf when unknown."""
+    value = row.get("createdAt", row.get("created_at"))
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value * 1000 if value < 1e11 else value
+    if isinstance(value, str):
+        try:
+            return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000
+        except ValueError:
+            pass
+    return float("inf")
+
+
 def titled_rows(machines: list, title: str) -> list[dict]:
     """The rows of MACHINES titled TITLE that have an id, the agent machine first (the one made first).
     A chat's work machine (cmux-platform CloudDO.startWorkMachine) is made after its agent machine with
     the same create params, so it has the same title; only the agent machine's delete takes the other
     with it (CloudDO.afterOp). Rows with no creation time keep their order, after the dated ones."""
-    def made(row: dict) -> float:
-        value = row.get("createdAt", row.get("created_at"))
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return value * 1000 if value < 1e11 else value
-        if isinstance(value, str):
-            try:
-                return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000
-            except ValueError:
-                pass
-        return float("inf")
     rows = [row for row in machines or [] if isinstance(row, dict) and row.get("title") == title and row.get("machine_id")]
     return sorted(rows, key=made)
+
+
+# The workflow names every proof's machines CMUX_PROOF_TAG, `ccp-<run id>` (cloud-chat-proof.yml); only a title
+# that is exactly that is the proof's. Older than STALE_PROOF_SECONDS, its run is long over (a proof step has 30
+# minutes) and it is a leak (a kill refused while resuming, a runner gone before its always() step).
+PROOF_TITLE = re.compile(r"ccp-[0-9]+")
+STALE_PROOF_SECONDS = 2 * 3600
+
+
+def stale_proof_rows(machines: list, now_ms: float) -> list[dict]:
+    """MACHINES' rows an earlier proof run made and left: titled `ccp-<run id>` but not this run's, made more than
+    STALE_PROOF_SECONDS ago (a row with no creation time is never one), not already being deleted; oldest first."""
+    rows = [row for row in machines or [] if isinstance(row, dict) and row.get("machine_id")
+            and isinstance(row.get("title"), str) and PROOF_TITLE.fullmatch(row["title"]) and row["title"] != args.tag
+            and row.get("status") not in ("deleting", "deleted")
+            and made(row) <= now_ms - STALE_PROOF_SECONDS * 1000]
+    return sorted(rows, key=made)
+
+
+def clear_stale_proof_machines() -> dict:
+    """Kill the machines earlier proof runs leaked (stale_proof_rows) before this run makes one, so their pile can
+    never fill the account's machine cap again (run 46680355774). Never another machine: the title must be a proof
+    run's tag. Best effort: what it did goes to the evidence; a failure here is the new-machine's to report."""
+    list_code, list_out, list_err, machines = listed()
+    rows = stale_proof_rows(machines.get("machines") or [], time.time() * 1000)
+    record("cloud list-machines (earlier proof runs' leaked machines)", list_code, "", failure_text(list_err, list_out),
+           count=len(rows), listed=len(machines.get("machines") or []), loaded=machines.get("loaded"))
+    left = []
+    for row in rows:
+        # A chat's work machine has its agent machine's title and goes with it: skip one no longer listed.
+        if row is not rows[0] and row["machine_id"] not in {
+                each.get("machine_id") for each in listed()[3].get("machines") or []
+                if isinstance(each, dict) and each.get("status") not in ("deleting", "deleted")}:
+            continue
+        if not kill_machine(row["machine_id"], inspect_status=False, cleanup=True, resume_wait=0):
+            left.append(row["machine_id"])
+    # A refused kill (a resuming machine) is asked again, all of them together, for at most RESUME_WAIT.
+    deadline = time.monotonic() + RESUME_WAIT
+    while left and time.monotonic() + RESUME_RETRY_STEP <= deadline:
+        time.sleep(RESUME_RETRY_STEP)
+        left = [machine for machine in left if not kill_machine(machine, inspect_status=False, cleanup=True, resume_wait=0)]
+    return {"found": len(rows), "left": len(left)}
 
 
 def machine_by_title(title: str) -> dict:
@@ -1272,6 +1339,9 @@ def cut_off(signum, _frame) -> None:
 
 for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(each, cut_off)
+
+# Before this run makes any machine (the paused capture's, the model stub's, the chat's): clear earlier runs' leaks.
+evidence["stale_proof_machines"] = clear_stale_proof_machines()
 
 if args.paused_capture:
     paused_capture(args.paused_capture)
