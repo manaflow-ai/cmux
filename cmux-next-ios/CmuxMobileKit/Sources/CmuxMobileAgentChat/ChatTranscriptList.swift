@@ -607,6 +607,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     let surface: AgentChatSurface
     /// What the list shows: the store's turns, or a subagent's transcript.
     private(set) var source: ChatTranscriptSource
+    /// An agent chat's streaming answer at an even pace (`ChatStreamPace`); a subagent's transcript has none.
+    private let pace: ChatStreamPace?
     var context: ChatRowContext { lookup.context }
     private(set) var builder: ChatTranscriptBuilder
     private let dataSource: UICollectionViewDiffableDataSource<Int, String>
@@ -713,6 +715,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         self.surface = surface
         // An agent chat's own transcript; a subagent's keeps the classic core.
         steady = source == nil && ChatListEngine.isSteady ? ChatSteadyHeights() : nil
+        pace = source == nil ? ChatStreamPace() : nil
         let source = source ?? .chat(store)
         self.source = source
         let lookup = ChatRowLookup(context: ChatRowContext(store: store, surface: surface, turns: source.turns))
@@ -734,6 +737,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         super.init()
         lookup.showAll = { [weak self] id in self?.showAll(id) }
+        // More of the streaming answer is shown: the same reload a store change makes (none while held).
+        pace?.onReveal = { [weak self] in
+            guard let self, !self.surface.holdsTranscript else { return }
+            self.reload()
+        }
         collectionView.prefetchDataSource = self
         layout.followsBottom = { [weak surface] in surface?.following ?? true }
         layout.measuresSettle = { [weak self] item in self?.measureSettles(item) ?? true }
@@ -1108,7 +1116,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // A reader back on the newest turn (a prompt sent, a chat opened again) with newer turns
         // on disk: the window they were reading becomes older history (`collapseToNewest`).
         if source.pagesHistory, surface.following, store.newerOnDisk > 0 { store.collapseToNewest() }
-        let turns = source.turns()
+        var turns = source.turns()
+        // The running answer trails the stream at an even pace; anything not live shows in full.
+        if let pace {
+            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || store.lastChangeWasReplay || store.isLoadingHistory
+                                 || UIAccessibility.isReduceMotionEnabled)
+        }
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.
         let endsEarly = source.pagesHistory && store.newerOnDisk > 0
         var built = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
@@ -1143,7 +1156,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         // Laid out now, on the main thread: rows the reader sees first (the newest, on open)
         // and the streaming answer's changed block. Everything else is laid out off the main thread.
-        let runningTurn = source.runningTurn()
+        let runningTurn = pace?.trailingTurn ?? source.runningTurn()
         // A reader scrolled up off the streaming answer: its changed rows are laid out when they come
         // into view (prefetch, or the cell's own dequeue), not on the main thread for every token.
         var onScreen: Set<String>?
