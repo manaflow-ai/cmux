@@ -324,6 +324,8 @@ import Testing
         var holds = false
         var fails = false
         var madeNothing = false
+        /// What the migration asks with: Classic's save, or its consent before cmux read any file (no workspace count).
+        var plan = FirstRunSetupTests.plan
 
         func start(_ setup: FirstRunSetup, seam: (@MainActor (FirstRunSetup.ClassicOffer) async -> ClassicImportAnswer)? = nil,
                    screenReader: Bool = false) -> Task<ClassicImportAnswer?, Never> {
@@ -331,7 +333,7 @@ import Testing
                 try? await setup.classicMigration(seam: seam, offer: { $0 }, dialog: { [self] _ in dialogs += 1; return .declined },
                                                   screenReader: { screenReader }, imported: { [self] _ in !madeNothing }) { confirm in
                     await withCheckedContinuation { gate = $0; gated = true }
-                    let answer = await confirm(FirstRunSetupTests.plan)
+                    let answer = await confirm(plan)
                     if holds { await withCheckedContinuation { held = $0 } }
                     if fails { throw ImportFailed() }
                     return answer
@@ -544,6 +546,26 @@ import Testing
         _ = try await provider.call("cmux.setup.run", params: ["action": ["kind": .string("importClassic")]], context: click(1))
         #expect(await launch.value == .accepted)
         #expect(setup.classicImported == false && provider.state["classic"]?.objectValue?["answered"] == .string("failed"))
+    }
+
+    /// The launch asks consent before cmux reads any Classic file (no counts): that ask is the row's too, with no
+    /// workspace count, and Import on the row is the consent; no dialog asks beside the card (walk 46554862661).
+    @Test func theConsentAskBeforeAnyReadIsTheClassicRow() async throws {
+        let setup = FirstRunSetup(defaults: try defaults())
+        #expect(setup.begin(isFirstRun: true, replacedKeys: Self.replaced))
+        let provider = SetupCardPageProvider(setup: setup, agents: nil, environment: Self.quiet)
+        defer { provider.stop() }
+        let run = LaunchRun()
+        run.plan = FirstRunSetup.ClassicOffer(workspaces: nil, app: "cmux", savedAt: 0, running: false)
+        let launch = run.start(setup)
+        await until { run.gated }
+        run.ask()
+        await until { setup.classic != nil }
+        let row = try #require(provider.state["classic"]?.objectValue)
+        #expect(row["workspaces"] == .null && row["app"] == .string("cmux") && row["answered"] == nil)
+        _ = try await provider.call("cmux.setup.run", params: ["action": ["kind": .string("importClassic")]], context: click(1))
+        #expect(await launch.value == .accepted)
+        #expect(run.dialogs == 0)
     }
 
     /// A browser-only import still says what Import also does (it loads the saved pages).
