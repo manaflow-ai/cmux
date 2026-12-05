@@ -251,7 +251,8 @@ struct TabsToolbar: View {
                                   if features.contains(.pageMenu) { onMenu() }
                               }, activeMenu: features.contains(.pageMenu) ? strip.tabMenu : { [] },
                               newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
-                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick)
+                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick,
+                              follow: strip.follow)
                     .opacity(chrome.menuOpen ? 0.3 : 1)
                     .position(x: frame.midX, y: frame.midY)
             }
@@ -825,6 +826,8 @@ struct ToolbarStrip {
     /// The active tab's menu (its page menu: rename, pin, move, close and the kind's own rows),
     /// built when the chip opens it.
     var tabMenu: () -> [[TabsKitMenuItem]] = { [] }
+    /// A page swipe's position for the row to follow (`PagedTabStrip.follow`); nil: none.
+    var follow: CGFloat? = nil
 }
 
 extension ToolbarLayout {
