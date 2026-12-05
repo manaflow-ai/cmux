@@ -701,6 +701,48 @@
         "ja": {"stringUnit": {"state": "translated", "value": "再接続中…"}}
       }
     },
+    "mobile.chief.waitingForMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting for %@…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Warten auf %@…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En attente de %@…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "في انتظار %@…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Esperando a %@…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在等待 %@…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在等待 %@…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@ 연결을 기다리는 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ を待っています…"}}
+      }
+    },
+    "mobile.chief.waitingForYourMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting for your Mac…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Warten auf deinen Mac…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En attente de votre Mac…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "في انتظار جهاز Mac…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Esperando a tu Mac…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在等待你的 Mac…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在等待你的 Mac…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac을 기다리는 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Macを待っています…"}}
+      }
+    },
+    "mobile.chief.waitingForConnection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting for a connection…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Warten auf eine Verbindung…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En attente d’une connexion…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "في انتظار الاتصال…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Esperando una conexión…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在等待連線…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在等待连接…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결을 기다리는 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "接続を待っています…"}}
+      }
+    },
     "mobile.chief.notificationsFooter": {
       "extractionState": "manual",
       "localizations": {
