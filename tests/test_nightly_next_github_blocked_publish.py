@@ -230,9 +230,10 @@ class GitHubBlockedPublishTests(unittest.TestCase):
                        check=True, capture_output=True, timeout=30)
         _git(self.work, "remote", "set-url", "origin", "https://github.com/manaflow-ai/cmux.git")
         shutil.copytree(ROOT / "scripts", self.work / "scripts")
-        if (ROOT / ".github" / "release-thanks.json").is_file():
-            (self.work / ".github").mkdir(exist_ok=True)
-            shutil.copy2(ROOT / ".github" / "release-thanks.json", self.work / ".github" / "release-thanks.json")
+        (self.work / ".github").mkdir(exist_ok=True)
+        (self.work / ".github" / "release-thanks.json").write_text(
+            '{"maintainers": [], "bots": [], "exclude_companies": []}
+', encoding="utf-8")
 
         # Failing gh shim that records every invocation.
         self.bin_dir = self.tmp / "bin"
