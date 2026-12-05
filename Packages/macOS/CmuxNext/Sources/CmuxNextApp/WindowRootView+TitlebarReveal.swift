@@ -73,11 +73,6 @@ extension WindowRootView {
     }
 }
 
-/// A view that tracks the pointer but never takes a click.
-final class PassThroughView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
 /// The hover patch behind the traffic lights: the chrome hover fill on a
 /// rounded rect, repainted with the theme. Takes no clicks.
 final class TrafficLightsPatch: NSView {

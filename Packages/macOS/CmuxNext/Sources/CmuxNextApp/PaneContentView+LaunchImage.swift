@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 
 /// How long a launch image may stay once the page it stands in for has painted. It is not the
 /// bound on a page that never reports a first frame: such a page keeps its frame past this
