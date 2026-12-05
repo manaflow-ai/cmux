@@ -127,7 +127,7 @@ public struct WorkspaceScreen: View {
                 if showsGrid { showsGrid = false }
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarOwned(.hidden)
             .background(InteractivePopEnabler())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))

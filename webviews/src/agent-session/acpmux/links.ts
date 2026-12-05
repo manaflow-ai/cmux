@@ -27,6 +27,12 @@ export function linkScheme(): string | undefined {
   return scheme;
 }
 
+/// `<scheme>://settings/<path>` in this build's scheme (a tagged build answers only its own, so a hardcoded
+/// `cmux://` would open Settings in another installed cmux, or nothing), the Release scheme before the handshake.
+export function settingsLink(path = ""): string {
+  return `${scheme ?? FALLBACK_LINK_SCHEME}://settings${path ? `/${path}` : ""}`;
+}
+
 /// `<scheme>://session/<sessionId>[#turn-<turnId>]`, or undefined without a scheme or for an id a
 /// link cannot carry.
 export function sessionLink(sessionId: string, turnId?: string): string | undefined {
