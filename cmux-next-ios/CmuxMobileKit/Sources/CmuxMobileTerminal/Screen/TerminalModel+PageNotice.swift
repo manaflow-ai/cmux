@@ -11,7 +11,7 @@ extension TerminalModel {
     ///   is waiting on it; a dismissal clears it, as their next edit does;
     /// - a send with attachments that failed (``attachmentError``), at once;
     /// - the connection's line (``connectionLine``): "Process exited" with Restart Shell Here at
-    ///   once, else only after the link's grace (``LinkNoticeGrace/delay``), with Retry while the
+    ///   once, else only after the link's grace (``LinkNoticeGrace/delay``, ``linkGrace``), with Retry while the
     ///   phone can reach for the Mac again (``reconnect``). A dismissal hides it until it changes.
     public var pageNotice: PageNotice? {
         if let notice = composerNotice {

@@ -47,15 +47,20 @@ public final class TerminalModel {
     /// Whether the screen shows the Mac's terminal; anything else draws the
     /// connecting placeholder over it.
     public internal(set) var connectionState: TerminalConnectionState
-    /// Says when a dropped connection may show its line (after ``LinkNoticeGrace/delay``, 3.5 s).
+    /// Says when a dropped connection with nothing to tap may show its line: the shared quiet bound
+    /// (``QuietStatusGate/threshold``, 10 s).
     @ObservationIgnored public let quietStatus: QuietStatusGate
-    /// The one quiet status line, in the page's top toast (``pageNotice``): nil while attached and for
-    /// the first ``LinkNoticeGrace/delay`` of an outage (the page keeps
-    /// showing its last frame meanwhile), then what is going on. Retry sits
-    /// beside it (``reconnect``).
+    /// Says when a dropped connection with Retry (``reconnect``) may show its line: the link's grace
+    /// (``LinkNoticeGrace/delay``, 3.5 s), as the Workspaces toast does (Aziz, 2026-12-04: the top
+    /// toast "only after a grace period of about 3–4 s").
+    @ObservationIgnored public let linkGrace: QuietStatusGate
+    /// The one quiet status line, in the page's top toast (``pageNotice``): nil while attached and
+    /// until the outage has lasted its gate (``linkGrace`` with Retry, which its host always gives
+    /// it; else ``quietStatus``: a state the person can do nothing about waits the shared bound).
+    /// The page keeps showing its last frame meanwhile. Retry sits beside it (``reconnect``).
     public var connectionLine: String? {
         if shellEnded { return Self.processExitedLine }
-        return quietStatus.isShown ? connectionState.quietLine : nil
+        return (reconnect == nil ? quietStatus : linkGrace).isShown ? connectionState.quietLine : nil
     }
     /// The Mac's live list says this terminal's shell ended: the line says so at once, in the
     /// Mac's words (its status line, `terminal.link.exited`), and nothing covers the screen.
@@ -209,14 +214,17 @@ public final class TerminalModel {
     weak var controller: TerminalViewController?
 
     public init(session: any TerminalSession, artifactSource: any ArtifactSource, title: String = "zsh",
-                quietStatus: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
+                quietStatus: QuietStatusGate = QuietStatusGate(),
+                linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
         self.quietStatus = quietStatus
+        self.linkGrace = linkGrace
         self.session = session
         self.artifactSource = artifactSource
         self.title = title
         self.programName = session.programName
         self.connectionState = session.connectionState
         quietStatus.update(down: !session.connectionState.isAttached)
+        linkGrace.update(down: !session.connectionState.isAttached)
         joystickEngine.send = { [weak self] direction in self?.joystick(direction) }
         collector = TerminalArtifactCollector { [weak self] list in self?.artifacts = list }
         sizeClaimer = TerminalSizeClaimer(clock: ContinuousClock()) { [weak self] claims in
@@ -352,6 +360,7 @@ public final class TerminalModel {
         if connection != connectionState {
             connectionState = connection
             quietStatus.update(down: !connection.isAttached)
+            linkGrace.update(down: !connection.isAttached)
         }
         // Attached again: a held composer send went out (or was dropped, which says so
         // first); a later drop must never put already-sent text back.

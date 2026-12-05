@@ -12,7 +12,7 @@ import XCTest
 ///
 /// Scenes: `ws-terminal-reattach` (the terminal's reconnect line with Retry) and the `page-notice-*`
 /// scenes (DemoDriver+PageNotices.swift: the terminal with its Mac offline, the agent tab losing its
-/// Mac and coming back, the agent tab's refused send). Run with the step's `video` argument.
+/// Mac and coming back, the agent tab's send that was not sent). Run with the step's `video` argument.
 ///
 /// The connection lines wait the link's grace, about 3-4 s (Aziz, 2026-12-04: "only after a grace
 /// period of about 3–4 s, so short blips show nothing"): each scene drops its link at an instant
@@ -90,7 +90,8 @@ final class ComposerNoticesToastUITests: XCTestCase {
 
     // MARK: Agent chat
 
-    /// The agent tab loses its Mac: "Connecting to Demo Mac…" past the link's grace, gone once back.
+    /// The agent tab loses its Mac: "Connecting to Demo Mac… · Retry" past the link's grace; Retry
+    /// brings the Mac back and it goes.
     @MainActor private func agentConnection(dark: Bool) throws {
         let look = dark ? "dark" : "light"
         let dropAt = Self.dropTime()
@@ -103,19 +104,24 @@ final class ComposerNoticesToastUITests: XCTestCase {
         pause(0.6) // the toast fades in: its frame shows it settled
         shot(app, "agent-connection-\(look)-1-showing")
         assertTopToast(app, line, above: dock, "agent connection \(look)")
-        XCTAssertTrue(gone(line, within: 20), "\(look): the line goes once the Mac is back")
+        let retry = app.buttons["agentChat.retry"].firstMatch
+        XCTAssertTrue(retry.exists, "\(look): Retry is the toast's button\n\(app.debugDescription)")
+        XCTAssertLessThan(retry.frame.maxY, dock.control.minY, "\(look): Retry sits in the toast, not the dock")
+        retry.tap()
+        XCTAssertTrue(gone(line, within: 10), "\(look): the line goes once the Mac is back")
         pause(0.8)
         shot(app, "agent-connection-\(look)-2-gone")
         assertDockUnmoved(app, dock, "agent connection \(look) after")
     }
 
-    /// The agent tab's refused send: said at once at the top; a swipe up dismisses it.
+    /// The agent tab's send that was not sent: said at once at the top (the person is waiting on it); a
+    /// swipe up dismisses it.
     @MainActor private func agentRefused(dark: Bool, large: Bool = false) throws {
         let look = (dark ? "dark" : "light") + (large ? "-largest-text" : "")
         let app = launch("page-notice-agent-error", dark: dark, large: large)
         defer { app.terminate() }
         let note = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "Your message is still in the composer")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@", "Send again when it's back")).firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 20), "\(look): the refused send says so\n\(app.debugDescription)")
         pause(0.6)
         let dock = try agentDock(app, "agent-refused-\(look)")
