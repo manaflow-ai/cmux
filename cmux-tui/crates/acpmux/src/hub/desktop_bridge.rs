@@ -327,6 +327,7 @@ impl Hub {
                 if_live: crate::adopt::IfLive::Refuse,
                 cwd_map: Vec::new(),
                 watch: true,
+                ends_terminal: None,
             }),
             created_by: Some(crate::store::CreatedBy {
                 kind: crate::store::CreatorKind::Script,

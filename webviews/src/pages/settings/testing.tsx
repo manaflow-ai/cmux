@@ -8,7 +8,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { CARD_IDS, loadCards } from "./components/cardModules";
 import { SettingsContext } from "./context";
 import { createMockClient, type MockOptions, type MockSettingsProvider } from "./mockProvider";
-import { SettingsStore } from "./store";
+import { SettingsStore, type ModelsRetry } from "./store";
 import { setLocale } from "./strings";
 
 // React DOM decides once, when its module first evaluates, whether it runs in a DOM (native
@@ -50,6 +50,8 @@ export async function renderPage(
     closedMore?: boolean;
     /** Draw the page while the store still starts, as the app does: a read the mock holds stays pending. */
     drawBeforeStart?: boolean;
+    /** The store's Models re-reads (default: the app's). */
+    modelsRetry?: ModelsRetry;
   } = {},
 ): Promise<Rendered> {
   setLocale(options.locale ?? "en");
@@ -58,7 +60,7 @@ export async function renderPage(
   await loadCards(CARD_IDS);
   const mock = createMockClient(options.mock);
   options.setup?.(mock.provider);
-  const store = new SettingsStore(mock.client);
+  const store = new SettingsStore(mock.client, options.modelsRetry ? { modelsRetry: options.modelsRetry } : {});
   const started = store.start();
   if (options.drawBeforeStart) void started.catch(() => undefined);
   else await act(async () => await started);
