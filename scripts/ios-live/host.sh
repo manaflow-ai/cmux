@@ -231,7 +231,7 @@ own_home() {
 tui_client_env() {
   [[ -x scripts/cmux-next/pin-cmux-tui.sh && -x scripts/cmux-next/build-cmux-tui-client.sh ]] || return 0
   scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready (' && return 0
-  [[ -e ghostty-next/.git ]] || git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true
+  git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true  # at its gitlink, as _pair-mac-build
   local z=/Users/Shared/cmux-build-fleet/tools/bin/zig client
   # Cargo runs only on a build host: a fleet Mac (its build-fleet tools) says so with the fleet build tag.
   [[ -d /Users/Shared/cmux-build-fleet/tools ]] || return 0
@@ -1874,7 +1874,10 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
           IOS_LIVE_PAIR_UP_AGAIN=1 exec bash "$self" pair-up "$@"
         fi
       fi
-      (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") >/dev/null 2>&1 || true
+      # The clear's refusal or failure goes to the log: hidden, a refused mac-dd left the same stale module for
+      # the second build (cmux10s-mac-mini pair 1, 2026-12-05).
+      (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") \
+        >>"$root/logs/mac-build.first.log" 2>&1 || echo "ios-live: clearing $root/mac-dd failed (logs/mac-build.first.log)" >&2
       build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
         die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
@@ -1885,8 +1888,13 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
   _pair-mac-build)  # _pair-mac-build TAG: the tagged DEBUG Mac app into mac-dd/ (incremental after the first)
     tag="${1:?}"; cd "$src"
     {
+      # Every build, not only when a submodule is missing: `checkout` moves the tree with `git checkout`, which
+      # leaves a submodule where it was. cmux10s-mac-mini pair 1 kept ghostty-next at dc2b974 while the tip's
+      # gitlink moved to eec9bac (2026-12-04 22:3xZ): cmux-tui failed on GHOSTTY_TERMINAL_SCREEN_DIGEST_VERSION
+      # and reload.sh refused the dirty "M ghostty-next", so the pair stayed at 665b4149 and missed #73957.
+      # At the gitlink already, this fetches nothing.
       for sub in ghostty ghostty-next; do
-        [[ -e "$sub/.git" ]] || git submodule update --init --depth 1 "$sub" || exit 1
+        git submodule update --init --depth 1 "$sub" || exit 1
       done
       [[ -f GhosttyKit.xcframework/Info.plist ]] || ./scripts/download-prebuilt-ghosttykit.sh || exit 1
       ./scripts/ensure-metal-toolchain.sh || exit 1
