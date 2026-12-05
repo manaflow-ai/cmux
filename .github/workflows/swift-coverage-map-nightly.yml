@@ -1,0 +1,136 @@
+name: Swift coverage map (shadow)
+
+# CMUX-1164. Nightly on feat-cmux-next: run each test class of each listed package alone with code coverage, fold the
+# covered source files into one map (scripts/ci/swift_coverage_map.py ingest) and keep it as an artifact. Pull requests
+# read the latest map in shadow mode (swift-affected-shadow job below): it logs the classes a coverage selection would
+# run against all of them. Nothing here gates a pull request.
+# Leo, 2026-12-02: "Yes, we can go deeper into tests and such".
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - Packages/**
+      - scripts/ci/swift_coverage_map.py
+      - .github/workflows/swift-coverage-map-nightly.yml
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: swift-coverage-map-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  map-package:
+    if: ${{ github.event_name != 'pull_request' }}
+    name: map ${{ matrix.package }}
+    runs-on: cmux-mac
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.packages.outputs.list) }}
+    needs: packages
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Select pinned Xcode
+        run: ./scripts/select-ci-xcode.sh
+      - name: Run each test class alone with coverage
+        env:
+          PKG: ${{ matrix.package }}
+        run: |
+          set +e
+          out="$RUNNER_TEMP/cov"; mkdir -p "$out"
+          swift build --package-path "$PKG" --build-tests --enable-code-coverage || exit 0
+          for cls in $(grep -rhoE '^(final |public |open )*(final )?class [A-Za-z0-9_]+(: *| *: *)[A-Za-z0-9_, .]*(XCTestCase|Test)' "$PKG/Tests" 2>/dev/null | grep -oE 'class [A-Za-z0-9_]+' | awk '{print $2}' | sort -u; \
+                     grep -rhoE '^@Suite[^\n]*$' -A1 "$PKG/Tests" 2>/dev/null | grep -oE '(struct|class) [A-Za-z0-9_]+' | awk '{print $2}' | sort -u); do
+            swift test --package-path "$PKG" --skip-build --enable-code-coverage --filter "$cls" >/dev/null 2>&1
+            cp="$(swift test --package-path "$PKG" --show-codecov-path 2>/dev/null)"
+            [ -f "$cp" ] && cp "$cp" "$out/${PKG//\//::}__$cls.json"
+          done
+          ls "$out" | wc -l
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: swift-coverage-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/cov
+          retention-days: 3  # retention-class: report
+          if-no-files-found: ignore
+
+  packages:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - id: list
+        run: |
+          list=$(grep -vE '^\s*(#|$)' scripts/ci/swift-linux-packages.txt | awk '{print $1}' | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read().split()))')
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  build-map:
+    needs: map-package
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: swift-coverage-*
+          path: ${{ runner.temp }}/in
+          merge-multiple: true
+      - name: Fold the per-class runs into one map
+        run: |
+          python3 -I scripts/ci/swift_coverage_map.py ingest --dir "$RUNNER_TEMP/in" --out "$RUNNER_TEMP/map/swift-coverage-map.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: swift-coverage-map
+          path: ${{ runner.temp }}/map
+          retention-days: 7  # retention-class: report
+
+  # Shadow selection on a pull request: the latest nightly map, this change's .swift files, the count in the summary.
+  swift-affected-shadow:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Select from the latest map
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set +e
+          d="$RUNNER_TEMP/m"; mkdir -p "$d"
+          git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" > "$d/paths.txt"
+          run=$(gh run list --workflow swift-coverage-map-nightly.yml --branch feat-cmux-next --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ -z "$run" ] || ! gh run download "$run" -n swift-coverage-map -D "$d"; then
+            echo "## Affected Swift tests (shadow mode, CMUX-1164)" >> "$GITHUB_STEP_SUMMARY"
+            echo "No nightly coverage map exists yet; nothing to compare." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 -I scripts/ci/swift_coverage_map.py report --map "$d/swift-coverage-map.json" --paths "$d/paths.txt" >> "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/ci/swift_coverage_map.py select --map "$d/swift-coverage-map.json" --paths "$d/paths.txt" | head -40
+          exit 0
