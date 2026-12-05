@@ -301,7 +301,7 @@ pub(in crate::cli) fn run_turn(port: &mut dyn Port, begin: &Begin, timeout: Dura
                     );
                 }
                 // acpmux took it into an idle chat's queue and no turn started: waiting for its
-                // turn would only run out the clock (`chat.rs` `waiting_in_chat`).
+                // turn would only run out the clock (`chat_settle.rs` `waiting_in_chat`).
                 Some("stalled") => {
                     answer.set("sent", json!(false));
                     answer.set("queued", json!(true));
