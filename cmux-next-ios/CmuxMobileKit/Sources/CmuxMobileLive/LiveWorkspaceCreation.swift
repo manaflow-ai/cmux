@@ -315,7 +315,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     func create(_ request: NewWorkspaceRequest, placeholder: Workspace, deadline: ContinuousClock.Instant) async throws -> Workspace {
         // A link that is just coming up (or back) is waited for, not refused at once.
         guard let client = await boundClient(on: request.macID, until: deadline) else {
-            throw WorkspaceCreationError("This iPhone isn't connected to the Mac right now. Try again.", isForPerson: true,
+            throw WorkspaceCreationError("This iPhone isn't connected to the Mac right now.", isForPerson: true,
                                          kind: .notConnected, retrySafe: true)
         }
         if case .agent(let harness) = request.start {

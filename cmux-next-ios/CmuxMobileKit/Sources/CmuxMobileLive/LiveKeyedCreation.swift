@@ -71,10 +71,10 @@ extension LiveWorkspaceCreationBackend {
     nonisolated static func failure(_ send: KeyedSendFailure, retrySafe: Bool) -> WorkspaceCreationError {
         switch send {
         case .lostConnection:
-            WorkspaceCreationError("The connection to the Mac dropped before it answered. Try again.", isForPerson: true,
+            WorkspaceCreationError("The connection to the Mac dropped before it answered.", isForPerson: true,
                                    kind: .lostConnection, retrySafe: retrySafe)
         case .busy:
-            WorkspaceCreationError("The Mac was busy and didn't make it. Try again.", isForPerson: true,
+            WorkspaceCreationError("The Mac was busy and didn't make it.", isForPerson: true,
                                    kind: .macBusy, retrySafe: retrySafe)
         }
     }
