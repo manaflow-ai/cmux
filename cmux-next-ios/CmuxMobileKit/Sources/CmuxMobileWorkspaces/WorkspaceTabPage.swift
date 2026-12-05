@@ -25,8 +25,6 @@ struct WorkspaceTabPage: View {
             ScreenSharingTabPage(source: source, context: context)
         } else if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
             page(tab, workspace)
-                // A tab opened here that its Mac refused: why, and Try Again (+NewTabNow).
-                .overlay { if tab.isProvisional { NewTabNowFailure(source: source, tabID: tab.id) } }
                 .onAppear {
                     source.remember(context.safeAreaInsets, pageSize: context.pageSize)
                     source.pageAppeared(tabID)
@@ -47,10 +45,11 @@ struct WorkspaceTabPage: View {
             )
             .background(CmuxMobileChatBackdrop())
             // A page built during a zoom or swipe is laid out before its
-            // composer is measured; once it settles, a following chat lands
-            // on its newest turn above the composer.
+            // composer is measured; once it settles, a following chat goes
+            // to its newest turn above the composer on Jump to bottom's
+            // motion (I57: never a snap; nothing moves when it is there).
             .onChange(of: context.isInteractive) { _, interactive in
-                if interactive, surface.following { surface.scrollToBottom(animated: false) }
+                if interactive, surface.following { surface.scrollToBottom() }
             }
         case .terminal:
             // Claude Code and Codex: the terminal and a View Only chat of its session, both parked;
@@ -60,13 +59,30 @@ struct WorkspaceTabPage: View {
                 terminalPage(tab, workspace)
             }
         case .browser:
+            // With the horizontal tabs the bottom row is the old bottom bar, and the page ends where
+            // it ended above that bar: nothing of it hides under the row (I30).
+            let row = context.showsTabStrip
+            let insets = row ? BrowserBottomRow.pageInsets(insets, metrics: TabsKitTheme.mobile.metrics) : insets
             if let model = source.nativeBrowser(tab) {
                 NativeBrowserPage(model: model, macName: source.macName, insets: insets,
                                   isZoomGestureActive: context.isZoomGestureActive,
                                   reportScroll: { context.reportScroll(fingerDelta: $0) },
                                   canMirror: source.canMirror(tab), mirror: { source.mirrorFromMac(tab.id) })
+            } else if source.defersWebView(tab) {
+                // A neighbour of the active page, before `browser(_:)` would make its web view:
+                // its card covers it (`isContentReady`) until the web view is built, once the
+                // screen is still (+NeighbourWebView).
+                Color.clear
+                    .task(id: tab.id) { await source.buildNeighbourWebViewWhenIdle(tab.id) }
             } else if let model = source.browser(tab) as? StreamedBrowserModel {
-                StreamedBrowserPage(model: model, insets: insets, reportScroll: { context.reportScroll(fingerDelta: $0) })
+                // The Keyboard button lines up with the toolbar's ‹ › dock (TabsKit's metrics); with
+                // the horizontal tabs it is the bottom row's trailing control instead
+                // (`BrowserBottomRow`), and the key bar's Hide Keyboard lines up under that.
+                let metrics = TabsKitTheme.mobile.metrics
+                StreamedBrowserPage(model: model, insets: insets,
+                                    controls: row ? BrowserBottomRow.controls(metrics) : .init(size: metrics.control, side: metrics.topSideInset),
+                                    keyboardButton: !row,
+                                    reportScroll: { context.reportScroll(fingerDelta: $0) })
             } else {
                 BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
                             reportScroll: { context.reportScroll(fingerDelta: $0) })
@@ -84,24 +100,12 @@ struct WorkspaceTabPage: View {
         }
     }
 
-    /// A terminal tab's terminal face.
+    /// A terminal tab's terminal face. Nothing is ever drawn over it: a shell the Mac says ended
+    /// shows its last screen, and the line by the composer says "Process exited" with Restart
+    /// Shell Here, as the Mac's status line does (Aziz, 2026-12-03: "get rid of this shell
+    /// completed completely, I should never see this").
     private func terminalPage(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
-        source.terminal.page(for: tab, in: workspace, context: terminalContext)
-            .overlay {
-                // The Mac's dead-tab overlay: the shell ended; its button restarts it.
-                if tab.hasEndedShell {
-                    VStack(spacing: 12) {
-                        Text("The shell ended.").font(.headline)
-                        Button(WorkspaceTabsSource.restartShellTitle, systemImage: "arrow.counterclockwise") {
-                            Task { await source.restartShell(tab.id) }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!source.canEditTabs)
-                    }
-                    .padding(20)
-                    .background(.regularMaterial, in: .rect(cornerRadius: 16))
-                }
-            }
+        source.terminal.page(for: tab, in: workspace, context: terminalContext(tab))
     }
 
     /// A card's space under its newest turn: the page's own at rest, above the composer
@@ -112,13 +116,24 @@ struct WorkspaceTabPage: View {
         surface.restingTranscriptBottomInset
     }
 
-    private var terminalContext: TerminalTabContext {
+    private func terminalContext(_ tab: WorkspaceTab) -> TerminalTabContext {
         let context = context
         let tabID = tabID
+        let ended = source.showsEndedShell(tab)
+        // Spelled as a statement body: Xcode 27.2 types a single-expression closure in a ternary
+        // as `() async -> ()?` and refuses it here.
+        var restart: (@MainActor () async -> Void)?
+        if ended, source.canEditTabs {
+            restart = { [weak source] in
+                guard let source else { return }
+                await source.restartShell(tabID)
+            }
+        }
         return TerminalTabContext(safeAreaInsets: context.safeAreaInsets, isInteractive: context.isInteractive,
                                   isZoomGestureActive: context.isZoomGestureActive,
                                   reportScroll: { context.reportScroll(fingerDelta: $0) },
-                                  openLink: { [weak source] url in Task { await source?.openLink(url, fromTab: tabID) } })
+                                  openLink: { [weak source] url in Task { await source?.openLink(url, fromTab: tabID) } },
+                                  shellEnded: ended, restartShell: restart)
     }
 }
 #endif

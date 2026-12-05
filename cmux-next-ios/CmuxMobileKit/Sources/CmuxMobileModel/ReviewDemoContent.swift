@@ -23,6 +23,10 @@ extension AppStore {
         teamDataState = .loaded
     }
 
+    /// This store holds the demo account's space (``loadReviewDemo(now:)``): its Mac has no
+    /// live link, so no Mac list is ever on its way (Home lists only the demo Mac's Chief).
+    public var showsReviewDemo: Bool { activeTeamID == Self.reviewDemoTeamID }
+
     /// The demo account's teams and workspaces (see ``loadReviewDemo(now:)``).
     static func reviewDemoContent(now: Date) -> (teams: [Team], activeTeamID: String, workspaces: [Workspace]) {
         let mac = MacDevice(id: reviewDemoMacID, name: "MacBook Pro", isOnline: true)
