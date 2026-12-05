@@ -83,7 +83,9 @@ import {
   cloudV2Agent,
   cloudV2ModelName,
   cloudV2On,
+  cloudV2LastModel,
   cloudV2PendingChip,
+  rememberCloudV2Model,
   cloudV2PickerCatalog,
   cloudV2PickerEntries,
   isCloudV2Chat,
@@ -1008,12 +1010,15 @@ export function ComposerPickers({
   const startingPick = starting && chipHarness ? startingId(chipHarness) : undefined;
   // A Cloud v2 chat whose start is pending names the picked agent's model, as the New Tab's chip did, never the
   // bridge profile ("CV Cloud V2", cloudV2.ts `cloudV2PendingChip`).
+  // The same once its session is open and the bridge has not said a model (a chat moved to Cloud, one reopened
+  // after a relaunch, a refused start): the model this chat last showed, else the last Cloud v2 chat's here.
   const v2Chip = cloudV2PendingChip(
     { ...(chipHarness ? { harness: chipHarness } : {}), ...(shown ? { model: shown } : {}) },
     switching || !summary?.sessionId,
     allEntries,
     (bare) => kinRows(bare).find((row) => row?.id === bare || row?.release === bare)?.name ?? modelIdName(bare, t),
     (agent) => ({ id: startingId(agent), name: startingModel(agent) }),
+    [keptModel, cloudV2LastModel()],
   );
   const named: { id?: string; name: string | undefined } = listedName
     ? { id: listedModel, name: listedName }
@@ -1045,7 +1050,10 @@ export function ComposerPickers({
   const ultracodeOn = ultracode !== undefined && ultracode.current === ultracode.on;
   // The owning daemon carries the resolved start effort across the attach gap; it clears once
   // options arrive.
-  const effortAwaited = awaiting || summary?.pendingEffort !== undefined;
+  // A Cloud v2 chat whose open session reports no options yet waits the same way: its level is the one Cloud
+  // chats last showed, never an empty chip beside the bridge's name.
+  const v2Silent = v2Chip !== undefined && !awaiting && effort === undefined;
+  const effortAwaited = awaiting || v2Silent || summary?.pendingEffort !== undefined;
   // Another chat's chips are no guess for an opened chat that ran before (opensListed). This Mac's
   // chats and Cloud's keep their own (chipMemory.ts): a new chat on a Cloud machine draws what Cloud
   // chats last showed, never this Mac's. A chat on another Mac keeps none.
@@ -1058,7 +1066,7 @@ export function ComposerPickers({
     levelPlace.current = { harness: chipHarness, place: chipPlace };
   }, [chipHarness, chipPlace]);
   const lastChips =
-    awaiting && chipHarness && !opensListed && chipPlace
+    (awaiting || v2Silent) && chipHarness && !opensListed && chipPlace
       ? loadLastChips()[lastChipsKey(chipHarness, chipPlace)]
       : undefined;
   // A harness no chat has shown here yet names the level acpmux starts it on (`_acpmux/harnesses`
@@ -1090,6 +1098,7 @@ export function ComposerPickers({
   useEffect(() => {
     if (!summary?.sessionId || !harness || !keptId || switching || summary.confirmedModel !== undefined) return;
     rememberChatChips(summary.sessionId, { harness, model: keptId, ...(keptEffort ? { effort: keptEffort } : {}) });
+    if (isCloudV2Chat({ harness })) rememberCloudV2Model(keptId);
   }, [summary?.sessionId, summary?.confirmedModel, harness, keptId, keptEffort, switching]);
   // Before the session reports its effort option, the menu's Effort is a live pick, never a picture
   // (P0 #8): levels are this harness's last session's (harnessProfiles.ts), else the chip model's
