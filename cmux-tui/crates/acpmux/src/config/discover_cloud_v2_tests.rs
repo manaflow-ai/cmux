@@ -5,27 +5,8 @@ fn bridge() -> Option<Vec<String>> {
 }
 
 #[test]
-fn on_unless_the_setting_says_v1_or_the_switch_says_off() {
-    // Nothing set: Cloud v2 is the Cloud.
-    assert!(cloud_v2_on(None, None));
-    assert!(cloud_v2_on(None, Some("v2")));
-    assert!(cloud_v2_on(Some(""), None));
-    // A value the setting does not know is not the way back.
-    assert!(cloud_v2_on(None, Some("V1")));
-    assert!(cloud_v2_on(Some("yes"), None));
-    // Cloud v1 is off: Cloud is cloud-ts (2026-12-04). Neither the setting's v1 nor the switch's 0 is a way back.
-    assert!(cloud_v2_on(None, Some("v1")));
-    assert!(cloud_v2_on(Some("yes"), Some("v1")));
-    assert!(cloud_v2_on(Some("0"), None));
-    assert!(cloud_v2_on(Some(" 0 "), Some("v2")));
-    assert!(cloud_v2_on(Some("1"), Some("v1")));
-    assert!(cloud_v2_on(Some(" 1 "), Some("v1")));
-}
-
-#[test]
-fn off_discovery_is_what_it_was() {
-    // With Cloud v2 off `discover_harnesses` never calls `add_cloud_v2`; and a computer with no
-    // bridge offers nothing even though it is on by default.
+fn with_no_bridge_discovery_is_what_it_was() {
+    // A computer with no bridge offers no Cloud harness; nothing else changes.
     let every = |bin: &str| Some(format!("/{bin}"));
     let before = discover_harnesses_from(None, &every);
     let mut after = before.clone();
