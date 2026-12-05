@@ -82,6 +82,17 @@ struct AgentPaneCloudEnvironmentTests {
         #expect(!model.userTouched)
     }
 
+    /// cmux#74463: environments are a team's. The composer names the team it lists for; the app mints for it and the
+    /// daemon's params never carry it (its `list` takes none).
+    @Test func aTeamNamesTheTokenAndLeavesTheParams() throws {
+        let listed = try #require(AgentPaneCloudEnvironmentRequest(method: "cloud.environment.list", params: ["team": "team_acme"]))
+        #expect(listed.action == "list" && listed.team == "team_acme" && listed.params == .object([:]))
+        let active = try #require(AgentPaneCloudEnvironmentRequest(method: "cloud.environment.list", params: [:]))
+        #expect(active.team == nil)
+        #expect(AgentPaneCloudEnvironmentRequest(method: "cloud.environment.list", params: ["team": 7]) == nil)
+        #expect(AgentPaneCloudEnvironmentRequest(method: "cloud.environment.list", params: ["team": ""]) == nil)
+    }
+
     @Test func theCloudStartKeepsTheSelectedEnvironment() throws {
         let selected = try #require(AgentPaneCloudStart(params: ["task": "Build", "key": UUID().uuidString, "environment": "env_work"]))
         #expect(selected.environment == "env_work")

@@ -34,8 +34,9 @@ function SubmenuRowLabel({ icon, label, value }: { icon: string; label: string; 
 
 /// The composer's Cloud options trigger, right beside the Cloud picker while a new chat runs on Cloud (or Auto,
 /// which may land there): a compact sliders icon that opens a cascading submenu for team, machine size, snapshot,
-/// environment variables, and MCP servers (`cloud.startChat`). Shows a compact summary beside the icon only when
-/// an option is overridden ("Acme · M").
+/// environment variables, and MCP servers (`cloud.startChat`). Icon only, always: no team, size or environment
+/// beside it (Austin, 2026-12-04, cmux#74463: "Never show any characters to the right of that icon"); an overridden
+/// option ("Acme · M") is in its accessible name only. The team and environment are picked in the folder menu.
 export function CloudOptionsMenu({
   value,
   onChange,
@@ -51,7 +52,6 @@ export function CloudOptionsMenu({
   const label = t("cloudOptions.label");
   const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
   const pickedFace = cloudOptionsFace(value, teams, snapshotName);
-  const face = pickedFace ?? label;
   // No Cloud plan (`plan.state` `none`; `unknown` never locks): Cloud itself is locked, so the trigger shows a lock,
   // snapshot/env/MCP submenus are read-only, the menu leads with cmux NEXT Plus's Upgrade, and Team stays pickable
   // so someone with a paid team can switch to it directly.
@@ -93,14 +93,14 @@ export function CloudOptionsMenu({
   return (
     <span
       className="acpmux-picker acpmux-cloud-options"
-      data-fit-title={face}
+      data-fit-title={label}
       data-fit-title-unit="cloudOptions"
       data-plan-locked={locked || undefined}
     >
       <Menu open={open} onOpenChange={setOpen}>
         <MenuButton
           className="acpmux-picker-button acpmux-cloud-options-trigger"
-          label={label}
+          label={pickedFace ? `${label}: ${pickedFace}` : label}
           aria-haspopup="menu"
           data-menu="cloudOptions"
         >
@@ -112,7 +112,6 @@ export function CloudOptionsMenu({
           <span className="acpmux-cloud-options-icon" aria-hidden="true">
             <Icon name="site.info" size={14} row />
           </span>
-          {pickedFace && <span className="acpmux-options-text">{pickedFace}</span>}
         </MenuButton>
         <MenuPopup
           side={newTab ? "bottom" : "top"}

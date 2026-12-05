@@ -211,7 +211,7 @@ final class AgentPageChats {
             return await request.run(
                 allowed: !services.registry.disabledFeatures.contains(.cloud) && services.cloud.mayCallCloud,
                 connection: services.machines.local.connection, platform: services.cloud.configuration.artifactsAPIBaseURL()) {
-                    let team = try await services.cloud.auth.accessTokenTeam(requested: nil)
+                    let team = try await services.cloud.auth.accessTokenTeam(requested: request.team) // the picked team's environments
                     return (try await services.cloud.installIdentity.accessToken(team: team)).accessToken
                 }
         }
