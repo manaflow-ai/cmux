@@ -192,7 +192,8 @@ import Testing
                                                     decodedFpsP50: 30, bitrateKbpsP50: 1_000, inputCount: 1, outputCount: 1,
                                                     droppedBytes: 1, maxQueueBytes: 1)
         recorder.record(surface: .streamQuality, op: "gui", context: .init(streamKind: .gui), counters: everyCounter)
-        recorder.record(surface: .terminalEcho, op: "keystroke", ms: 20, counters: everyCounter)
+        recorder.record(surface: .terminalEcho, op: "keystroke", ms: 20)
+        recorder.record(surface: .terminalEcho, op: "keystroke", counters: everyCounter)
         recorder.flush()
         #expect(sink.records.count > 20)
         for record in sink.records {
