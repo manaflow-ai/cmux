@@ -78,6 +78,26 @@ import Testing
         #expect(HomeChiefProfileView().actions.isHidden, "the expanded page has no actions")
     }
 
+    /// A round glyph button is a circle on screen, not an oval: an image-only NSButton reports its SF Symbol's alignment
+    /// insets, so a side constraint sized the alignment rect and the drawn frame came out up to 8.5 pt taller (the
+    /// actions measured 36 × 41.5 to 36.5 × 44.5). Every glyph the profile draws in a circle, at its own symbol size.
+    @Test func everyRoundGlyphButtonIsACircleOnScreen() {
+        let cases: [(HomeChiefCardButton, CGFloat)] = ["camera", "brain", "gearshape"].map {
+            (HomeChiefActionCircle(label: $0, symbol: $0, identifier: $0, target: NSObject(), action: #selector(NSObject.copy)),
+             HomeChiefInfoPane.actionSide)
+        } + ["xmark", "arrow.up.left.and.arrow.down.right"].map {
+            (HomeChiefCardCloseButton(label: $0, target: NSObject(), action: #selector(NSObject.copy), size: 32, symbol: $0), 32)
+        }
+        for (button, side) in cases {
+            let row = NSStackView(views: [button])
+            row.alignment = .centerY
+            row.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
+            row.layoutSubtreeIfNeeded()
+            #expect(button.frame.size == NSSize(width: side, height: side), "\(button.accessibilityLabel() ?? "") is \(button.frame.size)")
+            #expect(button.alignmentRectInsets.top == 0 && button.alignmentRectInsets.bottom == 0)
+        }
+    }
+
     /// Every group of the profile is one of Messages' inset groups: the pane's corner and padding, a row's hairline
     /// inset as its rows are.
     @Test func everyGroupIsAMessagesInsetGroup() throws {
