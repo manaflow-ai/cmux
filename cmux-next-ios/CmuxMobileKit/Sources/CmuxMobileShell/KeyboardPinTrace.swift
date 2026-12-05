@@ -68,9 +68,13 @@ final class KeyboardPinTrace: NSObject {
     /// it (`ScrollIndicatorEdges`, ComposerScrollIndicatorUITests), since that scroll view showed.
     private var indicatorMeter = ScrollIndicatorEdgeMeter()
     private var meteredScroll: ObjectIdentifier?
-    /// `-cmux-mobile-scroll-indicator-probe`: the indicator flashes every frame, so UIKit lays the
-    /// thumb out (a hidden thumb keeps its last frame) and recordings show it.
+    /// `-cmux-mobile-scroll-indicator-probe`: the indicator flashes on each frame where its track or
+    /// the content moved, so UIKit lays the thumb out at the new place (a faded thumb keeps that
+    /// frame) and recordings show it. Never on a still screen: a thumb flashed every frame kept the
+    /// app from going idle, and each XCUITest query waited for it.
     private let flashesIndicators = CommandLine.arguments.contains(KeyboardPinTrace.scrollIndicatorFlag)
+    /// What the last flash saw: the edges, the insets, the offset and the content's height.
+    private var flashedState: [CGFloat] = []
     static let scrollIndicatorFlag = "-cmux-mobile-scroll-indicator-probe"
 
     private override init() {
@@ -300,8 +304,16 @@ final class KeyboardPinTrace: NSObject {
             meteredScroll = id
             indicatorMeter = ScrollIndicatorEdgeMeter()
         }
-        if flashesIndicators { scroll.flashScrollIndicators() }
         let probe = MobileKeyboardProbe()
+        if flashesIndicators {
+            let vi = scroll.verticalScrollIndicatorInsets
+            let state = [edges.chromeBottom, edges.composerTop, vi.top, vi.bottom, scroll.contentOffset.y,
+                         scroll.contentSize.height, scroll.bounds.height].map { ($0 * 2).rounded() / 2 }
+            if state != flashedState {
+                flashedState = state
+                scroll.flashScrollIndicators()
+            }
+        }
         let frame = probe.onScreen(scroll, in: window)
         let inset = scroll.adjustedContentInset
         let y = scroll.contentOffset.y
@@ -313,6 +325,7 @@ final class KeyboardPinTrace: NSObject {
             let rect = probe.onScreen(thumb, in: window)
             let opacity = (thumb.layer.presentation() ?? thumb.layer).opacity
             parts.append(String(format: "ith=%.2f,%.2f,%.2f", rect.minY, rect.maxY, opacity))
+            // Judged while it shows: a faded thumb is not laid out again until the next flash.
             if scrolls, opacity > 0.01, rect.height > 1 {
                 indicatorMeter.add(time: CACurrentMediaTime() - start, thumbMinY: rect.minY, thumbMaxY: rect.maxY,
                                    chromeBottom: edges.chromeBottom, composerTop: edges.composerTop,
