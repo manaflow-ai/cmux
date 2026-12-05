@@ -544,14 +544,17 @@ exit "$status"
 [step.ci-workflow-shape-guards]
 job = "linux"
 land_gate = true
+# The same tree can pass a PR's ratchets and fail absolute validation in the post-merge batch.
+reuse = false
 timeout = 300
 title = "Workflow shape guards (repeated keys, JIT labels, runner sizes, runs-on fallbacks, full clones, router mirror, file size)"
-about = "no workflow repeats a key, write-token jobs lead with a JIT label, no job takes one runner size or waits on one machine through a variable, scripts keep full clones full, the ci router's checkout mirror is registered, and every workflow file stays 32,000 bytes under GitHub's 512,000-byte limit on the merge commit"
+about = "checks repeated keys, JIT labels, runner sizing and fallbacks, shallow fetches, the router's checkout mirror, and workflow size; on PRs compare shallow checkout violations and oversize growth against the merge parent"
 inputs = [
   ".github/workflows/**",
   ".github/actions/**",
   ".github/single-host-fallbacks.json",
   "scripts/cmux-next/check-single-host-fallbacks.py",
+  "tests/guard_delta.py",
   "tests/test_ci_workflows_have_no_repeated_keys.py",
   "tests/test_ci_write_token_jit_label.py",
   "tests/test_ci_router_checkout_mirror.py",
@@ -562,6 +565,13 @@ inputs = [
   "tests/test_ci_workflow_file_size.py",
 ]
 run = '''
+# A PR checks out GitHub's merge commit. Batch and branch-tip runs check the whole tree.
+unset CMUX_GUARDS_BASE_SHA CMUX_GUARDS_HEAD_SHA
+if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]] && git rev-parse --verify --quiet 'HEAD^2^{commit}' >/dev/null; then
+  CMUX_GUARDS_BASE_SHA="$(git rev-parse --verify --quiet 'HEAD^1^{commit}')"
+  export CMUX_GUARDS_BASE_SHA
+  echo "Compare shallow checkout violations and workflow sizes against ${CMUX_GUARDS_BASE_SHA:0:12}"
+fi
 # At once: each reads the whole workflow tree (about 20 s alone); one after another they took 2.5 min.
 pids=()
 # workflow_file_size ran only in ci-guards.yml, which feat-cmux-next PRs skip, so each PR was green on its stale base
