@@ -118,7 +118,7 @@ pub async fn serve(
         }
         "echo" => echo(&sender, receiver).await,
         "daemon" => daemon(&config, &peer, &args, &sender, receiver).await,
-        "chief" => chief(&config, &peer, &sender, receiver).await,
+        "chief" => chief(&config, &peer, &args, &sender, receiver).await,
         "acpmux" => acpmux(&config, &peer, &args, &sender, receiver).await,
         "cloud-directory" => cloud_directory(&sender, &args).await,
         "cloud-acpmux" => cloud_acpmux(&sender, receiver, &args).await,
@@ -643,6 +643,7 @@ async fn daemon(
         sender,
         receiver,
         peer.session_exposure.clone(),
+        false,
     )
     .await
 }
@@ -652,6 +653,7 @@ async fn daemon(
 async fn chief(
     config: &ServiceConfig,
     peer: &Peer,
+    args: &Value,
     sender: &ChannelSender,
     receiver: ChannelReceiver,
 ) -> Result<(), Refusal> {
@@ -668,7 +670,10 @@ async fn chief(
         }),
         None => ChiefPolicy::new(),
     };
-    splice(&path, "chief", LinePolicy::Chief(policy), None, sender, receiver, None).await
+    // A phone that reads them gets each line of 16 KiB or more as one envelope (Chief history
+    // pages: a 100-message page of a long Chief 69 KB -> 18 KB; `link_deflate::line_frame`).
+    let deflate = crate::link_deflate::asked(args);
+    splice(&path, "chief", LinePolicy::Chief(policy), None, sender, receiver, None, deflate).await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal
@@ -677,6 +682,7 @@ const SIDE_COMPLETION_WAIT: std::time::Duration = std::time::Duration::from_secs
 
 /// Splices one phone channel to a daemon socket. Responses and refusals
 /// reach the phone as whole lines, never interleaved.
+#[allow(clippy::too_many_arguments)] // one line channel's whole splice: socket, policy, phone, exposure, encoding
 async fn splice(
     path: &Path,
     label: &str,
@@ -685,6 +691,7 @@ async fn splice(
     sender: &ChannelSender,
     mut receiver: ChannelReceiver,
     exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    deflate: bool,
 ) -> Result<(), Refusal> {
     // The daemon lane: a phone's new terminal opens in its pane's folder (with_pane_folder).
     let terminal_folders = matches!(policy, LinePolicy::Daemon(_)).then(|| path.to_path_buf());
@@ -954,7 +961,7 @@ async fn splice(
             line = lines_rx.recv() => match line {
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
-                    if sender.send(Bytes::from(line)).await.is_err() {
+                    if sender.send(crate::link_deflate::line_frame(deflate, line).await).await.is_err() {
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
                         // sizes: let that finish (bounded) instead of aborting it,
@@ -983,7 +990,7 @@ async fn splice(
                 // already answered, briefly, then end.
                 while let Ok(Some(line)) = tokio::time::timeout(std::time::Duration::from_millis(200), lines_rx.recv()).await {
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
-                        let _ = sender.send(Bytes::from(line)).await;
+                        let _ = sender.send(crate::link_deflate::line_frame(deflate, line).await).await;
                     }
                 }
                 break;
@@ -991,7 +998,7 @@ async fn splice(
             _ = &mut from_daemon => {
                 while let Ok(line) = lines_rx.try_recv() {
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
-                        let _ = sender.send(Bytes::from(line)).await;
+                        let _ = sender.send(crate::link_deflate::line_frame(deflate, line).await).await;
                     }
                 }
                 break;
