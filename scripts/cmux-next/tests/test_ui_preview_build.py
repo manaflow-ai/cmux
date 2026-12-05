@@ -44,6 +44,15 @@ class StaleBuildTrees(unittest.TestCase):
             self.assertEqual(upw.drop_stale_build_trees(Path(tmp)), [])
             self.assertTrue((build / "arm64-apple-macosx").is_dir())
 
+    def test_out_over_its_cap_goes_and_under_it_stays(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build = package(tmp, "out/Products/Debug")
+            self.assertEqual(upw.cap_build_out(Path(tmp), cap=100, size=lambda p: 50), 0)
+            self.assertTrue((build / "out").is_dir())
+            self.assertEqual(upw.cap_build_out(Path(tmp), cap=100, size=lambda p: 150), 150)
+            self.assertFalse((build / "out").exists())
+            self.assertTrue((build / "arm64-apple-macosx").is_dir())
+
     def test_no_debug_info(self) -> None:
         flags = upw.SWIFT_BUILD_FLAGS
         self.assertEqual(flags[flags.index("-debug-info-format") + 1], "none")
