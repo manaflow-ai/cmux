@@ -2643,6 +2643,7 @@ impl Hub {
             codex_answer: StdMutex::default(),
             codex_answer_asked: StdMutex::default(),
             launch_env: StdMutex::new(None),
+            adopted_launch: StdMutex::new(None),
             credential: StdMutex::new(None),
             credential_set: Notify::new(),
             route_switch: AtomicBool::new(false),

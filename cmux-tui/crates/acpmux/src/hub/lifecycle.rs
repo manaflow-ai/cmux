@@ -1147,6 +1147,7 @@ impl Hub {
             self.save_meta(session);
         }
         *session.launch_env.lock().unwrap_or_else(|e| e.into_inner()) = Some(profile.env.clone());
+        *session.adopted_launch.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // A start after a move or a fork's first that lacks env its first start had (a key this
         // machine has none of): logged by name, never value (`session_manifest.rs`).
         let missing = session.read_meta(|m| {
