@@ -3,8 +3,8 @@
 // Leo, 2026-10-30, on a red card that read "peer_unreachable: <host> (reconnecting, last seen 10s
 // ago: WebSocket protocol error: Handshake not finished); the request was not sent; run `acpmux host
 // ls` and retry after the peer reconnects": "it was literally just loading. Then it gave me that red
-// message, like I could have fucking done something. But no, it was just a slow fucking connection.
-// So, like, that's not the fucking right time to be showing that kind of fucking message."
+// message, like I could have done something. But no, it was just a slow connection.
+// So, like, that's not the right time to be showing that kind of message."
 //
 // So: a chat whose machine is connecting, reconnecting or slow shows nothing (the prompt stays in
 // the composer and goes once the machine answers); a line shows only once the person can act on
