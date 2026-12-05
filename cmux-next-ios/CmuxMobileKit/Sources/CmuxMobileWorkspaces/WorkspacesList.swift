@@ -119,7 +119,7 @@ public struct WorkspacesList: View {
     }
 
     /// The listed Macs: every cmux build as its own Mac (`MacRoster`).
-    private var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
+    var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
     /// A remembered Mac that is no longer listed reads as All Macs.
     var scope: MacScope { MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs) }
     private var scopedMac: MacDevice? { scope.macID.flatMap { id in macs.first { $0.id == id } } }
@@ -294,6 +294,8 @@ public struct WorkspacesList: View {
     /// refresh, "2 need you", or with several Macs how many are online.
     /// It takes the inbox (nil before the list loads): only `WorkspacesListRows` reads the workspaces.
     func subtitle(_ inbox: WorkspaceInbox?) -> String {
+        // cmux on the Mac the page waits on is still starting: said over the cached rows too.
+        if let starting = startingMac { return startingSubtitle(starting) }
         if let mac = scopedMac {
             return "\(displayName(mac)) · " + RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt)
         }
@@ -424,7 +426,9 @@ public struct WorkspacesList: View {
         // placeholder-ok: nothing cached for this team (no list ever loaded); cached rows draw instead.
         let shows = showsSkeleton(inbox)
         return Group {
-            if shows { skeleton(store.isOffline ? "Waiting for a connection…" : "Loading workspaces…") }
+            if shows {
+                skeleton(store.isOffline ? "Waiting for a connection…" : startingMac.map(startingCaption) ?? "Loading workspaces…")
+            }
         }
         .onChange(of: shows || inbox?.isLoading == true, initial: true) { _, loading in
             placeholdersShown = loading && (placeholdersShown || shows)
@@ -748,7 +752,8 @@ public struct WorkspacesList: View {
             // Its show delay keeps a quick load from flashing rows. Taking over from the page's
             // rows, already on screen, it waited with nothing shown: the rows blinked out.
             AnyView(SkeletonList(rows: 4, leadingSquare: nil,
-                                 delay: placeholdersShown ? .zero : theme.motion.skeletonDelay)
+                                 delay: placeholdersShown ? .zero : theme.motion.skeletonDelay,
+                                 caption: startingMac.map(startingCaption))
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("workspaces.loading"))
         }
