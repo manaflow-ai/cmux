@@ -1,9 +1,80 @@
 # cmux next: pane keys (Ctrl-Shift-HJKL), one model
 
-Status: landed 2026-11-08 (resize rule); splits and rows changed 2026-11-11 (see "Splits follow the arrow"). Owner: Chief subagent "Pane move model redesign".
+Status: landed 2026-11-08 (resize rule); splits and rows changed 2026-11-11 (see "Splits follow the arrow"); every
+resize key replaced by one rule 2026-12-04 (see "One edge"; the sections after it are history). Owner: Chief subagent
+"Pane move model redesign".
 User (2026-11-07): "behavior of ctrl shift hjkl is still unintuitive to me, with regards to splits and
 columns, from first principles what is the most sensible way to do this? maybe there's a better
 abstraction than splits and columns".
+
+## One edge (2026-12-04)
+
+User (2026-12-04): "ctrl hjkl behavior for resizing sometimes feels confusing, i think our concept of columns and
+splits needs to be better somehow do you know how? like sometimes im in a column in the right split and i do cmd ctrl
+l and it gets smaller which feels unintuitive, like perhaps if you are on the right most one or left most one, we
+should make it resize the split and the column at the same time, with same logic extrapolated to rows". At the
+window's edge: "maybe make it bigger".
+
+Cause: the split rule below took priority over the column rule. L on the right pane of a split inside a column moved
+the split's divider right, so the focused pane got smaller.
+
+**Rule.** Resize Pane Left / Right / Up / Down (Ctrl-Shift-H / L / K / J, Ctrl-Cmd arrows) moves the focused pane's
+edge on the arrow's side outward, one step. The edge can be a split divider, a strip column's edge, a row edge or a
+dock's inner edge. The focused pane grows. Only the pane across that edge gets smaller. Every other pane keeps its
+pixel size: the app sets the ratios of the splits whose container moved so that their other children keep their
+extent (`ShownResizeRange.ratiosKeepingOtherPanes`, sent in the same transaction as the press). So L on the rightmost
+pane of a split in a column widens the column, and the split's left pane stays where it is.
+
+- **Wall.** When the edge on the arrow's side is the window's own edge, the pane grows across its other edge. The
+  pane's own key never makes it smaller. To make a pane smaller, grow its neighbor.
+- **Free edge.** An edge with no pane across it (the open right end of a lone strip column, the inner edge of an
+  overlay side dock) moves outward on its own key. From the window's edge it follows the arrow: H narrows a lone
+  column, as before.
+- **Docks.** A docked side dock is the pane across the strip's end. A top or bottom dock is the pane across the strip's
+  top or bottom. The column beside a dock shrinks it. On the dock, its inner edge grows it, and its outer edge is a
+  wall (so it grows it too).
+- **Limit.** An edge at its limit (a minimum pane size, the widest share, the edge of the part of the strip the
+  window shows) refuses the press. No other edge moves instead.
+- **Press back.** The opposite key on the same pane is no longer the undo. The press back is the same key on the pane
+  across the edge (H on the right pane, then L on the left pane).
+
+| Focused pane | H | L | K / J |
+| --- | --- | --- | --- |
+| Left pane of a split, split screen | grows across its right edge (wall) | divider right | refused |
+| Right pane of a split, split screen | divider left | grows across its left edge (wall) | refused |
+| Right pane of a split in a strip column with a column after it | divider left | column trade: the column grows, the split's left pane keeps its width | column fills the height: refused |
+| Left pane of a split in a middle strip column | column trade: the column grows left, the right pane keeps its width | divider right | same |
+| Lone strip column narrower than the window | narrows (free edge follows the arrow); beside a left docked dock, the dock shrinks | widens into the empty area (free edge), beside a docked dock too | refused |
+| Lone strip column at full width | narrows (its free right edge follows the arrow) | refused; the right pane of a split in it grows across its left edge | refused |
+| First / last strip column | grows across its right / left edge (trade) | same | refused |
+| Lone column beside a docked side dock | the dock shrinks (dock on the left) | the dock shrinks (dock on the right, once the column fills the strip); the other key grows the column across the dock's edge too | refused |
+| First / last of several strip columns beside a docked side dock | the strip's end is a wall: the column grows across its other edge (a dock width change would rescale every strip column, as their widths are shares of the strip) | same | refused |
+| Docked side dock | grows (inner edge, or wall then inner edge) | grows | refused (rows in a lone side dock still move) |
+| Overlay side dock | its inner edge is free: the inner key grows it, the outer key (wall) narrows it | same | refused |
+| Top / bottom dock | refused | refused | grows (inner edge or wall) |
+| Row (rows-v1) | horizontal rule of its column | same | the row edge on the arrow's side moves out; the first row's K and the last row's J grow the row across its other edge |
+
+Notes and limits:
+
+- The logic is in Swift (`PaneResize`, `ShownResizeRange`), not in the Rust reducer: it reads the shown geometry
+  (pixel minimums, the camera) that only the app has. The Rust FFI rules (trade, row heights, dock width, ratio and
+  column width ranges) did not change.
+- Splits inside rows get no kept ratios: a row change goes through `LayoutModel.setRowHeights`, not a transaction of
+  ratios and widths.
+- A strip column whose width change moves the camera (it narrows on its own beside a full-width column) keeps its
+  split ratios: which of its edges a person sees move depends on the camera.
+- In a row-major orientation a side dock's top and bottom edges are walls.
+- A scrolling row stack (rows-v1 heights above 1000 permille) sizes the upper row of an edge alone (the Rust row rule):
+  K on a lower row shrinks the row above it, and the focused row slides up without growing. A trade there needs the
+  rule to trade in scrolling stacks too (a Rust change, not in this one).
+- A press steps from the size the screen shows and stops at the size it can show: a top or bottom dock inside its
+  panes' minimum and its share of the window (`ShownResizeRange.bandHeight`), a side dock inside `dockWidth`, a last
+  column narrowing on its own only where the window shows it (`ShownResizeRange.shows`).
+
+Tests: `KeyboardResizeGrowShrinkTests` (one row per container case: the edge on the key's side moves out, the opposite
+side stays, only the panes across the edge get smaller), `KeyboardResizeSplitDividerTests`, the
+`KeyboardResizeArrowDirectionTests` suites, `KeyboardResizeLastColumnScrollTests`,
+`KeyboardResizeLoneColumnBesideDockTests`, `KeyboardResizeShownLimitTests` and the `KeyboardResizeRows*` suites.
 
 ## Splits follow the arrow (2026-11-11)
 

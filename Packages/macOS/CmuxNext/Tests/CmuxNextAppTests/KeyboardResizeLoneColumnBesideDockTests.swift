@@ -9,11 +9,14 @@ import Testing
 /// focused, the same key moved the browser's far right edge left instead: the column narrowed on its own and left an
 /// empty strip between it and the window's right edge, while the divider a person sees stayed still.
 ///
-/// Rule now: the lone column's only divider is the dock's inner edge, and it follows the arrow, whichever of the two
-/// panes has the focus. The column keeps its far edge at the window's edge, so no press leaves an empty area.
+/// Rule now (pane keys, "One edge", 2026-12-04): a key moves the focused pane's edge on its side outward, and at the
+/// window's edge the pane grows across its other edge. The lone column's only divider is the dock's inner edge: both
+/// keys on the column grow it across that divider (the dock shrinks), both keys on the dock grow the dock. The column
+/// keeps its far edge at the window's edge, so no press leaves an empty area.
 ///
-/// Before (#34123, 2026-11-03, kept by 0193eeb02b7 on 2026-11-11): a lone column always got wider or narrower on its own
-/// across its far edge.
+/// Before: from 2026-11-23 to 2026-12-03 the divider followed the arrow whichever pane had the focus; from #34123
+/// (2026-11-03, kept by 0193eeb02b7 on 2026-11-11) a lone column always got wider or narrower on its own across its far
+/// edge.
 nonisolated struct KeyboardResizeLoneColumnBesideDockTests {
     typealias Grid = KeyboardResizeGrowShrinkTests
 
@@ -47,32 +50,20 @@ nonisolated struct KeyboardResizeLoneColumnBesideDockTests {
         return dockOnLeft ? web.minX : web.maxX
     }
 
-    /// Ctrl-Shift-H / L on the column move the divider between it and the dock left / right by a step, as the same keys
-    /// do with the dock focused; the column's far edge stays at the window's edge.
+    /// Ctrl-Shift-H and L on the column both grow it across the divider beside the dock (the divider moves toward the
+    /// dock); the column's far edge stays at the window's edge.
     @Test(arguments: [true, false])
-    func theDividerBesideTheDockFollowsTheArrow(_ dockOnLeft: Bool) throws {
+    func theColumnGrowsAcrossTheDividerBesideTheDock(_ dockOnLeft: Bool) throws {
         let layout = dockOnLeft ? Self.leftDock : Self.rightDock
         let start = try #require(Self.shown(layout)["web"])
         let divider = try Self.divider(layout, dockOnLeft: dockOnLeft)
         for direction in [LayoutDirection.left, .right] {
             let pressed = try #require(Grid.press("web", direction, layout), "\(direction) on the column moved nothing")
             let moved = try Self.divider(pressed, dockOnLeft: dockOnLeft) - divider
-            #expect(direction == .left ? moved < -1 : moved > 1, "\(direction): the divider beside the dock moved \(moved)")
+            #expect(dockOnLeft ? moved < -1 : moved > 1, "\(direction): the divider beside the dock moved \(moved)")
             let web = try #require(Self.shown(pressed)["web"])
             let farEdge = dockOnLeft ? web.maxX - start.maxX : web.minX - start.minX
             #expect(abs(farEdge) < 0.5, "\(direction): the column's far edge left the window's edge by \(farEdge)")
-        }
-    }
-
-    /// Beside a left dock (Lawrence's screen) the column and the dock focused move the same divider the same way: one
-    /// key, one edge. (A right dock focused keeps its grow/shrink rule, so there H moves its edge right: not this case.)
-    @Test func theColumnAndALeftDockMoveTheSameDivider() throws {
-        let layout = Self.leftDock
-        for direction in [LayoutDirection.left, .right] {
-            let fromColumn = try #require(Grid.press("web", direction, layout), "\(direction) on the column moved nothing")
-            let fromDock = try #require(Grid.press("chat", direction, layout), "\(direction) on the dock moved nothing")
-            let (a, b) = (try Self.divider(fromColumn, dockOnLeft: true), try Self.divider(fromDock, dockOnLeft: true))
-            #expect(abs(a - b) < 0.5, "\(direction): the column moved the divider to \(a), the dock to \(b)")
         }
     }
 
@@ -89,17 +80,18 @@ nonisolated struct KeyboardResizeLoneColumnBesideDockTests {
         }
     }
 
-    /// The press back puts both panes where they were.
+    /// The press back is the same key on the pane across the divider: a press on the column, then the same key on the
+    /// dock, puts both panes where they were.
     @Test(arguments: [true, false])
-    func thePressBackPutsBothPanesBack(_ dockOnLeft: Bool) throws {
+    func theSameKeyOnTheDockPutsBothPanesBack(_ dockOnLeft: Bool) throws {
         let layout = dockOnLeft ? Self.leftDock : Self.rightDock
         let start = Self.shown(layout)
-        for (there, back) in [(LayoutDirection.left, LayoutDirection.right), (.right, .left)] {
-            let moved = try #require(Grid.press("web", there, layout), "\(there) moved nothing")
-            let returned = try #require(Grid.press("web", back, moved), "\(back) after \(there) moved nothing")
+        for direction in [LayoutDirection.left, .right] {
+            let moved = try #require(Grid.press("web", direction, layout), "\(direction) on the column moved nothing")
+            let returned = try #require(Grid.press("chat", direction, moved), "\(direction) on the dock after it moved nothing")
             for (pane, frame) in start {
                 let now = try #require(Self.shown(returned)[pane])
-                #expect(abs(now.minX - frame.minX) < 0.5 && abs(now.maxX - frame.maxX) < 0.5, "\(there) then \(back): \(pane) \(frame) -> \(now)")
+                #expect(abs(now.minX - frame.minX) < 0.5 && abs(now.maxX - frame.maxX) < 0.5, "\(direction) on both: \(pane) \(frame) -> \(now)")
             }
         }
     }

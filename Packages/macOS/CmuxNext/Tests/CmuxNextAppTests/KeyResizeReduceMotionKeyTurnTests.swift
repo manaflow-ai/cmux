@@ -47,9 +47,10 @@ struct KeyResizeReduceMotionKeyTurnTests {
         try #require(rig.root.context.reduceMotion || !rig.root.context.animatesPaneLayout, "the press would spring")
         let host = try #require(rig.root.context.hosts["p2"])
         let surfaces = try ["p1", "p2"].map { try PaneContentPolicyTests.surface($0, in: rig) }
+        // H on p2 and L on p1 move the divider between them each way (pane keys, "One edge").
         for direction in [LayoutDirection.left, .right, .left] {
             let before = host.frame
-            #expect(PaneResize.press("p2", direction, model: rig.model, view: rig.root))
+            #expect(PaneResize.press(direction == .right ? "p1" : "p2", direction, model: rig.model, view: rig.root))
             #expect(host.frame == before, "a \(direction) press with no spring moved p2 in the key's turn, before its terminal had its grid")
             #expect(try rig.screen.frameInput.presentationWaiting, "a \(direction) press with no spring did not wait for the next frame tick")
             #expect(await Self.endKeyTurn(surfaces), "a \(direction) press's sizes drawn ahead did not go to Ghostty in 1 s of main turns")
@@ -61,7 +62,7 @@ struct KeyResizeReduceMotionKeyTurnTests {
         // No pass comes: nothing is awaited from the press to the last tick, so the main run loop never ends a turn and
         // the size drawn ahead never goes to Ghostty. The snap must not wait for it.
         let before = host.frame, bound = Int(TerminalFramePresenter.resizeHoldTicks) + 1
-        try #require(PaneResize.press("p2", .right, model: rig.model, view: rig.root), "the last press moved nothing")
+        try #require(PaneResize.press("p1", .right, model: rig.model, view: rig.root), "the last press moved nothing")
         // A press that drew no size ahead would show at the first tick whatever the snap waits for.
         #expect(surfaces.contains { $0.frameOwnership.pendingAhead != nil }, "the last press drew no size ahead: the snap has nothing to wait for")
         var ticks = 0

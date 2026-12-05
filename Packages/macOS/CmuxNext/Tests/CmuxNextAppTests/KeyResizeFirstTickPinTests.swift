@@ -95,8 +95,9 @@ struct KeyResizeFirstTickPinTests {
 
         var sizes: [PaneID: CGSize] = [:]
         for pane in panes { sizes[pane] = try Self.surface(pane, in: rig).frame.size }
+        // The reverse of Ctrl-Shift-H on p2 is Ctrl-Shift-L on p1, the pane across the same edge (pane keys, "One edge").
         #expect(PaneResize.press("p2", .left, model: rig.model, view: rig.root))
-        #expect(PaneResize.press("p2", .right, model: rig.model, view: rig.root))
+        #expect(PaneResize.press("p1", .right, model: rig.model, view: rig.root))
         frames = 0
         while frames < 240, rig.frame() { frames += 1 }
         rig.commit()
