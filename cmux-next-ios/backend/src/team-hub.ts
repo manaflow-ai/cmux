@@ -275,7 +275,22 @@ export interface MacPresence {
   awake?: boolean | null
   /** How long ago (ms, at most LAST_PING_AGE_CAP_MS) the open socket's last application ping was; absent when it never pinged. */
   lastPingAgeMs?: number
+  /**
+   * Why the Mac went offline, as it said before it let go (PROTOCOL.md "Why a Mac is offline"): only for an offline
+   * Mac, and for an online one whose half-open socket said `sleep` (asleep). Absent when it went away without saying.
+   */
+  offlineReason?: OfflineReason
+  /** When the Mac said so (ISO 8601), with `offlineReason`. */
+  offlineAt?: string
 }
+
+/**
+ * Why a Mac said it is going offline (`going_offline`, PROTOCOL.md "Why a Mac is offline"): cmux quit, the Mac going to
+ * sleep, iPhone connections turned off on it, or its account signed out. Only these words are ever stored or listed.
+ */
+export const OFFLINE_REASONS = ["quit", "sleep", "connections_off", "signed_out"] as const
+export type OfflineReason = (typeof OFFLINE_REASONS)[number]
+const isOfflineReason = (v: unknown): v is OfflineReason => typeof v === "string" && (OFFLINE_REASONS as ReadonlyArray<string>).includes(v)
 
 /** A Mac's peer relay offer as presence carries it (cmux-mobile-link `peer_relay.rs` `PeerRelayOffer`). */
 export interface PeerRelayOffer {
@@ -463,6 +478,9 @@ export class TeamHub extends DurableObject<Env> {
     addColumn("macs", "last_ping_at")
     // The Mac's last signaling connects, JSON ms (connectivity alerts: a host that restarted).
     addColumn("macs", "connects")
+    // Why the Mac said it was going offline and when (ms), until its next socket connects (`goingOffline`).
+    addColumn("macs", "offline_reason")
+    addColumn("macs", "offline_at", "INTEGER")
     // Devices deleted here, so a database read that raced the deletion cannot seed them back.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS forgotten (device_id TEXT PRIMARY KEY)`)
     // The last turn-ending push per Mac and session (`turnPushAllowed`); rows older than the window go.
@@ -1153,6 +1171,24 @@ export class TeamHub extends DurableObject<Env> {
     this.broadcast(att.teamId, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
   }
 
+  /**
+   * `going_offline` from a Mac socket (PROTOCOL.md "Why a Mac is offline"): the Mac says why it is about to let go (cmux
+   * quit, sleep, iPhone connections off, signed out). Kept until that Mac's next socket connects, and listed for it while it
+   * is offline (and while its half-open socket said `sleep`). Answered `offline_noted` with the reason kept (null for a
+   * word this hub does not know: nothing is kept), so the Mac lets go only once the hub has it. A `sleep` is announced at
+   * once, since its socket stays open; the others are announced by the close that follows. Only the owner's own devices
+   * ever hear it: the hub is the user's own.
+   */
+  private goingOffline(ws: WebSocket, att: Attachment, reason: unknown) {
+    if (att.kind !== "mac") return this.error(ws, "bad_request", "only a Mac goes offline")
+    const kept = isOfflineReason(reason) ? reason : null
+    if (kept) this.sql.exec(`UPDATE macs SET offline_reason = ?, offline_at = ? WHERE device_id = ?`, kept, Date.now(), att.deviceId)
+    try {
+      ws.send(JSON.stringify({ type: "offline_noted", reason: kept }))
+    } catch {}
+    if (kept === "sleep") this.broadcast(att.teamId, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
+  }
+
   /** `mailbox_ack` from a Mac socket: settles that Mac's own queued items; anything else is ignored or refused. */
   private mailboxAck(ws: WebSocket, att: Attachment, results: unknown) {
     if (att.kind !== "mac") return this.error(ws, "bad_request", "only a Mac acknowledges mailbox items")
@@ -1240,7 +1276,8 @@ export class TeamHub extends DurableObject<Env> {
     if (att.kind === "mac") {
       this.sql.exec(
         `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at, model_kind) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, owner_user_id = excluded.owner_user_id, owner_project_id = excluded.owner_project_id, team_id = excluded.team_id, last_seen_at = excluded.last_seen_at, model_kind = COALESCE(excluded.model_kind, macs.model_kind)`,
+         ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, owner_user_id = excluded.owner_user_id, owner_project_id = excluded.owner_project_id, team_id = excluded.team_id, last_seen_at = excluded.last_seen_at, model_kind = COALESCE(excluded.model_kind, macs.model_kind),
+           offline_reason = NULL, offline_at = NULL`,
         att.deviceId,
         att.name,
         att.userId,
@@ -1282,6 +1319,7 @@ export class TeamHub extends DurableObject<Env> {
       }
       if (f.type === "mailbox_ack") return this.mailboxAck(ws, att, f.results)
       if (f.type === "peer_relay") return this.peerRelay(ws, att, (f as { url?: unknown }).url)
+      if (f.type === "going_offline") return this.goingOffline(ws, att, (f as { reason?: unknown }).reason)
       if (f.type === "link_stat") return message.length > MAX_LINK_STAT_FRAME ? undefined : this.linkStat(ws, att, f as Record<string, unknown>)
       if (f.type !== "signal") return this.error(ws, "bad_request", "unknown frame type")
       if (typeof f.to !== "string" || !UUID.test(f.to)) return this.error(ws, "bad_request", "to must be a deviceId")
@@ -1562,8 +1600,18 @@ export class TeamHub extends DurableObject<Env> {
 
   private macRow(deviceId: string) {
     return this.sql
-      .exec<{ name: string; owner_user_id: string; owner_project_id: string | null; team_id: string | null; last_seen_at: number | null; machine_id: string | null; model_kind: string | null }>(
-        `SELECT name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id, model_kind FROM macs WHERE device_id = ?`,
+      .exec<{
+        name: string
+        owner_user_id: string
+        owner_project_id: string | null
+        team_id: string | null
+        last_seen_at: number | null
+        machine_id: string | null
+        model_kind: string | null
+        offline_reason: string | null
+        offline_at: number | null
+      }>(
+        `SELECT name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id, model_kind, offline_reason, offline_at FROM macs WHERE device_id = ?`,
         deviceId
       )
       .toArray()[0]
@@ -1582,6 +1630,9 @@ export class TeamHub extends DurableObject<Env> {
     const ws = this.open(deviceId)
     const quietMs = ws ? this.quietMs(ws, now) : undefined
     const live = ws ? this.liveness(ws, now) : undefined
+    // What the Mac said before it let go: for an offline Mac, and for an online one only when it said `sleep` (its socket
+    // stays half open while it sleeps). A `quit` still on an open socket is the moment before its close.
+    const reason = isOfflineReason(r.offline_reason) && (!ws || r.offline_reason === "sleep") ? r.offline_reason : undefined
     return {
       deviceId,
       name: r.name,
@@ -1593,7 +1644,8 @@ export class TeamHub extends DurableObject<Env> {
       kind: r.model_kind ?? null,
       ...(quietMs !== undefined ? { quietMs } : {}),
       ...(live ? { awake: live.awake, ...(live.lastPingAgeMs !== undefined ? { lastPingAgeMs: live.lastPingAgeMs } : {}) } : {}),
-      ...(ws && this.attach(ws).peerRelay ? { peerRelay: { deviceId, userId: r.owner_user_id, ...this.attach(ws).peerRelay! } } : {})
+      ...(ws && this.attach(ws).peerRelay ? { peerRelay: { deviceId, userId: r.owner_user_id, ...this.attach(ws).peerRelay! } } : {}),
+      ...(reason ? { offlineReason: reason, ...(r.offline_at ? { offlineAt: new Date(r.offline_at).toISOString() } : {}) } : {})
     }
   }
 
@@ -1619,7 +1671,7 @@ export class TeamHub extends DurableObject<Env> {
     return heard > 0 ? Math.max(0, now - heard) : undefined
   }
 
-  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, kind, quietMs, awake, lastPingAgeMs, peerRelay}`. */
+  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, kind, quietMs, awake, lastPingAgeMs, peerRelay, offlineReason, offlineAt}`. */
   private presenceOf(deviceId: string, now: number = Date.now()) {
     const p = this.presence(deviceId, now)!
     // What the team hears now is what `announceFlips` compares against.
@@ -1635,7 +1687,8 @@ export class TeamHub extends DurableObject<Env> {
       ...(p.quietMs !== undefined ? { quietMs: p.quietMs } : {}),
       ...(p.awake !== undefined ? { awake: p.awake } : {}),
       ...(p.lastPingAgeMs !== undefined ? { lastPingAgeMs: p.lastPingAgeMs } : {}),
-      ...(p.peerRelay ? { peerRelay: p.peerRelay } : {})
+      ...(p.peerRelay ? { peerRelay: p.peerRelay } : {}),
+      ...(p.offlineReason ? { offlineReason: p.offlineReason, ...(p.offlineAt ? { offlineAt: p.offlineAt } : {}) } : {})
     }
   }
 

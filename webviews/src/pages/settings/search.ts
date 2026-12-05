@@ -3,6 +3,7 @@
 // exact words, camelCase/dot-key tokens, semantic synonyms, and a 1-edit typo fallback when exact
 // matching finds nothing) so short queries never spam unrelated mid-word substrings ("tes" never
 // matches "updates" or "latest").
+import { cloudV1Only } from "./cloudBackendGates";
 import { categoryById, homes, shownSidebarSections, type Category, type CategoryGroup } from "./categories";
 import { CLOUD_MODELS_FOCUS } from "./router";
 import { valueText } from "./format";
@@ -57,6 +58,9 @@ function visibleSearchCategories(devBuild: boolean): Category[] {
 // Rows the page never lists: appearance.themeEdits is the theme pickers' "(custom)" themes and
 // appearance.favoriteThemes their stars.
 const UNLISTED = new Set(["appearance.themeEdits", "appearance.favoriteThemes"]);
+/** A row search never offers: one the page never lists, or one only the first Cloud read, which the page no
+ * longer draws (cloudBackendGates.ts): its result opened Settings > Cloud on a row that is not there. */
+const unlisted = (key: string) => UNLISTED.has(key) || cloudV1Only(key);
 
 /** Maps every visible schema row key to the sidebar category and group that actually renders it. */
 const visibleSectionByKey = new Map<string, string>();
@@ -71,13 +75,13 @@ function buildVisibleGroups(category: Category): CategoryGroup[] {
       const rows: SchemaRow[] = [];
       if (spec.leadWidget === "backgroundShelf") {
         const bg = rowsByKey.get("appearance.background");
-        if (bg && !UNLISTED.has(bg.key)) {
+        if (bg && !unlisted(bg.key)) {
           seen.add(bg.key);
           rows.push(bg);
         }
       }
       for (const key of spec.rows) {
-        if (seen.has(key) || UNLISTED.has(key)) continue;
+        if (seen.has(key) || unlisted(key)) continue;
         const row = rowsByKey.get(key);
         if (!row) continue;
         seen.add(key);
@@ -96,7 +100,7 @@ function buildVisibleGroups(category: Category): CategoryGroup[] {
   return category.groups
     .map((group) => ({
       ...group,
-      rows: group.rows.filter((row) => !UNLISTED.has(row.key) && ROW_LEVELS.levels[row.key] !== "hidden"),
+      rows: group.rows.filter((row) => !unlisted(row.key) && ROW_LEVELS.levels[row.key] !== "hidden"),
     }))
     .filter((group) => group.rows.length > 0);
 }
@@ -438,7 +442,7 @@ function runFilterPass(
       const scoredRows: Array<{ row: SchemaRow; score: number; order: number }> = [];
       for (let rowOrder = 0; rowOrder < group.rows.length; rowOrder += 1) {
         const row = group.rows[rowOrder]!;
-        if (UNLISTED.has(row.key)) continue;
+        if (unlisted(row.key)) continue;
         const score = scoreRow(row, valueOf(row.key), terms, phrase, context, allowFuzzy);
         if (score > 0) scoredRows.push({ row, score, order: rowOrder });
       }

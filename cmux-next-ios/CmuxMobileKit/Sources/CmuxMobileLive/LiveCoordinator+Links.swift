@@ -900,6 +900,8 @@ extension LiveCoordinator {
         for session in sessions.values { session.link.send(.target(nil)) }
         // No Mac knows this iPhone now: the sign-ins they handed over and the choices go too.
         await MacSignIns.shared.forgetAll()
+        // The Macs forgot this iPhone's folder grants with its pairing (hostd drop_phone): the choices go too.
+        MacFolderAccess.shared.forgetAll()
         pairing.keys.reset()
         pairing.push?.reset(user: userID)
         removedFromMacsCount += 1

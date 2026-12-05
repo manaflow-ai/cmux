@@ -178,6 +178,12 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Notifications", symbol: "bell",
                                       value: notificationPermission?.rootValue(push: BuildCapabilities.current.push))
                     }
+                    // Which Macs' folders this iPhone may browse (Browse Folders…'s first-use alert, Aziz 2026-12-04).
+                    NavigationLink(value: SettingsRoute.folderAccess) {
+                        SettingsLabel("Folders on Macs", symbol: "folder",
+                                      value: FolderAccessPage.value(.shared, macs: MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)))
+                    }
+                    .accessibilityIdentifier("settings.folderAccess")
                     Toggle(isOn: $settings.requireFaceID) {
                         SettingsLabel("Require Face ID", symbol: "faceid")
                     }
@@ -338,6 +344,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .composer: ComposerPage(settings: settings)
         case .browser: BrowserSettingsPage(settings: settings, store: store)
         case .browserSignInsMac(let macID): BrowserSignInsMacPage(macID: macID, store: store)
+        case .folderAccess: FolderAccessPage(store: store)
+        case .folderAccessMac(let macID): FolderAccessMacPage(macID: macID, store: store)
         case .accentColor: AccentColorPage(accents: accentTheme)
         case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs,
                                                        permission: notificationPermission)
@@ -373,6 +381,10 @@ public enum SettingsRoute: Hashable, Sendable {
     case browser
     /// Browser → Sign-ins from Macs → one Mac's page (Ask, Always Allow, Never Allow).
     case browserSignInsMac(String)
+    /// Folders on Macs: whether this iPhone may browse each Mac's folders.
+    case folderAccess
+    /// Folders on Macs → one Mac's page (Ask, Allow, Don't Allow).
+    case folderAccessMac(String)
     /// Chief Calls: the OpenAI API key, model and voice for live calls with Chief.
     case chiefCalls
     /// Terminal → Terminal Size When Shared, and one Mac's page under it.
@@ -400,8 +412,13 @@ public enum SettingsRoute: Hashable, Sendable {
             self = .devices
             return
         }
+        // `folderAccessMac:<mac id>`: one Mac's Folders on Macs page (its captures).
+        if name.hasPrefix("folderAccessMac:"), name.count > "folderAccessMac:".count {
+            self = .folderAccessMac(String(name.dropFirst("folderAccessMac:".count)))
+            return
+        }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
-                                    .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
+                                    .folderAccess, .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
                                     .longPressMenus, .devSwitches, .help]
         guard let route = all.first(where: { "\($0)" == name }) else {
             // A registered feature's page, by its id (SettingsFeatureRows).
