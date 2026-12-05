@@ -11,6 +11,7 @@ export type QueuedActions = { retry?: ReactNode; fork?: ReactNode };
 // in acpmux support or hunk decisions reach memoized rows without changing their versions.
 import type { AnswerBlock } from "../subagents/restart";
 import { createContext, type ReactNode } from "react";
+import type { TamperingEvidence } from "./testTamperingModel";
 import { agentName } from "../agents";
 import type { FailureRoute } from "../failureCopy";
 import type { HunkReview } from "../changes/hunkReview";
@@ -70,6 +71,7 @@ export type TurnActions = {
   /// Answer a tagged ask (NextStepCard.tsx) via the composer's send path, so it shows as the reader's
   /// prompt and starts the next turn. Absent where the pane cannot send; the card then draws no buttons.
   answer?: (text: string) => Promise<void>;
+  restoreTestTampering?: (finding: TamperingEvidence) => Promise<void>;
   /// Why `answer` is absent (subagents/restart.ts `answerBlock`): the card says it in its last row.
   answerBlock?: AnswerBlock;
   /// The chat's agent name (agents.ts `agentName`); answers quote the ask under it (nextStepAsk.ts `answerPrompt`).

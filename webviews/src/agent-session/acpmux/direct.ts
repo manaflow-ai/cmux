@@ -17,6 +17,7 @@ import { pageAttention } from "./attention";
 import { pageScrollQuiet } from "./scrollQuiet";
 import { replyRowKey } from "./replyRowKey";
 import { sentFrom, type SentFrom } from "./conversation/sentFromHarness";
+import { restoreTestTampering, type TestTamperingRestoreTarget } from "./testTamperingRestore";
 import { stuckAttention } from "./loopEpisode";
 import { markAgentProgressSource } from "./subagents/agentProgressSource";
 import type { RaceRecord, RaceStart } from "./races/model";
@@ -1830,6 +1831,7 @@ export class AcpmuxDirectClient {
   private features = new Set<string>();
   /// `_meta.acpmux.origin: "local"`; else WebSocket is remote, never pooled.
   private localOrigin = false;
+  canRestoreTestTampering = false;
   /// Origin acpmux names, else `unknown`.
   private origin: NonNullable<AcpmuxSnapshot["origin"]> = "unknown";
   /// On the person's own Cloud machine.
@@ -2830,6 +2832,7 @@ export class AcpmuxDirectClient {
       const extensions = initialized?._meta?.acpmux?.extensions;
       this.extensions = Array.isArray(extensions) ? extensions.map(String) : [];
       this.localOrigin = initialized?._meta?.acpmux?.origin === "local";
+      this.canRestoreTestTampering = initialized?._meta?.acpmux?.testTamperingRestore === true;
       // `queue_approve`: owner Approve/Decline; `queue_get`: held prompt.
       this.queueApproval = Array.isArray(features) && features.includes("queueApproval");
       this.queueGet = Array.isArray(features) && features.includes("queueGet");
@@ -6040,6 +6043,16 @@ export class AcpmuxDirectClient {
   /// Toggles `seq`'s mark; answers all marks.
   setBookmark(sessionId: string, seq: number, bookmarked: boolean): Promise<unknown> {
     return this.request("_acpmux/bookmark_set", { sessionId, seq, bookmarked });
+  }
+
+  restoreTestTampering(target: TestTamperingRestoreTarget): Promise<void> {
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return Promise.reject(new Error(translate("testTampering.restoreUnavailable")));
+    return restoreTestTampering(
+      (method, params, deadline) => this.request(method, params, deadline),
+      sessionId,
+      target,
+    );
   }
 
   /// cmux-next.json's prompts (savedPrompts.ts).
@@ -11361,7 +11374,7 @@ export class AcpmuxDirectClient {
       const itemIndex = items.findIndex((item) => item.tool?.id === callId);
       const previous = itemIndex >= 0 ? items[itemIndex] : undefined;
       const merged = this.holdEdit(
-        mergeToolItem(previous, withRecipient(update, event.msg.params), callId, text, event.at),
+        mergeToolItem(previous, withRecipient(update, event.msg.params), callId, text, event.at, event.seq),
         itemIndex < 0 || items[itemIndex].tool?.status === "pending",
       );
       if (
