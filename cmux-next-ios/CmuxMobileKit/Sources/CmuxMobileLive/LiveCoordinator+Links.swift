@@ -27,11 +27,11 @@ extension LiveCoordinator {
             guard let self, let session, !session.macID.isEmpty else { return }
             switch signal {
             case .phase(let phase):
-                self.incidents.link(macID: session.macID, name: session.name, Self.incidentState(phase))
+                self.incidents.link(macID: session.macID, name: session.name, Self.incidentState(phase), path: Self.ledgerPath(phase))
             case .dropped(let reason):
                 self.incidents.dropped(macID: session.macID, reason: reason)
-            case .dialFailed(let reason):
-                self.incidents.dialFailed(macID: session.macID, reason: reason)
+            case .dialFailed(let reason, let code):
+                self.incidents.dialFailed(macID: session.macID, reason: reason, code: code)
             }
         }
         session.link.endpoint = { [weak self] macID in
@@ -1566,6 +1566,12 @@ extension LiveCoordinator {
         case .waiting(let transport, _, let reason, _): .trying(transport: transport.rawValue, reason: reason, newDial: false)
         case .connected(let transport, _, _): .connected(transport: transport.rawValue)
         }
+    }
+
+    /// A connected link's path as the connection ledger reads it (`LinkPathKind`'s raw value).
+    nonisolated static func ledgerPath(_ phase: LinkMachine.Phase) -> String? {
+        if case .connected(_, let path, _) = phase { return path.rawValue }
+        return nil
     }
 
     /// The kind of network a path description names (`en0,pdp_ip0 via …`): its preferred interface.

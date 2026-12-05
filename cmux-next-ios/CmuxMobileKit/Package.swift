@@ -42,6 +42,8 @@ let package = Package(
         .package(path: "../../Packages/Shared/CmuxAuthRuntime"),
         // Connectivity observability: verbose for the cmux team, sampled for everyone.
         .package(path: "../../Packages/Shared/CmuxConnectivityTelemetry"),
+        // The record shape and the one entry point of iPhone observability (docs/OBSERVABILITY.md).
+        .package(path: "../../Packages/Shared/CmuxTelemetryUplink"),
         .package(path: "../../Packages/Shared/CMUXAuthCore"),
         .package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),
         // Safari-style tabs (workspaces) and the Messages-style conversation (Chief).
@@ -180,6 +182,7 @@ let package = Package(
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
             .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
+            .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
         ]),
@@ -299,6 +302,7 @@ let package = Package(
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
+            .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
         ]),
