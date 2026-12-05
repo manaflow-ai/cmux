@@ -581,7 +581,10 @@ public final class OnboardingSoundEngine {
 
 /// Thread-safe holder for the live `AVAudioEngine` mutated exclusively on `audioQueue`.
 private nonisolated final class AudioEngineBox: Sendable {
-    private struct Slot {
+    // A plain non-Sendable `Slot` fails region checking in `install` under Swift 6.3
+    // ("'inout sending' parameter 'state' cannot be task-isolated at end of function").
+    // crash-allow: the only `Slot` lives inside `slot`'s Mutex; its engine is read and changed only under that lock.
+    private nonisolated struct Slot: @unchecked Sendable {
         var engine: AVAudioEngine?
         var generation: UInt64 = 0
     }
