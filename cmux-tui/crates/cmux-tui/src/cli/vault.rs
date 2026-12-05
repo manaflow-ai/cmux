@@ -18,7 +18,7 @@ use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use cmux_vault_e2e::client::{DeviceStore, Http, Vault, VaultRef};
+use cmux_vault_e2e::client::{DeviceRecord, DeviceStore, Http, Identity, Vault, VaultRef};
 use cmux_vault_e2e::{Scope, dotenv};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -332,16 +332,33 @@ impl OsDeviceStore {
             && std::env::var_os("CMUX_VAULT_DEVICE_FILE").is_none()
     }
 
-    fn decode(text: &str) -> Option<(String, Zeroizing<Vec<u8>>)> {
+    /// `{"id", "privateKey", "previous": {"id", "privateKey"}?}`: one item, so a move writes both identities at once.
+    fn decode(text: &str) -> Option<DeviceRecord> {
         let parsed: Value = serde_json::from_str(text.trim()).ok()?;
-        let id = parsed.get("id")?.as_str()?.to_owned();
-        let key = cmux_vault_e2e::b64::decode(parsed.get("privateKey")?.as_str()?)?;
-        Some((id, Zeroizing::new(key)))
+        let identity = |v: &Value| -> Option<Identity> {
+            let id = v.get("id")?.as_str()?.to_owned();
+            let key = Zeroizing::new(cmux_vault_e2e::b64::decode(v.get("privateKey")?.as_str()?)?);
+            Some(Identity { id, private_key: key })
+        };
+        let previous = match parsed.get("previous") {
+            Some(p) => Some(identity(p)?),
+            None => None,
+        };
+        Some(DeviceRecord { current: identity(&parsed)?, previous })
+    }
+
+    fn encode(record: &DeviceRecord) -> Zeroizing<String> {
+        let identity = |i: &Identity| json!({"id": i.id, "privateKey": cmux_vault_e2e::b64::encode(&i.private_key)});
+        let mut value = identity(&record.current);
+        if let (Some(previous), Some(fields)) = (&record.previous, value.as_object_mut()) {
+            fields.insert("previous".to_owned(), identity(previous));
+        }
+        Zeroizing::new(value.to_string())
     }
 }
 
 impl DeviceStore for OsDeviceStore {
-    fn load(&self) -> Result<Option<cmux_vault_e2e::client::DeviceRecord>, String> {
+    fn load(&self) -> Result<Option<DeviceRecord>, String> {
         if Self::keychain() {
             // -g: the password on stderr, never in argv.
             let output = cmux_process::Command::new("/usr/bin/security")
@@ -381,10 +398,8 @@ impl DeviceStore for OsDeviceStore {
         }
     }
 
-    fn save(&self, id: &str, private_key: &[u8]) -> Result<(), String> {
-        let record = Zeroizing::new(
-            json!({"id": id, "privateKey": cmux_vault_e2e::b64::encode(private_key)}).to_string(),
-        );
+    fn save(&self, record: &DeviceRecord) -> Result<(), String> {
+        let record = Self::encode(record);
         if Self::keychain() {
             let cmd = acpmux::cli::harness_secret::store_item(
                 "macos",
@@ -530,7 +545,8 @@ pub(super) fn perform(
         }
         Verb::On => {
             let mut status = vault.enroll()?;
-            if status.state == "active" && status.post_quantum == Some(false) {
+            // An active or pending device that keeps a pre-quantum key here moves to its post-quantum one.
+            if vault.needs_upgrade() && status.post_quantum == Some(false) {
                 vault.upgrade()?;
                 status = vault.status()?;
             }
@@ -579,10 +595,17 @@ pub(super) fn perform(
                 ));
             }
             for d in &up.legacy_devices {
-                text.push_str(&format!(
-                    "\n  {} ({}) still has a pre-quantum key: run `cmux vault upgrade` on it, or `cmux vault remove-device {}`.",
-                    d.label, d.id, d.id
-                ));
+                if up.previous_left.as_deref() == Some(d.id.as_str()) {
+                    text.push_str(&format!(
+                        "\n  This device's old key ({}) is still listed: run `cmux vault upgrade` again, or `cmux vault remove-device {}`.",
+                        d.id, d.id
+                    ));
+                } else {
+                    text.push_str(&format!(
+                        "\n  {} ({}) still has a pre-quantum key: run `cmux vault upgrade` on it, or `cmux vault remove-device {}`.",
+                        d.label, d.id, d.id
+                    ));
+                }
             }
             print(serde_json::to_value(&up).unwrap_or_default(), text);
         }
@@ -668,8 +691,8 @@ pub(super) fn perform(
             );
         }
         Verb::Sync => {
-            // A device with a pre-quantum key moves on its next sync; a failure here leaves it as it was (the
-            // upgrade keeps the old identity until the new one is approved) and the sync goes on.
+            // A device with a pre-quantum key moves on its next sync. A failure leaves it working as it was (the
+            // store keeps the old identity, and each step runs again with the same new id) and the sync goes on.
             if vault.needs_upgrade() {
                 let _ = vault.upgrade();
             }

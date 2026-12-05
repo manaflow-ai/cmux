@@ -320,3 +320,28 @@ fn crypto_cost_per_suite() {
         println!("VAULT_CRYPTO_COST {line}");
     }
 }
+
+/// Encap draws P-384 scalar candidates until one is in `[1, n-1]`, at most 4: a candidate of all 0xFF (above n) or of
+/// zeros is passed over, and four bad draws end in `EncapError` instead of a weak or zero scalar.
+#[test]
+fn encap_passes_over_scalars_outside_the_group_and_stops_after_four() {
+    let (sk, pk) = MlKem1024P384::derive_keypair(&[9_u8; 32]);
+    let mut one = [0_u8; 48];
+    one[47] = 1;
+    let mut bytes = vec![3_u8; 32];
+    bytes.extend_from_slice(&[0xFF; 48]);
+    bytes.extend_from_slice(&[0; 48]);
+    bytes.extend_from_slice(&one);
+    let mut rng = Fixed(bytes, 0);
+    let (shared, enc) = MlKem1024P384::encap(&pk, None, &mut rng).unwrap();
+    assert_eq!(rng.1, 32 + 3 * 48, "it read the two bad candidates and stopped at the good one");
+    assert_eq!(MlKem1024P384::decap(&sk, None, &enc).unwrap().0, shared.0);
+
+    let mut bad = vec![3_u8; 32];
+    for _ in 0..4 {
+        bad.extend_from_slice(&[0xFF; 48]);
+    }
+    assert_eq!(hybrid::ENCAP_RANDOM_MAX, bad.len());
+    let refused = MlKem1024P384::encap(&pk, None, &mut Fixed(bad, 0));
+    assert!(matches!(refused, Err(hpke::HpkeError::EncapError)));
+}

@@ -10,8 +10,11 @@
 //!
 //! The shared secret stays secret while either ML-KEM-1024 (FIPS 203) or P-384 ECDH holds, so a recording made today
 //! does not open once a quantum computer breaks elliptic curves. ML-KEM is libcrux-ml-kem (formally verified), P-384
-//! is RustCrypto `p384`, SHA-3 and SHAKE are RustCrypto `sha3`: this file only composes them, and `tests.rs` checks
-//! it against the draft's published test vector (`hybrid_kem_matches_the_draft_test_vector`).
+//! is RustCrypto `p384`, SHA-3 and SHAKE are RustCrypto `sha3`: this file only composes them, and `hybrid_tests.rs`
+//! checks it against the draft's published test vector (`hybrid_kem_matches_the_draft_test_vector`).
+//!
+//! Secrets are wiped on a best-effort basis: the buffers this file owns are `Zeroizing`, but copies made by value
+//! (moves, the libcrux key's own type, the hash states) can stay in memory until it is reused.
 
 use hpke::generic_array::typenum::{Sum, U32, U641, U1024};
 use hpke::kem::SharedSecret;
