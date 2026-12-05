@@ -37,6 +37,10 @@ public final class MockAgentSession: AgentSessionSource {
     /// Characters per streamed chunk and the delay between chunks (≈ 40 chars / 50 ms).
     public var chunkSize = 6
     public var chunkDelay: Duration = .milliseconds(16)
+    /// `CMUX_MOBILE_MOCK_AGENT_WAIT_SECONDS`: each tool, checkpoint restore and handoff start takes
+    /// that long, so a recording can film their spinners. Recording pace, not synchronization.
+    static let recordingWait: Duration? = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_AGENT_WAIT_SECONDS"]
+        .flatMap(Double.init).flatMap { $0 > 0 ? Duration.seconds($0) : nil }
 
     public init(
         summary: AgentSessionSummary, richFirstTurn: Bool = true, history: Bool = true,
@@ -381,7 +385,12 @@ public final class MockAgentSession: AgentSessionSource {
 
     private func tool(_ call: ACPToolCall, runFor ms: Int, finish: ACPToolCallUpdate) async throws {
         emit(.update(.toolCall(call)))
-        try await pause(ms)
+        if let wait = Self.recordingWait {
+            try await sleep(wait)
+            try Task.checkCancellation()
+        } else {
+            try await pause(ms)
+        }
         emit(.update(.toolCallUpdate(finish)))
     }
 

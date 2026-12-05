@@ -130,3 +130,14 @@ fn the_record_names_the_cloud_machine_while_one_holds_the_chat() {
     home.view = Some(view(ME, json!({})));
     assert_eq!(read(&home, Some(held)).unwrap().machine, None);
 }
+
+#[test]
+fn a_failed_copy_is_sent_again_unless_the_chat_is_closed_or_too_large() {
+    let failed = Chat { copy: CopyState::Failed, ..Chat::new(Side::Laptop, 0) };
+    assert!(copy_again(&failed, false), "an open chat's failed copy goes again");
+    assert!(!copy_again(&failed, true), "a closed chat's failed copy waits for a turn");
+    let too_large = Chat { too_large: true, ..failed };
+    assert!(!copy_again(&too_large, false), "a copy past the cap is not sent again");
+    let fine = Chat::new(Side::Laptop, 0);
+    assert!(!copy_again(&fine, false), "nothing to send again");
+}

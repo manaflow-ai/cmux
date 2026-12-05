@@ -1,4 +1,5 @@
 import AVFoundation
+import QuartzCore
 import CoreMedia
 import Foundation
 import os
@@ -44,6 +45,19 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
     public var now: @Sendable () -> UInt64 = { 0 }
     /// After each shown frame, on the decode queue.
     public var shown: @Sendable (Shown) -> Void = { _ in }
+    /// The page's color at its top edge, filling the area between the page and the top of the
+    /// screen (under the toolbar). It takes each frame's color in the same Core Animation
+    /// transaction as the frame is handed to `layer`, on the decode queue, so a page that
+    /// changes its background never shows one frame's color over another frame's page.
+    public let topEdge: CALayer = {
+        let edge = CALayer()
+        edge.backgroundColor = CGColor(gray: 0, alpha: 1)
+        return edge
+    }()
+    /// The top edge's color changed (quantized, so not on every frame), on the decode queue:
+    /// the toolbar reads it for its own light or dark.
+    public var topColorChanged: @Sendable (CGColor) -> Void = { _ in }
+    private var lastTopKey: UInt32?
 
     /// Draws a picture on the layer once the host has laid the layer out for it.
     public typealias Draw = @Sendable () -> Void
@@ -327,6 +341,72 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
         }
         let renderer = layer.sampleBufferRenderer
         if renderer.status == .failed { renderer.flush() }
-        renderer.enqueue(sample)
+        // TODO(stream-top-color): when the Mac sends each frame's page background with the frame
+        // (a field beside the access unit in RemoteBrowserWire), use that value here instead of
+        // sampling the picture; it is exact where a page's top row is an image.
+        if let color = Self.topColor(of: pixels) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            topEdge.backgroundColor = color.cgColor
+            renderer.enqueue(sample)
+            CATransaction.commit()
+            let key = color.key
+            if key != lastTopKey {
+                lastTopKey = key
+                topColorChanged(color.cgColor)
+            }
+        } else {
+            renderer.enqueue(sample)
+        }
+    }
+
+    /// A color read from a decoded picture, 0...1 per channel.
+    struct TopColor: Equatable {
+        var red: Double
+        var green: Double
+        var blue: Double
+        var cgColor: CGColor { CGColor(srgbRed: red, green: green, blue: blue, alpha: 1) }
+        /// 5 bits per channel: a change smaller than that is the same color to the toolbar.
+        var key: UInt32 {
+            func q(_ v: Double) -> UInt32 { UInt32(max(0, min(31, (v * 31).rounded()))) }
+            return q(red) << 10 | q(green) << 5 | q(blue)
+        }
+    }
+
+    /// The page's color along its top: the median of a few samples across the picture's second
+    /// row (the first can carry an encoder's edge), in the 4:2:0 bi-planar video-range format
+    /// the decoder makes (BT.709 unless the picture says BT.601). Nil for another format.
+    static func topColor(of pixels: CVPixelBuffer) -> TopColor? {
+        guard CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+              CVPixelBufferGetPlaneCount(pixels) == 2 else { return nil }
+        let width = CVPixelBufferGetWidth(pixels), height = CVPixelBufferGetHeight(pixels)
+        guard width >= 8, height >= 4 else { return nil }
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        guard let yBase = CVPixelBufferGetBaseAddressOfPlane(pixels, 0),
+              let cBase = CVPixelBufferGetBaseAddressOfPlane(pixels, 1) else { return nil }
+        let yRow = yBase.advanced(by: 2 * CVPixelBufferGetBytesPerRowOfPlane(pixels, 0)).assumingMemoryBound(to: UInt8.self)
+        let cRow = cBase.advanced(by: CVPixelBufferGetBytesPerRowOfPlane(pixels, 1)).assumingMemoryBound(to: UInt8.self)
+        let bt601 = (CVBufferCopyAttachment(pixels, kCVImageBufferYCbCrMatrixKey, nil) as? String)
+            == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String)
+        var samples: [TopColor] = []
+        for i in 1...7 {
+            let x = (width * i / 8) & ~1
+            samples.append(rgb(y: yRow[x], cb: cRow[x], cr: cRow[x + 1], bt601: bt601))
+        }
+        // Per channel median: a logo or a word in the top row does not tint the edge.
+        func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+        return TopColor(red: median(samples.map(\.red)), green: median(samples.map(\.green)), blue: median(samples.map(\.blue)))
+    }
+
+    /// Video-range Y'CbCr to sRGB-encoded RGB (the encoder's values, no transfer change).
+    static func rgb(y: UInt8, cb: UInt8, cr: UInt8, bt601: Bool) -> TopColor {
+        let yy = (Double(y) - 16) / 219, pb = (Double(cb) - 128) / 224, pr = (Double(cr) - 128) / 224
+        let (kr, kb) = bt601 ? (0.299, 0.114) : (0.2126, 0.0722)
+        let r = yy + 2 * (1 - kr) * pr
+        let b = yy + 2 * (1 - kb) * pb
+        let g = (yy - kr * r - kb * b) / (1 - kr - kb)
+        func clamp(_ v: Double) -> Double { max(0, min(1, v)) }
+        return TopColor(red: clamp(r), green: clamp(g), blue: clamp(b))
     }
 }
