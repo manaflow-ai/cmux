@@ -45,7 +45,7 @@ struct WorkspaceTabPage: View {
             let surface = source.surface(tab.id)
             AgentChatTranscript(
                 store: source.chatStore(tab, workspace), surface: surface,
-                topInset: insets.top + 8,
+                topInset: insets.top + 8, chromeBottom: insets.top,
                 onUserScroll: { context.reportScroll(fingerDelta: $0) }
             )
             .background(CmuxMobileChatBackdrop())
@@ -72,7 +72,8 @@ struct WorkspaceTabPage: View {
                 NativeBrowserPage(model: model, macName: source.macName, insets: insets,
                                   isZoomGestureActive: context.isZoomGestureActive,
                                   reportScroll: { context.reportScroll(fingerDelta: $0) },
-                                  canMirror: source.canMirror(tab), mirror: { source.mirrorFromMac(tab.id) })
+                                  canMirror: source.canMirror(tab), mirror: { source.mirrorFromMac(tab.id) },
+                                  isActive: source.activeTabID == tab.id, announce: { source.show($0) })
             } else if source.defersWebView(tab) {
                 // A neighbour of the active page, before `browser(_:)` would make its web view:
                 // its card covers it (`isContentReady`) until the web view is built, once the

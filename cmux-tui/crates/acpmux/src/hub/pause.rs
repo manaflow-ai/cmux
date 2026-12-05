@@ -2,7 +2,7 @@
 //! and `acpmux session wake NAME` (`_acpmux/wake`).
 //!
 //! Leo (2026-11-03): "i think acpmux ought to be like ultra conducive to pause/resume. we can
-//! absolutely own the fuck out of that layer". A pause is the idle pass's hibernation
+//! absolutely really own that layer". A pause is the idle pass's hibernation
 //! (`idle.rs`), now instead of after 2 idle minutes: the harness and its MCP servers exit, the
 //! chat stays open, and its record, transcript and agent session id stay, so the next start
 //! resumes the same conversation (`session/load`, `claude --resume`). It wakes on its next

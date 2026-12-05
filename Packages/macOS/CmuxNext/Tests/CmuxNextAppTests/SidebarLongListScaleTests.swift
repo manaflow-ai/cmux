@@ -5,7 +5,7 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// Leo 2026-11-10: "our f***ing thing is too slow to scroll through the side bar / where's our performance / where's
+/// Leo 2026-11-10: "our thing is too slow to scroll through the side bar / where's our performance / where's
 /// our infinite scroll"; 2026-11-04: interaction cost stays constant as workspaces grow ("never ... acceptable ...
 /// linear time growth degradation"). The detector for unvirtualized long lists (cmuxterm-hq
 /// docs/patterns/unvirtualized-long-lists.md): the same scroll over 50, 500 and 2,000 workspaces holds the same views

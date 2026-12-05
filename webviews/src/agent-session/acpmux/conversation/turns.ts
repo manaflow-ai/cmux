@@ -1234,7 +1234,7 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
   // The answer a prompt before card `index` gave its decision: the newest that picks one of its
   // answers. Leo, 2026-11-29 02:03Z, clicked "Approve ... · d-7ba2b722d3"; the turn that click
   // started asked d-7ba2b722d3 again ("Still waiting on you: ..."), and that card stayed a waiting
-  // "Needs your input" card: "why the fuck is this showing up still". A prompt that only mentions
+  // "Needs your input" card: "why is this showing up still". A prompt that only mentions
   // the id, picking none of its answers, leaves it waiting.
   const earlierAnswer = (ask: NextStepAsk, id: string, at: number): string | undefined => {
     const before = named.get(id) ?? [];
@@ -1520,7 +1520,7 @@ function shapedTurn(
   // a new prompt just stopped is not a Stop: the turn continues, so it neither ends nor times it. Likewise while it is
   // the last summary before the steer's own record, else it would read "You stopped after" briefly.
   // The person's in-flight steer (the pane's row, before acpmux's record) draws where sent, as the record will: rows
-  // that came in after the send draw under it, never over it (Leo, 2026-11-22: "WHY DID IT FUCKING DISPLAY NOTHING THEN COPY BUTTONS THEN YOU SENT SHIT THEN MY
+  // that came in after the send draw under it, never over it (Leo, 2026-11-22: "Why did it display nothing then copy buttons then you sent stuff then my
   // STEER WENT UNDER IT"). Held after the body, it sat under every earlier row.
   const sentHere = (row: AcpmuxRow) => live && sentSteer(row);
   const kept = source.filter(
@@ -1897,7 +1897,7 @@ function answerAt(rows: readonly AcpmuxRow[]): number {
 /// started no new call (it came while finishing) draws under all the work and over the answer, the turn's
 /// last word (Leo, 2026-11-25: "there are situations in which i steer RIGHT before you finish a turn but your
 /// completed sent message goes above mine bc your turn started before and there's some folding
-/// shit... worked for above my message and then yours and then boom that's it"). Work after it folds into the
+/// stuff... worked for above my message and then yours and then boom that's it"). Work after it folds into the
 /// Worked for above at the turn's end (Leo, ~09:20Z:
 /// "the final ultra fold simply... takes it all away"); steer and answer never fold. A steer the agent kept
 /// working after keeps its place (RFD 0085). While running, rows draw as they came. Only the turn's own rows
@@ -2365,7 +2365,7 @@ function shapeTurn(
   turnStartedAtMs?: number,
   // The conclusion is knowable before `turn_result`: the final answer is marked and the summary is the
   // provisional one below. Rows only an ended turn draws are drawn now, in place, so the end swaps
-  // nothing under the reader (Leo, 2026-11-22: "STOP ADDING FUCKING DINGLEBERRIES OF TOOL CALLS AND BULLSHIT THAT SHIFTS POORLY").
+  // nothing under the reader (Leo, 2026-11-22: "Stop adding dingleberries of tool calls and nonsense that shifts poorly").
   concluding = false,
   // The pass is already noted as the running turn's shape (`notedLiveShape`): note no other.
   noted = false,
@@ -3070,7 +3070,7 @@ function shapeTurn(
   }
   // Its clock runs from the running turn's first row, after the last self-ended turn, never from the
   // prompt's turn end: a chat that woke itself all night read "Thinking 11h" (Leo, 2026-10-29: "why
-  // the fuck are you still depicted as thinking for 11 hours?").
+  // are you still depicted as thinking for 11 hours?").
   const ended = tail[lastSummary]?.at ?? summary.at;
   const since = Math.max(ended, tail[lastSummary + 1]?.at ?? ended);
   // Each self-started turn ends like a prompt's: its reply's footer is a row with the reply to copy,
@@ -4610,7 +4610,7 @@ export { AFTER_SEND };
 /// the note, never back in its run above it. In Leo's chat (coord-tool-burst, +48 s) a `task-wait`
 /// that Claude Code moved to the background left the line for its run above an earlier task's note,
 /// and the run grew a line: every row above the note moved 22 px (Leo, 2026-11-22: "the content
-/// within neeeds to be fucking settling fucking night instantly without extraneous movement").
+/// within neeeds to be settling night instantly without extraneous movement").
 /// Only that one command moves: every other call going then is drawn in its run already, and taking
 /// it out would move the rows above as much.
 export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {

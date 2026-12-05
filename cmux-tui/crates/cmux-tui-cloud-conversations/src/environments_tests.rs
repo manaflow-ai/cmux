@@ -92,3 +92,91 @@ fn redact_drops_a_partial_header_or_hosts_that_is_not_the_expected_shape() {
         json!({"secrets": [{"name": "TOKEN"}, {"name": "PARTIAL"}, {"name": "NOT_TEXT"}]})
     );
 }
+
+#[test]
+fn cloud_v2_switch_and_setting_match_acpmux_rules() {
+    assert!(!v2::cloud_v2_on(None, None));
+    assert!(!v2::cloud_v2_on(None, Some("v1")));
+    assert!(v2::cloud_v2_on(None, Some("v2")));
+    assert!(v2::cloud_v2_on(Some("1"), Some("v1")));
+    assert!(!v2::cloud_v2_on(Some("0"), Some("v2")));
+}
+
+#[test]
+fn v2_create_and_update_translate_env_vars_and_secrets_to_cloud_v2() {
+    let created = v2::v2_create_body(
+        json!({
+            "name": "API",
+            "repo": "manaflow-ai/cmux",
+            "ref": "main",
+            "setup_script": "bun install",
+            "env_vars": [{"name": "NODE_ENV", "value": "production"}],
+            "secrets": [{"name": "OPENAI_API_KEY", "value": "sk-test"}],
+        })
+        .as_object()
+        .unwrap(),
+    );
+    assert_eq!(
+        created,
+        json!({
+            "name": "API",
+            "repo": {"owner": "manaflow-ai", "name": "cmux", "ref": "main"},
+            "setup": "bun install",
+            "env": {"NODE_ENV": "production", "OPENAI_API_KEY": "sk-test"},
+        })
+    );
+
+    let updated = v2::v2_update_body(
+        json!({
+            "setup_script": "bun test",
+            "env_vars": [{"name": "PORT", "value": "3000"}],
+            "set_secrets": [{"name": "TOKEN", "value": "secret-1"}],
+            "remove_secrets": ["OLD_KEY"],
+        })
+        .as_object()
+        .unwrap(),
+    );
+    assert_eq!(
+        updated,
+        json!({
+            "setup": "bun test",
+            "setEnv": {"PORT": "3000", "TOKEN": "secret-1"},
+            "removeEnv": ["OLD_KEY"],
+        })
+    );
+}
+
+#[test]
+fn v2_to_ui_maps_cloud_v2_environment_without_leaking_values() {
+    let ui = v2::v2_to_ui(&json!({
+        "id": "env_123",
+        "name": "Backend",
+        "teamId": "team_abc",
+        "repo": {"url": "https://github.com/manaflow-ai/cmux", "owner": "manaflow-ai", "name": "cmux", "ref": "main"},
+        "setup": "bun install",
+        "envKeys": ["DATABASE_URL", "OPENAI_API_KEY"],
+        "status": "ready",
+        "createdAt": 100,
+        "updatedAt": 200,
+    }));
+    assert_eq!(
+        ui,
+        json!({
+            "id": "env_123",
+            "name": "Backend",
+            "scope": "team",
+            "repo": "manaflow-ai/cmux",
+            "ref": "main",
+            "setup_script": "bun install",
+            "env_vars": [],
+            "secrets": [
+                {"name": "DATABASE_URL", "updated_at": 200},
+                {"name": "OPENAI_API_KEY", "updated_at": 200},
+            ],
+            "status": "ready",
+            "created_at": 100,
+            "updated_at": 200,
+            "backend": "v2",
+        })
+    );
+}
