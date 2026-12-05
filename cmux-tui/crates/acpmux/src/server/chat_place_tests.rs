@@ -14,14 +14,27 @@ fn peers() -> Vec<Value> {
 
 const PRO: &str = r#"{"plan": "next_pro", "signedIn": true}"#;
 
-/// A pick is the chat's own: another chat stays Auto, and picking Auto clears it.
+/// A pick is the chat's own: another chat starts on this machine, and picking Auto keeps Auto.
 #[test]
 fn a_pick_is_kept_for_its_chat_only() {
+    let here = PlaceMode::Machine { id: "mac".into() };
     keep("chat-a", PlaceMode::Cloud);
-    assert_eq!(mode_of("chat-a"), (PlaceMode::Cloud, true));
-    assert_eq!(mode_of("chat-b"), (PlaceMode::Auto, false));
+    assert_eq!(mode_of("chat-a", "mac"), (PlaceMode::Cloud, true));
+    assert_eq!(mode_of("chat-b", "mac"), (here, false));
     keep("chat-a", PlaceMode::Auto);
-    assert_eq!(mode_of("chat-a"), (PlaceMode::Auto, false));
+    assert_eq!(mode_of("chat-a", "mac"), (PlaceMode::Auto, true), "an Auto pick survives");
+}
+
+/// A new chat nobody picked for reads as this machine, never Auto (Leo: "we're not putting
+/// autocloud as THE DEFAULT OPTION FOR EVERY SINGLE CHAT. IT JUST SIMPLY MUST BE AN OPTION.").
+#[test]
+fn a_new_unpicked_chat_starts_on_this_machine() {
+    let v = answer(&json!({"chat": "c-new-1"}), &verdict(true), &peers(), true, None);
+    assert_eq!(v["mode"], json!({"mode": "machine", "machine": "mac"}), "{v:#}");
+    assert_eq!(v["place"], json!({"on": "this-mac"}), "busy or not, it stays: {v:#}");
+    assert_eq!(v["picked"], false);
+    let v = answer(&json!({}), &verdict(false), &peers(), true, None);
+    assert_eq!(v["mode"], json!({"mode": "machine", "machine": "mac"}), "no chat id: {v:#}");
 }
 
 /// The read: Auto's chip from this Mac's room, Cloud when it is busy, a pinned peer only
@@ -29,6 +42,7 @@ fn a_pick_is_kept_for_its_chat_only() {
 #[test]
 fn the_read_names_the_place_and_the_chip() {
     let account: Value = serde_json::from_str(PRO).unwrap();
+    keep("c-read-1", PlaceMode::Auto);
     let v = answer(
         &json!({"chat": "c-read-1", "account": account}),
         &verdict(false),
@@ -38,7 +52,7 @@ fn the_read_names_the_place_and_the_chip() {
     );
     assert_eq!(v["chip"], "Auto · This Mac: 12 GB free", "{v:#}");
     assert_eq!(v["place"], json!({"on": "this-mac"}));
-    assert_eq!(v["picked"], false);
+    assert_eq!(v["picked"], true);
     assert_eq!(v["mode"], json!({"mode": "auto"}));
 
     let v = answer(
@@ -100,6 +114,7 @@ fn verdict_enrolled() -> Value {
 #[test]
 fn auto_takes_an_enrolled_idle_machine_before_cloud_only_with_autocloud_on() {
     let account: Value = serde_json::from_str(PRO).unwrap();
+    keep("c-enr-1", PlaceMode::Auto);
     let p = json!({"chat": "c-enr-1", "account": account});
     let v = answer(&p, &verdict_enrolled(), &peers(), true, None);
     assert_eq!(v["v"], 3);
@@ -154,6 +169,7 @@ fn chat_place_v1_and_v2_read_each_other() {
         local: Value,
     }
     let account: Value = serde_json::from_str(PRO).unwrap();
+    keep("c-enr-2", PlaceMode::Auto);
     let p = json!({"chat": "c-enr-2", "account": account});
     let new = answer(&p, &verdict_enrolled(), &peers(), true, None);
     let old: V1 = serde_json::from_value(new).expect("a v1 reader reads v2");
