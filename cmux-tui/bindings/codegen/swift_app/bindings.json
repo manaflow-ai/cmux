@@ -5124,9 +5124,7 @@
             "pinned",
             "group",
             "hidden_dividers",
-            "floating"
-          ],
-          "omit": [
+            "floating",
             "quick_terminal"
           ],
           "fields": {
@@ -5193,6 +5191,12 @@
               "doc": [
                 "The panes shown above the tiled layout, back to front (`floating-panes-v1`), as the daemon sent it; not",
                 "checked against the layout, the range or repeats. The daemon keeps each one a leaf of `layout`."
+              ]
+            },
+            "quick_terminal": {
+              "type": "QuickTerminalSnapshot",
+              "doc": [
+                "The workspace Quick Terminal mark (`quick-terminal-v1`), present only on the screen that owns it."
               ]
             },
             "viewport_base_width": {
