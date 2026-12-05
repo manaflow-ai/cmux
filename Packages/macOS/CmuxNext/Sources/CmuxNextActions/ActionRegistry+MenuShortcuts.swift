@@ -15,7 +15,7 @@ extension ActionRegistry {
         // A numbered family (`⌘1…9`) never holds a key equivalent, even bound to one key: its key carries a digit
         // argument the menu row cannot pass (a row with ⌃⌘0 would run it with none).
         let family = descriptor(for: id)?.shortcutFamily != nil
-        if !family, let shortcut = effectiveShortcut(for: id), shown == shortcut.displayString {
+        if !family, let shortcut = shownShortcut(for: id), shown == shortcut.displayString {
             (item.keyEquivalent, item.keyEquivalentModifierMask) = (shortcut.key, shortcut.modifiers)
             setShortcutBadge(nil, on: item)
         } else {
