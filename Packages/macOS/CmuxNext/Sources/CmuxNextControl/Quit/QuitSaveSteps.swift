@@ -38,7 +38,7 @@ public struct QuitSaveSteps {
     public var homeCache: @MainActor () async -> Void
     /// Cloud's quit work while its transports still answer: the Codex broker
     /// session stops and the VM credentials it delivered are revoked
-    /// (network, up to seconds on a slow network).
+    /// (network, up to seconds on a slow network); and phones hear that cmux is not open (at most 300 ms).
     public var cloud: @MainActor () async -> Void
 
     /// Cloud's step: it ends no local data, so an End quit does not wait for

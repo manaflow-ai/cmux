@@ -91,7 +91,7 @@ public actor MobileHostSupervisor {
     var standbyEnabled: Bool?
     /// The account the running hostd serves (its launch's user), nil with none running.
     private var processUser: String?
-    private let clock: any Clock<Duration>
+    let clock: any Clock<Duration>
     private let now: @Sendable () -> Date
     let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
     private var state = MobileHostState()
@@ -107,6 +107,8 @@ public actor MobileHostSupervisor {
     private var exposureTimeouts: [UInt64: DemandTimer] = [:]
     /// Bumped by every start and stop; an older call that resumes late drops out.
     private var generation: UInt64 = 0
+    /// ``goingOffline(_:)`` calls waiting for hostd's `went_offline` (`MobileHostSupervisor+Offline.swift`).
+    var offlineWaits = MobileHostOfflineWaits()
 
     /// hostd's exit status after the owner removed this Mac (`host.rs` `EXIT_REMOVED`).
     static let exitRemoved: Int32 = 78
@@ -370,7 +372,7 @@ public actor MobileHostSupervisor {
         processUser = inputs.launch.userID
         siteDataReads.hasExporter = inputs.siteData != nil
         defer {
-            cancelSiteData()
+            cancelSiteData(); endOfflineWaits() // hostd is gone: no went_offline comes
             (process, processUser, siteDataReads.hasExporter) = (nil, nil, false)
         }
         // A new hostd knows none of the old one's browser hosts.
@@ -453,6 +455,7 @@ public actor MobileHostSupervisor {
                 readSiteData(child, inputs: inputs, request: request)
             case .pairRequest, .unpaired:
                 await pairingQueue.send(event)
+            case let .wentOffline(reason, noted): wentOffline(reason, noted: noted)
             case let .needBrowser(request, tab, url):
                 startBrowser(child, inputs: inputs, request: request, tab: tab, url: url)
             case let .browserStop(tab):

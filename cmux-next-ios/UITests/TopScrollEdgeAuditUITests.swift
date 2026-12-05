@@ -40,16 +40,16 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         pause(2.5)
 
         // The agent chat opens at its latest message: up the transcript.
-        record(app, a, "chat", towardTop: true)
+        record(app, a, "chat", towardTop: true, underTabsBar: true)
         if openTab(app, "zsh") {
             pause(2.5)
             // Scrollback to scroll through: 200 rows at once.
             run(app, "historywindow 200 1 0", a)
-            record(app, a, "terminal", towardTop: true)
+            record(app, a, "terminal", towardTop: true, underTabsBar: true)
         }
         if openTab(app, "Swift") {
             pause(8)
-            record(app, a, "browser", towardTop: false)
+            record(app, a, "browser", towardTop: false, underTabsBar: true)
         }
         // A sheet with a list: Customize Keys, from the terminal's key row.
         if openTab(app, "zsh") {
@@ -132,11 +132,12 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
     /// Its frame as opened, then three places mid-content 40 pt apart. At each, a frame with the
     /// screen's top edge effects and one without (a tap on the probe hides them, the next shows them), each
     /// with the edge probe's report and the bar's bottom. `towardTop`: the screen opens at its end (a
-    /// chat), so the drags pull the content down toward its top. `drags`: the three drags (points, down
-    /// positive) in place of those.
+    /// chat), so the drags pull the content down toward its top. `underTabsBar`: a workspace tab's page
+    /// under TabsKit's bar, whose edge container and style are checked too. `drags`: the three drags
+    /// (points, down positive) in place of those.
     @MainActor
     private func record(_ app: XCUIApplication, _ a: String, _ screen: String, towardTop: Bool, expectsEdge: Bool = true,
-                        coversBar: Bool = true, dragAt: CGFloat = 0.55, drags: [CGFloat]? = nil) {
+                        coversBar: Bool = true, underTabsBar: Bool = false, dragAt: CGFloat = 0.55, drags: [CGFloat]? = nil) {
         let name = "\(a)-\(screen)"
         let (_, opened) = save(app, "\(name)-0-open")
         // Toward the side with room: a chat that opened short of its end (its history still coming)
@@ -186,6 +187,17 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         let reach = reports.map { EdgeProfile.topEffectBottom(report: $0, width: app.frame.width, barTop: bar.minY) }
         XCTAssertTrue(reach.contains { ($0 ?? 0) >= bar.maxY + 4 },
                       "\(name): the top edge effect reaches \(reach.map { $0.map { String(format: "%.0f", $0) } ?? "none" }) pt, above the bar's bottom at \(Int(bar.maxY)) pt")
+        // Under TabsKit's bar the page's edge container holds an element standing for the bar and the
+        // page's top edge takes the automatic style (TopBarEdgeShelf): before the fix it was an empty
+        // view over a `.soft` edge.
+        if underTabsBar {
+            let edges = reports.flatMap { EdgeProfile.servedTopEdges(report: $0) }
+            XCTAssertFalse(edges.isEmpty, "\(name): no top edge container serves the page's scroll view")
+            for edge in edges {
+                XCTAssertGreaterThan(edge.elements, 0, "\(name): the top edge container \(edge.container) holds no element")
+                XCTAssertEqual(edge.style, "automatic", "\(name): the page's top edge style under \(edge.container)")
+            }
+        }
         guard coversBar else { return }
         if let foot = profile.mean(from: bar.maxY - 24, to: bar.maxY) {
             XCTAssertLessThanOrEqual(foot, EdgeProfile.footLimit,
@@ -373,9 +385,6 @@ struct EdgeProfile {
         }
     }
 
-    /// The bottom of the top edge effect view showing over the bar, from the edge probe's report
-    /// (`effect;UIKit.ScrollEdgeEffectView;X,Y,W,H;alpha=A;...`): on screen (starting near x 0, not
-    /// a page beside it), most of the screen wide, starting at or above the bar's top, alpha over 0.5.
     /// How far the screen's first scroll view can move toward its top (`above`) and its end
     /// (`below`), in points, from the edge probe's `scroll 0;...;y=;top=;h=;bottom=` line.
     static func room(report: String) -> (above: Double, below: Double)? {
@@ -397,6 +406,29 @@ struct EdgeProfile {
     /// fix: 0.93-1.00).
     static let footLimit = 0.82
 
+    /// Each top edge container on screen that serves a scroll view on screen, from the edge probe's
+    /// report: its view's class, how many elements it holds (`container;top;CLASS;X,Y,W,H;subviews=N;
+    /// scroll=I`) and the style of that scroll view's top edge (`scroll I;...;edge=shown,STYLE`).
+    static func servedTopEdges(report: String) -> [(container: String, elements: Int, style: String)] {
+        let lines = report.split(separator: "\n")
+        var styles: [Int: String] = [:]
+        for line in lines where line.hasPrefix("scroll ") {
+            let fields = line.split(separator: ";")
+            guard let index = Int(fields[0].dropFirst(7)), let edge = fields.last(where: { $0.hasPrefix("edge=") }) else { continue }
+            styles[index] = edge.split(separator: ",").last.map(String.init)
+        }
+        return lines.filter { $0.hasPrefix("container;top;") }.compactMap { line -> (container: String, elements: Int, style: String)? in
+            let fields = line.split(separator: ";")
+            guard fields.count >= 6, let index = Int(fields[5].dropFirst(7)), fields[5].hasPrefix("scroll="),
+                  let style = styles[index] else { return nil }
+            let elements = fields[4].hasPrefix("subviews=") ? Int(fields[4].dropFirst(9)) ?? 0 : 0
+            return (container: String(fields[2]), elements: elements, style: style)
+        }
+    }
+
+    /// The bottom of the top edge effect view showing over the bar, from the edge probe's report
+    /// (`effect;UIKit.ScrollEdgeEffectView;X,Y,W,H;alpha=A;...`): on screen (starting near x 0, not
+    /// a page beside it), most of the screen wide, starting at or above the bar's top, alpha over 0.5.
     static func topEffectBottom(report: String, width: CGFloat, barTop: CGFloat) -> CGFloat? {
         var bottom: CGFloat?
         for line in report.split(separator: "\n") where line.hasPrefix("effect;UIKit.ScrollEdgeEffectView;") {
