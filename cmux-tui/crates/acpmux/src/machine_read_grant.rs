@@ -12,6 +12,10 @@
 //!   startup files stay refused inside a granted folder.
 //! - A grant never covers the home folder itself or the root: a folder inside them, only.
 //! - Each grant is read again for every call, so a revoked or expired grant stops the next call.
+//! - A read no grant covers records an ask ([`Ask`]) naming the folder it would need; the app
+//!   here shows it as a card, and only the person's Allow there (Touch ID or the login password)
+//!   makes the grant. A call the hand's policy keeps for the owner (credentials, startup files)
+//!   records an owner ask the same way; its Allow lets that one call run once ([`Approval`]).
 
 use std::path::{Component, Path, PathBuf};
 
@@ -35,6 +39,9 @@ pub struct ReadGrant {
     /// Unix seconds after which the grant no longer holds; none: until revoked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
+    /// The machine's name when the grant was made, for the list and the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl ReadGrant {
@@ -43,24 +50,34 @@ impl ReadGrant {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct File {
+/// This machine's read-grant file: the grants, the asks the app here shows as a card, and the
+/// one-call approvals the person gave from an owner ask.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Store {
     #[serde(default)]
-    grants: Vec<ReadGrant>,
+    pub grants: Vec<ReadGrant>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<Ask>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<Approval>,
+}
+
+/// The store in `path`: empty when it is missing or unreadable (default deny).
+pub fn load_store(path: &Path) -> Store {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Store>(&bytes).ok())
+        .unwrap_or_default()
 }
 
 /// The grants in `path`: none when it is missing or unreadable (default deny).
 pub fn load(path: &Path) -> Vec<ReadGrant> {
-    std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<File>(&bytes).ok())
-        .map(|file| file.grants)
-        .unwrap_or_default()
+    load_store(path).grants
 }
 
-/// Write `grants` to `path` (a temp file renamed over it), owner-only.
-pub fn save(path: &Path, grants: &[ReadGrant]) -> std::io::Result<()> {
-    let body = serde_json::to_vec_pretty(&File { grants: grants.to_vec() })?;
+/// Write `store` to `path` (a temp file renamed over it), owner-only.
+pub fn save_store(path: &Path, store: &Store) -> std::io::Result<()> {
+    let body = serde_json::to_vec_pretty(store)?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, body)?;
     #[cfg(unix)]
@@ -94,7 +111,7 @@ pub fn grant(
             folder.display()
         ));
     }
-    Ok(ReadGrant { id, machine: machine.to_owned(), folder, expires_at })
+    Ok(ReadGrant { id, machine: machine.to_owned(), folder, expires_at, name: None })
 }
 
 /// `grants` less the one whose id is `id`; whether one was there.
@@ -171,6 +188,192 @@ pub fn admit(
     let mut out = params.clone();
     out[key] = Value::String(resolved.to_string_lossy().into_owned());
     Ok(out)
+}
+
+/// What a pending ask is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskKind {
+    /// A machine read a path no grant covers: the card offers its folder as a read grant.
+    Read,
+    /// A call touched credentials or startup files (the hand's policy asks the owner): the card
+    /// offers to allow that one call, once.
+    Owner,
+}
+
+/// One pending ask the app here shows as a card: who asked, for what. Never a grant by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ask {
+    pub id: String,
+    pub kind: AskKind,
+    /// The asking machine's hub `daemonId`.
+    pub machine: String,
+    /// Its name in the hub's book, for the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub action: String,
+    /// The folder a read ask would grant; for an owner ask, the first path the call touches.
+    pub folder: PathBuf,
+    /// An owner ask's paths, as the policy saw them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<PathBuf>,
+    /// An owner ask's command line, for `exec`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argv: Option<Vec<String>>,
+    /// An owner ask's call, as a digest of its action and params ([`call_digest`]): its Allow lets
+    /// exactly that call run, not another with the same paths.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub call: String,
+    /// Unix seconds of the newest call that asked.
+    pub at: u64,
+}
+
+/// One call the person allowed once from an owner ask: the next matching call runs, then it is gone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approval {
+    pub machine: String,
+    /// The allowed call's digest ([`call_digest`]).
+    pub call: String,
+    /// Unix seconds after which it no longer holds.
+    pub until: u64,
+}
+
+/// An ask older than this is dropped: the call that made it has long given up.
+pub const ASK_TTL: u64 = 24 * 60 * 60;
+/// The most asks kept; a new one drops the oldest.
+pub const MAX_ASKS: usize = 16;
+/// How long a one-call approval waits for its call to come again.
+pub const APPROVAL_TTL: u64 = 10 * 60;
+
+/// The digest an owner ask and its approval name a call by: its action and params, hashed.
+pub fn call_digest(action: &str, params: &Value) -> String {
+    use sha2::Digest;
+    let body = serde_json::to_vec(&serde_json::json!([action, params])).unwrap_or_default();
+    sha2::Sha256::digest(body).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The nearest folder of `path` a read grant could name: the path's own folder (or the path, when
+/// it is one), resolved; none when that is the home folder, holds it, or is the root.
+pub fn suggest_folder(path: &Path, home: &Path) -> Option<PathBuf> {
+    let mut at = path;
+    let resolved = loop {
+        if let Ok(resolved) = at.canonicalize() {
+            break resolved;
+        }
+        at = at.parent()?;
+    };
+    let folder = if resolved.is_dir() { resolved } else { resolved.parent()?.to_owned() };
+    let home = home.canonicalize().unwrap_or_else(|_| home.to_owned());
+    (folder.parent().is_some() && !home.starts_with(&folder)).then_some(folder)
+}
+
+/// The absolute path a read `action` names in `params`, as asked (not yet resolved).
+pub fn asked_path(action: &str, params: &Value) -> Option<PathBuf> {
+    let raw = params.get(path_key(action)?)?.as_str()?;
+    let path = Path::new(raw);
+    path.is_absolute().then(|| path.to_owned())
+}
+
+impl Store {
+    /// Drops the grant or the pending ask whose id is `id`; whether one was there. Only narrows.
+    pub fn revoke(&mut self, id: &str) -> bool {
+        let asks = self.asks.len();
+        self.asks.retain(|a| a.id != id);
+        revoke(&mut self.grants, id) || asks != self.asks.len()
+    }
+
+    /// The asks still pending at `now`.
+    pub fn pending(&self, now: u64) -> impl Iterator<Item = &Ask> {
+        self.asks.iter().filter(move |a| now < a.at.saturating_add(ASK_TTL))
+    }
+
+    fn prune(&mut self, now: u64) {
+        self.asks.retain(|a| now < a.at.saturating_add(ASK_TTL));
+        self.approvals.retain(|a| now < a.until);
+    }
+
+    /// Record `ask` (its `id` is used only when it is new); the id of the ask now pending for it.
+    /// The same ask again (one machine's read of a folder, or its same owner call) moves its time.
+    pub fn ask(&mut self, ask: Ask, now: u64) -> String {
+        self.prune(now);
+        if let Some(same) = self.asks.iter_mut().find(|a| {
+            a.kind == ask.kind
+                && a.machine == ask.machine
+                && match a.kind {
+                    AskKind::Read => a.folder == ask.folder,
+                    AskKind::Owner => a.call == ask.call,
+                }
+        }) {
+            same.at = ask.at;
+            if ask.name.is_some() {
+                same.name = ask.name;
+            }
+            return same.id.clone();
+        }
+        let id = ask.id.clone();
+        self.asks.push(ask);
+        if self.asks.len() > MAX_ASKS {
+            self.asks.sort_by_key(|a| a.at);
+            let extra = self.asks.len() - MAX_ASKS;
+            self.asks.drain(..extra);
+        }
+        id
+    }
+
+    /// The person's answer to ask `id`. Allow on a read ask makes its grant (`new_id`, until
+    /// `expires_at`) and drops the machine's read asks it covers; Allow on an owner ask lets that
+    /// one call run once within [`APPROVAL_TTL`]. Either answer drops the ask.
+    pub fn answer(
+        &mut self,
+        id: &str,
+        allow: bool,
+        home: &Path,
+        now: u64,
+        expires_at: Option<u64>,
+        new_id: String,
+    ) -> Result<Option<ReadGrant>, String> {
+        self.prune(now);
+        let at = self.asks.iter().position(|a| a.id == id).ok_or("no such ask")?;
+        if !allow {
+            self.asks.remove(at);
+            return Ok(None);
+        }
+        let ask = self.asks[at].clone();
+        match ask.kind {
+            AskKind::Read => {
+                let mut made = grant(&ask.machine, &ask.folder, home, expires_at, new_id)?;
+                made.name = ask.name.clone();
+                self.asks.retain(|a| {
+                    !(a.kind == AskKind::Read
+                        && a.machine == made.machine
+                        && a.folder.starts_with(&made.folder))
+                });
+                self.grants.push(made.clone());
+                Ok(Some(made))
+            }
+            AskKind::Owner => {
+                self.asks.remove(at);
+                self.approvals.push(Approval {
+                    machine: ask.machine,
+                    call: ask.call,
+                    until: now.saturating_add(APPROVAL_TTL),
+                });
+                Ok(None)
+            }
+        }
+    }
+
+    /// Takes the person's one-call approval of exactly this call, when there is a live one.
+    pub fn take_approval(&mut self, machine: &str, call: &str, now: u64) -> bool {
+        self.prune(now);
+        let Some(at) =
+            self.approvals.iter().position(|a| a.machine == machine && a.call == call && !call.is_empty())
+        else {
+            return false;
+        };
+        self.approvals.remove(at);
+        true
+    }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

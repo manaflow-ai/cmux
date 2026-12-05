@@ -119,7 +119,7 @@ fn the_file_round_trips_and_a_bad_file_grants_nothing() {
     let file = t.home.join("read-grants.json");
     assert!(load(&file).is_empty());
     let g = grants(&t, Some(5));
-    save(&file, &g).unwrap();
+    save_store(&file, &Store { grants: g.clone(), ..Store::default() }).unwrap();
     assert_eq!(load(&file), g);
     std::fs::write(&file, "{not json").unwrap();
     assert!(load(&file).is_empty());

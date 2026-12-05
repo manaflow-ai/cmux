@@ -1247,6 +1247,15 @@ pub mod method {
     /// may skip its per-connect prompt for a device hub viewer of this account.
     pub const MUX_CONSENT_SCREEN_AUTO: &str = "_acpmux/consent_screen_auto";
     pub const MUX_MACHINE_CONSENT_GET: &str = "_acpmux/machine_consent_get";
+    /// Read grants and their asks (`server/read_grant.rs`): `{}` -> `{grants, asks}`. The app's
+    /// person-proven local connection only.
+    pub const MUX_READ_GRANTS_GET: &str = "_acpmux/read_grants_get";
+    /// `{machine, name?, folder, expiresAt?}` -> `{grant}`: the person grants a folder here.
+    pub const MUX_READ_GRANT_SET: &str = "_acpmux/read_grant_set";
+    /// `{id, allow, expiresAt?}` -> `{grant?}`: the person's answer to a read or owner ask.
+    pub const MUX_READ_GRANT_ANSWER: &str = "_acpmux/read_grant_answer";
+    /// `{id}` -> `{revoked}`: drops a grant or a pending ask. Any local, non-web caller.
+    pub const MUX_READ_GRANT_REVOKE: &str = "_acpmux/read_grant_revoke";
     /// The share host's status (`share_host/`): `{}` -> `acpmux.share-host.status/1`, what
     /// `acpmux share-host status` prints. Local socket only.
     pub const MUX_SHARE_HOST_STATUS: &str = "_acpmux/share_host_status";
