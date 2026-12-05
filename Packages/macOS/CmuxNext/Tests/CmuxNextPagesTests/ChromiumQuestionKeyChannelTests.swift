@@ -601,7 +601,8 @@ struct ChromiumQuestionKeyChannelTests {
     }
 
     /// A focus guard Chromium did not register still fails the setup, though it was sent with the
-    /// other setup calls: the page reopens in WebKit and never loads in Chromium.
+    /// other setup calls: the page reopens in WebKit. The first document's load went out with the setup
+    /// calls (#68476, before their answers), so the Chromium page that loaded it is closed.
     @Test func anUnregisteredFocusGuardStillFailsTheSetup() async throws {
         let (root, descriptor) = try Self.agentRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -616,7 +617,7 @@ struct ChromiumQuestionKeyChannelTests {
         view.chromiumClock = PageTestClock.never
         await view.chromiumStart?.value
         #expect(view.engineDecision == .webKit(.chromiumFailed))
-        #expect(hosting.made.first?.loaded.isEmpty == true)
+        #expect(hosting.made.first?.loaded == [descriptor.url()], "only the first document, sent with the setup")
         #expect(hosting.made.first?.closed == true)
         #expect(view.chromiumSession == nil)
         view.close()
