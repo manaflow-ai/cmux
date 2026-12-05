@@ -107,6 +107,14 @@ struct NewTabPageAtItsFrameTests {
         try #require(pane.currentTabKey != setup.rawValue, "setup: the pane still shows the closed setup page")
     }
 
+    /// The two-limit row's state at one moment: the tab the pane shows, the tab its strip selects, whether the hold
+    /// still owns the selection, and whether it still keeps `kept` (the view kept before the second key).
+    static func selectionState(_ pane: PaneController, kept: NSView) -> String {
+        let hold = pane.view.paintHold
+        return "shown \(pane.currentTabKey ?? "none"), selected \(pane.stripModel.selectedID?.rawValue ?? "none"), "
+            + "owns selection \(hold.ownsSelection), keeps the same view \(hold.kept === kept)"
+    }
+
     /// Which hold keeps a view at the second Cmd-T of a picture row (rows that took a hold although a picture of an
     /// equal look was held): the setup page's own hold, still live because that page never paints here (the view kept
     /// before the key is kept after it), or a new hold begun at the key (it keeps the setup page).
@@ -453,16 +461,18 @@ struct NewTabPageAtItsFrameTests {
             let armed = await Self.sleeps(on: clock)
             try #require(armed, "setup: the first cold page's hold set no limit on the test's clock")
             try Self.cmdT(services, pane) // the second tab is the selection; its show waits for its frame
+            let atKey = Self.selectionState(pane, kept: kept)
             // No picture is held: a picture of the first page's look made that page stand in at the first limit, and the
             // hold ended there with the strip agreeing (the next block), so this block never reached the second limit.
-            var ends: [(agrees: Bool, cell: [String], shown: String?)] = []
+            var ends: [(agrees: Bool, cell: [String], shown: String?)] = [], atLimit = "not reached"
             try #require(pane.view.paintHold.afterHold(of: kept) { ends.append(Self.stripAgrees(pane)) }, "setup: the hold ended at the second key")
             clock.advance(by: PanePaintHold.limit)
+            atLimit = ends.isEmpty ? Self.selectionState(pane, kept: kept) : "ended: \(ends[0])"
             // The hold waits one more limit (a new sleeper on its clock); one that ended at the limit, its page over its
             // picture, has none.
             let waitsAgain = await Self.sleeps(on: clock)
             #expect(ends.isEmpty, "at its limit the hold of a tab that is no longer selected ended: the strip showed \(ends.first?.cell ?? []) while the pane showed \(ends.first?.shown ?? "none")")
-            #expect(waitsAgain, "at its limit the hold of a tab that is no longer selected set no second limit (hold ended: \(!ends.isEmpty), kept: \(pane.view.paintHold.kept.map { "\(type(of: $0))" } ?? "none"))")
+            #expect(waitsAgain, "at its limit the hold of a tab that is no longer selected set no second limit (hold ended: \(!ends.isEmpty), kept: \(pane.view.paintHold.kept.map { "\(type(of: $0))" } ?? "none")); at the second key: \(atKey); at the limit: \(atLimit)")
             await Self.frame(services)
             let allAgree = ends.allSatisfy { $0.agrees }
             #expect(allAgree, "a hold ended with the strip's selected cell \(ends.map(\.cell)) while the pane shows \(ends.map { $0.shown ?? "none" })")
