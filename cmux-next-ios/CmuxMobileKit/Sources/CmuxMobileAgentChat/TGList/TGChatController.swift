@@ -73,6 +73,7 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
             resize: { [weak self] in self?.history.resizeForFold() }
         )
         history.onChange = { [weak self] in self?.rowsChanged() }
+        history.insets = { [weak self] in self?.listInsets }
         if let dock { dockHost?.rootView = Self.measuring(dock) }
     }
 
@@ -331,10 +332,13 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
     /// The list's insets from the header and the stack, in the layout pass that moved them: inside
     /// the keyboard's animation the rows take its curve, and a frame of the stack's own growth
     /// moves them at once.
+    private var listInsets: (near: CGFloat, far: CGFloat)? {
+        guard isViewLoaded, view.bounds.height > 0 else { return nil }
+        return (bottomInset + history.trailingGap, headerBottom + Self.contentGap)
+    }
+
     private func updateInsets() {
-        guard view.bounds.height > 0 else { return }
-        let near = bottomInset + history.trailingGap
-        let far = headerBottom + Self.contentGap
+        guard let (near, far) = listInsets else { return }
         let animation: TGListAnimation? = UIView.inheritedAnimationDuration > 0 && UIView.areAnimationsEnabled ? .inherited : nil
         list.setInsets(near: near, far: far, animation: animation)
         updateJump()
@@ -466,14 +470,12 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
 
     private func listScrolled(fingerTravel: CGFloat?) {
         if let fingerTravel { onUserScroll?(fingerTravel) }
-        surface.following = distanceFromNewest <= 80
+        surface.following = distanceFromNewest <= list.followSlack
         updateJump()
     }
 
     private func rowsChanged() {
-        if !list.isMoving { surface.following = distanceFromNewest <= 80 }
-        // The gap under the newest row is part of the near inset.
-        if isViewLoaded, view.bounds.height > 0 { updateInsets() }
+        if !list.isMoving { surface.following = distanceFromNewest <= list.followSlack }
         updateJump()
     }
 

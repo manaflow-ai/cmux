@@ -101,6 +101,11 @@ final class TGListView: UIView, UIScrollViewDelegate {
     var onLoadedRange: ((ClosedRange<Int>) -> Void)?
     /// The list has a new width: row heights are asked again.
     var onWidthChange: (() -> Void)?
+    /// A change or a scroll step finished.
+    var onApplied: (() -> Void)?
+    /// The reader counts as on the newest row within this distance of it: new rows and a growing
+    /// answer bring the list back onto the near inset.
+    var followSlack: CGFloat = 80
 
     // MARK: Counters (the perf dashboard and the bench)
 
@@ -177,6 +182,24 @@ final class TGListView: UIView, UIScrollViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.size != laidOutSize else { return }
+        // A layout pass from inside a change (a row measured in its cell lays its ancestors out):
+        // the size is taken once that change is done.
+        guard !working else {
+            layoutDeferred = true
+            return
+        }
+        UIView.performWithoutAnimation {
+            apply(items: items, version: itemsVersion, anchor: .automatic, animation: nil)
+        }
+    }
+
+    /// A change (`apply`, a scroll step) is running: nothing starts another inside it.
+    private var working = false
+    private var layoutDeferred = false
+
+    /// Takes the view's size. True when the width changed (every row is laid out again).
+    private func takeSize() -> Bool {
+        guard bounds.size != laidOutSize else { return false }
         let widthChanged = bounds.width != laidOutSize.width
         laidOutSize = bounds.size
         flip.bounds = CGRect(origin: .zero, size: bounds.size)
@@ -186,10 +209,15 @@ final class TGListView: UIView, UIScrollViewDelegate {
         ignoresScroll = true
         scroller.frame = flip.bounds
         ignoresScroll = false
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        if widthChanged { onWidthChange?() }
-        UIView.performWithoutAnimation {
-            apply(items: items, version: itemsVersion, anchor: .automatic, animation: nil, relayout: true)
+        return widthChanged && bounds.width > 0
+    }
+
+    private func endWork() {
+        working = false
+        onApplied?()
+        if layoutDeferred {
+            layoutDeferred = false
+            setNeedsLayout()
         }
     }
 
@@ -205,6 +233,23 @@ final class TGListView: UIView, UIScrollViewDelegate {
     /// (Telegram's `transaction`). `version` changes when the rows' ids or order did.
     func apply(items newItems: [TGListItem], version: Int, anchor: TGListAnchor, animation: TGListAnimation?,
                insets: (near: CGFloat, far: CGFloat)? = nil, relayout: Bool = false) {
+        guard !working else {
+            // Asked from inside another change: the rows and insets are kept for the next one.
+            if let insets {
+                nearInset = insets.near
+                farInset = insets.far
+            }
+            layoutDeferred = true
+            laidOutSize = .zero
+            return
+        }
+        working = true
+        defer { endWork() }
+        var relayout = relayout
+        if takeSize() {
+            onWidthChange?()
+            relayout = true
+        }
         let start = CACurrentMediaTime()
         defer {
             applies += 1
@@ -223,7 +268,6 @@ final class TGListView: UIView, UIScrollViewDelegate {
             for (index, item) in newItems.enumerated() { indexByID[item.id] = index }
         }
         guard bounds.width > 0, bounds.height > 0 else { return }
-        clearGhosts()
         let tracking = scroller.isTracking
         // The composer's edge moved: what sits on it rides it, unless a finger holds the rows.
         let nearDelta = tracking ? 0 : nearInset - oldNear
@@ -246,6 +290,8 @@ final class TGListView: UIView, UIScrollViewDelegate {
         var anchorNear: CGFloat? = nearInset
         var anchorFar: CGFloat?
         var jump = false
+        // The reader is on the newest row (or the rows do not fill the screen yet): it stays on the near inset.
+        var followsNewest = false
         func surviving(_ node: Node) -> Int? { orderChanged ? indexByID[node.item.id] : (node.index < newItems.count ? node.index : nil) }
         func hold(_ node: Node, index: Int, far: Bool) {
             anchorIndex = index
@@ -268,6 +314,7 @@ final class TGListView: UIView, UIScrollViewDelegate {
         switch anchor {
         case .newest:
             jump = positioned
+            followsNewest = true
             stopScrolling()
         case .row(let id, let fromFar):
             if let index = indexByID[id] {
@@ -288,14 +335,15 @@ final class TGListView: UIView, UIScrollViewDelegate {
         case .automatic:
             guard positioned, let first = old.first else { break }
             let moving = tracking || scroller.isDecelerating
-            if first.index == 0, !moving, first.frame.minY >= oldNear - 0.5 {
+            if first.index == 0, !moving, first.frame.minY >= oldNear - followSlack {
+                followsNewest = true
                 if first.frame.minY > oldNear + 0.5, let last = old.last, last.index == itemsCountBefore(old) - 1,
                    let index = surviving(last) {
                     // Short content resting under the header grows toward the composer.
                     hold(last, index: index, far: true)
                 } else {
                     anchorIndex = 0
-                    anchorNear = first.frame.minY + nearDelta
+                    anchorNear = nearInset
                 }
             } else {
                 holdVisible()
@@ -317,7 +365,7 @@ final class TGListView: UIView, UIScrollViewDelegate {
         first.frame.origin.y = anchorNear ?? ((anchorFar ?? nearInset) - first.frame.height)
         var window = [first]
         extend(&window, make: make)
-        settle(&window, make: make, snaps: !(tracking || scroller.isDecelerating) || jump)
+        settle(&window, make: make, snaps: !(tracking || scroller.isDecelerating) || jump, followsNewest: followsNewest)
         // Draw them.
         for node in window {
             let size = node.frame.size
@@ -353,17 +401,22 @@ final class TGListView: UIView, UIScrollViewDelegate {
         if animated, let animation, uniform || (deltas.isEmpty && jump && !old.isEmpty) {
             // Every row the reader sees moves by the same amount: one animation on the container.
             var shift = deltas.first ?? 0
-            if deltas.isEmpty, let oldFirst = old.first, let oldLast = old.last, let newFirst = window.first, let newLast = window.last {
+            let carried = window.first { oldFrames[ObjectIdentifier($0)] != nil }
+            if deltas.isEmpty, let carried, let was = oldFrames[ObjectIdentifier(carried)] {
+                // Rows shown before and after, none of them on screen: the move is theirs.
+                shift = was.maxY - carried.frame.maxY
+            } else if deltas.isEmpty, let oldFirst = old.first, let oldLast = old.last, let newFirst = window.first, let newLast = window.last {
                 // A jump past every row shown: the old rows leave next to the new ones.
                 let wasFirst = oldFrames[ObjectIdentifier(oldFirst)] ?? oldFirst.frame
                 let wasLast = oldFrames[ObjectIdentifier(oldLast)] ?? oldLast.frame
                 shift = oldFirst.index > newLast.index ? wasFirst.minY - newLast.frame.maxY : wasLast.maxY - newFirst.frame.minY
             }
             UIView.performWithoutAnimation {
+                if abs(shift) > 0.5, !dropped.isEmpty { clearGhosts() }
                 for node in window { place(node) }
                 for node in dropped {
                     let was = oldFrames[ObjectIdentifier(node)] ?? node.frame
-                    guard abs(shift) > 0.5, was.intersects(viewport) else {
+                    guard abs(shift) > 0.5, ghosts.count < 80 else {
                         recycle(node)
                         continue
                     }
@@ -502,7 +555,7 @@ final class TGListView: UIView, UIScrollViewDelegate {
 
     /// Keeps the ends on the insets: the newest row never rests above the near inset, the oldest
     /// never under the far one, and content shorter than the viewport rests at one end.
-    private func settle(_ window: inout [Node], make: (Int) -> Node, snaps: Bool) {
+    private func settle(_ window: inout [Node], make: (Int) -> Node, snaps: Bool, followsNewest: Bool) {
         if snaps {
             for _ in 0..<3 {
                 guard let first = window.first, let last = window.last else { break }
@@ -512,7 +565,7 @@ final class TGListView: UIView, UIScrollViewDelegate {
                 if top, bottom, last.frame.maxY - first.frame.minY <= room {
                     let rest = shortContentAtFar ? bounds.height - farInset - (last.frame.maxY - first.frame.minY) : nearInset
                     shift = rest - first.frame.minY
-                } else if top, first.frame.minY > nearInset {
+                } else if top, first.frame.minY > nearInset || followsNewest {
                     shift = nearInset - first.frame.minY
                 } else if bottom, last.frame.maxY < bounds.height - farInset {
                     shift = bounds.height - farInset - last.frame.maxY
@@ -556,10 +609,12 @@ final class TGListView: UIView, UIScrollViewDelegate {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard !ignoresScroll else { return }
+        guard !ignoresScroll, !working else { return }
         let delta = scrollView.contentOffset.y - lastOffset
         lastOffset = scrollView.contentOffset.y
         guard delta != 0, !nodes.isEmpty else { return }
+        working = true
+        defer { endWork() }
         clearGhosts()
         var reuse: [String: Node] = [:]
         let width = bounds.width
@@ -571,10 +626,12 @@ final class TGListView: UIView, UIScrollViewDelegate {
             return node
         }
         UIView.performWithoutAnimation {
-            for node in nodes { node.frame.origin.y -= delta }
-            let before = nodes.count
-            extend(&nodes, make: make)
-            let removed = trim(&nodes)
+            var window = nodes
+            for node in window { node.frame.origin.y -= delta }
+            let before = window.count
+            extend(&window, make: make)
+            let removed = trim(&window)
+            nodes = window
             for node in nodes {
                 if node.content == nil {
                     let content = node.item.makeContent(size: node.frame.size)

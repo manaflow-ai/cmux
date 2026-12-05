@@ -81,7 +81,8 @@ final class TGChatHistory {
         /// The content measured for the row before the list asked for it.
         var prepared: TGRowContent?
         weak var live: TGRowContent?
-        unowned let history: TGChatHistory
+        weak var history: TGChatHistory?
+        private var lastHeight: CGFloat = 44
 
         init(row: ChatRow, history: TGChatHistory) {
             id = row.id
@@ -89,10 +90,13 @@ final class TGChatHistory {
             self.history = history
         }
 
-        func height(width: CGFloat) -> CGFloat { history.height(of: self, width: width) }
-        func makeContent(size: CGSize) -> UIView { history.makeContent(for: self, size: size) }
-        func update(_ content: UIView, size: CGSize) { history.update(content, for: self, size: size) }
-        func recycle(_ content: UIView) { history.recycle(content, of: self) }
+        func height(width: CGFloat) -> CGFloat {
+            if let history { lastHeight = history.height(of: self, width: width) }
+            return lastHeight
+        }
+        func makeContent(size: CGSize) -> UIView { history?.makeContent(for: self, size: size) ?? UIView() }
+        func update(_ content: UIView, size: CGSize) { history?.update(content, for: self, size: size) }
+        func recycle(_ content: UIView) { history?.recycle(content, of: self) }
     }
 
     let list = TGListView()
@@ -127,6 +131,11 @@ final class TGChatHistory {
     private(set) var trailingGap: CGFloat = 24
     /// The rows changed (the controller settles the follow and the jump button).
     var onChange: (() -> Void)?
+    /// The list's insets now (the controller's): a change of rows and of the gap under the newest
+    /// one reach the list as one change.
+    var insets: (() -> (near: CGFloat, far: CGFloat)?)?
+    private var observation = 0
+    private var readsPausedUntil: CFTimeInterval = 0
 
     // MARK: Counters (the perf dashboard and the bench)
 
@@ -153,6 +162,7 @@ final class TGChatHistory {
         lookup.showAll = { [weak self] id in self?.showAll(id) }
         list.onWidthChange = { [weak self] in self?.environmentChanged(reloads: false) }
         list.onLoadedRange = { [weak self] range in self?.loadedRangeChanged(range) }
+        list.onApplied = { [weak self] in self?.releasePrepared() }
         list.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: TGListView, _: UITraitCollection) in
             self?.environmentChanged()
         }
@@ -176,6 +186,10 @@ final class TGChatHistory {
         lookup.rows = [:]
         lookup.revisions.removeAll()
         lookup.layouts.reset()
+        lookup.shownNative = [:]
+        lookup.shownPool = [:]
+        lookup.viewedShown = [:]
+        releasePrepared()
         items = [:]
         order = []
         listItems = []
@@ -301,6 +315,7 @@ final class TGChatHistory {
             } else {
                 other = dequeue(native: isNative(item) != nil, row: item.row)
             }
+            if let stale = item.prepared, stale !== other { pool(stale) }
             item.prepared = nil
             content.swapCells(with: other)
             pool(other)
@@ -389,6 +404,8 @@ final class TGChatHistory {
         let store = store
         let surface = surface
         let source = source
+        observation += 1
+        let observation = observation
         withObservationTracking {
             _ = source.turns()
             _ = source.frame()
@@ -405,7 +422,7 @@ final class TGChatHistory {
             _ = DiffViewedStore.shared.isViewed(Self.viewedProbe)
         } onChange: { [weak self, weak store, weak surface] in
             Task { @MainActor [weak self, weak store, weak surface] in
-                guard let self, let store, let surface, self.store === store else { return }
+                guard let self, let store, let surface, self.store === store, self.observation == observation else { return }
                 self.observe()
                 // Held (the page is a card on the tab grid): one reload on release or refresh.
                 if surface.holdsTranscript, surface.heldRefresh == self.appliedHeldRefresh {
@@ -523,6 +540,9 @@ final class TGChatHistory {
             lookup.rows = lookup.rows.filter { live.contains($0.key) }
             lookup.revisions.retain(live)
             lookup.layouts.retain(live)
+            lookup.shownNative = lookup.shownNative.filter { live.contains($0.key) }
+            lookup.shownPool = lookup.shownPool.filter { live.contains($0.key) }
+            lookup.viewedShown = lookup.viewedShown.filter { live.contains($0.key) }
             fadeIn.formIntersection(live)
             let turnIDs = Set(built.map(\.turnID))
             shownTurns = shownTurns.filter { turnIDs.contains($0.key) }
@@ -551,8 +571,7 @@ final class TGChatHistory {
     }
 
     private func applyToList(anchor: TGListAnchor, animation: TGListAnimation?, relayout: Bool = false) {
-        list.apply(items: listItems, version: version, anchor: anchor, animation: animation, relayout: relayout)
-        releasePrepared()
+        list.apply(items: listItems, version: version, anchor: anchor, animation: animation, insets: insets?(), relayout: relayout)
     }
 
     /// Cells measured for rows the list did not show after all go back to their pools.
@@ -577,9 +596,15 @@ final class TGChatHistory {
     /// Rows with views whose cell type changed with nothing else (a disclosure settling) draw again.
     private func bumpRowsWhoseCellChanged() {
         for row in list.loadedRows() {
-            guard let item = items[row.id], let live = item.live, !fits(live, item) else { continue }
-            item.revision &+= 1
-            item.hosted = nil
+            guard let item = items[row.id], let live = item.live else { continue }
+            if !fits(live, item) {
+                item.revision &+= 1
+                item.hosted = nil
+            } else if case .native = live.cell, case .editedFiles(let changes) = item.row.kind,
+                      lookup.viewedShown[row.id] != ChatNativeRowActions.viewed(changes) {
+                // A file was marked viewed in Changes: the card draws its marks again.
+                item.revision &+= 1
+            }
         }
     }
 
@@ -645,7 +670,7 @@ final class TGChatHistory {
     private static let readAheadRows = 40
 
     private func readEarlierIfNear(_ range: ClosedRange<Int>?) {
-        guard loaded, !surface.holdsTranscript, let range else { return }
+        guard loaded, !surface.holdsTranscript, let range, CACurrentMediaTime() >= readsPausedUntil else { return }
         guard listItems.count - 1 - range.upperBound < Self.readAheadRows else { return }
         if let earlier = source.earlier {
             if earlier.canLoad() { earlier.load() }
@@ -667,7 +692,10 @@ final class TGChatHistory {
     func relieveMemoryPressure() {
         pools = [:]
         guard source.pagesHistory else { return }
-        let reading = surface.following ? nil : list.loadedRows().last.flatMap { items[$0.id]?.row.turnID }
+        let reading = surface.following ? nil
+            : list.loadedRows().first(where: { $0.frame.maxY > list.farInset }).flatMap { items[$0.id]?.row.turnID }
+        // The page just spilled is not read straight back.
+        readsPausedUntil = CACurrentMediaTime() + 5
         store.spillOlder(keeping: AgentChatStore.pressureKeep, protecting: reading)
     }
 
