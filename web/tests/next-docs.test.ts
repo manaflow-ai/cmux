@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildLlmsText,
+  nextDocRepoMarkdownUrl,
   resolveAgentPageVariant,
 } from "../app/lib/agent-page-paths";
 import {
@@ -44,11 +45,13 @@ describe("cmux-next docs", () => {
 
   test("points llms.txt at Start before the general description", () => {
     const llms = buildLlmsText("https://cmux.com");
-    const start = "https://cmux.com/docs/nightly/next/start.md";
+    // cmux.com/docs/nightly/next/*.md answers 404 (checked 2026-11-30): llms.txt names the repository copies that serve.
+    const start = "https://raw.githubusercontent.com/manaflow-ai/cmux/feat-cmux-next/docs/cmux-next/start.md";
     expect(llms.indexOf(start)).toBeGreaterThan(-1);
     expect(llms.indexOf(start)).toBeLessThan(llms.indexOf("## What cmux is"));
+    expect(llms).not.toContain("/docs/nightly/next");
     for (const page of nextDocPages) {
-      expect(llms).toContain(`https://cmux.com${nextDocPublicPath(page.slug)}.md`);
+      expect(llms).toContain(nextDocRepoMarkdownUrl(page.slug));
     }
   });
 
