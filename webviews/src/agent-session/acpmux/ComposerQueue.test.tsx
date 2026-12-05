@@ -1509,7 +1509,7 @@ test("a thumbnail whose first read failed is read again, not left blank", async 
   expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QQ==");
 });
 
-test("when the harness cannot steer mid-turn, the row action says Stop & send while running and Send now while idle", async () => {
+test("when the harness cannot steer mid-turn, the row action keeps the Steer label with a stop-turn tooltip while running and no tooltip while idle", async () => {
   const edits: [string, QueueEdit][] = [];
   const container = installDom();
   const draw = (opts: { running: boolean; canSteer: boolean; hasRunningSubagents: boolean }) =>
@@ -1536,30 +1536,30 @@ test("when the harness cannot steer mid-turn, the row action says Stop & send wh
   const [btn] = actions(container, "p-1");
   expect(btn!.dataset.action).toBe("steer");
   expect(btn!.dataset.interrupt).toBe("true");
-  expect(btn!.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
-  expect(btn!.textContent?.trim()).toBe("composer.queueStopAndSend");
+  expect(btn!.getAttribute("aria-label")).toBe("composer.queueSteer");
+  expect(btn!.textContent?.trim()).toBe("composer.queueSteer");
   expect(btn!.title).toBe("composer.queueStopAndSendTooltip");
   const menuItems = await openMenu(container, "p-1");
-  expect(menuItems[0]).toBe("composer.queueStopAndSend");
+  expect(menuItems[0]).toBe("composer.queueSteer");
 
   await draw({ running: true, canSteer: false, hasRunningSubagents: true });
   const [btnWithSubagents] = actions(container, "p-1");
   expect(btnWithSubagents!.title).toBe("composer.queueStopAndSendSubagentsTooltip");
 
-  // While idle (e.g. queue paused after an error or stop), no turn is running to stop or steer.
+  // While idle (e.g. queue paused after an error or stop), keep the Steer label with no stop-turn tooltip.
   await draw({ running: false, canSteer: false, hasRunningSubagents: true });
   const [idleNonSteerBtn] = actions(container, "p-1");
   expect(idleNonSteerBtn!.dataset.interrupt).toBeUndefined();
-  expect(idleNonSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
-  expect(idleNonSteerBtn!.textContent?.trim()).toBe("steer.sendNow");
+  expect(idleNonSteerBtn!.getAttribute("aria-label")).toBe("composer.queueSteer");
+  expect(idleNonSteerBtn!.textContent?.trim()).toBe("composer.queueSteer");
   expect(idleNonSteerBtn!.title).toBe("");
   const idleMenuItems = await openMenu(container, "p-1");
-  expect(idleMenuItems[0]).toBe("steer.sendNow");
+  expect(idleMenuItems[0]).toBe("composer.queueSteer");
 
   await draw({ running: false, canSteer: true, hasRunningSubagents: false });
   const [idleSteerBtn] = actions(container, "p-1");
   expect(idleSteerBtn!.dataset.interrupt).toBeUndefined();
-  expect(idleSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
+  expect(idleSteerBtn!.getAttribute("aria-label")).toBe("composer.queueSteer");
   expect(idleSteerBtn!.title).toBe("");
 
   await act(async () => idleSteerBtn!.click());
