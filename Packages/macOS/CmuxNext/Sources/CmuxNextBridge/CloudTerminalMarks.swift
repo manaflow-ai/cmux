@@ -1,4 +1,4 @@
-import CmuxNextDaemon
+public import CmuxNextDaemon
 import Observation
 
 /// The terminals of this Mac that are a Cloud v2 machine's shell: the chat's Terminal opens one beside it
