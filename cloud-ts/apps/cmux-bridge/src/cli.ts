@@ -99,7 +99,7 @@ function flags(argv: string[]): Record<string, string | true> {
 
 async function term(f: Record<string, string | true>) {
   const o = optionsFromEnv({ ...process.env, ...(typeof f.url === "string" ? { CMUX_CLOUD_V2_URL: f.url } : {}) });
-  const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team };
+  const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
   accountAuth(opts, o.tokenCommand);
   const client = new CloudClient(opts);
   let machineId = typeof f.machine === "string" ? f.machine : undefined;
@@ -177,6 +177,13 @@ export async function main(argv: string[]) {
     }
     case "term":
       return term(f);
+    // Cloud v2 for an agent or a script: start a chat, talk to it, run a command on its machine (cli-cloud.ts).
+    case "cloud":
+      process.exit(await (await import("./cli-cloud.ts")).cloudCommand(rest));
+    // The same operations as MCP tools on stdio.
+    case "mcp":
+      await (await import("./cli-cloud.ts")).serveMcp(rest);
+      process.exit(0);
     // Move to Cloud, Bring Back, AutoCloud and the GitHub card's calls (cli-moves.ts).
     case "move":
     case "presence":
@@ -185,7 +192,7 @@ export async function main(argv: string[]) {
       for (const word of rest) if (!word.startsWith("--") && ["status", "connect", "carry", "forget"].includes(word)) f[word] = true;
       process.exit(await (await import("./cli-moves.ts")).moveCommand(cmd, f));
     default:
-      console.log("usage: cmux-cloud-v2 enable|disable|status|term  (see apps/cmux-bridge/src/cli.ts)");
+      console.log("usage: cmux-cloud-v2 enable|disable|status|term|cloud|mcp  (see apps/cmux-bridge/src/cli.ts; `cloud help` lists the Cloud commands)");
       process.exitCode = cmd ? 2 : 0;
   }
 }

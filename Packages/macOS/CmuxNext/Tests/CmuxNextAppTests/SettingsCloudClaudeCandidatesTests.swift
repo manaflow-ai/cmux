@@ -5,7 +5,7 @@ import Observation
 import os
 import Testing
 
-/// Leo, 2026-11-29: "damn weren't we migrating more shit off the main thread we'd better keep hill climbing that as
+/// Leo, 2026-11-29: "weren't we migrating more stuff off the main thread we'd better keep hill climbing that as
 /// well as just generally finding more efficiency wins where we can fundamentally". The Settings sign-in pick built
 /// every listed Cloud machine's link on every Settings pass; at Leo's 650 machines a pass must build none of them
 /// while nothing changed, one when one machine changes, and still wake the pass that shows the pick.

@@ -154,6 +154,8 @@ mod command;
 mod completion;
 #[cfg(unix)]
 mod env_command;
+#[cfg(unix)]
+mod feedback;
 mod intent;
 #[cfg(unix)]
 mod key_broker;
@@ -548,12 +550,11 @@ pub(super) fn is_remote_invocation(args: &[String]) -> bool {
     false
 }
 
-/// Whether the words after `remote` keep argv in the remote command family:
-/// none, a flag, `help`, one of its actions, or any word asked for `--help`
-/// (the remote family's help lists its actions). Any other word is an app
-/// action's CLI name (`remote new-group`, `remote reconnect`), which the app
-/// action fallback runs; a word no app action has is refused as an unknown
-/// remote action there (see ``unknown_remote_action``).
+/// Whether the words after `remote` keep argv in the remote command family: none, a flag, `help`,
+/// one of its actions, or any word asked for `--help` (the remote family's help lists its actions).
+/// Any other word is an app action's CLI name (`remote new-group`, `remote reconnect`), which the
+/// app action fallback runs; a word no app action has is refused as an unknown remote action there
+/// (see ``unknown_remote_action``).
 fn remote_family_word(rest: &[String]) -> bool {
     rest.first().is_none_or(|word| {
         word.starts_with('-')
@@ -731,14 +732,14 @@ pub(crate) const OWN_HELP_SCOPES: &[&str] = &[
     "evacuate",
     "video",
     "usage",
+    "feedback",
 ];
 
-/// Rewrites `cmux help <scope>` to the scope's own help (`cmux <scope>
-/// --help`; `cmux device help`, the one spelling `device` answers) for a
-/// scope in [`OWN_HELP_SCOPES`] the parser's help does not take. Global
-/// options change no help text and are dropped wherever they stood, so the
-/// scope is the first word every early dispatch reads (`raw_args.first()`
-/// for `chats` and `harness`). No-op elsewhere.
+/// Rewrites `cmux help <scope>` to the scope's own help (`cmux <scope> --help`; `cmux device help`,
+/// the one spelling `device` answers) for a scope in [`OWN_HELP_SCOPES`] the parser's help does not
+/// take. Global options change no help text and are dropped wherever they stood, so the scope is
+/// the first word every early dispatch reads (`raw_args.first()` for `chats` and `harness`). No-op
+/// elsewhere.
 pub(crate) fn rewrite_help_word(args: &mut Vec<String>) {
     rewrite_help_word_on(args, Surface::current());
 }
@@ -820,19 +821,16 @@ const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "care"];
 
 pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
 
-/// `cmux --json <scope> …` for a scope `main` routes by its first word: the
-/// leading `--json` moves to just after the scope word (to the end for `host`
-/// and `harness run`), where that scope's own parser reads it, so `cmux --json
-/// chats list` is `cmux chats --json list` (docs/cli-conventions.md in
-/// cmuxterm-hq: `--json` goes anywhere).
-/// `link` prints JSON only: a leading `--json` or `--jsonl` there becomes
-/// one `--json` after the word, which only shapes a refusal. Any other leading option stays where it is, and the parser's
-/// refusal names the right form. `device` keeps its own handling
-/// (devices::device_args).
-/// The typed words as dispatch reads them: `help X` as `X --help`, acpmux's list spellings
-/// (`chat ls`, `agents ls`: chat_start.rs `list_spellings`), then a leading
-/// `--json` after its scope. The list spellings go before the hoist, which moves `--json` past
-/// the scope word they read.
+/// `cmux --json <scope> …` for a scope `main` routes by its first word: the leading `--json` moves
+/// to just after the scope word (to the end for `host` and `harness run`), where that scope's own
+/// parser reads it, so `cmux --json chats list` is `cmux chats --json list`
+/// (docs/cli-conventions.md in cmuxterm-hq: `--json` goes anywhere). `link` prints JSON only: a
+/// leading `--json` or `--jsonl` there becomes one `--json` after the word, which only shapes a
+/// refusal. Any other leading option stays where it is, and the parser's refusal names the right
+/// form. `device` keeps its own handling (devices::device_args). The typed words as dispatch reads
+/// them: `help X` as `X --help`, acpmux's list spellings (`chat ls`, `agents ls`: chat_start.rs
+/// `list_spellings`), then a leading `--json` after its scope. The list spellings go before the
+/// hoist, which moves `--json` past the scope word they read.
 pub(crate) fn normalize_args(args: &mut Vec<String>) {
     rewrite_help_word(args);
     #[cfg(unix)]
@@ -1295,6 +1293,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| share_requests::run_if_requested(args))
         .or_else(|| tmux_attach::run_if_requested(args))
         .or_else(|| notification_banners::run_if_requested(args))
+        .or_else(|| feedback::run_if_requested(args))
         .or_else(|| status::run_args(args))
         // `cmux identify` in a cmux-tui pane answers for the pane's own session.
         .or_else(|| pane_identify::run_if_requested(args))

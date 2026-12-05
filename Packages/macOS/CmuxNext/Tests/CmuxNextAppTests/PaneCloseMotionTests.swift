@@ -199,7 +199,7 @@ struct PaneCloseMotionTests {
         LayoutColumn(id: "c2", width: 0.5, root: .leaf("p2")),
     ]
 
-    /// Leo 2026-10-25: "we should never block shit on the tab animation". The right column's only
+    /// Leo 2026-10-25: "we should never block stuff on the tab animation". The right column's only
     /// pane stayed, empty, until the daemon's tree without it came back, while its strip played the
     /// tab's close; it leaves with its column in the key's turn now: the focus goes left, the column
     /// left takes its final width in that turn, and it moves from the key's first frame.

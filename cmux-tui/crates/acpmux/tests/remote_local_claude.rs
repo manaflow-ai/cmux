@@ -283,7 +283,7 @@ fn own_phone(hub: &Hub, name: &str) -> (String, String) {
 
 /// The owner's paired phone sends to a Claude chat started on the Mac and it runs; it changes
 /// its mode and stops it as the Mac would (Leo, 2026-11-14, refused with "Only the cmux app on
-/// this Mac can control a Claude chat started on this Mac": "wtf do i do these options dont do
+/// this Mac can control a Claude chat started on this Mac": "why do i do these options dont do
 /// anything").
 #[tokio::test]
 async fn the_owners_paired_phone_controls_a_claude_chat_the_mac_started() {
