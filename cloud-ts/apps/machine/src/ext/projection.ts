@@ -4,7 +4,7 @@ import { totalmem, userInfo } from "node:os";
 import { join } from "node:path";
 import type { FolderProjection, FolderTransport, MachineFolderProjectRequest, MachineFolderRestoreResponse, ProjectedEntry, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
 import { FOLDER_MAX_BYTES, FOLDER_MAX_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
-import { controlIdentity } from "../identity.ts";
+import { controlHttpBase, controlIdentity } from "../identity.ts";
 import { ERRNO, P9Error, type P9Node, type P9Tree, serveP9 } from "./projection-9p.ts";
 import { serveNfs4 } from "./projection-nfs4.ts";
 import type { MachineApi } from "./types.ts";
@@ -511,8 +511,7 @@ const safe = (s: string) => s.replace(/[^A-Za-z0-9._ -]/g, "-").replace(/^[.\s]+
 export function controlFetcher(id: string): Fetcher {
   return (ask) => {
     const me = controlIdentity();
-    const u = new URL(me.controlUrl);
-    const url = `${u.protocol === "wss:" ? "https:" : "http:"}//${u.host}/v1/folders/machine/${encodeURIComponent(id)}/fetch?machine=${encodeURIComponent(me.machineId)}&token=${encodeURIComponent(me.token)}`;
+    const url = `${controlHttpBase(me.controlUrl)}/v1/folders/machine/${encodeURIComponent(id)}/fetch?machine=${encodeURIComponent(me.machineId)}&token=${encodeURIComponent(me.token)}`;
     return fetch(url, { method: "POST", body: JSON.stringify(ask), signal: AbortSignal.timeout(PROJECTION_FETCH_MS + 5000) });
   };
 }

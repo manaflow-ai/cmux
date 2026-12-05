@@ -24,7 +24,6 @@ import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import { SharedBrowser } from "./browser-shared.ts";
 import { BrowserProxy, type BrowserRoute, streamDial } from "./browser.ts";
-import { backendMissing } from "./config.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
@@ -1458,14 +1457,16 @@ const LOAD_WAIT_MS = 20_000;
 const SIGN_IN_WAIT_MS = 25_000;
 const WAKE_WAIT_MS = 150_000;
 
-function cloudMessage(e: unknown, baseUrl: string, how: "token" | "account" | "signed-out" = "token"): string {
+function cloudMessage(e: unknown, _baseUrl: string, how: "token" | "account" | "signed-out" = "token"): string {
   if (e instanceof CloudError && e.status === 401) {
-    if (how === "signed-out") return "Sign in to cmux to use Cloud v2";
-    return how === "account" ? "Cloud v2 did not accept this cmux account" : "Cloud v2 refused the sign-in (check the token)";
+    if (how === "signed-out") return "Sign in to cmux to use Cloud";
+    return how === "account" ? "Cloud did not accept this cmux account" : "Cloud refused the sign-in (check the token)";
   }
+  // The backend is there and Cloud is switched off on it (404 `cloud_v2.off`), or the API does not carry it yet.
+  if (e instanceof CloudError && e.status === 404 && (e.refusal?.code === "cloud_v2.off" || e.refusal?.code === "route.not_found" || /cloud_v2\.off/.test(e.message))) return "Cloud is not available right now";
   if (e instanceof CloudError) return e.message;
   const m = e instanceof Error ? e.message : String(e);
-  if (!/connect|ECONNREFUSED|fetch/i.test(m)) return m;
-  // The placeholder production URL (config.ts PRODUCTION_URL): there is no hosted Cloud v2 yet.
-  return backendMissing(baseUrl) ? "Cloud is not available in this build yet" : `Cloud v2 is not reachable at ${baseUrl}`;
+  if (!/connect|ECONNREFUSED|ENOTFOUND|fetch/i.test(m)) return m;
+  // Nothing answered at the address: said without the address or a version, which mean nothing to the person.
+  return "Cloud is not available right now";
 }
