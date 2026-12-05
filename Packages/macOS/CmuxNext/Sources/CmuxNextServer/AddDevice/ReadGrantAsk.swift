@@ -130,8 +130,8 @@ public final class ReadGrantAskModel {
             case .unavailable: return refuse(ReadGrantAskStrings.confirmUnavailable)
             }
         }
-        guard await services.answer(shown.id, allow) else {
-            Self.logger.error("read grant ask: acpmux did not take the answer")
+        guard await Self.sendAnswer(shown.id, allow, services.answer) else {
+            Self.logger.error("read grant ask: acpmux did not take the answer after \(Self.answerAttempts) attempts")
             return refuse(ReadGrantAskStrings.notTaken)
         }
         dismissed.insert(shown.id)
@@ -149,6 +149,23 @@ public final class ReadGrantAskModel {
         Self.logger.error("read grant ask: Allow refused \(why, privacy: .public)")
         askError = JoinConsentStrings.personOnly
         redraw()
+    }
+
+    /// Attempts at handing the answer to acpmux before the card says it was not saved.
+    static let answerAttempts = 4
+
+    /// Hands the answer to acpmux, retrying on its own with jittered backoff (0.25 s doubling, up to 4 attempts):
+    /// a person never has to press the same button twice because one write was dropped.
+    static func sendAnswer(_ id: String, _ allow: Bool,
+                           _ send: @MainActor (String, Bool) async -> Bool) async -> Bool {
+        var delay = 0.25
+        for attempt in 1...answerAttempts {
+            if await send(id, allow) { return true }
+            guard attempt < answerAttempts, !Task.isCancelled else { break }
+            try? await Task.sleep(nanoseconds: UInt64(delay * Double.random(in: 0.5...1.5) * 1_000_000_000))
+            delay *= 2
+        }
+        return false
     }
 
     private func refuse(_ message: String) -> String {
@@ -184,5 +201,5 @@ public struct ReadGrantAskStrings {
     public static let confirmReason = String(localized: "readGrantAsk.confirmReason", defaultValue: "let another of your machines read files on this Mac")
     public static let confirmCancelled = String(localized: "readGrantAsk.confirmCancelled", defaultValue: "Not allowed: the confirm was cancelled.")
     public static let confirmUnavailable = String(localized: "readGrantAsk.confirmUnavailable", defaultValue: "This Mac can't ask for Touch ID or your password, so nothing was allowed.")
-    public static let notTaken = String(localized: "readGrantAsk.notTaken", defaultValue: "cmux could not save this. Try again.")
+    public static let notTaken = String(localized: "readGrantAsk.notTaken", defaultValue: "cmux could not save your answer, so nothing was allowed. The request stays open here.")
 }
