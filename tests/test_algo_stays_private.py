@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MOVED = ("cmux-place-cost",)
+MOVED = ("cmux-place-cost", "cmux-pool-pod")
 
 
 def test_moved_crates_are_gone() -> None:
