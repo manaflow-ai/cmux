@@ -6,7 +6,8 @@ import IOKit.ps
 /// read for the Mobile card's line about sleep. It lets the Mac wake for devices on its own network
 /// (shared files, Screen Sharing, through a Bonjour Sleep Proxy); a phone reaching cmux over the
 /// internet cannot use it, and nothing in cmux changes it.
-public enum WakeForNetworkAccess {
+public struct WakeForNetworkAccess {
+    public init() {}
     /// The setting for the power source in use now; nil when the Mac reports none.
     public static func current() -> Bool? {
         guard let preferences = activePreferences() else { return nil }
