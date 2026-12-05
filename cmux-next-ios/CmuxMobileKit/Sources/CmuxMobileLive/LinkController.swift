@@ -107,6 +107,9 @@ public final class LinkController {
         /// A dial failed (not one a newer dial cancelled); the first is retried at once, without a
         /// waiting phase, so this is where its reason is seen.
         case dialFailed(reason: String)
+        /// The link kept beside a redial answered first and is the link again, with its channels
+        /// as they were (make before break): nothing was handed over (`onLink` is not called).
+        case kept
     }
     /// Runs right after a dial, in the same detached step (no main actor):
     /// the coordinator opens the channels it needs first (`auth`, `daemon`)
@@ -444,6 +447,7 @@ public final class LinkController {
         link = standby
         ConnectTimeline.shared.mark("link_standby_promoted")
         startHeartbeat(generation: generation)
+        onSignal?(.kept)
     }
 
     private func closeStandby() {

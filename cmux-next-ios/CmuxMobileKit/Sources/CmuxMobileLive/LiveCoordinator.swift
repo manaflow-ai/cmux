@@ -1259,6 +1259,8 @@ public final class LiveCoordinator {
         incidents.stop()
         networkTask?.cancel()
         networkTask = nil
+        linkStatusTask?.cancel()
+        linkStatusTask = nil
         discovery.stop()
         teamTask?.cancel()
         presence?.stop()

@@ -409,4 +409,31 @@ private final class GatedDialer: MacLinkDialer, @unchecked Sendable {
         try await pollUntil { dialer.link(1)?.isClosed == true }
         #expect(controller.standbyLink == nil)
     }
+
+    /// Back after a minute with the old link still up (iOS kept the app running): the old link
+    /// answers before the redial lands and is the link again, the coordinator is told
+    /// (`kept`, its list goes live again), and the redial's link closes when it lands.
+    @Test func aLongResumeWhoseOldLinkAnswersKeepsItAndSaysSo() async throws {
+        let dialer = GatedDialer(openAtOnce: [1])
+        let clock = LinkTestClock()
+        let controller = controller(dialer, clock: clock)
+        defer { controller.send(.target(nil)); clock.stop() }
+        try await pollUntil { dialer.link(1)?.probeCount == 1 }
+        var signals: [LinkController.LinkSignal] = []
+        var handedOver = 0
+        controller.onSignal = { signals.append($0) }
+        controller.onLink = { _ in handedOver += 1 }
+        controller.send(.background)
+        controller.send(.resumed(after: .seconds(90)))
+        try await pollUntil { dialer.dials == 2 }
+        try await pollUntil { controller.phase.isConnected }
+        #expect(same(controller.link, dialer.link(1)), "the old link is the link again")
+        #expect(controller.standbyLink == nil)
+        #expect(signals.contains(.kept))
+        #expect(handedOver == 0, "nothing new was handed over: its channels are as they were")
+        dialer.release(2)
+        try await pollUntil { dialer.link(2)?.isClosed == true }
+        #expect(dialer.link(1)?.isClosed == false)
+        #expect(same(controller.link, dialer.link(1)))
+    }
 }
