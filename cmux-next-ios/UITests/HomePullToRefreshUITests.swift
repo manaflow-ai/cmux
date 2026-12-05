@@ -16,6 +16,8 @@ final class HomePullToRefreshUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.settings.appearance", mode]
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if let refreshSeconds { app.launchEnvironment["CMUX_MOBILE_LIST_REFRESH_SECONDS"] = "\(refreshSeconds)" }
+        // The refresh ledger: its trace of the wheel's steps goes into every failure message.
+        app.launchEnvironment["CMUX_MOBILE_REFRESH_LEDGER"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-demo", demo]
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
@@ -82,7 +84,9 @@ final class HomePullToRefreshUITests: XCTestCase {
     @MainActor
     private func readout(_ app: XCUIApplication) -> String {
         let element = app.descendants(matching: .any)["list.pullToRefresh.readout"]
-        return element.exists ? "readout: \(element.value as? String ?? "?")" : "readout: missing (the probe never found the list)"
+        let ledger = app.descendants(matching: .any)["refresh.ledger"]
+        let trace = ledger.exists ? " ledger: \(ledger.value as? String ?? "?")" : ""
+        return (element.exists ? "readout: \(element.value as? String ?? "?")" : "readout: missing (the probe never found the list)") + trace
     }
 
     /// From the top of the list to the bottom of the screen, slowly, then let go.

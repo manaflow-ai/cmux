@@ -23,6 +23,9 @@ import UIKit
 /// - `wheelFrames`, `overlapFrames`, `minClearance`: frames drawn while that wheel turned or shrank away,
 ///   how many of them had the wheel over the first row or header on screen, and the least gap seen from
 ///   the wheel's bottom down to that row, in points (negative: over it; 999 before the first frame).
+/// - `trace`, last: the wheel's own steps (the finger lifting, the slot opening or closing, a slide's
+///   first frames and anything else that moved the list under it), `;`-separated, the last 60, so a
+///   failing run says what the list did without a debugger.
 @MainActor
 public struct RefreshLedger {
     public init() {}
@@ -66,6 +69,15 @@ public struct RefreshLedger {
         state.wheelFrames += 1
         if clearance < -0.5 { state.overlapFrames += 1 }
         state.minClearance = min(state.minClearance, clearance)
+        #endif
+    }
+
+    /// One step of the app's own wheel for the readout's `trace` (no spaces in `step`).
+    public static func trace(_ step: @autoclosure () -> String) {
+        #if DEBUG
+        guard isOn else { return }
+        state.trace.append(step())
+        if state.trace.count > 60 { state.trace.removeFirst(state.trace.count - 60) }
         #endif
     }
 
@@ -115,6 +127,7 @@ public struct RefreshLedger {
         var wheelFrames = 0
         var overlapFrames = 0
         var minClearance: Double = 999
+        var trace: [String] = []
     }
 
     static let isOn = ProcessInfo.processInfo.environment["CMUX_MOBILE_REFRESH_LEDGER"] == "1"
@@ -125,7 +138,7 @@ public struct RefreshLedger {
         "began=\(state.began) ended=\(state.ended) coalesced=\(state.coalesced) armed=\(state.armed) "
             + "impacts=\(ImpactCounter.count) lastShownMs=\(state.lastShownMs) shortestShownMs=\(state.shortestShownMs) "
             + "lastTurnMs=\(state.lastTurnMs) wheelFrames=\(state.wheelFrames) overlapFrames=\(state.overlapFrames) "
-            + "minClearance=\(Int(state.minClearance.rounded(.down)))"
+            + "minClearance=\(Int(state.minClearance.rounded(.down))) trace=\(state.trace.joined(separator: ";"))"
     }
 
     /// Puts the readout on the key window (again, if the window changed).
@@ -241,6 +254,7 @@ public struct RefreshLedger {
     public static var isWatching: Bool { false }
     public static func wheelFrame(clearance: Double) {}
     public static func turned(seconds: Double) {}
+    public static func trace(_ step: @autoclosure () -> String) {}
     static func began() {}
     static func ended(shown: Duration) {}
     static func coalesced() {}

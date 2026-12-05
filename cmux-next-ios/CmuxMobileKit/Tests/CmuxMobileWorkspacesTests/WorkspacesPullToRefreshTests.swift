@@ -279,6 +279,24 @@ import UIKit
         -(wheel.center.y + ListRefreshIndicator.side / 2)
     }
 
+    /// The UI tests' frame probe (DEBUG ledger) measures from the wheel down to the first row or
+    /// header. A list layout stretches a section's background up over the pull (Workspaces': 1,700 pt
+    /// above its first row); that is not a row, and the 2026-12-05 run read it as the wheel over one in
+    /// every frame.
+    @Test func theFrameProbeSkipsASectionBackgroundStretchedOverThePull() {
+        let list = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let background = UICollectionReusableView(frame: CGRect(x: 0, y: -1_700, width: 390, height: 1_900))
+        let header = UICollectionReusableView(frame: CGRect(x: 0, y: 0, width: 390, height: 44))
+        let row = UICollectionReusableView(frame: CGRect(x: 0, y: 44, width: 390, height: 60))
+        [background, header, row].forEach(list.addSubview)
+        let wheel = CGRect(x: 175, y: -50, width: 40, height: 40)
+        #expect(ListPullToRefresh.clearance(below: wheel, in: list) == 10)
+        // The 2026-12-03 wheel, 30 pt under the field over the rows: over the header by 30 pt.
+        #expect(ListPullToRefresh.clearance(below: wheel.offsetBy(dx: 0, dy: 40), in: list) == -30)
+        header.removeFromSuperview()
+        #expect(ListPullToRefresh.clearance(below: wheel, in: list) == 54)
+    }
+
     /// Aziz, 2026-12-05, comparing it with Mail: "our pull to refresh spinner overlays over the first
     /// list row a bit towards the end". The finger lifts mid-refresh: the gap it left becomes the
     /// list's top inset (the list sits at its top, so UIScrollView's bounce stops), and the rows
