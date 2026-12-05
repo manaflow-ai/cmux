@@ -1245,14 +1245,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var holdable = Set<String>()
         // Steady: the turns in order; which of them are in the list is settled after they are weighed.
         var staged: [String] = []
-        var estimateSeconds = 0.0
-        var spent = [Double](repeating: 0, count: 6)
-        var mark = CACurrentMediaTime()
-        func lap(_ slot: Int) {
-            let now = CACurrentMediaTime()
-            spent[slot] += now - mark
-            mark = now
-        }
         if steady == nil, loaded, lookup.layouts.environment != nil, let top = shownIDs.first.flatMap({ rows[$0]?.turnID }),
            let topIndex = built.firstIndex(where: { $0.turnID == top }) {
             for turn in built[..<topIndex] where heldOnce.insert(turn.turnID).inserted { holdable.insert(turn.turnID) }
@@ -1265,9 +1257,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 for row in turn.rows.reversed() where prime.count < 24 && lookup.eligible(row) { prime.insert(row.id) }
             }
         }
-        lap(0)
         for turn in built {
-            lap(1)
             if !reweighTurns.contains(turn.turnID), let shown = shownTurns[turn.turnID], shown.generation == turn.generation,
                !shown.ids.contains(where: seen.contains) {
                 seen.formUnion(shown.ids)
@@ -1306,7 +1296,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     if previous.unready.contains(row.id) { turnUnready.insert(row.id) }
                     continue
                 }
-                lap(1)
                 rowsWeighed += 1
                 weighed.append(row.id)
                 if rows[row.id] != row {
@@ -1327,12 +1316,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 }
                 if forced.remove(row.id) != nil, !changed.contains(row.id) { changed.append(row.id) }
                 let revision = revisions[row.id] ?? 0
-                lap(2)
                 let fold = lookup.fold(row)
-                lap(3)
-                let estimateStart = CACurrentMediaTime()
                 var estimate = row.estimatedHeight(width: width)
-                estimateSeconds += CACurrentMediaTime() - estimateStart
                 var exact = false
                 if let steady {
                     let hosted = steadyHosted(row, revision: revision)
@@ -1364,7 +1349,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                         missing.append(row.id)
                     }
                 }
-                lap(4)
                 turnIDs.append(row.id)
                 turnItems.append(.init(id: row.id, revision: revision, gap: row.gap, estimate: estimate, exact: exact,
                                        fold: fold))
@@ -1396,11 +1380,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var waitingRows = 0
         if steady != nil {
             ChatPerfSignal.count("chat.buildMs", (CACurrentMediaTime() - buildStart) * 1000)
-            ChatPerfSignal.count("chat.estimateMs", estimateSeconds * 1000)
-            lap(5)
-            for (slot, name) in ["pre", "skip", "revise", "fold", "heights", "tail"].enumerated() {
-                ChatPerfSignal.count("chat.weigh.\(name)Ms", spent[slot] * 1000)
-            }
             let commitStart = CACurrentMediaTime()
             let settled = steadyCommit(staged, streamsOffScreen: streamsOffScreen)
             ChatPerfSignal.count("chat.commitMs", (CACurrentMediaTime() - commitStart) * 1000)
@@ -2352,9 +2331,7 @@ extension ChatRow {
         func lines(_ text: String, chars: CGFloat = 8.6) -> CGFloat {
             let perRow = max(width / chars, 10)
             return text.split(separator: "\n", omittingEmptySubsequences: false)
-                // Bytes, not characters: a guess, made for every row of a page that comes back
-                // from disk, and counting characters walked each one's text grapheme by grapheme.
-                .reduce(0) { $0 + max(1, ceil(CGFloat($1.utf8.count) / perRow)) }
+                .reduce(0) { $0 + max(1, ceil(CGFloat($1.count) / perRow)) }
         }
         switch kind {
         case .sessionStart: return 46
