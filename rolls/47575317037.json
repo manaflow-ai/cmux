@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47575317037",
+  "recorded_at": "2026-12-05T22:22:29Z",
+  "reason": "cmux-tui 09c55b3f1c33 changes the image's cmux-tui (pinned b17dbce17148)",
+  "dry_run": false,
+  "cmux_tui": "09c55b3f1c333ccce65aa7e7478e438d7c349197",
+  "fixes": [
+    {
+      "sha": "27c4f93d2794438380cca8c2ba7cd5ff69b5f92b",
+      "mergedAt": "2026-12-05T13:12:43-08:00",
+      "subject": "iPhone: browse the Mac's folders after a per-Mac Allow; the Mac's switch and grant record enforce it (Decision for Leo) (#74898)"
+    },
+    {
+      "sha": "10b707178a8bcd13c43894934a69624309ba729f",
+      "mergedAt": "2026-12-05T22:11:48+01:00",
+      "subject": "chore(next): base autofix at 51f69ba0d2a9"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T22:22:29Z",
+    "snapshot_id": "sh-8ef0125d4abe4726896486fbaddb7884",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47575317037): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f7777ae3ac7c4415b11cea8e96eecb27e51f62d9",
+    "image": "cloud-native-auto-09c55b3f-47575317037-1",
+    "revision": "ci-47575317037-1",
+    "at": "2026-12-05T22:22:29Z"
+  },
+  "rolled_back": false
+}
