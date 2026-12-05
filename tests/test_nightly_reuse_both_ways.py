@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Nightly app reuse, both ways: the inputs that must rebuild it and the edits that must not.
+
+Leo, 2026-12-05: "Imagine two commits that differ only in documentation or unrelated tooling. Their
+application build inputs may be identical. We should reuse the existing eligible build instead of
+compiling the application again." and "Add regression tests for both unnecessary invalidation and
+incorrect reuse."
+
+Two keys name a nightly app build: job_input_fingerprint.py nightly-release-product (the lookup and
+record key in nightly-release-product.sh) and app_input_digest.py (the write-once build manifest's
+key). Both are checked here against the same edits:
+
+- Unnecessary invalidation: each edit below is one a real nightly-next push made on its own between
+  2026-11-29 and 2026-12-05 (a measurement script, a package's test target, an unrelated workflow,
+  a repo test), plus a commit that only restores an earlier tree. None reaches the app bundle, so
+  neither key may change.
+- Incorrect reuse: an edit that changes what the build reads must change both keys, including the
+  ones a path-and-blob list can miss: a submodule bump, an executable bit, a rename that keeps the
+  bytes, a lockfile, the Xcode pin.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+sys.path.insert(0, str(ROOT / "tests"))
+import job_input_fingerprint as fingerprint  # noqa: E402
+from test_nightly_release_product_key import FLAGS, NIGHTLY_FILES, TOOLCHAIN, git  # noqa: E402
+
+DIGEST = ROOT / "scripts/ci/app_input_digest.py"
+FILES = {
+    **NIGHTLY_FILES,
+    "scripts/measure/newtab-chat-view-nightly.py": "print('measure')\n",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/EditKeysTests.swift": "let t = 1\n",
+    ".github/workflows/cmux-next-ios-kit.yml": "name: ios kit\n",
+    "tests/test_ci_owned_mac_jobs_no_sudo.py": "x = 1\n",
+    "scripts/ci/xcode-pins.txt": "17F45\n",
+    "Packages/macOS/CmuxNext/Package.resolved": "{}\n",
+    "cmux-tui/Cargo.lock": "# lock\n",
+    "scripts/cmux-next/build-step.sh": "echo build\n",
+}
+
+
+class BothWays(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        git(self.root, "init", "-q")
+        for name, text in FILES.items():
+            self.write(name, text)
+        self.commit()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def append(self, name: str, text: str = "// changed\n") -> None:
+        path = self.root / name
+        self.write(name, (path.read_text() if path.exists() else "") + text)
+
+    def commit(self, message: str = "c") -> None:
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", message)
+
+    def keys(self) -> tuple[str, str]:
+        extra = [f"{name}={value}" for name, value in {**TOOLCHAIN, **FLAGS}.items()]
+        product = fingerprint.fingerprint(str(self.root), "HEAD", "nightly-release-product", extra)[0]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        digest = subprocess.run([sys.executable, "-I", str(DIGEST), "--ref", "HEAD"], cwd=self.root, env=env,
+                                check=True, capture_output=True, text=True).stdout.strip()
+        return product, digest
+
+    def assertKeysSame(self, before: tuple[str, str], what: str) -> None:
+        after = self.keys()
+        self.assertEqual(after[0], before[0], f"product key rebuilt the app for {what}")
+        self.assertEqual(after[1], before[1], f"app input digest rebuilt the app for {what}")
+
+    def assertKeysChanged(self, before: tuple[str, str], what: str) -> None:
+        after = self.keys()
+        self.assertNotEqual(after[0], before[0], f"product key would reuse an app built without {what}")
+        self.assertNotEqual(after[1], before[1], f"app input digest would reuse an app built without {what}")
+
+    # Unnecessary invalidation.
+
+    def test_measured_non_input_pushes_keep_both_keys(self):
+        for name in ("scripts/measure/newtab-chat-view-nightly.py",
+                     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/EditKeysTests.swift",
+                     ".github/workflows/cmux-next-ios-kit.yml", "tests/test_ci_owned_mac_jobs_no_sudo.py",
+                     "docs/guide.md", "README.md"):
+            with self.subTest(path=name):
+                before = self.keys()
+                self.append(name, "# changed\n")
+                self.commit()
+                self.assertKeysSame(before, name)
+
+    def test_a_commit_that_restores_an_earlier_tree_keys_like_it(self):
+        before = self.keys()
+        self.append("Packages/macOS/CmuxNext/Sources/App/App.swift")
+        self.commit("change")
+        git(self.root, "revert", "--no-edit", "HEAD")
+        self.assertKeysSame(before, "a revert to an earlier tree")
+
+    def test_another_commit_message_and_author_key_the_same(self):
+        before = self.keys()
+        git(self.root, "-c", "user.name=Other", "-c", "user.email=o@example.com", "commit", "-q",
+            "--allow-empty", "-m", "another message")
+        self.assertKeysSame(before, "a commit with the same tree")
+
+    # Incorrect reuse.
+
+    def test_app_build_inputs_change_both_keys(self):
+        for name in ("Packages/macOS/CmuxNext/Sources/App/App.swift", "cmux.xcodeproj/project.pbxproj",
+                     "cmux-tui/src/main.rs", "webviews/src/app.ts", "scripts/ci/xcode-pins.txt",
+                     "Packages/macOS/CmuxNext/Package.resolved", "cmux-tui/Cargo.lock",
+                     "scripts/cmux-next/build-step.sh", ".github/workflows/nightly.yml"):
+            with self.subTest(path=name):
+                before = self.keys()
+                self.append(name)
+                self.commit()
+                self.assertKeysChanged(before, name)
+
+    def test_an_executable_bit_changes_both_keys(self):
+        before = self.keys()
+        os.chmod(self.root / "scripts/cmux-next/build-step.sh", 0o755)
+        self.commit()
+        self.assertKeysChanged(before, "the build script's executable bit")
+
+    def test_a_rename_that_keeps_the_bytes_changes_both_keys(self):
+        before = self.keys()
+        git(self.root, "mv", "Packages/macOS/CmuxNext/Sources/App/App.swift",
+            "Packages/macOS/CmuxNext/Sources/App/Main.swift")
+        self.commit()
+        self.assertKeysChanged(before, "a renamed app source")
+
+    def test_a_submodule_bump_changes_both_keys(self):
+        def gitlink(oid: str) -> None:
+            git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{oid},ghostty")
+            git(self.root, "commit", "-q", "-m", "bump ghostty")
+        gitlink("1" * 40)
+        before = self.keys()
+        gitlink("2" * 40)
+        self.assertKeysChanged(before, "a ghostty submodule bump")
+
+
+if __name__ == "__main__":
+    unittest.main()
