@@ -288,10 +288,13 @@ final class ContentPagingUITests: XCTestCase {
     @MainActor
     private func contentY(_ app: XCUIApplication) -> CGFloat { app.windows.firstMatch.frame.height * 0.42 }
 
-    /// A fling across most of the page: one tab over, toward `left` (the next tab) or back.
+    /// A fling one tab over, toward `left` (the next tab) or back: fast, and just past half the
+    /// page, so it turns on its speed and on its distance alike. A loaded simulator host can play a
+    /// synthesized drag slower than asked, which a short fling's speed alone would not survive; a
+    /// short quick fling turning is the kit's `flingDecidesWhateverTheDistance`.
     @MainActor
     private func fling(_ app: XCUIApplication, left: Bool, y: CGFloat) {
-        drag(app, from: left ? 0.8 : 0.2, to: left ? 0.35 : 0.65, y: y, velocity: 1500, hold: 0)
+        drag(app, from: left ? 0.82 : 0.18, to: left ? 0.28 : 0.72, y: y, velocity: 1500, hold: 0)
     }
 
     /// A horizontal drag between fractions of the width, at `velocity` points per second, held

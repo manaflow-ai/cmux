@@ -1587,7 +1587,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             allows: { point, touch in contentPagingAllows(point, touch) },
             canBegin: { contentPagingCanBegin() },
             changed: { contentPaged($0) },
-            ended: { _, velocity in contentPageEnded(velocity: velocity) },
+            ended: { translation, velocity in contentPageEnded(translation: translation, velocity: velocity) },
             cancelled: { contentPageCancelled() })
     }
 
@@ -1646,10 +1646,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
     }
 
-    /// The finger lifted: on to the tab beside it, or back (`ContentPaging.target`).
-    private func contentPageEnded(velocity: CGFloat) {
+    /// The finger lifted `translation` from where it went down: on to the tab beside it, or back
+    /// (`ContentPaging.target`). The page is first put where the finger lifted, which can be past its
+    /// last move (UIKit delivers the lift with its own location; a busy main thread coalesces the
+    /// moves before it).
+    private func contentPageEnded(translation: CGFloat, velocity: CGFloat) {
         guard chrome.contentPagingActive, stripTapTarget == nil else { return }
         let pages = paging.pages
+        chrome.swipeOffset = ContentPaging.offset(translation: translation, index: paging.index, count: pages.count, width: size.width)
         let target = ContentPaging.target(index: paging.index, count: pages.count, offset: chrome.swipeOffset, velocity: velocity,
                                           width: size.width)
         settleContentPage(on: pages.indices.contains(target) ? pages[target].id : activeID, velocity: velocity)
@@ -1738,7 +1742,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 // One display frame between the finger's moves (the recording's pacing, not a wait on state).
                 try? await Task.sleep(for: .milliseconds(16))
             }
-            contentPageEnded(velocity: 0)
+            contentPageEnded(translation: dx, velocity: 0)
         }
     }
     #endif
