@@ -2943,7 +2943,7 @@ class MacJobTest(unittest.TestCase):
         self.assertTrue(ci_steps.load().steps["mac-fast-tier"].alone)
 
     def test_the_canary_compiles_on_the_build_fleet_not_a_mac(self) -> None:
-        # Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" (the Mac queue was 175 deep).
+        # Leo, 2026-11-25: "stop waiting on ci to get these things in" (the Mac queue was 175 deep).
         canary = ci_steps.load().steps["swift-canary"]
         self.assertEqual(canary.job, "linux")
         self.assertTrue(canary.remote)  # its fleet wait runs beside the other linux steps
@@ -2956,7 +2956,7 @@ class MacJobTest(unittest.TestCase):
         self.assertNotIn("swift_canary", json.dumps(job))
 
     def test_no_fleet_pass_falls_back_to_a_mac(self) -> None:
-        # Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we fucked up logic for
+        # Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we messed up logic for
         # linux and whatnot is still fine".
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         linux, fb = wf["jobs"]["linux"], wf["jobs"]["mac-fallback"]

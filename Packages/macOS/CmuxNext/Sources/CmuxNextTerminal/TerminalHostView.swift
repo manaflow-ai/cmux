@@ -36,27 +36,23 @@ public final class TerminalHostView: NSView {
     private var scroller: TerminalScroller?
     /// The surface's last scrollbar state (Ghostty's scrollbar action), kept while no scroller is built.
     private var scrollbar: TerminalScrollbar?
-    private var shownStatus: TerminalConnectionStatus = .connected
-    private var hostLoss: TerminalHostLoss?
-    private var hostLossCause: TerminalHostLossCause?
-    private var shellStall: TerminalShellStall?
+    private(set) var shownStatus: TerminalConnectionStatus = .connected
+    private(set) var hostLoss: TerminalHostLoss?
+    private(set) var hostLossCause: TerminalHostLossCause?
+    private(set) var shellStall: TerminalShellStall?
     /// "Restart Shell Here" above the banner while the shell has ended.
     /// It and the "Sized for" chip are built the first time they show, not with the
     /// terminal: each is a rounded NSButton, whose bezel is sized and laid out through SwiftUI,
     /// and a hidden chip's constraints conflict at its zero frame, all in a split's first frame.
     private(set) var restartButton: TerminalRestartButton?
-    /// "Sized for <device>" with Take over, bottom-trailing, while another view sets the grid.
-    private(set) var sizedForChip: TerminalSizedForChip?
+    /// The dimensions chip ("54×44" after the device's glyph), top-trailing, while another view sets the grid.
+    var sizedForChip: TerminalSizedForChip?
+    /// The App's Connected Devices for this tab (`terminal.connectedDevices`): the chip's click runs it.
+    public var onOpenConnectedDevices: (@MainActor () -> Void)?
     /// Classic's hatch over the pane space the grid does not use while the chip shows.
-    private var sizeHatch: TerminalSizeHatchView?
+    var sizeHatch: TerminalSizeHatchView?
     /// What a shell that found no free PTY says in the terminal's area (``TerminalNoFreePtyChrome``).
     let noFreePty = TerminalNoFreePtyChrome()
-    /// How many terminals cmux has open on this Mac, set by the App before the host loss of a terminal of this Mac
-    /// (nil: another machine's), so the notice can say how much of the full PTY table is cmux's.
-    public var noFreePtyCmuxTerminals: Int? {
-        get { noFreePty.cmuxTerminals }
-        set { if noFreePty.setCmuxTerminals(newValue), syncNoFreePtyNotice() { needsLayout = true } }
-    }
     private var restartAction: (@MainActor () -> Void)?
     /// The App's `tab.restart` for this tab; nil hides the button (a daemon
     /// without `tab-restart-v1`, a tab that cannot restart).
@@ -198,7 +194,7 @@ public final class TerminalHostView: NSView {
 
     /// The layers of what the host shows over its surface, back to front. The surface and a held
     /// frame over it (``TerminalFrameHold``, directly above the surface) are below all of them.
-    private enum ChromeLayer: Int, Comparable {
+    enum ChromeLayer: Int, Comparable {
         case hatch, scroller, accessory, statusLabel, overlay
         static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
     }
@@ -219,7 +215,7 @@ public final class TerminalHostView: NSView {
     /// overlay goes under the older ones, as each went directly above the label before), else on
     /// top. Chrome built on first use (the label, the scroller, the buttons) so never goes under a
     /// held frame, which sits directly above the surface.
-    private func addChrome(_ view: NSView, _ layer: ChromeLayer) {
+    func addChrome(_ view: NSView, _ layer: ChromeLayer) {
         let above = subviews.first { $0 !== view && (chromeLayer(of: $0).map { $0 >= layer } ?? false) }
         if let above {
             addSubview(view, positioned: .below, relativeTo: above)
@@ -230,8 +226,7 @@ public final class TerminalHostView: NSView {
 
     func showStatus(_ status: TerminalConnectionStatus) {
         shownStatus = status
-        var changed = syncNoFreePtyNotice()
-        changed = showStatusLabel() || changed
+        var changed = [syncNoFreePtyNotice(), showStatusLabel()].contains(true)
         changed = syncRestartButton() || changed
         // No Retry button over a failed attach (Leo, 2026-11-22: "vacuous decisions like that should be just
         // done"): a visible view already re-attaches by itself at the capped backoff for as long as it shows
@@ -261,40 +256,11 @@ public final class TerminalHostView: NSView {
         return built || hidden != restartButton.isHidden
     }
 
-    private func layoutSizeHatch() {
-        let grid = sizedForGridRect
-        if grid == nil, sizeHatch == nil { return }
-        if sizeHatch == nil {
-            let hatch = TerminalSizeHatchView()
-            sizeHatch = hatch
-            addChrome(hatch, .hatch)
-        }
-        guard let sizeHatch else { return }
-        let area = CGRect(x: terminalBounds.minX, y: terminalBounds.minY,
-                          width: max(0, terminalBounds.width - scrollerWidth), height: terminalBounds.height)
-        if sizeHatch.frame != area { sizeHatch.frame = area }
-        sizeHatch.ground = hatchGround
-        sizeHatch.show(grid: grid.map { $0.offsetBy(dx: -area.minX, dy: -area.minY) })
-    }
-
-    func showSizedFor(_ sizedFor: TerminalSizedFor?) {
-        guard sizedFor != sizedForChip?.shown else { return }
-        if sizedForChip == nil {
-            let chip = TerminalSizedForChip()
-            chip.onTakeOver = { [weak self] setLatest in self?.current?.session?.takeOverSize(setLatest: setLatest) }
-            sizedForChip = chip
-            addChrome(chip, .overlay)
-        }
-        sizedForChip?.show(sizedFor)
-        needsLayout = true
-    }
-
     func showHostLoss(_ loss: TerminalHostLoss?, cause: TerminalHostLossCause?) {
         hostLoss = loss
         hostLossCause = cause
-        var changed = syncNoFreePtyNotice()
-        changed = showStatusLabel() || changed
-        if syncRestartButton() || changed { needsLayout = true }
+        // All three run: each shows or hides its own chrome.
+        if [syncNoFreePtyNotice(), showStatusLabel(), syncRestartButton()].contains(true) { needsLayout = true }
     }
 
     /// A shell the daemon cannot reach is labeled even while the view's link is up.
@@ -303,18 +269,6 @@ public final class TerminalHostView: NSView {
         let changed = showStatusLabel()
         if syncRestartButton() || changed { needsLayout = true }
     }
-
-    /// Whether the shell ended without starting because the machine had no free PTY: the terminal's area says so
-    /// (``TerminalNoFreePtyNotice``) in place of the status label, and Restart reads Try Again.
-    private var showsNoFreePty: Bool { shownStatus == .exited && hostLoss == .restartFailedNoFreeTerminal }
-
-    /// The status label for the current state; none while the no-free-PTY notice says it.
-    private func showStatusLabel() -> Bool {
-        if showsNoFreePty { return statusLabel.show(.connected, hostLoss: nil, cause: nil, stall: nil) }
-        return statusLabel.show(shownStatus, hostLoss: hostLoss, cause: hostLossCause, stall: shellStall)
-    }
-
-    private func syncNoFreePtyNotice() -> Bool { noFreePty.sync(showing: showsNoFreePty) { addChrome($0, .overlay) } }
 
     // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
     nonisolated deinit {
@@ -498,13 +452,6 @@ public final class TerminalHostView: NSView {
         }
         let inset = Metrics.panelInset
         layoutSizeHatch()
-        if let sizedForChip, !sizedForChip.isHidden {
-            // Bottom-trailing, clear of the scroller: where a padded grid leaves room.
-            let trailing = bounds.width - scrollerWidth - inset
-            _ = place(sizedForChip, maxWidth: bounds.width - inset * 2) { size in
-                CGPoint(x: max(inset, trailing - size.width), y: self.terminalBounds.minY + inset)
-            }
-        }
         if let topOverlay, !topOverlay.isHidden {
             _ = place(topOverlay, maxWidth: bounds.width - inset * 2) { size in
                 CGPoint(x: inset, y: self.bounds.height - inset - size.height)
@@ -520,9 +467,20 @@ public final class TerminalHostView: NSView {
             }
             if !bar.isHidden { findBottom = min(findBottom, frame.minY) }
         }
+        // The dimensions chip: top-trailing, clear of the scroller, over the hatch a narrowed grid
+        // leaves at the right; under the find pill while find is open.
+        var chipBottom = findBottom
+        if let sizedForChip, !sizedForChip.isHidden {
+            let trailing = bounds.width - scrollerWidth - inset
+            let top = findBottom < bounds.height ? findBottom - inset : bounds.height - inset
+            let frame = place(sizedForChip, maxWidth: bounds.width - inset * 2) { size in
+                CGPoint(x: max(inset, trailing - size.width), y: top - size.height)
+            }
+            chipBottom = min(chipBottom, frame.minY)
+        }
         if let computerUsePreview, !computerUsePreview.isHidden {
             computerUsePreview.paneWidth = bounds.width
-            let top = findBottom < bounds.height ? findBottom - inset : bounds.height - inset
+            let top = chipBottom < bounds.height ? chipBottom - inset : bounds.height - inset
             // Where the person dragged it inside the pane; a new card at the top-trailing corner.
             computerUsePreview.area = CGRect(x: inset, y: inset, width: max(0, bounds.width - scrollerWidth - inset * 2),
                                              height: max(0, top - inset))

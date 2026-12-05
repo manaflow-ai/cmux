@@ -7,6 +7,7 @@ import {
   cloudV2PendingChip,
   CLOUD_V2_HARNESS,
   cloudV2BrowserOpen,
+  cloudV2TerminalOpen,
   cloudV2Meta,
   cloudV2Model,
   cloudV2On,
@@ -292,4 +293,27 @@ test("a v2 chat's machine reads as a machine record: its size by name and number
   expect(
     cloudV2Machine({ harness: "cloud-v2", cloudV2: { size: { id: "4xl", vcpu: 64 } } }, t as never, "Cloud"),
   ).toEqual({ id: "", name: "4xl", stage: "", size: { cpu: 64 } });
+});
+
+test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named, cleared, and the shell itself", () => {
+  const summary = {
+    harness: "cloud-v2",
+    cloudV2: { machineId: "m_9b6049a826fee2fce0e3", terminal: "'/Users/me/.cmux/cloud-v2/term' --thread th_1" },
+  };
+  expect(cloudV2TerminalOpen(summary, "Cloud")).toEqual({
+    kind: "terminal",
+    text: "clear; exec '/Users/me/.cmux/cloud-v2/term' --thread th_1",
+    run: true,
+    machine: { id: "m_9b6049a826fee2fce0e3", name: "Cloud" },
+  });
+  // No machine id yet: the mark still names a machine, so the tab is never a plain terminal of this Mac.
+  expect(
+    cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: { terminal: "term --thread th_1" } }, "Cloud")?.machine,
+  ).toEqual({
+    id: "cloud",
+    name: "Cloud",
+  });
+  // No shell to open yet, or not a v2 chat: nothing.
+  expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBeUndefined();
+  expect(cloudV2TerminalOpen({ harness: "claude", cloudV2: { terminal: "term" } }, "Cloud")).toBeUndefined();
 });

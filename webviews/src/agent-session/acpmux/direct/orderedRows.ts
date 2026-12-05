@@ -803,7 +803,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
 
   /// A steer's row, once its record (at the event being reduced) arrives, keeps the place the person
   /// sent it at (`sentPlaces`): rows that came in after the send stay under it and no row above moves
-  /// (Leo, 2026-11-22: "THEN YOU SENT SHIT THEN MY STEER
+  /// (Leo, 2026-11-22: "Then you sent stuff then my steer
   /// WENT UNDER IT"). The record's own place is where acpmux heard it, after whatever the agent wrote
   /// meanwhile, so sorting there sank the steer under rows drawn at send. Only within the turn it went
   /// into: if a turn ended or a prompt opened one between send and record, the record's place stands.

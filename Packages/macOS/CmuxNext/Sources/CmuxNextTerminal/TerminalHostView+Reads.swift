@@ -1,7 +1,26 @@
 import AppKit
 
-/// What the host's chrome shows, for diagnostics and tests, and the grid rect the "Sized for" hatch stops at.
+/// What the host's chrome shows, for diagnostics and tests, and the no-free-PTY notice's state.
 extension TerminalHostView {
+    /// How many terminals cmux has open on this Mac, set by the App before the host loss of a terminal of this Mac
+    /// (nil: another machine's), so the notice can say how much of the full PTY table is cmux's.
+    public var noFreePtyCmuxTerminals: Int? {
+        get { noFreePty.cmuxTerminals }
+        set { if noFreePty.setCmuxTerminals(newValue), syncNoFreePtyNotice() { needsLayout = true } }
+    }
+
+    /// Whether the shell ended without starting because the machine had no free PTY: the terminal's area says so
+    /// (``TerminalNoFreePtyNotice``) in place of the status label, and Restart reads Try Again.
+    var showsNoFreePty: Bool { shownStatus == .exited && hostLoss == .restartFailedNoFreeTerminal }
+
+    /// The status label for the current state; none while the no-free-PTY notice says it.
+    func showStatusLabel() -> Bool {
+        if showsNoFreePty { return statusLabel.show(.connected, hostLoss: nil, cause: nil, stall: nil) }
+        return statusLabel.show(shownStatus, hostLoss: hostLoss, cause: hostLossCause, stall: shellStall)
+    }
+
+    func syncNoFreePtyNotice() -> Bool { noFreePty.sync(showing: showsNoFreePty) { addChrome($0, .overlay) } }
+
     /// The restart button's title while shown ("Restart Shell Here" or
     /// "Recover"), nil while hidden (diagnostics and tests).
     var restartButtonTitle: String? {
@@ -11,26 +30,4 @@ extension TerminalHostView {
 
     /// The no-free-PTY notice's words while shown, nil while hidden (diagnostics and tests).
     var noFreePtyText: String? { noFreePty.shownText }
-
-    /// The "Sized for" chip's text, nil while hidden (diagnostics and tests).
-    var sizedForText: String? {
-        sizedForChip?.shown.map { TerminalSizedForChip.text(for: $0) }
-    }
-
-    /// The grid's rect in this view while another view sets it smaller than the terminal's area
-    /// (y up), nil otherwise: where the hatch stops.
-    var sizedForGridRect: CGRect? {
-        guard let shown = sizedForChip?.shown, let model = current?.session?.model,
-              model.cellPixelSize.width > 0, model.cellPixelSize.height > 0 else { return nil }
-        let scale = window?.backingScaleFactor ?? 2
-        let size = CGSize(width: CGFloat(shown.grid.columns) * model.cellPixelSize.width / scale,
-                          height: CGFloat(shown.grid.rows) * model.cellPixelSize.height / scale)
-        let area = CGRect(x: terminalBounds.minX, y: terminalBounds.minY,
-                          width: max(0, terminalBounds.width - scrollerWidth), height: terminalBounds.height)
-        let origin = firstCellOrigin
-        let grid = CGRect(x: area.minX + origin.x, y: area.maxY - origin.y - size.height, width: size.width, height: size.height)
-        // Hatch only where the grid leaves room: a cropped grid fills the area.
-        guard grid.maxX < area.maxX - 1 || grid.minY > area.minY + 1 else { return nil }
-        return grid.intersection(area)
-    }
 }

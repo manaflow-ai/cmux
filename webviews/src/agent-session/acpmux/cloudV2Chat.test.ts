@@ -170,7 +170,13 @@ test("the model chip and picker name a v2 model as its agent's, with the agent's
         id: "claude",
         family: "claude",
         acpmuxHarness: "claude",
-        models: [row("claude-opus-5-5", "Opus 5.5", { shortName: "Opus", efforts: ["low", "medium", "high"], defaultEffort: "medium" })],
+        models: [
+          row("claude-opus-5-5", "Opus 5.5", {
+            shortName: "Opus",
+            efforts: ["low", "medium", "high"],
+            defaultEffort: "medium",
+          }),
+        ],
       },
       {
         id: CLOUD_V2_HARNESS,
@@ -199,15 +205,22 @@ test("the model chip and picker name a v2 model as its agent's, with the agent's
   const plain = { provisional: false, harnesses: [catalog.harnesses[0]!] };
   expect(cloudV2PickerCatalog(plain, (bare) => bare)).toBe(plain);
 
-  expect(cloudV2ModelName("claude/claude-opus-5-5", "claude/claude-opus-5-5", undefined, (b) => modelIdName(b, say))).toBe(
-    "Opus 5.5",
-  );
+  expect(
+    cloudV2ModelName("claude/claude-opus-5-5", "claude/claude-opus-5-5", undefined, (b) => modelIdName(b, say)),
+  ).toBe("Opus 5.5");
   expect(cloudV2ModelName("codex/gpt-6", "GPT-6", undefined, (b) => b)).toBe("GPT-6");
   expect(cloudV2ModelName("codex/gpt-6", "GPT-6", { name: "GPT 6" }, (b) => b)).toBe("GPT 6");
 });
 
 test("the chat list reads each v2 chat as Cloud and its agent; other rows and an unchanged list keep their identity", () => {
-  type Entry = { sessionId: string; harness: string; hostKind?: "local" | "cloud"; host?: string; model?: string; family?: string };
+  type Entry = {
+    sessionId: string;
+    harness: string;
+    hostKind?: "local" | "cloud";
+    host?: string;
+    model?: string;
+    family?: string;
+  };
   const local: Entry = { sessionId: "a", harness: "claude", hostKind: "local" };
   const v2: Entry = { sessionId: "b", harness: CLOUD_V2_HARNESS, hostKind: "local", model: "codex/gpt-6" };
   const plain = [local];
@@ -230,7 +243,11 @@ test("the footer chip, Session Info and every 'on this Mac' check read a v2 chat
 test("the App's place says This Mac for a v2 chat (a bridge session here): the page's place wins while it shows one", () => {
   try {
     // The bug: the chip read "This Mac" with a green dot, from the App's `place` (`at: local`).
-    const app = { place: { mode: "local", at: "local" }, moveTargets: [{ id: "m1", label: "big", kind: "cloud" }], version: 1 };
+    const app = {
+      place: { mode: "local", at: "local" },
+      moveTargets: [{ id: "m1", label: "big", kind: "cloud" }],
+      version: 1,
+    };
     setHeaderState(app);
     expect(headerState().place?.at).toBe("local");
     setPagePlace(true);

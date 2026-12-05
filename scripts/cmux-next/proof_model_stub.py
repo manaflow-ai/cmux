@@ -218,6 +218,29 @@ def install_command(claude: bool, nonce: str, turn: dict, claude_key: str = "") 
     )
 
 
+def keep_command(port: str, claude_key: str = "") -> str:
+    """Run right before the start: "@@stub-kept" when settings.json still points Claude at the stub on PORT (and, with a
+    key, the `own` choice stays), else "@@stub-lost" with the file's inode and mtime, then the point program again.
+    cloud-journey.ts stubSettingsKeepProgram does the same for the journey (incident hosted#1677: on a warm machine
+    whose daemon restarted, settings.json lost the stub's base URL between the stub step and the start). The proof
+    had no such step: run 47475882771's turn went to the Cloud edge with the made-up login ("401 OAuth access token
+    is invalid") and the stub logged no request."""
+    q = shlex.quote
+    settings = "/home/cmux/.claude/settings.json"
+    check = ("import json,sys; c=json.load(open(sys.argv[1])); "
+             "sys.exit(0 if (c.get('env') or {}).get('ANTHROPIC_BASE_URL') == 'http://127.0.0.1:' + sys.argv[2] else 1)")
+    own = f" && grep -qx own {q(CLAUDE_CHOICE_DIR + '/claude')} 2>/dev/null" if claude_key else ""
+    return (f"if python3 -I -c {q(check)} {q(settings)} {q(port)} 2>/dev/null{own}; then echo @@stub-kept; "
+            f"else echo \"@@stub-lost settings.json $(stat -c '%i %Y' {q(settings)} 2>/dev/null || echo missing)\"; "
+            f"python3 {q(GUEST_DIR + '/proof-model-stub-point.py')} {q(port)}"
+            f"{' ' + q(claude_key) if claude_key else ''}; fi")
+
+
+def kept(stdout: str) -> bool:
+    """keep_command's output: the stub was still named, or was lost and pointed back."""
+    return "@@stub-kept" in stdout or ("@@stub-lost" in stdout and "settings.json base URL: " in stdout)
+
+
 LOG_COMMAND = f"cat {shlex.quote(LOG_FILE)} 2>/dev/null; true"
 
 

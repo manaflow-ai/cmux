@@ -74,11 +74,12 @@ import {
 } from "../attachments";
 import { composerCommand } from "../cmuxCommands";
 import { shownResumeReference } from "../resumeCommand";
+import { appTryMessage } from "../appTryCommand";
 import { customizeMessage, newChatRunsElsewhere } from "../customizeCommand";
 import type { UploadResult } from "../cloudUploads";
 import { AttachmentStrip } from "../composer/attachmentIntake";
 import { backspacedAttachment, useAttachmentIntake, useSendWhenAttached } from "../composer/attachmentIntakeModel";
-import { isPasteAsPlainTextKey, usePastedChips } from "../composer/pastedChips";
+import { usePastedChips } from "../composer/pastedChips";
 import { DropOverlay } from "../composer/DropOverlay";
 import { AllChatsList } from "./AllChatsList";
 import { type LoadChatsPage } from "./allChatsListModel";
@@ -1144,13 +1145,13 @@ export function NewTabScreen(props: Props) {
     // `/customize …` goes as the ask it stands for (customizeCommand.ts).
     const sent = isCommand
       ? {
-          text: customizeMessage(words) ?? words,
+          text: customizeMessage(words) ?? appTryMessage(words) ?? words,
           attachments: attachments.map(({ inline: _, ...attachment }) => attachment),
         }
       : inText;
     const sentAttachments = sent.attachments;
     // Only a verdict that already says signed out holds the prompt. A running check never does (Leo
-    // 2026-10-30: "I SHOULD BE ALWAYS ABLE TO SATRT NEW FUCKGN
+    // 2026-10-30: "I should be always able to satrt new
     // CHATS"): it has no deadline and can take many seconds on a busy daemon; the turn reports a
     // missing sign-in itself.
     if (authBlocksSend(targetAuth)) {
@@ -2157,7 +2158,6 @@ export function NewTabScreen(props: Props) {
     if (MODIFIER_KEYS.has(event.key)) return;
     touch();
     if (composing.current || event.isComposing || event.keyCode === 229) return;
-    if (isPasteAsPlainTextKey(event)) pastedChips.plainPaste();
     const input = field.current;
     const state = fieldText();
     if (!input) return;
@@ -2906,7 +2906,7 @@ export function NewTabScreen(props: Props) {
         ) : (
           starting !== undefined && (
             // Read out, not drawn: a visible line pushed the card while the chat started (Leo, 2026-11-01:
-            // "then the stupid ass layout shift"). Send's spinner shows the start.
+            // "then the stupid bad layout shift"). Send's spinner shows the start.
             <output className="acpmux-hidden-label">
               {t("switch.starting", {
                 agent: snapshot.catalog.find((entry) => entry.id === starting)?.name ?? starting,
