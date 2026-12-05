@@ -2336,9 +2336,10 @@ Mechanisms, phone first, then the Mac:
   terminal's output, so the screen is at least that far behind. Without it, on
   a link slower than an agent CLI's output the phone drew a backlog tens of
   seconds old, hostd's queues filled until it stopped reading the daemon, the
-  daemon closed that connection after its 2 s write timeout, and the Mac pane
-  went back to its own grid when the hold ended (measured with a real daemon:
-  `terminal_view_requests.rs`, `e2e_real_daemon_agy_replay_timeline`). With the short lease, a phone that went
+  daemon dropped that connection (its slow request log reads `client_gone`),
+  and the Mac pane went back to its own grid 8 s after the last renewal the
+  daemon took (measured with a real daemon: `terminal_view_requests.rs`,
+  `e2e_real_daemon_agy_replay_timeline`). With the short lease, a phone that went
   away without a release (suspended before it left, a dead link, a crash)
   gives the Mac its grid back within 8 s; a connection that
   ended without releasing ends the departed-view hold its own departure set
