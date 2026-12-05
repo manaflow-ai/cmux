@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "build": "4752179552801",
+  "notes": "notes/4752179552801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 75034,
+      "title": "fix(cmux-next): CloudTerminalMarks imports Observation publicly (nightly-next Release compile)",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74739,
+      "title": "Mac: a dimensions chip and Connected Devices for a terminal another device resizes",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74738,
+      "title": "action catalog: Connected Devices… on a terminal tab's menu and the palette (step A)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75002,
+      "title": "iOS: say why a Mac is offline (quit, asleep, iPhone connections off, signed out)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74884,
+      "title": "iOS: the browser's key bar leaves with its tab",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75049,
+      "title": "fix(browser): an observation loop re-arms once per tracking",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75073,
+      "title": "annotate page is one browser tool: dock, region comments, omnibar button",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74624,
+      "title": "browser design mode picks join the chat's annotations",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74619,
+      "title": "annotations in the diff viewer",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74614,
+      "title": "annotations in the markdown viewer",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75052,
+      "title": "iOS: the scroll thumb runs from the bar to the composer's top edge (T28)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75052/promax-terminal-dark.mp4",
+      "source": "manual",
+      "note": "14 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 74938,
+      "title": "iOS workspace: swipe back from the left edge works on every tab kind",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75055,
+      "title": "cmux next: switch to chat replaces a terminal you started the agent in",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74497,
+      "title": "cmux next: switch a conversation between its chat and a terminal, in one tab",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75003,
+      "title": "Mac: hand a page's sign-in to the iPhone through hostd's site-data service",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
