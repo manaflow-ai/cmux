@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextActions
 
 /// Chords a browser owns while a page, the address bar or the find bar has
@@ -82,7 +83,7 @@ public struct BrowserChordTable {
     /// back-tab U+0019).
     private nonisolated static func shortcuts(of event: NSEvent) -> [Shortcut] {
         guard event.type == .keyDown else { return [] }
-        let keys = [event.charactersIgnoringModifiers, event.characters(byApplyingModifiers: [])].compactMap { $0 }
+        let keys = [event.shortcutCharactersIgnoringModifiers, event.shortcutUnshiftedCharacters].compactMap { $0 }
         return keys.map { Shortcut($0, modifiers: event.modifierFlags) }
     }
 }

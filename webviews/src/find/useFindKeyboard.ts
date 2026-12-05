@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { DiffFindController } from "./useDiffFind";
+import { chordKey } from "../ui/keyStyle";
 
 export type FindKeyboardBridge = {
   open: boolean;
@@ -21,7 +22,7 @@ export function useFindKeyboard(
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const meta = event.metaKey || event.ctrlKey;
-      const key = event.key.toLowerCase();
+      const key = chordKey(event);
       if (meta && !event.shiftKey && !event.altKey && key === "f") {
         event.preventDefault();
         dispatch({ type: "request-find" });

@@ -1,6 +1,7 @@
 import Foundation
 #if canImport(AppKit)
 public import AppKit
+import CmuxNextCompat
 #endif
 
 /// Stable identifier for an action, e.g. `view.toggleSidebar`.
@@ -43,8 +44,9 @@ public nonisolated struct Shortcut: Hashable, Sendable {
         guard flags == modifiers else { return false }
         if let position = Self.qwertyKey(for: event, qwerty: qwerty) { return position == key }
         // `charactersIgnoringModifiers` keeps shift applied for letters on
-        // some layouts, so compare lowercased.
-        return event.charactersIgnoringModifiers?.lowercased() == key
+        // some layouts, so compare lowercased. A key typing a non-ASCII character
+        // reads its US key (`NSEvent.shortcutCharactersIgnoringModifiers`).
+        return event.shortcutCharactersIgnoringModifiers?.lowercased() == key
     }
 
     // `NSEvent.ModifierFlags` is not Hashable; hash its raw value.

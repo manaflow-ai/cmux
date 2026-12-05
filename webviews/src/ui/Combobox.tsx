@@ -36,6 +36,7 @@ import { useNativePopup, type NativePopupDescription } from "./nativePopup";
 import type { NativePopupEvent } from "./popupProtocol";
 import { popupAction, popupActionByValue, popupSearchId } from "./popupDescriptors";
 import { watchPress } from "./pressRelease";
+import { chordKey } from "./keyStyle";
 
 type BaseUIKeyEvent = KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler?: () => void };
 
@@ -410,7 +411,7 @@ export function Combobox({
       native &&
       (event.key === "ArrowDown" ||
         event.key === "ArrowUp" ||
-        (event.ctrlKey && (event.key === "n" || event.key === "p")))
+        (event.ctrlKey && (chordKey(event) === "n" || chordKey(event) === "p")))
     )
       setNativeSessionOpen(true);
     if (event.metaKey || event.ctrlKey || event.altKey) return;

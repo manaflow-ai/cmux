@@ -16,6 +16,7 @@ import { toLatestKey } from "../transcript/rowKeys";
 import { useCommittedEvent } from "../useCommittedEvent";
 import type { ListEngine } from "./listEngine";
 import type { RowWindow } from "./listPlacement";
+import { chordKey } from "../../../ui/keyStyle";
 
 /// A chat's focused row and selected range, by row id.
 type Selection = { session: string; active: string | undefined; range?: { anchorId: string; focusId: string } };
@@ -155,7 +156,7 @@ export function useListKeys(
       }
       return;
     }
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c") {
+    if ((event.metaKey || event.ctrlKey) && chordKey(event) === "c") {
       // Selected text is the browser's own copy.
       const native = window.getSelection?.();
       if (native && !native.isCollapsed) return;

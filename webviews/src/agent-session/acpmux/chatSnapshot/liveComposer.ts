@@ -10,6 +10,7 @@
 // the live box sits where the copy's does and says the same words, so nothing the person sees moves or
 // changes as it happens; otherwise nothing is done and the copy stays whole, as before.
 import { SNAPSHOT_HOST_TAG, SNAPSHOT_SHOWN_GLOBAL } from "./shared";
+import { chordKey } from "../../../ui/keyStyle";
 
 const BOX = ".acpmux-composer .acpmux-composer-box";
 const EDITOR = '[contenteditable]:not([contenteditable="false"]), textarea';
@@ -166,7 +167,7 @@ export function liveComposerTakes(event: Event): "keep" | "reveal" | undefined {
     const focused = doc.activeElement;
     if (!focused || !box.contains(focused) || !focused.closest(EDITOR)) return undefined;
     const key = event as KeyboardEvent;
-    if ((key.metaKey || key.ctrlKey) && !EDIT_KEYS.has(key.key.toLowerCase())) return undefined;
+    if ((key.metaKey || key.ctrlKey) && !EDIT_KEYS.has(chordKey(key))) return undefined;
     return "keep";
   }
   return undefined;

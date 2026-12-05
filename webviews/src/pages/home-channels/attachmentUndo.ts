@@ -1,3 +1,4 @@
+import { chordKey } from "../../ui/keyStyle";
 // The composer's staged files share Undo and Redo with its text (https://github.com/manaflow-ai/cmux/issues/38148).
 // The text's edits live in the editor's own history; a file added or removed is not an edit of the
 // text, so it goes here, stamped with how many text edits the editor could undo when it happened.
@@ -89,7 +90,7 @@ export class AttachmentUndo<T> {
 /// Cmd-Z (undo), Shift-Cmd-Z or Cmd-Y (redo, as the editor's keymap has them), or neither.
 export function undoChord(event: KeyboardEvent): "undo" | "redo" | undefined {
   if (!event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return undefined;
-  const key = event.key.toLowerCase();
+  const key = chordKey(event);
   if (key === "y" && !event.shiftKey) return "redo";
   if (key !== "z") return undefined;
   return event.shiftKey ? "redo" : "undo";

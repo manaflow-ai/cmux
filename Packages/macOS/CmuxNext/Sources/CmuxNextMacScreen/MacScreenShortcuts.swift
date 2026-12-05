@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextActions
 
 extension MacScreenPages {
@@ -11,7 +12,7 @@ extension MacScreenPages {
             let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
             guard !flags.isDisjoint(with: [.command, .control]), let registry, registry.resolveShortcut(for: event) != nil else { return false }
             let editing: Set<String> = ["c", "v", "x", "a", "z"]
-            if flags == .command || flags == [.command, .shift], let key = event.charactersIgnoringModifiers?.lowercased(), editing.contains(key) {
+            if flags == .command || flags == [.command, .shift], let key = event.shortcutCharactersIgnoringModifiers?.lowercased(), editing.contains(key) {
                 return false
             }
             return true

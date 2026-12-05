@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import GhosttyNextKit
 
@@ -43,7 +44,7 @@ final class TerminalClipboardRequests {
     static func isPasteChord(_ event: NSEvent) -> Bool {
         event.type == .keyDown
             && event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]) == .command
-            && event.charactersIgnoringModifiers?.lowercased() == "v"
+            && event.shortcutCharactersIgnoringModifiers?.lowercased() == "v"
     }
 
     init(view: TerminalSurfaceView) {

@@ -6,6 +6,7 @@
 // c copies its link, e resolves or reopens the thread. The listener is attached once; it calls
 // the latest actions through an Effect Event, so no ref is written during render.
 import { useEffect, useEffectEvent } from "react";
+import { chordKey } from "../../ui/keyStyle";
 
 export interface HomeKeyActions {
   openPalette(): void;
@@ -33,7 +34,7 @@ export function useHomeKeys(actions: HomeKeyActions): void {
     // Chief editor page (its Back and Cancel leave it, never a stray Escape over typed text).
     if (event.target instanceof Element && event.target.closest(".ui-popup, .lg-palette, .lg-form, .chief-editor"))
       return;
-    const key = event.key.toLowerCase();
+    const key = chordKey(event);
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
     if (key === "k" && event.metaKey && !event.shiftKey && !event.altKey) actions.openPalette();
     else if (event.altKey && !event.metaKey && (key === "arrowup" || key === "arrowdown"))

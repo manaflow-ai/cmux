@@ -16,11 +16,12 @@ import { appearanceAreas } from "../appearanceUndo";
 import { useSettingsState, useStore } from "../context";
 import { Icon } from "../icons";
 import { t, text } from "../strings";
+import { chordKey } from "../../../ui/keyStyle";
 
 /** Cmd-Z (undo) or Shift-Cmd-Z (redo), else null. */
 function undoChord(event: KeyboardEvent): "undo" | "redo" | null {
   if (!event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return null;
-  if (event.key.toLowerCase() !== "z") return null;
+  if (chordKey(event) !== "z") return null;
   return event.shiftKey ? "redo" : "undo";
 }
 

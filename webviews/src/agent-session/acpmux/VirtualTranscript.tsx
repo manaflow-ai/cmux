@@ -331,6 +331,7 @@ export { RowContent } from "./transcript/RowFrame";
 export type { ScrollAnchor } from "./transcript/scrollAnchors";
 export { JumpToLatest, JumpUp } from "./transcript/JumpButtons";
 import { cssEscape } from "../../cssEscape";
+import { chordKey } from "../../ui/keyStyle";
 
 /// The live-resize window and the width hold before a whole-chat measure live in
 /// conversation/liveResizeStep.ts (LIVE_RESIZE_MS above).
@@ -4775,7 +4776,7 @@ function TranscriptView({
         }
         return;
       }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c") {
+      if ((event.metaKey || event.ctrlKey) && chordKey(event) === "c") {
         const native = window.getSelection?.();
         if (native && !native.isCollapsed) return;
         event.preventDefault();

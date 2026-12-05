@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ComposerAttachment } from "../attachments";
 import { dropStashed, readStashed, stashDraft, useStash } from "./draftStash";
+import { chordKey } from "../../../ui/keyStyle";
 
 export type HeldDraft = { text: string; attachments: ComposerAttachment[] };
 
@@ -25,7 +26,7 @@ export type StashedComposer = {
 
 /// Whether `event` is ⌃S and nothing else.
 export const isStashKey = (event: KeyboardEvent): boolean =>
-  event.key === "s" && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+  chordKey(event) === "s" && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
 
 /// `leftovers`: another stack this composer lists after its own (a session's composer, the tab's
 /// new-chat drafts that no move brought, Composer.tsx `stashMoves`). A pick takes a draft from the

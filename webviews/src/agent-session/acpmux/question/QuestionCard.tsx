@@ -49,6 +49,7 @@ import { shownPreview, previewText } from "./questionCardModel";
 import { focusRoute } from "../../../ui/focusRoute";
 import { intl } from "../../../ui/intl";
 import { WithFacts } from "../chips/FactsHoverCard";
+import { chordKey } from "../../../ui/keyStyle";
 
 /// Keys a pending card answers while focus is inside it (AgentQuestionCardState inputs). Arrows may repeat; a held digit, Enter or Space answers once.
 function inputForKey(key: string): CardInput | undefined {
@@ -368,7 +369,7 @@ function PendingQuestion({
     const inOther = target.closest(".acpmux-question-other") !== null;
     // Ctrl-N/P navigate the list, never edit text in Other.
     if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !inOther) {
-      const key = event.key.toLowerCase();
+      const key = chordKey(event);
       if (key === "n" || key === "p") {
         event.preventDefault();
         dispatch({ type: key === "n" ? "down" : "up" });

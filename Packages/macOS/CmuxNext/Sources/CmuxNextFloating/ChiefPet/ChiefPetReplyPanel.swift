@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 
 /// The pet's reply box: one capsule of the notices' size and glass with who it goes to and the
@@ -229,7 +230,7 @@ final class ChiefPetReplyPanel: NSPanel, NSTextFieldDelegate {
             return true
         }
         if super.performKeyEquivalent(with: event) { return true }
-        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let key = event.shortcutCharactersIgnoringModifiers?.lowercased() ?? ""
         let editing = (flags == .command && ["a", "c", "v", "x", "z"].contains(key)) || (flags == [.command, .shift] && ["v", "z"].contains(key))
         return flags.contains(.command) && !editing
     }

@@ -7,6 +7,7 @@ import { shortAge } from "../sessionList";
 import type { SteerActKind } from "./log";
 import { nextFocus, type SteerItem } from "./model";
 import "./steerQueue.css";
+import { chordKey } from "../../../ui/keyStyle";
 
 /// What a step into a chat does. Each settles once acpmux took it, and rejects when it was refused.
 export type SteerActions = {
@@ -130,8 +131,8 @@ export function SteerQueue({
     if (event.key === "Escape") {
       if (text) setText("");
       else onClose();
-    } else if (event.key === "ArrowDown" || (event.ctrlKey && event.key === "n")) move(index + 1);
-    else if (event.key === "ArrowUp" || (event.ctrlKey && event.key === "p")) move(index - 1);
+    } else if (event.key === "ArrowDown" || (event.ctrlKey && chordKey(event) === "n")) move(index + 1);
+    else if (event.key === "ArrowUp" || (event.ctrlKey && chordKey(event) === "p")) move(index - 1);
     else if (!text && !command && !event.altKey && /^[1-9]$/.test(event.key)) move(Number(event.key) - 1);
     else if (!focused) used = false;
     else if (command && event.key === ".") {
