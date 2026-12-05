@@ -8,7 +8,7 @@ import Testing
 
 /// A Cloud v2 chat's machine terminal (a tab of this Mac whose program reaches the machine, ``CloudTerminalMarks``)
 /// belongs to the chat that opened it: every way a person opens a terminal or browser from that tab goes to the same
-/// chat, through the one rule (``CloudChatFocus``) and the one open (`CloudFrontedChats.openOnCloud`), as from the
+/// chat, through the one rule (``CloudChatFocus``) and the one open (`CloudTool`, which asks a Cloud v2 chat's page), as from the
 /// chat itself. User, 2026-12-05: "selecting a cloud chat and doing ctrl + ` for cloud terminal and cmd shift L for
 /// cloud browser".
 @MainActor @Suite(.serialized)
@@ -29,7 +29,8 @@ struct CloudV2ToolRoutesTests {
             daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: "ws-mac", name: "Mac", screens: [screen])]))
             daemon.store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.frontendBrowserTabs.rawValue], generation: "v2-routes"))
             pane = try #require(daemon.store.workspaces.first?.screens.first?.panes.first)
-            services.agentTabs.frontedChats.openToolOverride = { [unowned self] browser, chat, _, _ in
+            // A person's open from the pane takes this Mac's place rule (CloudTool, #74722), the chat's machine making only the tab.
+            services.agentTabs.frontedChats.placedToolOverride = { [unowned self] browser, chat, _, _ in
                 opened.append(Opened(browser: browser, machine: chat.machine, key: chat.key)); return true
             }
         }
