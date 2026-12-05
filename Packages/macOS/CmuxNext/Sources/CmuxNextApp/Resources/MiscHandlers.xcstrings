@@ -20338,7 +20338,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The agent is still working in the terminal. Its conversation runs in one place at a time, so the switch stops the turn. The work it did so far stays in the conversation."
+            "value": "The agent is still working in the terminal. Its conversation runs in one place at a time, so the switch stops the turn. Its work so far stays."
           }
         },
         "ar": {

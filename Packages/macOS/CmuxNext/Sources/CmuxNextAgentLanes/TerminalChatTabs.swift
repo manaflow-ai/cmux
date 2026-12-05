@@ -46,7 +46,8 @@ public final class TerminalChatTabs {
                 let rest = holders.filter { set[$0.key] == nil }.sorted { $0.key < $1.key }.suffix(max(0, Self.holdersKept - set.count))
                 holders = set.merging(rest.map { ($0.key, $0.value) }) { now, _ in now }
             }
-            if let data = try? JSONEncoder().encode(holders) { defaults.set(data, forKey: Self.holdersKey) }
+            // A plain property list (at most `holdersKept` short pairs): no encoder runs on the main actor.
+            defaults.set(holders.mapValues { ["tab": $0.tab, "machine": $0.machine] }, forKey: Self.holdersKey)
         }
     }
     /// The conversation has one tab, which changes its content (user 2026-12-03: "a more seamless change of tabs, right
@@ -67,7 +68,9 @@ public final class TerminalChatTabs {
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.holdersKey), let saved = try? JSONDecoder().decode([String: Holder].self, from: data) { holders = saved }
+        if let saved = defaults.dictionary(forKey: Self.holdersKey) as? [String: [String: String]] {
+            holders = saved.compactMapValues { pair in pair["tab"].flatMap { tab in pair["machine"].map { Holder(tab: tab, machine: $0) } } }
+        }
     }
 
     /// The conversation (`harness:session`) whose last hand-off opened terminal `tab` of `machine`, when one did.
