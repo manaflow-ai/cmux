@@ -10,12 +10,17 @@ extension DaemonConnection {
         }
     }
 
-    /// A remote-terminal tab for `ref` in `pane` (home session).
+    /// A remote-terminal tab for `ref` in `pane` (home session). With `split` it is the one tab of a new pane split
+    /// from `pane`, in one daemon commit (`remote-terminal-tab-split-v1`); a daemon without that capability gets
+    /// `missingCapabilities` and no request, never a tab in `pane`.
     @discardableResult
     public func newRemoteTerminalTab(_ ref: RemoteTerminalRef, in pane: PaneID?, title: String? = nil,
-                                     size: CellSize? = nil) async throws -> NewRemoteTerminalTabRequest.Response {
+                                     size: CellSize? = nil, split: ConversationTabSplit? = nil) async throws -> NewRemoteTerminalTabRequest.Response {
         try requireRemoteTerminalTabs()
-        return try await request(NewRemoteTerminalTabRequest(ref, pane: pane, title: title, size: size))
+        if split != nil, identity?.supports(DaemonCapability.remoteTerminalTabSplit.rawValue) != true {
+            throw DaemonError.missingCapabilities([DaemonCapability.remoteTerminalTabSplit.rawValue])
+        }
+        return try await request(NewRemoteTerminalTabRequest(ref, pane: pane, title: title, size: size, split: split))
     }
 
     /// Stores the placeholder's title and snapshot (bounded to 64 KiB).
