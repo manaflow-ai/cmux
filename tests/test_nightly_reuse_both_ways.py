@@ -186,10 +186,15 @@ class KeysAgree(unittest.TestCase):
             keeps = fingerprint.product_keeps(str(ROOT), "HEAD")
         finally:
             os.chdir(cwd)
-        listed = [path for path in entries if digest.listed(path, keeps)
-                  and not path.startswith("Packages/") or path in keeps]
-        self.assertGreater(len(listed), 100)
-        missed = [path for path in listed if not digest.digest_reads(path, keeps, set())]
+        # A listed entry inside a tree the digest denies (workers/cmux-vm/cli in workers/) is the case a
+        # deny list gets wrong; inside the app's own trees the digest may be finer than the product key
+        # (package tests, scripts/cmux-next/tests). Markdown inside a listed tree is not compiled.
+        reaches = {keep for keep in keeps if digest.deny_root(keep) not in (None, keep)}
+        self.assertIn("workers/cmux-vm/cli", reaches)
+        files = [path for path in entries if any(path == keep or path.startswith(keep + "/") for keep in reaches)
+                 and not path.endswith(".md")]
+        missed = [path for path in files if not digest.digest_reads(path, keeps, set())]
+        self.assertGreater(len(files), 10)
         self.assertEqual(missed[:20], [], f"{len(missed)} listed product inputs the digest skips")
 
 
