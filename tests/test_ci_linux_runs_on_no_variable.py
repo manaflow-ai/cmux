@@ -31,8 +31,11 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
 LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
-VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs|github)\.)", re.I)
-OVERFLOW_SWITCH = re.compile(r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
+# fromJSON('[...]') is a literal label list and fromJSON(needs.J.outputs.X) a job's output: neither is a variable.
+VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
+# The overflow switch may end in the pool label or a literal list naming it (a Docker job's
+# fromJSON('["cmux-linux","cmux-has-netem"]'), billing.yml, ci-web.yml, cloud-vm-guest-install.yml).
+OVERFLOW_SWITCH = re.compile(r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'cmux-linux'|fromJSON\('\[[^\]']*\"cmux-linux\"[^\]']*\]'\))\s*}}\s*$", re.I)
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
