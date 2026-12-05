@@ -1,5 +1,10 @@
 {
-  "title": "Web video in a chat: a reply that links a PR clip in a sentence keeps its link and shows the clip's first frame below the paragraph, ready to play; a clip from any other site is one compact row with Load (it is fetched only after that click); light, then dark",
+  "title": "Web video in a chat: a sent prompt and the reply that link a PR clip in a sentence keep the link and show the clip's first frame below the paragraph, ready to play; a clip from any other site is one compact row with Load (it is fetched only after that click); light, then dark",
+  "settings": {
+    "appearance": {
+      "theme": "light:Soft Blue Light,dark:Soft Blue"
+    }
+  },
   "steps": [
     {
       "title": "chat: a new agent chat",
@@ -14,12 +19,23 @@
       "shot": false
     },
     {
+      "title": "trust: the chat's folder is trusted first, so the prompt goes with no Trust card (a scripted click carries no gesture, and the card refuses it)",
+      "cmux": [
+        "setup",
+        "trust",
+        "/tmp"
+      ],
+      "wait": 1,
+      "shot": false
+    },
+    {
       "title": "chat: on the fake harness, which echoes the prompt as its reply",
       "rpc": {
         "method": "debug.agent_pane",
         "params": {
           "action": "new_chat",
-          "harness": "fake"
+          "harness": "fake",
+          "cwd": "/tmp"
         }
       },
       "wait": 3,
@@ -36,19 +52,6 @@
       },
       "wait": 4,
       "shot": false
-    },
-    {
-      "title": "trust: the new chat's folder is trusted, so the prompt goes",
-      "rpc": {
-        "method": "debug.agent_pane",
-        "params": {
-          "action": "click",
-          "selector": ".acpmux-trust-ask-primary"
-        }
-      },
-      "wait": 4,
-      "shot": false,
-      "optional": "the folder may already be trusted"
     },
     {
       "title": "Light",
