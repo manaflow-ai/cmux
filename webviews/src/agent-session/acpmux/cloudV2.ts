@@ -154,6 +154,9 @@ export type CloudV2Meta = {
   /// The Cloud browser's route: the proxy on this computer that reaches the machine's localhost
   /// (cloud-ts/apps/cmux-bridge/src/browser.ts), once the thread has a machine.
   browser?: CloudV2Browser;
+  /// A chat that has a face on this computer (it moved to Cloud or came back): where it runs now and its
+  /// AutoCloud policy (cloudV2Place.ts draws Session Info's machine row from it).
+  moved?: { place: "local" | "cloud"; policy: "here" | "auto" | "cloud" };
 };
 
 /// A v2 machine's size as the bridge says it (`size` of its meta): its name (`sm`, `md`, ...) and what that is.
@@ -255,6 +258,12 @@ export function cloudV2Meta(meta: unknown): CloudV2Meta | undefined {
   if (browser) out.browser = browser;
   const size = machineSize(from.size);
   if (size) out.size = size;
+  const moved = from.moved as { place?: unknown; policy?: unknown } | null | undefined;
+  if (moved && typeof moved === "object" && (moved.place === "local" || moved.place === "cloud"))
+    out.moved = {
+      place: moved.place,
+      policy: moved.policy === "auto" || moved.policy === "cloud" ? moved.policy : "here",
+    };
   return out;
 }
 

@@ -610,7 +610,15 @@ import {
   cloudV2TerminalOpen,
   isCloudV2Chat,
 } from "./cloudV2";
-import { CLOUD_V2_OPTION, cloudV2Meta, cloudV2Offload, splitCloudV2Options } from "./cloudV2Moves";
+import {
+  CLOUD_V2_OPTION,
+  cloudV2Meta,
+  cloudV2Offload,
+  cloudV2SetPolicy,
+  splitCloudV2Options,
+  type CloudV2MovePort,
+} from "./cloudV2Moves";
+import { setCloudV2Chat, setCloudV2Move, setCloudV2Mover } from "./cloudV2Place";
 import { type QuickActionMode } from "./header/quickActions";
 import {
   useAutoCloudKey,
@@ -4608,6 +4616,46 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Move to Cloud and Bring Back Local report their own progress and failures as the app's toasts;
   // the pane's toast says why the app did not start the move (its reason: "Send a first message, then
   // move this chat."), or that it did not when it gave none (turned off).
+  /// Cloud v2's moves, asked of the bridge for the chat on screen (cloudV2Moves.ts). A move's state goes to
+  /// Session Info's machine row (cloudV2Place.ts), never a toast or a card (cmux#74299).
+  const cloudV2MovePort = (): CloudV2MovePort => ({
+    on: () => cloudV2On(catalogRef.current),
+    chat: () => {
+      const summary = snapshotRef.current?.summary;
+      return { sessionId: directClient.current?.selectedSession, harness: summary?.harness, cwd: summary?.cwd };
+    },
+    open: (folder) => harnessSwitch.switchTo(CLOUD_V2_HARNESS, folder),
+    set: async (configId, value) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value)),
+    show: (sessionId) => void directClient.current?.select(sessionId),
+    notice: notices.transient,
+    report: setCloudV2Move,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  });
+  const cloudV2MovePortLatest = useSyncedRef(cloudV2MovePort);
+  // Session Info's machine row moves the chat through the same port (cloudV2Place.ts): only the chat on screen,
+  // as the bridge is asked through it.
+  useEffect(() => {
+    const shownIs = (session: string) => directClient.current?.selectedSession === session;
+    setCloudV2Mover({
+      on: () => cloudV2On(catalogRef.current),
+      move: (kind, session) =>
+        shownIs(session) ? cloudV2Offload(kind, cloudV2MovePortLatest.current()) : Promise.resolve(false),
+      policy: async (session, policy) => {
+        if (!shownIs(session)) return;
+        const meta = await cloudV2SetPolicy(policy, cloudV2MovePortLatest.current());
+        if (meta?.moved) setCloudV2Chat(session, { onBridge: true, moved: meta.moved });
+      },
+    });
+    return () => setCloudV2Mover(undefined);
+  }, [cloudV2MovePortLatest]);
+  // What the row reads of the chat on screen: whether it is the bridge's, and the bridge's word of a moved chat.
+  const cloudV2PlaceSession = snapshot.summary?.sessionId;
+  const cloudV2PlaceOnBridge = snapshot.summary?.harness === CLOUD_V2_HARNESS;
+  const cloudV2PlaceMoved = snapshot.summary?.cloudV2?.moved;
+  useEffect(() => {
+    if (cloudV2PlaceSession)
+      setCloudV2Chat(cloudV2PlaceSession, { onBridge: cloudV2PlaceOnBridge, moved: cloudV2PlaceMoved });
+  }, [cloudV2PlaceSession, cloudV2PlaceOnBridge, cloudV2PlaceMoved]);
   /// `session`, when given (the title menu), binds the move to the chat whose menu offered it: the
   /// host runs it only while the tab still shows that chat (AgentPaneModel+Actions.swift).
   const offloadChat = (kind: OffloadKind, session?: string) => {
@@ -4622,18 +4670,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // Cloud v2 (cloudV2Moves.ts): the bridge moves the chat; a move that is not its own runs as before.
     // The fetched catalog: the client's own snapshot never carries one, so v2's move never ran.
     if (cloudV2On(catalogRef.current)) {
-      void cloudV2Offload(kind, {
-        on: () => true,
-        chat: () => {
-          const summary = snapshotRef.current?.summary;
-          return { sessionId: directClient.current?.selectedSession, harness: summary?.harness, cwd: summary?.cwd };
-        },
-        open: (folder) => harnessSwitch.switchTo(CLOUD_V2_HARNESS, folder),
-        set: async (configId, value) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value)),
-        show: (sessionId) => void directClient.current?.select(sessionId),
-        notice: notices.transient,
-        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-      }).then((took) => {
+      void cloudV2Offload(kind, cloudV2MovePort()).then((took) => {
         if (took) return;
         void callNative("action.run", {
           id: CONNECT_ACTIONS[kind],

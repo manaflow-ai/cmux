@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { callNative } from "../callNative";
+import { cloudV2Retry, cloudV2SetMode } from "../cloudV2Place";
 import { sayActionRefusal } from "../actionRefusal";
 import { useHeaderState } from "../header/headerState";
 import { translate } from "../i18n";
@@ -45,11 +46,20 @@ export function placeActions(session: string, say?: (text: string) => void, clai
   const fail = refusal(say);
   const run = (payload: Record<string, unknown>) => void callNative("action.run", { ...payload, session }).catch(fail);
   const carried = () => (claims ? { ...claims() } : {});
+  // Cloud v2 (cloudV2Place.ts): the bridge moves chats, so a pick or a Retry is asked of it first; one that is not
+  // its own (Cloud v2 off, the app's own Cloud chat) is the app's as before.
+  const orApp = (took: Promise<boolean>, payload: () => Record<string, unknown>) =>
+    void took.then(
+      (yes) => {
+        if (!yes) run(payload());
+      },
+      (error: unknown) => say?.(error instanceof Error ? error.message : String(error)),
+    );
   return {
-    setMode: (mode) => run({ id: "chatPlace.set", mode, ...carried() }),
+    setMode: (mode) => orApp(cloudV2SetMode(session, mode), () => ({ id: "chatPlace.set", mode, ...carried() })),
     setPriority: (priority) => run({ id: "chatPriority.set", priority }),
     cancel: () => run({ id: "chatMove.cancel" }),
-    retry: () => run({ id: "chatMove.retry", ...carried() }),
+    retry: () => orApp(cloudV2Retry(session), () => ({ id: "chatMove.retry", ...carried() })),
   };
 }
 

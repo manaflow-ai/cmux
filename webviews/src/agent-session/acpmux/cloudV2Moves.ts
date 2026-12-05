@@ -8,6 +8,7 @@
 import { isSecretEnvName } from "./cloudOptions/envVars";
 import type { CloudStart } from "./cloudRun";
 import { CLOUD_V2_HARNESS } from "./cloudV2";
+import { cloudV2MoveReason, type CloudV2MoveNow } from "./cloudV2Place";
 import type { OffloadKind } from "./environments";
 import { GIT_URL_FOLDER_PREFIX, githubFolderRepo } from "./githubRepos";
 
@@ -127,8 +128,12 @@ export type CloudV2MovePort = {
   set(configId: string, value: string): Promise<CloudV2Meta | undefined>;
   /// Shows the chat `sessionId`.
   show(sessionId: string): void;
-  /// A line for the person (the pane's transient notice).
+  /// A move the bridge would not start, in its words (the pane's transient notice), as the app says its own
+  /// refusals. Never a running move's progress or end: those are `report`'s.
   notice(text: string): void;
+  /// The move of chat `sessionId` as it stands: running, failed with the bridge's reason, or over (none). Session
+  /// Info's machine row is where it shows, and nowhere else (cmux#74299; cloudV2Place.ts).
+  report?(sessionId: string, move: CloudV2MoveNow | undefined): void;
   /// Resolves after `ms`.
   wait(ms: number): Promise<void>;
 };
@@ -142,19 +147,29 @@ const POLL_LIMIT = 1200;
 const conflicted = new Set<string>();
 
 /// Move to Cloud or Bring Back on Cloud v2. Answers false when Cloud v2 is off or the move is not its own (the
-/// caller then runs the app's move as before); true once it took the move, whatever its end. Failures are said
-/// through `notice` in the bridge's words.
+/// caller then runs the app's move as before); true once it took the move, whatever its end. The move's state goes
+/// to `report` (Session Info's machine row): running, then nothing once done, or failed with the bridge's reason
+/// and the files a conflict names. Only a move the bridge would not start is said through `notice`.
 export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): Promise<boolean> {
   if (!port.on()) return false;
   const chat = port.chat();
   const onBridge = chat.harness === CLOUD_V2_HARNESS;
   // Bring Back is for a chat on the bridge; a local chat's Move to Cloud opens one.
   if (kind === "bringBack" && !onBridge) return false;
+  const startedMs = Date.now();
+  // The chat the row is drawn for: the bridge chat once the move opened one.
+  let shown = chat.sessionId;
+  const report = (move: Omit<CloudV2MoveNow, "kind" | "startedMs"> | undefined) => {
+    if (shown) port.report?.(shown, move ? { kind, startedMs, ...move } : undefined);
+  };
   try {
     if (kind === "move" && !onBridge) {
       if (!chat.sessionId || !chat.cwd) return false;
+      report({ state: "moving" });
       const opened = await port.open(chat.cwd);
+      report(undefined);
       if (!opened) return true;
+      shown = opened;
       await port.set(CLOUD_V2_OPTION.moveFrom, chat.sessionId);
     } else if (kind === "move") {
       await port.set(CLOUD_V2_OPTION.move, "cloud");
@@ -162,15 +177,43 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
       const force = chat.sessionId !== undefined && conflicted.delete(chat.sessionId);
       await port.set(CLOUD_V2_OPTION.move, force ? "here_force" : "here");
     }
+    report({ state: "moving" });
     const end = await moveEnd(port);
     if (end?.move?.state === "failed") {
       if (end.move.code === "conflict" && kind === "bringBack" && chat.sessionId) conflicted.add(chat.sessionId);
-      port.notice([end.move.message, ...(end.move.files ?? []).slice(0, 5)].filter(Boolean).join("\n"));
-    } else if (kind === "bringBack" && end?.moved?.place === "local" && end.moved.local) port.show(end.moved.local);
+      const { code, message, files } = end.move;
+      report({
+        state: "failed",
+        ...(code ? { code } : {}),
+        ...(message ? { message } : {}),
+        ...(files?.length ? { files } : {}),
+      });
+      // A pane with no machine row to show it (no `report`) still says it, in one readable line.
+      if (!port.report) port.notice(cloudV2MoveReason({ message, files }) ?? "");
+    } else {
+      report(undefined);
+      if (kind === "bringBack" && end?.moved?.place === "local" && end.moved.local) port.show(end.moved.local);
+    }
   } catch (error) {
+    report(undefined);
     port.notice(error instanceof Error ? error.message : String(error));
   }
   return true;
+}
+
+/// AutoCloud for a moved chat on the bridge (`cloud_policy`): `auto` lets the bridge move it when this computer
+/// sleeps and bring it back when it wakes; `here` and `cloud` pin it. A refusal is said in the bridge's words.
+export async function cloudV2SetPolicy(
+  policy: "here" | "auto" | "cloud",
+  port: Pick<CloudV2MovePort, "on" | "chat" | "set" | "notice">,
+): Promise<CloudV2Meta | undefined> {
+  if (!port.on() || port.chat().harness !== CLOUD_V2_HARNESS) return undefined;
+  try {
+    return await port.set(CLOUD_V2_OPTION.policy, policy);
+  } catch (error) {
+    port.notice(error instanceof Error ? error.message : String(error));
+    return undefined;
+  }
 }
 
 async function moveEnd(port: CloudV2MovePort): Promise<CloudV2Meta | undefined> {
