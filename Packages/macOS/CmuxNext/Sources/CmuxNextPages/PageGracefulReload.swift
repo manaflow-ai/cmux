@@ -28,7 +28,9 @@ final class PageGracefulReload {
     var booksLooks = true
 
     /// Reloads `pages`, each at its safe point. A later call replaces the pages still waiting.
-    /// - Returns: The first look (tests wait on it), nil when no page waits.
+    /// - Returns: The first look and the swaps it started (tests wait on it), nil when no page waits. A swap runs
+    ///   in a task of its own (``PageWebView/swapReload()``), so a look that only started it returned before the
+    ///   page reloaded (WebDevOverrideEngineRepickTests, since #50535).
     @discardableResult
     func reload(_ pages: [PageWebView]) -> Task<Void, Never>? {
         generation &+= 1
@@ -44,8 +46,11 @@ final class PageGracefulReload {
             return nil
         }
         guard booksLooks else { return nil }
-        // task-owner: the first look at these pages; later ones are booked on the timer
-        return Task { [weak self] in await self?.look() }
+        // task-owner: the first look at these pages and the swaps it starts; later looks are booked on the timer
+        return Task { [weak self] in
+            guard let swaps = await self?.look() else { return }
+            for swap in swaps { await swap.value }
+        }
     }
 
     /// Reloads `page` now, under a picture of itself: the person asked, so no safe point is waited for
@@ -59,14 +64,17 @@ final class PageGracefulReload {
     var waitingCount: Int { waiting.count }
 
     /// Asks every waiting page, reloads the ones that may, and books the next look for the rest.
-    func look() async {
-        guard !looking, !waiting.isEmpty else { return }
+    /// - Returns: The swaps this look started.
+    @discardableResult
+    func look() async -> [Task<Void, Never>] {
+        guard !looking, !waiting.isEmpty else { return [] }
         looking = true
         defer { looking = false }
         let generation = generation
         let entries = Array(waiting.values)
         let answers = await ask(entries.map(\.page))
-        guard generation == self.generation else { return }
+        guard generation == self.generation else { return [] }
+        var swaps: [Task<Void, Never>] = []
         let now = ContinuousClock.now
         for (entry, answer) in zip(entries, answers) {
             let id = ObjectIdentifier(entry.page)
@@ -78,15 +86,15 @@ final class PageGracefulReload {
             }
             guard WebBundleGracefulReload.mayReload(answer, waited: now - entry.since) else { continue }
             waiting[id] = nil
-            reloadNow(entry.page)
+            if let swap = reloadNow(entry.page) { swaps.append(swap) }
         }
-        guard !waiting.isEmpty else { return }
-        book(WebBundleGracefulReload.retry)
+        if !waiting.isEmpty { book(WebBundleGracefulReload.retry) }
+        return swaps
     }
 
     private func book(_ after: Duration) {
         guard booksLooks else { return }
-        timer.schedule(after: after) { @MainActor [weak self] in await self?.look() }
+        timer.schedule(after: after) { @MainActor [weak self] in _ = await self?.look() }
     }
 
     private func ask(_ pages: [PageWebView]) async -> [String?] {
@@ -115,9 +123,14 @@ final class PageGracefulReload {
         return answer.isEmpty ? nil : answer
     }
 
-    private func reloadNow(_ page: PageWebView) {
-        if let reloadOverride { return reloadOverride(page) }
+    /// The page's swap, nil for a test's own reload.
+    @discardableResult
+    private func reloadNow(_ page: PageWebView) -> Task<Void, Never>? {
+        if let reloadOverride {
+            reloadOverride(page)
+            return nil
+        }
         // task-owner: one swap per page; it ends with the page's restored frame or its cover limit
-        Task { await page.swapReload() }
+        return Task { await page.swapReload() }
     }
 }
