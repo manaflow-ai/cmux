@@ -323,6 +323,18 @@ test("a command waiting on the chat sends the login again when the plane asks, a
     expect(out.state).toBe("ended");
     expect(out.reply).toBe("done");
     expect(JSON.stringify(out)).not.toContain(OWN);
+
+    // A command that begins to watch after the plane asked (the agent's call is already waiting) answers too.
+    await fetch(`${app.url}/v1/model-route/threads/${thread.id}/credentials`, { method: "PUT", body: JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: OWN }, expiresAt: Date.now() - 1000 }) });
+    await c.prompt(thread.id, "third");
+    seen.length = 0;
+    const held = call(app.url, token, thread);
+    await until(() => asked(c, thread.id).length === 2);
+    const late = cli.ops.chatState({ thread: thread.id, wait_s: 8 });
+    expect((await held).status).toBe(200);
+    expect(seen).toEqual([`Bearer ${OWN}`]);
+    m.say({ op: "session.event", sessionId: thread.sessionId, ev: { t: "turn_end", stop: "end_turn" }, seq: ["ep", 4] });
+    expect(((await late) as { state?: string }).state).toBe("ended");
   } finally {
     app.stop();
     removeDir(dataDir);

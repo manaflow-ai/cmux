@@ -450,6 +450,12 @@ export class Ops {
       turn = new Turn(0);
       for (const e of events) turn.feed(e);
       if (turn.reply) a.onText?.(turn.reply);
+      // What the chat said just before this caller began to watch may still wait on an answer (a login asked for
+      // while the agent's model call is held): the caller hears the last half minute of a turn that is not over.
+      if (a.waitMs > 0 && this.o.onEvent && !settled(turn.state(thread))) {
+        const from = Date.now() - 30_000;
+        for (const e of events) if (e.ts >= from) this.o.onEvent(threadId, e);
+      }
     } else turn = new Turn(a.since);
     let timedOut = false;
     if (a.waitMs > 0 && !(a.since === undefined && settled(turn.state(thread)))) {
