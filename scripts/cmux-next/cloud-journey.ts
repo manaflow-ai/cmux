@@ -523,6 +523,17 @@ export function preclaimPublicMeta(): Record<string, string> {
 /** The step a throw outside every step is recorded as (Journey.unrecorded). */
 export const UNRECORDED_THROW_STEP = "journey stopped outside a step";
 
+/**
+ * `cmux inference setup` probes the model route (`coderouter.cmux.internal`) from the machine. That route is masked on
+ * the remote hosts on purpose (Leo, 2026-12-02: "it's fine we're just pausing non-local/non-cmux34 stuff for a bit"), so
+ * a probe that cannot resolve it is the pause, not a code bug: the step reports skip (paused-expected), not fail.
+ */
+export class ModelRoutePaused extends Error {}
+export const MODEL_ROUTE_UNRESOLVED = /Could not resolve host: coderouter\.cmux\.internal/;
+export function modelRouteUnresolved(output: string): boolean {
+  return MODEL_ROUTE_UNRESOLVED.test(output);
+}
+
 /** A step's error the platform marked safe to ask again: `"retryable":true` in its answer, or acpmux's own restart. */
 export function stepErrorRetryable(error: unknown): boolean {
   const m = String((error as Error)?.message ?? error);
@@ -574,7 +585,7 @@ export class Journey {
       this.record({ step: name, status: "pass", ms: Date.now() - t0, detail: withNotes(detail) });
       return value;
     } catch (error) {
-      if (unrecorded?.(error)) throw error;
+      if (unrecorded?.(error) || error instanceof ModelRoutePaused) throw error;
       const call = stepCall(error, env);
       const said = withNotes(String((error as Error)?.message ?? error)).slice(0, 1000 - (call ? 80 : 0));
       this.record({ step: name, status: "fail", ms: Date.now() - t0, detail: call ? `${said}${callSuffix(call)}` : said, ...(call ? { call } : {}) });
@@ -1520,9 +1531,11 @@ export async function waitForSpareReady(api: Api, machine: string, budgetMs = 12
 
 /**
  * The app's machine choice for a Cloud chat (`cmux link start-chat plan`, cmux-tui start_chat_cli/pick.rs), asked as
- * a person's second chat from the same Mac workspace is: one VM per agent means the second chat gets a new machine
- * (`machine: null`), never the first chat's, and a retry of the first chat's own send keeps its machine. The plan runs
- * on a ledger of its own, sends no credential and so asks the platform nothing.
+ * a person's second chat from the same Mac workspace is. Leo: "then you have your claude or chatgpt or gemini go on
+ * there. and then new chats the user starts would use that existing login": the first chat, with no machine yet, gets a
+ * new one (`machine: null`); the second chat reuses that machine, the one holding the login, as the App lists it
+ * (theirs, running, connected), never a new one per chat; a retry of the first chat's own send keeps its machine. The
+ * plan runs on a ledger of its own, sends no credential and so asks the platform nothing.
  */
 export async function secondChatPlan(cmux: string, account: string, first: { id: string; title: string }): Promise<string> {
   const stateDir = mkdtempSync(path.join(tmpdir(), "cmux-journey-plan-"));
@@ -1543,15 +1556,18 @@ export async function secondChatPlan(cmux: string, account: string, first: { id:
   });
   try {
     const firstKey = randomUUID(), secondKey = randomUUID();
-    const plan = (key: string) => run(["plan", "--request", JSON.stringify({ key, account, workspace, loaded: true, machines: [first] })]);
-    const one = await plan(firstKey);
+    // The App's entry for a machine (`startChatPlanEntry`): the user who made it, its status, its link.
+    const user = account.split("/")[0] || undefined;
+    const listed = { ...first, status: "running", connected: true, created_by: user };
+    const plan = (key: string, machines: object[]) => run(["plan", "--request", JSON.stringify({ key, account, user, workspace, loaded: true, machines })]);
+    const one = await plan(firstKey, []);
     if (one.machine !== null) throw new Error(`the first chat's plan named ${one.machine}, not a new machine`);
     await run(["pin", "--key", firstKey, "--account", account, "--machine", first.id, "--workspace", workspace]);
-    const retry = await plan(firstKey);
+    const retry = await plan(firstKey, [listed]);
     if (retry.machine !== first.id) throw new Error(`a retry of the first chat's send went to ${retry.machine ?? "a new machine"}, not its own ${first.id}`);
-    const two = await plan(secondKey);
-    if (two.machine !== null) throw new Error(`the second chat from the same workspace shares the first chat's VM ${two.machine}: one VM per agent is broken`);
-    return `second chat: a new machine (${two.new_name ?? "unnamed"}), not ${first.id}; a retry of the first send keeps ${first.id}`;
+    const two = await plan(secondKey, [listed]);
+    if (two.machine !== first.id) throw new Error(`the second chat went to ${two.machine ?? `a new machine (${two.new_name ?? "unnamed"})`}, not the machine holding the login ${first.id}`);
+    return `second chat: the same machine ${first.id}, which holds the login; a retry of the first send keeps ${first.id}`;
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
   }
@@ -4725,6 +4741,43 @@ export const JOURNEY_STUB_SCRIPT = {
 };
 
 /**
+ * The provider's own retry answers, played once each on the first turn so the agent's retry path runs as it does
+ * against the real API: an HTTP 429 rate_limit_error (Retry-After 1 s) and an HTTP 529 overloaded_error, in the
+ * Anthropic error shape (model_stub.py /__stub/faults). Leo, 2026-12-01: "we can just mock anthopic tho ... or
+ * whatever stuff prevented stub from acting like real, we just go".
+ */
+export const STUB_RETRY_FAULTS = [
+  { status: 429, type: "rate_limit_error", message: "Number of request tokens has exceeded your per-minute rate limit", retry_after: 1, count: 1, path: "/v1/messages" },
+  { status: 529, type: "overloaded_error", message: "Overloaded", retry_after: 1, count: 1, path: "/v1/messages" },
+] as const;
+
+/** The program that queues STUB_RETRY_FAULTS on the machine's stub; prints @@faults N (queued) or @@nofaults WHY. */
+export function stubFaultsProgram(port: string): string {
+  const body = JSON.stringify({ faults: STUB_RETRY_FAULTS });
+  return `python3 -I - ${shq(port)} <<'CMUX_STUB_FAULTS'\nimport json, sys, urllib.request\n` +
+    `try:\n    r = urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:%s/__stub/faults' % sys.argv[1], data=${JSON.stringify(body)}.encode(), headers={'content-type': 'application/json'}, method='POST'), timeout=10)\n` +
+    `    print('@@faults %d' % int(json.loads(r.read() or b'{}').get('pending', 0)))\n` +
+    `except Exception as e:\n    print('@@nofaults %s' % e)\nCMUX_STUB_FAULTS`;
+}
+
+/**
+ * Whether the turn really went through both retry answers: the stub's log rows (one JSON line a request) hold a
+ * faulted turn request for each status, and a later unfaulted turn request (the retry the agent sent).
+ */
+export function stubRetryVerdict(logRows: string): { ok: boolean; detail: string } {
+  const rows = logRows.split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) as any[];
+  const turns = rows.filter((r) => r.method === "POST" && !r.side);
+  const faulted = turns.map((r, i) => ({ i, status: Number(r.fault?.status ?? r.fault ?? 0) })).filter((f) => f.status > 0);
+  const seen = (status: number) => faulted.find((f) => f.status === status);
+  const last = faulted.length ? faulted[faulted.length - 1].i : -1;
+  const answered = turns.slice(last + 1).some((r) => !r.fault);
+  const missing = STUB_RETRY_FAULTS.filter((f) => !seen(f.status)).map((f) => f.status);
+  if (missing.length) return { ok: false, detail: `the stub answered no ${missing.join(" or ")} (faulted turn requests: ${faulted.map((f) => f.status).join(", ") || "none"})` };
+  if (!answered) return { ok: false, detail: "the agent sent no request after the stub's 429 and 529 answers: it did not retry" };
+  return { ok: true, detail: `the agent retried through a 429 and a 529, then got its turn (${turns.length} turn requests)` };
+}
+
+/**
  * A real run's model timing, captured for the stub to replay: prod real-model run 46118391947 (Claude, 11-28 07:20Z),
  * guest turn start to first assistant text 6139 ms, the model term of its create_to_first_text 13629 ms. Its log
  * carries no chunk cadence, so only the time to first token is replayed.
@@ -5235,6 +5288,30 @@ export const STUB_BYPASS_PROGRAM =
   `case "$f" in *ANTHROPIC_BASE_URL*) fs="base \${fh:-empty}";; *) fs="no base";; esac; fi; ` +
   `echo "pid \${d#/proc/}: $c :: $(printf '%s\\n' "$e" | grep -oE '^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)=' | tr -d = | tr '\\n' ' ')base host $(printf '%s\\n' "$e" | sed -nE 's#^ANTHROPIC_BASE_URL=[a-z]+://([^/]+).*#\\1#p'), settings flag $fs"; ` +
   `n=$((n + 1)); [ "$n" -ge 6 ] && break; done; true`;
+
+/**
+ * A reply that is the agent or the model route saying it could not answer, not an answer: an error string the agent
+ * streamed as its turn's text. Leo, 2026-12-01, on the stub journey: "btw how reliable is this?". A real-model run
+ * read any non-empty text as the reply, so "API Error: 400 No cmux inference gateway is online for this team" or
+ * "Not logged in" counted as output (and as first text). Returns the matched words, or null for an answer.
+ */
+export const ERROR_TEXT_REPLY: RegExp[] = [
+  /\bAPI Error\b[^\n]{0,160}/i,
+  /\b(?:Not logged in|not signed in here|Invalid API key|authentication_error|Please run \/login)\b[^\n]{0,120}/i,
+  /\bNo cmux inference gateway is online\b[^\n]{0,80}/i,
+  /\b(?:Request rejected|rate_limit_error|overloaded_error|Credit balance is too low)\b[^\n]{0,120}/i,
+  /\bno non-exhausted claude accounts available\b/i,
+  /^\s*(?:Error|error):\s[^\n]{0,160}/,
+];
+export function errorTextReply(reply: string): string | null {
+  const text = reply.trim();
+  if (!text) return null;
+  for (const re of ERROR_TEXT_REPLY) {
+    const m = re.exec(text);
+    if (m) return m[0].trim().slice(0, 200);
+  }
+  return null;
+}
 
 /**
  * The plain cause of a stub chat whose turn failed, read from STUB_BYPASS_PROGRAM's facts: whether Claude's process
@@ -7113,6 +7190,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (stubLoginArg === "none" && !modelStub) throw new Error("--stub-login needs --model stub");
   if (stubLoginArg === "none" && agent.split("/")[0] !== "claude") throw new Error("--stub-login none: Claude only (a Codex stub leg needs its made-up auth.json)");
   const stubNoLogin = stubLoginArg === "none";
+  // --stub-retries (Claude stub legs): the first turn takes the provider's 429 and 529 answers first (STUB_RETRY_FAULTS).
+  const stubRetries = modelStub && argv.includes("--stub-retries");
+  let stubRetriesQueued = false;
   const stubReplay = modelStub ? parseStubReplay(argValue("--stub-replay", argv) ?? process.env.CMUX_JOURNEY_STUB_REPLAY) : null;
   const gatewayCmux = argValue("--gateway", argv);
   const gatewayLocal = argValue("--gateway-local", argv);
@@ -8641,6 +8721,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           if (team) args.push("--team", team);
           const r = spawnSync(gatewayCmux, args, { encoding: "utf8", timeout: 600_000, env: { PATH: process.env.PATH ?? "", HOME: dir } });
           const out = scrub(`${r.stdout ?? ""}${r.stderr ?? ""}`, J.secrets);
+          if (r.status !== 0 && modelRouteUnresolved(out)) throw new ModelRoutePaused(`the model route does not resolve in the machine: ${headTail(out)}`);
           if (r.status !== 0 || !out.includes("Path: gateway")) throw new Error(`exit ${r.status}: ${headTail(out)}`);
           return { value: null, detail: out.trim().split("\n").filter((l) => l.startsWith("Path:") || l.startsWith("This machine")).join(" ").slice(0, 300) };
         } finally {
@@ -8680,6 +8761,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           if (team) args.push("--team", team);
           const r = spawnSync(gatewayLocal, args, { encoding: "utf8", timeout: 600_000, env: { PATH: process.env.PATH ?? "", HOME: dir } });
           const out = scrub(`${r.stdout ?? ""}${r.stderr ?? ""}`, J.secrets);
+          if (r.status !== 0 && modelRouteUnresolved(out)) throw new ModelRoutePaused(`the model route does not resolve in the machine: ${headTail(out)}`);
           if (r.status !== 0 || !out.includes("Path: gateway")) throw new Error(`exit ${r.status}: ${headTail(out)}`);
           return { value: null, detail: out.trim().split("\n").filter((l) => l.startsWith("Path:") || l.startsWith("This machine")).join(" ").slice(0, 300) };
         } finally {
@@ -8857,6 +8939,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         stubPort = port;
         return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
       });
+      if (stubPort && provider === "claude" && stubRetries) {
+        await J.step("stub retry answers queued (429, 529)", async () => {
+          const r = await exec(stubFaultsProgram(stubPort!));
+          const n = /@@faults (\d+)/.exec(r.stdout)?.[1];
+          if (!n) throw new Error(`the stub took no faults: ${(/@@nofaults (.*)/.exec(r.stdout)?.[1] ?? r.stdout.slice(-200)) || r.stderr.slice(-200)}`);
+          stubRetriesQueued = true;
+          return { value: null, detail: `${n} faults queued: the first turn answers 429 rate_limit_error, then 529 overloaded_error, then the script` };
+        });
+      }
     }
     if (modelStub && provider === "claude" && !only.has("chat") && stubPort) {
       // Incident hosted#1677: on a warm spare whose daemon restarted, settings.json lost the stub's base URL between
@@ -9221,8 +9312,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             .map((x: any) => `${x.method} ${x.path} stream=${x.stream} tools=${(x.tools ?? []).length}${x.side ? " side" : ""}${x.unread_body !== undefined ? ` unread_body=${x.unread_body} encoding=${x.encoding || "none"}` : ""}`);
           throw new Error(`the reply does not carry the stub's nonce ${nonce} and the tool output: ${last.slice(-200)}${seen.length ? ` (the stub saw: ${seen.slice(-8).join("; ")})` : ""}`);
         }
+        // An error string streamed as the turn's text is not a reply (errorTextReply): red, with the words it said.
+        const errorText = errorTextReply(last);
+        if (errorText) throw new Error(`the reply is an error message, not an answer: ${errorText}`);
         return { value: last, detail: last.slice(0, 280) };
       });
+      if (stubRetriesQueued) {
+        await J.step("agent retried the provider's 429 and 529", async () => {
+          const v = stubRetryVerdict((await exec(`cat ${shq(stubLog)} 2>/dev/null`)).stdout);
+          if (!v.ok) throw new Error(v.detail);
+          return { value: null, detail: v.detail };
+        });
+      }
       await firstTextObserver;
       if (homeChat === "reserved") await recordReservedMarker();
       await afterFirstText?.();
@@ -9677,12 +9778,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }).catch(() => undefined);
     J.skip("handoff (agent move)", "headless agent move requires a local session daemon socket; the Cloud guest session has no local source socket");
 
-    // One VM per agent: the person's second chat from the same Mac workspace gets a machine of its own.
-    if (cmux) await J.step("second chat gets its own VM", async () => {
+    // The person's second chat from the same Mac workspace reuses the machine that holds their login.
+    if (cmux) await J.step("second chat reuses the signed-in VM", async () => {
       const value = await secondChatPlan(cmux, `${user.id ?? user.user?.id ?? "user"}/`, { id: created.id, title: String(created.name ?? created.title ?? created.id) });
       return { value: null, detail: value };
     }).catch(() => undefined);
-    else J.skip("second chat gets its own VM", "--cmux is required for the app's start-chat plan");
+    else J.skip("second chat reuses the signed-in VM", "--cmux is required for the app's start-chat plan");
     // --idle-pause SECONDS: the pause a person never asks for. The machine's idle policy is set short, nothing is sent,
     // and the platform must pause it on its own from the VM's activity reports (team policy cloud.idlePause); then
     // the person's next message, with no start asked, must wake it and get a reply.
@@ -9816,7 +9917,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   } catch (error) {
     // The failed step is recorded (a throw outside every step, here). What the machine says, then the journey-only
     // checks the failure cut off; cleanup below.
-    J.unrecorded(error);
+    if (error instanceof ModelRoutePaused) J.skip("cmux inference setup", `paused-expected: ${error.message}`);
+    else J.unrecorded(error);
     await readFailureFacts();
     // A red run is the one whose trace matters most: save it before cleanup deletes the machine.
     await saveSendTraceOnce();

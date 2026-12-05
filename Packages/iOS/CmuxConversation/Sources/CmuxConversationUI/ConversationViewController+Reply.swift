@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import CmuxConversationCore
 import CmuxConversationGeometry
+import CmuxMobileSupport
 import UIKit
 
 /// Reply mode, as Messages' `CKInlineReplyChatController` draws it: the
@@ -148,6 +149,9 @@ private final class ReplyThreadMotion: NSObject {
         link = nil
     }
 
+    /// Rows are still travelling (the link runs until every row rests).
+    var isRunning: Bool { link != nil }
+
     /// The thread's container moved by `delta` (content space): rows keep
     /// their place on screen, so only their targets move. ChatKit lays the
     /// thread out for the risen keyboard at once rather than riding it up.
@@ -199,8 +203,17 @@ extension ConversationViewController {
     /// `anchorStart` is where the bubble shows right now (window space) when
     /// that isn't its transcript row: the long-press menu's lifted copy.
     func enterReplyMode(for message: ConversationMessage, dragOffset: CGFloat = 0, anchorStart: CGRect? = nil) {
-        let rootID = message.replyToID ?? message.id
+        // A reply whose parent is not loaded here (older than the window, or a message this phone
+        // never keeps, as Chief's failed-turn notes in a thread) roots its own thread: before I27 the
+        // swipe committed and then opened nothing.
+        let rootID = Self.replyRootID(for: message) { self.store.message(id: $0) }
         openThread(rootID: rootID, replyTo: message, dragOffset: dragOffset, anchorStart: anchorStart)
+    }
+
+    /// The thread a reply to `message` opens: its parent's when that parent is loaded, else its own.
+    static func replyRootID(for message: ConversationMessage, loaded: (String) -> ConversationMessage?) -> String {
+        guard let parent = message.replyToID, loaded(parent) != nil else { return message.id }
+        return parent
     }
 
     func openThread(rootID: String, replyTo: ConversationMessage? = nil, dragOffset: CGFloat = 0, anchorStart: CGRect? = nil) {
@@ -384,11 +397,19 @@ extension ConversationViewController {
     /// Keeps the thread bottom-aligned just above the composer as the
     /// keyboard moves and the draft grows: Messages moves the thread with
     /// each line added to or removed from the draft in the same frame as
-    /// the field, keeping the bottom bubble 16.7 pt above it, and jumps it
-    /// to the risen keyboard's layout at once (iOS 26.5 and 27.0).
-    /// The thread stays at its end only when the reader was there (or
-    /// `followsBottom` says so: opening, a reply of mine); a reader scrolled
-    /// up keeps their place through header, field and keyboard changes.
+    /// the field, keeping the bottom bubble 16.7 pt above it.
+    /// The thread stays at its end when the reader was there (or
+    /// `followsBottom` says so: opening, a reply of mine). A reader scrolled
+    /// up keeps what sits right above the composer right above it
+    /// (`ChatBottomPin`): the thread's bottom edge is the composer's top.
+    ///
+    /// Inside the keyboard's animation the thread rides it with the composer,
+    /// frame for frame (Messages jumps the thread to the risen keyboard's
+    /// layout at once, iOS 26.5 and 27.0, leaving a gap or an overlap while
+    /// the keyboard travels: I36, Aziz 2026-12-03, "no jump"). Only while
+    /// the thread's rows are still gliding in or out (`ReplyThreadMotion`,
+    /// which places them against the container's final place) does the
+    /// container move at once.
     func layoutReplyOverlay(followsBottom: Bool? = nil) {
         guard let overlay = replyOverlay else { return }
         let content = overlay.content
@@ -405,17 +426,25 @@ extension ConversationViewController {
         let available = composerContainer.frame.minY - headerBottom - Self.threadBottomGap
         // Where content-space 0 sits on screen, before and after.
         let before = overlay.content.frame.minY - overlay.content.contentOffset.y
-        // The thread jumps to the composer's resting place (the keyboard's
-        // final frame) instead of riding the keyboard's animation.
-        UIView.performWithoutAnimation {
+        let oldHeight = overlay.content.bounds.height
+        let place = {
             overlay.content.frame = CGRect(x: 0, y: headerBottom, width: width, height: available)
             overlay.content.contentSize = CGSize(width: width, height: y)
             let inset = max(0, available - y)
             overlay.content.contentInset = UIEdgeInsets(top: inset, left: 0, bottom: 0, right: 0)
             let bottom = max(-inset, y - available)
-            let offset = followsBottom ? bottom : min(max(-inset, overlay.content.contentOffset.y), bottom)
+            let offset: CGFloat
+            if followsBottom {
+                offset = bottom
+            } else if oldHeight > 0, !content.isTracking {
+                // The frame's bottom edge is the composer's top: it moved by the height's change.
+                offset = ChatBottomPin.offset(content.contentOffset.y, insetDelta: oldHeight - available, minOffset: -inset, maxOffset: bottom)
+            } else {
+                offset = min(max(-inset, content.contentOffset.y), bottom)
+            }
             overlay.content.contentOffset = CGPoint(x: 0, y: offset)
         }
+        if overlay.motion?.isRunning == true { UIView.performWithoutAnimation(place) } else { place() }
         let after = overlay.content.frame.minY - overlay.content.contentOffset.y
         overlay.motion?.containerMoved(by: after - before)
         for case let cell as MessageCell in overlay.content.subviews { cell.updateScreenGradients() }

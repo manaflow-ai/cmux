@@ -1,4 +1,5 @@
 import CmuxConversationCore
+import struct CmuxMobileModel.MacOfflineCopy
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
@@ -252,6 +253,21 @@ public enum HomeListNote: Equatable, Sendable {
         if homeMacID != nil { return .connecting }
         return macsMayExist ? .loading : .none
     }
+
+    /// How long "Connecting to …" or "Loading conversations…" spins before Home says the list
+    /// couldn't load, with Retry (I37, Aziz 2026-12-03: "After 10 s turn it into the
+    /// Couldn't-load empty state with Retry"). Retry waits this long again.
+    public static let stallAfter: Duration = .seconds(10)
+
+    /// The note spins while a list is on its way.
+    public var spins: Bool { self == .connecting || self == .loading }
+
+    /// What Home shows once this note has spun for ``stallAfter``: the Couldn't-load empty state
+    /// (``HomeConnectionStatus/Kind/failed``'s words), with Retry. nil for a note that doesn't spin.
+    public func stalled(macName: String?) -> HomeConnectionStatus.Empty? {
+        guard spins else { return nil }
+        return HomeConnectionStatus.make(linkDown: false, macOnline: true, failed: true, retrying: false, macName: macName)?.empty
+    }
 }
 
 /// What Home says while its Mac's list is not live (CMUX-489), in the Workspaces tab's words
@@ -277,6 +293,18 @@ public struct HomeConnectionStatus: Equatable, Sendable {
         public let message: String
         /// Offers Retry (not for an offline Mac: there is nothing to dial, as on Workspaces).
         public let canRetry: Bool
+
+        init(symbol: String, title: String, message: String, canRetry: Bool) {
+            self.symbol = symbol
+            self.title = title
+            self.message = message
+            self.canRetry = canRetry
+        }
+
+        /// An offline Mac: the copy Workspaces shows, and no Retry.
+        init(offline copy: MacOfflineCopy) {
+            self.init(symbol: MacOfflineCopy.symbol, title: copy.title, message: copy.message, canRetry: false)
+        }
     }
 
     public let kind: Kind
@@ -314,14 +342,14 @@ public struct HomeConnectionStatus: Equatable, Sendable {
         }
         let empty: Empty? = switch kind {
         case .macOffline:
-            Empty(symbol: "moon.zzz", title: String(localized: "\(macAtStart) is offline"),
-                  message: String(localized: "Open cmux on it to see its conversations."), canRetry: false)
+            // Workspaces' words for the same Mac (``MacOfflineCopy``).
+            Empty(offline: MacOfflineCopy(macName: macAtStart, shows: .conversations))
         case .unreachable:
             Empty(symbol: "desktopcomputer.trianglebadge.exclamationmark", title: String(localized: "Can't connect to \(mac)"),
                   message: String(localized: "\(macAtStart) is online, but this iPhone can't reach it."), canRetry: true)
         case .failed:
             Empty(symbol: "desktopcomputer.trianglebadge.exclamationmark", title: String(localized: "Couldn't load conversations"),
-                  message: String(localized: "Can't reach \(macAtStart) right now. It reconnects on its own."), canRetry: true)
+                  message: String(localized: "Can't reach \(mac) right now. It reconnects on its own."), canRetry: true)
         case .connecting:
             nil
         }

@@ -55,7 +55,11 @@ struct SidebarPinFlightTests {
             infos[Self.cpuItem.id] = info
         })
         let flight = try #require(h.list.landing, "Pin started no flight")
-        #expect(flight.flightStart?.origin == from.origin, "the card did not start on the row: \(String(describing: flight.flightStart)) vs \(from)")
+        // The card spans the list's width on the row's line (`cardFrame`, #73048): only the name and pin move across it.
+        #expect(flight.flightStart?.minY == from.minY && flight.flightStart?.height == from.height,
+                "the card did not start on the row: \(String(describing: flight.flightStart)) vs \(from)")
+        #expect(flight.flightStart?.minX == h.list.bounds.minX && flight.flightStart?.width == h.list.bounds.width,
+                "the card does not span the list: \(String(describing: flight.flightStart))")
         let pinned = try h.item(Self.cpuItem.id)
         #expect(pinned.alphaValue == 0, "the pinned row shows under the flying card")
         // The card pictured the new tile with its own inks, not the defaults it has before its first display (Lucas
