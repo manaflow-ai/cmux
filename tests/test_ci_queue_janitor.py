@@ -3934,6 +3934,32 @@ class LostRerunPlanTests(unittest.TestCase):
                                              now=NOW, head_runs={})
         self.assertEqual([d.action for d in decisions], ["keep"])
 
+    def test_a_skipped_newer_run_at_the_head_does_not_take_over(self):
+        # Janitor run 47349683793 (2026-12-04) cancelled PR #74498's pr-router run 47343361673 for a lost
+        # runner, then dropped its re-run for run 47343401691: the pr-router run of the PR's `edited` event,
+        # which concludes `skipped` and answers nothing for the head. A queued or green newer run still does.
+        router = ".github/workflows/pr-router.yml"
+        run = make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router")
+        run["conclusion"] = "cancelled"
+        edited = make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router")
+        edited["conclusion"] = "skipped"
+        self.assertIsNone(janitor.newer_run_at_head(run, [run, edited]))
+        decisions = janitor.plan_lost_reruns([pending_entry(run)], {run["id"]: run}, {"feature": [make_pr(5)]},
+                                             now=NOW, head_runs={run["id"]: [run, edited]})
+        self.assertEqual([d.action for d in decisions], ["rerun"])
+        queued = make_run(branch="feature", sha="aaa", status="queued", path=router, name="pr router")
+        queued["conclusion"] = None
+        green = make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router")
+        green["conclusion"] = "success"
+        for newer in (queued, green):
+            with self.subTest(conclusion=newer["conclusion"]):
+                self.assertIs(janitor.newer_run_at_head(run, [run, edited, newer]), newer)
+                decisions = janitor.plan_lost_reruns(
+                    [pending_entry(run)], {run["id"]: run}, {"feature": [make_pr(5)]}, now=NOW,
+                    head_runs={run["id"]: [run, edited, newer]})
+                self.assertEqual([d.action for d in decisions], ["drop"])
+                self.assertIn(str(newer["id"]), decisions[0].note)
+
     def test_new_pending_entries_come_only_from_cancels_that_took(self):
         runs = [make_run(branch=f"b{index}") for index in range(4)]
         usage = janitor.macos_usage([])
