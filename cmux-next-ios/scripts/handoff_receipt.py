@@ -47,6 +47,11 @@ on the account) says which, by name and id.
   handoff_receipt.py read-manifest HANDOFF_JSON --tag T --sha S --bundle-id B
       the fleet step's handoff.json, checked against this run, as four lines: simulator status, host,
       simulator device, reason (an empty field is an empty line); exit 1 with the mismatch on stderr
+  handoff_receipt.py read-device-app DEVICE_APP_JSON --tag T --sha S --bundle-id B --sdk 26|27
+      the Linux build's device-app.json (cmux-ci ios-build --what device-app; schema cmux.ios-device-app.v1),
+      checked against this run (its commit, bundle id and tag, and an iOS SDK of that major version; tag dev,
+      the cmux Dev app that has no dev tag, may also say none), as three lines: the SDK, Xcode, build seconds;
+      exit 1 with the mismatch on stderr
   handoff_receipt.py manifest OUT --tag ... --sha ... --bundle-id ... --host ...
                     --simulator ... --sim-status pass|fail --sim-reason TEXT
       the fleet step's handoff.json
@@ -268,6 +273,30 @@ def read_manifest(a):
     return 0
 
 
+def read_device_app(a):
+    try:
+        m = json.load(open(a.manifest, encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        print(f"device-app.json is missing or unreadable ({type(error).__name__})", file=sys.stderr)
+        return 1
+    if not isinstance(m, dict):
+        print("device-app.json is not a JSON object", file=sys.stderr)
+        return 1
+    want = {"schema": "cmux.ios-device-app.v1", "source_sha": a.sha, "bundle_id": a.bundle_id}
+    bad = [f"{k} is {m.get(k)!r}, expected {v!r}" for k, v in want.items() if m.get(k) != v]
+    if m.get("tag") != a.tag and not (a.tag == "dev" and m.get("tag") in (None, "")):
+        bad.append(f"tag is {m.get('tag')!r}, expected {a.tag!r}")
+    sdk = str(m.get("sdk") or "")
+    if sdk.split(".")[0] != a.sdk:
+        bad.append(f"sdk is {sdk or None!r}, expected iOS SDK {a.sdk}")
+    if bad:
+        print("device-app.json does not match this run: " + "; ".join(bad), file=sys.stderr)
+        return 1
+    for value in (sdk, m.get("xcode"), m.get("build_seconds")):
+        print(" ".join(str("" if value is None else value).split()))
+    return 0
+
+
 def env_value(a):
     # KEY=VALUE lines, optionally `export`ed and quoted; never sourced (it is data, not a script).
     try:
@@ -334,13 +363,17 @@ def main(argv=None):
     r.add_argument("manifest")
     for flag in ("--tag", "--sha", "--bundle-id"):
         r.add_argument(flag, required=True)
+    d = sub.add_parser("read-device-app")
+    d.add_argument("manifest")
+    for flag in ("--tag", "--sha", "--bundle-id", "--sdk"):
+        d.add_argument(flag, required=True)
     m = sub.add_parser("manifest")
     m.add_argument("out")
     for flag in ("--tag", "--sha", "--bundle-id", "--host", "--simulator", "--sim-status", "--sim-reason"):
         m.add_argument(flag, default="")
     a = p.parse_args(argv)
     return {"check": check, "phone-ids": phone_ids, "check-zip": check_zip, "read-manifest": read_manifest,
-            "env-value": env_value, "manifest": manifest}[a.op](a)
+            "read-device-app": read_device_app, "env-value": env_value, "manifest": manifest}[a.op](a)
 
 
 if __name__ == "__main__":
