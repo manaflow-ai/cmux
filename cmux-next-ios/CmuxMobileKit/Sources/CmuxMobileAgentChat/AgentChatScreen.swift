@@ -556,6 +556,9 @@ public struct AgentChatTranscript: View {
     let store: AgentChatStore
     @Bindable var surface: AgentChatSurface
     var topInset: CGFloat?
+    /// The bottom edge of the chrome over the transcript when `topInset` adds spacing under it:
+    /// where the scroll indicator starts (`ScrollIndicatorEdges`).
+    var chromeBottom: CGFloat?
     var placement: ChatDockPlacement
     var onUserScroll: ((CGFloat) -> Void)?
     @State private var warningTrigger = 0
@@ -570,11 +573,13 @@ public struct AgentChatTranscript: View {
     /// `topInset` for the status bar. The tab's accessory draws the bottom
     /// stack; the transcript places itself above it from the keyboard
     /// layout guide and the stack's reported size. `bottomInset` is unused
-    /// (kept for source compatibility). `onUserScroll` receives finger travel
-    /// while the user drags (positive = finger down).
+    /// (kept for source compatibility). `chromeBottom`: the tab chrome's bottom edge, where the
+    /// scroll indicator starts, when `topInset` adds spacing under it. `onUserScroll` receives
+    /// finger travel while the user drags (positive = finger down).
     public init(store: AgentChatStore, surface: AgentChatSurface, topInset: CGFloat? = nil, bottomInset: CGFloat? = nil,
-                onUserScroll: ((CGFloat) -> Void)? = nil) {
+                chromeBottom: CGFloat? = nil, onUserScroll: ((CGFloat) -> Void)? = nil) {
         self.init(store: store, surface: surface, placement: .external, topInset: topInset, onUserScroll: onUserScroll)
+        self.chromeBottom = chromeBottom
     }
 
     init(store: AgentChatStore, surface: AgentChatSurface, placement: ChatDockPlacement, topInset: CGFloat? = nil,
@@ -595,7 +600,7 @@ public struct AgentChatTranscript: View {
         let surface = surface
         let openFile = openFile
         return ChatTranscriptRepresentable(
-            placement: placement, surface: surface, topInset: topInset, onUserScroll: onUserScroll,
+            placement: placement, surface: surface, topInset: topInset, chromeBottom: chromeBottom, onUserScroll: onUserScroll,
             isEmpty: !store.hasTurns,
             store: store,
             configureRows: { context in
