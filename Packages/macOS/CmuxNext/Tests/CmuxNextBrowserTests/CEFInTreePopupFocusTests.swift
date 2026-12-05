@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextBrowser
+import CmuxNextBrowserCore
 import CmuxNextDesign
 import CmuxNextTestSupport
 import Foundation
@@ -115,7 +116,14 @@ import Testing
     /// The failing order of CMUX-1255: the opener's page opens a popup; the popup window shows it and is key, and asks
     /// for its keyboard; the popup's own Chromium window is made (its placeholder goes in tree) and the popup moves into
     /// it.
+    nonisolated(unsafe) static var trace: [String] = []
+    static func dump(_ shown: Shown) -> String {
+        let t = shown.popupHost.hostView.inTree
+        return "phase=\(t.phaseLabel) hidden=\(String(describing: t.container?.isHidden)) inTree=\(t.isInTree) popup=\(String(describing: shown.popup.browserID)) visible=\(String(describing: shown.popupHost.visibleTab?.browserID)) trace=\(trace.suffix(40).joined(separator: " | "))"
+    }
     static func showPopup() async throws -> Shown {
+        Self.trace = []
+        BrowserLifecycleTrace.shared.configure { tab, event in Self.trace.append("\(tab.prefix(6)) \(event)") }
         let (runtime, root) = try Self.runtime()
         var handedOff = false
         var openedWindow: CmuxWindow?
@@ -181,7 +189,7 @@ import Testing
         let widget = try #require(Fork.window.pages[Self.popupBrowser]?.widget)
         try #require(widget.window === window, "the popup's page is not in the popup window's tree")
         #expect(window.firstResponder === widget,
-                "the popup's page never took the popup window's keyboard (first responder \(String(describing: window.firstResponder)); \(popup.focusAskState))")
+                "the popup's page never took the popup window's keyboard (first responder \(String(describing: window.firstResponder)); \(popup.focusAskState)) DIAG \(Self.dump(shown))")
         #expect(Fork.focused.contains(Self.popupBrowser), "Chromium never focused the popup's page")
         #expect(!popup.pendingFocus, "the popup's ask is still kept")
     }
@@ -206,7 +214,7 @@ import Testing
         let grantsBefore = Fork.focused.filter { $0 == Self.popupBrowser }.count
         popup.setFocused(true)
         #expect(Fork.focused.filter { $0 == Self.popupBrowser }.count == grantsBefore + 1, "the grant was skipped: Chromium never focused the page again")
-        #expect(window.firstResponder === widget)
+        #expect(window.firstResponder === widget, "DIAG \(Self.dump(shown))")
     }
 
     /// An extension's popup window (`chrome.windows.create` type popup: Bitwarden's passkey popout) is the extension's own
