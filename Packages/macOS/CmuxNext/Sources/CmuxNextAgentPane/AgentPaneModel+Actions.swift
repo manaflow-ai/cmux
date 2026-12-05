@@ -91,8 +91,14 @@ extension AgentPaneModel {
         if let session, header?.showsChat(session) != true {
             return Self.refused("This chat is no longer shown.")
         }
-        if gated, !(Self.setupActions.contains(id) ? transport.gestures.consumeFreshGesture() : transport.gestures.consume()) {
-            return Self.transportFailure(.gestureRequired)
+        // A chat that asks for its own conversation back from the terminal that holds it (`mode: chat`, webviews direct.ts
+        // `takeOver`) shows no other tab, and a reply's prompt follows it on the same key press: it needs the person's
+        // gesture and leaves the grant to that prompt (a take back that spent it left the reply "Not sent").
+        if gated {
+            let takesBack = Self.terminalSwitchActions.contains(id) && mode == "chat"
+            let granted = takesBack ? transport.gestures.isAvailable
+                : Self.setupActions.contains(id) ? transport.gestures.consumeFreshGesture() : transport.gestures.consume()
+            if !granted { return Self.transportFailure(.gestureRequired) }
         }
         var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? Self.settingsArguments[id] ?? [:]
         if screenShare || Self.placeActions.contains(id), let session { arguments["session"] = session }
