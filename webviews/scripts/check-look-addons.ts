@@ -213,6 +213,17 @@ export function motionEasing(value: string): boolean {
   return /^linear\(\s*-?[\d.]+(?:\s+[\d.]+%){0,2}(?:\s*,\s*-?[\d.]+(?:\s+[\d.]+%){0,2})+\s*\)$/.test(v);
 }
 
+/** The shallowest press a look may give a button: past it a control reads as jumping, not pressed. */
+export const PRESS_SCALE_MIN = 0.9;
+
+/** Whether a look's press scale is a plain number within PRESS_SCALE_MIN to 1: `0.97`. */
+export function pressScale(value: string): boolean {
+  const v = value.trim();
+  if (!/^(?:0?\.\d+|1(?:\.0+)?|0)$/.test(v)) return false;
+  const n = Number(v);
+  return n >= PRESS_SCALE_MIN && n <= 1;
+}
+
 /** A look's agent-pane/theme.css against the contract. */
 export function checkAddonCss(file: string, css: string, contract: Contract): Problem[] {
   const problems: Problem[] = [];
@@ -242,7 +253,15 @@ export function checkAddonCss(file: string, css: string, contract: Contract): Pr
         message:
           "a look's colors come from the theme's (var(--agent-text), color-mix(in srgb, var(--agent-accent) 12%, transparent)), so it reads in light and dark; set literal colors in the theme file",
       });
-    else if (kindOf.get(name) === "duration" || kindOf.get(name) === "easing") {
+    else if (kindOf.get(name) === "scale") {
+      const value = line.slice(line.indexOf(":") + 1);
+      if (/!\s*important/i.test(value) || !pressScale(value))
+        problems.push({
+          kind: "motion-bounds",
+          where: `${file} ${stack.join(" >> ")} ${name}`,
+          message: `a press scale is a plain number ${PRESS_SCALE_MIN} to 1 (0.97), never !important`,
+        });
+    } else if (kindOf.get(name) === "duration" || kindOf.get(name) === "easing") {
       const value = line.slice(line.indexOf(":") + 1);
       // !important would beat the off and reduced root rules (desktop.css), so animations off and Reduce Motion win.
       const ok =
