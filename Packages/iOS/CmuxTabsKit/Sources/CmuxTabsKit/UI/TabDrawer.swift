@@ -149,6 +149,10 @@ struct TabDrawer: View {
             }
             .padding(.leading, expanded ? Self.close + 4 : m.stripChipPadding)
             .padding(.trailing, expanded ? Self.inset : m.stripChipPadding)
+            // Closed, the label sits where the strip's chip has it: centered in the capsule (a chip
+            // is a little wider than its label), not against its leading edge, so nothing shifts
+            // when the strip's chip takes over at the end of the close.
+            .frame(width: width, alignment: expanded ? .leading : .center)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
         }
