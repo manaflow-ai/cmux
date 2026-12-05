@@ -68,9 +68,9 @@ import {
   type AgentsRun,
   type AgentsState,
   type AppUpdateAction,
-  type ChannelsState,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
+  type ChannelsState,
   type LibraryListing,
   type LibraryRun,
   type SharesState,
@@ -138,6 +138,10 @@ import {
   type DeveloperTokensRun,
   type DeveloperTokensState,
   type CloudPlanLimits,
+  type VaultRun,
+  type VaultRunReply,
+  type VaultState,
+  type CloudEnvironmentMethod,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -1149,10 +1153,30 @@ export class SettingsStore {
     return reply;
   }
 
+  /** Settings > Cloud > Cloud Environments: one request of the shared Cloud environment editor. Rejects
+   * with the host's `{code, message}`, which the editor maps to its own sentences. */
+  async cloudEnvironment<T>(method: CloudEnvironmentMethod, params: Record<string, unknown> = {}): Promise<T> {
+    const reply = await this.request("cmux.settings.cloud_environment", { method, params });
+    if (!reply.ok) throw reply.error;
+    return reply.value as T;
+  }
+
   /** Settings > Accounts > Cloud Environments: the host's state (null when the host has none). */
   async environments(): Promise<CloudEnvironmentsState | null> {
     const reply = await this.request("cmux.settings.environments.state", {});
     return reply.ok ? reply.value : null;
+  }
+
+  /** Settings > Cloud > Environment: the vault's entries and grants, null when the host has none. */
+  async vault(): Promise<VaultState | null> {
+    const reply = await this.request("cmux.settings.vault.state", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** One vault write: the host's answer, or its refusal as `error` (`code` names it). */
+  async runVault(run: VaultRun): Promise<VaultRunReply> {
+    const reply = await this.request("cmux.settings.vault.run", run);
+    return reply.ok ? (reply.value ?? {}) : { error: reply.error.message, code: reply.error.code };
   }
 
   /** Settings > Agents > Worktree Setup: the session host's projects with their saved recipes,

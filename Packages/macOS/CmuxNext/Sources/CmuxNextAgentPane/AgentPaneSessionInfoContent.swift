@@ -396,7 +396,7 @@ final class SessionInfoListView: NSView {
     }
 
     /// The list's height at `width` with its current items, without moving a view: the panel hugs
-    /// it (Leo, 2026-11-02: "IT IS TAKING THIS STUPID FUCKING SPACE FOR NO REASON"). Mounted items are
+    /// it (Leo, 2026-11-02: "It is taking this stupid space for no reason"). Mounted items are
     /// measured at `width`; the rest keep their slots, as they will until they are shown there.
     func height(forWidth width: CGFloat) -> CGFloat {
         if width == self.width, measuredWidth == width { return total }
@@ -1290,7 +1290,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
     }
 
     /// Only a row lights. A section's header is plain text on the glass, never a fill, hovered or not
-    /// (Leo, 2026-11-02: "we still HAVE AN ASININE FUCKIGN BACKGROUND").
+    /// (Leo, 2026-11-02: "we still have an asinine background").
     private func paint() {
         layer?.backgroundColor = hovered && line.action != nil && line.kind != .header ? ink.colors.hover.cgColor : nil
         grip?.isHidden = !showsGrip
