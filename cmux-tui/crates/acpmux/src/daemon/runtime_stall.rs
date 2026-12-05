@@ -51,6 +51,16 @@
 //! worker is parked the watch thread sleeps until one unparks ([`unparked`]), and it sends a
 //! probe task only when the workers stay awake and none parks for a check (a saturated runtime),
 //! so an idle daemon sets no timer here.
+//!
+//! On 2026-12-04 Leo's daemon froze for 17 s on a Mac whose swap was full (25 of 25.6 GB), and the
+//! capture could not say why: a release build is stripped, so `sample` listed `??? (in cmux)`
+//! addresses only, and `sample` took 8.6 s to start under that swap, so it caught the runtime
+//! after the stall had ended. Leo: "how can we prevent the daemon from getting stuck". So the
+//! stall's first line now comes before any capture and names, with no symbols, what the threads
+//! are stuck inside ([`stuck_polls`]: every `Scope` task and every request names itself while it
+//! is polled, `cmux_scope::polling`), and how many pages the process read back from disk
+//! meanwhile ([`page_ins`]: a stall under swap is page-ins on a runtime thread, not a lock). A
+//! macOS capture lists the workers' thread ids, as `sample` prints them, after its call graph.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -356,7 +366,62 @@ pub(crate) fn drive(
     }
 }
 
+/// Pages this process read back from disk since it started (`ru_majflt`: on macOS the faults
+/// that waited on a page-in, swap included). None where it cannot be read.
+pub(crate) fn page_ins() -> Option<u64> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    // SAFETY: getrusage fills the struct it is given; RUSAGE_SELF is always valid.
+    let ok = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0;
+    // SAFETY: zeroed is a valid rusage, and getrusage filled it on success.
+    ok.then(|| u64::try_from(unsafe { usage.assume_init() }.ru_majflt).unwrap_or(0))
+}
+
+/// The page-ins at the last check that found the runtime running: a stall's page-ins are the
+/// count since then. `u64::MAX` before the first.
+static PAGE_INS_BEFORE: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// How many pages were read back from disk since the runtime last ran; none when unknown.
+fn page_ins_since_running() -> Option<u64> {
+    let before = PAGE_INS_BEFORE.load(Ordering::Relaxed);
+    (before != u64::MAX).then_some(())?;
+    page_ins().map(|now| now.saturating_sub(before))
+}
+
+/// A poll that has run this long is one a thread is stuck inside, not a busy one.
+pub(crate) const STUCK_POLL: Duration = Duration::from_millis(500);
+/// The most stuck polls one line names.
+pub(crate) const STUCK_NAMED: usize = 8;
+
+/// The named polls running for at least [`STUCK_POLL`], longest first, as one field:
+/// `rpc session/list on tokio-rt-worker for 12.3s; ...`, or `none named`.
+pub(crate) fn stuck_polls(polls: &[cmux_scope::polling::Polled]) -> String {
+    let stuck: Vec<String> = polls
+        .iter()
+        .filter(|p| p.for_ >= STUCK_POLL)
+        .take(STUCK_NAMED)
+        .map(|p| format!("{} on {} for {:.1}s", p.name, p.thread, p.for_.as_secs_f64()))
+        .collect();
+    if stuck.is_empty() { "none named".into() } else { stuck.join("; ") }
+}
+
+/// The stall's first line, before any capture (which can take seconds under swap): what the
+/// threads are stuck inside, and the page-ins since the runtime last ran.
+fn name_the_stall(silent: Duration) {
+    let polls = cmux_scope::polling::polling_now();
+    tracing::warn!(
+        silent_ms = silent.as_millis() as u64,
+        stuck = %stuck_polls(&polls),
+        page_ins = page_ins_since_running().map_or_else(|| "unknown".into(), |n| n.to_string()),
+        "the daemon's runtime is stalled; these tasks are stuck inside a poll"
+    );
+}
+
 fn act(runtime: &tokio::runtime::Handle, dir: &Path, step: Step) {
+    if matches!(step, Step::Fine | Step::Recovered { .. } | Step::ProcessLate { .. })
+        && let Some(now) = page_ins()
+    {
+        PAGE_INS_BEFORE.store(now, Ordering::Relaxed);
+    }
     match step {
         Step::Fine => {}
         Step::ProcessLate { gap } => {
@@ -372,6 +437,7 @@ fn act(runtime: &tokio::runtime::Handle, dir: &Path, step: Step) {
             );
         }
         Step::Stalled { silent, capture, first } => {
+            name_the_stall(silent);
             let counts = counts(runtime);
             let started = Instant::now();
             let file = capture.then(|| capture_stacks(dir)).flatten();
@@ -385,6 +451,7 @@ fn act(runtime: &tokio::runtime::Handle, dir: &Path, step: Step) {
             );
         }
         Step::Wedged { silent, capture } => {
+            name_the_stall(silent);
             let counts = counts(runtime);
             let file = capture.then(|| capture_stacks(dir)).flatten();
             tracing::error!(
@@ -430,7 +497,7 @@ fn test_wedge(runtime: &tokio::runtime::Handle) {
 }
 
 /// The thread ids of the runtime's workers, as they first park.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 static WORKERS: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
 
 /// The runtime's park hook (`cli/entry.rs`): records this thread as a worker, once. The blocking
@@ -453,12 +520,21 @@ fn this_tid() -> Option<i64> {
     Some(unsafe { libc::syscall(libc::SYS_gettid) } as i64)
 }
 
-#[cfg(not(target_os = "linux"))]
+/// macOS: the thread's 64-bit id, the number `sample` prints as `Thread_<id>`.
+#[cfg(target_os = "macos")]
+fn this_tid() -> Option<i64> {
+    let mut tid: u64 = 0;
+    // SAFETY: a null thread is the calling one; the id is written to `tid`.
+    let ok = unsafe { libc::pthread_threadid_np(0, &mut tid) } == 0;
+    ok.then(|| i64::try_from(tid).ok()).flatten()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn this_tid() -> Option<i64> {
     None
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn workers() -> Vec<i64> {
     WORKERS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -571,6 +647,7 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
     while Instant::now() < deadline {
         if let Some(status) = child.try_wait()? {
             if status.success() {
+                append_workers(file, &workers());
                 return Ok(());
             }
             let mut err = String::new();
@@ -587,6 +664,21 @@ fn write_stacks(file: &Path) -> std::io::Result<()> {
         "sample ran past {} s and was ended",
         CAPTURE_BOUND.as_secs()
     )))
+}
+
+/// macOS: the workers' thread ids after `sample`'s report, as it prints them (`Thread_<id>`): the
+/// blocking pool's threads carry the workers' name, so only these say which is which.
+#[cfg(target_os = "macos")]
+fn append_workers(file: &Path, workers: &[i64]) {
+    let ids: Vec<String> = workers.iter().map(|t| format!("Thread_{t}")).collect();
+    let line = format!("\n# runtime workers ({}): {}\n", ids.len(), ids.join(" "));
+    let appended = crate::home_fs::OpenOptions::new()
+        .append(true)
+        .open(file)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+    if let Err(error) = appended {
+        tracing::debug!(%error, "stall watch: could not list the workers in the capture");
+    }
 }
 
 /// Linux: each thread's name, state, wait channel and current syscall from `/proc/self/task`
