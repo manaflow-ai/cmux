@@ -213,7 +213,8 @@ extension LiveCoordinator {
                 await session.workspaces.unbind()
                 await session.acpmux.bind(nil)
             }
-            if chiefMacID == macID { chiefOffline() }
+            // The link dropped: what is sent meanwhile waits in Chief's outbox for the next one.
+            if chiefMacID == macID { chiefOffline(waitsForLink: true) }
             ChiefComputer.shared.macChanged()
             return
         }
@@ -1076,12 +1077,14 @@ extension LiveCoordinator {
         }
     }
 
-    func chiefOffline() {
+    /// `waitsForLink`: the focused Mac's link dropped and is coming back (sends wait in Chief's
+    /// outbox); otherwise Chief has no Mac now (sign-out, another team).
+    func chiefOffline(waitsForLink: Bool = false) {
         chiefMacID = nil
         chiefLink = nil
         guard chiefLive else { return }
         // Live mode never falls back to the mock Chief.
-        ChiefSession.shared.use(ChiefOfflineBackend())
+        ChiefSession.shared.use(ChiefOfflineBackend(waitsForLink: waitsForLink))
         ChiefSession.shared.status = nil
         chiefLive = false
         useChiefCloudCopy(macName: ChiefSession.shared.macName)
