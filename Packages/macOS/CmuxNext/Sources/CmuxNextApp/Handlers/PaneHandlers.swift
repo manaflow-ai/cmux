@@ -62,7 +62,10 @@ enum PaneHandlers {
             let aimed = pane === focused ? invocation : PanePlacementRouting.aimed(invocation, at: pane.pane, on: pane.daemon.machineID, from: focused)
             // The longer side first; the other axis when only it has room; split refuses when neither has.
             let (preferred, fitting) = PanePlacementRouting.autoLayoutDirection(ctx, pane)
-            split(ctx, aimed, direction: fitting ?? preferred)
+            // Its terminal runs where the focused pane's would (a Cloud tab's machine, CloudTool), not where the target's tab says.
+            let machine: CloudTool.Decided = pane === focused ? .fromPane
+                : .decided(CloudTool.of(.terminal, pane: focused.pane, invocation: invocation, cwd: invocation["cwd"]?.stringValue, services: ctx.services))
+            split(ctx, aimed, direction: fitting ?? preferred, machine: machine)
         })
     }
 
@@ -70,24 +73,25 @@ enum PaneHandlers {
     /// can split a background workspace). Left and up split right or down with the new pane first (`split-before-v1`),
     /// or on an older daemon split, then swap the original into the new slot, so the new pane lands on
     /// that side. A shown workspace focuses the new pane.
-    static func split(_ ctx: AppActionContext, _ invocation: ActionInvocation, direction: PaneDirection, insertion: DividerInsertion? = nil) {
+    static func split(_ ctx: AppActionContext, _ invocation: ActionInvocation, direction: PaneDirection, insertion: DividerInsertion? = nil,
+                      machine: CloudTool.Decided = .fromPane) {
         guard let pane = ctx.daemonPane(invocation) else { return }
         let controller = ctx.services.paneController(for: pane)
         // A person's split of a browser tab, the New Tab page or a chat opens the New Tab page (cx-jfo7),
         // unless it asked for a terminal (the chat header's Terminal).
         // A divider's Insert New ▸ (DividerInsertion) is always a plain split between its two panes.
         let page = insertion == nil && !invocation.opensTerminal && NewTabPage.splitsToPage(controller, direction: direction, byPerson: invocation.origin == .user)
-        // A person's terminal split of a Cloud tab is a terminal on its machine, never a split of this Mac's pane
-        // (cmux#57249); a divider's Insert New names its place. Cmd-D and Cmd-Shift-D from a Cloud chat open the New
-        // Tab page as from any chat, its chips on that chat's agent and Cloud (NewTabPage.startAs; Austin, 2026-12-02:
-        // "it should open the gui chat with whatever is selected's settings").
-        let splitDirection: SplitDirection = (direction == .down || direction == .up) ? .down : .right
-        if !page, CloudFrontedChats.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
-                                                cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
+        // A person's terminal split of a Cloud tab runs on its machine (cmux#57249), made where this plan puts any
+        // split's terminal (CloudTool): one split, never a tab in this pane moved after; a divider's Insert New names its
+        // place. Cmd-D and Cmd-Shift-D from a Cloud chat open the New Tab page as from any chat, its chips on that chat's
+        // agent and Cloud (NewTabPage.startAs; Austin, 2026-12-02: "it should open the gui chat with whatever is selected's settings").
+        let cloud = page ? nil : machine.tool(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
+                                              cwd: invocation["cwd"]?.stringValue, services: ctx.services)
         // The pane's own daemon: a CLI run can target a pane of a machine
         // other than the active window's.
         let daemon = ctx.services.daemon(for: pane)
-        guard daemon.connection != nil else { return ctx.refuse(MiscHandlerStrings.daemonOffline) }
+        // A Cloud terminal's own open refuses an offline home with the machine's words (RemoteTerminalService.openTerminal).
+        guard cloud != nil || daemon.connection != nil else { return ctx.refuse(MiscHandlerStrings.daemonOffline) }
         let content = controller?.workspace
         let handle = pane.handle
         let workspace = ctx.services.workspaceKey(of: pane)
@@ -128,12 +132,15 @@ enum PaneHandlers {
         case ("stripPage", .tab(let strip)), ("stripTerminal", .tab(let strip)):
             if let content = strip.workspace { focus(strip.layoutPaneID, in: content) }
             if plan.action == "stripPage" { return strip.newTabPage() }
+            if let cloud { cloud.openTerminal(in: strip.pane, services: ctx.services); return }
             return strip.newTerminalTab(cwd: plan.tabCwd, keep: keep, fromSelectedTab: true, daemonResolvesCwd: true)
         case ("dockPage", .besideDock(let dock)):
             // Every direction is a column on the dock's right: the pinned dock neither splits nor moves.
             NewTabPage.split(dock, edge: planEdge, startAs: NewTabPage.startAs(from: dock))
             return
         case ("dockColumn", .besideDock(let dock)):
+            // A Cloud terminal aimed at the dock: the daemon makes a tab aimed at a lone dock a column right of it.
+            if let cloud { cloud.openTerminal(in: dock.pane, services: ctx.services); return }
             let size = dock.workspace.flatMap { workspaceProjectedNewColumnTerminalSize($0, after: dock.layoutPaneID) }
             dock.workspace?.newColumn(after: dock.layoutPaneID, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace, keep: keep))
             return
@@ -145,6 +152,16 @@ enum PaneHandlers {
         let sizing = sizingPolicy != nil ? [] : (insertion?.sizing ?? controller.flatMap { content?.layoutModel.splitSizingChanges(splitting: $0.layoutPaneID, axis: axis) } ?? [])
         let daemonDirection = SplitDirection(rawValue: plan.daemonDirection) ?? .right
         let swapTowards = plan.swapTowards.flatMap(PaneDirection.init(rawValue:))
+        if let cloud {
+            // The same split, its pane holding a terminal of the Cloud machine: one `new-remote-terminal-tab {split}` once
+            // the machine made the terminal, with this split's sizing shown as it is asked for (not while the machine works),
+            // and the new pane takes the focus as a local one does.
+            cloud.openTerminal(in: pane, split: daemonDirection, before: swapTowards != nil, committing: {
+                let shown = content?.layoutModel.showSplitSizing(sizing)
+                return { content?.layoutModel.settleSplitSizing(shown, landed: $0) }
+            }, services: ctx.services)
+            return
+        }
         let intent = content?.beginFocusIntent()
         let splitSize = controller.flatMap { paneProjectedSplitTerminalSize($0, axis: axis, insertFirst: swapTowards != nil) }
         let command = PaneSplitCommand(pane: handle, direction: daemonDirection,

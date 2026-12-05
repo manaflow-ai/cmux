@@ -182,25 +182,13 @@ extension CloudFrontedChats {
         return openBrowser(machine: machine, in: source, besideChat: true, url: url, onOpened: onOpened, services: services)
     }
     static func openBrowser(machine: DaemonService, in source: PaneController, besideChat: Bool, split: SplitDirection? = nil, url: URL? = nil, onOpened: (@MainActor () -> Void)? = nil, services: AppServices) -> Bool {
-        if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return true }
-        let cef = BrowserEngineTag.cef.rawValue, focus: FocusState.Target = url == nil ? .addressBar : .content, route = services.remoteLocalhost.route(daemon: machine, workspace: nil, engine: .cef)
-        guard case .machine = route else {
-            let notice = RemoteStrings.browserRunsOnThisMac(services.remoteTerminals.sessionName(of: machine), route: route)
-            _ = placeBrowser(in: source, besideChat: besideChat, split: split, focusing: focus, services: services) { target, placed in target.newBrowserTab(url: url, engine: cef, background: placed != nil, notice: notice, placementOwner: placed != nil) { placed?($0); onOpened?() } }
-            return true
-        }
-        let profile = source.signInProfile(), localhost = services.remoteLocalhost, id = machine.machineID
-        makeBoundPage(for: machine, url: url, profile: profile.engine, services: services) { [weak source] page in
-            guard let source else { return page.close() }
-            var handed = false
-            let opened = placeBrowser(in: source, besideChat: besideChat, split: split, focusing: focus, services: services) { target, placed in
-                handed = true; localhost.expectPage(page, machine: id)
-                let made = target.newBrowserTab(url: url, engine: cef, adopting: page, background: placed != nil, profile: profile.wire, placementOwner: placed != nil) { placed?($0); onOpened?() }
-                if !made { page.close() }; return made
+        let focus: FocusState.Target = url == nil ? .addressBar : .content
+        return makeBrowser(machine: machine, url: url, from: source, services: services) { [weak source] adopt in
+            guard let source else { return false }
+            return placeBrowser(in: source, besideChat: besideChat, split: split, focusing: focus, services: services) { target, placed in
+                adopt(target, placed != nil, placed != nil, placed, onOpened)
             }
-            if !opened, !handed { page.close() }
         }
-        return true
     }
     /// A cmux browser beside chat tab `chat` whose localhost is `machine`'s, reached through the proxy the Cloud v2
     /// bridge runs on this Mac (``RemoteLocalhostService/setProxyMachine(_:name:port:username:password:)``): the Cloud browser
@@ -263,7 +251,7 @@ extension CloudFrontedChats {
     static func inheritBoundTab(child: SurfaceID, openerTabID: String, services: AppServices) {
         if let childKey = services.locateTab(surface: child)?.id, services.remoteLocalhost.inheritBinding(from: openerTabID, to: childKey) { services.cache.pageInstalls.bump([childKey], installed: false) }
     }
-    private static func makeBoundPage(for machine: DaemonService, url: URL?, profile: BrowserProfileID, services: AppServices, then: @escaping @MainActor (any BrowserTab) -> Void) {
+    static func makeBoundPage(for machine: DaemonService, url: URL?, profile: BrowserProfileID, services: AppServices, then: @escaping @MainActor (any BrowserTab) -> Void) {
         let localhost = services.remoteLocalhost, cache = services.cache
         // task-owner: one Cloud-bound CEF page built and handed to `then`; ends once handed over.
         Task {

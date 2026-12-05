@@ -63,6 +63,10 @@ public final class CloudFrontedChats {
     /// Opens a tool on a Cloud chat's machine (the app's `CloudFrontedChats.openTool`); a test records the opens here.
     /// `browser`: the Browser, else the Terminal; `typing`: text the terminal types once made.
     @ObservationIgnored public var openToolOverride: (@MainActor (_ browser: Bool, _ chat: AgentTabKey, _ cwd: String?, _ typing: String?) -> Bool?)?
+    /// Makes a person's terminal or browser from a pane showing a Cloud tab on that tab's machine, in the place this Mac's
+    /// own rule picked for it (the app's `CloudFrontedChats.CloudTool`); a test records the place here instead. `pane`:
+    /// the daemon pane id it lands in, or splits; `split`: the new pane's side (`right`, `down`, `left`, `up`), nil for a tab.
+    @ObservationIgnored public var placedToolOverride: (@MainActor (_ browser: Bool, _ chat: AgentTabKey, _ pane: String, _ split: String?) -> Bool)?
     /// The Cloud chat each native New Tab page was opened from, by page tab: its picks open on that chat's machine (cmux#57249).
     @ObservationIgnored public var pageOrigins: [String: AgentTabKey] = [:]
 

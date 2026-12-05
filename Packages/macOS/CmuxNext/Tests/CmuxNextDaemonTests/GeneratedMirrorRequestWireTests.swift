@@ -32,6 +32,20 @@ struct GeneratedMirrorRequestWireTests {
         #expect(NewRemoteTerminalTabRequest.requiredCapability == DaemonCapability.remoteTerminalTabs.rawValue)
     }
 
+    /// Cmd-D on a Cloud terminal (`remote-terminal-tab-split-v1`): the split rides on the one create, its side named as
+    /// the daemon's `split` objects name it (`left` / `up` for a split before the pane).
+    @Test func aRemoteTerminalTabSplitSendsItsSideInTheOneCreate() throws {
+        let ref = RemoteTerminalRef(sessionID: "abc-1", terminalID: TerminalID(rawValue: "t1"), sessionName: "vm")
+        for (direction, before, side) in [(SplitDirection.right, false, "right"), (.down, false, "down"), (.right, true, "left"), (.down, true, "up")] {
+            let split = ConversationTabSplit(direction: direction, paneID: "pane_1", splitID: nil, before: before)
+            #expect(try line(NewRemoteTerminalTabRequest(ref, pane: PaneID(rawValue: 3), split: split)) ==
+                envelope("new-remote-terminal-tab", [
+                    "session_id": .string("abc-1"), "terminal_id": .string("t1"), "session_name": .string("vm"), "pane": .number(3),
+                    "split": .object(["direction": .string(side), "pane_id": .string("pane_1")]),
+                ]))
+        }
+    }
+
     @Test func putBlobSendsTheMediaTypeAndTheBytesInBase64() throws {
         #expect(try line(PutBlobRequest(mediaType: "image/png", data: Data([0, 1, 2, 250]))) ==
             envelope("put-blob", ["media_type": .string("image/png"), "data": .string("AAEC+g==")]))
