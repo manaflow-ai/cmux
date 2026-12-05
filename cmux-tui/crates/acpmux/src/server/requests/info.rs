@@ -39,7 +39,8 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
     if params.get("waitLogs").and_then(Value::as_bool) != Some(false) {
         hub.session_log(&s).await;
     }
-    let mut detail = hub.session_detail(&s);
+    // The detail walks the chat's log and queue: off the runtime's workers (`qos::off_worker`).
+    let mut detail = crate::qos::off_worker(|| hub.session_detail(&s));
     // The Labs pane asks only on opening/refreshing. Other info reads never touch the live tree.
     // Keep the file read on the host's trusted socket/app origins, as for other host-local data.
     if params.get("includeLiveTree") == Some(&Value::Bool(true))
@@ -57,7 +58,10 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         obj.insert("moveProgress".into(), hub.move_progress(&s.id));
         // A move whose target has not said whether it took the chat (`transfer_watch.rs`).
         obj.insert("moveUndecided".into(), hub.move_undecided(&s));
-        obj.insert("historyBytes".into(), json!(hub.history_bytes(&s.id)));
+        obj.insert(
+            "historyBytes".into(),
+            json!(crate::qos::off_worker(|| hub.history_bytes(&s.id))),
+        );
         // Its harness's CPU class now and the time it spent demoted (`hub/cpu_pressure.rs`).
         obj.insert("cpuClass".into(), hub.cpu_class_info(&s));
         // Whether it takes no turn now (`hub/session_hold.rs`), and the fleet hold behind it.
@@ -178,7 +182,7 @@ async fn rows(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcE
     if params.get("usage") == Some(&Value::Bool(true)) {
         hub.read_usage_for_list().await;
     }
-    rows_reply(&keys, hub.rows_by_key(&keys, tools), ROWS_REPLY_BYTES)
+    rows_reply(&keys, crate::qos::off_worker(|| hub.rows_by_key(&keys, tools)), ROWS_REPLY_BYTES)
 }
 
 /// The `{rows, missing, rest}` reply of `keys` whose row texts are `texts` (`None` for a key
