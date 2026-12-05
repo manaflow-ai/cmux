@@ -109,7 +109,7 @@ final class TabGridEdgesUITests: XCTestCase {
         let firstAfter = visibleCards(app, screen: screen).map(\.minY).min() ?? -1
         print("CMUX_GRID_EDGES top-after-zoom-out first=\(firstAfter) restingTop=\(restingTop) topRow=\(topRow)")
         XCTAssertEqual(firstAfter, restingTop, accuracy: 4, "after a zoom out, the grid's top is where it was (first row at \(firstAfter), fresh grid \(restingTop))")
-        app.buttons["tabs.overview.done"].firstMatch.tap()
+        XCTAssertTrue(tapDone(app), "the grid's Done")
         pause(1.6)
         XCTAssertTrue(tapTabs(app), "Tabs on \(label)'s page, again")
         pause(1.6)
@@ -268,6 +268,19 @@ final class TabGridEdgesUITests: XCTestCase {
         let tabs = app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
         guard tabs.waitForExistence(timeout: 10) else { return false }
         tap(app, tabs.frame)
+        return true
+    }
+
+    /// The grid's Done, tapped at its circle. Its element can report the bar's whole width (the
+    /// control is placed with `.position`): a run whose active tab was an agent chat tapped the
+    /// middle of the bar, the tab count, and stayed on the grid. A wide frame is tapped where the
+    /// trailing control sits, 62 pt in from its trailing edge.
+    @MainActor
+    private func tapDone(_ app: XCUIApplication) -> Bool {
+        guard let frame = gridButtons(app).filter({ $0.identifier == "tabs.overview.done" }).map(\.frame)
+            .min(by: { $0.width < $1.width }) else { return false }
+        let x = frame.width > 80 ? frame.maxX - 62 : frame.midX
+        tap(app, CGRect(x: x, y: frame.midY, width: 0, height: 0))
         return true
     }
 
