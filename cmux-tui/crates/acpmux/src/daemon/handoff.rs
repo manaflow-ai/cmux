@@ -197,10 +197,7 @@ pub(super) fn keep_ws(fd: RawFd) {
 /// A web listener bound again in place of the one at `bound` (`server/ws_listener_health.rs`):
 /// the copy kept for the exec is closed when it is that listener's, and `new` kept in its place
 /// (only with `start`, as [`keep_ws`]). `true` when the kept copy was the one at `bound`.
-pub(crate) fn replace_ws_copy(
-    bound: std::net::SocketAddr,
-    new: Option<std::os::fd::BorrowedFd<'_>>,
-) -> bool {
+pub(crate) fn replace_ws_copy(bound: SocketAddr, new: Option<std::os::fd::BorrowedFd<'_>>) -> bool {
     let mut kept = kept();
     let matches = |fd: &OwnedFd| {
         use std::os::fd::AsFd as _;

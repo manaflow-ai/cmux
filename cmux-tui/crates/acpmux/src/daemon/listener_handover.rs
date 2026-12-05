@@ -88,25 +88,37 @@ pub(crate) fn offer_egress(egress: BorrowedFd<'_>) {
     *OFFERED_EGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(egress);
 }
 
-/// A web listener bound again in place of the one at `bound` (`server/ws_listener_health.rs`):
-/// the copy kept to hand over is closed when it is that listener's, and `new` kept in its place.
-/// `true` when the kept copy was the one at `bound`.
-pub(crate) fn replace_ws_copy(bound: std::net::SocketAddr, new: Option<BorrowedFd<'_>>) -> bool {
+/// Bind a web listener again in place of the dead one at `bound` (`server/ws_listener_health.rs`),
+/// as one step under the offer's lock, so a take-over (`hand`, `offered_tcp`) never finds the copy
+/// gone and the address not yet bound again. The copies kept of the dead listener (this offer and
+/// a restart exec's, `handoff.rs`) are closed first, so the kernel socket is closed and its address
+/// free; `bind` runs; the new listener is kept in their place when there were copies (now, or at
+/// an earlier attempt: `restore`). Returns the bind's result and whether copies were closed now.
+pub(crate) fn replace_ws<L: AsFd>(
+    bound: std::net::SocketAddr,
+    restore: bool,
+    bind: impl FnOnce() -> io::Result<L>,
+) -> (io::Result<L>, bool) {
     let mut offered = OFFERED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some((_, ws)) = offered.as_mut() else { return false };
     let matches = |fd: &OwnedFd| crate::server::ws_listener_local_addr(fd.as_fd()) == Some(bound);
-    match new {
-        None if ws.as_ref().is_some_and(matches) => {
-            *ws = None;
-            true
-        }
-        None => false,
-        Some(fd) if ws.is_none() => {
-            *ws = fd.try_clone_to_owned().ok();
-            true
-        }
-        Some(_) => false,
+    let mut closed = false;
+    if let Some((_, ws)) = offered.as_mut()
+        && ws.as_ref().is_some_and(matches)
+    {
+        *ws = None;
+        closed = true;
     }
+    closed |= super::handoff::replace_ws_copy(bound, None);
+    let bound_again = bind();
+    if let (Ok(listener), true) = (&bound_again, restore || closed) {
+        if let Some((_, ws)) = offered.as_mut()
+            && ws.is_none()
+        {
+            *ws = listener.as_fd().try_clone_to_owned().ok();
+        }
+        super::handoff::replace_ws_copy(bound, Some(listener.as_fd()));
+    }
+    (bound_again, closed)
 }
 
 /// A re-bound unix socket replaces the copy kept to hand over (`daemon/socket_rebind.rs`).

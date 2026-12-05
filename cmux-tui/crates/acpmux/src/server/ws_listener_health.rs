@@ -109,7 +109,14 @@ pub(crate) fn local_addr(fd: BorrowedFd<'_>) -> Option<SocketAddr> {
             let sin6: libc::sockaddr_in6 =
                 unsafe { std::ptr::read(std::ptr::from_ref(&storage).cast()) };
             let ip = std::net::Ipv6Addr::from(sin6.sin6_addr.s6_addr);
-            Some(SocketAddr::new(ip.into(), u16::from_be(sin6.sin6_port)))
+            // Scope and flow as the bound address carries them (`TcpListener::local_addr`), so
+            // a link-local listener's copy matches it.
+            Some(SocketAddr::V6(std::net::SocketAddrV6::new(
+                ip,
+                u16::from_be(sin6.sin6_port),
+                sin6.sin6_flowinfo,
+                sin6.sin6_scope_id,
+            )))
         }
         _ => None,
     }
@@ -119,40 +126,34 @@ pub(crate) fn local_addr(fd: BorrowedFd<'_>) -> Option<SocketAddr> {
 /// leaving may hold the dead socket a moment longer (a take-over's predecessor ends within its
 /// shutdown budget), and its address is free once it closes.
 pub(super) fn retry_delay(attempt: u32) -> Duration {
-    Duration::from_millis(100u64.saturating_mul(1 << attempt.min(6))).min(Duration::from_secs(5))
+    const STEPS_MS: [u64; 7] = [100, 200, 400, 800, 1_600, 3_200, 5_000];
+    let step = usize::try_from(attempt).unwrap_or(usize::MAX).min(STEPS_MS.len().saturating_sub(1));
+    Duration::from_millis(STEPS_MS.get(step).copied().unwrap_or(5_000))
 }
 
-/// Close every copy of the listener at `bound` this daemon keeps for a successor (the take-over's
-/// offer, a restart exec's kept descriptor), so the kernel socket closes when the serving copy
-/// does. `true` when there was one, so its replacement is offered and kept in its place.
+/// Bind `bound` again now, with no await: `SO_REUSEADDR` as the first bind had it (tokio's
+/// `TcpListener::bind`), so the dead listener's connections still in `TIME_WAIT` do not hold the
+/// address. The address passed the listener rule (`bind_ws_with`) when it was first bound.
+fn bind_now(bound: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
+    let socket = match bound {
+        SocketAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
+        SocketAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
+    };
+    socket.set_reuseaddr(true)?;
+    socket.bind(bound)?;
+    socket.listen(1024)
+}
+
+/// One attempt: close `dead`'s kept copies, bind its address again and keep the new listener in
+/// their place, under the take-over offer's lock (`listener_handover::replace_ws`).
 #[cfg(unix)]
-pub(super) fn forget_copies(bound: SocketAddr) -> bool {
-    let offered = crate::daemon::listener_handover::replace_ws_copy(bound, None);
-    let kept = crate::daemon::handoff::replace_ws_copy(bound, None);
-    offered || kept
+fn attempt(bound: SocketAddr, restore: bool) -> (std::io::Result<tokio::net::TcpListener>, bool) {
+    crate::daemon::listener_handover::replace_ws(bound, restore, || bind_now(bound))
 }
 
 #[cfg(not(unix))]
-pub(super) fn forget_copies(_bound: SocketAddr) -> bool {
-    false
-}
-
-/// Offer and keep `listener` as the copies [`forget_copies`] closed.
-#[cfg(unix)]
-pub(super) fn keep_copies(bound: SocketAddr, listener: &tokio::net::TcpListener) {
-    use std::os::fd::AsFd;
-    crate::daemon::listener_handover::replace_ws_copy(bound, Some(listener.as_fd()));
-    crate::daemon::handoff::replace_ws_copy(bound, Some(listener.as_fd()));
-}
-
-#[cfg(not(unix))]
-pub(super) fn keep_copies(_bound: SocketAddr, _listener: &tokio::net::TcpListener) {}
-
-/// Bind `bound` again in place of a listener that can no longer receive. A network address was
-/// the person's opt-in when it was first bound (`bind_ws_with`), so it is allowed again here.
-pub(super) async fn bind_again(bound: SocketAddr) -> anyhow::Result<tokio::net::TcpListener> {
-    let allow_network = !crate::ws_auth::is_loopback(&bound);
-    super::bind_ws_with(&bound.to_string(), allow_network).await
+fn attempt(bound: SocketAddr, _restore: bool) -> (std::io::Result<tokio::net::TcpListener>, bool) {
+    (bind_now(bound), false)
 }
 
 /// Close `dead`, which can no longer receive (`why`), with every copy kept of it, and bind its
@@ -166,29 +167,28 @@ pub(super) async fn replace(
 ) -> Option<tokio::net::TcpListener> {
     tracing::error!(listener = %bound, "the web listener can no longer receive: {why}; binding it again");
     drop(dead);
-    let had_copies = forget_copies(bound);
-    let mut attempt = 0u32;
+    let mut had_copies = false;
+    let mut tries = 0u32;
     loop {
-        match bind_again(bound).await {
+        let (bound_again, closed) = attempt(bound, had_copies);
+        had_copies |= closed;
+        tries = tries.saturating_add(1);
+        match bound_again {
             Ok(fresh) => {
-                if had_copies {
-                    keep_copies(bound, &fresh);
-                }
-                tracing::info!(listener = %bound, attempts = attempt + 1, "the web listener is bound again");
+                tracing::info!(listener = %bound, attempts = tries, "the web listener is bound again");
                 return Some(fresh);
             }
             Err(e) => {
                 // Said on the first failure and every tenth after it: one line, not a flood.
-                if attempt % 10 == 0 {
-                    tracing::warn!(listener = %bound, attempt = attempt + 1, "binding the web listener again failed: {e:#}");
+                if tries % 10 == 1 {
+                    tracing::warn!(listener = %bound, attempt = tries, "binding the web listener again failed: {e}");
                 }
                 tokio::select! {
                     biased;
                     () = shutdown.requested() => return None,
                     () = shutdown.normal() => return None,
-                    () = tokio::time::sleep(retry_delay(attempt)) => {}
+                    () = tokio::time::sleep(retry_delay(tries.saturating_sub(1))) => {}
                 }
-                attempt = attempt.saturating_add(1);
             }
         }
     }

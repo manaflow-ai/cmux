@@ -1714,6 +1714,11 @@ pub async fn serve_ws_gated(
     let mut dead = serving.as_ref().and_then(ws_listener_health::listener_receive_shut);
     loop {
         if let Some(why) = dead.take() {
+            // The tailnet listener is bound by its own loop, which checks the address is still
+            // this node's (`tailnet_carrier::serve_peers`): it binds that one again.
+            if gate.is_some() {
+                anyhow::bail!("the tailnet listener {bound} can no longer receive: {why}");
+            }
             let Some(old) = serving.take() else { break };
             match ws_listener_health::replace(old, bound, why, &shutdown).await {
                 Some(fresh) => serving = Some(fresh),
