@@ -334,6 +334,12 @@ public final class LinkController {
                     // The first dial to land is the link; one racing it closes when it lands.
                     self.cancelDials()
                     if generation != self.machine.generation { ConnectTimeline.shared.mark("link_race_won", detail: "earlier dial") }
+                    // A link adopted before this one that has not said it is up yet (its first state
+                    // still to come) is replaced, and closed rather than left open on the Mac.
+                    if let pending = self.link, ObjectIdentifier(pending) != ObjectIdentifier(link) {
+                        self.link = nil
+                        Task { await pending.close() }
+                    }
                     self.prepared = prepared.map { (ObjectIdentifier(link), $0) }
                     self.adopt(link, generation: generation)
                 } catch {
