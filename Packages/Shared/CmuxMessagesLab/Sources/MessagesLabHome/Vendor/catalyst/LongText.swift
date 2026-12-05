@@ -598,22 +598,6 @@ final class LongTextLayout: @unchecked Sendable {
         _ = applyPending()
     }
 
-    /// cmux (CMUX-2276): measured blocks the cache dropped, cached again off main (a thread copy's draw measures nothing
-    /// on main, `TiledBubble.drawWhole`), each once while in flight. The layout is published when they are all cached, so
-    /// the copy draws them; not when the cache dropped one again meanwhile (no draw, cache, publish loop).
-    func recache(blocks: [Int]) {
-        lock.lock()
-        let todo = blocks.filter { (exact[checked: $0] ?? false) && !inFlight.contains($0) }
-        for b in todo { inFlight.insert(b) }
-        lock.unlock()
-        guard !todo.isEmpty else { return }
-        LongTextLayout.measureQueue.addOperation { [weak self] in
-            guard let self, !self.retired else { return }
-            for b in todo { _ = self.blockLayout(b) } // report: no longer in flight
-            if todo.allSatisfy({ self.cachedBlockLayout($0) != nil }) { LongTextCenter.schedule(self) }
-        }
-    }
-
     func report(_ b: Int, _ n: Int) {
         lock.lock()
         inFlight.remove(b)

@@ -655,6 +655,8 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         var ranWidthPass = false
         layoutFrames()
         compose.layoutIfNeeded()
+        // cmux (CMUX-2276): a resized thread space reaches other rows of a long thread copy: it draws its reach again.
+        if threadOpen { for v in threadViews where threadReach(v) != nil { markThreadCopy(v) } }
         // per view (several Home tabs): rows follow this view's width (`rowsWidth`),
         // not the process-wide `Metrics.current`.
         if widthChanged || rowsWidth != bounds.width {
@@ -3492,11 +3494,13 @@ extension MessagesWindowView {
             } else {
                 LongTextFold.collapse(id)
             }
+            let back = threadScrollBack, before = threadSpecs
             if band.folded {
                 let grown = LongTextStore.shared.size(t, width: spec.width, message: id, markdown: row.markdownFormat, scale: renderScale).height - spec.height
                 threadScrollBack += max(0, grown) // rebuildThread clamps it to the new range
             }
             rebuildThread(store.state, at: clock())
+            if threadSpecs == before { threadScrollBack = back } // no rebuild: the rows stay where they are
             return true
         }
         return false
