@@ -1,4 +1,5 @@
-import { readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { CloudClient, CloudError, type LiveSocket } from "@cloud-ts/client";
 import type {
   AgentKind,
@@ -95,6 +96,47 @@ const MODES: { id: PermissionMode; name: string; description: string }[] = [
  * (the composer's Mode chip says so). Listed while no machine has reported Claude's own modes, so cmux can set it. */
 const CLAUDE_AUTO = { id: "auto", name: "Auto", description: "Runs what looks safe, asks for the rest" };
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+/** What people call the agents a chat most often runs, for a harness no machine has named yet. */
+const AGENT_NAMES: Partial<Record<AgentKind, string>> = { claude: "Claude Code", codex: "Codex" };
+
+/** Where the harness lists this computer last heard are kept, beside the chat-to-thread map: one list per control plane. */
+const harnessesPath = (statePath: string) => join(dirname(statePath), "cloud-v2-harnesses.json");
+
+/** The harnesses a control plane last listed with their pickers (`keepHarnesses`); none when it never did. */
+export function keptHarnesses(statePath: string, baseUrl: string): HarnessInfo[] {
+  try {
+    const all = JSON.parse(readFileSync(harnessesPath(statePath), "utf8")) as Record<string, HarnessInfo[]>;
+    const list = all?.[baseUrl];
+    return Array.isArray(list) ? list.filter((h) => h && typeof h.id === "string" && h.options) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Keeps the harnesses that have pickers (id, name, installed, lists), for a start no machine is awake to answer. */
+export function keepHarnesses(statePath: string, baseUrl: string, list: HarnessInfo[]) {
+  const mine = list.filter((h) => h.options).map((h) => ({ id: h.id, name: h.name, available: h.available, options: h.options }));
+  try {
+    const path = harnessesPath(statePath);
+    let all: Record<string, unknown> = {};
+    try {
+      all = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    } catch {}
+    if (JSON.stringify(all?.[baseUrl]) === JSON.stringify(mine)) return;
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ ...all, [baseUrl]: mine }));
+    renameSync(tmp, path);
+  } catch {}
+}
+
+/** `live` with each harness's kept pickers where the control plane has none for it now, and the kept ones it does not list. */
+export function withKept(live: HarnessInfo[], kept: HarnessInfo[]): HarnessInfo[] {
+  const by = new Map(kept.map((h) => [h.id, h]));
+  const out = live.map((h) => (h.options || !by.get(h.id) ? h : { ...h, options: by.get(h.id)!.options }));
+  for (const h of kept) if (!live.some((x) => x.id === h.id)) out.push(h);
+  return out;
+}
 // Every harness id the protocol names (apps/machine/src/agents/registry.ts has the entries).
 const AGENTS = Object.keys({
   echo: 1,
@@ -305,18 +347,23 @@ export class Bridge {
   private async harnesses(agent: AgentKind): Promise<HarnessInfo[]> {
     const c = this.harnessCache;
     if (c && Date.now() - c.at < 3000) return c.list;
-    let list: HarnessInfo[];
+    const kept = keptHarnesses(this.o.statePath, this.o.baseUrl);
+    let live: HarnessInfo[];
     try {
-      list = await this.client.harnesses();
+      live = await this.client.harnesses();
     } catch (e) {
       this.log(`harnesses: ${(e as Error).message}`);
-      return c?.list ?? [];
+      return c?.list ?? kept;
     }
-    const mine = list.find((h) => h.id === agent);
+    const mine = live.find((h) => h.id === agent);
     if (mine?.available && !mine.options && !this.probed.has(agent)) {
       this.probed.add(agent);
       void this.client.call("POST", `/v1/harnesses/${agent}/probe`, {}).catch(() => {});
     }
+    // The control plane lists what its linked machines report: with every machine asleep it lists nothing, and a
+    // harness none has started has no lists. What this computer last heard stands in, so the pickers stay the agent's.
+    const list = withKept(live, kept);
+    if (live.some((h) => h.options)) keepHarnesses(this.o.statePath, this.o.baseUrl, list);
     this.harnessCache = !mine || mine.options ? { at: Date.now(), list } : null;
     return list;
   }
@@ -444,8 +491,11 @@ export class Bridge {
     const picked = (started ? o?.model : undefined) ?? s.model ?? o?.model ?? undefined;
     // A configured list (no harness reported) has bare ids; every other id names its agent.
     const idOf = (m: string) => (has(m) && !has(`${s.agent}/${m}`) ? m : `${s.agent}/${m}`);
-    const model = picked !== undefined ? idOf(picked) : has(`${s.agent}/default`) ? `${s.agent}/default` : models[0]?.id;
-    if (model && !has(model)) models.push({ id: model, name: picked ?? model });
+    let model = picked !== undefined ? idOf(picked) : has(`${s.agent}/default`) ? `${s.agent}/default` : models[0]?.id;
+    // Nothing known of the agent at all (no machine has ever reported, none is configured): its default, by its
+    // name, so the chat's chip names the agent it runs and never this bridge.
+    if (!model) model = `${s.agent}/default`;
+    if (!has(model)) models.push({ id: model, name: picked ?? `${AGENT_NAMES[s.agent] ?? s.agent} default` });
 
     const modes = o?.modes?.length
       ? o.modes.map((m) => ({ id: m.id, name: m.name, ...(m.description ? { description: m.description } : {}) }))

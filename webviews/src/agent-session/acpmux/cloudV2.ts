@@ -435,6 +435,14 @@ export function cloudV2ModelId(id: string): string {
   return agent ? id.slice(agent.length + 1) : id;
 }
 
+/// Whether a v2 chat's model names no model: none reported, or its agent alone (`claude/default`, what the bridge
+/// answers until a machine has said which models the agent has). The chip then draws as a pending start's does
+/// (`cloudV2PendingChip`): the agent's model and mark, never the bridge profile ("CV Cloud V2") nor the bridge's
+/// own words for the default ("Claude Code default").
+export function cloudV2ModelUnnamed(model: string | undefined): boolean {
+  return !model || (cloudV2Agent(model) !== undefined && cloudV2ModelId(model) === "default");
+}
+
 /// What the composer's model chip draws for a v2 chat whose model is not reported yet (its start is pending, the
 /// bridge's session not open): the picked agent's model and mark, as the New Tab's chip showed them, never the
 /// bridge profile's name and monogram ("CV Cloud V2"). `id` and `name` are the model's when one is known, `name`

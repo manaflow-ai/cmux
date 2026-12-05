@@ -104,6 +104,8 @@ export function visibleTo(p: Principal | null | undefined, teamId: string | null
 export class Control {
   readonly machines = new Map<string, Machine>();
   private links = new Map<string, Link>();
+  /** Each machine's harnesses as it last reported them, kept while it sleeps (its link gone) until it is deleted. */
+  private lastHarnesses = new Map<string, HarnessInfo[]>();
   private linkWaiters = new Map<string, { res: (l: Link) => void; rej: (e: Error) => void }[]>();
   /** The last numbered session message taken from each machine (see LinkSeq). */
   private linkSeq = new Map<string, LinkSeq>();
@@ -265,6 +267,7 @@ export class Control {
       // again a little later, not in a tight loop against a provider that is failing.
       this.log(`machine ${m.id} create failed: ${(e as Error).message}`);
       this.machines.delete(m.id);
+      this.lastHarnesses.delete(m.id);
       this.setMachine(m, { state: "deleted" });
       if (m.pooled) (setTimeout(() => this.refillPool(), 10_000) as { unref?: () => void }).unref?.();
       throw e;
@@ -405,6 +408,7 @@ export class Control {
     this.linkWaiters.delete(id);
     this.links.delete(id);
     this.linkSeq.delete(id);
+    this.lastHarnesses.delete(id);
     this.setMachine(m, { state: "deleted" });
     this.machines.delete(id);
     this.refillPool();
@@ -500,7 +504,7 @@ export class Control {
     switch (msg.op) {
       case "hello": {
         link.warm = msg.warm;
-        if (msg.harnesses) link.harnesses = msg.harnesses;
+        if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
         this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
         this.links.set(machineId, link);
         link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null });
@@ -513,7 +517,7 @@ export class Control {
       }
       case "warm":
         link.warm = msg.warm;
-        if (msg.harnesses) link.harnesses = msg.harnesses;
+        if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
         return;
       case "session.ready": {
         const tid = this.bySession.get(msg.sessionId);
@@ -912,15 +916,24 @@ export class Control {
   harnesses(machineId?: string, principal: Principal | null = null): HarnessInfo[] {
     const out = new Map<string, HarnessInfo>();
     const score = (h: HarnessInfo) => (h.options ? 2 : 0) + (h.available ? 1 : 0);
-    for (const [id, link] of this.links) {
-      if (machineId && id !== machineId) continue;
-      if (!this.harnessVisible(id, principal)) continue;
-      for (const h of link.harnesses ?? []) {
+    const take = (id: string, list: HarnessInfo[] | undefined) => {
+      if (machineId && id !== machineId) return;
+      if (!this.harnessVisible(id, principal)) return;
+      for (const h of list ?? []) {
         const have = out.get(h.id);
         if (!have || score(h) > score(have)) out.set(h.id, h);
       }
-    }
+    };
+    for (const [id, link] of this.links) take(id, link.harnesses);
+    // A machine that is asleep still has what it last said: the pickers do not empty when the last link goes.
+    for (const [id, list] of this.lastHarnesses) if (!this.links.has(id)) take(id, list);
     return [...out.values()];
+  }
+
+  /** What a machine says of its harnesses, on its link and kept past it (`lastHarnesses`). */
+  private heardHarnesses(machineId: string, link: Link, list: HarnessInfo[]) {
+    link.harnesses = list;
+    this.lastHarnesses.set(machineId, list);
   }
 
   /** A team sees its own machines' harnesses and the shared pool's (pool machines belong to no team yet). */

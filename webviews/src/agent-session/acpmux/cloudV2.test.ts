@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { CloudStart, CloudStartAnswer } from "./cloudRun";
 import {
   cloudV2Machine,
+  cloudV2ModelUnnamed,
   cloudV2PendingChip,
   CLOUD_V2_HARNESS,
   cloudV2BrowserOpen,
@@ -283,6 +284,30 @@ test("a pending v2 start's model chip names the picked agent's model, never the 
     mark: "codex",
   });
   expect(cloudV2PendingChip({ harness: "cloud-v2" }, true, entries, named, starting)).toEqual({});
+});
+
+test("a v2 chat whose session is open but names no model draws its agent's, never the bridge profile", () => {
+  // The bridge answers `<agent>/default` (or, an older one, no model at all) while no machine is awake to list the
+  // agent's models: the chip read "CV Cloud V2" with no model to pick.
+  expect(cloudV2ModelUnnamed(undefined)).toBe(true);
+  expect(cloudV2ModelUnnamed("claude/default")).toBe(true);
+  expect(cloudV2ModelUnnamed("codex/default")).toBe(true);
+  // A real model, and an agent the page has no name or mark for, draw as the session reports them.
+  expect(cloudV2ModelUnnamed("claude/claude-opus-5-5")).toBe(false);
+  expect(cloudV2ModelUnnamed("pi/default")).toBe(false);
+  const entries = [{ id: "claude-sr2", name: "Claude Code", family: "claude" }];
+  const starting = (agent: string) =>
+    agent === "claude-sr2" ? { id: "claude-opus-5-5", name: "Opus 5.5" } : undefined;
+  // What the composer hands the chip for such a chat (ComposerPickers `v2Chip`).
+  expect(
+    cloudV2PendingChip(
+      { harness: "cloud-v2", model: "claude/default" },
+      cloudV2ModelUnnamed("claude/default"),
+      entries,
+      () => undefined,
+      starting,
+    ),
+  ).toEqual({ id: "claude-opus-5-5", name: "Opus 5.5", mark: "claude" });
 });
 
 test("a v2 chat's machine reads as a machine record: its size by name and numbers, and its state", () => {

@@ -82,6 +82,7 @@ import {
 import {
   cloudV2Agent,
   cloudV2ModelName,
+  cloudV2ModelUnnamed,
   cloudV2On,
   cloudV2PendingChip,
   cloudV2PickerCatalog,
@@ -1010,7 +1011,8 @@ export function ComposerPickers({
   // bridge profile ("CV Cloud V2", cloudV2.ts `cloudV2PendingChip`).
   const v2Chip = cloudV2PendingChip(
     { ...(chipHarness ? { harness: chipHarness } : {}), ...(shown ? { model: shown } : {}) },
-    switching || !summary?.sessionId,
+    // So does one whose session is open and names no model yet (no machine awake to list the agent's).
+    switching || !summary?.sessionId || cloudV2ModelUnnamed(shown),
     allEntries,
     (bare) => kinRows(bare).find((row) => row?.id === bare || row?.release === bare)?.name ?? modelIdName(bare, t),
     (agent) => ({ id: startingId(agent), name: startingModel(agent) }),
