@@ -170,19 +170,12 @@ extension CloudStartChat {
 
     static func checked<T>(_ answer: (CloudMoveCLI.Answer, T)) throws -> T { try CloudMoveStrings.checked(answer) }
 
-    /// What ``beginPrewarm`` began: the agent's prewarm, its early start, and the account check and credential read its finish takes.
-    struct BegunPrewarm {
-        let prewarm: CloudAgentPrewarm?
-        let early: CloudStartTrustBeside.EarlyStart?
-        let sameAccount: @MainActor @Sendable () -> Bool
-        let read: CloudStartTrustBeside.Read
-    }
-
     /// The chat's launch choice, set under `tabKey` before the tab exists (its agent launch reads it there, AgentTabs+RemoteStart), and its
-    /// agent's early prewarm for the chat workspace `tabKey` names, the credential read beside the tab's creation where the copied folder's
+    /// agent's early prewarm for the chat workspace `tabKey` names (answered with what its finish takes), the credential read beside the tab's creation where the copied folder's
     /// trust rides the prewarm (CloudStartTrustBeside, cmux#45953): a Send's own (``openUploaded``) and a compose's prep's (``CloudComposePrepLedger``).
     func beginPrewarm(_ choice: CloudSetup.Choice, claudeAuth: AgentSessionAttachClient.ClaudeAuth?, on machine: CloudMachineSession, cwd: String?, harness: String?,
-                      model: String?, mode: String?, tabKey: String, trusted: Bool, account: [String?], log: String) -> BegunPrewarm {
+                      model: String?, mode: String?, tabKey: String, trusted: Bool, account: [String?], log: String)
+        -> (prewarm: CloudAgentPrewarm?, early: CloudStartTrustBeside.EarlyStart?, sameAccount: @MainActor @Sendable () -> Bool, read: CloudStartTrustBeside.Read) {
         services.cloud.agentCredentials.use(choice: choice, chat: tabKey, machine: machine.machineID, harness: harness, claudeAuth: claudeAuth)
         let daemon = machine.daemon
         let sameAccount: @MainActor @Sendable () -> Bool = { [services] in account == services.cloud.account }
@@ -193,7 +186,7 @@ extension CloudStartChat {
             endpoint: AgentTabRemoteHost.endpoint(on: daemon), ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink,
             permissionMode: services.agentTabs.startPermissionMode(), sameAccount: sameAccount, read: { try await read(tabKey) }
         ) { [logger = services.cloud.logger] in logger.info("\(log, privacy: .public): \($0, privacy: .public)") }
-        return .init(prewarm: prewarm, early: early, sameAccount: sameAccount, read: read)
+        return (prewarm, early, sameAccount, read)
     }
 }
 

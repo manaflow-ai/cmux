@@ -153,7 +153,7 @@ struct CloudStartChat {
             // awaited by the copy below, beside the approvals and GitHub login.
             let reservation = start.reservationKey, uploadRoot = start.uploadRoot ?? folder.root, composePrep = services.agentTabs.pageChats.composePrep, machineID = machine.machineID
             // task-owner: awaited below by the copy and the open; it only waits on the prep's own copy
-            let adoption = Task { @MainActor () -> CloudComposePrep.Adopted? in
+            let adoption = Task { () -> CloudComposePrep.Adopted? in // CloudStartChat is main-actor: the task inherits it
                 guard let reservation, let composePrep else { return nil }
                 return await composePrep.adopt(reservation, uploadRoot: uploadRoot, chat: chat, machine: machineID)
             }
