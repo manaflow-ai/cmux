@@ -15,8 +15,24 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 /// a `NavigationStack`; progress is implicit.
 public struct SetupFlow: View {
     /// A setup step. `createTeam` is pushed from the space choice, never planned.
-    public enum Step: Hashable, Sendable {
-        case team, pairMac, notifications, createTeam
+    /// `intro` (the screenshot strip) opens setup whenever setup has
+    /// anything else to ask; the last planned page ends it on Home.
+    public enum Step: String, Hashable, Sendable, CaseIterable {
+        case intro, team, pairMac, notifications, plan, createTeam
+    }
+
+    /// The billing page, drawn by the host (CmuxMobileShell owns billing): planned only for
+    /// a build that sells plans in the app, and skipped at the moment setup would show it
+    /// when the account can't buy (on a paid plan, billed on the web or by a team, or the
+    /// App Store sells nothing to this build).
+    public struct PlanPage {
+        let view: @MainActor (_ next: @escaping () -> Void) -> AnyView
+        let skips: @MainActor () -> Bool
+
+        public init(skips: @escaping @MainActor () -> Bool, view: @escaping @MainActor (_ next: @escaping () -> Void) -> AnyView) {
+            self.view = view
+            self.skips = skips
+        }
     }
 
     let steps: [Step]
@@ -31,13 +47,27 @@ public struct SetupFlow: View {
     /// Signs out to Welcome, to start over with another account.
     let signOut: () -> Void
     let finish: () -> Void
-    @State private var path: [Step] = []
+    /// The chosen space's online Macs and where each stands on this iPhone, read on
+    /// Connect your Mac (it waits until one allows the phone).
+    let approvals: @MainActor () -> [MacApproval]
+    /// Connect your Mac is on screen: every online Mac in the space is asked to allow this
+    /// iPhone, not only the one the phone would focus.
+    let askMacs: () -> Void
+    /// Asks a Mac that refused this iPhone again, or redials one it can't reach.
+    let askAgain: (String) -> Void
+    /// Continue on Connect your Mac: the shell opens on a Mac that allowed this iPhone (the
+    /// focused Mac may be one that hasn't answered).
+    let useAllowedMac: () -> Void
+    let planPage: PlanPage?
+    @State private var path: [Step]
     /// `steps` as of the latest update. A page's `next` can run on a copy of
     /// this view from before the plan was fixed (the fleet's push probe: plan
     /// [team, pairMac, notifications] logged, yet Connect your Mac ended setup
     /// on the default [team, pairMac]); state reads the current value.
     @State private var plan: [Step]?
-    @State private var confirmsSignOut = false
+    /// The page whose Sign out asked to confirm: its footer's button anchors the
+    /// confirmation (a dialog on the whole stack floated mid-page, Aziz 2026-11-18).
+    @State private var signOutFrom: String?
 
     public init(
         steps: [Step], auth: CmuxMobileAuthModel, store: AppStore,
@@ -45,8 +75,15 @@ public struct SetupFlow: View {
         teamPicked: @escaping (String) -> Void = { _ in },
         personalPicked: @escaping () -> Void = {},
         teamCreated: @escaping (AppStore.AccountTeam) -> Void = { _ in },
+        initialStep: Step? = nil,
+        approvals: @escaping @MainActor () -> [MacApproval] = { [] },
+        askMacs: @escaping () -> Void = {},
+        askAgain: @escaping (String) -> Void = { _ in },
+        useAllowedMac: @escaping () -> Void = {},
+        planPage: PlanPage? = nil,
         finish: @escaping () -> Void
     ) {
+        self.planPage = planPage
         self.steps = steps
         self.auth = auth
         self.store = store
@@ -55,13 +92,26 @@ public struct SetupFlow: View {
         self.teamCreated = teamCreated
         self.signOut = signOut
         self.finish = finish
+        self.approvals = approvals
+        self.askMacs = askMacs
+        self.askAgain = askAgain
+        self.useAllowedMac = useAllowedMac
+        // DEBUG captures (`-cmux-mobile-setup-step NAME`) open on a later page with
+        // the pages before it on the stack, so Back works as it does after taps.
+        _path = State(initialValue: initialStep.map { Self.path(to: $0, in: steps) } ?? [])
     }
 
     /// Whether setup should ask for notifications: only a build that can
     /// receive pushes from the Macs, and only while the system has not asked.
     /// (Chief's local alerts ask in context, on the first message to Chief.)
+    /// A DEBUG build (a dev build on a phone, a simulator) asks without pushes
+    /// too, so it walks the same setup as the TestFlight and App Store builds,
+    /// which have them (Aziz 2026-12-01: keep this page); it gets Chief's local
+    /// alerts and never asks for a push token.
     public static func asksForNotifications() async -> Bool {
+        #if !DEBUG
         guard BuildCapabilities.current.push else { return false }
+        #endif
         return await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .notDetermined
     }
 
@@ -74,9 +124,9 @@ public struct SetupFlow: View {
             // in, and a way back to Welcome to start over. Inset per page: on
             // the stack, pushed pages did not leave room for it and the footer
             // sat over the bottom of Continue (terminal review round 4).
-            .safeAreaInset(edge: .bottom, spacing: 0) { accountFooter }
+            .safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: steps.first?.rawValue ?? "root") }
             .navigationDestination(for: Step.self) { step in
-                page(step).safeAreaInset(edge: .bottom, spacing: 0) { accountFooter }
+                page(step).safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: step.rawValue) }
             }
         }
         .tint(theme.colors.label.color)
@@ -84,8 +134,8 @@ public struct SetupFlow: View {
         #if DEBUG
         .onChange(of: DemoDirector.shared.serial) {
             switch DemoDirector.shared.command {
-            case .setupSignOut: confirmsSignOut = true
-            case .setupConfirmSignOut: confirmsSignOut = false; signOut()
+            case .setupSignOut: signOutFrom = (path.last ?? steps.first)?.rawValue ?? "root"
+            case .setupConfirmSignOut: signOutFrom = nil; signOut()
             default: break
             }
         }
@@ -102,15 +152,6 @@ public struct SetupFlow: View {
             finish()
         }
         #endif
-        .confirmationDialog("Sign out and start over?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
-            Button("Sign Out", role: .destructive) {
-                theme.haptics.warning()
-                signOut()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("You can sign in again with this or another account.")
-        }
     }
 
     #if DEBUG
@@ -121,7 +162,7 @@ public struct SetupFlow: View {
     }
     #endif
 
-    private var accountFooter: some View {
+    private func accountFooter(on page: String) -> some View {
         HStack(spacing: 6) {
             if let email = auth.user?.email, !email.isEmpty {
                 Text("Signed in as \(email)")
@@ -129,10 +170,30 @@ public struct SetupFlow: View {
                     .truncationMode(.middle)
                 Text("·")
             }
-            Button("Sign out") { confirmsSignOut = true }
+            Button("Sign out") { signOutFrom = page }
                 .fontWeight(.semibold)
                 .foregroundStyle(theme.colors.label)
                 .accessibilityIdentifier("setup.sign-out")
+                // On the button, so the confirmation opens from it. Each page's footer
+                // presents only its own, or the root page's would also present under
+                // a pushed one.
+                .confirmationDialog(
+                    "Sign out and start over?",
+                    isPresented: Binding(
+                        get: { signOutFrom == page },
+                        set: { if !$0, signOutFrom == page { signOutFrom = nil } }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    Button("Sign Out", role: .destructive) {
+                        theme.haptics.warning()
+                        signOutFrom = nil
+                        signOut()
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("You can sign in again with this or another account.")
+                }
         }
         .font(theme.type.meta)
         .foregroundStyle(theme.colors.label2)
@@ -143,6 +204,7 @@ public struct SetupFlow: View {
 
     @ViewBuilder private func page(_ step: Step) -> some View {
         switch step {
+        case .intro: IntroStep(next: { advance(from: .intro) })
         case .team:
             TeamStep(auth: auth, store: store, picked: teamPicked, personal: personalPicked,
                      create: { path.append(.createTeam) }, next: { advance(from: .team) })
@@ -152,14 +214,22 @@ public struct SetupFlow: View {
                 path.removeAll { $0 == .createTeam }
                 advance(from: .team)
             }
-        case .pairMac: PairMacStep(email: auth.user?.email, store: store, next: { advance(from: .pairMac) })
+        case .pairMac:
+            PairMacStep(email: auth.user?.email, store: store, approvals: approvals, askMacs: askMacs, askAgain: askAgain,
+                        useAllowedMac: useAllowedMac, next: { advance(from: .pairMac) })
         case .notifications: NotificationsStep(next: { advance(from: .notifications) })
+        case .plan:
+            if let planPage { planPage.view { advance(from: .plan) } } else { Color.clear.onAppear { advance(from: .plan) } }
         }
     }
 
     private func advance(from step: Step) {
+        // Only the page on top moves on: a second tap mid-push, or a demo command a page under
+        // the top one also hears, would push the next page twice.
+        guard (path.last ?? steps.first) == step || (step == .team && path.last == .createTeam) else { return }
         let steps = plan ?? self.steps
-        let next = Self.step(after: step, in: steps)
+        var next = Self.step(after: step, in: steps)
+        if next == .plan, planPage?.skips() ?? true { next = Self.step(after: .plan, in: steps) }
         let said = "setup: after \(step), \(next.map { "\($0)" } ?? "done") (plan \(steps))"
         log.info("\(said, privacy: .public)")
         guard let next else {
@@ -175,9 +245,34 @@ public struct SetupFlow: View {
     /// online) still leads to the steps planned after it, such as
     /// notifications, instead of ending setup.
     nonisolated static func step(after step: Step, in steps: [Step]) -> Step? {
-        let order: [Step] = [.team, .createTeam, .pairMac, .notifications]
         guard let rank = order.firstIndex(of: step) else { return nil }
         return steps.first { (order.firstIndex(of: $0) ?? -1) > rank }
+    }
+
+    /// Setup's pages in the order they can appear.
+    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .pairMac, .notifications, .plan]
+
+    /// Setup's plan for an account: the space choice when it has no team or
+    /// several, Connect your Mac until a Mac in the space has allowed this
+    /// iPhone (`macReady`), notifications while the system has not asked. When
+    /// any of those is asked, setup opens with the intro and ends on Home after
+    /// the last of them; when none is, there is no setup at all (a returning
+    /// account on this phone). `sellsPlans`: the build sells plans in the app;
+    /// the plans page then comes last, never on its own.
+    public nonisolated static func plan(teamCount: Int, macReady: Bool, asksNotifications: Bool, sellsPlans: Bool = false) -> [Step] {
+        var core: [Step] = []
+        if teamCount != 1 { core.append(.team) }
+        if !macReady { core.append(.pairMac) }
+        if asksNotifications { core.append(.notifications) }
+        guard !core.isEmpty else { return [] }
+        return [.intro] + core + (sellsPlans ? [.plan] : [])
+    }
+
+    /// The stack that shows `step` with the planned pages before it under it
+    /// (the root is `steps.first`, so it is not on the path).
+    public nonisolated static func path(to step: Step, in steps: [Step]) -> [Step] {
+        guard let index = steps.firstIndex(of: step), index > 0 else { return [] }
+        return Array(steps[1...index])
     }
 }
 
@@ -232,25 +327,6 @@ private struct SetupSymbol: View {
             .font(.system(size: 40, weight: .regular))
             .foregroundStyle(theme.colors.label)
             .accessibilityHidden(true)
-    }
-}
-
-private struct ExplainerRow: View {
-    let symbol: String
-    let text: LocalizedStringKey
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 17))
-                .frame(width: 22)
-                .foregroundStyle(theme.colors.label)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(theme.type.body)
-                .foregroundStyle(theme.colors.label)
-        }
-        .padding(.vertical, 8)
     }
 }
 
@@ -309,7 +385,6 @@ private struct TeamStep: View {
                             SkeletonList(rows: 2, leadingSquare: theme.metrics.teamAvatar, delay: .zero)
                                 .transition(.opacity)
                                 .accessibilityIdentifier("setup.teams.loading")
-                                .placeholderBound("onboarding.teams.skeleton", .milliseconds(2000))
                         case .failed:
                             failedRow
                                 .transition(.opacity)
@@ -518,49 +593,59 @@ private struct CreateTeamPage: View {
 
 /// "Connect your Mac": no pairing code. A Mac signed in to the same account
 /// with iPhone connections allowed appears by itself, in whichever team or
-/// personal space it uses: live discovery moves the phone to that team, the
-/// status line flips, and Continue appears. The welcome's art waits with it:
-/// a 1.5 s faint thread and dot every 2.4 s, then the ride and the chevron's bloom
-/// when the Mac shows up.
+/// personal space it uses: live discovery moves the phone to that team. The
+/// page then asks every online Mac in the space to allow this iPhone, lists
+/// each one's answer, and offers Continue once one has allowed it, so the app
+/// is ready to use when setup ends. The welcome's art waits with it: a 1.5 s
+/// faint thread and dot every 2.4 s, then the ride and the chevron's bloom
+/// when a Mac allows the phone.
 private struct PairMacStep: View {
     let email: String?
     let store: AppStore
+    let approvals: @MainActor () -> [MacApproval]
+    let askMacs: () -> Void
+    let askAgain: (String) -> Void
+    let useAllowedMac: () -> Void
     let next: () -> Void
-    /// When the Mac showed up (the art's ride starts then).
+    /// When a Mac allowed the phone (the art's ride starts then).
     @State private var foundAt: Date?
-    /// A Mac was already online when the page opened: the art starts settled.
+    /// A Mac had already allowed the phone when the page opened: the art starts settled.
     @State private var foundAtStart = false
     @State private var waitingSince = Date.now
     /// The ride and bloom are playing.
     @State private var riding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var onlineMac: String? {
-        store.activeTeam?.macs.first(where: \.isOnline)?.name
-    }
-
     var body: some View {
+        // Read here, so the page follows each Mac's answer (live state is observable).
+        let approvals = approvals()
+        let ready = MacApproval.anyAllowed(approvals)
         SetupPage(title: "Connect your Mac") {
-            art
+            art(ready: ready)
         } content: {
-            ConnectMacSteps(email: email, onlineMac: onlineMac, teamName: store.teams.count > 1 ? store.activeTeam?.name : nil,
-                            noMacsForAccount: store.accountMacCount == 0)
+            ConnectMacSteps(email: email, onlineMac: approvals.first?.name,
+                            teamName: store.teams.count > 1 ? store.activeTeam?.name : nil,
+                            noMacsForAccount: store.accountMacCount == 0,
+                            approvals: approvals, askAgain: askAgain)
         } actions: {
             // One button for both states (D6): see `PairMacCallToAction`. Its
             // label and style change in place; nothing is inserted or removed,
-            // so a press in flight when the Mac shows up still fires.
-            let cta = PairMacCallToAction(macOnline: onlineMac != nil)
-            Button { perform(PairMacCallToAction(macOnline: onlineMac != nil).action) } label: {
+            // so a press in flight when a Mac allows the phone still fires.
+            let cta = PairMacCallToAction(macReady: ready)
+            Button { perform(cta.action) } label: {
                 Text(LocalizedStringKey(cta.title))
             }
             .buttonStyle(PairMacCTAStyle(emphasis: cta.emphasis))
             .accessibilityIdentifier(PairMacCallToAction.accessibilityIdentifier)
             .animation(theme.motion.snappy.animation.unlessReduceMotion, value: cta.emphasis)
         }
-        .onAppear { foundAtStart = onlineMac != nil }
-        .onChange(of: onlineMac != nil) { _, found in
-            guard found else {
-                // The Mac went away again: back to waiting.
+        .onAppear {
+            foundAtStart = ready
+            askMacs()
+        }
+        .onChange(of: ready) { _, ready in
+            guard ready else {
+                // No Mac allows the phone now (it went offline, or refused on a retry): back to waiting.
                 foundAt = nil
                 foundAtStart = false
                 waitingSince = .now
@@ -570,6 +655,10 @@ private struct PairMacStep: View {
             foundAt = .now
             riding = true
             theme.haptics.success()
+            // VoiceOver hears the flip the haptic marks: the row and the button changed in place.
+            if let mac = self.approvals().filter({ $0.state == .allowed }).min(by: { $0.name < $1.name }) {
+                AccessibilityNotification.Announcement(String(localized: "\(mac.name) is ready. Continue is available.")).post()
+            }
         }
         .task(id: foundAt) {
             // Stops the art's clock once the bloom has settled: a bounded
@@ -586,14 +675,17 @@ private struct PairMacStep: View {
     /// Resolved at touch-up from the state then; every state advances.
     private func perform(_ action: PairMacCallToAction.Action) {
         switch action {
-        case .advance: next()
+        case .advance:
+            // Leaving with a Mac that allowed the phone: Home opens on that Mac.
+            if MacApproval.anyAllowed(approvals()) { useAllowedMac() }
+            next()
         }
     }
 
     /// The settled devices while waiting (Reduce Motion: no pulses), then
     /// the ride and the bloom from the welcome's intro.
-    private var art: some View {
-        let settled = foundAtStart || (reduceMotion && onlineMac != nil)
+    private func art(ready: Bool) -> some View {
+        let settled = foundAtStart || (reduceMotion && ready)
         let waiting = !settled && foundAt == nil && !reduceMotion
         // Frames only while something moves: every display frame during the
         // ride, the 1.5 s pulse of each 2.4 s wait cycle (none in the 0.9 s
@@ -643,33 +735,40 @@ private struct PairMacCTAStyle: ButtonStyle {
     }
 }
 
-/// Notification priming before the system prompt. Planned only for builds
-/// that can receive pushes, while the system has not asked yet.
+/// Notification priming before the system prompt: real cmux notifications
+/// (`NotificationsShot`), what they are for, and the ask. Planned for builds
+/// that can receive pushes (and DEBUG builds), while the system has not asked yet.
 private struct NotificationsStep: View {
     let next: () -> Void
 
     var body: some View {
-        SetupPage(symbol: "bell.badge", title: "Know when an agent needs you") {
-            VStack(alignment: .leading, spacing: 4) {
-                ExplainerRow(symbol: "questionmark.bubble", text: "Questions and permission requests")
-                ExplainerRow(symbol: "checkmark.circle", text: "Finished tasks")
-                ExplainerRow(symbol: "exclamationmark.triangle", text: "Errors that stop an agent")
+        SetupPage(title: "See what needs you, as it happens") {
+            NotificationsShot()
+        } content: {
+            Text("A request to approve, a finished task, a word from Chief. Press and hold one to answer it without opening cmux.")
+                .font(theme.type.rowSubtitle)
+                .foregroundStyle(theme.colors.label2)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 340)
+        } actions: { actions }
+            #if DEBUG
+            .onChange(of: DemoDirector.shared.serial) { if DemoDirector.shared.command == .setupNotNow { next() } }
+            #endif
+    }
+
+    @ViewBuilder private var actions: some View {
+        PrimaryCapsule("Turn on notifications") {
+            Task {
+                let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+                // The token goes to the service once this phone is registered with its team.
+                if granted, BuildCapabilities.current.push { UIApplication.shared.registerForRemoteNotifications() }
+                next()
             }
-            .frame(maxWidth: 340, alignment: .leading)
-        } actions: {
-            PrimaryCapsule("Turn on notifications") {
-                Task {
-                    let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
-                    // The token goes to the service once this phone is registered with its team.
-                    if granted, BuildCapabilities.current.push { UIApplication.shared.registerForRemoteNotifications() }
-                    next()
-                }
-            }
-            TextCTA("Not now", action: next)
         }
-        #if DEBUG
-        .onChange(of: DemoDirector.shared.serial) { if DemoDirector.shared.command == .setupNotNow { next() } }
-        #endif
+        .accessibilityIdentifier("setup.notifications.allow")
+        TextCTA("Not now", action: next)
+            .accessibilityIdentifier("setup.notifications.not-now")
     }
 }
 #endif

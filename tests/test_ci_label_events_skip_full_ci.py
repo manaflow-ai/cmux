@@ -189,7 +189,10 @@ def top_level_and_terms(condition: str) -> list[str]:
     for term in terms:
         term = _unwrap(term.strip())
         found.append(term)
-        if not term.startswith("!"):
+        # A negated group `!(A && B)` is one term. `!cancelled() && ...` is an && chain like any other: #67787 wrapped
+        # pr-router.yml size-budget's `!cancelled() && !failure() && needs.compile-preflight.result == 'success' && ...`
+        # after a people gate, `(gate) && (chain)`.
+        if not (term.startswith("!(") and _unwrap(term[1:]) != term[1:]):
             found.extend(inner for inner in top_level_and_terms(term) if inner != term)
     return found
 
@@ -214,6 +217,10 @@ def reachable_by_label_event(body: dict, condition: str, event: str = "pull_requ
     if event == "pull_request" and ON_BRANCH_REF.match(" ".join(condition.split())) and not top_level_or(condition):
         return False
     terms = top_level_and_terms(" ".join(condition.split()))
+    # The same term anywhere among the top-level ones, not only first: #67655's cmux-next.yml daemon-test-fleet opens
+    # with `inputs.same_tree_origin != 'push' && !cancelled() && github.event_name != 'pull_request' && ...`.
+    if event == "pull_request" and "github.event_name != 'pull_request'" in terms:
+        return False
     # A term that holds only on push or dispatch (`... && (github.event_name == 'push' || ... 'workflow_dispatch')`).
     if any(PUSH_OR_DISPATCH_ONLY.fullmatch(term) or any(PUSH_OR_DISPATCH_ONLY.fullmatch(inner)
                                                        for inner in top_level_and_terms(term)) for term in terms):

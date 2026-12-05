@@ -4,6 +4,7 @@
     "CMUXAuthCore": "Packages/Shared/CMUXAuthCore",
     "CmuxAgentBrands": "Packages/Shared/CmuxAgentBrands",
     "CmuxAgentCursor": "Packages/Shared/CmuxAgentCursor",
+    "CmuxAgentCursorKit": "Packages/Shared/CmuxAgentCursorKit",
     "CmuxAgentQuestion": "Packages/Shared/CmuxAgentQuestion",
     "CmuxAppAttest": "Packages/Shared/CmuxAppAttest",
     "CmuxAuthRuntime": "Packages/Shared/CmuxAuthRuntime",
@@ -121,7 +122,8 @@
         "CmuxNextDesign"
       ],
       "packages": [
-        "CmuxAgentCursor"
+        "CmuxAgentCursor",
+        "CmuxAgentCursorKit"
       ]
     },
     "CmuxNextAgentCursorVisibility": {
@@ -265,6 +267,7 @@
         "CmuxNextWindowRules"
       ],
       "packages": [
+        "CmuxEgress",
         "CmuxVisibleRows"
       ],
       "reads": [
@@ -1297,6 +1300,7 @@
         "CmuxNextCompat",
         "CmuxNextDesignTokens",
         "CmuxNextIcons",
+        "CmuxNextSignposts",
         "CmuxNextWakeups"
       ],
       "packages": [
@@ -2575,6 +2579,7 @@
         "CmuxNextCompat",
         "CmuxNextCopyMode",
         "CmuxNextDesign",
+        "CmuxNextDesignTokens",
         "CmuxNextDictation",
         "CmuxNextHibernation",
         "CmuxNextIcons",
@@ -2584,6 +2589,7 @@
         "CmuxNextWakeups"
       ],
       "packages": [
+        "CmuxAgentCursorKit",
         "CmuxGhosttyKit"
       ]
     },
@@ -2626,6 +2632,7 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDesign",
+        "CmuxNextDesignTokens",
         "CmuxNextDictation",
         "CmuxNextTerminal",
         "CmuxNextTerminalFind",

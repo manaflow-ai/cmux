@@ -104,7 +104,7 @@ fn a_threaded_prompt_carries_only_what_the_agent_has_not_read() {
     assert!(replies[0].get("sentIn").is_none(), "an agent's reply is never sent back");
     // A comment edited while its send was in flight stays unread.
     let c = saved(&mut file, "k3", json!({"filePath": "x.rs", "message": "one"}));
-    let (_, carried) = render(&file, "/r", &[c.clone()], None).unwrap();
+    let (_, carried) = render(&file, "/r", std::slice::from_ref(&c), None).unwrap();
     saved(&mut file, "k4", json!({"id": c, "filePath": "x.rs", "message": "two"}));
     mark_sent(&mut file, &carried, "p3");
     assert!(render(&file, "/r", &[c], None).is_some());

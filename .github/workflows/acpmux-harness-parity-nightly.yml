@@ -107,7 +107,7 @@ jobs:
           {
             echo "### acpmux vs each harness run directly (fleet step ${step:-none}, exit $status)"
             grep -E '^ACPMUX-OVERHEAD (\||###)' "$out/step.log" | sed 's/^ACPMUX-OVERHEAD //' || true
-            grep -E '^ACPMUX-OVERHEAD-(FAIL|SKIP|BIN|MACHINE)' "$out/step.log" || true
+            grep -E '^ACPMUX-OVERHEAD-(FAIL|NOISY|SKIP|BIN|MACHINE)' "$out/step.log" || true
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ -z "$step" && "$status" != 0 ]]; then
             echo "::error::the fleet took no step (client exit $status); the rig could not run it"

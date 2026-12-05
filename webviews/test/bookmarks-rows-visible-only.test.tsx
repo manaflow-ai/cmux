@@ -1,9 +1,9 @@
 // The Bookmarks list's rows render only when their own data changes (under VirtualList): one
 // bookmark another writer changed renders its one row; a selection change renders the row it left
 // and the row it reached; a scroll step renders only the rows that enter the window (and again as
-// each one's icon lands); a re-render of
-// the page with the same data renders none. Also how many rows are in the DOM at 1,000 and 10,000
-// bookmarks (jsdom, an 800 px viewport).
+// each one's icon lands); a re-render of the page with the same data renders none; a search
+// keystroke draws no part of the folder tree. Also how many rows are in the DOM at 1,000 and
+// 10,000 bookmarks (jsdom, an 800 px viewport).
 import { createRoot, rowRenders } from "./support/rowRenders";
 import { afterAll, afterEach, beforeAll, expect, test, jest } from "bun:test";
 import { JSDOM } from "jsdom";
@@ -201,6 +201,27 @@ test("one scroll step renders only the rows that enter the window", async () => 
   // (its own data); the rows already in the window do not draw.
   expect(icons() - iconsBefore).toBe(entered.length);
   expect(renders).toBe(entered.length * 2);
+});
+
+test("a search keystroke draws neither the folder tree nor a hover card", async () => {
+  // Real app, 2026-12-03: a search key cost up to 10 ms, the page drawing the folder tree twice per
+  // key (the text, then the results) and each row of the first letter's screenful mounting a hover
+  // card's hooks it never shows (the two-pane row has no card).
+  const { store } = await mount(300);
+  const tree = ["FolderTree", "Tree", "TreeRow", "SplitEdge"];
+  rowRenders.reset();
+  await act(async () => store.setText("s"));
+  await advance(50);
+  expect(rowRenders.count("BookmarkRow")).toBeGreaterThan(0);
+  expect(rowRenders.count("WithFacts")).toBe(0);
+  for (const text of ["sa", "sav", "save"]) {
+    rowRenders.reset();
+    await act(async () => store.setText(text));
+    await advance(50);
+    expect(tree.map((name) => `${name}:${rowRenders.count(name)}`)).toEqual(tree.map((name) => `${name}:0`));
+    expect(rowRenders.count("WithFacts")).toBe(0);
+  }
+  expect(store.getSnapshot().results?.length).toBeGreaterThan(0);
 });
 
 test("a re-render of the page with the same data renders no row", async () => {

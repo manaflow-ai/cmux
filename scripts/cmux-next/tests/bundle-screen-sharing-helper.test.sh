@@ -32,6 +32,7 @@ print(v)' "$file" "$key"
 STUB
 cat > "$TMP/codesign" <<'STUB'
 #!/usr/bin/env bash
+echo "$*" >> "${0%/*}/codesign.log"
 echo "${!#}: replacing existing signature" >&2
 STUB
 chmod 755 "$TMP/PlistBuddy" "$TMP/codesign"
@@ -61,6 +62,7 @@ run() { # [args...] -> out, rc; the Xcode phase's settings unless --app/--stamp
     CMUX_PLISTBUDDY="$TMP/PlistBuddy" CMUX_CODESIGN_TOOL="$TMP/codesign" \
     CMUX_NEXT_SCREEN_HELPER_BIN="$TMP/cmux-screen-sharing" ${settings[@]+"${settings[@]}"} \
     ${ICON_SETTING:+ASSETCATALOG_COMPILER_APPICON_NAME="$ICON_SETTING"} \
+    ${SIGN_IDENTITY:+EXPANDED_CODE_SIGN_IDENTITY="$SIGN_IDENTITY"} CMUX_TIMESTAMP=none \
     CMUX_NEXT_COMPUTER_USE_ICON="${CU_ICON-}" \
     /bin/bash "$SCRIPT" "$@" 2>&1)
   rc=$?
@@ -79,6 +81,47 @@ expect_one_helper() { # <case> <expected helper name> <expected id>
 # 1. The Xcode phase before Xcode writes the processed Info.plist.
 run
 expect_one_helper "first build, no Info.plist" "$NAME" "$ID.screen-sharing"
+
+# The helper's Location Services prompt text (pages' location runs in the helper): English in its Info.plist, the
+# catalog's English, and each of the catalog's other languages in <lang>.lproj/InfoPlist.strings.
+usage_helper="$library/$NAME Helper.app"
+python3 -I -c '
+import json, plistlib, sys
+helper, catalog = sys.argv[1], sys.argv[2]
+strings = json.load(open(catalog, encoding="utf-8"))["strings"]
+info = plistlib.load(open(helper + "/Contents/Info.plist", "rb"))
+for key in ("NSLocationUsageDescription", "NSLocationWhenInUseUsageDescription"):
+    english = strings[key]["localizations"]["en"]["stringUnit"]["value"]
+    if info.get(key) != english:
+        sys.exit(f"Info.plist {key} is {info.get(key)!r}, not the catalog English {english!r}")
+    languages = [language for language in strings[key]["localizations"] if language != "en"]
+    if len(languages) != 20:
+        sys.exit(f"{key}: {len(languages)} languages besides English, not 20")
+    for language in languages:
+        table = plistlib.load(open(f"{helper}/Contents/Resources/{language}.lproj/InfoPlist.strings", "rb"))
+        want = strings[key]["localizations"][language]["stringUnit"]["value"]
+        if table.get(key) != want:
+            sys.exit(f"{language}.lproj {key} is {table.get(key)!r}, not {want!r}")
+' "$usage_helper" "$ROOT/Resources/ScreenSharingHelper/InfoPlist.xcstrings" \
+  || fail "the helper's usage strings are not its catalog's" "$out"
+# --stamp rewrites the Info.plist and keeps them.
+write_info "$NAME" "$ID"
+run --stamp "$app"
+[[ "$(plist_value "$usage_helper/Contents/Info.plist" NSLocationUsageDescription)" == "Web pages you allow in cmux can use your location." \
+   && -f "$usage_helper/Contents/Resources/ja.lproj/InfoPlist.strings" ]] || fail "--stamp dropped the helper's usage strings" "$out"
+rm -f "$app/Contents/Info.plist"
+
+# A build signed with a real identity: the hardened runtime, with the helper's entitlements (pages' location needs
+# its resource access), a file that grants exactly that.
+rm -f "$TMP/codesign.log" "$build/tmp/bundle-screen-sharing-helper.stamp"
+SIGN_IDENTITY="Apple Development: Test (TEAMID1234)" run
+expect_one_helper "signed with an identity" "$NAME" "$ID.screen-sharing"
+grep -q -- "--options runtime --entitlements $ROOT/scripts/cmux-next/screen-sharing-helper.entitlements" "$TMP/codesign.log" \
+  || fail "the helper was not signed with its entitlements: $(cat "$TMP/codesign.log")" "$out"
+[[ "$(python3 -I -c 'import plistlib, sys; print(sorted(plistlib.load(open(sys.argv[1], "rb"))))' \
+      "$ROOT/scripts/cmux-next/screen-sharing-helper.entitlements")" == "['com.apple.security.personal-information.location']" ]] \
+  || fail "screen-sharing-helper.entitlements grants more or less than location" "$out"
+rm -f "$build/tmp/bundle-screen-sharing-helper.stamp"
 
 # 2. The phase again over the bundled helper (the second build in the same DerivedData).
 rm -f "$build/tmp/bundle-screen-sharing-helper.stamp"

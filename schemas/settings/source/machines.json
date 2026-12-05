@@ -652,14 +652,14 @@
         {
           "key": "cloud.useMyGitHubLogin",
           "name": "useMyGitHubLogin",
-          "note": "On by default (cmux#66109): a Cloud start carries this Mac's GitHub CLI login to the person's own machine, so git push and gh pr create there work as on this Mac; the cmux GitHub App stays the fallback and the repository picker's source. Only the person's own settings file turns it off or on; an administrator may only turn it off.",
+          "note": "On by default (cmux#66109): a Cloud start carries this Mac's GitHub login (the GitHub CLI's, else the GitHub token git saved for github.com, once GitHub accepts it; cmux#73991) to the person's own machine, so git push and gh pr create there work as on this Mac; the cmux GitHub App stays the fallback and the repository picker's source. Only the person's own settings file turns it off or on; an administrator may only turn it off.",
           "title": {
             "key": "settings.cloud.useMyGitHubLogin",
             "text": "Use My GitHub Login on Cloud Machines"
           },
           "help": {
             "key": "settings.cloud.useMyGitHubLogin.help",
-            "text": "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine."
+            "text": "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine."
           },
           "kind": "toggle",
           "default": true,
@@ -785,6 +785,52 @@
           ],
           "swift_enum": {
             "name": "CloudDefaultMachineSize"
+          }
+        },
+        {
+          "key": "cloud.backend",
+          "name": "backend",
+          "note": "Which Cloud a new Cloud chat starts on: `v1` (the default: cloud.startChat, as always) or `v2` (experimental: the TypeScript Cloud in cloud-ts/, through its bridge harness). The agent daemon reads it: with `v2` it offers the `cloud-v2` bridge as a built-in harness (cmux-tui acpmux config/discover.rs `add_cloud_v2`), and the chat page starts a Cloud pick on that harness when the catalog lists it (webviews acpmux cloudV2.ts). `CMUX_CLOUD_V2=1` or `0` in the daemon's environment overrides it; `CMUX_CLOUD_V2_URL` and `CMUX_CLOUD_V2_TOKEN` name the control plane and a token (with none, the bridge signs in as the cmux account). With `v1` nothing of v2 runs.",
+          "title": {
+            "key": "settings.cloud.backend",
+            "text": "Cloud Backend"
+          },
+          "help": {
+            "key": "settings.cloud.backend.help",
+            "text": "Which Cloud new Cloud chats start on. Cloud v2 is experimental."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "v1",
+              "title": {
+                "key": null,
+                "text": "Cloud"
+              },
+              "note": "The Cloud every chat uses today."
+            },
+            {
+              "value": "v2",
+              "title": {
+                "key": "settings.choice.cloudBackendV2",
+                "text": "Cloud v2 (Experimental)"
+              },
+              "note": "The TypeScript Cloud (cloud-ts/), through the cloud-v2 bridge harness."
+            }
+          ],
+          "default": "v1",
+          "page_hidden": "Experimental: the palette, the CLI and MCP set it; the Cloud settings page does not offer it until Cloud v2 ships.",
+          "palette_shown": true,
+          "keywords": [
+            "cloud",
+            "backend",
+            "v2",
+            "experimental",
+            "bridge",
+            "control plane"
+          ],
+          "swift_enum": {
+            "name": "CloudBackend"
           }
         },
         {

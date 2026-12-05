@@ -544,6 +544,47 @@ class FailureBackoffTests(unittest.TestCase):
         self.assertFalse(self.plan(runs=runs, since_failure=self.IOS).build)
 
 
+class StallAlarmTests(unittest.TestCase):
+    """2026-12-03: seven INTERNAL builds failed in a row for 15 hours behind green decide runs; nobody saw it."""
+
+    def test_two_failures_stay_quiet(self):
+        self.assertIsNone(ib.stall_alarm(failing(2)))
+
+    def test_three_failures_in_a_row_raise_the_alarm(self):
+        alarm = ib.stall_alarm(failing(3))
+        self.assertIsNotNone(alarm)
+        self.assertIn("3 builds failed in a row", alarm)
+        self.assertIn("actions/runs/100", alarm)
+        self.assertIn("since run 1", alarm)
+
+    def test_a_success_clears_it(self):
+        runs = [run(B, minutes_ago=5, run_id=200)] + failing(5)
+        self.assertIsNone(ib.stall_alarm(runs))
+
+    def test_yolo_and_cancelled_runs_do_not_count(self):
+        runs = failing(2)
+        runs.insert(0, dict(run(C, conclusion="failure", minutes_ago=1, run_id=300), yolo=True))
+        runs.insert(0, run(C, conclusion="cancelled", minutes_ago=0, run_id=301))
+        self.assertIsNone(ib.stall_alarm(runs))
+
+    def test_the_output_and_annotation(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            import tempfile
+            with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
+                os.environ["GITHUB_OUTPUT"] = out.name
+                os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    ib._write_stall("cmux INTERNAL is not shipping: x")
+                    ib._write_stall(None)
+                self.assertEqual(out.read(), "stalled=true\nstalled=false\n")
+                self.assertIn("::error title=cmux INTERNAL stalled::", buf.getvalue())
+
+    def test_the_trigger_fails_on_it(self):
+        workflow = (ROOT / ".github/workflows/ios-internal-nightly-trigger.yml").read_text()
+        self.assertIn("if: steps.plan.outputs.stalled == 'true'", workflow)
+
+
 class BuilderScriptProbeTests(unittest.TestCase):
     """builder_has_script reads the signing branch with git; the contents API is only the fallback."""
 
@@ -974,6 +1015,30 @@ class GitHubApiTests(CapturedOutput):
         gh = RoutedGh((0, "", ""), clock=clock)
         self.assertEqual(ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock), 0)
         self.assertFalse(any("submittable" in a for a in gh.argvs[-1]))
+
+    def test_cmux_testflight_dispatch_names_its_own_builder_on_the_same_branch(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, "", ""), clock=clock)
+        code = ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, workflow=ib.CMUX_TESTFLIGHT_WORKFLOW)
+        self.assertEqual(code, 0)
+        post = gh.argvs[-1]
+        self.assertEqual(post[:5], ["gh", "api", "-X", "POST",
+                                    "repos/manaflow-ai/cmux/actions/workflows/ios-cmux-testflight.yml/dispatches"])
+        self.assertIn("ref=rc/cnx-ios-builder", post)
+        self.assertIn(f"inputs[sha]={A}", post)
+        self.assertIn(f"inputs[base]={B}", post)
+        self.assertFalse(any("submittable" in a for a in post))
+        self.assertIn(f"dispatched cmux-next-ios cmux (com.cmux.app) {A} (base {B})", self.out.getvalue())
+
+    def test_dispatch_refuses_an_unknown_workflow_or_a_submittable_cmux_build(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, "", ""), clock=clock)
+        with self.assertRaises(ValueError):
+            ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, workflow=".github/workflows/nightly.yml")
+        with self.assertRaises(ValueError):
+            ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, submittable=True,
+                            workflow=ib.CMUX_TESTFLIGHT_WORKFLOW)
+        self.assertEqual(gh.argvs, [])
 
     def test_dispatch_that_never_gets_through_is_red(self):
         clock = FakeClock()

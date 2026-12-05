@@ -51,7 +51,6 @@ import {
 import { MemoSessionInfoPanel, MemoSessionInfoSections } from "./SessionInfo";
 import type { ResumeActions } from "../subagents/ResumeControl";
 import { useCountedRender } from "../perfRender";
-import { computerUsePreviewReserve, useComputerUsePreview } from "../computerUse/computerUsePreview";
 import { useChangeCounts, type ReadChanges } from "./changeCounts";
 import { usageEntries } from "./usageEntries";
 import { chatPlace } from "../chatMachine";
@@ -300,8 +299,6 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   const column = useSameValue(chatColumnOf(display, sizing.scale));
   // Slides in from the pane's right edge and out (ui/presence.ts), keeping sections while leaving.
   const presence = usePresence(shown && !native, "right");
-  // The computer use card beside the chat narrows its column (the placement effect's pin follows).
-  const preview = useComputerUsePreview() !== null;
   // Leaving: the column slides back as the panel slides out (sessionInfo.css).
   const leaving = !native && !!presence.leaving;
   const drawn = native ? shown : presence.present;
@@ -386,13 +383,9 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     }
     shell.dataset.sessionInfoChatPlacement = push ? "push" : inline ? "inline" : "overlay";
     // Pushing, the transcript column keeps its whole-pane width every slide frame and only moves left
-    // (pushKeepsColumn, sessionInfo.css). Beside the computer use card (App.tsx data-cu-preview), the column
-    // keeps the card's reserve at its end, so opening rewraps no line.
-    const reserve = shell.querySelector(":scope > .acpmux-main[data-cu-preview]")
-      ? computerUsePreviewReserve(paneWidth)
-      : 0;
+    // (pushKeepsColumn, sessionInfo.css). The computer use card floats over the chat and keeps no room.
     if (push && paneWidth > 0)
-      shell.style.setProperty(SESSION_INFO_COLUMN, `${transcriptColumn(paneWidth, column, reserve).width}px`);
+      shell.style.setProperty(SESSION_INFO_COLUMN, `${transcriptColumn(paneWidth, column).width}px`);
     else shell.style.removeProperty(SESSION_INFO_COLUMN);
     // Column's leftward move (sessionInfo.css --acpmux-session-info-shift): the room, 0 as the panel leaves.
     // The native panel's room is a flex item.
@@ -409,7 +402,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     // Push narrows the transcript, not the header: native tabs reserve the pane's trailing tools. Reuse
     // the measured room (excluding an artifact beside the chat).
     if (paneWidth > 0) shell.style.setProperty("--acpmux-header-room", `${paneWidth}px`);
-  }, [shell, drawn, push, paneWidth, column, native, leaving, room, preview, inline]);
+  }, [shell, drawn, push, paneWidth, column, native, leaving, room, inline]);
   // Find in Chat's bar keeps left of the panel (sessionInfoClear, conversation.css .acpmux-find__bar).
   // Separate effect, so a width drag moves only the bar, with no chat layout event per frame.
   useLayoutEffect(() => {

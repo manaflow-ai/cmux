@@ -199,6 +199,10 @@ jobs:
             /.gitmodules
           sparse-checkout-cone-mode: false
 
+      # Before the hub probe: it runs its URLSessionWebSocketTask check with `xcrun swift` (#72260).
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+
       # Run 46586359839 on a Blacksmith macOS VM: the app's hub socket never connected ("socket connect timed out
       # after 15.0 seconds", 50 times) while the daemon reached the hub. Where it stops, plainly: the hub host's
       # addresses, the hub's WebSocket upgrade over IPv4 and IPv6 separately (connect and TLS times; an
@@ -296,9 +300,6 @@ jobs:
             exit 0
           done
           echo "::warning::no published app FFI release among the newest 30 is in this tree; keeping the tree's pin"
-
-      - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
 
       # The PR head's own pin (that checkout may predate .node-version), as web-bundle-key.py keys it.
       - name: Read the build tree's Node pin

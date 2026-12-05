@@ -239,13 +239,21 @@ const footerSays = (row: AcpmuxRow) =>
 /// Its "Worked for" label is the time's tooltip (TurnRows.tsx TurnFooter), so it takes no line (conversation.css `.cv-turn-actions--empty`, model.ts fallbackRowHeight); on hover its controls show over the turn gap, so nothing moves.
 ///
 /// A finished turn that spoke then ended on work, with no reply after its last call, is not empty, prompt after it or not: its Copy row (whole turn, turnCopy.ts) stays, as ChatGPT's does (Leo, 2026-11-02: "the latest copy buttons auto showing when the turn is done like chatgpt"). Keeping it only for the chat's last turn (`retryable`) made the row vanish and the transcript jump when the next prompt went; a turn paged in without its prompt drew none (Leo, 2026-11-14: "the copy sometimes disappears entirely? which causes big shifts. it happens often when scrolling up and stuff loads"). A turn of only calls is not empty either: its row copies them (turnCopy.ts) (G04: it ended on a bare "Worked for", no Copy or done mark). An empty footer never carries Retry; the prompt keeps it (`retryPlacement`).
+///
+/// A failed turn whose error card expired (`recovered`: the chat went on and a later turn finished)
+/// is history: its footer is no longer the failure's always-shown line. One that gave no answer takes
+/// no line, its Copy (the tool lines), Fork and Pin over the gap on hover, so no Fork is left standing
+/// where the card was (Leo, 2026-12-01, ask-0242614a7c: "the space reserved for them and the fork
+/// buttons shold also leav eif they expired").
 export const isEmptyFooter = (row: AcpmuxRow) =>
   row.kind === "turnSummary" &&
-  row.status !== "failed" &&
-  row.status !== "error" &&
   !row.text &&
   !row.githubConnect &&
-  !endsOnWork(row);
+  (failureExpired(row) || (row.status !== "failed" && row.status !== "error" && !endsOnWork(row)));
+
+/// A failed turn whose card is gone for good (markRecovered): it draws as history, not a live failure.
+const failureExpired = (row: AcpmuxRow) =>
+  (row.status === "failed" || row.status === "error") && row.recovered === true;
 
 /// The footer offering the person's last prompt again (TurnRows.tsx TurnFooter's Retry): the chat's last turn, or the last prompt-opened turn when later turns came from a notice or reminder (`retryTarget`). transcriptGrid.ts rowMark and model.ts isBlankFooter repeat it inline.
 /// An attachment-only prompt's footer has an empty `prompt` (attachments resend via `retryRowId`), so a defined `prompt` is what offers it.
@@ -2960,7 +2968,9 @@ function shapeTurn(
   const noticeStarted = user.incoming?.kind === "notice" || user.incoming?.kind === "inbox";
   // acpmux's next attempt of a failed prompt is `P~resume-n` (hub/auto_resume.rs SUFFIX); one that
   // failed too says so on its card (cmux#34369).
-  const failedAgain = isFailed(summary) && /~resume-\d+$/.test(user.promptId ?? "");
+  // A chat.rows turn end carries it from the daemon (rows/adapter.ts `turnSummary`); only a turn end
+  // folded from v1 records on the page is still worked out here.
+  const failedAgain = summary.failedAgain === true || (isFailed(summary) && /~resume-\d+$/.test(user.promptId ?? ""));
   const continuable =
     offers && lastSummary < 0 && isFailed(summary) && (noticeStarted || body.some((row) => row.kind !== "user"));
   // The hint renders only for a settled retry target; skip scanning the body per live token.
@@ -3511,6 +3521,8 @@ const staysOut = (row: AcpmuxRow) =>
   row.kind === "permission" ||
   // A move to the fallback harness changes who answers; folded, nobody would see it.
   row.kind === "failover" ||
+  // A machine / Cloud handoff divider marks where execution moved; never fold it into a turn.
+  row.kind === "moved" ||
   // A recap is about the whole chat, not the turn above it.
   row.kind === "recap" ||
   // So is where the person left off (SinceDivider.tsx).

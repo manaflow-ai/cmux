@@ -22,14 +22,19 @@
 //! A job of the current build (a standby that keeps launchd supervising the home when the app quits)
 //! is left alone, and an executable that cannot be read is never reaped on a guess.
 
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::time::Duration;
 
 /// The file a home's login job starts from (`login_session.rs` writes it at each command start).
+#[cfg(any(target_os = "macos", test))]
 const PLIST: &str = "daemon-login-session.plist";
 
 /// How long one `launchctl` call may take.
 #[cfg(target_os = "macos")]
+// timeout: one local launchctl call; past it the job is skipped and the next sweep retries.
 const LAUNCHCTL_BUDGET: Duration = Duration::from_secs(2);
 
 /// Why a job's process runs a superseded build, or `None` when it runs the file its program path
@@ -121,11 +126,19 @@ fn look(home: &Path) -> (Vec<String>, Vec<PathBuf>) {
 /// What a file looks like now, to tell a change from a sibling's in the same folder: its device,
 /// inode, size and modification time, or `None` when it is not there. Read through a symlink: a
 /// program path may name one (`bin/acpmux` to the multi-call `bin/cmux`).
-#[cfg(any(target_os = "macos", test))]
+#[cfg(all(unix, any(target_os = "macos", test)))]
 pub(super) fn stamp(path: &Path) -> Option<(u64, u64, u64, i64, i64)> {
     use std::os::unix::fs::MetadataExt;
     let m = std::fs::metadata(path).ok()?;
     Some((m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
+}
+
+/// Windows (its tests): no device or inode here, so a file's size and modification time.
+#[cfg(all(not(unix), test))]
+pub(super) fn stamp(path: &Path) -> Option<(u64, u64, u64, i64, i64)> {
+    let m = std::fs::metadata(path).ok()?;
+    let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((0, 0, m.len(), i64::try_from(t.as_secs()).ok()?, i64::from(t.subsec_nanos())))
 }
 
 /// The files whose change asks for another look, and the folders that hold them (watched for their

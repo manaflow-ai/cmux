@@ -54,7 +54,7 @@ public struct DaemonLanePolicy: Sendable {
         "list-personal", "list-agents", "list-terminals", "resolve-terminal", "process-info", "machine-usage",
         "machine-listening-tcp", "ids", "export-layout", "subscribe", "terminal-events", "wait-for",
         // Terminal streams and input.
-        "attach-surface", "vt-state", "read-screen", "read-scrollback", "terminal-find", "scroll-surface", "send", "send-key",
+        "attach-surface", "vt-state", "read-screen", "read-scrollback", "scroll-surface", "send", "send-key",
         "copy", "clear-history", "set-terminal-idle-policy", "get-cell-pixels", "set-cell-pixels",
         // Geometry: per-client leases, released when the phone goes away.
         "set-client-sizing", "resize-surface", "release-surface-size", "resize-attached-view",
@@ -69,10 +69,7 @@ public struct DaemonLanePolicy: Sendable {
         "set-workspace-metadata", "create-workspace-group", "update-workspace-group", "delete-workspace-group",
         "move-workspace-group", "move-workspace-to-group", "set-personal-workspace", "create-terminal", "new-tab", "new-screen", "new-pane",
         "new-pane-right", "split", "set-ratio", "set-split-ratio", "set-viewport-pane-width", "undo-layout",
-        "pane-neighbor", "focus-direction", "swap-pane", "zoom-pane", "close-surface",
-        // Close Tab in one round trip: close-surface then close-terminal's work in one daemon commit
-        // (`batch-close-v1`).
-        "close-tabs", "close-pane", "close-screen",
+        "pane-neighbor", "focus-direction", "swap-pane", "zoom-pane", "close-surface", "close-pane", "close-screen",
         "close-terminal", "rename-pane", "rename-surface", "rename-screen", "focus-pane", "select-tab",
         "select-screen", "select-workspace", "move-tab", "move-terminal", "set-tab-pinned", "move-tab-to-workspace",
         "move-tab-to-split", "move-tab-to-column", "move-tab-to-new-workspace", "create-tab-group",
@@ -89,7 +86,7 @@ public struct DaemonLanePolicy: Sendable {
         // Agent chat tabs: cmux-mobile-host sets this Mac's own agent tab host on
         // them (cmux-next-ios/rust/crates/cmux-mobile-host/src/policy.rs); this lane has
         // no such host, so it refuses them below.
-        "new-conversation-tab", "bind-conversation-tab-session",
+        "new-conversation-tab",
         // Frontend projections: guarded per subject below.
         "get-frontend-projection", "put-frontend-projection",
     ]
@@ -113,6 +110,7 @@ public struct DaemonLanePolicy: Sendable {
         "notification.clear": ["machine", "session"],
         "sidebar_layout.get": ["machine", "session"],
         "sidebar.get": ["machine", "session"],
+        "workspace.agent_start.get": ["machine", "session", "workspace"], // a read: ``agentStartRefusal(_:)``
         "sidebar.pin": ["machine", "session", "items"],
         "sidebar.unpin": ["machine", "session", "items"],
         "sidebar_layout.update": ["machine", "session", "op"],
@@ -120,9 +118,6 @@ public struct DaemonLanePolicy: Sendable {
         "workspace_group.update": ["machine", "session", "workspace_group", "name", "color", "collapsed"],
         "workspace_group.delete": ["machine", "session", "workspace_group"],
         "workspace.place": ["machine", "session", "workspace", "group"],
-        "diff.comments.list": ["machine", "session", "root"],
-        "diff.comments.thread": ["machine", "session", "root", "id", "reply", "resolved", "author"],
-        "diff.comments.send": ["machine", "session", "root", "acp_session", "ids", "versions", "threads"],
     ]
 
     /// The group colors the Mac's menus offer (`GroupColor`).
@@ -172,24 +167,6 @@ public struct DaemonLanePolicy: Sendable {
         case refuse(Data)
     }
 
-    /// The longest trace id a phone may stamp (acpmux's `trace_id_of` bound).
-    static let maximumTraceIDLength = 128
-
-    /// `_meta` on a line command carries the W3C trace id that ties the phone's spans to the Mac's, and
-    /// nothing else: it names no program, target or authority. Mirrors hostd's `trace_meta_refusal`.
-    static func traceMetaRefusal(_ object: [String: Any]) -> String? {
-        guard let value = object["_meta"] else { return nil }
-        guard let meta = value as? [String: Any] else { return "_meta from a phone is an object" }
-        if let key = meta.keys.sorted().first(where: { $0 != "traceId" }) {
-            return "_meta does not take \(key) from a phone"
-        }
-        guard let trace = meta["traceId"] else { return nil }
-        guard let text = trace as? String, (1...maximumTraceIDLength).contains(text.utf8.count),
-              text.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2D })
-        else { return "_meta traceId is a short hex id" }
-        return nil
-    }
-
     /// Judges one newline-stripped request line from the phone.
     public func evaluate(_ line: Data) -> Verdict {
         guard line.count <= Self.maximumLineBytes else {
@@ -209,12 +186,8 @@ public struct DaemonLanePolicy: Sendable {
         }
         // Fields too are an allowlist per command: the reviewed creation fields, else the daemon's
         // schema minus program-choosing fields (`commandFields`, generated). A field added later is refused.
-        // `_meta` is the phone's trace id only (`{"traceId": ...}`), on any command.
-        if let why = Self.traceMetaRefusal(object) {
-            return .refuse(Self.errorLine(id: id, code: "forbidden", message: why))
-        }
         let allowed = Self.creationFields[command] ?? Self.commandFields[command] ?? []
-        let extra = Set(object.keys).subtracting(allowed).subtracting(["id", "cmd", "_meta"])
+        let extra = Set(object.keys).subtracting(allowed).subtracting(["id", "cmd"])
         guard extra.isEmpty else {
             return .refuse(Self.errorLine(id: id, code: "forbidden",
                                           message: "\(command) does not take \(extra.sorted().joined(separator: ", ")) from a phone"))
@@ -240,7 +213,7 @@ public struct DaemonLanePolicy: Sendable {
         if command == "get-frontend-projection" || command == "put-frontend-projection" {
             return projectionVerdict(object, id: id, write: command == "put-frontend-projection")
         }
-        if command == "new-conversation-tab" || command == "bind-conversation-tab-session" {
+        if command == "new-conversation-tab" {
             return .refuse(Self.errorLine(id: id, code: "unavailable",
                                           message: "this Mac's cmux does not let a phone start agent chats"))
         }
@@ -346,11 +319,8 @@ public struct DaemonLanePolicy: Sendable {
     /// workspace tile). This lane has no such check, so it refuses them.
     static func needsOwnershipCheck(_ object: [String: Any]) -> Bool {
         if object["cmd"] as? String == "set-personal-workspace" { return true }
-        let operation = object["operation"] as? String ?? ""
-        // `diff.comments.*` needs hostd's tab-folder check (policy.rs `Ownership::TabFolder`).
-        return operation.hasPrefix("diff.comments.")
-            || ["sidebar_layout.update", "sidebar.pin", "sidebar.unpin", "workspace_group.update", "workspace_group.delete", "workspace.place"]
-                .contains(operation)
+        return ["sidebar_layout.update", "sidebar.pin", "sidebar.unpin", "workspace_group.update", "workspace_group.delete", "workspace.place"]
+            .contains(object["operation"] as? String ?? "")
     }
 
     /// A `cmux.protocol/2` request: one of `allowedResourceOperations` with only its
@@ -373,6 +343,7 @@ public struct DaemonLanePolicy: Sendable {
             return "only cmux.protocol/2 requests"
         }
         let operation = object["operation"] as? String ?? ""
+        if operation == "workspace.agent_start.get" { return agentStartRefusal(object) }
         guard let allowed = allowedResourceOperations[operation] else { return "\(operation) is not available to a phone" }
         guard let params = object["params"] as? [String: Any] else { return "params is not an object" }
         if let key = params.keys.sorted().first(where: { !allowed.contains($0) }) {
@@ -382,9 +353,7 @@ public struct DaemonLanePolicy: Sendable {
             guard let value = params.first(where: { $0.key == key })?.value, value as? String != "current" else { continue }
             return "\(key) must be current"
         }
-        if operation == "diff.comments.list" {
-            if object["idempotency_key"] != nil { return "\(operation) takes no idempotency_key" }
-        } else if operation != "sidebar_layout.get" && operation != "sidebar.get" {
+        if operation != "sidebar_layout.get", operation != "sidebar.get" {
             let key = object["idempotency_key"] as? String ?? ""
             guard (1...128).contains(key.utf8.count), !key.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
                 return "\(operation) needs an idempotency_key"

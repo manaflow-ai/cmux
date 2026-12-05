@@ -66,6 +66,10 @@ pipewire = { version = "0.10", optional = true }
 cmux-computer-use = { path = "../cmux-computer-use", features = ["desktop", "server"], optional = true }
 # The Computer Use worker child src/mac/cu_host.rs spawns: owned, killed with its host.
 cmux-process = { path = "../cmux-process" }
+# `__browser-capture` (src/browser_capture.rs): the consent tokens of page capture
+# (HMAC-SHA256). Behind the `browser-capture` feature, so `cmux rd` in cmux-tui links neither.
+hmac = { version = "0.12", optional = true }
+sha2 = { version = "0.10", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # `cmux-rd windows-host` (src/windows_host.rs): the same device hub client and session serving
@@ -91,6 +95,11 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 
+# tests/browser_capture.rs signs its consent tokens itself, as the app does.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+hmac = "0.12"
+sha2 = "0.10"
+
 [build-dependencies]
 cc = "1"
 
@@ -102,12 +111,12 @@ link = ["dep:cmux-rd-link"]
 # links this crate for `cmux rd`, and the Linux pool's macOS cross SDK cannot link the engine's
 # AppKit and Accessibility desktop into it (cmux-tui tests/macos_bin_no_computer_use_desktop.rs).
 computer-use = ["dep:cmux-computer-use"]
-# `cmux-screen-sharing __browser-capture`: web pages' screen capture in the Screen Sharing helper,
-# under its grant instead of cmux's (plans/cmux-next/browser-permissions-shared-helper.md on the
-# feat-cmux-next-browser-permissions-remote branch). Empty until that worker lands: it is here first so
-# the rd-host check (scripts/ci/cmux-tui-rust-check.sh) can name it before the worker's own change does.
-browser-capture = []
-default = ["bench", "openh264", "link", "portal", "computer-use"]
+# `cmux-screen-sharing __browser-capture` (src/browser_capture.rs): web pages' screen capture in the
+# Screen Sharing helper, under its grant instead of cmux's
+# (plans/cmux-next/browser-permissions-shared-helper.md). The shipped helper's build
+# (build-screen-sharing-helper.sh) turns it on with the engine pin that has fork API 42 (section 11).
+browser-capture = ["dep:hmac", "dep:sha2"]
+default = ["bench", "openh264", "link", "portal", "computer-use", "browser-capture"]
 # Wayland screen sharing through xdg-desktop-portal: `portal-dbus` is the ScreenCast and
 # RemoteDesktop handshakes over D-Bus (the one-time grant `linux-host enable` makes, and the
 # input calls), pure Rust; `portal` adds the PipeWire capture (links libpipewire-0.3).

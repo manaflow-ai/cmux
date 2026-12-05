@@ -944,6 +944,21 @@ export type ProcessInfoResult = {
   "pid": (number) | null;
 };
 
+export type ProgramResumeRecord = {
+  "accepted_at_ms": bigint;
+  "argv": Array<string>;
+  "cwd": (string) | null;
+  "cwd_from_key": boolean;
+  "exited_at_ms": (bigint) | null;
+  "owner_pid": number;
+  "state": string;
+  "terminal_id": string;
+};
+
+export type ProgramResumeRecordsResult = {
+  "records": Array<ProgramResumeRecord>;
+};
+
 export type ProgramStatusState = "working" | "blocked" | "error" | "done";
 
 export type ProviderWorkspaceMutationResult = {

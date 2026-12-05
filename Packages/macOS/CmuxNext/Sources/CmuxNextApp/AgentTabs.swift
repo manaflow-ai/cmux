@@ -371,6 +371,9 @@ final class AgentTabStore {
     var openRightScoped: (@MainActor (_ chat: AgentTabKey, _ session: String, _ host: String?, _ reveal: String?) -> Bool)? // reveal: the new tab's page gets it with its handshake (``revealTurn(_:in:machine:)``)
     /// The header's Terminal or Browser on chat tab `chat`'s right (``AgentChatTabActions/openTool``).
     var openTool: (@MainActor (_ chat: String, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
+    /// Opens a browser beside chat `chat` whose localhost is `machine`'s (CloudFrontedChats.openProxyBrowser); `address`
+    /// is the page to load, empty for a blank tab.
+    var openMachineBrowser: (@MainActor (_ chat: AgentTabKey, _ machine: AgentPaneOpenTabMachine, _ address: String) -> Void)?
     var openToolScoped: (@MainActor (_ chat: AgentTabKey, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
     /// Split Down on a Cloud chat a Mac tab shows in place: a terminal on its machine (cmux#55413); false for any other chat.
     var openCloudTerminalScoped: (@MainActor (_ chat: AgentTabKey, _ cwd: String?) -> Bool)?
@@ -393,7 +396,7 @@ final class AgentTabStore {
     init(build: BuildIdentity?, registry: ActionRegistry, environment: [String: String] = ProcessInfo.processInfo.environment,
          showcase: Bool = false, linkScheme: String? = nil, settings: SettingsController? = nil, paneShared: AgentPaneShared = AgentPaneShared(),
          attentionTabs: AgentPaneAttentionTabs? = nil, defaults: UserDefaults = .standard,
-         daemons: AcpmuxLocalDaemons = AcpmuxLocalDaemons(), updates: DaemonUpdates? = nil, peerApprover: AgentPanePeerApprover? = nil) {
+         daemons: AcpmuxLocalDaemons = AcpmuxLocalDaemons(), updates: DaemonUpdates? = nil, peerApprover: AgentPanePeerApprover? = nil, secondCopy: Bool = false) {
         (self.defaults, self.peerApprover) = (defaults, peerApprover)
         if let data = defaults.data(forKey: Self.adoptionsDefaultsKey),
            let saved = try? JSONDecoder().decode([String: String].self, from: data) {
@@ -403,14 +406,14 @@ final class AgentTabStore {
         self.attentionTabs = attentionTabs
         actionRegistry = registry
         self.linkScheme = linkScheme
-        let (resolvedSource, resolvedHost) = AgentTabPaneSource.resolvePane(build: build, environment: environment, showcase: showcase, daemons: daemons, peerApprover: peerApprover)
+        let (resolvedSource, resolvedHost) = AgentTabPaneSource.resolvePane(build: build, environment: environment, showcase: showcase, daemons: daemons, peerApprover: peerApprover, secondCopy: secondCopy)
         host = resolvedHost
         // Start acpmux while the first pane is loading. The page still owns
         // the authenticated WebSocket handshake and session selection. Then
         // other machines' daemons get this build, in the background (DaemonUpdates).
         Task {
             try? await resolvedHost.prewarmForRestoredChats()
-            guard resolvedHost is AcpmuxHost, let updates else { return }
+            guard resolvedHost is AcpmuxHost, let updates, !secondCopy else { return }  // a second copy's daemon is its first copy's
             let installer = RemoteInstaller(paths: .standard(bundleID: Bundle.main.bundleIdentifier))
             updates.startOnce(build: build, environment: environment) { try await installer.download(artifact: $0, nextTo: $1) }
         }
@@ -482,8 +485,8 @@ final class AgentTabStore {
         daemonForTabScoped(key) ?? (key.machine.isEmpty ? daemonForTab(key.key) : nil)
     }
 
-    /// True when `key` names an agent chat tab in a tree.
-    func isAgentTab(_ key: String, machine: String? = nil) -> Bool { record(for: tabKey(key, machine: machine)) != nil }
+    /// True when `key` names an agent chat tab in a tree (including provisional tabs mid-create or mid-rekey).
+    func isAgentTab(_ key: String, machine: String? = nil) -> Bool { let s = tabKey(key, machine: machine), r = resolvedKey(s); return record(for: r) != nil || (r != s && record(for: s) != nil) || newTabPages[r] != nil || sessions[r] != nil || seeds[r] != nil || remoteSeeds[r] != nil || remoteCreations[r] != nil || views[r] != nil }
 
     /// True when a pane of `daemon` can get a new agent chat tab: this build has the page, this
     /// Mac has an install id, and the daemon holds agent session tabs.
@@ -693,6 +696,11 @@ final class AgentTabStore {
             BenchSpans.mark("bridge.tab.open")
             guard let self else { return }
             let key = resolve(provisional, machine: scoped.machine)
+            // A Cloud v2 chat's Cloud browser (AgentPaneOpenTabMachine): beside the chat, its localhost the machine's.
+            if let machine = request.machine {
+                openMachineBrowser?(AgentTabKey(machine: scoped.machine, key: key), machine, request.text)
+                return
+            }
             (newTabPages[AgentTabKey(machine: scoped.machine, key: key)]?.handler ?? blankChatHandler?(AgentTabKey(machine: scoped.machine, key: key)))?.open(key, request)
         }
         model.onRunAttach = { [weak self] request in guard let self, let runAttachScoped else { throw AgentPaneHostError.timedOut }; try await runAttachScoped(self.resolvedKey(scoped), request) }
@@ -804,7 +812,7 @@ final class AgentTabStore {
     }
 
     /// The tab still shows the new tab page (it has not become a chat).
-    func isNewTabPage(_ key: String, machine: String? = nil) -> Bool { newTabPages[tabKey(key, machine: machine)] != nil }
+    func isNewTabPage(_ key: String, machine: String? = nil) -> Bool { newTabPages[resolvedKey(tabKey(key, machine: machine))] != nil }
 
     /// A chat outside any pane (onboarding's first task, Start Agent's panel), new or on `session`,
     /// on the same daemon and page as the tabs. The caller owns it and closes it.

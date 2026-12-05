@@ -90,7 +90,7 @@ if git fetch -q --no-recurse-submodules origin "+refs/heads/feat-cmux-next:refs/
 fi
 
 n=0
-IFS=',' read -r -a mode_list <<<"$modes"
+IFS=',' read -r -a mode_list < <(printf '%s\n' "$modes")
 for _ in $(seq 1 "$runs"); do
   for mode in "${mode_list[@]}"; do
     n=$((n + 1))

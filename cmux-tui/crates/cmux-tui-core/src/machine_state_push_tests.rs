@@ -93,6 +93,8 @@ fn serve(conn: u64, stream: std::net::TcpStream, plan: Conn, tx: &Sender<Seen>) 
         _ => None,
     };
     let mut opened = None;
+    // tungstenite's handshake callback fixes this signature, its large Err included.
+    #[allow(clippy::result_large_err)]
     let callback = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
         if let Some((status, location)) = refuse {
             let mut reply = tungstenite::http::Response::builder().status(status);
@@ -201,7 +203,7 @@ impl Fixture {
     }
 
     fn watch(&self, ids: &[&str]) {
-        let machines = ids.iter().map(|id| Machine::new(*id, Status::Running)).collect();
+        let machines = ids.iter().map(|id| Machine::new(id, Status::Running)).collect();
         let request =
             Watch { machines, platform: self.server.url.clone(), team: Some("team-a".into()) };
         self.push.watch(CLIENT, self.sink.clone(), self.host.clone(), request).unwrap();
