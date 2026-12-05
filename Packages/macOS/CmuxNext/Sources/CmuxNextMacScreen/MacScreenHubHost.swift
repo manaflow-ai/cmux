@@ -48,6 +48,8 @@ public final class MacScreenHubHost {
     @ObservationIgnored private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mac-screen-hub-host")
     /// Makes the host for one session; tests replace it.
     @ObservationIgnored var makeHost: (MacScreenRdHost.Session) -> MacScreenRdHost = { MacScreenRdHost(session: $0) }
+    /// Settings > cmux Remote > Fastest Refresh While Sharing (off by default); the next session reads it.
+    @ObservationIgnored public var raiseRefresh = false
     /// The hub calls the host's controls make; tests replace them.
     @ObservationIgnored var endSession: @MainActor (DeviceHub, String, String) async -> Void = { hub, id, reason in
         try? await hub.endSession(id, reason: reason)
@@ -215,7 +217,8 @@ public final class MacScreenHubHost {
             return
         }
         let host = makeHost(MacScreenRdHost.Session(id: ticket.sessionId, name: MacScreenShareHost.computerName, viewerID: ticket.peer.id, viewOnly: ticket.scope == .view,
-                                                    servers: MacScreenRdServers(hub.iceServers(for: ticket).map(\.config))))
+                                                    servers: MacScreenRdServers(hub.iceServers(for: ticket).map(\.config)),
+                                                    raiseRefresh: raiseRefresh))
         let (events, sink) = AsyncStream.makeStream(of: MacScreenRdHost.Event.self, bufferingPolicy: .bufferingNewest(64))
         host.onEvent = { event in sink.yield(event) }
         self.host = host
