@@ -373,6 +373,9 @@ export class ListEngine {
   private heardWait: (() => void) | undefined;
   /// How many jumps code asked for (`pin`, `scrollToRow`, `aimRow`).
   private asked = 0;
+  /// The owner let go of records it held at an end of the rows (`letGoAt`): the jump count then. That
+  /// end is not read ahead again until the reader moves toward it or a jump comes (`readsAhead`).
+  private shed: { older?: number; newer?: number } = {};
   /// The scroller is not shown: it reads 0 and takes no write.
   private hidden = false;
   /// The scroller's offset is not known to be the one last written: the next write sets it whatever it was.
@@ -696,6 +699,9 @@ export class ListEngine {
     const released = frame.input.released === true;
     if (released && !this.released) this.letGo();
     else if (!released && this.released) this.takeBack(frame);
+    // A jump on its way to a row not held yet (`aimRow`) moves the view: what the owner lets go of on
+    // that way went from a place the view leaves.
+    if (this.current && !this.aim?.wanted()) this.letGoAt(this.current.input, frame.input);
     const aimed = this.takeAim(frame);
     this.inCommit = true;
     try {
@@ -864,6 +870,7 @@ export class ListEngine {
     this.unheard();
     this.dropGlide();
     this.byHand = true;
+    this.toward(delta);
     // On the way up the reader leaves the end, also inside its dead band.
     this.followBy("reader-scroll", atEnd && delta >= 0);
     if (this.pinned) this.followThrough();
@@ -1233,6 +1240,7 @@ export class ListEngine {
     this.clock.cancelTimer(this.newerAsk.again);
     this.newerAsk = { busy: false };
     this.newer = undefined;
+    this.shed = {};
     this.tail = undefined;
     this.tailStale = false;
     this.stack = undefined;
@@ -2328,8 +2336,40 @@ export class ListEngine {
     if (stale && (byReader || this.inCommit || this.growing || bare)) this.publish();
     else if (stale) this.publishSoon();
     else if (current !== drawn) this.levelSoon();
+    if (byReader) this.toward(this.delta);
     this.askOlder(top, byReader);
     this.askNewer(top);
+  }
+
+  /// The owner holds a window of a long chat's records, and a page that lands at one end can make it
+  /// let go of records at the other (direct.ts `shedWindowTop`, `shedNewerHeld`). It counts records
+  /// and the asks here count viewports: where many records draw few rows (a turn folded to its
+  /// summary), what it keeps past the view is less than an ask reads ahead. Asked for again, the page
+  /// came back, the other end went, and the two ends took turns with no end, each turn a commit that
+  /// mounted the rows anew. A reader on the way up had the newest page read back behind them the same
+  /// way, once for each older page. `before` to `next`: which end it let go of, the ranges still meeting.
+  private letGoAt(before: ListInput, next: ListInput) {
+    if (before.sessionId !== next.sessionId) return;
+    const from = before.heldFrom;
+    const to = next.heldFrom;
+    const end = before.loadsNewer ? (before.heldThrough ?? Infinity) : Infinity;
+    const through = next.loadsNewer ? (next.heldThrough ?? Infinity) : Infinity;
+    if (from === undefined || to === undefined) return;
+    if (to > from && to <= end) this.shed.older = this.asked;
+    if (through < end && through >= from) this.shed.newer = this.asked;
+  }
+
+  /// Whether `end` of the rows is read ahead: not after the owner let go of it (`letGoAt`), until the
+  /// reader moves toward it (`toward`) or a jump comes. A view that follows the chat's end reads as it
+  /// did: the owner declines what it shed there itself. One at the foot of a window is not at that end.
+  private readsAhead(end: "older" | "newer"): boolean {
+    return this.shed[end] !== this.asked || (this.pinned && this.current?.input.loadsNewer !== true);
+  }
+
+  /// The reader moved by `delta` px: the end they go to is read ahead again (`readsAhead`).
+  private toward(delta: number) {
+    if (delta < 0) this.shed.older = undefined;
+    else if (delta > 0) this.shed.newer = undefined;
   }
 
   /// Asks for older history while the view at `top` is near the first loaded row (listOlderAsk.ts): once
@@ -2341,13 +2381,18 @@ export class ListEngine {
     if (!current || this.released) return;
     const { input, layout, room } = current;
     const origin = layout.origin ?? 0;
+    const under = top - room.above - origin;
+    // The rows are shorter than the view, wherever they are seated (a chat that rests at the top too).
+    const fill = input.viewHeight - room.above - room.below - (layout.totalHeight - origin) > 0.5;
+    // Rows the owner let go of are not read back behind the reader or over a resting view: only a band
+    // in sight is. Nothing to ask, as far as the ask knows: the move that reads them again asks at once.
+    const reads = this.readsAhead("older") || under <= 0.5 || fill;
     this.older.check(
       {
-        ask: input.loadsOlder ? this.events.nearTop : undefined,
-        under: top - room.above - origin,
+        ask: input.loadsOlder && reads ? this.events.nearTop : undefined,
+        under,
         viewHeight: input.viewHeight,
-        // The rows are shorter than the view, wherever they are seated (a chat that rests at the top too).
-        fill: input.viewHeight - room.above - room.below - (layout.totalHeight - origin) > 0.5,
+        fill,
         key: olderKey(input),
       },
       byReader,
@@ -2374,10 +2419,14 @@ export class ListEngine {
     const ask = this.newerAsk;
     // The rows' end, over the room newer history left.
     const rowsEnd = layout.totalHeight - current.room.below;
-    if (!input.loadsNewer || rowsEnd - (top + input.viewHeight) >= OLDER_VIEWPORTS * input.viewHeight) {
+    const past = rowsEnd - (top + input.viewHeight);
+    if (!input.loadsNewer || past >= OLDER_VIEWPORTS * input.viewHeight) {
       if (!ask.busy) ask.asked = undefined;
       return;
     }
+    // As `askOlder`: rows the owner let go of are read back only once in sight. What was asked stays
+    // asked: the reader's move toward them asks for a page once, not for the same one again.
+    if (!this.readsAhead("newer") && past > 0.5) return;
     const last = newerKey(input);
     if (ask.busy || ask.asked === last) return;
     ask.asked = last;
@@ -2415,6 +2464,8 @@ export class ListEngine {
       for (const reader of this.readers) reader();
     // Any input of the reader's ends a glide where it is: from there the view is theirs.
     if (event) this.stopGlide();
+    // A wheel is the reader's move, also one that scrolls nothing or that the page eases.
+    if (event?.type === "wheel") this.toward((event as WheelEvent).deltaY);
     if (event?.type === "wheel" && (event as WheelEvent).deltaY < 0) this.wheeledUp(event as WheelEvent);
     // A wheel down ends the travel up that `leavesEnd` sums: a trackpad's settle goes both ways.
     if (event?.type === "wheel" && (event as WheelEvent).deltaY > 0) this.nudge.up = 0;
