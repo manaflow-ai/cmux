@@ -825,7 +825,13 @@ export class Control {
   /** What a machine that no longer holds the thread's session loads it from (after a restart from disk). */
   private resumeOf(t: ThreadInfo): SessionResume | undefined {
     if (!t.acpSessionId) return undefined;
+    let env: Record<string, string> | undefined;
+    for (const f of this.features) {
+      const more = f.sessionEnv?.(t, this.ctx);
+      if (more) env = { ...env, ...more };
+    }
     return {
+      ...(env ? { env } : {}),
       agent: t.agent,
       acpSessionId: t.acpSessionId,
       cwd: t.cwd ?? undefined,

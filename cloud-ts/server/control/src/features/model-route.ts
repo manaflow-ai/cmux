@@ -99,6 +99,7 @@ export function modelRoute(): ModelRouteFeature {
   const pinned = new Set<string>(); // `${threadId}:${family}` that must use an own credential (mirrors the table)
   const active = new Map<string, string>(); // machineId -> thread that prompted last
   const renewedAt = new Map<string, number>(); // machineId -> last lease renewal
+  const resumeTokens = new Map<string, string>(); // machineId -> the token a resumed session is given (memory only)
 
   const mode = () => ctx.env.CLOUD_TS_MODEL_ROUTE ?? "auto";
   /** Families whose route env every machine gets at boot. */
@@ -137,10 +138,12 @@ export function modelRoute(): ModelRouteFeature {
   const revoke = (machineId: string) => {
     ctx.sql.run("DELETE FROM model_route_tokens WHERE machine_id = ?", machineId);
     renewedAt.delete(machineId);
+    resumeTokens.delete(machineId);
     active.delete(machineId);
   };
   const rotate = (machineId: string, graceMs = 0) => {
     const now = Date.now();
+    resumeTokens.delete(machineId);
     if (graceMs > 0)
       ctx.sql.run(
         "UPDATE model_route_tokens SET rotated_at = ?, expires_at = MIN(expires_at, ?) WHERE machine_id = ? AND rotated_at IS NULL",
@@ -487,6 +490,18 @@ export function modelRoute(): ModelRouteFeature {
       const env = routeEnv(mint(machine.id), [family]);
       if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}`;
       return { env };
+    },
+
+    // Own login on a machine not booted with the route: a session the machine lost needs the route again. One
+    // token per machine for this control plane's life, so a prompt mints nothing.
+    sessionEnv(thread) {
+      const family = familyOf(thread.agent);
+      if (!family || !thread.machineId || mode() === "off" || routed().includes(family) || !pinned.has(`${thread.id}:${family}`)) return undefined;
+      let token = resumeTokens.get(thread.machineId);
+      if (!token) resumeTokens.set(thread.machineId, (token = mint(thread.machineId)));
+      const env = routeEnv(token, [family]);
+      if (family === "anthropic") env.ANTHROPIC_CUSTOM_HEADERS = `${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}`;
+      return env;
     },
 
     onThreadEvent(thread, e) {

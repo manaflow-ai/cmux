@@ -119,6 +119,12 @@ export interface Feature {
     a: { thread: ThreadInfo; machine: MachineInfo; req: CreateThreadRequest },
     ctx: FeatureCtx,
   ): Promise<{ cwd?: string; env?: Record<string, string>; context?: string } | void>;
+  /**
+   * The environment a session of this thread is given again when its machine lost it (the agent restarted): what
+   * `beforeSessionStart` gave it and can be made again without the start's request. Called for each prompt,
+   * so it must be cheap and make nothing new each time.
+   */
+  sessionEnv?(thread: ThreadInfo, ctx: FeatureCtx): Record<string, string> | undefined;
   onThreadCreated?(thread: ThreadInfo, principal: Principal | null, ctx: FeatureCtx): void;
   onThreadEvent?(thread: ThreadInfo, e: StoredEvent, ctx: FeatureCtx): void;
   onMachineExt?(machineId: string, msg: Ext, ctx: FeatureCtx): void;

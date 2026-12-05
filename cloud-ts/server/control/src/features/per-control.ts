@@ -15,6 +15,7 @@ const HOOKS = [
   "machineEnv",
   "placeThread",
   "beforeSessionStart",
+  "sessionEnv",
   "onThreadCreated",
   "onThreadEvent",
   "onMachineExt",
