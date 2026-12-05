@@ -1076,6 +1076,7 @@ export function drawPaneComposer({
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                takesBack: snapshot.summary?.held === true,
               };
               return client && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
             }}
@@ -1106,6 +1107,7 @@ export function drawPaneComposer({
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                takesBack: snapshot.summary?.held === true,
               };
               return client && plainPath && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
             }}

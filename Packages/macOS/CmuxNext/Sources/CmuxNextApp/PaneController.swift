@@ -299,11 +299,12 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if let page = titles.page(tab) {
             item.title = page.title
             item.icon = page.icon
-        }
+        } else if let mark = titles.chatMark(tab) { item.icon = mark }
         // A Home tab dots while any Home conversation is unread, as the sidebar's Home item counts them.
         if HomeService.isHomeTab(page: tab.page, app: tab.appTab?.app), !services.home.unreadConversations.isEmpty { item.isUnread = true }
         item.groupID = tab.tabGroup.map { TabGroupID($0.rawValue) }
         if !DesignSettings.shared.attention.showsOnTab { item.isUnread = false }
+        if services.agentTabs.terminalChat.freezes(tab, machine: daemon.machineID) { item = TerminalChatTabs.unmarked(item) } // a terminal its chat takes over changes nothing until it closes
         item.isDormant = services.cache.dormantTabs.contains(tab.id)
         if tab.kind == .remoteTerminal {
             let (badge, name) = services.remoteTerminals.badge(for: tab)

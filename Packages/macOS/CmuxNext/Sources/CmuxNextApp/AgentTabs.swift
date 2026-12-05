@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentActivity
+import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextChiefPetWiring
@@ -14,6 +15,7 @@ import CmuxNextHomeEngine
 import CmuxNextRemote
 import CmuxNextSettings
 import CmuxNextTabs
+import CmuxNextTerminal
 import CmuxNextWakeups
 import CmuxNextWindowRules
 import Observation
@@ -268,6 +270,8 @@ final class AgentTabStore {
     /// Whether agent tab `key` is half of a terminal and chat pair: its chat menu offers Switch to Terminal
     /// (``TerminalChatHandler/offersToggle(on:services:)``, as the tab's right-click).
     var offersTerminalSwitch: ((AgentTabKey) -> Bool)?
+    /// Whether a terminal of this app runs agent tab `key`'s conversation now (``TerminalChatHandler/runsInTerminal(_:services:)``).
+    var terminalRunsChat: ((AgentTabKey) -> Bool)?
     /// Each agent session's own avatar (Set Avatar… in the chat's ⋯ menu).
     var agentAvatars: AgentAvatars?
     /// The floating mini's chat: the chat menu's Show in Mini (`agent.mini`, `agent.mini.show`).
@@ -311,8 +315,13 @@ final class AgentTabStore {
             }
         }
     }
-    /// Toggle Terminal and Chat's hand-offs of a chat's session to a new terminal, by `harness:agentSessionId`.
+    /// Toggle Terminal and Chat's record of each conversation's tabs: the terminal each hand-off opened and its kept look.
+    lazy var terminalChat = TerminalChatTabs(defaults: defaults)
+    /// Its hand-offs of a chat's session to a new terminal, by `harness:agentSessionId`.
     var terminalHandOffs: [String: WindowRules.HandOff] = [:]
+    /// The last command a terminal had finished when a hand-off's resume line was typed into it, by its tab (none: a
+    /// new terminal, or a shell that finished nothing yet): what tells that the line ran to its end.
+    var terminalLineBefore: [String: TerminalCommandResult] = [:]
     /// The app shortcuts every agent page shows, kept current on rebinds.
     private var shortcuts = AgentPaneShortcuts()
     private var shortcutObservation: Task<Void, Never>?

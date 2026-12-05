@@ -98,7 +98,9 @@ struct NewTabSuccession {
     static func order(_ snapshot: PaneController.Snapshot, in pane: PaneController) -> PaneController.Snapshot {
         let shown = Set(pane.stripModel.tabs.map(\.id)), listed = Set(snapshot.items.map(\.id))
         let left = shown.filter { ProvisionalTab.isProvisional($0.rawValue) && !listed.contains($0) }
-        let arrived = snapshot.items.filter { !shown.contains($0.id) }, swapped = arrived.filter { pane.daemon.store.creations.tookAStandInsPlace(tab: $0.id.rawValue, in: pane.pane) }
+        // A tab an open replaces is listed with no cell once its cell went to that open's stand-in (an agent chat's): it arrives nowhere.
+        let replaced = Set((active[ObjectIdentifier(pane.pane)] ?? []).compactMap(\.page))
+        let arrived = snapshot.items.filter { !shown.contains($0.id) && !replaced.contains($0.id) }, swapped = arrived.filter { pane.daemon.store.creations.tookAStandInsPlace(tab: $0.id.rawValue, in: pane.pane) }
         var handed: SurfaceID?
         if left.count == 1, arrived.count == 1, let provisional = left.first, pane.daemon.store.creations.handsOver(standIn: provisional.rawValue, to: arrived[0].id.rawValue, in: pane.pane) {
             pane.stripModel.successors[arrived[0].id] = provisional
@@ -141,7 +143,7 @@ struct NewTabSuccession {
                 slot = open.page == nil ? max(index + 1, slot) : index + 1
             }
             others.insert(placed, at: slot)
-            if let page = open.page, listed.contains(page) { pane.stripModel.successors[item.id] = page }
+            if let page = open.page, listed.contains(page), shown.contains(page) { pane.stripModel.successors[item.id] = page } // a page with no cell hands none over (its stand-in's does, above)
             if items == others { open.expiry.cancel() } else { kept.append(open) } // done once the daemon's order agrees (the page closed, the move landed)
             items = others
         }
