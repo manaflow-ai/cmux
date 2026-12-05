@@ -31,7 +31,8 @@ final class HomeChiefReactionRows: NSStackView {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
-        spacing = Metrics.space2
+        // The group's own row gap: Wake Chief and Classifier sit as far apart as the Agent rows above them.
+        spacing = HomeChiefFormGroup.rowGap
         canWake.target = self
         canWake.action = #selector(pickedWake(_:))
         canWake.font = Typography.body

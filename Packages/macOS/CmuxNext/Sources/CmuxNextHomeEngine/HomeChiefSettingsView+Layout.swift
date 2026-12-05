@@ -33,7 +33,8 @@ extension HomeChiefSettingsView {
         nameField.font = Typography.body
         // The name as a row's value, as Messages shows one: no box, at the trailing edge, in the secondary ink until edited.
         nameField.alignment = .right
-        nameField.textColor = Palette.textSecondary
+        // The field's own ink (``ThemedTextField/ink``): `textColor` alone is repainted in the primary ink by the theme.
+        nameField.ink = { Palette.textSecondary }
         let box = ThemedFieldBox(field: nameField, height: Metrics.controlHeight, drawsChrome: false)
         let name = Self.valueRow(HomeEngineStrings.name, box)
         let row = NSStackView(views: [avatarButton, name])
