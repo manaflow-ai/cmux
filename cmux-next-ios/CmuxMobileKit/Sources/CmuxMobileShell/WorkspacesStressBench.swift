@@ -4,6 +4,7 @@ import CmuxMobileDesign
 import CmuxMobileFeed
 import CmuxMobileLive
 import CmuxMobileModel
+import CmuxMobileWorkspaces
 import UIKit
 
 /// One finished bench run: what the monitor measured from its start to its stop.
