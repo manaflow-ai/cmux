@@ -234,6 +234,7 @@ if [ "$2" = show ] && [ "$5" = EnvironmentFiles ]; then lines "$3" | sed -n 's/^
 if [ "$2" = show ] && [ "$5" = DropInPaths ]; then for x in $(dirs "$3"); do ls "$x/"*.conf 2>/dev/null; done | tr '\n' ' '; echo; exit 0; fi
 if [ "$2" = show ] && [ -f "$HOME/unit-environment" ]; then cat "$HOME/unit-environment"; exit 0; fi
 if [ "$2" = show ]; then lines "$3" | sed -n 's/^Environment=//p' | tr '\n' ' '; echo; exit 0; fi
+if [ "$2" = is-enabled ]; then if [ -f "$HOME/masked-$3" ]; then echo masked; exit 1; fi; test -f "$d/$3" && echo enabled; exit; fi
 echo "systemctl $*" >> "$HOME/calls"
 under() { echo "0::/user.slice/user-1001.slice/user@1001.service/app.slice/$1" > "$HOME/proc/4242/cgroup"; }
 # Type=simple: the start succeeds once the process forks; a daemon that then
@@ -818,6 +819,30 @@ fn a_cloud_vm_is_left_to_cmux_link_machine_update() {
             assert!(up.error.as_deref().unwrap_or_default().contains("--to-bundled"), "{up:?}");
             peer.assert_untouched(&fake_acpmux(OLD, Some(OLD)), OLD);
         }
+    }
+}
+
+/// fs-agent-lane-67, 2026-12-02: someone masked `acpmux.service` (a link to /dev/null) to keep
+/// the daemon off; the self-update timer installed its build anyway, failed at `systemctl
+/// enable`, and its rollback failed the same way: a `restartFailed` red every run. A masked
+/// unit is now a hold: nothing pushed, nothing restarted, and the row says how to lift it.
+#[test]
+#[cfg(unix)]
+fn a_masked_unit_holds_the_update_before_it_changes_anything() {
+    let peer = FakePeer::new("masked-unit");
+    peer.write("masked-acpmux.service", "");
+    peer.offer(NEW, Some(NEW));
+    for if_idle in [false, true] {
+        let up = peer.update(if_idle);
+        assert_eq!(
+            (up.outcome, up.reason.as_deref()),
+            (Outcome::Held, Some(UNIT_MASKED_REASON)),
+            "{up:?}"
+        );
+        assert!(!up.outcome.failed(), "{up:?}");
+        let error = up.error.as_deref().unwrap_or_default();
+        assert!(error.contains("systemctl --user unmask acpmux.service"), "{error}");
+        peer.assert_untouched(&fake_acpmux(OLD, Some(OLD)), OLD);
     }
 }
 
