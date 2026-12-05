@@ -60,6 +60,9 @@ jobs:
       source_run_id: ${{ steps.check.outputs.source_run_id }}
       source_run_attempt: ${{ steps.check.outputs.source_run_attempt }}
       metadata_only: ${{ steps.check.outputs.metadata_only }}
+      # The run whose cmux-continuation-tools-<sha> artifact the hosted jobs download: a live one of
+      # an earlier run of the same commit, or this run's own upload.
+      tools_pack_run: ${{ steps.tools-pack-reuse.outputs.run || github.run_id }}
     env:
       GH_TOKEN: ${{ github.token }}
       SOURCE_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.source_run_id || github.event.workflow_run.id }}
@@ -106,8 +109,28 @@ jobs:
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $SHA:$PATHS from the host mirror (github.com git fetches this job: 0)"
 
-      - name: Upload the trusted tools pack for hosted runners
+      # One pack per commit: every run of main's tip packed and uploaded the same ~150 MB tree again
+      # (200 uploads of 8 commits, 29 GiB, on 2026-12-04 when the org's artifact storage quota stopped
+      # every publish). A live pack of this commit that outlasts this run is reused by its run id.
+      - name: Reuse a live tools pack of this commit
+        id: tools-pack-reuse
         if: steps.mirror.outputs.packed == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          NAME: cmux-continuation-tools-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=20" --jq \
+            '[.artifacts[] | select(.expired | not) | select((.expires_at | fromdateiso8601) > (now + 4 * 3600))]
+             | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          if [ -n "$run" ]; then
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "reusing run $run's $NAME (no upload)"
+          fi
+
+      - name: Upload the trusted tools pack for hosted runners
+        if: steps.mirror.outputs.packed == 'true' && steps.tools-pack-reuse.outputs.run == ''
         continue-on-error: true
         timeout-minutes: 3
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -330,6 +353,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -553,6 +578,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -882,6 +909,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1032,6 +1061,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1342,6 +1373,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1492,6 +1525,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -1696,6 +1731,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -2314,6 +2351,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
@@ -2476,6 +2515,8 @@ jobs:
         with:
           name: cmux-continuation-tools-${{ github.sha }}
           path: .continuation-tools-pack
+          run-id: ${{ needs.preflight.outputs.tools_pack_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Check out the trusted tools from preflight's pack
         id: tools-pack
