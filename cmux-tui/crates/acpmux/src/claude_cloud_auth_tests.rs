@@ -342,7 +342,7 @@ fn team_mode_keeps_the_spawn_priority_line() {
         "x-personal: 1\nX-Subrouter-Priority: background",
         false,
     );
-    assert!(env.get(HEADERS).is_none_or(|h| !h.contains("background")), "{env:?}");
+    assert_eq!(env.get(HEADERS), None, "{env:?}");
 }
 
 #[test]

@@ -130,10 +130,10 @@ pub fn classify_role(
     classify(&own, for_person)
 }
 
-/// `profile` with [`ENV`] set to this session's priority, unless the profile
-/// names one itself.
-/// A background class is never set, and a profile's own background value is removed
-/// ([`is_background`]).
+/// `profile` with [`ENV`] set to this session's priority, unless the profile names a priority
+/// itself. A background value is never set: the hub's background class leaves [`ENV`] unset,
+/// and a profile's own background value is removed, so `priority` takes its place when it is
+/// not background ([`is_background`]).
 pub fn profile_with(
     profile: &crate::config::HarnessProfile,
     priority: &'static str,
@@ -190,7 +190,8 @@ pub fn custom_headers(get: impl Fn(&str) -> Option<String>, launcher: bool) -> O
         if !existing.lines().any(is_background_line) {
             return None;
         }
-        let kept: Vec<&str> = existing.lines().filter(|l| !is_background_line(l)).collect();
+        let kept: Vec<&str> =
+            existing.lines().filter(|l| !l.trim().is_empty() && !is_background_line(l)).collect();
         return Some(kept.join("\n"));
     };
     let mut lines: Vec<String> = existing

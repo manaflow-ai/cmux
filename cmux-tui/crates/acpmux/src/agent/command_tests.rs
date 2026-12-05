@@ -658,6 +658,25 @@ fn no_agent_or_child_inherits_the_background_priority() {
             assert!(headers.contains("X-Subrouter-Session: s1"), "{kind:?}: {headers}");
         }
     }
+    // A login's only line was background: the variable goes, not an empty one.
+    let lone = |headers: &str| {
+        let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
+            "argv": ["/usr/bin/true"],
+            "kind": "claude-stdio",
+            "env": {
+                "SUBROUTER_PRIORITY": "background",
+                "ANTHROPIC_BASE_URL": "http://sr.example:9000",
+                "ANTHROPIC_CUSTOM_HEADERS": headers,
+            }
+        }))
+        .unwrap();
+        let id = "01a15d7d-b692-76b3-b8de-a9a71809de2b";
+        let cmd =
+            harness_command("local", &profile, &std::env::temp_dir(), None, Some((id, "helper-3")))
+                .unwrap();
+        var(&command_env(&cmd), "ANTHROPIC_CUSTOM_HEADERS")
+    };
+    assert_eq!(lone("X-Subrouter-Priority: background"), None);
     let env = env_of(crate::config::HarnessKind::ClaudeStdio, "interactive");
     assert_eq!(var(&env, "SUBROUTER_PRIORITY").as_deref(), Some("interactive"));
     assert!(
