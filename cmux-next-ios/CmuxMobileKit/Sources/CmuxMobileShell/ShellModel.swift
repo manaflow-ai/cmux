@@ -211,6 +211,13 @@ final class ShellModel {
         // `-cmux-mobile-mock-tab-fail <words>`: the next new tab is refused (a new tab's Try Again).
         mock.failNextTab = UserDefaults.standard.string(forKey: "cmux-mobile-mock-tab-fail")
         mockCreation = mock
+        // `CMUX_MOBILE_DEMO_MAC_CATALOG` (a real Mac's `_acpmux/harnesses` and `_acpmux/models`):
+        // mock chats and pickers offer that Mac's agents and models (MockMacCatalog).
+        if mockMode, let catalog = MockMacCatalog.catalog() { MockMacCatalog.install(catalog, on: mock) }
+        // `CMUX_MOBILE_MOCK_FORK_FAIL=<words>`: the next Fork Conversation is refused in those words.
+        // The environment, not a launch argument: the arguments' defaults domain parses a value as
+        // a property list, so an apostrophe in a refusal arrived as "cant\ copy\ it" (2026-12-05).
+        mock.failNextFork = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_FORK_FAIL"]
         // Mock mode, as the live coordinator does: a chat of a workspace still being created is
         // starting; once made, it is rebuilt as a new session, which then gets the task.
         if mockMode {

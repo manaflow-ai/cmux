@@ -228,7 +228,7 @@ public final class AddressBarView: NSView {
             backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             density.bind(chip.leadingAnchor.constraint(equalTo: leadingAnchor)) { OmnibarStyle.chipLeading },
-            chip.centerYAnchor.constraint(equalTo: centerYAnchor),
+            density.bind(chip.centerYAnchor.constraint(equalTo: centerYAnchor)) { OmnibarStyle.chipCenterShift },
             density.bind(chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)) { OmnibarStyle.chipSize },
             density.bind(chip.heightAnchor.constraint(equalToConstant: 0)) { OmnibarStyle.chipSize },
 

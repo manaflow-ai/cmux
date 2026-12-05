@@ -79,6 +79,10 @@ public actor MobileHostSupervisor {
     /// The last `appearance` line (this Mac's theme and wallpaper): the same for every account, sent
     /// on every change and to each new hostd.
     private var appearanceLine: Data?
+    /// The last `daemon` line (``setDaemonReadiness(_:serial:)``): sent first to each new hostd and on every change.
+    var daemonLine: Data?
+    /// The serial of the read ``daemonLine`` came from (``setDaemonReadiness(_:serial:)``).
+    var daemonSerial: UInt64 = 0
     /// The person's site-data switch and the reads in flight; never their cookies or storage.
     var siteDataReads = MobileHostSiteDataReads()
     /// The account the running hostd serves (its launch's user), nil with none running.
@@ -453,7 +457,10 @@ public actor MobileHostSupervisor {
             case .needToken:
                 await tokens.request()
             case .needAcpmux:
-                await sendAcpmux(child, inputs: inputs)
+                // task-owner: one bounded answer per hostd ask; sends only to the child that asked.
+                // A cold Mac starts acpmux here (seconds): awaited inline, it held every later line
+                // (a phone's pairing request, a browser tab, the token hostd asks for) behind that start.
+                Task { await self.sendAcpmux(child, inputs: inputs) }
             case let .needCloudLinks(request):
                 // task-owner: one bounded hostd request; sends only to the child that asked.
                 // Looking up an install token must not hold up pairing or token control lines.
@@ -493,8 +500,11 @@ public actor MobileHostSupervisor {
         }
     }
 
-    /// What hostd needs before its first connect: the site-data switch, a token and the acpmux endpoint.
+    /// What hostd needs before its first connect: the daemon's readiness, the site-data switch, a token and the
+    /// acpmux endpoint.
     private func handOver(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply) async {
+        // First: hostd registers only once it has a token below, so no phone's channel opens before it knows.
+        if let daemonLine { child.send(daemonLine) }
         sendSiteDataHandoff(to: child, inputs: inputs)
         if let identity = inputs.macIdentity { child.send(MobileHostLaunch.macIdentityLine(identity)) }
         if let devicesLine = devicesForNextHostd() { child.send(devicesLine) }

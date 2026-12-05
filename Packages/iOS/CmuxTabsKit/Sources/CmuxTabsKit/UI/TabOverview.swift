@@ -30,6 +30,32 @@ struct ScaledContent<Content: View>: View {
     }
 }
 
+/// A bar's band over the grid's scroll view (`safeAreaBar`): empty and untouchable, it only
+/// tells the scroll view where its edge effect goes; the grid's controls are drawn above it.
+struct EdgeBand: View {
+    var height: CGFloat
+    var body: some View {
+        Color.clear.frame(height: max(0, height)).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// The grid's fade into the bottom bar: clear `lead` points above the bar's band, then the
+/// grid's own background, three quarters at the bar's controls and whole at the screen's edge.
+struct BottomEdgeFade: View {
+    static let lead: CGFloat = 24
+    var color: Color
+    var height: CGFloat
+    var body: some View {
+        LinearGradient(stops: [.init(color: color.opacity(0), location: 0),
+                               .init(color: color.opacity(0.75), location: height > 0 ? min(1, Self.lead * 2 / height) : 0),
+                               .init(color: color, location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: max(0, height))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The card's close button: a 22 pt circle with a 9.5 pt semibold cross,
 /// 4 pt from the card's top and trailing edges (device screenshot: 66 px
 /// circle, 12 px insets at 3x). The zoom draws
@@ -182,6 +208,9 @@ struct TabOverview<Source: TabsDataSource>: View {
     /// The settle animation's scale and blur (`TabTransitionVariant`).
     var transition: TabTransitionVariant = .safari
 
+    /// The bars' bands (`OverviewLayout.topEdgeBand`, `bottomEdgeBand`).
+    private var edges: (top: CGFloat, bottom: CGFloat) { (layout.topEdgeBand, layout.bottomEdgeBand) }
+
     var body: some View {
         let tabs = source.tabs
         ZStack(alignment: .topLeading) {
@@ -225,13 +254,20 @@ struct TabOverview<Source: TabsDataSource>: View {
                     if !interactive { endSelecting() }
                 }
                 .onChange(of: dragging) { _, owner in onPressChanged(owner) }
+                // The bars' bands are the scroll view's insets (`safeAreaBar` below, for the
+                // system's scroll edge effect); the content is drawn where the full-screen grid
+                // lays it out, so every card keeps its place and the grid scrolls as far.
+                .offset(y: -edges.top)
+                .frame(width: layout.size.width, height: max(0, layout.contentHeight - edges.top - edges.bottom), alignment: .topLeading)
             }
             .scrollPosition($position)
             // The content's place comes from the scroll view's own offset,
             // not a frame read under the grid's zoom scale (`GridScrollTracker`).
-            .onScrollGeometryChange(for: GridScrollTracker.Reading.self, of: {
-                GridScrollTracker.Reading(offset: $0.contentOffset.y + $0.contentInsets.top, insetTop: $0.contentInsets.top,
-                                          offsetX: $0.contentOffset.x)
+            // The top bar's inset is drawn over (the content is moved up by it), so it does not
+            // move the content's screen origin.
+            .onScrollGeometryChange(for: GridScrollTracker.Reading.self, of: { [edges] geometry in
+                GridScrollTracker.Reading(offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                                          insetTop: geometry.contentInsets.top - edges.top, offsetX: geometry.contentOffset.x)
             }) { [scroll, residency] _, reading in
                 scroll.apply(reading)
                 // Builds and releases cards as they near or leave the
@@ -246,21 +282,23 @@ struct TabOverview<Source: TabsDataSource>: View {
                 onScrolling(phase.isScrolling)
             }
             .scrollIndicators(.hidden)
+            // Safari's edges: the cards scroll under the status bar and the top row, and under
+            // the bottom bar, and soften there instead of staying sharp to the screen's edge
+            // (Aziz, 2026-12-05: "The safari grid is affected by top and bottom boundaries"; a
+            // drawn band stopped at the top row and the bottom bar had none). The bars are the
+            // bands the controls sit in, empty here: the controls are drawn above the grid. At
+            // the top the system's soft scroll edge does it.
+            .safeAreaBar(edge: .top, spacing: 0) { EdgeBand(height: edges.top) }
+            .safeAreaBar(edge: .bottom, spacing: 0) { EdgeBand(height: edges.bottom) }
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
             .ignoresSafeArea()
-            // Safari's top edge: cards scrolled under the status bar and the
-            // top controls blur and fade into the background.
-            .overlay(alignment: .top) {
-                ZStack {
-                    Rectangle().fill(.ultraThinMaterial)
-                        .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
-                    LinearGradient(colors: [theme.colors.overviewTop, theme.colors.overviewTop.opacity(0.6), .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-                // Down to the grid's first row, under the top controls.
-                .frame(height: layout.safeTop + 12 + theme.metrics.overviewTopControl)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            // At the bottom iOS 27.2 draws no scroll edge for a bar without glass in it (the
+            // agent chat's dock found the same, `ChatKeyboardDock.bottomFade`), and the bar's
+            // glass controls cannot sit in it: they would scale and blur with the grid. So the
+            // grid fades into its own background there, under the controls.
+            .overlay(alignment: .bottom) {
+                BottomEdgeFade(color: theme.colors.overviewBottom, height: edges.bottom + BottomEdgeFade.lead)
+                    .ignoresSafeArea()
             }
             .scaleEffect(transition.gridScale(shown: shown))
             .blur(radius: transition.gridBlur(shown: shown))
