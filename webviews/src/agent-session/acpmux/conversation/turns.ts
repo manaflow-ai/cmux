@@ -36,7 +36,7 @@ import {
   decisionIds,
   decisionOf,
 } from "./nextStepAsk";
-import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
+import { lastWrapUpCall, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
 import type { Translate } from "../i18n";
 import { editedPaths, isBareShellName, toolLabel } from "../toolPaths";
@@ -1163,6 +1163,9 @@ function markLater(
   if (!card) return;
   const lastTurn = starts.length - 1;
   const drawn = ends[lastTurn]?.count ?? 0;
+  // A card drawn under a later reply, or after the turn's last row, carries that row's time, not when
+  // the agent asked: a message steered in after a wrap-up call, then answered, came before the card.
+  const asked = askedAt.get(card.row) ?? card.row.at;
   let later = card.turn < lastTurn && drawn > (ends[card.turn]?.count ?? drawn);
   // ends: `at` rises by one each pass, to rows.length
   for (let at = starts[card.turn]! + 1; at < rows.length && !later; at += 1) {
@@ -1170,10 +1173,13 @@ function markLater(
     later =
       row.kind === "user" &&
       (isUnsent(row) || (continuesTurn(row) && row.incoming?.kind !== "hidden")) &&
-      row.at >= card.row.at;
+      row.at >= asked;
   }
   if (Boolean(card.later) !== later) cards[index] = { ...card, later };
 }
+
+/// When the agent asked each ended turn's card (`card` in shapedTurn), read by `markLater`.
+const askedAt = new WeakMap<AcpmuxRow, number>();
 
 /// What makes two cards one decision: the decision id their answers carry (nextStepAsk.ts
 /// `decisionOf`), else the question itself, case and spacing aside. Undefined for a recap.
@@ -2507,7 +2513,8 @@ function shapeTurn(
   const summary = turn[end]!;
   // The agent's wrap-up call (wrapUp.ts) is the card, not a work row.
   const worked = turn.slice(0, end);
-  const wrapUp = summary.status === "completed" ? lastWrapUp(worked) : undefined;
+  const wrapUpCall = summary.status === "completed" ? lastWrapUpCall(worked) : undefined;
+  const wrapUp = wrapUpCall?.ask;
   // A run of only hidden discovery (ToolSearch) is no work: no "Worked for". Nor is a step that draws
   // no row once the turn ends (`drawsNoWork`): a turn dying on an API error after an omitted thought
   // folded to an empty "Worked for" (c-763204aef8).
@@ -2904,13 +2911,19 @@ function shapeTurn(
         : outside;
     shaped.push(...between(before));
     // Waiting as shaped: `settleNextSteps` decides whether a later prompt answered it.
-    const card = (at: number): AcpmuxRow => ({
-      id: `${NEXT_STEP}-${segment.anchor.id}`,
-      version: version * SETTLED_STATES,
-      at,
-      kind: NEXT_STEP,
-      nextStep: { ask: nextStep! },
-    });
+    const card = (at: number): AcpmuxRow => {
+      const row: AcpmuxRow = {
+        id: `${NEXT_STEP}-${segment.anchor.id}`,
+        version: version * SETTLED_STATES,
+        at,
+        kind: NEXT_STEP,
+        nextStep: { ask: nextStep! },
+      };
+      // When the agent asked: the wrap-up call, or the reply that asked (`markLater`).
+      const asked = wrapUpCall?.row.at ?? cutOff?.reply.at ?? answer?.at;
+      if (asked !== undefined) askedAt.set(row, asked);
+      return row;
+    };
     const strip = (at: number): AcpmuxRow => {
       walkedDrawn = true;
       return {
@@ -3972,7 +3985,7 @@ function shapeLiveTurn(
 
 /// The wrap-up call that is the turn's newest call, once returned, read as its card with its return
 /// time. The wrap-up is the last step, so only the newest call is read: a record into a long turn
-/// rereads no earlier call. A later call returns the card to the turn's end (`lastWrapUp`).
+/// rereads no earlier call. A later call returns the card to the turn's end (`lastWrapUpCall`).
 function liveWrapUp(rows: readonly AcpmuxRow[]): LiveWrapUp | undefined {
   for (let at = rows.length - 1; at >= 0; at -= 1) {
     const row = rows[at]!;

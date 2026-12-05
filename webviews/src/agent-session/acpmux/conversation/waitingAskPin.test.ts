@@ -105,6 +105,38 @@ describe("a waiting question pins above the composer once any prompt follows it"
     expect(surfaces(rows)).toEqual({ hat: [], pinned: [QUESTION] });
   });
 
+  // A wrap-up card drawn under the turn's last reply takes that reply's time, though the agent asked
+  // at the wrap-up call: the steered message between the two still came after the question.
+  test("another agent's message steered in after a wrap-up call, then answered: pinned, while it runs and after", () => {
+    const wrapUp = () =>
+      line("w1", "activity", {
+        items: [
+          {
+            id: "w1-call",
+            tool: {
+              id: "w1-call",
+              title: "mcp__acpmux__wrap_up",
+              kind: "other",
+              status: "completed",
+              inputSummary: JSON.stringify({ recap: "Read the lock path.", ask: QUESTION, actions: ["Yes", "No"] }),
+            },
+          },
+        ],
+      } as unknown as Partial<AcpmuxRow>);
+    const rows = [
+      line("p1", "user", { text: "Why does capture stop on lock?" }),
+      line("a1", "assistant", { text: "Read the lock path." }),
+      wrapUp(),
+      { ...peer("m1", "Pushed abc123; CI is running."), steer: "landed" } as AcpmuxRow,
+      line("a2", "assistant", { text: "Noted, CI is running." }),
+    ];
+    expect(surfaces(rows, true)).toEqual({ hat: [], pinned: [QUESTION] });
+    expect(surfaces([...rows, line("s1", "turnSummary", { status: "completed" })])).toEqual({
+      hat: [],
+      pinned: [QUESTION],
+    });
+  });
+
   test("a hidden bookkeeping notice steered into the asking turn: still the last row, not pinned", () => {
     const rows = [
       line("p1", "user", { text: "Why does capture stop on lock?" }),
