@@ -433,6 +433,10 @@ struct SettingsIcon: View {
         Image(systemName: symbol)
             .font(.system(size: min(size, 34)))
             .frame(width: CmuxMobileListColumn.grouped(typeSize).mark)
+            // Decorative: the row's text names it. A symbol keeps its system name for VoiceOver otherwise, and
+            // Terminal Size When Shared's rectangle.on.rectangle reads "Screen Sharing", a feature v1 hides
+            // (ReviewerWalkUITests on every device, 2026-12-05).
+            .accessibilityHidden(true)
     }
 }
 
