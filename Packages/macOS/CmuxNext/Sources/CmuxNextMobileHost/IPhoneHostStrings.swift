@@ -160,4 +160,41 @@ enum IPhoneHostStrings {
         default: wire
         }
     }
+    // Starting cmux from a phone (`mobile.startFromPhone`) and sleep: Settings > Mobile's two lines.
+    static var standbyTitle: String {
+        String(localized: "iphone.standby.title", defaultValue: "Starting cmux From Your Phone", table: "IPhone", bundle: .localizedModule)
+    }
+    static var standbyOn: String {
+        String(localized: "iphone.standby.on", defaultValue: "On. When cmux isn't open, your paired phones can start it in the background.",
+               table: "IPhone", bundle: .localizedModule)
+    }
+    static var standbyNeedsApproval: String {
+        String(localized: "iphone.standby.needsApproval",
+               defaultValue: "Waiting for you to allow cmux in System Settings > General > Login Items.", table: "IPhone", bundle: .localizedModule)
+    }
+    static var standbyFailed: String {
+        String(localized: "iphone.standby.failed", defaultValue: "Couldn't turn this on. Turn the setting off and on again to retry.",
+               table: "IPhone", bundle: .localizedModule)
+    }
+    static func standbyLastStarted(_ phone: String) -> String {
+        String(format: String(localized: "iphone.standby.lastStarted", defaultValue: "Last started from “%@”.", table: "IPhone", bundle: .localizedModule), phone)
+    }
+    static func standbyLastRefused(_ phone: String) -> String {
+        String(format: String(localized: "iphone.standby.lastRefused", defaultValue: "The last request, from “%@”, was refused.",
+                              table: "IPhone", bundle: .localizedModule), phone)
+    }
+    static var sleepTitle: String {
+        String(localized: "iphone.sleep.title", defaultValue: "When This Mac Sleeps", table: "IPhone", bundle: .localizedModule)
+    }
+    static var sleepUnreachable: String {
+        String(localized: "iphone.sleep.unreachable", defaultValue: "Your phone can't reach or wake this Mac while it's asleep.",
+               table: "IPhone", bundle: .localizedModule)
+    }
+    static var sleepWompOn: String {
+        String(localized: "iphone.sleep.wompOn",
+               defaultValue: "Wake for network access is on, which helps only devices on the same network.", table: "IPhone", bundle: .localizedModule)
+    }
+    static var sleepWompOff: String {
+        String(localized: "iphone.sleep.wompOff", defaultValue: "Wake for network access is off.", table: "IPhone", bundle: .localizedModule)
+    }
 }

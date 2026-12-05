@@ -3313,6 +3313,8 @@ create (same mutation id) replays the tab only when `first_tab` carries an
 
 Errors include `workspace key must be a lowercase UUID`, `workspace key already exists: <key>`, `workspace revision conflict: expected <n>, current <n>`, and malformed request errors.
 
+A create the registry lock refused (SQLite's busy timeout ran out while another writer held it) answers `error_code:"registry_busy"`: nothing was written, so the same request may be sent again. `new-workspace`, `new-conversation-tab` and `create-terminal` answer the same code for the same cause. The daemon writes each refused creation to its stderr log (command, client, code and reason, never the request's fields).
+
 Example:
 
 ```json

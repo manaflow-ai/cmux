@@ -91,6 +91,8 @@ export interface Env {
   readonly TEAM_LIMIT?: RateLimit
   /** Milliseconds before an isolate retries a failed team hub retire (default 10 s; tests set 0). */
   readonly TEAM_HUB_RETIRE_RETRY_MS?: string
+  /** How long a wake waits for the Mac helper's answer, ms (PROTOCOL.md "Starting cmux from a phone"; default 8000). */
+  readonly STANDBY_WAKE_WAIT_MS?: string
   /** Connectivity alerts (src/connectivity-alerts.ts): the one desk that posts them. */
   readonly CONNECTIVITY_ALERT_DESK: DurableObjectNamespace<import("./connectivity-alerts.ts").ConnectivityAlertDesk>
   /** Slack bot token (chat:write) of the app that posts connectivity alerts; unset: alerts are kept, not sent. */

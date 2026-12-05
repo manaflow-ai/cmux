@@ -62,6 +62,16 @@ import UIKit
         }
 
         /// The columns and rows `match` fills (its bounding box), or nil.
+        /// Pixels whose colour differs from `other`'s by more than a few levels (same size).
+        func differing(_ other: Pixels) -> Int {
+            guard width == other.width, height == other.height else { return width * height }
+            var n = 0
+            for i in stride(from: 0, to: bytes.count, by: 4)
+            where abs(Int(bytes[i]) - Int(other.bytes[i])) > 8 || abs(Int(bytes[i + 1]) - Int(other.bytes[i + 1])) > 8
+                || abs(Int(bytes[i + 2]) - Int(other.bytes[i + 2])) > 8 { n += 1 }
+            return n
+        }
+
         func box(_ match: (Int, Int, Int) -> Bool) -> (width: Int, height: Int)? {
             var minX = width, minY = height, maxX = -1, maxY = -1
             for y in 0 ..< height {
@@ -80,16 +90,21 @@ import UIKit
     /// A chat of one finished turn: the prompt's bubble, the answer and its action row (copy,
     /// share, More), as the bug's screenshot shows it.
     static func answeredChat() -> AgentChatStore {
-        let at = Date(timeIntervalSince1970: 1_000_000)
         let store = AgentChatStore(source: Silent())
         store.nextFrame = nil
+        answer(store)
+        return store
+    }
+
+    /// The turn `answeredChat()` holds, arriving in `store`.
+    static func answer(_ store: AgentChatStore) {
+        let at = Date(timeIntervalSince1970: 1_000_000)
         store.apply(.batch([
             .userMessage(text: "Say hi", promptId: "p1", turnId: "t1", attachments: [], at: at),
             .turnStarted(turnId: "t1", at: at),
             .update(.agentMessageChunk(text: "Hi! What would you like to work on today?", messageId: "m1")),
             .turnResult(turnId: "t1", status: .completed, errorText: nil, at: at.addingTimeInterval(3)),
         ]))
-        return store
     }
 
     /// A `Menu` (its button is UIKit's) drawn into a still: no placeholder. `ImageRenderer` drew it
@@ -190,6 +205,32 @@ import UIKit
         #expect(drawn > 500, "the chat is drawn: \(drawn) pixels")
         try await Task.sleep(for: .milliseconds(50))
         #expect(rasterizer.lastKey == nil, "no picture asked for")
+    }
+
+    /// A chat's still is the chat as it is now, not the grid card's copy of its turns (that copy
+    /// catches up only while the grid rests). The dock showed a chat that filled in after its card
+    /// was made (the mock's working chat, Greeting Message) as its empty state, and the still's
+    /// watch heard nothing to draw it again.
+    @Test func anAgentCardsStillIsItsChatAsItIsNow() async throws {
+        let rasterizer = AgentCardRasterizer()
+        func card(_ feed: AgentCardFeed) -> AgentTabCard {
+            AgentTabCard(feed: feed, rasterizer: rasterizer, cardScale: 0.44, page: Self.page, topInset: 70, bottomInset: 110)
+        }
+        let store = AgentChatStore(source: Silent())
+        store.nextFrame = nil
+        let feed = AgentCardFeed(store: store)
+        let heard = HeardCount()
+        let watch = TabsKitStillWatch(card(feed), layout: Self.page) { heard.count += 1 }
+        watch.arm()
+        Self.answer(store)
+        for _ in 0 ..< 100 where heard.count == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(heard.count > 0, "the still's watch hears its chat change")
+        #expect(feed.turns.isEmpty, "the grid card's copy waits for the grid to rest")
+        let still = try Pixels(#require(TabsKitStill.image(card(feed), layout: Self.page, scale: 1, style: .dark)))
+        let answered = try Pixels(#require(TabsKitStill.image(card(AgentCardFeed(store: Self.answeredChat())),
+                                                               layout: Self.page, scale: 1, style: .dark)))
+        let differing = still.differing(answered)
+        #expect(differing < still.width * still.height / 200, "the still shows the answered chat: \(differing) pixels differ")
     }
 }
 

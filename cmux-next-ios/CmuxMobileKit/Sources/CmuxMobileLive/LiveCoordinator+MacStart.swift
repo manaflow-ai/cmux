@@ -1,0 +1,54 @@
+#if os(iOS)
+import CmuxMobileModel
+import Foundation
+import OSLog
+
+/// Starting cmux on an offline Mac from this phone (PROTOCOL.md "Starting cmux from a phone"): the Mac
+/// lists say which Macs' standby helpers are connected; Start cmux signs a wake with this phone's identity
+/// key and the service forwards it to that helper, which checks it and opens cmux in the background.
+extension LiveCoordinator {
+    /// Lets the offline empty state ask for a start (`AppStore.startMac`).
+    func serveMacStarts() {
+        store.startMac = { [weak self] macID in self?.startMac(macID) }
+    }
+
+    /// The Mac list or presence said where each Mac stands: whether its helper is connected, and whether
+    /// it came online (its start is done).
+    func noteStandby(_ macs: [LiveAPI.Mac]) {
+        for mac in macs {
+            store.macStarts.listed(mac.deviceId, standby: mac.standby == true, online: mac.online)
+        }
+    }
+
+    /// Asks `macID` to start cmux. It stays "Starting" until the Mac comes online (presence), the Mac
+    /// refuses, or ``MacStarts/patience`` passes.
+    func startMac(_ macID: String) {
+        guard let pairing else {
+            let start = store.macStarts.begin(macID)
+            store.macStarts.answered(macID, start: start, failure: .refused("not_paired"))
+            return
+        }
+        let start = store.macStarts.begin(macID)
+        let wake = MacWake.now(macID: macID, phoneID: pairing.phoneID)
+        let (api, store) = (api, store)
+        let log = Logger(subsystem: "dev.cmux.mobile", category: "mac-start")
+        // task-owner: one request per Start cmux tap, then one patience wait; a later tap supersedes it (its id)
+        Task {
+            let failure: MacStarts.Failure?
+            do {
+                let signature = try pairing.keys.signIdentity(wake.message)
+                let reply = try await api.wakeMac(wake, signature: signature)
+                log.info("start answered \(reply.result, privacy: .public) \(reply.reason ?? "", privacy: .public)")
+                failure = reply.failure
+            } catch {
+                log.error("start failed: \(String(describing: error), privacy: .public)")
+                failure = MacWake.failure(error)
+            }
+            store.macStarts.answered(macID, start: start, failure: failure)
+            guard failure == nil else { return }
+            try? await Task.sleep(for: MacStarts.patience)
+            store.macStarts.timedOut(macID, start: start)
+        }
+    }
+}
+#endif

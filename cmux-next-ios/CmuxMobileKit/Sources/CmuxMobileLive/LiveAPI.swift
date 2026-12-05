@@ -37,6 +37,8 @@ public struct LiveAPI: Sendable {
         public var removed: Bool?
         /// The computer the Mac runs on (added 2026-10-21): shared by its cmux builds of one account; lists do not group by it.
         public var machineId: String?
+        /// The Mac's standby helper is connected (`mac-standby-v1`): cmux is not open there, but a paired phone can start it.
+        public var standby: Bool?
 
         public init(deviceId: String, name: String, online: Bool, lastSeenAt: String? = nil, ownerUserId: String? = nil, teamId: String? = nil, removed: Bool? = nil,
                     machineId: String? = nil) {

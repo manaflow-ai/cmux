@@ -22,6 +22,7 @@ pub mod chief_policy;
 pub(crate) mod cloud_acp;
 pub mod config;
 pub mod control;
+pub(crate) mod creation_log;
 pub mod daemon_ready;
 pub mod host;
 pub mod link_board;
@@ -50,6 +51,9 @@ pub mod sealed_notify;
 pub mod services;
 pub mod site_data;
 pub mod size_release;
+pub mod standby;
+pub mod standby_helper;
+pub mod standby_setup;
 pub mod surface;
 pub mod traffic;
 

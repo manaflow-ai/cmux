@@ -14,13 +14,13 @@ import XCTest
 final class ComposerSendTransitionUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
-    /// The agent chat as in Aziz's recording: a chat no one sent a message in, keyboard up.
+    /// The agent chat as in Aziz's recording: a new chat no one sent a message in, keyboard up.
     @MainActor func testAgentChatSendComesAndGoesWithTheDraft() {
         for look in ["light", "dark"] {
-            let app = launch(look, demo: "kbd-chat-empty")
+            let app = launch(look, demo: "start-on-send")
             let field = app.textViews["chat.composer.field"]
             XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): the new chat's composer\n\(app.debugDescription)")
-            field.tap()
+            focus(field)
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(look): the keyboard comes up")
             pause(1.2)
             let send = app.buttons["Send"].firstMatch
@@ -64,10 +64,10 @@ final class ComposerSendTransitionUITests: XCTestCase {
     /// hittable), so it lands while the arrow is still growing in. The message goes.
     @MainActor func testAgentChatFastTypeAndSendSends() {
         for look in ["light", "dark"] {
-            let app = launch(look, demo: "kbd-chat-empty")
+            let app = launch(look, demo: "start-on-send")
             let field = app.textViews["chat.composer.field"]
             XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): the new chat's composer\n\(app.debugDescription)")
-            field.tap()
+            focus(field)
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(look): the keyboard comes up")
             pause(1.2)
 
@@ -134,7 +134,7 @@ final class ComposerSendTransitionUITests: XCTestCase {
             let app = launch(look, demo: "chief-open")
             let field = app.textViews["conversation.composer.text"]
             XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): Chief's composer\n\(app.debugDescription)")
-            field.tap()
+            focus(field)
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(look): the keyboard comes up")
             pause(1.2)
             let send = app.buttons["conversation.composer.send"].firstMatch
@@ -235,6 +235,9 @@ final class ComposerSendTransitionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if voice { app.launchEnvironment["CMUX_MOBILE_VOICE_MODE_DEMO"] = "1" }
+        // The new chat of Aziz's recording ("What should Agent do?"): an agent tab no one sent a message
+        // in, whose first message starts it on a scripted Mac (AgentChatStartOnSendUITests).
+        if demo == "start-on-send" { app.launchEnvironment["CMUX_MOBILE_START_SCRIPT"] = "bound" }
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", "YES",
                                 "-cmuxMobile.settings.appearance", look,
@@ -243,6 +246,14 @@ final class ComposerSendTransitionUITests: XCTestCase {
         app.launch()
         app.passFirstRunSetup()
         return app
+    }
+
+    /// Taps until the field has the keyboard (a first tap can land while the chat still settles).
+    @MainActor private func focus(_ field: XCUIElement) {
+        for _ in 0..<5 where !((field.value(forKey: "hasKeyboardFocus") as? Bool) ?? false) {
+            field.tap()
+            _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)], timeout: 2)
+        }
     }
 
     /// A UIKit button at opacity 0 may still be in the tree: shown means there and hittable.

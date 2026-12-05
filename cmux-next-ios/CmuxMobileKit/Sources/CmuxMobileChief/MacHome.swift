@@ -362,6 +362,35 @@ public struct HomeConnectionStatus: Equatable, Sendable {
     }
 }
 
+/// The connection toast over Home's kept rows (``ConversationsHome``), in the states Workspaces'
+/// toast uses: nil shows none. With no rows kept, the empty state says it instead.
+///
+/// A pull to refresh shows its own wheel while its retry runs, so that retry adds no toast (Aziz,
+/// 2026-12-04, a pull on his iPhone: "pull tk refresh causes a duplicate reconnection spinner. when
+/// pull to refresh is specifcially used we must let it be the mechanism for indicsting connectinv
+/// rather then showing a new toast."). The toast keeps what it said before the pull: nothing over a
+/// live list, Offline over a dropped link, until the read answers. Every other retry (Retry on the
+/// toast, arriving at Home while it is not live) still says it reconnects.
+public enum HomeToast: Equatable, Sendable {
+    case reconnecting
+    case macOffline
+    case unreachable
+    case refreshFailed
+
+    public static func make(status: HomeConnectionStatus?, keptRowsShow: Bool, pulling: Bool) -> HomeToast? {
+        guard let status, keptRowsShow else { return nil }
+        if status.isRetrying, !pulling { return .reconnecting }
+        switch status.kind {
+        case .macOffline: return .macOffline
+        case .unreachable: return .unreachable
+        case .failed: return .refreshFailed
+        // Only a retry over a live list reads `connecting` (``HomeConnectionStatus/make``): a pull's
+        // wheel is all it shows; a retry the link's return started still says it reconnects.
+        case .connecting: return pulling ? nil : .reconnecting
+        }
+    }
+}
+
 /// The chosen Mac's Home list over its link: a `chief` channel of its own
 /// (cmux-mobile-host scopes it to the owner's conversations with agents and to
 /// the local owner's rows), read with `home-inbox` and read again (coalesced)

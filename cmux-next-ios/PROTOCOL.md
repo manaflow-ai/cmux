@@ -2112,6 +2112,114 @@ The phone's link line names the path: "WireGuard direct", "WireGuard relay
 (and the same for WebRTC's TURN). cmux-mobile-host reports the path as
 `direct`, `turn`, `turn-tls`, `hop`, `https-relay` or `none` (`phone_up`, `phone_path`).
 
+## Starting cmux from a phone (`mac-standby-v1`; added 2026-12-04, off by default)
+
+When cmux is not running on a Mac (the person quit it, it crashed, or the Mac restarted and nobody
+opened it), a phone the person allowed on that Mac can start it in the background. The Mac setting
+**Let Your Phone Start cmux** (`mobile.startFromPhone`, off by default) turns it on; it applies only
+while `mobile.allowIPhoneConnections` is on and an account is signed in. Security: SECURITY.md
+"Starting cmux from a phone".
+
+Three parts: a **standby key** that the Mac's hostd makes and registers, a small **helper** (the
+bundled `cmux-mobile-host` run as `cmux-mobile-host standby`, a launchd agent of the app) that holds
+a **standby socket** with that key while cmux is closed, and a **wake** a paired phone signs with its
+identity key and the helper checks before it opens the app.
+
+### The standby folder
+
+`~/Library/Application Support/cmux-mobile-standby/<app bundle id>/` (0700), the same for the app
+and the helper (the helper gets the bundle id as `--bundle-id`, the app passes the folder to hostd as
+`CMUX_MOBILE_STANDBY_DIR`):
+
+- `standby-key`: the standby key, a P-256 private key as PKCS#8 DER, mode 0600. hostd makes it once.
+  It is not the Mac identity key and not a Stack token.
+- `standby.json`: what the helper needs, written by hostd (0600, no secret):
+  `{"version":1,"baseUrl":"https://…","buildSpace":"dev:<slug>"|null,"deviceId":"<mac uuid>","app":"/Applications/….app","phones":[{"id":"<phone link device id>","name":"<phone>","identityKey":"04…"}]}`.
+  `phones` are the phones this Mac paired (the app's `devices` line), rewritten on each change.
+- `wakes.jsonl`: one line per wake the helper judged, newest last, at most 200:
+  `{"atMs":N,"phoneDeviceId":"…","name":"…","result":"starting"|"running"|"refused","reason":"…"|null}`.
+
+### hostd control lines (app ↔ hostd)
+
+- app → hostd: `{"type":"standby","enabled":true|false}`, at each hostd start and on each change.
+  `true`: make the key if it is missing, `PUT /v1/devices/:deviceId/standby` with its public key,
+  write `standby.json`. `false`: `DELETE /v1/devices/:deviceId/standby` (best effort), remove
+  `standby.json` and `standby-key`.
+- hostd → app: `{"type":"standby_state","state":"on"|"off"|"failed","reason":"…"|null,"last_wake":{…a wakes.jsonl line…}|null}`
+  after each `standby` line, and again when `wakes.jsonl` changes while hostd runs.
+
+### HTTP
+
+| Method + path | Body / result |
+| --- | --- |
+| `PUT /v1/devices/:deviceId/standby` | `{publicKey}`: 65-byte uncompressed P-256 point (X9.63), 130 lowercase hex digits → `{standby:{deviceId, keyFingerprint, updatedAt}}` (`keyFingerprint`: first 8 bytes of SHA-256 of the point, hex). Owner only, a Mac only (`403 not_owner`, `404 not_found`, `400 bad_request`). Replaces an earlier key and closes a standby socket opened with it (4000 `replaced`). Kept in the user's hub (`macs` row), never in the database |
+| `DELETE /v1/devices/:deviceId/standby` | → `{deleted:true}`: forgets the key and closes the standby socket. `DELETE /v1/devices/:deviceId` and `DELETE /v1/me` forget it too |
+| `POST /v1/devices/:deviceId/wake` | A phone: `{phoneDeviceId, issuedAtMs, nonce, signature}` (below) → `200 {result, reason?}`, `result` one of `starting` (the helper opened cmux), `running` (cmux already runs), `refused` (with `reason`), `sent` (the helper did not answer within 8 s). `404 not_found` / `403 not_owner` for a device that is not the caller's Mac, `409 standby.unavailable` when that Mac has no open standby socket, `429 rate_limited` past 10 wakes a minute per user. The service never checks the signature (it has no phone keys): the helper does |
+
+### The standby socket `GET /v1/standby?deviceId=<mac uuid>`
+
+A WebSocket upgrade with no Stack token. It carries `X-Cmux-Build-Space` as every request of a dev
+build does, and `X-Cmux-Standby: v1 <issuedAtMs> <signature>`: the standby key's ECDSA P-256 SHA-256
+signature, raw `r || s` (128 lowercase hex digits), over the UTF-8 bytes of
+
+```text
+cmux-mobile standby v1\n<mac device id>\n<build space header value, or empty>\n<issuedAtMs>
+```
+
+The Worker looks up the device in that space (a Mac), and its owner's hub accepts the socket only
+when that Mac has a registered key, the signature verifies, `issuedAtMs` is within 120 s of the
+hub's clock and later than the last one it accepted for that Mac. Every refusal is the same
+`401 standby.refused`; more than 10 opens a minute for one Mac answer `429 rate_limited`.
+
+- One standby socket per Mac: a new one replaces the old (4000 `replaced`). It is separate from the
+  Mac's signaling socket: hostd's socket and the helper's socket are both open while cmux runs.
+- hub → helper: `{"type":"standby_hello","deviceId":"…"}` once accepted, and `wake` (below).
+- helper → hub: the application `ping` at least every 30 s (as signaling; a socket silent past
+  `GONE_MS` is closed 4005 `silent`) and `wake_result` frames. Anything else is answered
+  `{"type":"error","code":"bad_request"}`. A standby socket never sends or receives `signal`,
+  `presence`, `hello`, mailbox or relay frames, and is never a dial target.
+- Every Mac listing (`hello.macs`, `presence`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`,
+  `POST /v1/me/bootstrap`) carries `standby: true` while that Mac's standby socket is open, and omits
+  it otherwise. The hub sends the Mac's team a `presence` when the standby socket opens and when it
+  closes. `online` does not change: a Mac in standby is offline (no hostd).
+
+### Wake
+
+The phone signs with its identity key (the key it pairs with, "Pairing"; no prompt), raw `r || s`
+hex, over the UTF-8 bytes of
+
+```text
+cmux-mobile wake v1\n<mac device id>\n<phone link device id>\n<issuedAtMs>\n<nonce>
+```
+
+`nonce` is 16 random bytes as 32 lowercase hex digits. The hub forwards the body to the Mac's
+standby socket as `{"type":"wake","id":"<uuid>","request":{phoneDeviceId, issuedAtMs, nonce, signature}}`
+and waits at most 8 s for `{"type":"wake_result","id":"<uuid>","result":"starting"|"running"|"refused","reason":"…"}`.
+
+The helper refuses (`result: refused`) with `reason`:
+
+| `reason` | when |
+| --- | --- |
+| `not_paired` | `phoneDeviceId` is not in `standby.json`'s phones |
+| `bad_signature` | the signature does not verify with that phone's identity key |
+| `stale` | `issuedAtMs` is more than 120 s from the Mac's clock |
+| `replayed` | the nonce was seen in the last 10 minutes |
+| `rate_limited` | that phone woke this Mac less than 20 s ago, or 12 wakes were judged `starting` in the last hour |
+| `app_missing` | the app named in `standby.json` is gone |
+| `launch_failed` | LaunchServices refused to open it |
+
+Otherwise it answers `running` when a process runs the app's executable, else opens the app the way
+`open -g -j` does (LaunchServices; in the background, hidden, never activated: no window comes
+forward and nothing takes focus) and answers `starting`. Every judged wake is a `wakes.jsonl` line.
+
+### The phone
+
+A Mac listed offline with `standby: true` shows **Start cmux** in its offline state (Workspaces and
+Home). After `starting`, `running` or `sent` the phone says "Starting cmux on <Mac>…" until the Mac
+comes online (then "A Mac that is still starting" applies) or 90 s pass ("cmux didn't start on
+<Mac>"); a refusal says why. A Mac without `standby` shows the offline words as before. A phone
+that predates this ignores the field.
+
 ## Tailscale-only links (`tailnet`, `tailnet-v1`; added 2026-11-23, backward compatible)
 
 Settings → Transport → **Tailscale only**: the phone reaches its Macs at their
@@ -2236,7 +2344,13 @@ reads the same three variables; `cmux-mobile-dial` takes `--proxy-only` and
 
 ## Terminal size claims
 
-**Projection (2026-11-12, the default).** The phone keeps a VT model of the
+**Not in the shipped app (2026-12-04).** The iPhone app was reset to its
+2026-11-22 state (#73277), which has no projecting session: the phone claims
+its grid for every terminal it shows, as described from "When the phone shows
+a Mac terminal" below. The projection paragraphs that follow describe #49901
+and are kept for when it returns.
+
+**Projection (2026-11-12).** The phone keeps a VT model of the
 Mac terminal at the Mac's grid, fed the attach stream's bytes
 (`cmux-terminal-projection`, `TerminalProjectingSession`), and re-wraps its
 primary screen (a shell, an inline TUI such as Claude Code) at the phone's
@@ -2349,7 +2463,17 @@ Mechanisms, phone first, then the Mac:
   `size-lease-v1`, every 15 s and 45 s. A same-size `resize-surface` renews
   the lease and never resizes the PTY, and a refresh goes out at once, never
   behind an unanswered request, so a slow link does not let the lease run
-  out while the phone is on screen. With the short lease, a phone that went
+  out while the phone is on screen. hostd forwards a terminal view's requests
+  (`attach-surface`, `resize-surface`, `release-surface-size`,
+  `note-size-activity`, `ping`) in order without waiting for the answer to the
+  one before (their answers come back behind the terminal's output), and they
+  leave its workspace cache alone (2026-12-04, T12: renewals that waited for
+  those answers reached the daemon tens of seconds apart under an agent CLI's
+  output on a slow link, the lease lapsed while the phone showed the terminal,
+  and the Mac pane flipped between the two grids). When the daemon retired the
+  attach (`overflow`: its stream fell behind, or a refresh answered
+  `outcome: superseded`, which renews nothing), the phone attaches again at
+  once with its size. With the short lease, a phone that went
   away without a release (suspended before it left, a dead link, a crash)
   gives the Mac its grid back within 8 s; a connection that
   ended without releasing ends the departed-view hold its own departure set
@@ -2373,7 +2497,11 @@ Mechanisms, phone first, then the Mac:
   closes the daemon socket, when: the phone closed the `daemon` channel (a
   `close` frame); the owner removed the phone (link closed `removed`); hostd
   exits (stdin ends or SIGTERM: iPhone connections turned off, the app
-  quitting). A link that timed out or failed keeps the hold.
+  quitting). A link that timed out or failed keeps the hold, and so does a
+  channel the phone closes to attach again (close code `reattach`: its
+  liveness check gave up, an attach failed or is retried, a resync) or whose
+  write timed out (`timeout`): the next attach carries the same size into the
+  hold, so a reconnect never resizes the Mac pane (2026-12-04, T12).
 - **Link keepalive.** A dead link closes 15-35 s after its last frame
   ("Link"); the daemon socket closes with it.
 
@@ -2395,6 +2523,7 @@ release and the daemon's size lease (8 s under `size-lease-v2`).
 | Force quit, killed by iOS while foreground | no release; lease ends (or keepalive + hold, capped by the lease) | 8 s (45 s under `size-lease-v1`) |
 | Killed by iOS in the background | already released on entering it | one round trip |
 | Link drop: network loss, roaming | keepalive closes the socket; hold capped by the lease | 8 s (45 s under `size-lease-v1`); a reattach inside it keeps the phone's grid, and a later one never draws the Mac's grid first |
+| The phone gives up a silent or failed attach channel and attaches again | close code `reattach`: hostd keeps the hold; the new attach carries the same size | no change |
 | Transport switch | link redialled; hold; reattach finds the grid | no change if it reattaches within 8 s (30 s under `size-lease-v1`); else the Mac's grid until it does |
 | Mac host (hostd) restarts: SIGTERM | hostd releases before exit | 0.7 s |
 | hostd crashes or is killed (SIGKILL) | socket closes; hold capped by the lease | 8 s (45 s under `size-lease-v1`) |
