@@ -421,7 +421,7 @@ final class DiffPageService: InternalPageProvider {
         let provider = DiffPageProvider(ready: ready, sidecar: chat != nil ? nil : tabRuntime.sidecar, languages: tabRuntime.languages, host: host,
                                         stores: stores, git: tabGit, machine: tab.machine.map { machineName($0) }, chatPatch: chat != nil)
         let native = AppPageNativeProvider(services: services, page: .diff)
-        let routes = [PageRoute(prefix: "cmux.diff.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
+        let routes = [PageRoute(prefix: "cmux.diff.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)] + (services.agentTabs.paneShared.viewerAnnotations.map { [$0.route(namespace: "cmux.diff", scope: { [weak self] in self?.tabs[key]?.repository.map { .diff(root: $0.root) } }, owner: { [weak self] in self?.tabs[key]?.chat.map { .session($0.session) } })] } ?? []) // chat annotations of selected code (ViewerAnnotationRelay)
         guard let page = PageWebView(descriptor: .diff, routes: routes, options: Self.engineOptions, surface: .diff,
                                      dynamicResources: DiffPatchSource { [weak provider] in provider?.ready }) else {
             ready?.cancel()
