@@ -63,6 +63,28 @@ fn a_new_from_an_interactive_machine_is_placed_unless_a_host_is_named() {
     );
 }
 
+/// On a held or draining machine an agent's `new` that names no host is placed on an open host;
+/// one whose folder is here, and a timer's, stays with a warning; a named host (`local` included), a machine that is not
+/// held and a person's own machine (placed by `new_target` already) are left to `new_target`.
+#[test]
+fn a_new_on_a_held_machine_is_placed_unless_a_host_or_folder_is_named() {
+    let held = Some("held for drain: to owned boxes");
+    let (t, line) = held_target(None, false, false, true, held).unwrap();
+    assert_eq!(t, Target::Place("agent"), "an agent's start");
+    assert!(line.contains("held for drain") && line.contains("--machine local"), "{line}");
+    for (folder, agent) in [(true, true), (true, false), (false, false)] {
+        let (t, line) = held_target(None, false, folder, agent, held).unwrap();
+        assert_eq!(t, Target::Here, "folder {folder}, agent {agent}");
+        assert!(line.starts_with("warning:") && line.contains("held for drain"), "{line}");
+        assert!(line.contains("--machine auto"), "{line}");
+    }
+    for host in ["local", "auto", "box"] {
+        assert_eq!(held_target(Some(host), false, false, true, held), None, "{host}");
+    }
+    assert_eq!(held_target(None, true, false, true, held), None, "interactive: new_target places");
+    assert_eq!(held_target(None, false, false, true, None), None, "open");
+}
+
 /// An automatic start the pick's own remote chain refused goes on to the next machine, at
 /// most `PLACE_TRIES` in all; a named machine is always started on, never moved off; any
 /// other failure ends the start.
