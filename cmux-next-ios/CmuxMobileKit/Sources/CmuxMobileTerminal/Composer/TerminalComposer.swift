@@ -18,7 +18,6 @@ import UniformTypeIdentifiers
 struct TerminalComposer: View {
     @Bindable var model: TerminalModel
     @State private var photoItems: [PhotosPickerItem] = []
-    @State private var showCamera = false
     private let voice = AgentVoiceLauncher.shared
 
     var body: some View {
@@ -34,6 +33,9 @@ struct TerminalComposer: View {
                 // The connection's one quiet line, after 10 s of an outage; the
                 // page keeps its last frame meanwhile (no pill over it).
                 HStack(spacing: 6) {
+                    if model.connectionState.isReaching {
+                        TerminalReachingSpinner()
+                    }
                     Text(verbatim: line)
                     if model.shellEnded, let restart = model.restartShell {
                         Text(verbatim: "·").accessibilityHidden(true)
@@ -95,14 +97,14 @@ struct TerminalComposer: View {
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .animation(.smooth(duration: 0.3).unlessReduceMotion, value: model.attachments.count)
         .onChange(of: model.composerText) { _, _ in model.composerEdited() }
-        .photosPicker(isPresented: $model.showPhotoPicker, selection: $photoItems, maxSelectionCount: 6,
-                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
+        .lazyPhotosPicker(isPresented: $model.showPhotoPicker, selection: $photoItems, maxSelectionCount: 6,
+                          matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
             Task { await loadPhotos(items) }
         }
-        .fullScreenCover(isPresented: $showCamera) {
+        .fullScreenCover(isPresented: $model.showCamera) {
             TerminalCameraPicker { image in
                 guard let data = image.jpegData(compressionQuality: 0.85) else { return }
                 model.addAttachment(ComposerAttachment(kind: .image, name: "Camera \(Self.stamp()).jpg",
@@ -125,7 +127,7 @@ struct TerminalComposer: View {
             Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
             Section {
                 if TerminalCameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { showCamera = true }
+                    Button("Camera", systemImage: "camera") { model.showCamera = true }
                 } else {
                     Button {} label: {
                         Label("Camera", systemImage: "camera")

@@ -95,7 +95,7 @@ final class ShellModel {
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
 
     var toast: CmuxMobileToast?
-    var editingTeam: Team?
+    var editingTeam: Team? { didSet { updateTerminalsCovered() } }
     /// Live data (signed in for real with a `cmux-mobile-api` base URL); nil in mock mode.
     /// The same load is retried from Workspaces; mock recovery reloads its fixture.
     func retryWorkspaces() async {
@@ -127,9 +127,11 @@ final class ShellModel {
     /// and pages on its demo Mac, no live link (`AppStore.loadReviewDemo`).
     let reviewDemo: Bool
     /// The team an email invite is being written for (live mode).
-    var invitingTeam: Team?
+    var invitingTeam: Team? { didSet { updateTerminalsCovered() } }
     var isFetchingInvite = false
-    var shareURL: ShareItem?
+    var shareURL: ShareItem? { didSet { updateTerminalsCovered() } }
+    /// A machine invite's sheet is up (RootView's `.sheet(item: $machineInvite)`).
+    var machineInviteShown = false { didSet { updateTerminalsCovered() } }
     /// Connected Devices for the terminal on screen (its title menu).
     var connectedDevices: ConnectedDevicesItem?
     var cloudChats: CloudChatsPresentation? {
@@ -137,9 +139,18 @@ final class ShellModel {
             // No Cloud on the iPhone for now (CloudGate): no route presents the Cloud sheet.
             if cloudChats != nil, !CloudGate.enabled { cloudChats = nil }
             if cloudChats == nil { cloudMacID = nil }
+            updateTerminalsCovered()
         }
     }
     var cloudMacID: String? { didSet { updateShownMacs() } }
+
+    /// A sheet or alert of the shell over every page gives the terminals' sizes back to their
+    /// Macs (PROTOCOL.md, "Terminal size claims"). Connected Devices is the one sheet that keeps
+    /// it: it shows this terminal's sizes, and the phone's own claim is one of them.
+    private func updateTerminalsCovered() {
+        terminalTabs.shellCovered = shareURL != nil || invitingTeam != nil || editingTeam != nil
+            || cloudChats != nil || machineInviteShown
+    }
 
     struct CloudChatsPresentation: Identifiable {
         let id = UUID()
@@ -524,16 +535,19 @@ final class ShellModel {
             StreamedBrowserDirectory.shared.tabRenamed = { NativeBrowserTabs.shared.rename(tab: $0, to: $1) }
             // New browser tabs open on the phone or stream (Settings → Browser → Open New Pages),
             // and an HTML file on the Mac reads over its link to show here.
-            StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1) }
+            StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1, resources: $2) }
             NativeBrowserTabs.shared.readMacHTML = { [weak live] url, macID in
                 guard let live else { throw CancellationError() }
                 return try await live.macHTMLPage(url, macID: macID)
             }
             // Their `localhost:<port>` pages, forwarded to the Mac when it serves `localhost`.
             NativeBrowserTabs.shared.forwarder = StreamedBrowserDirectory.shared.localhost
+            // Nil until the Mac's `version` answers on this launch's link.
             NativeBrowserTabs.shared.macForwardsLocalhost = { [store] macID in
-                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.forwardCapability) ?? false
+                macID.flatMap { store.macCapabilities[$0] }.map { $0.contains(NativeBrowserTabs.forwardCapability) }
             }
+            // A tab Automatic put on the phone whose page can't load here shows its Mac's page.
+            NativeBrowserTabs.shared.mirrorAvailable = { _ in StreamedBrowserDirectory.shared.isLive }
         } else {
             StreamedBrowserDirectory.shared.opener = nil
             StreamedBrowserDirectory.shared.macOpener = nil
@@ -811,10 +825,9 @@ final class ShellModel {
     /// The banner over Workspaces: no network first, then the live link (SPEC 7.4).
     var banner: ConnectionBannerState? {
         #if DEBUG
-        // `-cmux-mobile-demo link-*`: the link demo's banner, from the coordinator's own rule.
-        if linkBannerDemo.active { return linkBannerDemo.state }
         // Layout captures only: `-cmux-mobile-banner-demo pairing|pairing-reset|reconnecting|signed-out`.
         switch Self.bannerDemo {
+        case "connected"?: return .connected
         case "reconnecting"?: return .reconnecting(to: "Mac Studio")
         case "offline"?: return .connectionFailed
         case "pairing"?: return .waitingForPairing(on: "Mac Studio")
@@ -836,16 +849,13 @@ final class ShellModel {
 
     #if DEBUG
     static var bannerDemo: String? { UserDefaults.standard.string(forKey: "cmux-mobile-banner-demo") }
-    /// The banner a `-cmux-mobile-demo link-*` run drives through ``LiveCoordinator/bannerStep``
-    /// (DemoDriver+LinkBanner.swift), in place of the live coordinator's while `active`.
-    var linkBannerDemo: (active: Bool, state: ConnectionBannerState?) = (false, nil)
     #endif
 
     /// The banner has a button: live mode, or the DEBUG signed-out demo (its Sign in
     /// signs out of the mock account, as a revoked session does, so the flow can be recorded).
     var bannerHasAction: Bool {
         #if DEBUG
-        if Self.bannerDemo == "signed-out" || linkBannerDemo.active { return true }
+        if Self.bannerDemo == "signed-out" { return true }
         #endif
         return live != nil
     }
