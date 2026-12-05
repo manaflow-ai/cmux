@@ -27,7 +27,9 @@ on:
         default: ""
 
 concurrency:
-  group: nightly-golden-compile
+  # A dispatch from another branch (proof of a fix to this workflow) queues apart, so it never supersedes the pending
+  # feat-cmux-next compile; it records nothing (the last step below).
+  group: nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -77,7 +79,9 @@ jobs:
         id: compile
         run: bash scripts/ci/nightly-golden-compile.sh "$RUNNER_TEMP/golden-compile.log"
       - name: Record the verdict and alert on a failure
-        if: always() && steps.compile.outcome != 'skipped'
+        # Only a run from feat-cmux-next records: a dispatch from a PR branch (proof of a fix to this workflow before
+        # it merges) must not create refs/golden/compile at a commit feat-cmux-next never descends from.
+        if: always() && steps.compile.outcome != 'skipped' && github.ref == 'refs/heads/feat-cmux-next'
         env:
           RESULT: ${{ steps.compile.outcome }}
         run: python3 -I scripts/ci/nightly_golden.py record --sha "$BUILD_SHA" --result "$RESULT" --log "$RUNNER_TEMP/golden-compile.log"
